@@ -236,8 +236,18 @@ impl PartialIdentity {
             && Self::parent_of(path).ok() == Some(self.parent)
     }
 
+    // Android SAF can expose different device IDs for read-only and read-write
+    // descriptors of the same document. Match the mode used by CreateNew.
+    pub(crate) fn identity_mode(path: &Path) -> paths::NofollowMode {
+        if crate::host_fs::is_bridge_path(path) {
+            paths::NofollowMode::ReadWrite
+        } else {
+            paths::NofollowMode::Read
+        }
+    }
+
     pub(crate) fn matches(&self, path: &Path) -> bool {
-        paths::open_nofollow(path, paths::NofollowMode::Read)
+        paths::open_nofollow(path, Self::identity_mode(path))
             .and_then(|file| Self::capture(path, &file))
             .is_ok_and(|proof| proof == *self)
     }
@@ -507,8 +517,7 @@ impl UnfinishedFileRecord {
             .is_some_and(|id| PartialIdentity::capture(path, file).as_ref().ok() == Some(id))
     }
     pub(crate) fn owns(&self, path: &Path) -> bool {
-        paths::open_nofollow(path, paths::NofollowMode::Read)
-            .is_ok_and(|f| self.matches_file(path, &f))
+        self.identity.as_ref().is_some_and(|id| id.matches(path))
     }
 
     /// The record of a file this device starts writing now.

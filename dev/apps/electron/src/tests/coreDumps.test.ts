@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { descendantPids, keepMemoryOutOfCrashDumps } from "../coreDumps";
 
 /** A `/proc` with one folder per process: its `stat` names its parent. */
@@ -23,6 +23,17 @@ const filter = (dir: string, pid: number) =>
   fs.readFileSync(path.join(dir, String(pid), "coredump_filter"), "utf8");
 
 describe("keepMemoryOutOfCrashDumps", () => {
+  it("reports an unavailable main filter without logging paths or aborting startup", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      keepMemoryOutOfCrashDumps(123, path.join(os.tmpdir(), "upriv-missing-proc", "absent"));
+      expect(warn).toHaveBeenCalledWith("upriv: main process dump filter unavailable");
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("upriv-missing-proc");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("clears the filter of a process and every process under it, and of no other", () => {
     const dir = fakeProc({
       1: { name: "init", parent: 0 },

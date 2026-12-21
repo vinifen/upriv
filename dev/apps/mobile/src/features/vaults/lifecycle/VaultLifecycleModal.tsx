@@ -32,7 +32,7 @@ interface VaultLifecycleModalProps {
   work?: VaultRowWork | null;
   /** Why the last try failed; a lack of RAM names its sizes. */
   verifyError?: ErrorMessage | null;
-  /** Prefill after a failed attempt — the field, not the session RAM map. */
+  /** Reopen an in-flight unlock with the password already entered. */
   initialPassword?: string;
   /**
    * Where the files will appear, when the step before the window looked it
@@ -58,9 +58,14 @@ interface VaultLifecycleModalProps {
  * an encrypted vault has no line. Then the unlock effort its header states,
  * which sets how long the unlock takes.
  */
-export function VaultLifecycleModal({
+export function VaultLifecycleModal(props: VaultLifecycleModalProps) {
+  if (!props.open || !props.vault) return null;
+  return <UnlockDialog key={props.vault.id} {...props} vault={props.vault} />;
+}
+
+// A failed try keeps the field editable. Closing or switching vaults unmounts it.
+function UnlockDialog({
   vault,
-  open,
   submitting = false,
   pipelineStep = 0,
   work = null,
@@ -71,30 +76,21 @@ export function VaultLifecycleModal({
   onConfirm,
   onStop,
   onRebuild,
-}: VaultLifecycleModalProps) {
+}: VaultLifecycleModalProps & { vault: VaultListItem }) {
   const { t, locale } = useTranslation();
   const { colors, typography } = useTheme();
   const lifecycleService = useVaultLifecycleService();
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(initialPassword ?? "");
   const [error, setError] = useState<string | null>(null);
   const passwordRef = useRef<TextInput>(null);
-  const mode = vault?.storageMode ?? "encrypted";
+  const mode = vault.storageMode ?? "encrypted";
   const lookedUp = useUnlockedDestination(
     rpcVaultUnlockedDestination,
-    vault?.id ?? null,
+    vault.id,
     mode,
-    open && destination === null && storageModeIsPlaintext(mode),
+    destination === null && storageModeIsPlaintext(mode),
   );
   const folderAnswer = destination ?? lookedUp.answer;
-
-  useEffect(() => {
-    if (!open) {
-      setPassword("");
-      return;
-    }
-    setPassword(initialPassword ?? "");
-    setError(null);
-  }, [open, vault?.id, initialPassword]);
 
   useEffect(() => {
     if (!verifyError) return;
@@ -102,15 +98,12 @@ export function VaultLifecycleModal({
   }, [t, verifyError]);
 
   useEffect(() => {
-    if (!open) return;
     // Android shows the dialog with FLAG_NOT_FOCUSABLE and clears that flag
     // only after Dialog.show() returns. autoFocus lands in that window, so
     // the field looks focused and the keyboard never opens.
     const id = setTimeout(() => passwordRef.current?.focus(), 100);
     return () => clearTimeout(id);
-  }, [open, vault?.id]);
-
-  if (!open || !vault) return null;
+  }, []);
 
   const handleConfirm = () => {
     if (!lifecycleService.validateLifecyclePassword(password)) {
@@ -131,7 +124,7 @@ export function VaultLifecycleModal({
 
   return (
     <Modal
-      open={open}
+      open
       title={t("unlock.title")}
       titleIcon="lock-open"
       contextTitle={vault.displayName}

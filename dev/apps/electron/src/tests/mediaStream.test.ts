@@ -259,8 +259,10 @@ describe("rangeBody", () => {
   });
 
   it("fails on a short read or a failed one, naming no file", async () => {
-    const short = rangeBody(async () => new Uint8Array(1), 0, 4, new AbortController().signal);
+    const discarded = Uint8Array.of(42);
+    const short = rangeBody(async () => discarded, 0, 4, new AbortController().signal);
     await expect(readAll(short)).rejects.toThrow("media read failed");
+    expect(discarded[0]).toBe(0);
     const failed = rangeBody(
       async () => {
         throw new Error("vault_path_not_found: /secret/trip.mp4");
@@ -271,6 +273,14 @@ describe("rangeBody", () => {
     );
     const error = await readAll(failed).catch((reason: unknown) => reason);
     expect(String(error)).toBe("Error: media read failed");
+  });
+
+  it("leaves bytes already delivered to the player intact after cancellation", async () => {
+    const bytes = Uint8Array.of(1, 2, 3, 4);
+    const reader = rangeBody(async () => bytes, 0, 4, new AbortController().signal).getReader();
+    const result = await reader.read();
+    await reader.cancel();
+    expect(result.value).toEqual(Uint8Array.of(1, 2, 3, 4));
   });
 
   it("drops a read that lands after its reader let go", async () => {
@@ -285,7 +295,9 @@ describe("rangeBody", () => {
     const pending = reader.read();
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
     await reader.cancel();
-    land(new Uint8Array(4));
+    const discarded = Uint8Array.of(1, 2, 3, 4);
+    land(discarded);
+    await vi.waitFor(() => expect(discarded).toEqual(new Uint8Array(4)));
     await expect(pending).resolves.toEqual({ done: true, value: undefined });
     expect(read).toHaveBeenCalledTimes(1);
   });
@@ -304,7 +316,9 @@ describe("rangeBody", () => {
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
     closer.abort();
     await expect(pending).rejects.toThrow("media stream closed");
-    land(new Uint8Array(4));
+    const discarded = Uint8Array.of(1, 2, 3, 4);
+    land(discarded);
+    await vi.waitFor(() => expect(discarded).toEqual(new Uint8Array(4)));
   });
 
   it("does not start for a token already closed", async () => {

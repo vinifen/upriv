@@ -30,9 +30,42 @@ use super::{
 #[cfg(unix)]
 use upriv_core::ingest_import_reader;
 
-fn b64_encode(bytes: &[u8]) -> String {
+// Use zeroize's bulk slice wipe for large file transfers. Keep partial
+// decodes covered on malformed input, including early returns from the RPC.
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct FileBuffer(Vec<u8>);
+
+impl TryFrom<String> for FileBuffer {
+    type Error = String;
+
+    fn try_from(mut encoded: String) -> Result<Self, Self::Error> {
+        use base64::Engine;
+        let mut bytes = Self(Vec::new());
+        let result =
+            base64::engine::general_purpose::STANDARD.decode_vec(encoded.trim(), &mut bytes.0);
+        super::wipe_rpc_string(&mut encoded);
+        result.map_err(|error| format!("invalid base64: {error}"))?;
+        Ok(bytes)
+    }
+}
+
+impl Drop for FileBuffer {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.clear();
+        self.0.spare_capacity_mut().zeroize();
+    }
+}
+
+fn file_response(bytes: Vec<u8>) -> RpcResponse {
     use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(bytes)
+    let bytes = FileBuffer(bytes);
+    let mut result = json!({"size": bytes.0.len() as u64});
+    // Move the encoding into the response so only the RPC owns it.
+    result["contentB64"] =
+        Value::String(base64::engine::general_purpose::STANDARD.encode(&bytes.0));
+    ok(result)
 }
 
 fn b64_decode(raw: &str) -> Result<Vec<u8>, RpcResponse> {
@@ -77,12 +110,13 @@ struct VaultFsPreviewParams {
     kind: PreviewKind,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultFsWriteParams {
     id: String,
     path: String,
-    content_b64: String,
+    #[serde(rename = "contentB64")]
+    content: FileBuffer,
 }
 
 #[derive(Debug, Deserialize)]
@@ -95,13 +129,14 @@ struct VaultFsRangeParams {
     len: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultFsWriteRangeParams {
     id: String,
     path: String,
     offset: u64,
-    content_b64: String,
+    #[serde(rename = "contentB64")]
+    content: FileBuffer,
 }
 
 #[derive(Debug, Deserialize)]
@@ -650,10 +685,7 @@ pub(super) fn vault_fs_read(params: Value) -> RpcResponse {
         Err(response) => return response,
     };
     match fs_read_file(&root, parsed.id.trim(), &parsed.path) {
-        Ok(bytes) => ok(json!({
-            "contentB64": b64_encode(&bytes),
-            "size": bytes.len() as u64,
-        })),
+        Ok(bytes) => file_response(bytes),
         Err(error) => map_core_err(error),
     }
 }
@@ -674,10 +706,7 @@ pub(super) fn vault_fs_read_range(params: Value) -> RpcResponse {
         parsed.offset,
         parsed.len,
     ) {
-        Ok(bytes) => ok(json!({
-            "contentB64": b64_encode(&bytes),
-            "size": bytes.len() as u64,
-        })),
+        Ok(bytes) => file_response(bytes),
         Err(error) => map_core_err(error),
     }
 }
@@ -687,15 +716,11 @@ pub(super) fn vault_fs_write(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let bytes = match b64_decode(&parsed.content_b64) {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_write_file(&root, parsed.id.trim(), &parsed.path, &bytes) {
+    match fs_write_file(&root, parsed.id.trim(), &parsed.path, &parsed.content.0) {
         Ok(revision) => ok(json!({ "revision": revision })),
         Err(error) => map_core_err(error),
     }
@@ -706,15 +731,17 @@ pub(super) fn vault_fs_write_range(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let bytes = match b64_decode(&parsed.content_b64) {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match upriv_core::fs_write_range(&root, parsed.id.trim(), &parsed.path, parsed.offset, &bytes) {
+    match upriv_core::fs_write_range(
+        &root,
+        parsed.id.trim(),
+        &parsed.path,
+        parsed.offset,
+        &parsed.content.0,
+    ) {
         Ok(revision) => ok(json!({ "revision": revision })),
         Err(error) => map_core_err(error),
     }
@@ -1804,5 +1831,25 @@ pub(super) fn backup_export(params: Value) -> RpcResponse {
             Err(response) => response,
         },
         Err(error) => map_core_err(error),
+    }
+}
+
+#[cfg(test)]
+mod file_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn file_rpc_keeps_wire_shape_and_decodes_into_the_guarded_buffer() {
+        let response = file_response(vec![0, 255, 1]);
+        assert_eq!(response.result, Some(json!({"contentB64":"AP8B","size":3})));
+        let write: VaultFsWriteParams = serde_json::from_value(json!({
+            "id":"fixture", "path":"/note", "contentB64":" AP8B "
+        }))
+        .unwrap();
+        assert_eq!(write.content.0, [0, 255, 1]);
+        let invalid = vault_fs_write_range(json!({
+            "id":"fixture", "path":"/note", "offset":0, "contentB64":"AP8B!!"
+        }));
+        assert_eq!(invalid.error.unwrap().code, "invalid_request");
     }
 }

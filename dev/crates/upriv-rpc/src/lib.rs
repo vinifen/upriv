@@ -70,13 +70,21 @@ pub struct RpcResponse {
     pub error: Option<RpcErrorBody>,
 }
 
+/// Wipe the whole allocation in bulk, including spare capacity. The generic
+/// Vec implementation wipes elements one by one, costly for large RPC lines.
+pub fn wipe_rpc_string(text: &mut String) {
+    use zeroize::Zeroize;
+    let mut bytes = std::mem::take(text).into_bytes();
+    bytes.clear();
+    bytes.spare_capacity_mut().zeroize();
+}
+
 /// Overwrite every JSON string leaf in `value` in place before it is dropped,
 /// so responses that carry sensitive text (such as a generated password) do
 /// not leave plaintext strings in freed heap memory.
 pub fn zeroize_json_value(value: &mut Value) {
-    use zeroize::Zeroize;
     match value {
-        Value::String(text) => text.zeroize(),
+        Value::String(text) => wipe_rpc_string(text),
         Value::Array(items) => {
             for item in items {
                 zeroize_json_value(item);

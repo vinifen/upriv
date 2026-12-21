@@ -100,9 +100,14 @@ export function useOpenTabContents({
   const disposedRef = useRef(false);
 
   useEffect(() => {
+    const reads = inFlightRef.current;
     disposedRef.current = false;
     return () => {
       disposedRef.current = true;
+      // A pending read or a retained editor callback can outlive the vault.
+      reads.clear();
+      contentsRef.current = {};
+      recentRef.current = [];
     };
   }, []);
 
@@ -176,6 +181,7 @@ export function useOpenTabContents({
    */
   const reload = useCallback(
     (skip?: ReadonlySet<string>): Promise<void> => {
+      if (disposedRef.current) return Promise.resolve();
       const needed = neededKeyRef.current
         .split("\0")
         .filter(

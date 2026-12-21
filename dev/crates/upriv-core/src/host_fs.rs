@@ -2075,6 +2075,9 @@ pub(crate) mod test_bridge {
         root: Mutex<PathBuf>,
         /// Every op answers `unavailable`, like a pulled drive.
         pub(crate) unreachable: AtomicBool,
+        /// A read-only open shows the same bytes under another file identity
+        /// than a read-write one, as a phone's provider can.
+        pub(crate) read_only_apart: AtomicBool,
         pub(crate) stats: AtomicU32,
         pub(crate) opens: AtomicU32,
         /// Truncating opens of a file that already existed.
@@ -2092,6 +2095,7 @@ pub(crate) mod test_bridge {
                 base: base.to_path_buf(),
                 root: Mutex::new(address_path(base, rel)),
                 unreachable: AtomicBool::new(false),
+                read_only_apart: AtomicBool::new(false),
                 stats: AtomicU32::new(0),
                 opens: AtomicU32::new(0),
                 truncated_in_place: AtomicU32::new(0),
@@ -2122,6 +2126,15 @@ pub(crate) mod test_bridge {
         } else {
             base.join(rel)
         }
+    }
+
+    /// The bytes of `path` in a file of their own.
+    fn copy_apart(path: &Path) -> std::io::Result<std::fs::File> {
+        use std::io::Seek;
+        let mut apart = tempfile::tempfile()?;
+        std::io::copy(&mut std::fs::File::open(path)?, &mut apart)?;
+        apart.rewind()?;
+        Ok(apart)
     }
 
     impl SafBridge for TempBridge {
@@ -2274,7 +2287,12 @@ pub(crate) mod test_bridge {
                         .truncate(truncate)
                         .create(create)
                         .create_new(create_new);
-                    match opts.open(&path) {
+                    let opened = if !write && self.read_only_apart.load(Ordering::Relaxed) {
+                        copy_apart(&path)
+                    } else {
+                        opts.open(&path)
+                    };
+                    match opened {
                         Ok(file) => {
                             #[cfg(unix)]
                             let fd = {
@@ -2457,6 +2475,34 @@ mod tests {
         assert_eq!(mode_of(&shared.join("one")), 0o700);
         assert_eq!(mode_of(&leaf), 0o700);
         super::create_dir_all_private(&leaf).unwrap();
+    }
+
+    #[test]
+    fn bridge_partial_identity_reopens_without_truncating_and_rejects_replacement() {
+        use crate::paths::{open_nofollow, NofollowMode};
+        use crate::runtime_state::PartialIdentity;
+
+        let _guard = TEST_MOUNT.lock().unwrap();
+        let mounted = Mounted::new();
+        let path = Path::new(SAF_DATA_FOLDER).join("backup.zip.partial");
+        let local = mounted.root().join("backup.zip.partial");
+        assert!(matches!(
+            PartialIdentity::identity_mode(&local),
+            NofollowMode::Read
+        ));
+        assert!(matches!(
+            PartialIdentity::identity_mode(&path),
+            NofollowMode::ReadWrite
+        ));
+        let file = open_nofollow(&path, NofollowMode::CreateNew).unwrap();
+        let proof = PartialIdentity::capture(&path, &file).unwrap();
+        drop(file);
+        std::fs::write(&local, b"original").unwrap();
+        assert!(proof.matches(&path));
+        assert_eq!(std::fs::read(&local).unwrap(), b"original");
+        std::fs::rename(&local, mounted.root().join("aside")).unwrap();
+        std::fs::write(&local, b"replaced").unwrap();
+        assert!(!proof.matches(&path));
     }
 
     #[test]
@@ -2839,7 +2885,8 @@ mode = "encrypted"
         assert!(!super::is_bridge_path(&escaped_logical));
     }
 
-    /// A second tree mounted at its own root, dropped with the value.
+    /// A second tree mounted at its own root, dropped with the value. Its
+    /// read-only opens show another file identity, as a phone's can.
     struct TreeMounted {
         dir: tempfile::TempDir,
         uri: String,
@@ -2849,7 +2896,9 @@ mode = "encrypted"
     impl TreeMounted {
         fn new(tree_uri: &str) -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let root = super::mount_tree(tree_uri, Arc::new(TempBridge::new(dir.path())));
+            let bridge = TempBridge::new(dir.path());
+            bridge.read_only_apart.store(true, Ordering::Relaxed);
+            let root = super::mount_tree(tree_uri, Arc::new(bridge));
             Self {
                 dir,
                 uri: tree_uri.to_string(),

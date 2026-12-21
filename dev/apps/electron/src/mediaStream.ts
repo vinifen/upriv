@@ -228,7 +228,7 @@ export function rangeBytes(reply: unknown): Uint8Array {
  * A response body over `[start, end)` of a file, read only when its reader
  * wants more, at most {@link MEDIA_PULL_BYTES} at a time. It fails on a read
  * that fails or comes back short, and when `closed` fires; a read that lands
- * after that is dropped. Its errors name no file.
+ * after that is wiped. The reader hands over a fresh buffer for each pull.
  */
 export function rangeBody(
   read: (offset: number, length: number) => Promise<Uint8Array>,
@@ -272,8 +272,10 @@ export function rangeBody(
           controller.error(new Error("media read failed"));
           return;
         }
-        if (done) return;
-        if (bytes.length !== length) {
+        // Once enqueued the consumer owns the bytes. Only wipe discarded reads.
+        if (done || bytes.length !== length) {
+          bytes.fill(0);
+          if (done) return;
           finish();
           controller.error(new Error("media read failed"));
           return;

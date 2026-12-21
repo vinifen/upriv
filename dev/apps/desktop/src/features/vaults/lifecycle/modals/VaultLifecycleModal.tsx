@@ -27,7 +27,7 @@ interface VaultLifecycleModalProps {
   work?: VaultRowWork | null;
   /** Why the last try failed; a lack of RAM names its sizes. */
   verifyError?: ErrorMessage | null;
-  /** Prefill after a failed attempt — the field, not the session RAM map. */
+  /** Reopen an in-flight unlock with the password already entered. */
   initialPassword?: string;
   /**
    * Where the files will appear, when the step before the window looked it
@@ -53,9 +53,15 @@ interface VaultLifecycleModalProps {
  * folder is on; and the unlock effort its header states, which sets how long
  * the unlock takes.
  */
-export function VaultLifecycleModal({
+export function VaultLifecycleModal(props: VaultLifecycleModalProps) {
+  if (!props.open || !props.vault) return null;
+  return <UnlockDialog key={props.vault.id} {...props} vault={props.vault} />;
+}
+
+// The field belongs to this dialog only. A failed try keeps it editable, and
+// closing the dialog or switching vaults unmounts it with its local state.
+function UnlockDialog({
   vault,
-  open,
   submitting = false,
   pipelineStep = 0,
   work = null,
@@ -66,36 +72,25 @@ export function VaultLifecycleModal({
   onConfirm,
   onStop,
   onRebuild,
-}: VaultLifecycleModalProps) {
+}: VaultLifecycleModalProps & { vault: VaultListItem }) {
   const { t, locale } = useTranslation();
   const lifecycleService = useVaultLifecycleService();
   const passwordId = useId();
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(initialPassword ?? "");
   const [error, setError] = useState<string | null>(null);
-  const mode = vault?.storageMode ?? "encrypted";
+  const mode = vault.storageMode ?? "encrypted";
   const lookedUp = useUnlockedDestination(
     rpcVaultUnlockedDestination,
-    vault?.id ?? null,
+    vault.id,
     mode,
-    open && destination === null,
+    destination === null,
   );
   const folderAnswer = destination ?? lookedUp.answer;
-
-  useEffect(() => {
-    if (!open) {
-      setPassword("");
-      return;
-    }
-    setPassword(initialPassword ?? "");
-    setError(null);
-  }, [open, vault?.id, initialPassword]);
 
   useEffect(() => {
     if (!verifyError) return;
     setError(t(verifyError.key, verifyError.params));
   }, [t, verifyError]);
-
-  if (!open || !vault) return null;
 
   const handleConfirm = () => {
     if (!lifecycleService.validateLifecyclePassword(password)) {
@@ -116,7 +111,7 @@ export function VaultLifecycleModal({
 
   return (
     <Modal
-      open={open}
+      open
       title={t("unlock.title")}
       titleIcon="lock-open"
       contextTitle={vault.displayName}

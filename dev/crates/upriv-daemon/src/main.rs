@@ -57,7 +57,14 @@ use wire::{
     handle_request, heavy_lane, is_heavy_method, waits_before_lane, HeavyLane, WireIn, WireOut,
     SHUTDOWN_METHOD,
 };
-use zeroize::Zeroizing;
+
+struct WireLine(String);
+
+impl Drop for WireLine {
+    fn drop(&mut self) {
+        upriv_rpc::wipe_rpc_string(&mut self.0);
+    }
+}
 
 /// Reject absurdly large request lines before parsing them.
 ///
@@ -76,11 +83,11 @@ enum HeavyJob {
 }
 
 fn write_out(stdout: &Mutex<io::Stdout>, message: &WireOut) -> io::Result<()> {
-    let line = Zeroizing::new(serde_json::to_string(message)?);
+    let line = WireLine(serde_json::to_string(message)?);
     let mut guard = stdout
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    writeln!(guard, "{}", line.as_str())?;
+    writeln!(guard, "{}", line.0)?;
     guard.flush()
 }
 
@@ -264,14 +271,14 @@ fn run() -> io::Result<()> {
     for line in stdin.lock().lines() {
         // Lines carry passwords and file bytes; wipe each one when its iteration ends.
         let line = match line {
-            Ok(value) => Zeroizing::new(value),
+            Ok(value) => WireLine(value),
             Err(error) => {
                 log_stderr(format_args!("stdin read error: {error}"));
                 break;
             }
         };
 
-        let trimmed = line.trim();
+        let trimmed = line.0.trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -308,6 +315,8 @@ fn run() -> io::Result<()> {
             }
         };
 
+        // The parsed request now owns its strings. Wipe the wire copy before dispatch.
+        drop(line);
         match inbound {
             WireIn::Request { id, method, params } => {
                 if method == SHUTDOWN_METHOD {
