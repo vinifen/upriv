@@ -202,10 +202,6 @@ export function useVaultLifecycle({
     folderClass: PlainFolderClass | null;
   } | null>(null);
   const [folderConfirmBusy, setFolderConfirmBusy] = useState(false);
-  const [typedCredential, setTypedCredential] = useState<{
-    vaultId: string;
-    password: string;
-  } | null>(null);
   const credentialVerifyIdsRef = useRef(new Set<string>());
   /**
    * The password typed for each unlock still running, shown again in its
@@ -498,7 +494,6 @@ export function useVaultLifecycle({
             }
           }
           unlockRetainPasswordsRef.current.delete(vaultId);
-          setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
           const opened = openedRef.current.get(vaultId);
           openedRef.current.delete(vaultId);
@@ -555,7 +550,6 @@ export function useVaultLifecycle({
             if (lifecycleRequestRef.current?.vaultId === vaultId) {
               setCredentialError(message);
             } else {
-              setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
               const name =
                 vaultsRef.current.find((item) => item.id === vaultId)?.displayName ?? vaultId;
               showToast(
@@ -571,7 +565,6 @@ export function useVaultLifecycle({
           if (lifecycleRequestRef.current?.vaultId === vaultId) {
             setCredentialError(null);
           }
-          setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
           handlePipelineError(vaultId, "open", errorI18nKey);
         },
@@ -581,7 +574,6 @@ export function useVaultLifecycle({
           clearCredentialVerify(vaultId);
           unlockRetainPasswordsRef.current.delete(vaultId);
           lifecycleService.clearPasswordInSession(vaultId);
-          setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) {
             setCredentialBusy(false);
             setCredentialError(null);
@@ -813,7 +805,6 @@ export function useVaultLifecycle({
               setCredentialError(null);
             }
           }
-          setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
           releaseClosedSession(vaultId);
           const summary = plainCloseRef.current.get(vaultId) ?? null;
@@ -915,7 +906,6 @@ export function useVaultLifecycle({
             if (lifecycleRequestRef.current?.vaultId === vaultId) {
               setCredentialError(message);
             } else {
-              setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
               const name =
                 vaultsRef.current.find((item) => item.id === vaultId)?.displayName ?? vaultId;
               showToast(
@@ -928,7 +918,6 @@ export function useVaultLifecycle({
           if (lifecycleRequestRef.current?.vaultId === vaultId) {
             setCredentialError(null);
           }
-          setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
           handlePipelineError(vaultId, "close", errorI18nKey);
           if (source === "auto_close") reportIdleCloseFailureRef.current(vaultId);
@@ -1404,7 +1393,6 @@ export function useVaultLifecycle({
       }
       submittingRef.current = true;
       lifecycleService.setPasswordInSession(vaultId, password);
-      setTypedCredential({ vaultId, password });
       unlockRetainPasswordsRef.current.set(vaultId, password);
       setCredentialError(null);
       setCredentialBusy(true);
@@ -1415,7 +1403,6 @@ export function useVaultLifecycle({
       if (!started) {
         clearCredentialVerify(vaultId);
         unlockRetainPasswordsRef.current.delete(vaultId);
-        setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
         setCredentialBusy(false);
         lifecycleService.clearPasswordInSession(vaultId);
         showToast(t("toast.pipeline_busy"));
@@ -1521,11 +1508,8 @@ export function useVaultLifecycle({
       } else {
         lifecycleService.clearPasswordInSession(modalVaultId);
         unlockRetainPasswordsRef.current.delete(modalVaultId);
-        setTypedCredential((current) => (current?.vaultId === modalVaultId ? null : current));
       }
       clearCredentialVerify(modalVaultId);
-    } else if (modalVaultId) {
-      setTypedCredential((current) => (current?.vaultId === modalVaultId ? null : current));
     }
     setCredentialBusy(false);
     setCredentialError(null);
@@ -1633,12 +1617,9 @@ export function useVaultLifecycle({
     openWithPassword,
     cancelClosingHold: closingHold.cancel,
     credentialBusy,
-    credentialFieldPassword:
-      lifecycleVault && typedCredential?.vaultId === lifecycleVault.id
-        ? typedCredential.password
-        : lifecycleVault
-          ? unlockRetainPasswordsRef.current.get(lifecycleVault.id)
-          : undefined,
+    credentialFieldPassword: lifecycleVault
+      ? unlockRetainPasswordsRef.current.get(lifecycleVault.id)
+      : undefined,
     credentialPipelineStep:
       pipeline.run && lifecycleRequest && pipeline.run.vaultId === lifecycleRequest.vaultId
         ? pipeline.run.activeStep

@@ -29,6 +29,7 @@ type WireOutEvent = { type: "event"; name: string; payload: unknown };
 type WireOutMessage = WireOutReady | WireOutResponse | WireOutEvent;
 
 type PendingRequest = {
+  line: string | null;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   /** `null` when `timeoutMs <= 0` (no deadline). */
@@ -412,7 +413,7 @@ export async function startDaemon(): Promise<DaemonConnection> {
       const parsed = parseDaemonStdoutLine(line);
       if (parsed == null) {
         if (line.trim()) {
-          console.error("[upriv-daemon] non-JSON stdout line:", line);
+          console.error("[upriv-daemon] invalid stdout message");
         }
         return;
       }
@@ -558,6 +559,8 @@ export async function daemonRpc<T>(
 
   const id = connection.nextRequestId++;
   const result = await new Promise<unknown>((resolve, reject) => {
+    // Serialize before registering a timer so invalid params leave nothing pending.
+    const line = JSON.stringify({ type: "request", id, method, params });
     // `timeoutMs <= 0` = no deadline (same contract as renderer `invoke`).
     const timer = shouldArmRpcTimeout(timeoutMs)
       ? setTimeout(() => {
@@ -566,10 +569,16 @@ export async function daemonRpc<T>(
         }, timeoutMs)
       : null;
 
-    connection.pending.set(id, { resolve, reject, timer });
-    const line = JSON.stringify({ type: "request", id, method, params });
+    connection.pending.set(id, { resolve, reject, timer, line });
+    // Queue only the id. A timeout or disconnect drops unsent data immediately.
     connection.writeChain = connection.writeChain
-      .then(() => writeLine(connection, line))
+      .then(() => {
+        const pending = connection.pending.get(id);
+        if (!pending?.line) return;
+        const request = pending.line;
+        pending.line = null;
+        return writeLine(connection, request);
+      })
       .catch((error: unknown) => {
         if (timer != null) clearTimeout(timer);
         connection.pending.delete(id);

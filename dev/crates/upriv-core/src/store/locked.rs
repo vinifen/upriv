@@ -20,6 +20,22 @@ use std::ptr::{self, NonNull};
 
 use zeroize::Zeroize;
 
+// One diagnostic per protection per process, even if every key allocation fails.
+// Only fixed labels go to stderr. Logging must work before app initialization.
+macro_rules! protection_failed {
+    ($name:literal) => {{
+        use std::io::Write;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let _ = writeln!(
+                std::io::stderr(),
+                "upriv-core: memory_protection_unavailable {}",
+                $name
+            );
+        });
+    }};
+}
+
 /// Best-effort process memory hardening for long-running vault processes
 /// (`upriv-daemon`): disable core dumps and block non-root debugger attach.
 pub fn harden_process_memory() {
@@ -29,17 +45,23 @@ pub fn harden_process_memory() {
             rlim_cur: 0,
             rlim_max: 0,
         };
-        let _ = libc::setrlimit(libc::RLIMIT_CORE, &zero);
+        if libc::setrlimit(libc::RLIMIT_CORE, &zero) != 0 {
+            protection_failed!("setrlimit");
+        }
     }
 
     #[cfg(target_os = "linux")]
     unsafe {
-        let _ = libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 {
+            protection_failed!("prctl");
+        }
     }
 
     #[cfg(all(target_os = "macos", not(debug_assertions)))]
     unsafe {
-        let _ = libc::ptrace(libc::PT_DENY_ATTACH, 0, ptr::null_mut(), 0);
+        if libc::ptrace(libc::PT_DENY_ATTACH, 0, ptr::null_mut(), 0) != 0 {
+            protection_failed!("ptrace");
+        }
     }
 
     #[cfg(windows)]
@@ -174,7 +196,9 @@ fn try_alloc_mapped<T: Zeroize>(value: T) -> Result<Backing<T>, T> {
     let locked = unsafe { libc::mlock(raw, map_len) == 0 };
     #[cfg(target_os = "linux")]
     unsafe {
-        let _ = libc::madvise(raw, map_len, libc::MADV_DONTDUMP);
+        if libc::madvise(raw, map_len, libc::MADV_DONTDUMP) != 0 {
+            protection_failed!("madvise");
+        }
     }
     let typed = raw.cast::<T>();
     // SAFETY: `raw` is page-aligned (>= align_of::<T>()), writable, and >= size_of::<T>().
@@ -244,12 +268,15 @@ impl<T: Zeroize> LockedPage<T> {
             Ok(mapped) => mapped,
             Err(fallback) => Backing::Heap(Box::new(fallback)),
         };
-        Self { backing }
+        let page = Self { backing };
+        if !page.is_locked() {
+            protection_failed!("key_page_lock");
+        }
+        page
     }
 
     /// True when the backing OS page is actively pinned in RAM (`mlock` / `VirtualLock`).
-    #[cfg(test)]
-    pub(crate) fn is_locked(&self) -> bool {
+    fn is_locked(&self) -> bool {
         match &self.backing {
             #[cfg(any(unix, windows))]
             Backing::Mapped { locked, .. } => *locked,

@@ -102,6 +102,9 @@ export interface LiveVaultFileSystemRpc {
 }
 
 function b64ToBytes(b64: string): Uint8Array {
+  // Electron decodes directly into owned bytes. Hermes may only provide atob.
+  const arrays = Uint8Array as Uint8ArrayConstructor & { fromBase64?(input: string): Uint8Array };
+  if (arrays.fromBase64) return arrays.fromBase64(b64);
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -110,11 +113,13 @@ function b64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-function bytesToB64(bytes: Uint8Array): string {
+function bytesToB64(bytes: Uint8Array & { toBase64?(): string }): string {
+  if (bytes.toBase64) return bytes.toBase64();
   const chunk = 0x8000;
   let binary = "";
   for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...Array.from(bytes.subarray(i, i + chunk)));
+    // Pass the view directly, avoiding a second array of byte values.
+    binary += Reflect.apply(String.fromCharCode, null, bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
 }
@@ -122,17 +127,6 @@ function bytesToB64(bytes: Uint8Array): string {
 function b64ByteLength(b64: string): number {
   const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
   return (b64.length / 4) * 3 - padding;
-}
-
-function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
-  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 function dataUrlPayload(content: string): string | null {
@@ -178,26 +172,39 @@ function previewKind(path: string): PreviewKind {
   return "text";
 }
 
-async function readAllBytes(
+async function readText(
   rpc: LiveVaultFileSystemRpc,
   id: string,
   path: string,
   maxBytes?: number,
-): Promise<Uint8Array> {
+): Promise<VaultFileContent> {
   const chunks: Uint8Array[] = [];
-  let offset = 0;
-  for (;;) {
-    const read = await rpc.readRange(id, path, offset, VAULT_FS_INLINE_CHUNK_BYTES);
-    const bytes = b64ToBytes(read.contentB64);
-    if (bytes.byteLength === 0) break;
-    if (maxBytes != null && offset + bytes.byteLength > maxBytes) {
-      throw new FilePreviewTooLargeError();
+  let joined: Uint8Array | undefined;
+  let total = 0;
+  try {
+    for (;;) {
+      const read = await rpc.readRange(id, path, total, VAULT_FS_INLINE_CHUNK_BYTES);
+      const bytes = b64ToBytes(read.contentB64);
+      if (!bytes.length) break;
+      chunks.push(bytes);
+      total += bytes.length;
+      if (maxBytes != null && total > maxBytes) throw new FilePreviewTooLargeError();
+      if (bytes.length < VAULT_FS_INLINE_CHUNK_BYTES) break;
     }
-    chunks.push(bytes);
-    offset += bytes.byteLength;
-    if (bytes.byteLength < VAULT_FS_INLINE_CHUNK_BYTES) break;
+    if (chunks.length === 1) return textFromBytes(path, chunks[0]);
+
+    // Decode once so UTF-8 characters spanning two reads stay intact.
+    joined = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      joined.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return textFromBytes(path, joined);
+  } finally {
+    joined?.fill(0);
+    for (const chunk of chunks) chunk.fill(0);
   }
-  return concatBytes(chunks);
 }
 
 /**
@@ -230,10 +237,15 @@ async function writeAllBytes(
   path: string,
   bytes: Uint8Array,
 ): Promise<number> {
-  return writeAllBytesFromSource(rpc, id, path, {
-    size: bytes.byteLength,
-    slice: async (start, end) => bytes.subarray(start, end),
-  });
+  // Only bytesForWrite transfers ownership. Imported sources may lend views.
+  try {
+    return await writeAllBytesFromSource(rpc, id, path, {
+      size: bytes.byteLength,
+      slice: async (start, end) => bytes.subarray(start, end),
+    });
+  } finally {
+    bytes.fill(0);
+  }
 }
 
 async function writeAllBytesFromSource(
@@ -314,7 +326,7 @@ export function createLiveVaultFileSystemService(
           return { language: "image", content: imageDataUrlFromBase64(b64, path) };
         }
         const maxBytes = isInternalVaultPath(path) ? undefined : VAULT_FS_PREVIEW_MAX_BYTES;
-        return textFromBytes(path, await readAllBytes(rpc, vaultId, path, maxBytes));
+        return await readText(rpc, vaultId, path, maxBytes);
       } catch (error) {
         if (isRpcError(error) && error.code === VAULT_ERROR_CODES.PATH_NOT_FOUND) {
           return null;

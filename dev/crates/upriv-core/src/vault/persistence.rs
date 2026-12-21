@@ -96,7 +96,10 @@ pub(super) fn remove_backup_folder_if_empty(dir: &Path) {
 }
 
 pub(super) fn backup_file_key(path: &Path) -> std::io::Result<[u64; 3]> {
-    let file = paths::open_nofollow(path, paths::NofollowMode::Read)?;
+    let file = paths::open_nofollow(
+        path,
+        crate::runtime_state::PartialIdentity::identity_mode(path),
+    )?;
     Ok(crate::runtime_state::PartialIdentity::capture(path, &file)?.file_key())
 }
 

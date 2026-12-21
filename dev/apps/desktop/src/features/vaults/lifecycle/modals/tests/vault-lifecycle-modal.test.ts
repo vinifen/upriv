@@ -119,3 +119,27 @@ describe("VaultLifecycleModal before the password", () => {
     expect(screen.queryByRole("button", { name: "unlock.rebuild" })).toBeNull();
   });
 });
+
+it("keeps the retry field local to the current unlock dialog", () => {
+  const dialog = (vault: VaultListItem, open: boolean, initialPassword?: string) =>
+    createElement(VaultLifecycleModal, {
+      vault,
+      open,
+      initialPassword,
+      destination: { outcome: "off" },
+      onClose: vi.fn(),
+      onConfirm: vi.fn(),
+      onStop: vi.fn(),
+      onRebuild: vi.fn(),
+    });
+  const view = render(dialog(NOTES, true, "retry"));
+  view.rerender(dialog(NOTES, true));
+  expect(screen.getByDisplayValue("retry")).toBeTruthy();
+  view.rerender(dialog({ ...NOTES, id: "other" }, true));
+  expect(screen.queryByDisplayValue("retry")).toBeNull();
+  view.rerender(dialog(NOTES, true, "reopened"));
+  expect(screen.getByDisplayValue("reopened")).toBeTruthy();
+  view.rerender(dialog(NOTES, false));
+  view.rerender(dialog(NOTES, true));
+  expect(screen.queryByDisplayValue("reopened")).toBeNull();
+});

@@ -77,7 +77,10 @@ pub(super) fn move_with_sync(
                     return Err(UprivError::VaultPathNotFound(key.clone()));
                 }
                 ensure_backups_not_read(vault, std::slice::from_ref(&src))?;
-                let (input, metadata) = super::super::zip_io::open_regular_nofollow(&src)?;
+                let (input, metadata) = crate::paths::open_nofollow_with_metadata(
+                    &src,
+                    PartialIdentity::identity_mode(&src),
+                )?;
                 let status = check_target(
                     vault,
                     &target,

@@ -31,11 +31,18 @@ export function descendantPids(root: number, procDir = "/proc"): number[] {
  * passed over.
  */
 export function keepMemoryOutOfCrashDumps(root: number, procDir = "/proc"): void {
-  for (const pid of [root, ...descendantPids(root, procDir)]) {
+  let children: number[] = [];
+  try {
+    children = descendantPids(root, procDir);
+  } catch {
+    console.warn("upriv: cannot enumerate child processes for dump filtering");
+  }
+  for (const pid of [root, ...children]) {
     try {
       fs.writeFileSync(path.join(procDir, String(pid), "coredump_filter"), "0");
     } catch {
-      // Gone, or not this user's.
+      // Children may already be gone or have disabled dumps themselves.
+      if (pid === root) console.warn("upriv: main process dump filter unavailable");
     }
   }
 }

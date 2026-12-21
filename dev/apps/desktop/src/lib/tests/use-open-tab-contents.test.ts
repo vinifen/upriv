@@ -50,6 +50,31 @@ function renderContents(
 const text = (content: string): VaultFileContent => ({ language: "text", content });
 
 describe("useOpenTabContents", () => {
+  it("releases cached text and ignores late reads after the vault unmounts", async () => {
+    let finish!: (value: VaultFileContent) => void;
+    const late = new Promise<VaultFileContent>((resolve) => {
+      finish = resolve;
+    });
+    const fs = fsReading((path) => (path === "/a.md" ? Promise.resolve(text("draft")) : late));
+    const open = { openTabs: ["/a.md", "/b.md"] };
+    const view = renderContents(fs, workspaceWith({ ...open, activeTabPath: "/a.md" }));
+    const { contentOf, reload } = view.result.current;
+    await waitFor(() => expect(contentOf("/a.md")?.state).toBe("loaded"));
+    view.rerender({
+      workspace: workspaceWith({ ...open, activeTabPath: "/b.md" }),
+      imports: NO_IMPORTS,
+    });
+    await waitFor(() => expect(fs.getFileContent).toHaveBeenCalledTimes(2));
+    view.unmount();
+    await act(async () => {
+      finish(text("late"));
+      await reload();
+    });
+    expect(contentOf("/a.md")).toBeUndefined();
+    expect(contentOf("/b.md")).toBeUndefined();
+    expect(fs.getFileContent).toHaveBeenCalledTimes(2);
+  });
+
   it("reads the tab on screen, and a tab shown before is not read again", async () => {
     const fs = fsReading(async (path) => text(`text of ${path}`));
     const open = { openTabs: ["/a.md", "/b.md", "/c.md"] };

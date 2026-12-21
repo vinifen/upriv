@@ -141,7 +141,9 @@ class VaultRangeTransport extends PDFDataRangeTransport {
   override requestDataRange(begin: number, end: number): void {
     readCoveringRange(this.read, begin, end, this.length).then(
       (chunk) => {
-        if (!this.#aborted) this.onDataRange(begin, chunk);
+        // readCoveringRange returns a fresh copy. Only PDF.js owns delivered data.
+        if (this.#aborted) chunk.fill(0);
+        else this.onDataRange(begin, chunk);
       },
       (error: unknown) => {
         if (!this.#aborted) this.onReadFailed(error);

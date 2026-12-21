@@ -116,6 +116,27 @@ describe("FileManagerProvider", () => {
     expect(result.current.shell.entries).toEqual([]);
   });
 
+  it("reopens without previous drafts and preserves another vault's draft", () => {
+    const { result } = renderFileManager();
+    act(() => {
+      for (const vault of [notes, work]) {
+        result.current.controller.openFromVault(vault);
+        result.current.controller.dispatchWorkspace(vault.id, {
+          type: "set_editor_draft",
+          path: "/a.md",
+          content: vault.id,
+        });
+      }
+    });
+    expect(result.current.notesEntry?.workspace.editorDrafts["/a.md"]).toBe("notes");
+    act(() => {
+      result.current.controller.purgeForVaultClose("notes");
+      result.current.controller.openFromVault(notes);
+    });
+    expect(result.current.notesEntry?.workspace.editorDrafts).toEqual({});
+    expect(result.current.workEntry?.workspace.editorDrafts["/a.md"]).toBe("work");
+  });
+
   it("does not draw the dock again while a vault's text changes", () => {
     const { result, renders } = countRenders(useFileManagerShell);
     act(() => result.current.controller.openFromVault(notes));

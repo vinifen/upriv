@@ -90,6 +90,7 @@ pub fn invoke(method: String, params_json: String) -> String {
         }
     };
 
+    drop(params_json);
     let name = method.clone();
     let mut response = catch_unwind(AssertUnwindSafe(|| {
         handle_rpc(RpcRequest { method, params })

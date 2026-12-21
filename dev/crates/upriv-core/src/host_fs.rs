@@ -2460,6 +2460,34 @@ mod tests {
     }
 
     #[test]
+    fn bridge_partial_identity_reopens_without_truncating_and_rejects_replacement() {
+        use crate::paths::{open_nofollow, NofollowMode};
+        use crate::runtime_state::PartialIdentity;
+
+        let _guard = TEST_MOUNT.lock().unwrap();
+        let mounted = Mounted::new();
+        let path = Path::new(SAF_DATA_FOLDER).join("backup.zip.partial");
+        let local = mounted.root().join("backup.zip.partial");
+        assert!(matches!(
+            PartialIdentity::identity_mode(&local),
+            NofollowMode::Read
+        ));
+        assert!(matches!(
+            PartialIdentity::identity_mode(&path),
+            NofollowMode::ReadWrite
+        ));
+        let file = open_nofollow(&path, NofollowMode::CreateNew).unwrap();
+        let proof = PartialIdentity::capture(&path, &file).unwrap();
+        drop(file);
+        std::fs::write(&local, b"original").unwrap();
+        assert!(proof.matches(&path));
+        assert_eq!(std::fs::read(&local).unwrap(), b"original");
+        std::fs::rename(&local, mounted.root().join("aside")).unwrap();
+        std::fs::write(&local, b"replaced").unwrap();
+        assert!(!proof.matches(&path));
+    }
+
+    #[test]
     fn private_folders_in_a_tree_are_made_through_its_bridge() {
         let _guard = TEST_MOUNT.lock().unwrap();
         let mounted = Mounted::new();

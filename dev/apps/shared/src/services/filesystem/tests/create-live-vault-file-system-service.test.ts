@@ -284,6 +284,7 @@ describe("createLiveVaultFileSystemService", () => {
       size: payload.byteLength,
       slice: async (start, end) => payload.subarray(start, end),
     });
+    expect(payload.every((byte) => byte === 7)).toBe(true);
     expect(write).not.toHaveBeenCalled();
     expect(writeRange).toHaveBeenCalled();
     expect(truncate).toHaveBeenCalledWith("v", "/demo.mkv", payload.byteLength);
@@ -586,5 +587,101 @@ describe("tree listings", () => {
       }),
     );
     await expect(refused.copyText("notes", "secret")).rejects.toBe(none);
+  });
+});
+
+describe("temporary file bytes", () => {
+  it.each(["hello", "\xff"])(
+    "wipes the input after decoding, including invalid UTF-8 (%s)",
+    async (binary) => {
+      const fs = createLiveVaultFileSystemService(
+        rpcStub({
+          readRange: async () => ({ contentB64: btoa(binary) }),
+        }),
+      );
+      const decode = vi.spyOn(TextDecoder.prototype, "decode");
+      try {
+        const result = fs.getFileContent("v", "/note.txt");
+        if (binary === "hello") await expect(result).resolves.toMatchObject({ content: binary });
+        else await expect(result).rejects.toThrow(TypeError);
+        expect(decode.mock.calls[0][0]).toEqual(new Uint8Array(binary.length));
+      } finally {
+        decode.mockRestore();
+      }
+    },
+  );
+
+  it.each([false, true])("wipes encoded editor bytes after write (failure: %s)", async (fail) => {
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({
+        write: async (_id, _path, content) => {
+          expect(atob(content)).toBe("hello");
+          if (fail) throw new Error("cancelled");
+          return 1;
+        },
+      }),
+    );
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      const result = fs.setFileContent("v", "/note.txt", "hello");
+      if (fail) await expect(result).rejects.toThrow("cancelled");
+      else await expect(result).resolves.toBe(1);
+      expect(encode.mock.results[0].value).toEqual(new Uint8Array(5));
+    } finally {
+      encode.mockRestore();
+    }
+  });
+
+  it("drops partial bytes on a failed second read", async () => {
+    const first = btoa("x".repeat(VAULT_FS_INLINE_CHUNK_BYTES));
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({
+        readRange: async (_id, _path, offset) => {
+          if (offset) throw new Error("cancelled");
+          return { contentB64: first };
+        },
+      }),
+    );
+    const fill = vi.spyOn(Uint8Array.prototype, "fill");
+    try {
+      await expect(fs.getFileContent("v", "/note.txt")).rejects.toThrow("cancelled");
+      const chunk = fill.mock.instances.find(
+        (bytes) => bytes.length === VAULT_FS_INLINE_CHUNK_BYTES,
+      );
+      expect(chunk?.every((byte) => byte === 0)).toBe(true);
+    } finally {
+      fill.mockRestore();
+    }
+  });
+
+  it("preserves a UTF-8 character split between two reads", async () => {
+    const prefix = "a".repeat(VAULT_FS_INLINE_CHUNK_BYTES - 1);
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({
+        readRange: async (_id, _path, offset) => ({
+          contentB64: btoa(offset ? "\x82\xac" : prefix + "\xe2"),
+        }),
+      }),
+    );
+    const file = await fs.getFileContent("v", "/note.txt");
+    expect(file?.content === prefix + "€").toBe(true);
+  });
+
+  it("never wipes a borrowed view, including a failed import", async () => {
+    const input = Uint8Array.of(1, 2, 3, 4);
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({
+        write: async () => {
+          throw new Error("cancelled");
+        },
+      }),
+    );
+    await expect(
+      fs.importFileFromBytes("v", "/", "test.bin", {
+        size: 2,
+        slice: async () => input.subarray(1, 3),
+      }),
+    ).rejects.toThrow("cancelled");
+    expect(input).toEqual(Uint8Array.of(1, 2, 3, 4));
   });
 });

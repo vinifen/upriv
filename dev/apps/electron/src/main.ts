@@ -488,6 +488,7 @@ async function createWindow(): Promise<void> {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: isDev,
       // No text of the window goes to a spellchecker, Chromium's or the system's.
       spellcheck: false,
     },
