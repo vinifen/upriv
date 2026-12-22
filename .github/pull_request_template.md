@@ -6,7 +6,7 @@
 
 ## Changes
 
-<!-- What changed, in bullets. In a large PR, start with the area, like "**Mobile:** backups finish". Delete if the summary says it all. -->
+<!-- What changed, in bullets. In a large PR, start with the area, like "**Area:** what changed". Delete if the summary says it all. -->
 
 ## Notes
 
