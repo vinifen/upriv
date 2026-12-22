@@ -70,4 +70,4 @@ Merge into **`main`** (merge commit, tag) **and** into **`develop`**. If the bug
 
 - Name branches for the **work**, not for the tool. Never `cursor/…`, `claude/…`, `grok/…`, `copilot/…`.
 - Start branches from `develop`, or from `main` only for a hotfix.
-- Open a PR into `main` only when the human says to launch a version ([PULL-REQUESTS.md](PULL-REQUESTS.md#target-branch)).
+- `release/…` and `hotfix/…` go into `main`, but only when the human says to launch ([PULL-REQUESTS.md](PULL-REQUESTS.md#target-branch)).

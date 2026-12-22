@@ -54,7 +54,7 @@ flowchart LR
 | Commit subject | `type(scope): imperative summary` — entire first line ≤ **120** chars; no emoji, no special characters (ASCII) |
 | Commit author | Git `user.name` / `user.email`: **local if set, else global** — never an AI as author or co-author |
 | PR into `develop` | squash |
-| PR into `main` | only when the maintainer says to launch a version; merge commit (no squash) |
+| PR into `main` | `release/…` and `hotfix/…`, only when the maintainer says to launch; merge commit (no squash) |
 | Language | English |
 
 **Types:** `feat` `fix` `docs` `style` `refactor` `perf` `test` `chore` `infra` `revert` `release` `hotfix`

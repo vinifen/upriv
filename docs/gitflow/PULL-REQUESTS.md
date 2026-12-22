@@ -9,7 +9,7 @@
 
 `main` is GitHub's default branch, so the site suggests it as the base of a new PR, and `gh pr create` uses it when no base is given. Choose **`develop`** (`--base develop`).
 
-A PR into **`main`** publishes a version. It opens only when the maintainer says to launch, whatever the branch is called. Until then everything goes into `develop`, a new version number included.
+`release/…` and `hotfix/…` go into **`main`**, but only when the maintainer says to launch: a PR into `main` publishes a version. Everything else goes into `develop`, a version change that is not a launch included.
 
 The squash commit subject should be the **PR title** (same `type(scope): summary` shape as [COMMITS.md](COMMITS.md)).
 
