@@ -30,7 +30,7 @@ Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md)
 | Section | What to write |
 |---------|----------------|
 | **Summary** | What this is about and why, in a few bullets. The issue, if any (`#N`) |
-| **Changes** | What changed, in bullets. In a large PR, start each bullet with its area in bold. Leave the section out when the summary says it all |
+| **Changes** | What changed, usually in bullets. Use a table, a code block, or any other Markdown when needed. In a large PR, start each bullet with its area in bold. Leave the section out when the summary says it all |
 | **Notes** | Optional. Anything else that helps: what the change does not do yet, related issues or PRs, links, a short explanation. Leave the section out when empty. An explanation people will need again goes in the docs |
 
 CI runs `./r c` on every PR and shows the result, so the body has no section for tests. No passwords, keys, or vault material in the diff.
