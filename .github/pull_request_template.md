@@ -2,11 +2,11 @@
 
 ## Summary
 
-<!-- Up to 3 bullets, for whoever reads this in the future: the reason, what this does about it, and the issue, if any (#N). -->
+<!-- What this is about and why, in a few bullets. The issue, if any (#N). -->
 
 ## Changes
 
-<!-- One bullet per change in behavior, not per file. Only what this PR really does. In a large PR, start with the area, like "**Mobile:** backups finish". Delete if the summary says it all. -->
+<!-- What changed, in bullets. In a large PR, start with the area, like "**Mobile:** backups finish". Delete if the summary says it all. -->
 
 ## Notes
 
