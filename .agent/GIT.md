@@ -107,10 +107,11 @@ Only when asked.
 
 Title: `type(scope): imperative summary` (same as commits; entire title ≤ 120 characters).
 
-Body: answer the two questions of [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
+Body: fill [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
 
-- **Why:** the reason, for whoever reads this in the future, in 1 to 3 sentences. If it answers an issue, name it: `#N`. GitHub ignores `Fixes` in a PR into `develop`, so that word goes in the commit.
+- **Why:** the reason, for whoever reads this in the future, in 1 to 3 sentences.
 - **What changed:** bullets on what behaves differently, not a file list. What the change does not do yet goes here too, as a fact.
+- **Related** (optional): the issue this answers (`#N`), other PRs, docs, or pages, each with a few words on why it matters. With nothing to link, leave the section out; never write `N/A`. GitHub ignores `Fixes` in a PR into `develop`, so that word goes in the commit.
 
 Tell the human in the chat what you ran and what nobody has checked yet, and never say something ran when it did not. Keep that out of the PR: it would still say so after someone checked.
 

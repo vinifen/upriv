@@ -21,16 +21,17 @@ type(scope): short imperative summary
 
 Same types/scopes as commits. Entire title ≤ **120 characters** (same cap as the commit subject). No emoji, no special characters. No “WIP” on a PR you intend to merge.
 
-Name the issue in the title only if it stays short; otherwise name it in the body.
+Name the issue in the title only if it stays short; otherwise name it under **Related** in the body.
 
 ## Body
 
-Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Answer its two questions in English, and leave none of its comments in the body.
+Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Fill it in English, and leave none of its comments in the body.
 
 | Section | What to write |
 |---------|----------------|
-| **Why** | The reason, for whoever reads this in the future. 1 to 3 sentences. If it answers an issue, name it: `#N` |
+| **Why** | The reason, for whoever reads this in the future. 1 to 3 sentences |
 | **What changed** | Bullets on what behaves differently, not a file list. Group related changes. What the change does not do yet goes here too, as a fact |
+| **Related** | Optional. The issue this answers (`#N`), other PRs, docs, or pages, each with a few words on why it matters. Leave the section out when there is nothing to link |
 
 CI runs `./r c` on every PR and shows the result, so the body has no section for tests. No passwords, keys, or vault material in the diff.
 
