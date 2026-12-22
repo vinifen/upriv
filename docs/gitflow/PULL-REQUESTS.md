@@ -21,19 +21,20 @@ type(scope): short imperative summary
 
 Same types/scopes as commits. Entire title ≤ **120 characters** (same cap as the commit subject). No emoji, no special characters. No “WIP” on a PR you intend to merge.
 
-Link the issue in the title only if it stays short; otherwise use `Fixes #N` in the body.
+Name the issue in the title only if it stays short; otherwise name it in the body.
 
 ## Body
 
-Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Answer its three questions in English, and leave none of its comments in the body.
+Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Answer its two questions in English, and leave none of its comments in the body.
 
 | Section | What to write |
 |---------|----------------|
-| **Why** | The reason, for someone who reads the history a year from now. 1 to 3 sentences. `Fixes #N` if there is an issue |
-| **What changed** | Bullets on what behaves differently, not a file list. Group related changes |
-| **Testing** | What you ran besides CI, and the result. Then what nobody has tested yet: a platform, a package, a manual step |
+| **Why** | The reason, for whoever reads this in the future. 1 to 3 sentences. If it answers an issue, name it: `#N` |
+| **What changed** | Bullets on what behaves differently, not a file list. Group related changes. What the change does not do yet goes here too, as a fact |
 
-CI runs `./r c` on every PR, so **Testing** is for what CI does not show. No passwords, keys, or vault material in the diff.
+CI runs `./r c` on every PR and shows the result, so the body has no section for tests. No passwords, keys, or vault material in the diff.
+
+`Fixes #N` goes in a commit ([COMMITS.md](COMMITS.md#body)). In a PR into `develop` GitHub ignores it, since it only acts on the default branch, `main`.
 
 Do **not** mention an AI, model, or editor in the PR title or body. Do not add a footer. These are forbidden, including when a tool appends them after `gh pr create`:
 
@@ -55,7 +56,7 @@ After creating or editing a PR, read the body back. If any of those lines is pre
 | Maintainer | Prefer a PR into `develop` (CI + reviewable diff). Direct push to `develop` is OK for a **trivial one-commit** chore |
 | Nobody | Direct push to `main` |
 
-Even as a solo maintainer, a PR is the right default for anything larger than a typo: CI runs, the body records why and what is still untested, and the squash keeps `develop` readable.
+Even as a solo maintainer, a PR is the right default for anything larger than a typo: CI runs, the body records why, and the squash keeps `develop` readable.
 
 ## Agent procedure
 
@@ -65,7 +66,7 @@ Only when the human asked to open a PR.
 2. Push with `-u` if needed. Do not force-push `main` or `develop`. Force-push a **personal** working branch only if the human asked and it is not shared.
 3. `gh pr create --base develop` with title + body HEREDOC matching the template (`--base main` only for that launch).
 4. Read the saved body (`gh pr view --json body`). If it contains `Made with Cursor`, `Made with [Cursor](https://cursor.com)`, `Co-authored-by`, `Made-with`, `Generated-by`, or `Assisted-by`, run `gh pr edit` with the same body and those lines removed, then read it back again.
-5. Return the PR URL only after the body has none of those lines.
+5. Return the PR URL only after the body has none of those lines. Tell the human in the chat what you ran and what nobody has checked yet, and keep that out of the PR.
 
 Do not add reviewers, labels, or GitHub “co-author” metadata that credits a tool.
 

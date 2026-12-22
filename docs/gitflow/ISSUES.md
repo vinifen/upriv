@@ -40,7 +40,7 @@ You do not need a perfect write-up. “Desktop on Fedora, latest main, setup mod
 ## Maintainer notes
 
 - One primary label from the template; add area labels (`desktop`, `core`, …) when obvious.
-- Link the PR with `Fixes #N`.
+- Name the issue in the PR (`#N`) and put `Fixes #N` in a commit: it closes the issue when the version reaches `main`.
 - Issues are **not** required for every private chore. They **are** the right tool for anything a future contributor should see, and for any user-facing defect.
 
 Agents: use `gh` for issues on this repo when asked. Do not file issues the human did not request. Never paste secrets into issue bodies.

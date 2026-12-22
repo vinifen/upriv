@@ -77,6 +77,8 @@ No character maximum. Use it when the **why** is not obvious from the subject (t
 
 Breaking change: `BREAKING CHANGE:` in the body, or `type(scope)!: summary` on the subject (still ≤ 120).
 
+Issue: `Fixes #N` at the end of the body when the commit answers one. The squash keeps it, and GitHub closes the issue when the commit reaches `main`, its default branch.
+
 | Piece | Rule |
 |-------|------|
 | `type` | Required — see table below |

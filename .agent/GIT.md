@@ -50,6 +50,8 @@ Why this exists (1–2 sentences) when the subject is not enough.
 
 **Subject** = the whole first line (`type(scope): summary` included). **Maximum 120 characters.** Prefer shorter. Lowercase after the colon, no trailing period. ASCII only — no emoji, no accented/decorative unicode. Punctuation only as the format needs it (`: ( ) - / !`). Extra detail goes in the body (no char cap).
 
+**Issue:** when the work answers one, end the body with `Fixes #N`. The squash keeps it, and GitHub closes the issue when the commit reaches `main`.
+
 **Types:** `feat` `fix` `docs` `style` `refactor` `perf` `test` `chore` `infra` `revert` `release` `hotfix`  
 **Scopes (optional, one):** `core` `rpc` `daemon` `ffi` `desktop` `electron` `mobile` `shared` `docs` `ci`
 
@@ -105,11 +107,12 @@ Only when asked.
 
 Title: `type(scope): imperative summary` (same as commits; entire title ≤ 120 characters).
 
-Body: answer the three questions of [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
+Body: answer the two questions of [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
 
-- **Why:** the reason, for someone who reads the history a year from now, in 1 to 3 sentences. `Fixes #N` if there is an issue.
-- **What changed:** bullets on what behaves differently, not a file list.
-- **Testing:** what you ran besides CI, and the result. Then what nobody has tested yet: a platform, a package, a manual step. Never write that something ran when it did not.
+- **Why:** the reason, for whoever reads this in the future, in 1 to 3 sentences. If it answers an issue, name it: `#N`. GitHub ignores `Fixes` in a PR into `develop`, so that word goes in the commit.
+- **What changed:** bullets on what behaves differently, not a file list. What the change does not do yet goes here too, as a fact.
+
+Tell the human in the chat what you ran and what nobody has checked yet, and never say something ran when it did not. Keep that out of the PR: it would still say so after someone checked.
 
 **No tool footer.** Forbidden in the title and body, even if the host appends it after `gh pr create`:
 
@@ -129,11 +132,6 @@ The reason, in 1 to 3 sentences.
 ## What changed
 
 - What behaves differently.
-
-## Testing
-
-- What ran besides CI, and the result.
-- Not tested: what nobody has checked yet.
 EOF
 )"
 ```
