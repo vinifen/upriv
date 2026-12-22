@@ -1,4 +1,4 @@
-<!-- English. Title: type(scope): imperative summary. No AI, model, or editor credit, footer included. No passwords, keys, or vault material. -->
+<!-- English. Title: type(scope): imperative summary. No AI agent or tool credit. No passwords, keys, or vault material. -->
 
 ## Summary
 
