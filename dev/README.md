@@ -133,7 +133,7 @@ Build: `npm run electron:build` (or `electron:build:linux`).
 
 Both packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8, and later). `npm run daemon:build:linux`, the step of `electron:build` that builds `upriv-daemon` and `libupriv_fuse.so`, links them against glibc 2.28 with zig through `cargo-zigbuild` (versions in `docs/VERSIONS.md`) and stops when either needs a newer glibc. A plain `cargo build` needs the glibc of the machine that built it. The `.deb` depends on `libc6 (>= 2.28)`. A release build of both leaves out their symbol table (`strip = "symbols"` in `Cargo.toml`); a panic's log line still names its file and line.
 
-Artifacts: `dev/target/release/bundle/electron/` — e.g. `Upriv-0.2.2-beta-linux-amd64.deb`, `Upriv-0.2.2-beta-linux-x86_64.AppImage`.
+Artifacts: `dev/target/release/bundle/electron/` — `Upriv-<version>-linux-amd64.deb`, `Upriv-<version>-linux-x86_64.AppImage`.
 
 ## Windows packaging
 

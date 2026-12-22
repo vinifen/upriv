@@ -345,7 +345,7 @@ Each value takes the name the header and the index give it, and the store's numb
 | Windows desktop | WinFsp |
 | Android / iOS | In-app file manager; decrypt chunks into RAM; **no** OS FUSE. Android data folder bytes via SAF — never copy the vault to `filesDir`. |
 
-**v1 delivery** can still land Linux first, then Windows, then mobile FFI — the **format** is shared from day one.
+The first release (`0.1.0`) ships on Linux, Windows, and Android, and the **format** is the same on every platform.
 
 ---
 

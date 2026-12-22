@@ -2,9 +2,14 @@
 
 **Encrypted vaults you control** — files stay ciphertext on disk (`store/`). Open in a session, lock when you’re done. Export a normal **`.zip` of that ciphertext** (recommended), a portable **`.7z`**, or, with your password, a **plain-text `.zip`** that takes your files out as they are.
 
+> [!WARNING]
+> **Upriv is in beta.** The vault format may change before `1.0.0`, and a later version may not open vaults made by this one. Keep another copy of anything you cannot lose. Before you update, export each vault as a portable `.7z`: the encrypted `.zip` and the backups stay in the format of the version that wrote them. Older versions stay on the Releases page.
+
+**Download:** [Releases](https://github.com/vinifen/upriv/releases), for Linux, Windows, and Android. What each version brings: [`CHANGELOG.md`](CHANGELOG.md).
+
 | | |
 |---|---|
-| **Version** | `0.2.2-beta` ([`VERSION`](VERSION)) |
+| **Version** | `0.1.0-beta.1` ([`VERSION`](VERSION)) |
 | **Desktop** | Electron + React + Rust daemon |
 | **Mobile** | Expo / React Native + UniFFI (`upriv-ffi`) |
 | **UI languages** | English · Português (Brasil) · Español |
@@ -109,7 +114,7 @@ npm run build:pdf-viewer               # the PDF viewer page, in the module's as
 npm run build:notices                  # the third-party notices, in the module's assets
 cd android
 ./gradlew assembleRelease
-# → app/build/outputs/apk/release/app-release.apk
+# → app/build/outputs/apk/release/app-release.apk (published as Upriv-<version>-android.apk)
 ```
 
 Needs a linked native FFI build for real vault I/O (dev-client / release), not Expo Go alone.
@@ -143,6 +148,7 @@ cd dev
 upriv/
 ├── README.md                 ← you are here
 ├── VERSION                   # product SemVer
+├── CHANGELOG.md              # what each published version brings
 ├── CONTRIBUTING.md
 ├── SECURITY.md
 ├── .agent/                   # AI + security contracts

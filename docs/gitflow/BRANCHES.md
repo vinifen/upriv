@@ -46,9 +46,9 @@ From **`develop`**, when cutting a version:
 release/<semver>
 ```
 
-Example: `release/1.0.0-beta.1`, `release/1.0.0-rc.1`, `release/1.0.0`
+Example: `release/0.1.0-beta.1`, `release/0.1.0`, `release/1.0.0-rc.1`
 
-On the branch: version bump (`VERSION` + `npm run sync-version --prefix dev`), changelog, last fixes. Then:
+On the branch: version bump ([Versioning](README.md#versioning) lists every file that takes the number), its section in `CHANGELOG.md`, last fixes. Then:
 
 1. PR → **`main`** (merge commit) and tag `v<semver>` (mark `-beta.N` / `-rc.N` as Pre-release on GitHub Releases)
 2. PR or merge → **`develop`** so integration stays current

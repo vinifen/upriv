@@ -5,7 +5,7 @@
 > **Rest layout, storage modes, backups, and export:** [`.agent/SECURITY-CRYPTO.md`](../../.agent/SECURITY-CRYPTO.md). Two modes (`encrypted`, `plain_text`); rest = `store/`; lock = close; export is an action (`.zip` of `store/` or `.7z`).
 
 **Product Requirements Document**  
-**Version:** 0.2  
+**Product version:** `0.1.0`, the first release  
 **Date:** 2026-05-31  
 **Status:** Draft for implementation kickoff  
 **Companion:** `sdd.md`, `ARCHITECTURE.md`
@@ -18,7 +18,7 @@
 
 Upriv is a **portable vault manager**. At rest the vault body is **`store/`** (Argon2id → HKDF → XChaCha20-Poly1305 chunks, AES-SIV names). **Lock = close** (flush the session into `store/`). Portable files are a **separate export action**: recommended ordinary **`.zip` of `store/`** (zip is an envelope, no zip password), **`.7z`** (logical Plan B), or a **plain-text `.zip`** (not encrypted, so a person with the password can always take their data out). Canonical protocol: [`.agent/SECURITY-CRYPTO.md`](../../.agent/SECURITY-CRYPTO.md).
 
-**v1 (initial goal):** both storage modes on **Linux and Windows desktop** (Electron + `upriv-daemon` + `upriv-core`): default **`encrypted`** (FUSE on Linux, WinFsp on Windows; decrypt in RAM) and exception **`plain_text`** (real plaintext unlocked folder on disk while open, UI warning + wipe on close). macOS and mobile follow the same layout (in-app file manager on mobile — no FUSE).
+**v1 (the first release, `0.1.0`):** both storage modes on **Linux and Windows desktop** (Electron + `upriv-daemon` + `upriv-core`): default **`encrypted`** (FUSE on Linux, WinFsp on Windows; decrypt in RAM) and exception **`plain_text`** (real plaintext unlocked folder on disk while open, UI warning + wipe on close), and on **Android** (in-app file manager, no FUSE). macOS and iOS follow the same layout later. In these documents `v1` names that release, not version `1.0.0`.
 
 The user opens with a password, edits via a virtual mount / in-app file manager (or the plaintext unlocked folder in `plain_text`), ciphertext stays in `.upriv/vaults/<vault_id>/store/`, and close writes the session back into `store/`. Export (when the user asks) writes `{display_name}.zip` or `{display_name}.7z` **outside** the vault directory — never a durable twin beside `store/`.
 
@@ -35,7 +35,7 @@ Differentiators vs. manual 7-Zip use:
 | Problem | Upriv solution |
 |----------|-----------------|
 | LUKS / BitLocker don't open on all devices | Portable `store/` + optional `.7z` export |
-| Cryptomator: proprietary format; paid mobile | Open protocol in `store/`; Android later |
+| Cryptomator: proprietary format; paid mobile | Open protocol in `store/`; Android from the first release |
 | Manual 7-Zip: easy to forget to recompress; plaintext folder on HD | Encrypted `store/` + virtual unlocked folder; `.7z` only on export |
 | Passwords/sensitive files on exFAT without encryption | One vault folder with Argon2id + AEAD at rest |
 | Multiple PCs / HD / local folder | Same vault layout anywhere |
@@ -43,12 +43,12 @@ Differentiators vs. manual 7-Zip use:
 ### 1.3 Target audience
 
 - Technical or semi-technical users who store **passwords, documents, keys, exports** (not focused on huge videos/VMs).
-- Wants **one place** (HD or folder) with strong encryption and access on **Windows, Linux, Mac** (Android/iOS in later phases).
+- Wants **one place** (HD or folder) with strong encryption and access on **Windows, Linux, and Android** (macOS and iOS later).
 - Values **export to ordinary zip / 7-Zip** and ease of use.
 
 ### 1.4 Non-goals (v1)
 
-- **Non-desktop clients** as the first shipping target — layout stays portable.
+- **macOS and iOS** — the layout stays portable, so they can follow.
 - Replace cloud password manager (Bitwarden, etc.) — can **store** exports inside the vault.
 - Full-partition encryption (LUKS/VeraCrypt).
 - A custom “Upriv file” type — the recommended portable file is an ordinary `.zip` of ciphertext.
@@ -360,12 +360,12 @@ While a vault is **open**, plaintext exists only in **session RAM** (desktop: FU
 
 ### 3.5 Platforms
 
-| Phase | Platforms | Delivery |
+| Release | Platforms | Delivery |
 |------|-------------|---------|
-| **v1 (initial)** | **Linux + Windows** (x86_64; ARM64 if needed) | Electron + Rust; virtual mount — **FUSE** (Linux), **WinFsp** (Windows); `.7z` via `sevenz-rust2` in `upriv-core` |
-| v1.1 | macOS | Electron; platform virtual mount |
-| v2 | Android | React Native + `upriv-core` (Rust); OTG vault; single APK; see §3.6 |
-| v3 | iOS | React Native + `upriv-core`; App Store; same vault layout; no APK on HD |
+| **v1 (`0.1.0`)** | **Linux + Windows** (x86_64; ARM64 if needed) | Electron + Rust; virtual mount — **FUSE** (Linux), **WinFsp** (Windows); `.7z` via `sevenz-rust2` in `upriv-core` |
+| **v1 (`0.1.0`)** | **Android** | React Native + `upriv-core` (Rust); OTG vault; single APK; see §3.6 |
+| Later | macOS | Electron; platform virtual mount |
+| Later | iOS | React Native + `upriv-core`; App Store; same vault layout; no APK on HD |
 
 **Note:** **vault format** (`store/` under `.upriv/vaults/<id>/`) is cross-platform from the start; the **Upriv desktop app** in v1 ships on **Linux and Windows**.
 
@@ -416,7 +416,7 @@ The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8,
 
 - Not every file manager handles "open in this folder" the same; use `Intent.createChooser` and test common apps.
 - Paths are **URIs** (`content://`), not `E:\` — core must abstract file access via SAF.
-- iOS: same vault layout, but **no** `app/iOS` binary; app only via App Store (v3 phase).
+- iOS: same vault layout, but **no** `app/iOS` binary; app only via App Store (a later release).
 
 ---
 
@@ -580,8 +580,8 @@ The password string stays in the app after a successful unlock, until lock or qu
 | RNF-02 | Comfortable size per vault: up to ~1 GB uncompressed; up to ~3 GB with care on desktop |
 | RNF-03 | Single executable per OS (Electron); Windows and Linux also run as one portable file with no install (§3.5.1); no separate `7zz` binary |
 | RNF-04 | UTF-8 config; the `.upriv/` layout is fixed in code, and the only stored paths are folders the user chose (absolute) |
-| RNF-05 | Core code in Rust (`upriv-core`); desktop UI React web + Electron; mobile UI React Native + Rust FFI (later phases). UI layers are presentation only — crypto, RAM session, and disk I/O live in Rust. See `ARCHITECTURE.md` |
-| RNF-05b | **v1:** desktop app **Linux + Windows**; vault format and `.7z` portable from the start |
+| RNF-05 | Core code in Rust (`upriv-core`); desktop UI React web + Electron; mobile UI React Native + Rust FFI. UI layers are presentation only — crypto, RAM session, and disk I/O live in Rust. See `ARCHITECTURE.md` |
+| RNF-05b | **v1:** desktop app **Linux + Windows**, and an **Android** app; vault format and `.7z` portable from the start |
 | RNF-06 | License and dependencies compatible with `sevenz-rust2` |
 | RNF-07 | Every package (AppImage, `.deb`, Windows setup and portable `.exe`, APK) carries the third-party notices of the software of other authors it includes: each component's license, where its source is, and the notices its license asks to keep. System Info opens them |
 
@@ -622,8 +622,11 @@ The password string stays in the app after a successful unlock, until lock or qu
 
 ## 9. Suggested roadmap
 
-### MVP (v0.1)
-- **Linux + Windows desktop** (first implementation)
+How versions are numbered, and what `1.0.0` promises: [`docs/gitflow/README.md`](../../docs/gitflow/README.md#versioning).
+
+### 0.1.0 — first release, through its betas
+
+Desktop (Linux + Windows):
 - **Storage modes (UI):** `encrypted` (default), `plain_text` — warnings per §1.6
 - `encrypted` flow: `store/` → in-app file manager, then the virtual unlocked folder → close → flush `store/`
 - `plain_text` flow: `store/` → plaintext unlocked folder → close → `store/` + wipe that folder
@@ -634,16 +637,11 @@ The password string stays in the app after a successful unlock, until lock or qu
 - Session keys in RAM; lock does not ask; no password file on disk
 - Virtual mount + anti-plaintext tests (RF-49)
 - Vault list UI + dark theme (RF-UI-01–10; §3.7)
-
-### v0.2
 - Backup zips in the data folder's `upriv-backups/<id>/` or a backup folder from the device's lists (`keep_last` / `keep_all`)
 - Per-device folder lists for the data folder, the unlocked folders, and the backup folders, with failover
 - Settings UI
 
-### v0.3
-- macOS (v1.1)
-
-### v0.4 — Android
+Android:
 - React Native + `upriv-ffi` (UniFFI); single APK bundles UI, bridge, and `libupriv_ffi.so`
 - Storage-access data folder: Documents/Upriv, or a picked folder (OTG HD included)
 - In-app file manager; `plain_text` folder at the chosen place
@@ -651,11 +649,16 @@ The password string stays in the app after a successful unlock, until lock or qu
 - Open a folder in the system Files app
 - Documented Plan B (ZArchiver + exported `{display_name}-sevenzip.7z`)
 
-### v1.0
+### After 0.1.0 — a minor version each, in any order
+- macOS
 - iOS (App Store; no APK on HD)
-- Polish, documentation, HD bundle installer
+
+### 1.0.0
+- The vault format frozen, real use without data loss, and no serious bug open on the platforms offered. It does not wait for macOS or iOS
+- Polish, documentation
 
 ### Later (not scheduled)
+- **HD bundle installer**
 - **Backups on another drive:** keep or copy the backup zips outside the vault's own drive, so a dead drive does not take the vault and its backups together.
 - **Check vault:** read and verify every chunk of a vault on request, as a job with progress and Stop, and mark each file whose data is missing or damaged, so damage is found while a backup still holds a good copy.
 - **Store format spec and recovery tool:** document the `store/` format, and ship a small standalone tool that reads a vault with its password, so the data stays readable without Upriv.
