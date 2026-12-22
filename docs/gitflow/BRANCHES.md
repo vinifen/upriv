@@ -40,7 +40,7 @@ Do **not** use `@username/…` prefixes. GitHub already records who opened the P
 
 ## Release
 
-From **`develop`**, when cutting a version:
+From **`develop`**, when the maintainer says to launch a version:
 
 ```text
 release/<semver>
@@ -69,4 +69,5 @@ Merge into **`main`** (merge commit, tag) **and** into **`develop`**. If the bug
 ## Agent rules
 
 - Name branches for the **work**, not for the tool. Never `cursor/…`, `claude/…`, `grok/…`, `copilot/…`.
-- Default base: `develop`. Use `main` only for hotfix.
+- Start branches from `develop`, or from `main` only for a hotfix.
+- Open a PR into `main` only when the human says to launch a version ([PULL-REQUESTS.md](PULL-REQUESTS.md#target-branch)).

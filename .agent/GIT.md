@@ -92,7 +92,9 @@ Author and committer must equal the **effective** name and email. The message mu
 
 ## Pull requests
 
-Only when asked. Base **`develop`** (hotfix/release → **`main`**). Always pass `--base`: without it `gh pr create` goes to `main`, GitHub's default branch.
+Only when asked. Base **`develop`**. Always pass `--base`: without it `gh pr create` goes to `main`, GitHub's default branch.
+
+A PR into **`main`** publishes a version: open one only when the human says to launch. A `release/…` or `hotfix/…` branch name is not enough. Until then everything goes into `develop`, a new version number included.
 
 | Into | Merge |
 |------|--------|
