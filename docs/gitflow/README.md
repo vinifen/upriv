@@ -48,7 +48,7 @@ flowchart LR
 
 | Topic | Upriv rule |
 |-------|------------|
-| Default branch | `develop` |
+| Default branch | `main` on GitHub. Everyday work and PRs go to `develop` |
 | Production | `main` (tags `vMAJOR.MINOR.PATCH`, with `-beta.N` / `-rc.N` on a pre-release) |
 | Working branch | `type/slug` or `type/<issue>/slug` |
 | Commit subject | `type(scope): imperative summary` — entire first line ≤ **120** chars; no emoji, no special characters (ASCII) |
