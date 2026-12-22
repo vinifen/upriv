@@ -2,15 +2,11 @@
 
 **Policy:** exact versions in `package.json` / `Cargo.toml`; refresh only after testing desktop (`npm run build`, `npm run electron:build`) and mobile (`npm run typecheck`, `expo start`). Product specs: `dev/docs/` (`prd.md`, `sdd.md`, `ARCHITECTURE.md`).
 
-**Product version:** edit **`VERSION`** at the repository root only, then run `npm run sync-version --prefix dev` (or `build` / `electron:build`, which sync automatically). CI runs `scripts/check-version.mjs` via `./r l` to catch drift.
+**Product version:** edit **`VERSION`** at the repository root, then run `npm run sync-version --prefix dev` (or `build` / `electron:build`, which sync automatically) for the manifests. CI runs `scripts/check-version.mjs` via `./r l` to catch drift in them. The lockfiles, the root `README.md`, and the mobile fallback take the number in the steps [`docs/gitflow/README.md`](../../docs/gitflow/README.md#versioning) lists.
 
-**Product versioning policy ([SemVer 2.0.0](https://semver.org/)):**
-- Format: `MAJOR.MINOR.PATCH`, with dot-separated numeric pre-release identifiers before a release (e.g. `1.0.0-beta.1`, `1.0.0-beta.2`, `1.0.0-rc.1`, then `1.0.0`).
-- Always put a dot before the pre-release number (`-beta.1`, `-beta.2`, `-beta.10` — never `-beta1`), so package managers and SemVer parsers compare the counter numerically (`beta.10 > beta.2`) instead of lexically.
-- Precedence: `0.x.y-beta < 1.0.0-beta.1 < 1.0.0-beta.2 < 1.0.0-rc.1 < 1.0.0 < 1.1.0 < 2.0.0-beta.1 < 2.0.0`. Never tag a higher major pre-release (such as `2.0.0-beta`) ahead of `1.0.0`, because SemVer orders `2.0.0-beta > 1.0.0`.
-- Beta stability: until `1.0.0` stable is released, the `.upriv/` on-disk layout and store format are not frozen and no legacy beta migration code is kept; users move across breaking beta changes via Export/Import (e.g. portable `.7z` or plain-text `.zip`).
+**Product versioning policy ([SemVer 2.0.0](https://semver.org/)):** which number comes next, what `1.0.0` promises, tags, and release branches are in [`docs/gitflow/README.md`](../../docs/gitflow/README.md#versioning).
+- Until `1.0.0`, the `.upriv/` on-disk layout and store format are not frozen and no migration code is kept; people move their vaults across a breaking change with a portable `.7z` or a plain-text `.zip`.
 - Android releases: keep `versionName` synced with `VERSION`, and always bump the integer `expo.android.versionCode` in `dev/apps/mobile/app.json` monotonically for every published APK (`expo prebuild` writes it into the generated `android/`).
-- Release branches and Git tags: see [`docs/gitflow/README.md`](../../docs/gitflow/README.md#versioning).
 
 **Last reviewed:** 2026-12-18 (Electron 45.8.2, electron-builder 26.18.0, `@electron/fuses` 1.8.0; Vite 6.4.6, `@vitejs/plugin-react` 4.7.0, PostCSS 8.5.34, `fflate` 0.8.3; every npm package pinned exact; the Linux packages built with zig and `cargo-zigbuild` on a glibc 2.28 floor.)
 

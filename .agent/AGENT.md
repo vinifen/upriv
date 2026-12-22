@@ -2,7 +2,7 @@
 
 **Product:** portable encrypted vault manager (`store/` at rest; export a `.zip` of that ciphertext or a `.7z`).  
 **Repo:** monorepo; the implementation lives in `dev/`.  
-**Status:** v0.2-beta — Electron desktop + Expo mobile; data folder / settings / **vault list + create + open/close**, **in-app file manager**, **per-device folder lists** (data folder, unlocked folders, backup folders), **Linux FUSE**, **Windows WinFsp** (Windows packages carry the official installer and ask when encrypted vaults' unlocked folders are turned on, or when an encrypted vault's attach finds the driver missing; declining leaves the switch unchanged, or the vault in the in-app file manager. Linux asks to install the distro `fuse3` package at those same moments. `upriv-daemon` does not link `libfuse`; the AppImage starts without system `libfuse2`), **zip/7z export**, **import**, and **backups** talk to `upriv-core` (`store/` wrap + index + chunks, `format_version` 1 only). A missing WinFsp DLL or a missing `fuse3` fails only the unlocked folder; the in-app file manager still works. The storage mode is sealed in the vault's index and changes only on the Storage screen with the password (`vault_change_storage`); `config.toml` holds a copy, and a copy that differs opens the vault encrypted. Password change and Unlock effort change are jobs on a closed vault (`vault_change_password`, `vault_change_kdf`): a password change makes a new key and rewrites every file with it, batch by batch, behind an optional start backup (**Back up first**), with Finish for one a crash left unfinished (`vault_change_password_finish`); an Unlock effort change keeps the keys and updates every blob's key copy. Every blob carries a key copy of its header block, so the rebuild brings back a lost header as well as a lost index. Delete vault and the delete of backups are jobs in one delete queue, each in one of three modes (Overwrite the keys, the default; Don't overwrite; Overwrite everything), with Delete now while one overwrites. Portable `.7z` export/import pack and unpack logical files **in RAM** (both fail closed if RAM is insufficient; an import decodes its blocks on as many workers as RAM holds, down to one); zip of `store/` is always available.
+**Status:** 0.1.0 beta (the exact number is in [`VERSION`](../VERSION)) — Electron desktop + Expo mobile; data folder / settings / **vault list + create + open/close**, **in-app file manager**, **per-device folder lists** (data folder, unlocked folders, backup folders), **Linux FUSE**, **Windows WinFsp** (Windows packages carry the official installer and ask when encrypted vaults' unlocked folders are turned on, or when an encrypted vault's attach finds the driver missing; declining leaves the switch unchanged, or the vault in the in-app file manager. Linux asks to install the distro `fuse3` package at those same moments. `upriv-daemon` does not link `libfuse`; the AppImage starts without system `libfuse2`), **zip/7z export**, **import**, and **backups** talk to `upriv-core` (`store/` wrap + index + chunks, `format_version` 1 only). A missing WinFsp DLL or a missing `fuse3` fails only the unlocked folder; the in-app file manager still works. The storage mode is sealed in the vault's index and changes only on the Storage screen with the password (`vault_change_storage`); `config.toml` holds a copy, and a copy that differs opens the vault encrypted. Password change and Unlock effort change are jobs on a closed vault (`vault_change_password`, `vault_change_kdf`): a password change makes a new key and rewrites every file with it, batch by batch, behind an optional start backup (**Back up first**), with Finish for one a crash left unfinished (`vault_change_password_finish`); an Unlock effort change keeps the keys and updates every blob's key copy. Every blob carries a key copy of its header block, so the rebuild brings back a lost header as well as a lost index. Delete vault and the delete of backups are jobs in one delete queue, each in one of three modes (Overwrite the keys, the default; Don't overwrite; Overwrite everything), with Delete now while one overwrites. Portable `.7z` export/import pack and unpack logical files **in RAM** (both fail closed if RAM is insufficient; an import decodes its blocks on as many workers as RAM holds, down to one); zip of `store/` is always available.
 
 **Greenfield.** `dev/` is the first product, not a successor. Nothing older shipped. One store format (`format_version` 1). One backup file (`<stamp>-<id>.zip`, or `<name>.zip` once named, holding `<id>/` and `.upriv-meta/upriv-backup.json`). Do not add a reader, migrator, or second path for any other layout — implement the current path only, with no compatibility shim beside it. [SECURITY-CRYPTO.md](SECURITY-CRYPTO.md) states that rule and **wins** over PRD/SDD for rest layout, backups, and storage modes. Code, comments, tests, and docs describe only the current behavior, and a change deletes what it leaves unused: [`rules/greenfield.md`](rules/greenfield.md).
 
@@ -40,8 +40,8 @@ Data folder / settings / **vault list + create + open/close**, **in-app file man
 
 **What to build next (default order):**
 
-1. macOS unlocked folder (v1.1)  
-2. iOS (v3): document picker + the same core  
+1. macOS unlocked folder  
+2. iOS: document picker + the same core  
 
 Vault list / create / open / close + groups are already live. **Do not** re-implement vault logic in TypeScript.  
 **Do not** reimplement data folder resolution in TS — use existing `data_folder_*` RPCs / `DataFolderService`.  
@@ -159,7 +159,7 @@ When temp and canonical docs conflict, **`dev/docs/` wins**. When porting an ide
 | Topic | PRD | SDD |
 |-------|-----|-----|
 | Vision, storage modes, states | §1, §1.6–1.7 | §1, §2; rest layout in **`SECURITY-CRYPTO.md`** |
-| v1 Linux + Windows scope | §1.1, §3.5 | §1.1 principle 0, §14 |
+| First release (`0.1.0`, "v1" in both): platforms | §1.1, §3.5 | §1.1 principle 0, §14 |
 | Functional requirements (RF-*) | §3 | §2–§7, §8–§9 |
 | Desktop UX (vault list, modals) | §3.7 | §8.2 |
 | Android (SAF, APK, picked folders) | §3.6 | §9 |
@@ -502,14 +502,14 @@ npm run typecheck --prefix apps/mobile
 
 ## Platform phases (PRD §3.5)
 
-| Phase | Platform | UI | Core delivery |
+| Release | Platform | UI | Core delivery |
 |-------|----------|-----|----------------|
-| **v1** | Linux + Windows desktop | Electron + React | `upriv-core` + FUSE (Linux) / WinFsp (Windows) |
-| v1.1 | macOS | Electron + React | Platform mount |
-| v2 | Android | React Native | `libupriv_ffi.so` + SAF |
-| v3 | iOS | React Native | Same core, document picker |
+| **`0.1.0`** | Linux + Windows desktop | Electron + React | `upriv-core` + FUSE (Linux) / WinFsp (Windows) |
+| **`0.1.0`** | Android | React Native | `libupriv_ffi.so` + SAF |
+| Later | macOS | Electron + React | Platform mount |
+| Later | iOS | React Native | Same core, document picker |
 
-Vault **format** is cross-platform from day one; **v1 desktop app** ships on **Linux and Windows**.
+Vault **format** is cross-platform from day one. How versions are numbered: [`docs/gitflow/README.md`](../docs/gitflow/README.md#versioning).
 
 ---
 

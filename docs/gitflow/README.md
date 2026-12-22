@@ -48,8 +48,8 @@ flowchart LR
 
 | Topic | Upriv rule |
 |-------|------------|
-| Default branch | `develop` |
-| Production | `main` (tags `vMAJOR.MINOR.PATCH`) |
+| Default branch | `main` on GitHub. Everyday work and PRs go to `develop` |
+| Production | `main` (tags `vMAJOR.MINOR.PATCH`, with `-beta.N` / `-rc.N` on a pre-release) |
 | Working branch | `type/slug` or `type/<issue>/slug` |
 | Commit subject | `type(scope): imperative summary` — entire first line ≤ **120** chars; no emoji, no special characters (ASCII) |
 | Commit author | Git `user.name` / `user.email`: **local if set, else global** — never an AI as author or co-author |
@@ -63,18 +63,27 @@ flowchart LR
 
 ## Versioning
 
-Released artifacts use [SemVer 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH` for stable releases, and dot-separated numeric pre-release identifiers before a release (`1.0.0-beta.1`, `1.0.0-beta.2`, `1.0.0-rc.1`, then `1.0.0`).
+Released artifacts use [SemVer 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH` for a release, and a label with a numeric counter for the pre-releases that lead to it (`0.1.0-beta.1`, `0.1.0-beta.2`, then `0.1.0`).
+
+| What is published | Before `1.0.0` | From `1.0.0` on |
+|-------------------|----------------|-----------------|
+| Another try at a version that is not out yet | `0.1.0-beta.1` → `0.1.0-beta.2` | `1.1.0-beta.1` → `1.1.0-beta.2` |
+| That version, once its last beta held up | `0.1.0-beta.2` → `0.1.0` | `1.1.0-beta.2` → `1.1.0` |
+| Only fixes to a released version | `0.1.0` → `0.1.1` | `1.1.0` → `1.1.1` |
+| New features | `0.1.1` → `0.2.0-beta.1` | `1.1.1` → `1.2.0-beta.1` |
+| A break in compatibility | `0.2.0` → `0.3.0-beta.1` | `1.2.0` → `2.0.0-beta.1` |
 
 - Always separate the pre-release label and counter with a dot (`-beta.1`, `-beta.2`, `-beta.10` — never `-beta1`), so tools compare the counter numerically (`beta.10 > beta.2`) rather than alphabetically.
-- Official precedence: `0.2.2-beta < 1.0.0-beta.1 < 1.0.0-beta.2 < 1.0.0-rc.1 < 1.0.0 < 1.1.0 < 2.0.0-beta.1 < 2.0.0`. Do not publish a higher major pre-release (e.g. `2.0.0-beta`) before `1.0.0`, as SemVer and package managers treat `2.0.0-beta` as newer than `1.0.0`.
-- Until `1.0.0` stable ships, pre-releases (`0.x`, `1.0.0-beta.N`) may introduce breaking `.upriv/` format changes with no legacy migration path (migrate via Export/Import). After `1.0.0`, bump **major** for breaking changes, **minor** for backward-compatible features, and **patch** for fixes.
-- Git tags mirror `VERSION` with a `v` prefix (e.g. `v1.0.0-beta.1`, `v1.0.0-rc.1`, `v1.0.0`) and mark pre-releases as **Pre-release** on GitHub Releases.
+- Official precedence: `0.1.0-beta.1 < 0.1.0-beta.2 < 0.1.0 < 0.1.1 < 0.2.0-beta.1 < 0.2.0 < 1.0.0-rc.1 < 1.0.0`. Published numbers only go up: do not publish a pre-release of a higher version (e.g. `0.2.0-beta.1`) before the one in preparation (`0.1.0`) is out, as SemVer and package managers treat it as newer.
+- Before `1.0.0`, a new version may break the `.upriv/` format with no migration path. People move their vaults across with a portable `.7z` or a plain-text `.zip`; a `.zip` of `store/` and a backup keep the format they were written in.
+- `1.0.0` is a promise of stability, not a number of features: the vault format is frozen, so every later version opens the vaults it makes; real use has gone without data loss; and no serious bug is open on the platforms offered. A platform added later is a minor version.
+- Git tags mirror `VERSION` with a `v` prefix (e.g. `v0.1.0-beta.1`, `v0.1.0`), one for each published version. A published tag never moves, and its files are never replaced or removed: a fix is the next version, and an older version stays there for whoever still needs it to open a vault. Mark pre-releases as **Pre-release** on GitHub Releases.
 
-The number lives in the repository-root **`VERSION`** file. After changing it, run `npm run sync-version --prefix dev` (and bump Android `expo.android.versionCode` in `dev/apps/mobile/app.json` on mobile releases).
+The number lives in the repository-root **`VERSION`** file. After changing it, run `npm run sync-version --prefix dev`, which sets the manifests. The lockfiles take it from `cargo update --workspace --offline` in `dev/` and `npm install --package-lock-only --ignore-scripts` in `dev/apps/{shared,desktop,electron,mobile}` (release builds use `--locked` and stop on an old `Cargo.lock`). The table in the root `README.md` and the fallback in `dev/apps/mobile/src/lib/appVersion.ts` take it by hand. Every APK published after the first also needs a higher `expo.android.versionCode` in `dev/apps/mobile/app.json`.
 
-Release branches: `release/1.0.0-beta.1`, `release/1.0.0` (dots, not underscores). Older names such as `release/0_0_1-beta` are historical.
+Release branches: `release/0.1.0-beta.1`, `release/0.1.0` (dots, not underscores).
 
-Hotfix that ships a patch: `hotfix/1.0.1-mount-hang`.
+Hotfix that ships a patch: `hotfix/0.1.1-mount-hang`.
 
 ## Clone identity
 

@@ -2,9 +2,12 @@
 
 **Encrypted vaults you control** — files stay ciphertext on disk (`store/`). Open in a session, lock when you’re done. Export a normal **`.zip` of that ciphertext** (recommended), a portable **`.7z`**, or, with your password, a **plain-text `.zip`** that takes your files out as they are.
 
+> [!WARNING]
+> **Upriv is in beta.** The vault format may change before `1.0.0`, and a later version may not open vaults made by this one. Keep another copy of anything you cannot lose. Before you update, export each vault as a portable `.7z`: the encrypted `.zip` and the backups stay in the format of the version that wrote them.
+
 | | |
 |---|---|
-| **Version** | `0.2.2-beta` ([`VERSION`](VERSION)) |
+| **Version** | `0.1.0-beta.1` ([`VERSION`](VERSION)) |
 | **Desktop** | Electron + React + Rust daemon |
 | **Mobile** | Expo / React Native + UniFFI (`upriv-ffi`) |
 | **UI languages** | English · Português (Brasil) · Español |

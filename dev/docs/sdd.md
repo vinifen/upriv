@@ -7,7 +7,7 @@
 > **Folder lists:** the data folder, the unlocked folders, and the backup folders are per-device lists (§3.5). An open vault's files appear in its unlocked folder, `{row}/upriv-unlocked/{display_name}/` or `{data folder}/upriv-unlocked/{display_name}/`. Not created at init. See `.agent/AGENT.md`.
 
 **Software Design Document**  
-**Version:** 0.2  
+**Product version:** `0.1.0`, the first release  
 **Date:** 2026-05-31  
 **Companion:** PRD.md, `ARCHITECTURE.md`
 
@@ -29,7 +29,7 @@ Portable `.zip` / `.7z` are **export files**, not rest layout. See PRD §1.6 and
 
 ### 1.1 Principles
 
-0. **v1 Linux + Windows** — first delivery: desktop app on Linux and Windows (Electron + `upriv-daemon` + `upriv-core`; FUSE on Linux, WinFsp on Windows). Design the virtual-mount layer as a shared trait from day one. Mobile uses the in-app file manager (no FUSE).
+0. **v1 Linux, Windows, and Android** — the first release, `0.1.0` (PRD §3.5): the desktop app on Linux and Windows (Electron + `upriv-daemon` + `upriv-core`; FUSE on Linux, WinFsp on Windows) and the Android app. Design the virtual-mount layer as a shared trait from day one. Mobile uses the in-app file manager (no FUSE).
 1. **Vault = folder + contract** — independent of where the executable is installed.
 2. **Two storage modes** — `encrypted` (default) and `plain_text`. Rest is always `store/`. Lock = close.
 3. **Core in Rust** — single `upriv-core` crate for all platforms; shared logic between desktop and mobile (FFI). UI layers (React web, React Native) are **presentation only** — no crypto, disk I/O, or session secrets in JS/TS. See `ARCHITECTURE.md` §2.
@@ -662,7 +662,7 @@ Plain **`.log`** text. Keep Rust `logging/format.rs` and `@upriv/shared` `domain
 **Line format:** `{index:04} {iso8601_utc_ms} {LEVEL} {event} key=value …` — `LEVEL` is `DEBUG`, `INFO`, `WARN`, or `ERROR`; `event` is snake_case; each line break in a value becomes a space, and a value that holds whitespace, `=`, `"`, or `\` is written in double quotes with `\"` and `\\` (logfmt), so `name="My notes"` reads as one field. The Logs window shows a line's fields as they are written. Fields never carry a password, encryption key, host folder path, or anything stored in a vault; §12 lists the vault ids and names they carry.
 
 ```text
-0001 2026-05-29T12:00:00.010Z INFO  app_started        version=0.2.2-beta source=data_folder_resolve device=3e301fc022fc5185e12822bc2a251f64 system=linux
+0001 2026-05-29T12:00:00.010Z INFO  app_started        version=0.1.0-beta.1 source=data_folder_resolve device=3e301fc022fc5185e12822bc2a251f64 system=linux
 ```
 
 **The device in the log.** Logger startup failures report a fixed code on stderr without the data folder path. `app_started`, and the first line the process writes into each data folder's log (`data_folder_ready`, or `data_folder_entered` after a switch), name the device that started the process: `device` (its ID, or `unknown` followed by `run=<run id>` while it has none) and `system`. Upriv reads no name of the computer or phone, and logs none (under X11 the clipboard's connection reads the host name to find its Xauthority entry, and keeps it nowhere). `app_started` is written once per process and a switch moves the log to another data folder, so a data folder that moves between machines still says which machine wrote which lines.
@@ -1498,7 +1498,7 @@ Single “home” screen: on launch, list **all vaults** in `<data folder>` **ce
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  Upriv                                          [+] New?   │  ← optional v1.1
+│  Upriv                                          [+] New?   │  ← optional
 ├──────────────────────────────────────────────────────────────┤
 │                                                              │
 │     ┌────────────────────────────────────────────────────┐   │
@@ -1515,7 +1515,7 @@ Single “home” screen: on launch, list **all vaults** in `<data folder>` **ce
 
 | Position | Element | Behavior |
 |----------|---------|----------|
-| Left | `⋮⋮` drag handle (optional v1.1) + `●` dot + **name** | Handle = reorder (§ reorder above); dot = state color; name click = row click |
+| Left | `⋮⋮` drag handle (optional) + `●` dot + **name** | Handle = reorder (§ reorder above); dot = state color; name click = row click |
 | Right (→) | **`action.backups`** | Modal §8.2.3 |
 | | **`action.settings`** | Modal §8.2.4 |
 | | **`action.lock`** / **`action.unlock`** | Primary visual: ~1.2× icon height; bold weight |
@@ -1715,7 +1715,7 @@ No command-line argument picks the data folder. `UPRIV_DATA_FOLDER` overrides th
 
 ## 9. Mobile
 
-### 9.1 Stack (Android v2 / iOS v3)
+### 9.1 Stack (Android; iOS later)
 
 | Layer | Technology |
 |-------|------------|
@@ -1981,7 +1981,6 @@ Content: TOML, one `[devices.<id>]` group per device that has one (§3.5.3). The
 | Unlocked folder name | block `..`, dangerous symlinks on extract |
 | Folder list row name | up to 80 characters |
 | Folder status check | `FOLDER_STATUS_CHECK_LIMIT` (5 s); a check that decides a switch `FOLDER_SWITCH_CHECK_LIMIT` (30 s) |
-| One default vault | v1; multiple in v1.1 |
 
 ---
 
@@ -2025,7 +2024,7 @@ Content: TOML, one `[devices.<id>]` group per device that has one (§3.5.3). The
 
 ## 14. Build status (for AI/dev)
 
-**v1 scope:** Linux + Windows desktop (PRD §3.5).
+**v1 scope:** Linux + Windows desktop, and Android (PRD §3.5).
 
 **Built:**
 
@@ -2041,7 +2040,7 @@ Content: TOML, one `[devices.<id>]` group per device that has one (§3.5.3). The
 - **React Native Android** (`dev/apps/mobile/`): UniFFI bridge → `upriv-core`; storage-access data folder; open/close; in-app file manager (its selection mode, PDF tabs in the native `UprivPdfView`, image tabs with zoom and full screen, and audio and video tabs in the native `UprivMediaView`); no picture in the recent apps screen from Android 13; single APK.
 - **Auto-close**: idle time inside Upriv per vault, with a warning toast.
 
-**Remaining:** macOS mount (v1.1), React Native iOS (document picker + same core).
+**Remaining:** macOS mount, React Native iOS (document picker + same core).
 
 ---
 
@@ -2054,7 +2053,7 @@ Content: TOML, one `[devices.<id>]` group per device that has one (§3.5.3). The
 | Desktop UI | React web + Electron | Stable executables Linux/Win/Mac (x86 + ARM); AppImage validated (2026-07-03) |
 | Mobile UI | React Native | Single APK/IPA; TS structure shared with desktop |
 | UI security boundary | Presentation only in JS/TS | Crypto, RAM, disk, 7z in `upriv-core` only |
-| v1 platform | Linux + Windows desktop | Desktop parity from day one; shared `mount/` trait (FUSE / WinFsp); portable vault format |
+| v1 platforms | Linux + Windows desktop, and Android | Desktop parity from day one; shared `mount/` trait (FUSE / WinFsp); portable vault format |
 | Config | TOML + defaults | Readable, cross-platform |
 | Password on HD | Never | Session keys stay in RAM |
 | Data folder | A per-device list in the app home (`.upriv-data-folders.toml`): rows, then Default beside the app; `UPRIV_DATA_FOLDER` overrides | Portable first; a data folder carried between machines finds each machine's own folders again |

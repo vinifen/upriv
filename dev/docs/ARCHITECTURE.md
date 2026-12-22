@@ -2,7 +2,7 @@
 
 **Language:** English (UI copy: `dev/apps/shared/locales/` — see `LOCALE.md`)
 
-**Version:** 0.2  
+**Product version:** `0.1.0`, the first release  
 **Date:** 2026-05-31  
 **Status:** Approved direction  
 **Companion:** `prd.md`, `sdd.md`
@@ -16,7 +16,7 @@
 | Platform | UI | Shell | Core | Deliverable |
 |----------|-----|-------|------|-------------|
 | **Desktop** (Linux, Windows, macOS; x86_64 + ARM64) | React (web) + TypeScript | Electron + `upriv-daemon` | `upriv-core` (Rust) | Single executable per OS (`.exe`, AppImage, `.app`, …) |
-| **Mobile** (Android v2, iOS v3) | React Native + TypeScript | RN native runtime | `upriv-core` (Rust) | Single APK / IPA (Rust as `.so` / static lib inside the package) |
+| **Mobile** (Android; iOS later) | React Native + TypeScript | RN native runtime | `upriv-core` (Rust) | Single APK / IPA (Rust as `.so` / static lib inside the package) |
 
 **One Rust core, two UI stacks.** Desktop and mobile share `upriv-core`, i18n keys, types, and business flows — not the same JSX/DOM markup.
 
@@ -271,13 +271,13 @@ The system clipboard is reached the same way, through one bridge the host sets i
 
 ## 8. Platform matrix
 
-| OS | Phase | UI | Unlocked folder | Status |
+| OS | Release | UI | Unlocked folder | Status |
 |----|-------|-----|-------------------|--------|
-| Linux x86_64 / ARM64 | v1 | Electron + React | FUSE → encrypted store | In development |
-| Windows x86_64 / ARM64 | v1 | Electron + React | WinFsp.Disk on the vault folder | In development |
-| macOS | v1.1 | Electron + React | Platform mount | Planned |
-| Android | v2 | React Native | SAF; plain-text vaults only, in picked trees (OTG HD, SD card) | Planned |
-| iOS | v3 | React Native | Document picker + SAF-like APIs | Planned |
+| Linux x86_64 / ARM64 | `0.1.0` | Electron + React | FUSE → encrypted store | Beta (x86_64 packages) |
+| Windows x86_64 / ARM64 | `0.1.0` | Electron + React | WinFsp.Disk on the vault folder | Beta (x86_64 packages) |
+| Android | `0.1.0` | React Native | SAF; plain-text vaults only, in picked trees (OTG HD, SD card) | Beta |
+| macOS | Later | Electron + React | Platform mount | Planned |
+| iOS | Later | React Native | Document picker + SAF-like APIs | Planned |
 
 PDF tabs use pdf.js everywhere, through one viewer core (`@upriv/shared/pdf-viewer`): in the Electron renderer, loaded the first time a PDF shows, and on Android in a WebView view of `modules/upriv-core` (`UprivPdfView`) whose page Kotlin feeds by range from core.
 

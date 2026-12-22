@@ -2,7 +2,7 @@
   "name": "upriv-desktop",
   "private": true,
   "license": "MIT",
-  "version": "0.2.2-beta",
+  "version": "0.1.0-beta.1",
   "type": "module",
   "scripts": {
     "dev": "vite --configLoader native",

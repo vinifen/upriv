@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "upriv-core"
-version = "0.2.2-beta"
+version = "0.1.0-beta.1"
 dependencies = [
  "aes 0.8.4",
  "aes-siv",
@@ -1729,7 +1729,7 @@ dependencies = [
 
 [[package]]
 name = "upriv-daemon"
-version = "0.2.2-beta"
+version = "0.1.0-beta.1"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "upriv-ffi"
-version = "0.2.2-beta"
+version = "0.1.0-beta.1"
 dependencies = [
  "serde_json",
  "uniffi",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "upriv-fuse"
-version = "0.2.2-beta"
+version = "0.1.0-beta.1"
 dependencies = [
  "fuser",
  "libc",
@@ -1764,14 +1764,14 @@ dependencies = [
 
 [[package]]
 name = "upriv-fuse-abi"
-version = "0.2.2-beta"
+version = "0.1.0-beta.1"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "upriv-rpc"
-version = "0.2.2-beta"
+version = "0.1.0-beta.1"
 dependencies = [
  "base64",
  "serde",
