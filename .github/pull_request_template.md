@@ -8,6 +8,6 @@
 
 <!-- Bullets on what behaves differently, not a file list. Group related changes. -->
 
-## Related
+## Notes
 
-<!-- Optional: delete this section when there is nothing to link. The issue this answers (#N), other PRs, docs, or pages, each with a few words on why it matters. -->
+<!-- Optional: delete this section when empty. What helps but is not part of the change: the issue this answers (#N), other PRs, links, or a short explanation of something around it. -->
