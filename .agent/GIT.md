@@ -109,7 +109,7 @@ Title: `type(scope): imperative summary` (same as commits; entire title ≤ 120 
 
 Body: fill [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
 
-- **Summary:** what this is about and why, in a few bullets, and the issue, if any (`#N`). The why is never left out. With no issue, say nothing about it; never write `N/A`.
+- **Summary:** why and what it does, in a few bullets. The issue, if any (`#N`), in its own bullet. The why is never left out. With no issue, say nothing about it; never write `N/A`.
 - **Changes:** what changed, usually in bullets. Use a table, a code block, or any other Markdown only when needed. Only what the diff really does: check each point against it. In a large PR, start each bullet with its area in bold. Leave the section out when the summary says it all.
 - **Notes** (optional): anything else that helps. What the change does not do yet, related issues or PRs, links with a few words on why they matter, or a short explanation, such as how a tool behaves. Leave the section out when empty. An explanation people will need again goes in the docs.
 

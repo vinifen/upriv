@@ -2,7 +2,7 @@
 
 ## Summary
 
-<!-- What this is about and why, in a few bullets. The issue, if any (#N). -->
+<!-- Why and what it does, in a few bullets. The issue, if any (#N), in its own bullet. -->
 
 ## Changes
 
