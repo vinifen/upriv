@@ -1,27 +1,13 @@
-## Summary
+<!-- English. Title: type(scope): imperative summary. No AI, model, or editor credit, footer included. No passwords, keys, or vault material. -->
 
-<!-- Prefer bullet points. Paragraphs are OK if needed. What changed and why. English. Not a file list. -->
--
+## Why
 
-## Related issue
+<!-- The reason, for someone who reads this a year from now. 1 to 3 sentences. Add "Fixes #N" if there is an issue. -->
 
-#N/A
+## What changed
 
-<!-- Most PRs here have no issue related — keep #N/A. If one exists: Fixes #N  or  Related to #N -->
+<!-- Bullets on what behaves differently, not a file list. Group related changes. -->
 
-## Checklist
+## Testing
 
-- [ ] No passwords, secrets, or vault material in the diff
-- [ ] Tests ran (`./r c` from `dev/`, or note what you ran)
-
-<!--
-Do NOT credit an AI, model, or editor in this PR.
-Forbidden anywhere in the title or body, including a trailing footer:
-  Made with Cursor
-  Made with [Cursor](https://cursor.com)
-  Co-authored-by
-  Made-with
-  Generated-by
-  Assisted-by
-If a tool appends one of these after the PR is created, delete it before the PR is considered done.
--->
+<!-- What you ran besides CI, and the result. Then what nobody has tested yet: a platform, a package, a manual step. -->

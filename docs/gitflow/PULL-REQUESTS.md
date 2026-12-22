@@ -21,13 +21,15 @@ Link the issue in the title only if it stays short; otherwise use `Fixes #N` in 
 
 ## Body
 
-Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Fill it; do not leave placeholders.
+Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Answer its three questions in English, and leave none of its comments in the body.
 
 | Section | What to write |
 |---------|----------------|
-| **Summary** | Prefer **bullet points** (paragraphs OK if needed). What changed and **why**. English. Not a file dump |
-| **Related issue** | `#N/A` unless an issue exists (`Fixes #N` / `Related to #N`) |
-| **Checklist** | Two boxes only: no secrets in the diff; tests ran (`./r c` from `dev/`, or what you ran) |
+| **Why** | The reason, for someone who reads the history a year from now. 1 to 3 sentences. `Fixes #N` if there is an issue |
+| **What changed** | Bullets on what behaves differently, not a file list. Group related changes |
+| **Testing** | What you ran besides CI, and the result. Then what nobody has tested yet: a platform, a package, a manual step |
+
+CI runs `./r c` on every PR, so **Testing** is for what CI does not show. No passwords, keys, or vault material in the diff.
 
 Do **not** mention an AI, model, or editor in the PR title or body. Do not add a footer. These are forbidden, including when a tool appends them after `gh pr create`:
 
@@ -49,7 +51,7 @@ After creating or editing a PR, read the body back. If any of those lines is pre
 | Maintainer | Prefer a PR into `develop` (CI + reviewable diff). Direct push to `develop` is OK for a **trivial one-commit** chore |
 | Nobody | Direct push to `main` |
 
-Even as a solo maintainer, a PR is the right default for anything larger than a typo: CI runs, the template forces the two-box checklist, and the squash keeps `develop` readable.
+Even as a solo maintainer, a PR is the right default for anything larger than a typo: CI runs, the body records why and what is still untested, and the squash keeps `develop` readable.
 
 ## Agent procedure
 

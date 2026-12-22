@@ -101,7 +101,11 @@ Only when asked. Base **`develop`** (hotfix/release → **`main`**).
 
 Title: `type(scope): imperative summary` (same as commits; entire title ≤ 120 characters).
 
-Body: fill [`.github/pull_request_template.md`](../.github/pull_request_template.md) — Summary (prefer bullets, what/why), Related issue (`#N/A` unless an issue exists), two checkboxes (secrets + tests).
+Body: answer the three questions of [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
+
+- **Why:** the reason, for someone who reads the history a year from now, in 1 to 3 sentences. `Fixes #N` if there is an issue.
+- **What changed:** bullets on what behaves differently, not a file list.
+- **Testing:** what you ran besides CI, and the result. Then what nobody has tested yet: a platform, a package, a manual step. Never write that something ran when it did not.
 
 **No tool footer.** Forbidden in the title and body, even if the host appends it after `gh pr create`:
 
@@ -114,15 +118,18 @@ After `gh pr create` or `gh pr edit`, read the body. If any of those strings is 
 
 ```bash
 gh pr create --title "type(scope): summary" --body "$(cat <<'EOF'
-## Summary
--
+## Why
 
-## Related issue
-#N/A
+The reason, in 1 to 3 sentences.
 
-## Checklist
-- [ ] No passwords, secrets, or vault material in the diff
-- [ ] Tests ran (`./r c` from `dev/`, or note what you ran)
+## What changed
+
+- What behaves differently.
+
+## Testing
+
+- What ran besides CI, and the result.
+- Not tested: what nobody has checked yet.
 EOF
 )"
 ```
