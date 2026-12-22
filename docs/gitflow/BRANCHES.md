@@ -4,8 +4,8 @@
 
 | Branch | Role | Who commits |
 |--------|------|-------------|
-| **`main`** | Production-ready code and version tags | Release / hotfix merges only |
-| **`develop`** | Integration. GitHub **default** branch | Squashed PRs; maintainer may push a trivial one-commit chore |
+| **`main`** | Production-ready code and version tags. GitHub **default** branch | Release / hotfix merges only |
+| **`develop`** | Integration. Base of everyday work and PRs | Squashed PRs; maintainer may push a trivial one-commit chore |
 
 `develop` may be ahead of `main`. After every release or production hotfix, merge back so `develop` contains `main`.
 
@@ -40,7 +40,7 @@ Do **not** use `@username/…` prefixes. GitHub already records who opened the P
 
 ## Release
 
-From **`develop`**, when cutting a version:
+From **`develop`**, when the maintainer says to launch a version:
 
 ```text
 release/<semver>
@@ -69,4 +69,5 @@ Merge into **`main`** (merge commit, tag) **and** into **`develop`**. If the bug
 ## Agent rules
 
 - Name branches for the **work**, not for the tool. Never `cursor/…`, `claude/…`, `grok/…`, `copilot/…`.
-- Default base: `develop`. Use `main` only for hotfix.
+- Start branches from `develop`, or from `main` only for a hotfix.
+- `release/…` and `hotfix/…` go into `main`, but only when the human says to launch ([PULL-REQUESTS.md](PULL-REQUESTS.md#target-branch)).

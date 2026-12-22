@@ -7,6 +7,10 @@
 | **`develop`** | `feat/…`, `fix/…`, `docs/…` | **Squash** — one conventional commit on `develop` |
 | **`main`** | `release/…`, `hotfix/…` | **Merge commit** — keep the release topology. Do not squash |
 
+`main` is GitHub's default branch, so the site suggests it as the base of a new PR, and `gh pr create` uses it when no base is given. Choose **`develop`** (`--base develop`).
+
+`release/…` and `hotfix/…` go into **`main`**, but only when the maintainer says to launch: a PR into `main` publishes a version. Everything else goes into `develop`, a version change that is not a launch included.
+
 The squash commit subject should be the **PR title** (same `type(scope): summary` shape as [COMMITS.md](COMMITS.md)).
 
 ## Title
@@ -17,17 +21,21 @@ type(scope): short imperative summary
 
 Same types/scopes as commits. Entire title ≤ **120 characters** (same cap as the commit subject). No emoji, no special characters. No “WIP” on a PR you intend to merge.
 
-Link the issue in the title only if it stays short; otherwise use `Fixes #N` in the body.
+Name the issue in the title only if it stays short; otherwise name it under **Summary** in the body.
 
 ## Body
 
-Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Fill it; do not leave placeholders.
+Use [`.github/pull_request_template.md`](../../.github/pull_request_template.md). Fill it in English, and leave none of its comments in the body.
 
 | Section | What to write |
 |---------|----------------|
-| **Summary** | Prefer **bullet points** (paragraphs OK if needed). What changed and **why**. English. Not a file dump |
-| **Related issue** | `#N/A` unless an issue exists (`Fixes #N` / `Related to #N`) |
-| **Checklist** | Two boxes only: no secrets in the diff; tests ran (`./r c` from `dev/`, or what you ran) |
+| **Summary** | Why, and a summary of what was done, in a few bullets. The issue, if any (`#N`), in its own bullet |
+| **Changes** | What changed, usually in bullets. Use a table, a code block, or any other Markdown only when needed. In a large PR, start each bullet with its area in bold. Leave the section out when the summary says it all |
+| **Notes** | Optional. Anything else that helps: what the change does not do yet, related issues or PRs, links, a short explanation. Leave the section out when empty. An explanation people will need again goes in the docs |
+
+CI runs `./r c` on every PR and shows the result, so the body has no section for tests. No secrets or private data in the body or the diff: passwords, keys, vault material, or personal details.
+
+`Fixes #N` goes in a commit ([COMMITS.md](COMMITS.md#body)). In a PR into `develop` GitHub ignores it, since it only acts on the default branch, `main`.
 
 Do **not** mention an AI, model, or editor in the PR title or body. Do not add a footer. These are forbidden, including when a tool appends them after `gh pr create`:
 
@@ -49,17 +57,17 @@ After creating or editing a PR, read the body back. If any of those lines is pre
 | Maintainer | Prefer a PR into `develop` (CI + reviewable diff). Direct push to `develop` is OK for a **trivial one-commit** chore |
 | Nobody | Direct push to `main` |
 
-Even as a solo maintainer, a PR is the right default for anything larger than a typo: CI runs, the template forces the two-box checklist, and the squash keeps `develop` readable.
+Even as a solo maintainer, a PR is the right default for anything larger than a typo: CI runs, the body records why, and the squash keeps `develop` readable.
 
 ## Agent procedure
 
 Only when the human asked to open a PR.
 
-1. Confirm the branch tracks the intended base (`develop` unless hotfix/release).
+1. Confirm the base: `develop`, unless the human said to launch a version (`main`).
 2. Push with `-u` if needed. Do not force-push `main` or `develop`. Force-push a **personal** working branch only if the human asked and it is not shared.
-3. `gh pr create` with title + body HEREDOC matching the template. Base: `develop` (or `main` for hotfix/release).
+3. `gh pr create --base develop` with title + body HEREDOC matching the template (`--base main` only for that launch).
 4. Read the saved body (`gh pr view --json body`). If it contains `Made with Cursor`, `Made with [Cursor](https://cursor.com)`, `Co-authored-by`, `Made-with`, `Generated-by`, or `Assisted-by`, run `gh pr edit` with the same body and those lines removed, then read it back again.
-5. Return the PR URL only after the body has none of those lines.
+5. Return the PR URL only after the body has none of those lines. Tell the human in the chat what you ran and what nobody has checked yet, and keep that out of the PR.
 
 Do not add reviewers, labels, or GitHub “co-author” metadata that credits a tool.
 

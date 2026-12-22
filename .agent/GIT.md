@@ -27,8 +27,8 @@ Right: message only. Author and committer are the **effective** `user.name` / `u
 ## Branches
 
 ```text
-main      production / tags only
-develop   default integration (PR target)
+main      production / tags only (GitHub's default branch)
+develop   integration (PR target)
 type/slug or type/<issue>/slug   from develop
 release/<semver>                 from develop → merge main + develop
 hotfix/<semver>-<slug>           from main    → merge main + develop
@@ -49,6 +49,8 @@ Why this exists (1–2 sentences) when the subject is not enough.
 ```
 
 **Subject** = the whole first line (`type(scope): summary` included). **Maximum 120 characters.** Prefer shorter. Lowercase after the colon, no trailing period. ASCII only — no emoji, no accented/decorative unicode. Punctuation only as the format needs it (`: ( ) - / !`). Extra detail goes in the body (no char cap).
+
+**Issue:** when the work answers one, end the body with `Fixes #N`. The squash keeps it, and GitHub closes the issue when the commit reaches `main`.
 
 **Types:** `feat` `fix` `docs` `style` `refactor` `perf` `test` `chore` `infra` `revert` `release` `hotfix`  
 **Scopes (optional, one):** `core` `rpc` `daemon` `ffi` `desktop` `electron` `mobile` `shared` `docs` `ci`
@@ -92,7 +94,11 @@ Author and committer must equal the **effective** name and email. The message mu
 
 ## Pull requests
 
-Only when asked. Base **`develop`** (hotfix/release → **`main`**).
+Only when asked.
+
+- `release/…` and `hotfix/…` go into **`main`**, but only when the human says to launch: a PR into `main` publishes a version.
+- Everything else goes into **`develop`**, a version change that is not a launch included.
+- Always pass `--base`: without it `gh pr create` goes to `main`, GitHub's default branch.
 
 | Into | Merge |
 |------|--------|
@@ -101,7 +107,15 @@ Only when asked. Base **`develop`** (hotfix/release → **`main`**).
 
 Title: `type(scope): imperative summary` (same as commits; entire title ≤ 120 characters).
 
-Body: fill [`.github/pull_request_template.md`](../.github/pull_request_template.md) — Summary (prefer bullets, what/why), Related issue (`#N/A` unless an issue exists), two checkboxes (secrets + tests).
+Body: fill [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
+
+- **Summary:** why, and a summary of what was done, in a few bullets. The issue, if any (`#N`), in its own bullet. The why is never left out. With no issue, say nothing about it; never write `N/A`.
+- **Changes:** what changed, usually in bullets. Use a table, a code block, or any other Markdown only when needed. Only what the diff really does: check each point against it. In a large PR, start each bullet with its area in bold. Leave the section out when the summary says it all.
+- **Notes** (optional): anything else that helps. What the change does not do yet, related issues or PRs, links with a few words on why they matter, or a short explanation, such as how a tool behaves. Leave the section out when empty. An explanation people will need again goes in the docs.
+
+GitHub ignores `Fixes` in a PR into `develop`, so that word goes in the commit.
+
+Tell the human in the chat what you ran and what nobody has checked yet, and never say something ran when it did not. Keep that out of the PR: it would still say so after someone checked.
 
 **No tool footer.** Forbidden in the title and body, even if the host appends it after `gh pr create`:
 
@@ -113,16 +127,15 @@ Body: fill [`.github/pull_request_template.md`](../.github/pull_request_template
 After `gh pr create` or `gh pr edit`, read the body. If any of those strings is present, `gh pr edit` them out and read the body again before returning the URL.
 
 ```bash
-gh pr create --title "type(scope): summary" --body "$(cat <<'EOF'
+gh pr create --base develop --title "type(scope): summary" --body "$(cat <<'EOF'
 ## Summary
--
 
-## Related issue
-#N/A
+- The reason.
+- What this does about it.
 
-## Checklist
-- [ ] No passwords, secrets, or vault material in the diff
-- [ ] Tests ran (`./r c` from `dev/`, or note what you ran)
+## Changes
+
+- One change in behavior.
 EOF
 )"
 ```

@@ -1,27 +1,13 @@
+<!-- English. Title: type(scope): imperative summary. No AI agent or tool credit. No secrets or private data. -->
+
 ## Summary
 
-<!-- Prefer bullet points. Paragraphs are OK if needed. What changed and why. English. Not a file list. -->
--
+<!-- Why, and a summary of what was done, in a few bullets. The issue, if any (#N), in its own bullet. -->
 
-## Related issue
+## Changes
 
-#N/A
+<!-- What changed, usually in bullets. Use a table, a code block, or any other Markdown only when needed. In a large PR, start with the area, like "**Area:** what changed". Delete if the summary says it all. -->
 
-<!-- Most PRs here have no issue related — keep #N/A. If one exists: Fixes #N  or  Related to #N -->
+## Notes
 
-## Checklist
-
-- [ ] No passwords, secrets, or vault material in the diff
-- [ ] Tests ran (`./r c` from `dev/`, or note what you ran)
-
-<!--
-Do NOT credit an AI, model, or editor in this PR.
-Forbidden anywhere in the title or body, including a trailing footer:
-  Made with Cursor
-  Made with [Cursor](https://cursor.com)
-  Co-authored-by
-  Made-with
-  Generated-by
-  Assisted-by
-If a tool appends one of these after the PR is created, delete it before the PR is considered done.
--->
+<!-- Optional, delete when empty. Anything else that helps: related PRs, links, a short explanation. -->

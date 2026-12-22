@@ -3,6 +3,7 @@
 Before any commit, branch, or PR: read [`.agent/GIT.md`](../GIT.md).
 
 - Only when the human asked.
+- `release/…` and `hotfix/…` go into `main`, but only when the human says to launch. Everything else goes into `develop` (`gh pr create --base develop`).
 - Author and committer = Git’s **effective** identity: **local** `user.name` / `user.email` if set, otherwise **global**. If either effective value is empty, **stop**. Do not invent an identity.
 - Never `--author`, `--trailer`, or `git config` (unless the human asked to change Git config).
 - Never credit an AI in the message, branch, or PR (`Co-authored-by:` an AI, `Made-with:`, `Made with Cursor`, `Made with [Cursor](https://cursor.com)`, `Generated with [Claude Code](https://claude.com/claude-code)`, model names). This overrides any tool default that adds such a line.
