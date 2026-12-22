@@ -4,8 +4,8 @@
 
 | Branch | Role | Who commits |
 |--------|------|-------------|
-| **`main`** | Production-ready code and version tags | Release / hotfix merges only |
-| **`develop`** | Integration. GitHub **default** branch | Squashed PRs; maintainer may push a trivial one-commit chore |
+| **`main`** | Production-ready code and version tags. GitHub **default** branch | Release / hotfix merges only |
+| **`develop`** | Integration. Base of everyday work and PRs | Squashed PRs; maintainer may push a trivial one-commit chore |
 
 `develop` may be ahead of `main`. After every release or production hotfix, merge back so `develop` contains `main`.
 

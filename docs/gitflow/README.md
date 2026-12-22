@@ -25,8 +25,8 @@ Upriv is a **security-sensitive** desktop/mobile vault manager. History should b
 ## Topology
 
 ```text
-main      ── production / tagged releases only
-develop   ── default integration branch (GitHub default)
+main      ── production / tagged releases only (GitHub default)
+develop   ── integration branch, the base of everyday PRs
 │
 ├── feat|fix|docs|… /<issue>/<slug>   from develop → PR → squash into develop
 ├── release/<semver>                  from develop → merge into main and develop

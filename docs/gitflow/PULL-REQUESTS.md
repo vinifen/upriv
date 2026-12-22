@@ -7,6 +7,8 @@
 | **`develop`** | `feat/…`, `fix/…`, `docs/…` | **Squash** — one conventional commit on `develop` |
 | **`main`** | `release/…`, `hotfix/…` | **Merge commit** — keep the release topology. Do not squash |
 
+`main` is GitHub's default branch, so the site suggests it as the base of a new PR, and `gh pr create` uses it when no base is given. Choose **`develop`** (`--base develop`).
+
 The squash commit subject should be the **PR title** (same `type(scope): summary` shape as [COMMITS.md](COMMITS.md)).
 
 ## Title
@@ -59,7 +61,7 @@ Only when the human asked to open a PR.
 
 1. Confirm the branch tracks the intended base (`develop` unless hotfix/release).
 2. Push with `-u` if needed. Do not force-push `main` or `develop`. Force-push a **personal** working branch only if the human asked and it is not shared.
-3. `gh pr create` with title + body HEREDOC matching the template. Base: `develop` (or `main` for hotfix/release).
+3. `gh pr create --base develop` with title + body HEREDOC matching the template (`--base main` for hotfix/release).
 4. Read the saved body (`gh pr view --json body`). If it contains `Made with Cursor`, `Made with [Cursor](https://cursor.com)`, `Co-authored-by`, `Made-with`, `Generated-by`, or `Assisted-by`, run `gh pr edit` with the same body and those lines removed, then read it back again.
 5. Return the PR URL only after the body has none of those lines.
 

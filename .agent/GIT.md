@@ -27,8 +27,8 @@ Right: message only. Author and committer are the **effective** `user.name` / `u
 ## Branches
 
 ```text
-main      production / tags only
-develop   default integration (PR target)
+main      production / tags only (GitHub's default branch)
+develop   integration (PR target)
 type/slug or type/<issue>/slug   from develop
 release/<semver>                 from develop → merge main + develop
 hotfix/<semver>-<slug>           from main    → merge main + develop
@@ -92,7 +92,7 @@ Author and committer must equal the **effective** name and email. The message mu
 
 ## Pull requests
 
-Only when asked. Base **`develop`** (hotfix/release → **`main`**).
+Only when asked. Base **`develop`** (hotfix/release → **`main`**). Always pass `--base`: without it `gh pr create` goes to `main`, GitHub's default branch.
 
 | Into | Merge |
 |------|--------|
@@ -117,7 +117,7 @@ Body: answer the three questions of [`.github/pull_request_template.md`](../.git
 After `gh pr create` or `gh pr edit`, read the body. If any of those strings is present, `gh pr edit` them out and read the body again before returning the URL.
 
 ```bash
-gh pr create --title "type(scope): summary" --body "$(cat <<'EOF'
+gh pr create --base develop --title "type(scope): summary" --body "$(cat <<'EOF'
 ## Why
 
 The reason, in 1 to 3 sentences.
