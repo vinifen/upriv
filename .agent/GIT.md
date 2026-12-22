@@ -109,9 +109,8 @@ Title: `type(scope): imperative summary` (same as commits; entire title ≤ 120 
 
 Body: fill [`.github/pull_request_template.md`](../.github/pull_request_template.md), with none of its comments left in.
 
-- **Why:** the reason, for whoever reads this in the future, in 1 to 3 sentences.
-- **What changed:** bullets on what behaves differently, not a file list. What the change does not do yet goes here too, as a fact.
-- **Notes** (optional): what helps but is not part of the change. The issue this answers (`#N`), other PRs, links with a few words on why they matter, or a short explanation of something around it, such as how a tool behaves. With nothing useful to say, leave the section out; never write `N/A`. An explanation people will need again goes in the docs.
+- **Summary:** up to 3 bullets, for whoever reads this in the future: what changed, why, and the issue it answers, if any (`#N`). Say what behaves differently, not which files changed. The why is never left out.
+- **Notes** (optional): anything else that helps. Details of a large change, what it does not do yet, related issues or PRs, links with a few words on why they matter, or a short explanation, such as how a tool behaves. With nothing useful to say, leave the section out; never write `N/A`. An explanation people will need again goes in the docs.
 
 GitHub ignores `Fixes` in a PR into `develop`, so that word goes in the commit.
 
@@ -128,13 +127,9 @@ After `gh pr create` or `gh pr edit`, read the body. If any of those strings is 
 
 ```bash
 gh pr create --base develop --title "type(scope): summary" --body "$(cat <<'EOF'
-## Why
+## Summary
 
-The reason, in 1 to 3 sentences.
-
-## What changed
-
-- What behaves differently.
+- What changed, and why.
 EOF
 )"
 ```

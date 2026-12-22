@@ -1,13 +1,9 @@
 <!-- English. Title: type(scope): imperative summary. No AI, model, or editor credit, footer included. No passwords, keys, or vault material. -->
 
-## Why
+## Summary
 
-<!-- The reason, for whoever reads this in the future. 1 to 3 sentences. -->
-
-## What changed
-
-<!-- Bullets on what behaves differently, not a file list. Group related changes. -->
+<!-- Up to 3 bullets, for whoever reads this in the future: what changed, why, and the issue it answers, if any (#N). Not a file list. -->
 
 ## Notes
 
-<!-- Optional: delete this section when empty. What helps but is not part of the change: the issue this answers (#N), other PRs, links, or a short explanation of something around it. -->
+<!-- Optional: delete this section when empty. Anything else that helps: details of a large change, related issues or PRs, links, a short explanation. -->
