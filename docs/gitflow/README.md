@@ -81,8 +81,6 @@ Released artifacts use [SemVer 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH` 
 
 The number lives in the repository-root **`VERSION`** file. After changing it, run `npm run sync-version --prefix dev`, which sets the manifests. The lockfiles take it from `cargo update --workspace --offline` in `dev/` and `npm install --package-lock-only --ignore-scripts` in `dev/apps/{shared,desktop,electron,mobile}` (release builds use `--locked` and stop on an old `Cargo.lock`). The table in the root `README.md` and the fallback in `dev/apps/mobile/src/lib/appVersion.ts` take it by hand. Every APK published after the first also needs a higher `expo.android.versionCode` in `dev/apps/mobile/app.json`.
 
-[`CHANGELOG.md`](../../CHANGELOG.md) has one section per published version, which is also the text of its GitHub Release.
-
 Release branches: `release/0.1.0-beta.1`, `release/0.1.0` (dots, not underscores).
 
 Hotfix that ships a patch: `hotfix/0.1.1-mount-hang`.
