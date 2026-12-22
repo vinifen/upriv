@@ -2,8 +2,12 @@
 
 ## Summary
 
-<!-- Up to 3 bullets, for whoever reads this in the future: what changed, why, and the issue it answers, if any (#N). Not a file list. -->
+<!-- Up to 3 bullets, for whoever reads this in the future: the reason, what this does about it, and the issue, if any (#N). -->
+
+## Changes
+
+<!-- One bullet per change in behavior, not per file. Only what this PR really does. In a large PR, start with the area, like "**Mobile:** backups finish". Delete if the summary says it all. -->
 
 ## Notes
 
-<!-- Optional: delete this section when empty. Anything else that helps: details of a large change, related issues or PRs, links, a short explanation. -->
+<!-- Optional, delete when empty. Anything else that helps: related PRs, links, a short explanation. -->
