@@ -21,17 +21,6 @@ export interface UprivDesktopApi {
    * Backed by `webUtils.getPathForFile`.
    */
   getPathForFile(file: object): string | undefined;
-  /**
-   * Read user-dropped OS files/folders from absolute paths (folders walked in RAM).
-   */
-  readDroppedPaths(paths: string[]): Promise<
-    | { relativePath: string; contentB64: string }[]
-    | {
-        files: { relativePath: string; contentB64: string }[];
-        truncated: boolean;
-        symlinks?: string[];
-      }
-  >;
   /** `lstat` of one dropped path: file, directory, or anything else (including missing). */
   classifyDroppedPath(osPath: string): Promise<"file" | "directory" | "other">;
   /** `droppedImport.ts` `DroppedImportStatResult`. */
@@ -42,18 +31,8 @@ export interface UprivDesktopApi {
     blockedCount: number;
     truncated: boolean;
   }>;
-  readDroppedPathRange(
-    osPath: string,
-    offset: number,
-    len: number,
-  ): Promise<{ contentB64: string }>;
   /** Resolve an XDG FileTransfer portal key from a GTK4/Nautilus drop. */
   retrievePortalDrop(key: string): Promise<string[]>;
-  /**
-   * Logical processors on this computer. `0` when the shell did not answer,
-   * so the caller can fall back to `navigator.hardwareConcurrency`.
-   */
-  logicalProcessors(): number;
   /**
    * The running jobs and closing vaults, sent whenever they change. Main asks
    * before quitting, waits for the jobs, and keeps the computer awake.
@@ -129,31 +108,14 @@ const api: UprivDesktopApi = {
       return undefined;
     }
   },
-  readDroppedPaths(paths) {
-    return ipcRenderer.invoke("upriv-read-dropped", paths);
-  },
   classifyDroppedPath(osPath) {
     return ipcRenderer.invoke("upriv-classify-dropped", osPath);
   },
   statDroppedPaths(paths) {
     return ipcRenderer.invoke("upriv-stat-dropped", paths);
   },
-  readDroppedPathRange(osPath, offset, len) {
-    return ipcRenderer.invoke("upriv-read-dropped-range", osPath, offset, len);
-  },
   retrievePortalDrop(key) {
     return ipcRenderer.invoke("upriv-retrieve-portal-drop", key);
-  },
-  logicalProcessors() {
-    try {
-      const count: unknown = ipcRenderer.sendSync("upriv-logical-processors");
-      if (typeof count === "number" && Number.isFinite(count) && count >= 1) {
-        return Math.floor(count);
-      }
-    } catch {
-      // Older shells have no handler. The renderer falls back.
-    }
-    return 0;
   },
   reportWork(report) {
     ipcRenderer.send("upriv-work", report);

@@ -104,7 +104,7 @@ export function importExtractApplies(draft: ImportDecision): boolean {
 }
 
 /** The person can see Extract and left it on. */
-export function importExtractEnabled(draft: ImportDecision): boolean {
+function importExtractEnabled(draft: ImportDecision): boolean {
   return importExtractApplies(draft) && draft.importExtract !== false;
 }
 

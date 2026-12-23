@@ -484,6 +484,58 @@ fn stdio_a_lost_index_is_rebuilt_from_its_blobs() {
     child.wait().expect("wait on daemon");
 }
 
+/// The file manager sends the files of a batch together, each in a call of its
+/// own.
+#[test]
+fn stdio_the_files_of_a_batch_sent_at_once_all_go_in() {
+    const FILES: usize = 64;
+    let root = tempfile::tempdir().expect("tempdir");
+    let chosen = tempfile::tempdir().expect("tempdir");
+    let (mut child, mut stdin, mut stdout, _stderr) = daemon_with_open_vault(root.path());
+    for at in 0..FILES {
+        let name = format!("{at}.txt");
+        let file = chosen.path().join(&name);
+        std::fs::write(&file, b"hello").expect("write source");
+        let request = serde_json::json!({
+            "type": "request",
+            "id": at,
+            "method": "vault_fs_import_os_file",
+            "params": {
+                "id": "left-open",
+                "parentPath": "/",
+                "name": name,
+                "osPath": file,
+                "sourceFolder": chosen.path(),
+                "job": format!("stdio-batch-{at}")
+            }
+        });
+        writeln!(stdin, "{request}").expect("write request");
+    }
+    stdin.flush().expect("flush stdin");
+    let mut paths = std::collections::BTreeSet::new();
+    for _ in 0..FILES {
+        let imported: serde_json::Value =
+            serde_json::from_str(&read_line(&mut stdout)).expect("parse response");
+        assert_eq!(imported["ok"], true, "{imported}");
+        let path = format!("/{}.txt", imported["id"]);
+        assert_eq!(imported["result"]["path"], path);
+        paths.insert(path);
+    }
+    assert_eq!(paths.len(), FILES);
+
+    let mut call = caller(stdin, stdout);
+    for path in paths {
+        let read = call(
+            "vault_fs_read",
+            serde_json::json!({ "id": "left-open", "path": path }),
+        );
+        assert_eq!(read["result"]["contentB64"], "aGVsbG8=", "{read}");
+    }
+
+    child.kill().expect("kill daemon");
+    child.wait().expect("wait on daemon");
+}
+
 /// Every place `needle` starts in `bytes`.
 fn places(bytes: &[u8], needle: &[u8]) -> Vec<usize> {
     (0..bytes.len())

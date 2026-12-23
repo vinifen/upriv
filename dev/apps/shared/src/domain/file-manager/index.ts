@@ -129,7 +129,7 @@ export {
   type ImportLogicalFile,
   type ImportLogicalResult,
 } from "./importLogicalFiles";
-export { importFileSlots } from "./importSlots";
+export { desktopImportsAtOnce, phoneImportsAtOnce } from "./importsAtOnce";
 export { yieldToPaint } from "./yieldToPaint";
 export { markdownLinkHref } from "./markdownLink";
 export { breadcrumbShrink, pathBreadcrumbs } from "./pathBreadcrumbs";

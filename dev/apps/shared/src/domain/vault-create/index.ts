@@ -50,7 +50,6 @@ export {
 export {
   IMPORT_BLOCK_REASON_I18N,
   IMPORT_BLOCKED_LIST_MAX,
-  emptyImportList,
   importAnswer,
   importBlockedCopy,
   importBlockedList,

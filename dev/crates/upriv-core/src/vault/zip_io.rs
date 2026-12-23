@@ -125,16 +125,16 @@ impl<W: Write + Seek> SeekBufWriter<'_, W> {
     }
 }
 
-/// An export or backup file that goes to the disk while it is written, one
-/// [`PACED_WINDOW_BYTES`] window at a time, so the flush before its rename
-/// stays short and a stop is never far behind one.
+/// A file of an export, a backup, or a copied vault. It goes to the disk while
+/// it is written, one [`PACED_WINDOW_BYTES`] window at a time, so the flush
+/// that ends it stays short and a stop is never far behind one.
 ///
 /// On Linux each window starts going out without a wait, after the window
 /// before it is waited for: the disk writes while the next window is made, and
-/// at most two windows wait in RAM. Elsewhere each window is flushed. Neither
-/// reaches the drive's own cache: the export's install flushes the whole file
-/// (`sync_file_durable`) before it renames it. A failed send fails the file,
-/// and is never tried again.
+/// at most two windows wait in RAM. Elsewhere each window is flushed. The whole
+/// file is still flushed at its end: an export's install does it
+/// (`sync_file_durable`) before the rename, and [`super::new_files`] for a
+/// copied vault. A failed send fails the file, and is never tried again.
 pub(super) struct PacedFile {
     file: File,
     /// [`PACED_WINDOW_BYTES`], smaller in a test.
@@ -190,7 +190,7 @@ impl PacedFile {
 /// Wait until `..from` of `file` is written, writing what is still dirty
 /// there (a header rewritten in place), then start `from..to` without a wait.
 #[cfg(target_os = "linux")]
-fn send_range(file: &File, from: u64, to: u64) -> std::io::Result<()> {
+pub(super) fn send_range(file: &File, from: u64, to: u64) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
     let range = |offset: u64, len: u64, flags: libc::c_uint| {
         let (Ok(offset), Ok(len)) = (
@@ -223,7 +223,7 @@ fn send_range(file: &File, from: u64, to: u64) -> std::io::Result<()> {
 
 /// A file system or descriptor that cannot send a range: it is flushed.
 #[cfg(target_os = "linux")]
-fn range_unsupported(error: &std::io::Error) -> bool {
+pub(super) fn range_unsupported(error: &std::io::Error) -> bool {
     matches!(
         error.raw_os_error(),
         Some(libc::ENOSYS | libc::EINVAL | libc::ESPIPE | libc::EOPNOTSUPP)

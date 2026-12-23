@@ -28,6 +28,7 @@ mod header_commit;
 mod import;
 mod import_into;
 mod import_job;
+pub(crate) mod import_line;
 mod import_names;
 mod import_probe;
 mod import_slots;
@@ -37,6 +38,7 @@ mod lost_data;
 mod lost_sessions;
 pub use lost_sessions::activation;
 mod meta_folder;
+pub(crate) mod new_files;
 mod open_close;
 mod os_import;
 mod package;
@@ -118,13 +120,12 @@ pub use fs::{
     FsDeleted, FsListing, FsMoved, FsProblems, FsSearch, FsStat, OsFolder, PreviewFit, PreviewKind,
     UnclaimedFile, UnclaimedItem,
 };
-pub use import::{import_store, parse_backup_import_path, ImportedStore};
+pub use import::{import_store, ImportedStore};
 pub use import_into::{import_into_vault, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};
 pub use import_probe::{
     probe_import_folder, probe_import_zip, ImportNote, ImportProbe, ImportProbeKind,
 };
-pub use import_slots::{import_slots, import_slots_for};
 pub use kdf_change::{change_vault_kdf, KdfChangeResult};
 pub use key_pass::{
     update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,

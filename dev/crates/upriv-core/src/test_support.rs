@@ -316,6 +316,34 @@ pub fn backup_rows(config: &mut crate::config::VaultConfig, folders: &[&Path]) {
     );
 }
 
+/// The paths of the files the open vault `vault_id` holds, as a person sees
+/// them, sorted.
+pub fn open_vault_files(root: &DataFolder, vault_id: &str) -> Vec<String> {
+    let vault_dir = root.vault_dir(vault_id).unwrap();
+    let mut files = crate::session::with_open_session(&vault_dir, |session| {
+        let nodes = session.index.nodes().iter();
+        Ok(nodes
+            .filter(|node| node.as_file().is_some())
+            .filter(|node| !crate::store::is_reserved_logical(&node.path))
+            .map(|node| node.path.clone())
+            .collect::<Vec<_>>())
+    })
+    .unwrap();
+    files.sort();
+    files
+}
+
+/// Wait until the open vault `vault_id` holds `count` files. An import puts
+/// the files it writes in the vault on a thread of its own, so a test that
+/// ends one part way waits here for the files it expects.
+pub fn wait_for_files(root: &DataFolder, vault_id: &str, count: usize) {
+    let started = std::time::Instant::now();
+    while open_vault_files(root, vault_id).len() < count {
+        assert!(started.elapsed().as_secs() < 30, "the files never got in");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// The files the closed vault `vault_id` holds, as a person sees them, by
 /// their paths. `None` for one that cannot be read.
 pub fn vault_files(
@@ -324,18 +352,7 @@ pub fn vault_files(
     password: &[u8],
 ) -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
     crate::vault::open_vault(root, vault_id, password).unwrap();
-    let paths = crate::session::with_open_session(&root.vault_dir(vault_id).unwrap(), |session| {
-        Ok(session
-            .index
-            .nodes()
-            .iter()
-            .filter(|node| node.as_file().is_some())
-            .filter(|node| !crate::store::is_reserved_logical(&node.path))
-            .map(|node| node.path.clone())
-            .collect::<Vec<_>>())
-    })
-    .unwrap();
-    let files = paths
+    let files = open_vault_files(root, vault_id)
         .into_iter()
         .map(|path| {
             let body = crate::vault::fs_read_file(root, vault_id, &format!("/{path}")).ok();

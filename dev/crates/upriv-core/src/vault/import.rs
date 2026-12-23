@@ -29,7 +29,7 @@ use crate::store::{
 };
 
 use super::archive_import::{archive_invalid, open_archive, zip_error, NotedSource, SizedEntry};
-use super::backup::{hold_backup_zip, split_backup_locator, sync_dir, SAVES_DIR};
+use super::backup::{hold_backup_zip, split_backup_locator, SAVES_DIR};
 use super::carried_backups::{
     clear_published_marker, prepare_external_saves, publish_staged, remove_staged,
     stage_carried_backups, staging_dir,
@@ -41,6 +41,7 @@ use super::export::{hold_closed_vault, with_held_vault, ClosedVaultUse};
 use super::folder_vault::{look_into, ChosenFolder};
 use super::found_vault::{in_zip, Found};
 use super::meta_folder::SETTINGS_MAX_BYTES;
+use super::new_files::{flush_folders, NewFiles};
 use super::os_import::{
     drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem, ChosenName,
 };
@@ -49,7 +50,6 @@ use super::unfinished::{forget_import, record_import};
 use super::vault_source::{
     header_effort, total_size, SourceFile, VaultFiles, VaultSource, ZipVault,
 };
-use super::wipe::{make_new_files_durable, BATCH_BYTES, BATCH_FILES};
 use super::zip_io::{buffered_zip_reader, copy_through, PacedFile, ZIP_COPY_BUFFER};
 
 /// A vault copied into this data folder, and what did not come in whole.
@@ -65,7 +65,7 @@ pub struct ImportedStore {
 /// The locator `backup:<vault id>/<key>`: the backup a new vault is made
 /// from, by the vault whose backup it is and its key (`<folder>/<file>` or
 /// `<folder>/saves/<file>`). Anything else is no locator.
-pub fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
+fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
     let (id, key) = path.strip_prefix(BACKUP_LOCATOR_PREFIX)?.split_once('/')?;
     if !crate::paths::slug_id_is_valid(id) {
         return None;
@@ -74,7 +74,7 @@ pub fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
 }
 
 /// What starts a backup's locator ([`parse_backup_import_path`]).
-pub const BACKUP_LOCATOR_PREFIX: &str = "backup:";
+const BACKUP_LOCATOR_PREFIX: &str = "backup:";
 
 /// A chosen `.zip`, open. A backup is held while this lives, so no delete
 /// overwrites it while it is read.
@@ -180,7 +180,8 @@ fn copy_from_zip<R: Read + Seek>(
 }
 
 /// Copy the vault in the folder `chosen`. One of this data folder's own is
-/// held closed while it is read, as an export holds it.
+/// held closed while it is read, by its mark alone: the copy takes the
+/// registry's lock, and a rename that holds that one waits for the folder's.
 fn copy_from_folder(
     root: &DataFolder,
     config: VaultConfig,
@@ -194,12 +195,13 @@ fn copy_from_folder(
     let hold = own_vault_at(root, vault.store())?
         .map(|id| hold_closed_vault(root, &id, ClosedVaultUse::Store))
         .transpose()?;
-    let (name, ..) = ChosenName::Kept(chosen.name).of(chosen.path);
-    let copy = || copy_vault(root, config, &mut vault, &name, keep_backups, job);
-    match &hold {
-        Some(hold) => with_held_vault(hold, copy),
-        None => copy(),
+    if let Some(hold) = &hold {
+        // Work that took the folder's lock before the mark ends here, and work
+        // that takes it later finds the mark.
+        with_held_vault(hold, || Ok(()))?;
     }
+    let (name, ..) = ChosenName::Kept(chosen.name).of(chosen.path);
+    copy_vault(root, config, &mut vault, &name, keep_backups, job)
 }
 
 /// The vault of this data folder whose `store/` is the folder `store`,
@@ -393,8 +395,7 @@ fn copy_store<S: VaultSource>(
 ) -> Result<DamagedParts> {
     let mut damaged = DamagedParts::default();
     let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut unflushed: Vec<File> = Vec::new();
-    let mut unflushed_bytes = 0;
+    let mut new_files = NewFiles::default();
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     for file in files {
         job.ensure_running()?;
@@ -420,17 +421,11 @@ fn copy_store<S: VaultSource>(
             }
         }
         if let Some(copy) = copy {
-            unflushed.push(copy);
-            unflushed_bytes += file.size;
-        }
-        if unflushed.len() >= BATCH_FILES || unflushed_bytes >= BATCH_BYTES {
-            make_new_files_durable(&unflushed)?;
-            unflushed.clear();
-            unflushed_bytes = 0;
+            new_files.add(copy, file.size, job)?;
         }
     }
-    make_new_files_durable(&unflushed)?;
-    folders.iter().try_for_each(|folder| sync_dir(folder))?;
+    new_files.flush(job)?;
+    flush_folders(folders)?;
     Ok(damaged)
 }
 
@@ -1202,7 +1197,8 @@ mod tests {
     }
 
     /// A vault of the data folder in use is copied only while it is closed,
-    /// and held until the copy ends.
+    /// and held until the copy ends. Its mark holds it, not its folder's lock:
+    /// a rename waits for that one with the registry's, which the copy takes.
     #[test]
     fn a_vault_of_this_data_folder_is_held_while_it_is_copied() {
         use std::cell::Cell;
@@ -1223,16 +1219,18 @@ mod tests {
         close_vault(&root, "notes").unwrap();
 
         // A delete, asked while the copy writes its new vault.
-        let refused = Rc::new(Cell::new(false));
-        let (seen, during) = (Rc::clone(&refused), root.clone());
+        let held = Rc::new(Cell::new((false, false)));
+        let (seen, during, folder) = (Rc::clone(&held), root.clone(), vault.clone());
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             let delete = delete_vault(&during, "notes", Default::default(), false, &test_job_id());
-            seen.set(matches!(delete, Err(UprivError::VaultConfigBusy { .. })));
+            let refused = matches!(delete, Err(UprivError::VaultConfigBusy { .. }));
+            let lock_is_free = crate::session::try_with_vault_dir_lock(&folder, || Ok(())).is_ok();
+            seen.set((refused, lock_is_free));
         })));
         let copied = copy_folder(&root, "copy", &vault);
         crate::paths::observe_atomic_writes(None);
         assert_eq!(copied.unwrap(), whole("copy"));
-        assert!(refused.get());
+        assert_eq!(held.get(), (true, true), "(delete refused, lock free)");
         for id in ["notes", "copy"] {
             let files = vault_files(&root, id, PW);
             assert_eq!(files["a.txt"].as_deref(), Some(&b"alpha"[..]), "{id}");

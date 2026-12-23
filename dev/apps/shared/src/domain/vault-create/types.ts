@@ -183,6 +183,7 @@ export interface CreateVaultResult {
   importKeepBackups: boolean;
   importBackupCount: number;
   importLayout: ImportLayout | null;
+  importRejected: boolean;
   importFilePath?: string;
   importFileName?: string;
 }

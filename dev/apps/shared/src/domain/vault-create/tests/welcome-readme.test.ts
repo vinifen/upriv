@@ -7,12 +7,14 @@ import { interpolate } from "../../../i18n/interpolate";
 import type { I18nParams } from "../../../i18n/types";
 import { parseMarkdownNote } from "../../file-manager/markdownDocument";
 import { parseWorkspaceSnapshot } from "../../file-manager/workspaceSnapshot";
+import { buildCreateVaultResult } from "../buildResult";
 import {
   buildVaultWelcomeFiles,
   isRootWelcomeReadmePath,
   vaultGetsWelcomeReadme,
   VAULT_WELCOME_README_PATH,
 } from "../welcomeReadme";
+import { createVaultDraftFixture } from "./fixtures";
 
 function translator(catalog: Record<string, string>) {
   return (key: I18nKey, params?: I18nParams) => interpolate(catalog[key] ?? key, params);
@@ -44,6 +46,17 @@ describe("vaultGetsWelcomeReadme", () => {
       }),
     ).toBe(true);
     expect(vaultGetsWelcomeReadme({ ...ordinary, importFileName: "note.pdf" })).toBe(true);
+  });
+
+  it("is on for a .zip core cannot open, once the person keeps it as one file", () => {
+    const draft = createVaultDraftFixture([], {
+      ...ordinary,
+      importFileName: "broken.zip",
+      importFilePath: "/home/me/broken.zip",
+      importRejected: true,
+      importExtract: false,
+    });
+    expect(vaultGetsWelcomeReadme(buildCreateVaultResult(draft, []))).toBe(true);
   });
 
   it("is off for a vault the user already had", () => {

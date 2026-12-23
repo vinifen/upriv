@@ -57,6 +57,7 @@ export function buildCreateVaultResult(
     importKeepBackups: draft.importKeepBackups,
     importBackupCount: draft.importBackupCount,
     importLayout: draft.importLayout,
+    importRejected: draft.importRejected,
     importFilePath: draft.importFilePath,
     importFileName: draft.importFileName,
   };

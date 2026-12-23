@@ -40,10 +40,9 @@ use super::archive_import::{
     NotedSource, SizedEntry, Unpacked, ZipEntryMeta,
 };
 use super::found_vault::{is_plain_text_export, plain_text_package};
-use super::fs::{
-    fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
-};
+use super::fs::{fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave};
 use super::import_job::{fill_new_vault, ImportedVault};
+use super::import_line::confirm_in_groups;
 use super::import_names::ImportNames;
 use super::import_probe::{ImportProbe, ImportProbeKind};
 use super::meta_folder::{
@@ -268,11 +267,12 @@ pub(super) fn probe_files_zip<R: Read + Seek>(
 }
 
 /// Stage every entry and return the carried layout when `keep_workspace` asks
-/// for it. A full wave seals the index, and the tail is sealed once at the end.
-/// A file whose data fails is `lost`, by its path from the vault's top as the
-/// archive names it, and the copy goes on. A returned error or a stop of `job`
-/// ends the fill, and [`fill_new_vault`] settles the new vault: it keeps the
-/// files that got in, and deletes it only when none did.
+/// for it. The files go into the vault in groups ([`confirm_in_groups`]). A
+/// full wave seals the index, and the tail is sealed once at the end. A file
+/// whose data fails is `lost`, by its path from the vault's top as the archive
+/// names it, and the copy goes on. A returned error or a stop of `job` ends
+/// the fill, and [`fill_new_vault`] settles the new vault: it keeps the files
+/// that got in, and deletes it only when none did.
 #[allow(clippy::too_many_arguments)]
 fn ingest_planned<'p, R: Read + Seek>(
     root: &DataFolder,
@@ -286,59 +286,62 @@ fn ingest_planned<'p, R: Read + Seek>(
 ) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let mut folders = HashSet::new();
     let mut layout = None;
-    for entry in planned {
-        job.ensure_running()?;
-        match entry {
-            PlannedZipEntry::Directory(logical) => {
-                fs_ensure_folder_path_staged(root, vault_id, logical, &mut folders)?
-            }
-            PlannedZipEntry::File {
-                index,
-                logical,
-                raw,
-                size,
-            } => {
-                if let Some((parent, _)) = logical.rsplit_once('/') {
-                    fs_ensure_folder_path_staged(root, vault_id, parent, &mut folders)?;
+    let copied = confirm_in_groups(root, vault_id, job, |line| {
+        for entry in planned {
+            job.ensure_running()?;
+            match entry {
+                PlannedZipEntry::Directory(logical) => {
+                    fs_ensure_folder_path_staged(root, vault_id, logical, &mut folders)?;
+                    job.import_write(fs_seal_staged_wave(root, vault_id))?;
                 }
-                let failed = match archive.by_index(*index) {
-                    Err(error) => Some(zip_error(error, source_failed)),
-                    Ok(entry) => {
-                        let mut reader = SizedEntry::new(entry, *size);
-                        let path = format!("/{logical}");
-                        match fs_write_staged(root, vault_id, &path, &mut reader, *size) {
-                            // The entry's data failed, not the vault it was
-                            // going into.
-                            Err(error) if reader.failed() => Some(error),
-                            written => {
-                                job.import_write(written)?;
-                                None
+                PlannedZipEntry::File {
+                    index,
+                    logical,
+                    raw,
+                    size,
+                } => {
+                    if let Some((parent, _)) = logical.rsplit_once('/') {
+                        fs_ensure_folder_path_staged(root, vault_id, parent, &mut folders)?;
+                    }
+                    let failed = match archive.by_index(*index) {
+                        Err(error) => Some(zip_error(error, source_failed)),
+                        Ok(entry) => {
+                            let mut reader = SizedEntry::new(entry, *size);
+                            match line.write(logical, &mut reader, *size) {
+                                // The entry's data failed, not the vault it
+                                // was going into.
+                                Err(error) if reader.failed() => Some(error),
+                                written => {
+                                    job.import_write(written)?;
+                                    None
+                                }
                             }
                         }
+                    };
+                    if let Some(error) = failed {
+                        // A stop fails every read.
+                        job.ensure_running()?;
+                        if source_failed.get() {
+                            return Err(error);
+                        }
+                        lost.push((raw, ImportBlockReason::Damaged));
                     }
-                };
-                if let Some(error) = failed {
-                    // A stop fails every read.
-                    job.ensure_running()?;
-                    if source_failed.get() {
-                        return Err(error);
-                    }
-                    lost.push((raw, ImportBlockReason::Damaged));
                 }
+                PlannedZipEntry::Workspace { index, size } if keep_workspace => {
+                    // The layout is a convenience: a damaged one leaves the
+                    // vault with the default.
+                    layout = archive.by_index(*index).ok().and_then(|entry| {
+                        read_carried_layout(&mut SizedEntry::new(entry, *size)).unwrap_or(None)
+                    });
+                }
+                PlannedZipEntry::Workspace { .. }
+                | PlannedZipEntry::Settings { .. }
+                | PlannedZipEntry::Effort { .. } => {}
             }
-            PlannedZipEntry::Workspace { index, size } if keep_workspace => {
-                // The layout is a convenience: a damaged one leaves the vault
-                // with the default.
-                layout = archive.by_index(*index).ok().and_then(|entry| {
-                    read_carried_layout(&mut SizedEntry::new(entry, *size)).unwrap_or(None)
-                });
-            }
-            PlannedZipEntry::Workspace { .. }
-            | PlannedZipEntry::Settings { .. }
-            | PlannedZipEntry::Effort { .. } => {}
         }
-        job.import_write(fs_seal_staged_wave(root, vault_id))?;
-    }
+        Ok(())
+    })?;
+    copied.end?;
     job.import_write(fs_seal_staged_imports(root, vault_id))?;
     Ok(layout)
 }
@@ -482,8 +485,8 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::store::stored_bytes;
     use crate::test_support::{
-        data_folder_with, patterned, quiet_config, test_job_id, vault_files, WatchedSource,
-        ZipBytes, FAST_KDF,
+        data_folder_with, patterned, quiet_config, test_job_id, vault_files, wait_for_files,
+        WatchedSource, ZipBytes, FAST_KDF,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -948,6 +951,7 @@ mod tests {
         let data = zip.data("b.txt") as u64;
         let job_id = test_job_id();
         let stopping = WatchedSource::new(&zip, data..data + 1, || {
+            wait_for_files(&root, "notes", 1);
             crate::session::stop_job(&job_id).unwrap();
             Ok(())
         });

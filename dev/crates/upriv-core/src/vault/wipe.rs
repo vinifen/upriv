@@ -27,8 +27,8 @@ use crate::paths::{open_nofollow, NofollowMode};
 /// file would hold a stop for minutes.
 const OVERWRITE_SYNC_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Overwritten files a batch holds before they are made durable together,
-/// and their bytes. Bounds the open descriptors and how long a stop waits.
+/// Files a batch holds before they are made durable together, and their
+/// bytes. Bounds the open descriptors and how long a stop waits.
 pub(crate) const BATCH_FILES: usize = 256;
 pub(crate) const BATCH_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -401,26 +401,13 @@ pub(crate) fn flush_remote<'f>(
     Ok(local)
 }
 
-/// Files just made, whole on the disk. [`make_durable`] is for bytes written
-/// over others: on Linux it may leave where a new file keeps its bytes to a
-/// flush of that file. Every file's bytes go to the drive first, so each of
-/// those flushes has little left to wait for.
-pub(crate) fn make_new_files_durable(files: &[fs::File]) -> io::Result<()> {
-    let local = flush_remote(files)?;
-    #[cfg(target_os = "linux")]
-    {
-        local.iter().try_for_each(|file| write_out(file))?;
-        local.iter().try_for_each(|file| file.sync_all())
-    }
-    #[cfg(not(target_os = "linux"))]
-    make_durable(&local)
-}
-
 /// Every file's overwrite on the disk, with one flush of the drive's cache
 /// for all of them. One file is a plain flush of that file. Nothing else
 /// the file system holds unwritten goes out with them: plain text an open
 /// just wrote would hold the batch, and a close hurried meanwhile, until a
-/// slow drive took all of it. The files are on one device.
+/// slow drive took all of it. The files are on one device. A file just made
+/// is not for this: where it keeps its bytes may wait for a flush of its own
+/// (`vault::new_files`).
 #[cfg(target_os = "linux")]
 pub(crate) fn make_durable(files: &[&std::fs::File]) -> io::Result<()> {
     match files {

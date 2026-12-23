@@ -11,7 +11,7 @@ import {
   formatImportOutcomeToast,
   formatStoppedImportToast,
   importLogicalFiles,
-  importFileSlots,
+  desktopImportsAtOnce,
   filesTooLarge,
   importSpaceShortText,
   sourceFolderOf,
@@ -95,7 +95,7 @@ import {
   type DroppedImportFile,
   type OsDropSnapshot,
 } from "../lib/osFileDrop";
-import { binarySourceFromDropped } from "../lib/vaultFileImport";
+import { blobBinarySource } from "../lib/vaultFileImport";
 import { copyFromVault } from "../lib/vaultClipboard";
 
 const MOUNT_FAILED_KEY: I18nKey = "error.vault_mount_failed";
@@ -117,20 +117,6 @@ interface UseVaultFileManagerOptions {
   active?: boolean;
   dispatch: (action: VaultWorkspaceAction) => void;
   onDismissConfirmed?: () => void;
-}
-
-/** Cores for the import pool. The shell count matches the daemon; the page count is the fallback. */
-function desktopProcessorCount(): number {
-  const host = globalThis as {
-    upriv?: { logicalProcessors?: () => number };
-    navigator?: { hardwareConcurrency?: number };
-  };
-  const reported = host.upriv?.logicalProcessors?.();
-  if (typeof reported === "number" && Number.isFinite(reported) && reported >= 1) {
-    return Math.floor(reported);
-  }
-  const cores = host.navigator?.hardwareConcurrency;
-  return typeof cores === "number" && Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 1;
 }
 
 export function useVaultFileManager({
@@ -996,13 +982,11 @@ export function useVaultFileManager({
         },
       });
       const result = await importLogicalFiles(
-        files.map(({ file, relativePath, osPath, byteSize }) => ({
+        files.map(({ file, relativePath, osPath }) => ({
           name: file.name,
           relativePath,
           file,
           osPath,
-          byteSize,
-          mime: file.type,
         })),
         {
           vaultId,
@@ -1012,7 +996,7 @@ export function useVaultFileManager({
           ensureFolder: fs.ensureFolder,
           importFile: fs.importFile,
           signal,
-          importSlots: importFileSlots(desktopProcessorCount(), false),
+          importsAtOnce: desktopImportsAtOnce(files),
           importBinaryFile: async (id, parent, name, logical) => {
             if (logical.osPath) {
               const job = newJobId();
@@ -1030,12 +1014,7 @@ export function useVaultFileManager({
                 importJobsRef.current.delete(job);
               }
             }
-            return fs.importFileFromBytes(
-              id,
-              parent,
-              name,
-              binarySourceFromDropped(logical.file, logical.osPath, logical.byteSize),
-            );
+            return fs.importFileFromBytes(id, parent, name, blobBinarySource(logical.file));
           },
           ...progress.callbacks,
         },

@@ -1,7 +1,5 @@
 import {
   IMPORT_BLOCK_REASON_I18N,
-  RpcError,
-  VAULT_ERROR_CODES,
   importBlockedList,
   type ImportBlockReason,
   type ImportBlocked,
@@ -287,22 +285,6 @@ function collectOsPaths(transfer: DataTransfer, files: File[]): string[] {
   return [...paths];
 }
 
-function b64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function fileFromB64(b64: string, name: string): File {
-  const bytes = b64ToBytes(b64);
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  return new File([copy], name);
-}
-
 type DroppedStatRow = { relativePath: string; osPath: string; size: number };
 
 /** A dropped path the main process could not `lstat`, and why. */
@@ -374,51 +356,6 @@ function statRowsFromApi(stats: unknown): Omit<OsPathWalk, "files"> & { rows: Dr
   };
 }
 
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-}
-
-function refuseDroppedSymlinks(symlinks: readonly string[]): void {
-  const first = symlinks[0];
-  if (!first) return;
-  throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, `refusing a symlink: ${first}`);
-}
-
-function contentRowsFromApi(raw: unknown): {
-  rows: { relativePath: string; contentB64: string }[];
-  truncated: boolean;
-  symlinks: string[];
-} {
-  if (Array.isArray(raw)) {
-    return {
-      rows: raw.filter(
-        (row): row is { relativePath: string; contentB64: string } =>
-          !!row &&
-          typeof row === "object" &&
-          typeof (row as { relativePath?: unknown }).relativePath === "string" &&
-          typeof (row as { contentB64?: unknown }).contentB64 === "string",
-      ),
-      truncated: false,
-      symlinks: [],
-    };
-  }
-  if (!raw || typeof raw !== "object") return { rows: [], truncated: false, symlinks: [] };
-  const record = raw as { files?: unknown; truncated?: unknown; symlinks?: unknown };
-  const files = Array.isArray(record.files) ? record.files : [];
-  return {
-    rows: files.filter(
-      (row): row is { relativePath: string; contentB64: string } =>
-        !!row &&
-        typeof row === "object" &&
-        typeof (row as { relativePath?: unknown }).relativePath === "string" &&
-        typeof (row as { contentB64?: unknown }).contentB64 === "string",
-    ),
-    truncated: record.truncated === true,
-    symlinks: stringList(record.symlinks),
-  };
-}
-
 function fileFromStat(row: DroppedStatRow): DroppedImportFile {
   const name = row.relativePath.split("/").pop() || "file";
   return {
@@ -432,26 +369,9 @@ function fileFromStat(row: DroppedStatRow): DroppedImportFile {
 async function filesFromOsPaths(paths: string[]): Promise<OsPathWalk | null> {
   if (paths.length === 0) return null;
   const api = typeof window === "undefined" ? undefined : window.upriv;
-  if (!api) return null;
-
-  if (typeof api.statDroppedPaths === "function") {
-    const { rows, ...walk } = statRowsFromApi(await api.statDroppedPaths(paths));
-    return { files: rows.map(fileFromStat), ...walk };
-  }
-
-  if (typeof api.readDroppedPaths !== "function") return null;
-  const content = contentRowsFromApi(await api.readDroppedPaths(paths));
-  refuseDroppedSymlinks(content.symlinks);
-  return {
-    files: content.rows.map((row) => {
-      const name = row.relativePath.split("/").pop() || "file";
-      return { file: fileFromB64(row.contentB64, name), relativePath: row.relativePath };
-    }),
-    unreadable: [],
-    blocked: [],
-    blockedCount: 0,
-    truncated: content.truncated,
-  };
+  if (typeof api?.statDroppedPaths !== "function") return null;
+  const { rows, ...walk } = statRowsFromApi(await api.statDroppedPaths(paths));
+  return { files: rows.map(fileFromStat), ...walk };
 }
 
 function blobWhenPathUnreadable(dropped: DroppedImportFile): DroppedImportFile | null {

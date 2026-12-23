@@ -12,9 +12,10 @@
 //!
 //! Workers decode the blocks that hold a file to keep, each taking the next
 //! block with a streaming decoder and a source of its own (the file opened
-//! again), and write its members straight into `store/`, as the folder import
-//! does. The index is sealed in waves, and the tail after the last block. Free
-//! RAM sets how many workers run, up to [`import_slots`]: each holds the
+//! again), and write its members straight into `store/`. The files go into the
+//! vault in groups, as the folder import's do ([`confirm_in_groups`]). The
+//! index is sealed in waves, and the tail after the last block. Free RAM sets
+//! how many workers run, up to [`import_slots`]: each holds the
 //! archive's largest decoder and [`WORKER_SLACK`]. The calling thread is always
 //! a worker, and the import goes on with fewer, down to that one, when another
 //! thread does not start or the file does not open again as the same file. A
@@ -66,10 +67,9 @@ use super::archive_import::{
     archive_invalid, open_error, ready_to_unpack, ArchiveAnswers, SizedEntry, Unpacked,
 };
 use super::found_vault::{find, Found};
-use super::fs::{
-    fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
-};
+use super::fs::{fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave};
 use super::import_job::{fill_new_vault, ImportedVault};
+use super::import_line::{confirm_in_groups, ImportLine};
 use super::import_names::ImportNames;
 use super::import_probe::{ImportNote, ImportProbe, ImportProbeKind};
 use super::import_slots::import_slots;
@@ -733,8 +733,8 @@ impl Drop for HaltOnPanic<'_> {
 
 /// One import's decoding, shared by its workers.
 struct Decode<'a> {
-    root: &'a DataFolder,
-    vault_id: &'a str,
+    /// Takes the files written, for their groups.
+    line: &'a ImportLine,
     archive: &'a Archive,
     members: &'a [ArchiveMember],
     password: &'a Password,
@@ -759,14 +759,7 @@ impl Decode<'_> {
     fn member(&self, index: usize, entry: &ArchiveEntry, payload: &mut dyn Read) -> Decoded {
         let mut sized = SizedEntry::new(payload, entry.size);
         let done = match &self.parts[index] {
-            Part::File(logical) => fs_write_staged(
-                self.root,
-                self.vault_id,
-                &format!("/{logical}"),
-                &mut sized,
-                entry.size,
-            )
-            .and_then(|_| fs_seal_staged_wave(self.root, self.vault_id)),
+            Part::File(logical) => self.line.write(logical, &mut sized, entry.size),
             Part::Workspace => read_carried_layout(&mut sized)
                 .map(|layout| *lock(&self.workspace) = layout)
                 .map_err(UprivError::from),
@@ -775,6 +768,8 @@ impl Decode<'_> {
         match done {
             Ok(()) => Ok(()),
             Err(_) if sized.failed() => Err(Failure::Data),
+            // The line closed, and what closed it is the answer.
+            Err(UprivError::JobStopped) => Err(Failure::Other(UprivError::JobStopped)),
             Err(error) => Err(Failure::Destination(error)),
         }
     }
@@ -951,20 +946,13 @@ fn make_folders(root: &DataFolder, vault_id: &str, folders: &[String], job: &Job
     Ok(())
 }
 
-/// Make the plan's empty files. They come after every block, so an import
+/// Write the plan's empty files. They come after every block, so an import
 /// whose data fails first holds no file, and goes.
-fn make_empty_files(root: &DataFolder, vault_id: &str, parts: &[Part], job: &Job) -> Result<()> {
+fn write_empty_files(line: &ImportLine, parts: &[Part], job: &Job) -> Result<()> {
     for part in parts {
         if let Part::Empty(logical) = part {
             job.ensure_running()?;
-            job.import_write(fs_write_staged(
-                root,
-                vault_id,
-                &format!("/{logical}"),
-                &mut io::empty(),
-                0,
-            ))?;
-            job.import_write(fs_seal_staged_wave(root, vault_id))?;
+            job.import_write(line.write(logical, &mut io::empty(), 0))?;
         }
     }
     Ok(())
@@ -1039,36 +1027,40 @@ where
     let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
         make_folders(root, id, &plan.folders, job)?;
         job.advance(skipped_bytes(archive, &plan.blocks));
-        let decode = Decode {
-            root,
-            vault_id: id,
-            archive,
-            members: &members,
-            password: &password,
-            parts: &plan.parts,
-            limit_kb: workers.limit_kb,
-            available,
-            job,
-            proved: Mutex::new(proved.then_some(true)),
-            lost: Mutex::new(Vec::new()),
-            workspace: Mutex::new(None),
-        };
-        let queue = BlockQueue::new(&plan.blocks, &halted);
-        run_workers(&decode, &queue, &mut first, &mut more, workers.count);
-        // In archive order, however the workers met them.
-        lost = into_inner(decode.lost);
-        lost.sort_unstable_by_key(|&(index, _)| index);
-        match queue.into_failure() {
-            Some(Failure::Destination(error)) => return job.import_write(Err(error)),
-            Some(failure) => return Err(failure.answer()),
-            None => {}
-        }
-        if !lost.is_empty() && lost.len() == data_files {
-            return Err(archive_invalid("no file of this .7z could be read"));
-        }
-        make_empty_files(root, id, &plan.parts, job)?;
+        let mut layout = None;
+        let copied = confirm_in_groups(root, id, job, |line| {
+            let decode = Decode {
+                line,
+                archive,
+                members: &members,
+                password: &password,
+                parts: &plan.parts,
+                limit_kb: workers.limit_kb,
+                available,
+                job,
+                proved: Mutex::new(proved.then_some(true)),
+                lost: Mutex::new(Vec::new()),
+                workspace: Mutex::new(None),
+            };
+            let queue = BlockQueue::new(&plan.blocks, &halted);
+            run_workers(&decode, &queue, &mut first, &mut more, workers.count);
+            layout = into_inner(decode.workspace);
+            // In archive order, however the workers met them.
+            lost = into_inner(decode.lost);
+            lost.sort_unstable_by_key(|&(index, _)| index);
+            match queue.into_failure() {
+                Some(Failure::Destination(error)) => return job.import_write(Err(error)),
+                Some(failure) => return Err(failure.answer()),
+                None => {}
+            }
+            if !lost.is_empty() && lost.len() == data_files {
+                return Err(archive_invalid("no file of this .7z could be read"));
+            }
+            write_empty_files(line, &plan.parts, job)
+        })?;
+        copied.end?;
         job.import_write(fs_seal_staged_imports(root, id))?;
-        extras.seal(root, id, into_inner(decode.workspace))
+        extras.seal(root, id, layout)
     })?;
     plan.blocked.log_left_out();
     log_renamed(plan.renamed);
@@ -1436,7 +1428,9 @@ mod tests {
     use super::super::os_import::{with_file_limit, with_free_bytes, BlockedItems};
     use super::*;
     use crate::error::ImportBlockedItem;
-    use crate::test_support::{data_folder_with, patterned, test_job_id, vault_files, FAST_KDF};
+    use crate::test_support::{
+        data_folder_with, patterned, test_job_id, vault_files, wait_for_files, FAST_KDF,
+    };
     use crate::{close_vault, create_vault, open_vault};
 
     const MIB: u64 = 1024 * 1024;
@@ -1769,20 +1763,20 @@ mode = "encrypted"
         start..start + sizes[index]
     }
 
-    /// The archive, failing every read that reaches `fence`, and stopping the
-    /// job `stops` names when one does.
+    /// The archive, failing every read that reaches `fence`, once `at_fence`
+    /// ran.
     struct FencedArchive {
         inner: Cursor<Vec<u8>>,
         fence: std::ops::Range<u64>,
-        stops: Option<String>,
+        at_fence: Option<Box<dyn FnMut() + Send>>,
     }
 
     impl Read for FencedArchive {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let at = self.inner.position();
             if self.fence.contains(&at) {
-                if let Some(id) = &self.stops {
-                    crate::session::stop_job(id).unwrap();
+                if let Some(act) = &mut self.at_fence {
+                    act();
                 }
                 return Err(io::Error::other("read past the fence"));
             }
@@ -1806,7 +1800,22 @@ mode = "encrypted"
         FencedArchive {
             inner: Cursor::new(archive.to_vec()),
             fence,
-            stops: None,
+            at_fence: None,
+        }
+    }
+
+    /// The archive, stopping the job `job_id`, which imports it into the
+    /// vault `stopped`, at the first read of its block `index`, once that
+    /// vault holds one file.
+    fn stopping_at(root: &DataFolder, archive: &[u8], index: usize, job_id: &str) -> FencedArchive {
+        let (root, job_id) = (root.clone(), job_id.to_string());
+        let stop = move || {
+            wait_for_files(&root, "stopped", 1);
+            crate::session::stop_job(&job_id).unwrap();
+        };
+        FencedArchive {
+            at_fence: Some(Box::new(stop)),
+            ..fenced(archive, block_bytes(archive, index))
         }
     }
 
@@ -2048,10 +2057,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         let archive = seven_zip(&[("a.txt", b"alpha"), ("b.txt", b"beta")], false, true);
         let id = test_job_id();
-        let stop = FencedArchive {
-            stops: Some(id.clone()),
-            ..fenced(&archive, block_bytes(&archive, 1))
-        };
+        let stop = stopping_at(&root, &archive, 1, &id);
         let imported = import_through(&root, "stopped", &id, 1, stop, || None).unwrap();
         assert!(imported.stopped);
         open_vault(&root, "stopped", NEW_PW).unwrap();
@@ -2341,10 +2347,7 @@ mode = "encrypted"
         let [a, b, ..] = FOUR_BLOCKS;
         let archive = damaged(&seven_zip(&FOUR_BLOCKS, false, true), 0);
         let id = test_job_id();
-        let stop = FencedArchive {
-            stops: Some(id.clone()),
-            ..fenced(&archive, block_bytes(&archive, 2))
-        };
+        let stop = stopping_at(&root, &archive, 2, &id);
         let imported = import_through(&root, "stopped", &id, 1, stop, || None).unwrap();
         assert!(imported.stopped);
         assert_eq!(named(&imported), [(a.0, ImportBlockReason::Damaged)]);

@@ -1884,18 +1884,16 @@ impl ImportBlob {
         mutation.discard_created();
     }
 
-    /// Make the blob durable before an index can name it: its first record,
-    /// for `node` and the seal numbered `save`, padded when `hide_sizes`; a
-    /// flush on the handle that wrote it; then its shard folder, and `data/`
-    /// while `shards` does not know that folder. Answers where the blob's
-    /// filler starts ([`VaultNode::filler_at`]).
-    pub(crate) fn finish(
+    /// Append the blob's first record, for `node` and the seal numbered
+    /// `save`, padded when `hide_sizes`, on the handle that wrote the blob, so
+    /// one flush of it covers both. Answers where the blob's filler starts
+    /// ([`VaultNode::filler_at`]).
+    pub(crate) fn record(
         &mut self,
         keys: &Keyring,
         node: &VaultNode,
         save: u64,
         hide_sizes: bool,
-        shards: &KnownShards,
     ) -> Result<Option<u64>> {
         self.verify()?;
         let blob = &mut self.inner;
@@ -1908,26 +1906,44 @@ impl ImportBlob {
             hide_sizes,
         )?;
         blob.position = blob.file.stream_position()?;
-        crate::paths::sync_written_file(&blob.file)?;
+        Ok(filler)
+    }
+
+    /// The handle that wrote the blob, whose flush tells of every write to it
+    /// that failed.
+    pub(crate) fn file(&self) -> &crate::host_fs::File {
+        &self.inner.file
+    }
+
+    /// The bytes written to the blob.
+    pub(crate) fn written(&self) -> u64 {
+        self.inner.position
+    }
+
+    /// Put the folders that name `blobs`, each already flushed, on the disk:
+    /// each shard folder once, many at once, then `data/` when `shards` does
+    /// not know one of them, which it knows from then on. An index names a
+    /// blob only after this.
+    pub(crate) fn flush_folders(blobs: &[&Self], shards: &KnownShards) -> Result<()> {
         #[cfg(target_os = "linux")]
-        if let Some(dirs) = &self.dirs {
-            dirs.sync(shards)?;
-            self.verify()?;
-            return Ok(filler);
+        if let Some(dirs) = blobs.iter().map(|blob| blob.dirs.as_ref()).collect() {
+            return import_dirs::ImportDirs::sync(dirs, shards);
         }
         #[cfg(unix)]
         {
             let mut staged = StagedBlobs::knowing(shards);
-            staged.add_holder_of(&blob.path);
-            for folder in staged.folders() {
-                flush_folder(folder)?;
+            for blob in blobs {
+                staged.add_holder_of(&blob.inner.path);
             }
-            self.verify()?;
+            let folders = staged.folders();
+            let (holders, above) = folders.split_at(staged.holders.len());
+            crate::vault::new_files::flush_each(holders.iter(), |folder| flush_folder(folder))?;
+            above.iter().try_for_each(|folder| flush_folder(folder))?;
             shards.learn(&staged.holders);
         }
         #[cfg(not(unix))]
-        let _ = shards;
-        Ok(filler)
+        let _ = (blobs, shards);
+        Ok(())
     }
 
     pub(crate) fn mutation(&self) -> ChunkBlobMutation {

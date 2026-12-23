@@ -192,35 +192,12 @@ describe("listFilesFromOsDropSnapshot", () => {
     expect(snapshotOsFileDrop(dragEvent(mac)).osPaths).toEqual(["/Users/vini/My File.txt"]);
   });
 
-  it("reads uri-list paths through readDroppedPaths", async () => {
-    vi.stubGlobal("window", {
-      upriv: {
-        readDroppedPaths: async () => [{ relativePath: "hello.txt", contentB64: btoa("hi") }],
-      },
-    });
-    const transfer = {
-      items: [],
-      files: [],
-      getData: (type: string) => (type === "text/uri-list" ? "file:///tmp/hello.txt" : ""),
-    } as unknown as DataTransfer;
-    const files = await droppedFiles(dragEvent(transfer));
-    expect(files).toHaveLength(1);
-    expect(files[0]?.relativePath).toBe("hello.txt");
-    await expect(files[0]?.file.text()).resolves.toBe("hi");
-  });
-
-  it("keeps large videos as a stream handle instead of loading them into a File", async () => {
+  it("lists a dropped file by its path and size, with none of its bytes", async () => {
     vi.stubGlobal("window", {
       upriv: {
         statDroppedPaths: async () => ({
           files: [{ relativePath: "demo.mkv", osPath: "/tmp/demo.mkv", size: 80 * 1024 * 1024 }],
         }),
-        readDroppedPathRange: async () => {
-          throw new Error("should stream later, not now");
-        },
-        readDroppedPaths: async () => {
-          throw new Error("should not fully read a video");
-        },
       },
     });
     const transfer = {
@@ -233,55 +210,6 @@ describe("listFilesFromOsDropSnapshot", () => {
     expect(files[0]?.relativePath).toBe("demo.mkv");
     expect(files[0]?.osPath).toBe("/tmp/demo.mkv");
     expect(files[0]?.byteSize).toBe(80 * 1024 * 1024);
-    expect(files[0]?.file.size).toBe(0);
-  });
-
-  it("streams oversized text the same way as oversized video", async () => {
-    vi.stubGlobal("window", {
-      upriv: {
-        statDroppedPaths: async () => ({
-          files: [{ relativePath: "huge.txt", osPath: "/tmp/huge.txt", size: 80 * 1024 * 1024 }],
-        }),
-        readDroppedPathRange: async () => {
-          throw new Error("should stream later, not now");
-        },
-        readDroppedPaths: async () => {
-          throw new Error("should not fully read an oversized text file");
-        },
-      },
-    });
-    const transfer = {
-      items: [],
-      files: [],
-      getData: (type: string) => (type === "text/uri-list" ? "file:///tmp/huge.txt" : ""),
-    } as unknown as DataTransfer;
-    const files = await droppedFiles(dragEvent(transfer));
-    expect(files[0]?.relativePath).toBe("huge.txt");
-    expect(files[0]?.osPath).toBe("/tmp/huge.txt");
-    expect(files[0]?.byteSize).toBe(80 * 1024 * 1024);
-  });
-
-  it("keeps small uri-list files as OS path handles instead of loading bytes", async () => {
-    vi.stubGlobal("window", {
-      upriv: {
-        statDroppedPaths: async () => ({
-          files: [{ relativePath: "hello.txt", osPath: "/tmp/hello.txt", size: 2 }],
-        }),
-        readDroppedPathRange: async () => {
-          throw new Error("should stream in the daemon, not in the renderer");
-        },
-        readDroppedPaths: async () => {
-          throw new Error("should not fully read a listed OS path");
-        },
-      },
-    });
-    const transfer = {
-      items: [],
-      files: [],
-      getData: (type: string) => (type === "text/uri-list" ? "file:///tmp/hello.txt" : ""),
-    } as unknown as DataTransfer;
-    const files = await droppedFiles(dragEvent(transfer));
-    expect(files[0]?.osPath).toBe("/tmp/hello.txt");
     expect(files[0]?.file.size).toBe(0);
   });
 

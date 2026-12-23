@@ -9,11 +9,13 @@
 //! 2. The data folder's drive must hold the files: a file larger than it can
 //!    hold is one of the walk's items, and a total that does not fit refuses
 //!    the import (`ImportSpaceShort`) before anything is written.
-//! 3. The files stream several at once ([`import_slots`]), each durable as it
-//!    lands. A file that cannot be read once its copy began is left out, tried
-//!    once more when the rest is in, and then named ([`ImportUnreadable`]).
-//!    The person's stop names the files already left out and does not try
-//!    them again, and counts the files it kept out, naming none.
+//! 3. The files stream several at once ([`import_slots`]) and go into the
+//!    vault in groups, each file durable before it is named
+//!    ([`confirm_in_groups`]). A file that cannot be read once its copy began
+//!    is left out, tried once more when the rest is written, and then named
+//!    ([`ImportUnreadable`]). The person's stop names the files already left
+//!    out and does not try them again, and counts the files it kept out,
+//!    naming none.
 //! 4. The chosen item no longer answering ends the copy (`ImportSourceGone`),
 //!    and so does a write into the vault that fails. What got in stays. A
 //!    quit's stop leaves the vault as it is.
@@ -48,9 +50,9 @@ use crate::store::{
 
 use super::fs::{
     fs_ensure_folder_path_staged, fs_import_reader, fs_seal_staged_imports, fs_seal_staged_wave,
-    fs_write_staged,
 };
 use super::import_job::{close_filled_vault, fill_new_vault, ImportEnd, ImportedVault};
+use super::import_line::{confirm_in_groups, import_end, ImportLine};
 use super::import_names::ImportNames;
 use super::import_slots::import_slots;
 use super::open_close::{delete_failed_import, open_vault_for_ingest, CloseVaultOutcome};
@@ -739,60 +741,29 @@ pub(super) struct Ingested {
     pub not_reached: usize,
 }
 
-/// One worker's files that went in, those that could not be read, and why
-/// that worker ended.
-#[derive(Debug)]
-struct Streamed {
-    imported: usize,
-    failed: Vec<(usize, ImportBlockReason)>,
-    end: Result<()>,
-}
+/// The files a copy could not read, by their place in the plan, and why.
+type LeftOut = Vec<(usize, ImportBlockReason)>;
 
-/// The second pass: files that failed again, or every file not successfully
-/// retried when the person stopped during it.
-#[derive(Debug)]
-struct Retried {
-    imported: usize,
-    lost: Vec<(usize, ImportBlockReason)>,
-    stopped: bool,
-}
+/// What a test does with the job each time a file is left out.
+#[cfg(test)]
+type LeftOutHook = Box<dyn FnMut(&Job)>;
 
 #[cfg(test)]
 thread_local! {
-    static STOP_AFTER_LEFT_OUTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    static LEFT_OUTS_SEEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Set by a test that stops a copy between files. The worker that leaves
+    /// a file out is the one that sees it, so the test runs with one worker.
+    static LEFT_OUT_HOOK: std::cell::RefCell<Option<LeftOutHook>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Stop this thread's job after `count` files are left out, so a test can
-/// stop between files. `0` is off. The worker that leaves the file out is the
-/// one that sees it, so the test runs with one worker.
-#[cfg(test)]
-pub(super) fn stop_after_left_outs(count: u32) {
-    STOP_AFTER_LEFT_OUTS.with(|flag| flag.set(count));
-    LEFT_OUTS_SEEN.with(|seen| seen.set(0));
-}
-
-#[cfg(test)]
-pub(super) fn clear_stop_after_left_outs() {
-    STOP_AFTER_LEFT_OUTS.with(|flag| flag.set(0));
-    LEFT_OUTS_SEEN.with(|seen| seen.set(0));
-}
-
-/// The next file this thread leaves out may stop `job`, when a test asked.
+/// This thread left a file of `job` out.
 #[cfg(test)]
 fn note_left_out(job: &Job) {
-    let stop_at = STOP_AFTER_LEFT_OUTS.with(|flag| flag.get());
-    if stop_at == 0 {
-        return;
-    }
-    let seen = LEFT_OUTS_SEEN.with(|seen| {
-        let next = seen.get().saturating_add(1);
-        seen.set(next);
-        next
+    LEFT_OUT_HOOK.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(job);
+        }
     });
-    if seen >= stop_at {
-        job.stop_flag().store(true, Ordering::Relaxed);
-    }
 }
 
 /// Stage everything `planned` holds, under where it lands
@@ -800,12 +771,13 @@ fn note_left_out(job: &Job) {
 ///
 /// One thread makes the folders first, in the planned order. Then `workers`
 /// threads (an import passes [`import_slots`]) each take the next planned
-/// file and stream it; each file is durable before the index can name it
-/// ([`fs_write_staged`]). A full wave seals the index under the vault's lock,
-/// and the tail is sealed once at the end when the copy finishes. A file that
-/// cannot be opened or read once a worker took it is left out, and the copy
-/// goes on. Once the rest is in, each such file is tried once more, one at a
-/// time, and the ones that fail again are the answer
+/// file and stream it, while one more puts what they wrote in the vault, in
+/// groups: each file is durable before the index can name it
+/// ([`confirm_in_groups`]). A full wave seals the index under the vault's
+/// lock, and the tail is sealed once at the end when the copy finishes. A
+/// file that cannot be opened or read once a worker took it is left out, and
+/// the copy goes on. Once the rest is written, each such file is tried once
+/// more, one at a time, and the ones that fail again are the answer
 /// ([`PlannedOs::unreadable`]).
 /// The person's stop ends the copy: no worker takes another file, files
 /// already left out are named and not tried again, and the files it kept out
@@ -825,10 +797,48 @@ pub(super) fn ingest_planned(
         .fold(0u64, |sum, file| sum.saturating_add(file.size));
     job.set_total(total_bytes);
     make_folders(root, vault_id, planned, job)?;
+    let mut left_out = LeftOut::new();
+    let copied = confirm_in_groups(root, vault_id, job, |line| {
+        stream_files(planned, workers, &mut left_out, line, job)?;
+        try_again(planned, &mut left_out, line, job)
+    })?;
+    let stopped = match copied.end {
+        Ok(()) => false,
+        Err(UprivError::JobStopped) => true,
+        // The person's stop is what they hear, also when the chosen item went
+        // away with it.
+        Err(UprivError::ImportSourceGone) if job.is_stopped() => true,
+        Err(error) => return Err(error),
+    };
+    // A quit's stop leaves the vault as it is. A copy that finished has
+    // nothing left to stop.
+    if stopped && is_quitting() {
+        return Err(UprivError::JobStopped);
+    }
+    if !stopped {
+        job.import_write(fs_seal_staged_imports(root, vault_id))?;
+    }
+    let in_or_named = copied.files + left_out.len();
+    Ok(Ingested {
+        unreadable: planned.unreadable(&left_out),
+        stopped,
+        not_reached: planned.files.len().saturating_sub(in_or_named),
+    })
+}
+
+/// Stream every planned file, by `workers` threads that each take the next
+/// one. The ones that cannot be read join `left_out`.
+fn stream_files(
+    planned: &PlannedOs,
+    workers: usize,
+    left_out: &mut LeftOut,
+    line: &ImportLine,
+    job: &Job,
+) -> Result<()> {
     let queue = FileQueue::new(&planned.files);
-    let work = || stream_files(root, vault_id, planned, &queue, job);
+    let work = || stream_queue(planned, &queue, line, job);
     let workers = workers.clamp(1, planned.files.len().max(1));
-    let ended = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         // A worker that cannot start leaves its files to the others; this
         // thread is always one of them.
         let others: Vec<_> = (1..workers)
@@ -845,128 +855,41 @@ pub(super) fn ingest_planned(
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         }));
-        ended
-    });
-    let mut failed = Vec::new();
-    let mut imported = 0usize;
-    let mut cancelled = false;
-    let mut real = None;
-    for streamed in ended {
-        imported += streamed.imported;
-        failed.extend(streamed.failed);
-        if let Err(error) = streamed.end {
-            if matches!(error, UprivError::JobStopped) {
-                cancelled = true;
-            } else if !matches!(error, UprivError::ImportSourceGone) {
-                return job.import_write(Err(error));
-            } else if real.is_none() {
-                real = Some(error);
-            }
-        }
-    }
-    // A quit leaves the vault as it is. The person's stop keeps the files
-    // already left out; a vault or source error is what the person hears.
-    // A copy that finished is not a quit's stop: the caller seals it.
-    if is_quitting() && (cancelled || job.is_stopped()) {
-        return Err(UprivError::JobStopped);
-    }
-    // The planned files neither in nor named.
-    let not_reached = |in_after: usize, named: usize| {
-        planned
-            .files
-            .len()
-            .saturating_sub(imported + in_after + named)
-    };
-    if cancelled || (real.is_some() && job.is_stopped()) {
-        return Ok(Ingested {
-            not_reached: not_reached(0, failed.len()),
-            unreadable: planned.unreadable(&failed),
-            stopped: true,
-        });
-    }
-    if let Some(error) = real {
-        return Err(error);
-    }
-    let retried = try_again(root, vault_id, planned, failed, job)?;
-    if retried.stopped {
-        return Ok(Ingested {
-            not_reached: not_reached(retried.imported, retried.lost.len()),
-            unreadable: planned.unreadable(&retried.lost),
-            stopped: true,
-        });
-    }
-    job.import_write(fs_seal_staged_imports(root, vault_id))?;
-    Ok(Ingested {
-        unreadable: planned.unreadable(&retried.lost),
-        stopped: false,
-        not_reached: 0,
+        let (failed, ends): (Vec<_>, Vec<_>) = ended.into_iter().unzip();
+        left_out.extend(failed.into_iter().flatten());
+        import_end(ends)
     })
 }
 
-/// Stream each of the files that `failed` once more, one at a time and in the
-/// walk's order, so the answer is the same however the workers ran. This
-/// catches a file another program held for a moment. The ones that fail again
-/// are `lost`. The person's stop names every file not successfully retried,
-/// the one it cut with the reason it failed the first time, and tries none
-/// of the rest.
+/// Stream each file in `left_out` once more, one at a time and in the walk's
+/// order, so the answer is the same however the workers ran. This catches a
+/// file another program held for a moment. The ones that fail again stay in
+/// `left_out`. What ends this pass early leaves the file it cut there too,
+/// and the ones after it, for the reason they failed the first time.
 fn try_again(
-    root: &DataFolder,
-    vault_id: &str,
     planned: &PlannedOs,
-    mut failed: Vec<(usize, ImportBlockReason)>,
+    left_out: &mut LeftOut,
+    line: &ImportLine,
     job: &Job,
-) -> Result<Retried> {
-    failed.sort_unstable_by_key(|&(index, _)| index);
-    let mut imported = 0usize;
-    let mut lost = Vec::new();
-    for at in 0..failed.len() {
-        let (index, first) = failed[at];
-        if job.ensure_running().is_err() {
-            if is_quitting() {
-                return Err(UprivError::JobStopped);
-            }
-            lost.extend(failed[at..].iter().copied());
-            return Ok(Retried {
-                imported,
-                lost,
-                stopped: true,
-            });
+) -> Result<()> {
+    left_out.sort_unstable_by_key(|&(index, _)| index);
+    let mut end = Ok(());
+    left_out.retain_mut(|(index, reason)| {
+        if end.is_err() {
+            return true;
         }
-        match ingest_file(root, vault_id, planned, &planned.files[index], job) {
-            Ok(None) => {
-                imported += 1;
-                job.import_write(fs_seal_staged_wave(root, vault_id))?;
-            }
-            Ok(Some(reason)) => {
-                lost.push((index, reason));
+        match ingest_file(planned, &planned.files[*index], line, job) {
+            Ok(None) => return false,
+            Ok(Some(again)) => {
+                *reason = again;
                 #[cfg(test)]
                 note_left_out(job);
             }
-            Err(error) => {
-                if !matches!(error, UprivError::JobStopped | UprivError::ImportSourceGone) {
-                    return job.import_write(Err(error));
-                }
-                if is_quitting() {
-                    return Err(UprivError::JobStopped);
-                }
-                if job.is_stopped() || matches!(error, UprivError::JobStopped) {
-                    lost.push((index, first));
-                    lost.extend(failed[at + 1..].iter().copied());
-                    return Ok(Retried {
-                        imported,
-                        lost,
-                        stopped: true,
-                    });
-                }
-                return Err(error);
-            }
+            Err(error) => end = Err(error),
         }
-    }
-    Ok(Retried {
-        imported,
-        lost,
-        stopped: false,
-    })
+        true
+    });
+    end
 }
 
 /// Make every planned folder, each after its parent, sealing each wave that
@@ -1026,80 +949,53 @@ impl Drop for HaltOnEnd<'_, '_> {
     }
 }
 
-/// One worker of [`ingest_planned`]: stream files from `queue` until none is
-/// left. `failed` names the ones it could not read, by their place in the
-/// plan. `end` is the stop, the vault's error, or the chosen item gone; the
-/// files already in `failed` stay with it.
-fn stream_files(
-    root: &DataFolder,
-    vault_id: &str,
+/// One worker of [`stream_files`]: stream files from `queue` until none is
+/// left. Answers the ones it could not read, and what ended it early: the
+/// stop, the vault's error, or the chosen item gone.
+fn stream_queue(
     planned: &PlannedOs,
     queue: &FileQueue<'_>,
+    line: &ImportLine,
     job: &Job,
-) -> Streamed {
+) -> (LeftOut, Result<()>) {
     let _halt = HaltOnEnd(queue);
-    let mut imported = 0usize;
     let mut failed = Vec::new();
-    let mut end = Ok(());
     while let Some((index, file)) = queue.take() {
-        if let Err(error) = job.ensure_running() {
-            end = Err(error);
-            break;
-        }
-        match ingest_file(root, vault_id, planned, file, job) {
-            Ok(None) => {
-                // Staged and durable: the seal of a stop's end names it too.
-                imported += 1;
-                if let Err(error) = fs_seal_staged_wave(root, vault_id) {
-                    end = Err(error);
-                    break;
-                }
-            }
+        match ingest_file(planned, file, line, job) {
+            Ok(None) => {}
             Ok(Some(reason)) => {
                 failed.push((index, reason));
                 #[cfg(test)]
                 note_left_out(job);
             }
-            Err(error) => {
-                end = Err(error);
-                break;
-            }
+            Err(error) => return (failed, Err(error)),
         }
     }
-    Streamed {
-        imported,
-        failed,
-        end,
-    }
+    (failed, Ok(()))
 }
 
-/// Stream one file into the vault, where `planned` lands it; its folder is
-/// already made. `Some` says why the file itself could not be opened or
-/// read. An error is the vault's, a stop, or the chosen item gone.
+/// Write one file for the vault, where `planned` lands it, and leave it in
+/// `line` for its group; its folder is already made. `Some` says why the file
+/// itself could not be opened or read. An error is the vault's, a stop, or
+/// the chosen item gone.
 fn ingest_file(
-    root: &DataFolder,
-    vault_id: &str,
     planned: &PlannedOs,
     file: &PlannedFile,
+    line: &ImportLine,
     job: &Job,
 ) -> Result<Option<ImportBlockReason>> {
+    job.ensure_running()?;
     let reason = match open_source(&file.source) {
         Ok(source) => {
             let mut reader = SourceReader {
                 inner: job.progress_reader(source),
                 failed: None,
             };
-            let written = fs_write_staged(
-                root,
-                vault_id,
-                &format!("/{}", planned.target(&file.logical)),
-                &mut reader,
-                file.size,
-            );
+            let written = line.write(&planned.target(&file.logical), &mut reader, file.size);
             match reader.failed {
                 Some(_) if job.is_stopped() => return Err(UprivError::JobStopped),
                 Some(reason) => reason,
-                None => return job.import_write(written).map(|_| None),
+                None => return job.import_write(written).map(|()| None),
             }
         }
         Err(reason) => reason,
@@ -1311,19 +1207,12 @@ pub fn ingest_import_reader(
     job_id: &str,
 ) -> Result<String> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
-        fs_import_reader(
-            root,
-            vault_id,
-            parent_ui,
-            name,
-            size_hint,
-            job.progress_reader(reader),
-        )
-        .map(|(path, _)| path)
-        .or_else(|error| match error {
-            UprivError::ImportSourceUnreadable { .. } => Err(error),
-            _ => job.import_write(Err(error)),
-        })
+        fs_import_reader(root, vault_id, parent_ui, name, size_hint, reader, job)
+            .map(|(path, _)| path)
+            .or_else(|error| match error {
+                UprivError::ImportSourceUnreadable { .. } => Err(error),
+                _ => job.import_write(Err(error)),
+            })
     })
 }
 
@@ -1365,8 +1254,9 @@ mod tests {
     use std::io::Write;
 
     use super::*;
-    use crate::store::is_reserved_logical;
-    use crate::test_support::FAST_KDF;
+    use crate::test_support::{open_vault_files, wait_for_files, FAST_KDF};
+    use crate::vault::fs::STAGED_IMPORT_WAVE;
+    use crate::vault::import_line::LINE_FILES;
 
     fn config() -> VaultConfig {
         toml::from_str(
@@ -1668,23 +1558,6 @@ mode = "encrypted"
         }
     }
 
-    /// The files the open vault's index names, sorted.
-    fn files_in(root: &DataFolder) -> Vec<String> {
-        let vault_dir = root.vault_dir("notes").unwrap();
-        let mut files = crate::session::with_open_session(&vault_dir, |session| {
-            Ok(session
-                .index
-                .nodes()
-                .iter()
-                .filter(|node| node.as_file().is_some() && !is_reserved_logical(&node.path))
-                .map(|node| node.path.clone())
-                .collect::<Vec<_>>())
-        })
-        .unwrap();
-        files.sort();
-        files
-    }
-
     #[test]
     fn a_file_gone_since_the_walk_is_left_out_named_and_the_copy_goes_on() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
@@ -1711,22 +1584,26 @@ mode = "encrypted"
                 line("Album/d.txt", ImportBlockReason::Missing),
             ]
         );
-        assert_eq!(files_in(&root), ["a.txt", "c.txt"]);
+        assert_eq!(open_vault_files(&root, "notes"), ["a.txt", "c.txt"]);
         abort_import_vault(&root, "notes").unwrap();
     }
 
-    /// Clears the stop-after-left-out seam when the test ends, including a panic.
-    struct ResetLeftOutStop;
-
-    impl Drop for ResetLeftOutStop {
-        fn drop(&mut self) {
-            super::clear_stop_after_left_outs();
-        }
+    /// Stop the job of this test's copy at the `count`th file it leaves out,
+    /// once the vault holds `files` files.
+    fn stop_at_left_out(root: &DataFolder, count: usize, files: usize) {
+        let root = root.clone();
+        let mut seen = 0;
+        LEFT_OUT_HOOK.set(Some(Box::new(move |job| {
+            seen += 1;
+            if seen == count {
+                wait_for_files(&root, "notes", files);
+                job.stop_flag().store(true, Ordering::Relaxed);
+            }
+        })));
     }
 
     #[test]
     fn a_stop_names_a_file_already_left_out_and_counts_the_ones_not_started() {
-        let _reset = ResetLeftOutStop;
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(&dir).unwrap();
@@ -1737,37 +1614,22 @@ mode = "encrypted"
         // The walk opens no file, so this fails once the copy has begun.
         fs::remove_file(dir.join("a.txt")).unwrap();
         ingest_session(&root);
-        super::stop_after_left_outs(1);
+        stop_at_left_out(&root, 1, 0);
 
         let ingested = ingest_planned(&root, "notes", &planned, 1, &Job::untracked()).unwrap();
-        let at = planned
-            .files
-            .iter()
-            .position(|file| file.logical == "a.txt")
-            .unwrap();
-        let mut before: Vec<String> = planned.files[..at]
-            .iter()
-            .map(|file| file.logical.clone())
-            .collect();
-        before.sort();
         assert!(ingested.stopped);
         assert_eq!(ingested.unreadable.count, 1);
         assert_eq!(
             ingested.unreadable.items,
             [line("Album/a.txt", ImportBlockReason::Missing)]
         );
-        assert_eq!(
-            ingested.not_reached,
-            planned.files.len() - at - 1,
-            "every file after the one left out"
-        );
-        assert_eq!(files_in(&root), before);
+        assert_eq!(ingested.not_reached, 3, "every file after the one left out");
+        assert!(open_vault_files(&root, "notes").is_empty());
         abort_import_vault(&root, "notes").unwrap();
     }
 
     #[test]
     fn a_stop_during_the_second_try_names_every_file_not_retried() {
-        let _reset = ResetLeftOutStop;
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(&dir).unwrap();
@@ -1780,7 +1642,7 @@ mode = "encrypted"
         }
         ingest_session(&root);
         // Two failures on the first pass, then the first of the second.
-        super::stop_after_left_outs(3);
+        stop_at_left_out(&root, 3, 2);
 
         let ingested = ingest_planned(&root, "notes", &planned, 1, &Job::untracked()).unwrap();
         assert!(ingested.stopped);
@@ -1792,7 +1654,8 @@ mode = "encrypted"
                 line("Album/c.txt", ImportBlockReason::Missing),
             ]
         );
-        assert_eq!(files_in(&root), ["b.txt", "d.txt"]);
+        assert_eq!(ingested.not_reached, 0);
+        assert_eq!(open_vault_files(&root, "notes"), ["b.txt", "d.txt"]);
         abort_import_vault(&root, "notes").unwrap();
     }
 
@@ -1824,7 +1687,6 @@ mode = "encrypted"
         }
     }
 
-    /// A new vault open for an import, as [`fill_new_vault`] opens it.
     /// The vault `notes` made for an import, as a phone's picked folder makes
     /// it (marked `[importing]`), with its import session open.
     fn ingest_session(root: &DataFolder) {
@@ -1855,8 +1717,9 @@ mode = "encrypted"
     #[test]
     fn workers_get_every_folder_first_and_seal_the_import_in_waves() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        let wave = crate::vault::fs::STAGED_IMPORT_WAVE as usize;
-        let (dir, files) = album(_tmp.path(), 3 * wave + 5);
+        // More than one seal can name: less than a wave that waits, then a
+        // whole group.
+        let (dir, files) = album(_tmp.path(), STAGED_IMPORT_WAVE as usize + LINE_FILES);
         ingest_session(&root);
         let vault_dir = root.vault_dir("notes").unwrap();
         let first = crate::session::with_open_session(&vault_dir, |session| {
@@ -1972,24 +1835,21 @@ mode = "encrypted"
         ingest_session(&root);
         let job = Job::untracked();
         make_folders(&root, "notes", &planned, &job).unwrap();
-        let queue = FileQueue::new(&planned.files);
-        let streamed = stream_files(&root, "notes", &planned, &queue, &job);
-        assert!(streamed.end.is_ok());
-        assert_eq!(
-            streamed.failed,
-            [
-                (1, ImportBlockReason::Missing),
-                (3, ImportBlockReason::Missing)
-            ]
-        );
-
-        // Another program let go of one before the second try.
-        fs::write(&held.source, &body).unwrap();
-        let again = try_again(&root, "notes", &planned, streamed.failed, &job).unwrap();
-        assert!(!again.stopped);
-        assert_eq!(again.lost, [(3, ImportBlockReason::Missing)]);
-        assert!(files_in(&root).contains(&held.logical));
-        assert!(!files_in(&root).contains(&lost.logical));
+        let missing = |index| (index, ImportBlockReason::Missing);
+        let mut left_out = LeftOut::new();
+        let copied = confirm_in_groups(&root, "notes", &job, |line| {
+            stream_files(&planned, 1, &mut left_out, line, &job)?;
+            assert_eq!(left_out, [missing(1), missing(3)]);
+            // Another program let go of one before the second try.
+            fs::write(&held.source, &body).unwrap();
+            try_again(&planned, &mut left_out, line, &job)
+        })
+        .unwrap();
+        copied.end.unwrap();
+        assert_eq!(copied.files, planned.files.len() - 1);
+        assert_eq!(left_out, [missing(3)]);
+        assert!(open_vault_files(&root, "notes").contains(&held.logical));
+        assert!(!open_vault_files(&root, "notes").contains(&lost.logical));
         abort_import_vault(&root, "notes").unwrap();
     }
 
@@ -2005,11 +1865,12 @@ mode = "encrypted"
         make_folders(&root, "notes", &planned, &job).unwrap();
 
         let queue = FileQueue::new(&planned.files);
-        let ended = stream_files(&root, "notes", &planned, &queue, &job);
-        assert!(
-            matches!(ended.end, Err(UprivError::ImportSourceGone)),
-            "{ended:?}"
-        );
+        let copied = confirm_in_groups(&root, "notes", &job, |line| {
+            stream_queue(&planned, &queue, line, &job).1
+        })
+        .unwrap();
+        let end = copied.end;
+        assert!(matches!(end, Err(UprivError::ImportSourceGone)), "{end:?}");
         assert!(queue.take().is_none(), "the queue is halted for the others");
         abort_import_vault(&root, "notes").unwrap();
     }
@@ -2342,7 +2203,7 @@ mode = "encrypted"
         assert!(crate::session::is_vault_open_at(&dir));
         crate::close_vault(&root, "notes").unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        assert_eq!(files_in(&root), ["kept.txt"]);
+        assert_eq!(open_vault_files(&root, "notes"), ["kept.txt"]);
         crate::close_vault(&root, "notes").unwrap();
 
         let (_other, fresh) = crate::test_support::data_folder_with(&[]);

@@ -594,13 +594,14 @@ impl Job {
 
     /// `result` of a write into the vault this job imports into. Its failure
     /// stays the job's answer through every later [`Job::settle`], even after
-    /// a stop: the vault did not take what the import wrote. A session that
-    /// closed under the import ([`UprivError::VaultNotOpen`]) is no failed
-    /// write: whatever closed it settles what the session held, and a stop
-    /// that came with it, a quit's or the person's, is the answer.
+    /// a stop: the vault did not take what the import wrote. The stop itself
+    /// is no failed write, and neither is a session that closed under the
+    /// import ([`UprivError::VaultNotOpen`]): whatever closed it settles what
+    /// the session held, and a stop that came with it, a quit's or the
+    /// person's, is the answer.
     pub(crate) fn import_write<T>(&self, result: Result<T>) -> Result<T> {
         result.inspect_err(|error| {
-            if !matches!(error, UprivError::VaultNotOpen(_)) {
+            if !matches!(error, UprivError::JobStopped | UprivError::VaultNotOpen(_)) {
                 self.state
                     .import_write_failed
                     .store(true, Ordering::Relaxed);
@@ -1186,6 +1187,16 @@ mod tests {
             job.settle::<()>(Err(UprivError::VaultBusy)),
             Err(UprivError::VaultBusy)
         ));
+    }
+
+    #[test]
+    fn a_stop_that_ends_a_write_of_an_import_is_no_failed_write() {
+        let job = Job::stopped_by(Arc::new(AtomicBool::new(true)));
+        let stopped = job.import_write::<()>(Err(UprivError::JobStopped));
+        assert!(matches!(job.settle(stopped), Err(UprivError::JobStopped)));
+        // A read the stop cut short after it reads as the stop too.
+        let cut = Err(UprivError::Io(std::io::Error::other("read")));
+        assert!(matches!(job.settle::<()>(cut), Err(UprivError::JobStopped)));
     }
 
     #[test]

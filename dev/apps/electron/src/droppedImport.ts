@@ -3,10 +3,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-/** Keep in sync with `upriv-core` `VAULT_FS_MAX_INLINE_BYTES`. */
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
-/** Cap for the path that reads file bytes into this process. */
-const CONTENT_MAX_FILES = 200;
 const MAX_DEPTH = 12;
 /**
  * A name every import leaves out, as `upriv-core` `is_skipped_on_import`: a
@@ -19,53 +15,11 @@ function skippedOnImport(name: string): boolean {
 /** Leave at least this much RAM for the OS and the vault process. */
 const MIN_MEMORY_RESERVE_BYTES = 256 * 1024 * 1024;
 
-export type DroppedContentResult = {
-  files: DroppedImportPayload[];
-  /** True when the byte-reading walk stopped before every file. */
-  truncated: boolean;
-  /** A symlink was in the tree. `files` is empty; the import must not continue. */
-  symlinks: string[];
-};
-
-export type DroppedImportPayload = {
-  relativePath: string;
-  contentB64: string;
-};
-
 export type DroppedImportStat = {
   relativePath: string;
   osPath: string;
   size: number;
 };
-
-/**
- * Read user-dropped OS files/folders into RAM (no temp extract).
- * Stops at `CONTENT_MAX_FILES` because each file's bytes are held here.
- * A symlink refuses the import. The final component is opened without following it.
- */
-export async function readDroppedImportPaths(inputPaths: unknown): Promise<DroppedContentResult> {
-  if (!Array.isArray(inputPaths)) return { files: [], truncated: false, symlinks: [] };
-  const out: DroppedImportPayload[] = [];
-  let truncated = false;
-  const found = { symlink: null as string | null };
-  for (const raw of inputPaths) {
-    if (typeof raw !== "string") continue;
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const abs = path.resolve(trimmed);
-    if (!path.isAbsolute(abs)) continue;
-    if (out.length >= CONTENT_MAX_FILES) {
-      truncated = true;
-      break;
-    }
-    truncated = (await walkDroppedPath(abs, path.basename(abs), 0, out, found)) || truncated;
-    if (found.symlink) {
-      return { files: [], truncated: false, symlinks: [found.symlink] };
-    }
-    if (truncated) break;
-  }
-  return { files: out, truncated, symlinks: [] };
-}
 
 /**
  * How many blocked items a drop names, as `@upriv/shared`
@@ -242,150 +196,6 @@ export async function statDroppedImportPaths(
     blockedCount: budget.blockedCount,
     truncated: budget.truncated,
   };
-}
-
-export async function readDroppedPathRange(
-  osPath: unknown,
-  offset: unknown,
-  len: unknown,
-): Promise<{ contentB64: string }> {
-  if (typeof osPath !== "string" || typeof offset !== "number" || typeof len !== "number") {
-    return { contentB64: "" };
-  }
-  const abs = path.resolve(osPath.trim());
-  if (!path.isAbsolute(abs) || !Number.isFinite(offset) || !Number.isFinite(len)) {
-    return { contentB64: "" };
-  }
-  const start = Math.max(0, Math.floor(offset));
-  const want = Math.min(MAX_FILE_BYTES, Math.max(0, Math.floor(len)));
-  if (want === 0) return { contentB64: "" };
-
-  let st;
-  try {
-    st = await fs.lstat(abs);
-  } catch {
-    return { contentB64: "" };
-  }
-  if (st.isSymbolicLink()) throw new RefusingSymlinkError();
-  if (!st.isFile()) return { contentB64: "" };
-
-  let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
-  try {
-    handle = await openRegularNoFollow(abs, st);
-    const buf = Buffer.alloc(want);
-    const { bytesRead } = await handle.read(buf, 0, want, start);
-    return { contentB64: buf.subarray(0, bytesRead).toString("base64") };
-  } finally {
-    await handle?.close().catch(() => undefined);
-  }
-}
-
-/** The final path component is a symlink, or it was replaced by one before open. */
-class RefusingSymlinkError extends Error {
-  constructor() {
-    super("refusing a symlink");
-    this.name = "RefusingSymlinkError";
-  }
-}
-
-/**
- * Open the final path component without following a symlink.
- * `O_NOFOLLOW` covers Unix. The `lstat`/`fstat` identity check covers a
- * replacement between the check and the open, including Windows.
- */
-async function openRegularNoFollow(
-  abs: string,
-  st: Awaited<ReturnType<typeof fs.lstat>>,
-): Promise<Awaited<ReturnType<typeof fs.open>>> {
-  const nofollow = fsConstants.O_NOFOLLOW;
-  const flags =
-    typeof nofollow === "number" ? fsConstants.O_RDONLY | nofollow : fsConstants.O_RDONLY;
-  let handle: Awaited<ReturnType<typeof fs.open>>;
-  try {
-    handle = await fs.open(abs, flags);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ELOOP") throw new RefusingSymlinkError();
-    throw error;
-  }
-  try {
-    const opened = await handle.stat();
-    const followed = opened.dev !== st.dev || opened.ino !== st.ino;
-    if (followed || opened.isSymbolicLink() || !opened.isFile()) {
-      throw new RefusingSymlinkError();
-    }
-    return handle;
-  } catch (error) {
-    await handle.close().catch(() => undefined);
-    throw error;
-  }
-}
-
-/** True when this walk stopped early and left files unlisted. */
-async function walkDroppedPath(
-  abs: string,
-  relative: string,
-  depth: number,
-  out: DroppedImportPayload[],
-  found: { symlink: string | null },
-): Promise<boolean> {
-  if (found.symlink) return true;
-  if (out.length >= CONTENT_MAX_FILES) return true;
-  if (depth > MAX_DEPTH) return true;
-  if (skippedOnImport(path.basename(abs))) return false;
-
-  let st;
-  try {
-    st = await fs.lstat(abs);
-  } catch {
-    return false;
-  }
-  if (st.isSymbolicLink()) {
-    found.symlink = abs;
-    return true;
-  }
-
-  if (st.isDirectory()) {
-    let names: string[];
-    try {
-      names = await fs.readdir(abs);
-    } catch {
-      return true;
-    }
-    for (const name of names) {
-      const stopped = await walkDroppedPath(
-        path.join(abs, name),
-        path.posix.join(relative, name),
-        depth + 1,
-        out,
-        found,
-      );
-      if (stopped) return true;
-    }
-    return false;
-  }
-
-  if (!st.isFile() || st.size > MAX_FILE_BYTES) return false;
-
-  let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
-  let buf: Buffer;
-  try {
-    handle = await openRegularNoFollow(abs, st);
-    buf = await handle.readFile();
-  } catch (error) {
-    if (error instanceof RefusingSymlinkError) {
-      found.symlink = abs;
-      return true;
-    }
-    return false;
-  } finally {
-    await handle?.close().catch(() => undefined);
-  }
-  out.push({
-    relativePath: relative.replace(/\\/g, "/"),
-    contentB64: buf.toString("base64"),
-  });
-  return false;
 }
 
 /** A dropped path whose own `lstat` failed answers why; the walk goes on. */

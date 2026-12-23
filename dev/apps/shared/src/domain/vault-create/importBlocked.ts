@@ -250,11 +250,6 @@ function parseImportList(raw: unknown, whole: boolean): ImportBlocked {
   return { count, items, whole };
 }
 
-/** A list that names nothing: an import that left nothing out. */
-export function emptyImportList(): ImportBlocked {
-  return { count: 0, items: [], whole: false };
-}
-
 /** The items the named lines of `blocked` do not cover, which a line under the list counts. */
 export function importBlockedUnnamed(blocked: ImportBlocked): number {
   const named = blocked.items.reduce((sum, item) => sum + (item.files ?? 1), 0);

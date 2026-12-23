@@ -14,7 +14,7 @@ import {
   formatStoppedImportToast,
   leftOutReport,
   importLogicalFiles,
-  importFileSlots,
+  phoneImportsAtOnce,
   filesTooLarge,
   importSpaceShortText,
   sourceFolderOf,
@@ -740,7 +740,7 @@ export function useVaultFileManager({
           ensureFolder: fs.ensureFolder,
           importFile: fs.importFile,
           signal,
-          importSlots: importFileSlots(nativeProcessorCount(), true),
+          importsAtOnce: phoneImportsAtOnce(nativeProcessorCount()),
           sourceAnswers: pickedFolder ? () => pickedFolderAnswers(pickedFolder) : undefined,
           importBinaryFile: async (id, parent, name, file) => {
             if (Platform.OS === "android" && file.uri.startsWith("content:")) {
