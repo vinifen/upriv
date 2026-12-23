@@ -57,7 +57,7 @@ describe("buildCreateVaultResult", () => {
       createVaultDraftFixture([], {
         source: "import",
         importFileName: "notes.zip",
-        zipLayout: "store",
+        importLayout: "store",
         kdf: kdfChoiceFromCost({ memoryMib: 64, passes: 8 }),
       }),
       [],
@@ -70,7 +70,7 @@ describe("buildCreateVaultResult", () => {
       createVaultDraftFixture([], {
         source: "import",
         importFileName: "Photos.zip",
-        zipLayout: "files",
+        importLayout: "files",
         kdf: kdfChoiceFromCost({ memoryMib: 128, passes: 8 }),
       }),
       [],

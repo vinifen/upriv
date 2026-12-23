@@ -245,6 +245,7 @@ export const ICON_GLYPHS: Record<IconName, readonly IconShape[]> = {
     p("M20 12a8 8 0 0 1-13.5 5.7", round),
     p("M4 21v-5h5", roundJoin),
   ],
+  remove: [c(12, 12, 9, stroke), p("M8 12h8", round)],
   search: [c(11, 11, 7, stroke), p("M20 20l-3.9-3.9", round)],
   save: [
     p("M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z", roundJoin),

@@ -6,7 +6,7 @@ export {
 } from "./useCreateVaultWizard";
 export { useElapsed, type Elapsed } from "./useElapsed";
 export { useGeneratePassword, type UseGeneratePasswordOptions } from "./useGeneratePassword";
-export { usePasswordWeakness } from "./usePasswordWeakness";
+export { usePasswordWeaknesses } from "./usePasswordWeaknesses";
 export { disarmRowButton, useArmedRowButton, useRowArming } from "./useRowArming";
 export { useOperationLimit } from "./useOperationLimit";
 export { useIntegerDraft, type UseIntegerDraftOptions } from "./useIntegerDraft";
@@ -15,6 +15,7 @@ export { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "./useRefreshWhi
 export { useOrphanedVaultJobs, type OrphanedVaultJobsEvents } from "./useOrphanedVaultJobs";
 export { useOptimisticValue } from "./useOptimisticValue";
 export { useSettledValue } from "./useSettledValue";
+export { useMoreOptions, type MenuEntry } from "./useMoreOptions";
 export { useOutlineHeading } from "./useOutlineHeading";
 export { TOAST_DEFAULT_MS, useToast, type ToastState } from "./useToast";
 export { useFileNoticeToasts } from "./useFileNoticeToasts";
@@ -23,7 +24,7 @@ export {
   useDataFolderExportJob,
   type DataFolderExportJob,
   type DataFolderExportJobEvents,
-  type DataFolderExportWritten,
+  type DataFolderExportFailure,
 } from "./useDataFolderExportJob";
 export { JOB_PROGRESS_POLL_MS, useJobProgress, type JobTrack } from "./useJobProgress";
 export {
@@ -109,7 +110,6 @@ export {
   type KdfChangeScreen,
   type UseVaultChangeScreensOptions,
   type VaultChangeArea,
-  type VaultChangeMade,
   type VaultChangeScreen,
   type VaultChangeScreens,
 } from "./useVaultChangeScreens";
@@ -206,5 +206,6 @@ export {
 export { ConfirmStopContext, useJobStop } from "./useJobStop";
 export { useVaultSearch } from "./useVaultSearch";
 export { useVaultLinks } from "./useVaultLinks";
+export { useWindowSave } from "./useWindowSave";
 export { useBackupMove, type BackupMoveProps } from "./useBackupMove";
 export { useBackupScopeOptions } from "./useBackupPreview";

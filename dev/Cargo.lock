@@ -1705,7 +1705,6 @@ dependencies = [
  "base64",
  "chacha20poly1305",
  "cmac",
- "crc32fast",
  "hkdf",
  "hmac",
  "libc",

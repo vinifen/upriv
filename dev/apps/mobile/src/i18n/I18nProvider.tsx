@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { DEFAULT_LOCALE, interpolate } from "@upriv/shared";
+import { catalogTranslator, DEFAULT_LOCALE } from "@upriv/shared";
 import type { I18nCatalog, LocaleId } from "@upriv/shared";
-import { I18nContext, type I18nContextValue, type I18nKey, type I18nParams } from "./context";
+import { I18nContext, type I18nContextValue } from "./context";
 import { loadMobileLocaleSync } from "./loadMobileLocale";
 
 export function I18nProvider({
@@ -19,13 +19,10 @@ export function I18nProvider({
     setActiveLocale(locale);
   }, [locale]);
 
-  const value = useMemo<I18nContextValue>(() => {
-    const t = (key: I18nKey, params?: I18nParams): string => {
-      const raw = catalog[key] ?? key;
-      return interpolate(raw, params);
-    };
-    return { locale: activeLocale, catalog, t, ready: true };
-  }, [activeLocale, catalog]);
+  const value = useMemo<I18nContextValue>(
+    () => ({ locale: activeLocale, catalog, t: catalogTranslator(catalog), ready: true }),
+    [activeLocale, catalog],
+  );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

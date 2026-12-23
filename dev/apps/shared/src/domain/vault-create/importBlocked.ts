@@ -2,26 +2,38 @@ import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
 import { RpcError } from "../core-rpc/errors";
 import { formatBytes } from "../format/bytes";
-import { VAULT_ERROR_CODES } from "../vault/errors/codes";
+import { VAULT_ERROR_CODES, type VaultErrorCode } from "../vault/errors/codes";
 import type { ErrorMessage } from "../vault/errors/insufficientRam";
 
 /**
  * How many lines an import's list names, as core's `IMPORT_BLOCKED_LIST_MAX`
- * (both test against `import-list.json`): the walk's question, or the files a
- * copy left out. Every item is counted, so a folder that fails throughout
- * still answers with a list a window can hold.
+ * (both test against `import-list.json`): the question before anything is
+ * imported, or the files a copy left out. Every item is counted, so a folder
+ * that fails throughout still answers with a list a window can hold.
  */
 export const IMPORT_BLOCKED_LIST_MAX = 1000;
 
-/** Why an item cannot be imported (`details.items[].reason`). */
+/**
+ * Why an item cannot be imported (`details.items[].reason`). The last three
+ * are an archive's: packed in a way Upriv cannot open, locked with a password
+ * of its own, or damaged.
+ */
 export type ImportBlockReason =
-  "permission" | "missing" | "unreadable" | "special" | "link" | "too_large";
+  | "permission"
+  | "missing"
+  | "unreadable"
+  | "special"
+  | "link"
+  | "too_large"
+  | "unsupported"
+  | "locked"
+  | "damaged";
 
 /** One line of an import's list. */
 export interface ImportBlockedItem {
   /**
    * From the chosen file or folder, its own name first; an archive's file by
-   * its path in the new vault.
+   * its path from the vault's top, as the archive names it.
    */
   path: string;
   reason: ImportBlockReason;
@@ -33,7 +45,7 @@ export interface ImportBlockedItem {
 }
 
 /**
- * The items of an import's list. The walk's question names what keeps a
+ * The items of an import's list. The question names what keeps items of a
  * chosen file or folder out before anything is imported; the end list names
  * the files a copy left out. Every item is counted, the first lines named in
  * path order.
@@ -41,22 +53,29 @@ export interface ImportBlockedItem {
 export interface ImportBlocked {
   count: number;
   items: ImportBlockedItem[];
-  /**
-   * The chosen item itself is one, or is an archive, which imports whole, so
-   * nothing can be imported without them.
-   */
+  /** Nothing is left to import without them: the chosen item itself is one, or every file is. */
   whole: boolean;
 }
 
+/** An archive that unpacks to far more than its size. */
+export interface ImportUnpacksLarge {
+  /** The archive's own size, in bytes. */
+  packed: number;
+  /** What its files hold together, in bytes. */
+  bytes: number;
+  files: number;
+}
+
 /**
- * The items an import could not take, until their window is closed.
- * `refused`: nothing was imported yet, and the person cancels or imports
- * without them (a new vault, or a file manager drop before its copy).
- * `left_out`: the rest was imported, and these failed on their way in.
- * `stopped`: the person stopped the import, and these had failed to read
- * before the stop; `notReached` counts the files the stop kept out, which no
- * line names, and `removed` says the stop removed the new vault, since no
- * file got in.
+ * What an import asks before it imports anything, or what it left out, until
+ * its window is closed. `refused`: some items cannot be imported, and the
+ * person cancels or imports without them (a new vault, or a file manager drop
+ * before its copy). `large`: the chosen archive unpacks to a lot of data, and
+ * the person cancels or imports it anyway. `left_out`: the rest was imported,
+ * and these failed on their way in. `stopped`: the person stopped the import,
+ * and these had failed to read before the stop; `notReached` counts the files
+ * the stop kept out, which no line names, and `removed` says the stop removed
+ * the new vault, since no file got in.
  */
 export type ImportBlockedReport =
   | {
@@ -67,77 +86,110 @@ export type ImportBlockedReport =
     }
   | {
       vaultName: string;
+      /** The chosen archive. */
+      fileName: string;
+      large: ImportUnpacksLarge;
+      stage: "large";
+    }
+  | {
+      vaultName: string;
       blocked: ImportBlocked;
       stage: "stopped";
       notReached: number;
       removed: boolean;
     };
 
-/** A line of an import's end window: an i18n key and its params. */
-export interface ImportBlockedLine {
-  key: I18nKey;
-  params?: I18nParams;
+/** What the person answered to an import's questions. A second run carries every answer so far. */
+export interface ImportAnswers {
+  /** Import without the items that cannot be imported. */
+  leaveOut?: boolean;
+  /** Unpack an archive that grows a lot. */
+  allowLarge?: boolean;
 }
 
-/** The copy of an import's end window for its report. */
+/** The copy of an import's window for its report. */
 export interface ImportBlockedCopy {
   title: I18nKey;
-  body: I18nKey;
-  /** How many items the list holds. */
-  count: ImportBlockedLine;
+  body: ErrorMessage;
+  /** How many items the list holds; `null` when the window lists none. */
+  count: ErrorMessage | null;
   /** The files a stop kept out, which no line names; `null` when none. */
-  notReached: ImportBlockedLine | null;
-  /** Close is the only answer: the import ended, or the chosen item itself is blocked. */
-  closeOnly: boolean;
+  notReached: ErrorMessage | null;
+  /**
+   * The button that imports with the person's answer (`importAnswer`). `null`
+   * leaves only Close: the import ended, or nothing is left to import.
+   */
+  proceed: I18nKey | null;
 }
 
-/** `one` for a count of 1, else `many` with the count. */
-function countLine(count: number, one: I18nKey, many: I18nKey): ImportBlockedLine {
-  return count === 1 ? { key: one } : { key: many, params: { count: String(count) } };
+/** `one` for a count of 1, else `many` with the count; both take `params`. */
+function countLine(
+  count: number,
+  one: I18nKey,
+  many: I18nKey,
+  params?: Record<string, string>,
+): ErrorMessage {
+  if (count !== 1) return { key: many, params: { ...params, count: String(count) } };
+  return params ? { key: one, params } : { key: one };
 }
 
 /**
- * What an import's end window says for `report`. Refused, the person cancels
- * or imports without the items, unless the chosen item itself is one. Left
+ * What an import's window says for `report`. Refused, the person cancels or
+ * imports without the items, unless nothing is left without them. Large, the
+ * person cancels or imports anyway, with the archive's sizes to judge by. Left
  * out, the rest is in the vault. Stopped, the window says so, and counts the
  * files the stop kept out; when the stop removed the new vault, it says that
  * too. Both ends of an import leave only Close.
  */
 export function importBlockedCopy(report: ImportBlockedReport): ImportBlockedCopy {
-  const { blocked } = report;
   switch (report.stage) {
-    case "refused":
+    case "refused": {
+      const { count, whole } = report.blocked;
       return {
         title: "modal.import_blocked.title",
-        body: blocked.whole ? "modal.import_blocked.body_whole" : "modal.import_blocked.body",
-        count: countLine(
-          blocked.count,
-          "modal.import_blocked.count_one",
-          "modal.import_blocked.count",
-        ),
+        body: { key: whole ? "modal.import_blocked.body_whole" : "modal.import_blocked.body" },
+        count: countLine(count, "modal.import_blocked.count_one", "modal.import_blocked.count"),
         notReached: null,
-        closeOnly: blocked.whole,
+        proceed: whole ? null : "modal.import_blocked.leave_out",
       };
+    }
+    case "large": {
+      const { packed, bytes, files } = report.large;
+      return {
+        title: "modal.import_blocked.title_large",
+        body: countLine(
+          files,
+          "modal.import_blocked.body_large_one",
+          "modal.import_blocked.body_large",
+          { name: report.fileName, packed: formatBytes(packed), unpacked: formatBytes(bytes) },
+        ),
+        count: null,
+        notReached: null,
+        proceed: "modal.import_blocked.import_anyway",
+      };
+    }
     case "left_out":
       return {
         title: "modal.import_blocked.title_left_out",
-        body: "modal.import_blocked.body_left_out",
+        body: { key: "modal.import_blocked.body_left_out" },
         count: countLine(
-          blocked.count,
+          report.blocked.count,
           "modal.import_blocked.count_left_out_one",
           "modal.import_blocked.count_left_out",
         ),
         notReached: null,
-        closeOnly: true,
+        proceed: null,
       };
     case "stopped":
       return {
         title: "modal.import_blocked.title_stopped",
-        body: report.removed
-          ? "modal.import_blocked.body_stopped_removed"
-          : "modal.import_blocked.body_stopped",
+        body: {
+          key: report.removed
+            ? "modal.import_blocked.body_stopped_removed"
+            : "modal.import_blocked.body_stopped",
+        },
         count: countLine(
-          blocked.count,
+          report.blocked.count,
           "modal.import_blocked.count_stopped_one",
           "modal.import_blocked.count_stopped",
         ),
@@ -149,7 +201,7 @@ export function importBlockedCopy(report: ImportBlockedReport): ImportBlockedCop
                 "modal.import_blocked.not_reached",
               )
             : null,
-        closeOnly: true,
+        proceed: null,
       };
   }
 }
@@ -161,6 +213,9 @@ export const IMPORT_BLOCK_REASON_I18N: Record<ImportBlockReason, I18nKey> = {
   special: "modal.import_blocked.reason.special",
   link: "modal.import_blocked.reason.link",
   too_large: "modal.import_blocked.reason.too_large",
+  unsupported: "modal.import_blocked.reason.unsupported",
+  locked: "modal.import_blocked.reason.locked",
+  damaged: "modal.import_blocked.reason.damaged",
 };
 
 const REASONS: ReadonlySet<string> = new Set(Object.keys(IMPORT_BLOCK_REASON_I18N));
@@ -195,11 +250,6 @@ function parseImportList(raw: unknown, whole: boolean): ImportBlocked {
   return { count, items, whole };
 }
 
-/** A list that names nothing: an import that left nothing out. */
-export function emptyImportList(): ImportBlocked {
-  return { count: 0, items: [], whole: false };
-}
-
 /** The items the named lines of `blocked` do not cover, which a line under the list counts. */
 export function importBlockedUnnamed(blocked: ImportBlocked): number {
   const named = blocked.items.reduce((sum, item) => sum + (item.files ?? 1), 0);
@@ -212,36 +262,61 @@ export function importBlockedUnnamed(blocked: ImportBlocked): number {
  * which is one of the vault.
  */
 export function importSourceReason(error: unknown): ImportBlockReason | null {
-  if (!(error instanceof RpcError) || error.code !== VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE) {
-    return null;
-  }
-  const details =
-    typeof error.details === "object" && error.details !== null
-      ? (error.details as Record<string, unknown>)
-      : {};
-  return parseReason(details.reason);
+  const details = errorDetails(error, VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE);
+  return details && parseReason(details.reason);
+}
+
+/** What an error of `code` carries (empty when it carries nothing); `null` for any other error. */
+function errorDetails(error: unknown, code: VaultErrorCode): Record<string, unknown> | null {
+  if (!(error instanceof RpcError) || error.code !== code) return null;
+  return typeof error.details === "object" && error.details !== null
+    ? (error.details as Record<string, unknown>)
+    : {};
 }
 
 /** The list an `import_blocked` error carries; `null` for any other error. */
 export function parseImportBlocked(error: unknown): ImportBlocked | null {
-  if (!(error instanceof RpcError) || error.code !== VAULT_ERROR_CODES.IMPORT_BLOCKED) return null;
-  const details =
-    typeof error.details === "object" && error.details !== null
-      ? (error.details as Record<string, unknown>)
-      : {};
-  return parseImportList(details, details.whole === true);
+  const details = errorDetails(error, VAULT_ERROR_CODES.IMPORT_BLOCKED);
+  return details && parseImportList(details, details.whole === true);
+}
+
+/** The sizes an `import_unpacks_large` error carries; `null` for any other error. */
+export function parseImportUnpacksLarge(error: unknown): ImportUnpacksLarge | null {
+  const details = errorDetails(error, VAULT_ERROR_CODES.IMPORT_UNPACKS_LARGE);
+  return (
+    details && {
+      packed: parseCount(details.packed),
+      bytes: parseCount(details.bytes),
+      files: parseCount(details.files),
+    }
+  );
+}
+
+/**
+ * The question `error` asks about importing `fileName` into `vaultName`;
+ * `null` for an error the person cannot answer.
+ */
+export function importQuestion(
+  error: unknown,
+  vaultName: string,
+  fileName: string,
+): ImportBlockedReport | null {
+  const blocked = parseImportBlocked(error);
+  if (blocked) return { vaultName, blocked, stage: "refused" };
+  const large = parseImportUnpacksLarge(error);
+  return large && { vaultName, fileName, large, stage: "large" };
+}
+
+/** What the person answers when the window of `report` proceeds. */
+export function importAnswer(report: ImportBlockedReport): ImportAnswers {
+  return report.stage === "large" ? { allowLarge: true } : { leaveOut: true };
 }
 
 /** The sizes of an `import_space_short` refusal; `null` for any other error. */
 export function importSpaceShort(error: unknown): { needed: number; available: number } | null {
-  if (!(error instanceof RpcError) || error.code !== VAULT_ERROR_CODES.IMPORT_SPACE_SHORT) {
-    return null;
-  }
-  const details = error.details;
-  if (typeof details !== "object" || details === null) return null;
-  const { needed, available } = details as { needed?: unknown; available?: unknown };
-  if (typeof needed !== "number" || typeof available !== "number") return null;
-  return { needed, available };
+  const details = errorDetails(error, VAULT_ERROR_CODES.IMPORT_SPACE_SHORT);
+  if (typeof details?.needed !== "number" || typeof details.available !== "number") return null;
+  return { needed: details.needed, available: details.available };
 }
 
 /** The message of a refusal for room, with its sizes; `null` for any other error. */
@@ -291,7 +366,7 @@ export function withTooLarge(
 
 /** How an import ended: one that filled a new vault, or one into a vault. */
 export interface ImportEnding {
-  /** Items the walk found that cannot be imported, which the person chose to leave out. */
+  /** Items the person chose to leave out, once they were named. */
   leftOut: number;
   /**
    * Folders and files whose own name core made portable on the way in, each
@@ -338,6 +413,26 @@ export function parseImportEnding(answer: Record<string, unknown>): ImportEnding
     notReached: stopped ? parseCount(answer.notReached) : 0,
     stopped,
     removed: answer.removed === true,
+  };
+}
+
+/** How the create of a new vault ended: its import, or a vault copied as it is. */
+export interface CreateEnding extends ImportEnding {
+  /**
+   * The encrypted parts of a copied vault's files that were damaged where they
+   * came from. Its first unlock marks the files they belong to.
+   */
+  partsDamaged: number;
+  /** The backups beside a copied vault that did not come in. */
+  backupsLeftOut: number;
+}
+
+/** {@link CreateEnding} from a create's answer. An empty one left nothing out. */
+export function parseCreateEnding(answer: Record<string, unknown>): CreateEnding {
+  return {
+    ...parseImportEnding(answer),
+    partsDamaged: parseCount(answer.partsDamaged),
+    backupsLeftOut: parseCount(answer.backupsLeftOut),
   };
 }
 
@@ -397,7 +492,7 @@ export function importRenamedText(
     : t("toast.import_renamed", { count: String(count) });
 }
 
-/** Every item an import left out: the walk's, as the person chose, and the copy's. */
+/** Every item an import left out: those the person chose to, and those its copy could not read. */
 export function importLeftOutCount(ending: ImportEnding): number {
   return ending.leftOut + ending.unreadable.count;
 }

@@ -59,7 +59,7 @@ pub struct ListsSaved {
     /// Vaults whose `config.toml` kept its previous content: a device group
     /// removed in System settings did not change there.
     pub unchanged_vaults: Vec<String>,
-    /// `upriv-unlocked` folders of deleted rows that stayed, because they hold
+    /// `upriv-unlocked` folders of removed rows that stayed, because they hold
     /// files or could not be reached. The row is gone either way.
     pub kept_folders: Vec<String>,
 }
@@ -389,7 +389,7 @@ pub(crate) fn selects_here<F: FixedChoice>(changes: &ListChanges<F>) -> bool {
         .is_some_and(|change| change.selected.is_some())
 }
 
-/// The `upriv-unlocked` folders the deleted rows used: each goes when it
+/// The `upriv-unlocked` folders the removed rows used: each goes when it
 /// holds nothing but its folder ID file and no row of this device still
 /// names it. Returns the ones that stayed.
 pub(crate) fn release_unlocked_rows(root: &DataFolder, leaving: &[UnlockedPlace]) -> Vec<String> {

@@ -2,7 +2,12 @@ import { memo, useCallback } from "react";
 import { JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useFileManager } from "./FileManagerContext";
-import { fileManagerBlockingPrompt, fileManagerDismissIntent } from "@upriv/shared";
+import {
+  DEFAULT_DELETE_MODE,
+  fileManagerBlockingPrompt,
+  fileManagerDismissIntent,
+  type VaultListItem,
+} from "@upriv/shared";
 import { useFileManagerSelector, useFileManagerShell } from "@upriv/shared/react";
 import { FileManagerDock } from "./shell/FileManagerDock";
 import { FileManagerModal } from "./shell/FileManagerModal";
@@ -12,7 +17,11 @@ import { FileManagerWorkspace } from "./workspace/FileManagerWorkspace";
  * Drawn from the open file managers only, not their workspaces: typing in one
  * vault draws that vault's workspace and leaves this frame and the dock alone.
  */
-export const FileManagerLayer = memo(function FileManagerLayer() {
+export const FileManagerLayer = memo(function FileManagerLayer({
+  vaults,
+}: {
+  vaults: readonly VaultListItem[];
+}) {
   const { t } = useTranslation();
   const { getEntry, getState, minimize, maximize, dismiss, dispatchWorkspace, cancelImports } =
     useFileManager();
@@ -90,6 +99,10 @@ export const FileManagerLayer = memo(function FileManagerLayer() {
                 <FileManagerWorkspace
                   vaultId={entry.vaultId}
                   active={active}
+                  overwrite={
+                    vaults.find((vault) => vault.id === entry.vaultId)?.overwrite ??
+                    DEFAULT_DELETE_MODE
+                  }
                   onDismissConfirmed={dismiss}
                 />
               </div>

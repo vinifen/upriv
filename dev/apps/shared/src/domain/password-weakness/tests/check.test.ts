@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { findPasswordWeakness, vaultPublicText } from "../check";
+import { findPasswordWeaknesses, PASSWORD_WEAKNESS_I18N_KEYS, vaultPublicText } from "../check";
 
-function check(password: string, context: readonly string[] = []) {
-  return findPasswordWeakness(password, context);
+/** The first thing it says, `null` when it says nothing. */
+function check(password: string, context: readonly string[] = [], currentPassword = "") {
+  return findPasswordWeaknesses(password, context, currentPassword)[0] ?? null;
 }
 
 function written(next: (step: number) => string, length: number): string {
@@ -24,7 +25,7 @@ function random(length: number, alphabet: string, seed: number): string {
 
 const PRINTABLE = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).join("");
 
-describe("findPasswordWeakness", () => {
+describe("findPasswordWeaknesses", () => {
   it("has nothing to say about an empty field", () => {
     expect(check("")).toBeNull();
   });
@@ -220,17 +221,17 @@ describe("findPasswordWeakness", () => {
   });
 
   it("sees a new password built on the current one", () => {
-    expect(findPasswordWeakness("Kestrel!Falls2025", [], "Kestrel!Falls2024")).toBe("current");
-    expect(findPasswordWeakness("Xk9#qL2mP7$w", [], "Xk9#qL2mP7$v")).toBe("current");
+    expect(check("Kestrel!Falls2025", [], "Kestrel!Falls2024")).toBe("current");
+    expect(check("Xk9#qL2mP7$w", [], "Xk9#qL2mP7$v")).toBe("current");
   });
 
   it("names the current password before the vault's text", () => {
     const vaultText = ["Lighthouse Ledger"];
-    expect(findPasswordWeakness("Lighthouse2024!!", vaultText, "Lighthouse2024!")).toBe("current");
+    expect(check("Lighthouse2024!!", vaultText, "Lighthouse2024!")).toBe("current");
   });
 
   it("leaves a new password alone when it has enough besides the current one", () => {
-    expect(findPasswordWeakness("the ledger of a quiet harbor", [], "Ledger2024")).toBeNull();
+    expect(check("the ledger of a quiet harbor", [], "Ledger2024")).toBeNull();
   });
 
   it("does not blame the vault's text for a short word that turns up by chance", () => {
@@ -260,6 +261,41 @@ describe("findPasswordWeakness", () => {
     expect(check(password)).toBeNull();
   });
 
+  it.each([
+    " the quiet river behind us",
+    "the quiet river behind us ",
+    "\tthe quiet river behind us",
+    "the quiet river behind us\u00a0",
+  ])("says %j starts or ends with a space", (password) => {
+    expect(check(password)).toBe("edge_space");
+  });
+
+  it("sees a space at the end of a paste longer than what is read", () => {
+    const paste = random(2000, PRINTABLE, 7);
+    expect(check(paste)).toBeNull();
+    expect(check(`${paste} `)).toBe("edge_space");
+  });
+
+  it("says nothing of the spaces between words", () => {
+    expect(check("the quiet  river behind us")).toBeNull();
+  });
+
+  it("names a space at the edge beside what is weak, after it", () => {
+    const edge = "edge_space";
+    expect(findPasswordWeaknesses(" abc ", [])).toEqual(["too_short", edge]);
+    expect(findPasswordWeaknesses("Goddess1974! ", [])).toEqual(["predictable", edge]);
+    expect(findPasswordWeaknesses(" password12345", [])).toEqual(["common", edge]);
+    expect(findPasswordWeaknesses("Lighthouse2024! ", ["Lighthouse Ledger"])).toEqual([
+      "public",
+      edge,
+    ]);
+    expect(findPasswordWeaknesses("Kestrel!Falls2025 ", [], "Kestrel!Falls2024")).toEqual([
+      "current",
+      edge,
+    ]);
+    expect(findPasswordWeaknesses("the quiet river behind us ", [])).toEqual([edge]);
+  });
+
   it("reads what comes after a key held down", () => {
     const held = `${"#".repeat(40)}s${"#".repeat(83)}434325634sret`;
     expect(check(held)).toBeNull();
@@ -284,8 +320,9 @@ describe("findPasswordWeakness", () => {
       const password = Array.from(indexes, (char) => {
         return characters[(char.codePointAt(0) ?? 0) % characters.length];
       }).join("");
-      const answer = findPasswordWeakness(password, [password.slice(0, 5)], password.slice(2, 9));
-      expect([null, "too_short", "predictable", "common", "public", "current"]).toContain(answer);
+      const answer = findPasswordWeaknesses(password, [password.slice(0, 5)], password.slice(2, 9));
+      expect(answer.every((weakness) => weakness in PASSWORD_WEAKNESS_I18N_KEYS)).toBe(true);
+      expect(answer.length).toBeLessThanOrEqual(2);
     }
   });
 

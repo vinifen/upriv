@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import { importLogicalFiles } from "../importLogicalFiles";
-import { importFileSlots } from "../importSlots";
+import { desktopImportsAtOnce, phoneImportsAtOnce } from "../importsAtOnce";
 
 describe("importLogicalFiles", () => {
   it("imports PDFs and notes through importFile when there is no byte importer", async () => {
@@ -312,8 +312,8 @@ describe("importLogicalFiles", () => {
   });
 
   it.each([1, 3])(
-    "leaves out a file core could not read twice, with why, and goes on (%i slots)",
-    async (slots) => {
+    "leaves out a file core could not read twice, with why, and goes on (%i at once)",
+    async (importsAtOnce) => {
       const dropped: string[] = [];
       const tries: string[] = [];
       const result = await importLogicalFiles(
@@ -328,7 +328,7 @@ describe("importLogicalFiles", () => {
           readContent: async () => "",
           ensureFolder: () => "/pack",
           importFile: () => null,
-          importSlots: slots,
+          importsAtOnce,
           importBinaryFile: async (_id, parent, name) => {
             tries.push(name);
             if (name === "b.txt") {
@@ -508,7 +508,7 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        importSlots: 2,
+        importsAtOnce: 2,
         readContent: async () => "",
         ensureFolder: () => "/",
         importFile: () => "/no",
@@ -548,7 +548,7 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        importSlots: 2,
+        importsAtOnce: 2,
         readContent: async () => "",
         ensureFolder: () => "/",
         importFile: () => "/no",
@@ -579,7 +579,7 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        importSlots: 2,
+        importsAtOnce: 2,
         signal: abort.signal,
         readContent: async () => "",
         ensureFolder: () => "/",
@@ -634,13 +634,13 @@ describe("importLogicalFiles folders", () => {
     relativePath: `Trip/day${index % 3}/IMG_${index}.jpg`,
   }));
 
-  it.each([1, 4])("asks core for each folder once per batch (%i at once)", async (slots) => {
+  it.each([1, 4])("asks core for each folder once per batch (%i at once)", async (atOnce) => {
     const ensured: string[] = [];
     const written: string[] = [];
     const result = await importLogicalFiles(photos, {
       vaultId: "v",
       parentPath: "/",
-      importSlots: slots,
+      importsAtOnce: atOnce,
       readContent: async () => "",
       ensureFolder: async (_id, parent, name) => {
         ensured.push(`${parent}|${name}`);
@@ -659,13 +659,13 @@ describe("importLogicalFiles folders", () => {
 
   it.each([1, 4])(
     "drops the files of a folder deleted meanwhile and imports the rest (%i at once)",
-    async (slots) => {
+    async (importsAtOnce) => {
       const gone = new RpcError(VAULT_ERROR_CODES.PATH_NOT_FOUND, "folder deleted");
       const dropped: string[] = [];
       const result = await importLogicalFiles(photos, {
         vaultId: "v",
         parentPath: "/",
-        importSlots: slots,
+        importsAtOnce,
         readContent: async () => "",
         // day2 was never made: core refuses it the way it refuses a folder under a deleted one.
         ensureFolder: async (_id, parent, name) => {
@@ -744,16 +744,16 @@ describe("importLogicalFiles folders", () => {
   });
 });
 
-describe("importFileSlots", () => {
-  it("leaves cores free and stays at one file on a single core", () => {
-    expect(importFileSlots(1, false)).toBe(1);
-    expect(importFileSlots(1, true)).toBe(1);
-    expect(importFileSlots(2, true)).toBe(1);
-    expect(importFileSlots(4, false)).toBe(2);
-    expect(importFileSlots(8, false)).toBe(4);
-    expect(importFileSlots(16, false)).toBe(4);
-    expect(importFileSlots(4, true)).toBe(2);
-    expect(importFileSlots(8, true)).toBe(2);
+describe("how many files go to core at once", () => {
+  it("sends many by their path, and few whose bytes the app reads itself", () => {
+    const picked = { osPath: "/home/a/pack/a.txt" };
+    expect(desktopImportsAtOnce([picked, picked])).toBe(64);
+    expect(desktopImportsAtOnce([picked, {}])).toBe(4);
+    expect(desktopImportsAtOnce([{ osPath: "" }])).toBe(4);
+  });
+
+  it("keeps a phone within the threads of its import lane", () => {
+    expect([1, 2, 4, 8].map(phoneImportsAtOnce)).toEqual([1, 1, 2, 2]);
   });
 });
 
@@ -775,7 +775,7 @@ function waitUntil(ready: () => boolean): Promise<void> {
   const poll = async (): Promise<void> => {
     if (ready()) return;
     if (Date.now() - started > 2000) {
-      throw new Error("timed out waiting for import slots");
+      throw new Error("timed out waiting for the imports");
     }
     await delay(1);
     return poll();

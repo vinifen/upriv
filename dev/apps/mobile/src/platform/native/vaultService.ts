@@ -1,9 +1,4 @@
-import {
-  createLiveVaultService,
-  isContentUri,
-  RpcError,
-  type CreateVaultInput,
-} from "@upriv/shared";
+import { createLiveVaultService, RpcError, type CreateVaultInput } from "@upriv/shared";
 import {
   rpcImportContentUri,
   rpcImportRoom,
@@ -19,8 +14,7 @@ import {
   rpcVaultClosePhase,
   rpcVaultImportFilesZip,
   rpcVaultImportInto,
-  rpcVaultImportOsPath,
-  rpcVaultImportZip,
+  rpcVaultImportStore,
   rpcVaultFsEnsureFolder,
   rpcVaultIngestOpen,
   rpcVaultFinishImport,
@@ -31,12 +25,9 @@ import {
 import {
   contentTreeClaimedForCreate,
   importContentTree,
-  releaseContentJob,
   setContentImportFilling,
-  type ContentImportTree,
   type ContentTreeImportIo,
 } from "./contentTreeImport";
-import { releaseImportCache } from "./importCache";
 import { mountDeviceTrees } from "./deviceTrees";
 import { nativeFileNoticeFeed } from "./fileNoticeFeed";
 import { nativeTooNewStore } from "./tooNewStore";
@@ -73,24 +64,6 @@ const contentIo: ContentTreeImportIo = {
     return rpcVaultDiscardImport(id);
   },
 };
-
-/** Run a picked folder's import, then let its listing go. */
-async function finishContentImport<T>(tree: ContentImportTree, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } finally {
-    releaseContentJob(tree);
-    await releaseImportCache(tree.directoryUri).catch(() => undefined);
-  }
-}
-
-async function finishImport<T>(path: string, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } finally {
-    await releaseImportCache(path).catch(() => undefined);
-  }
-}
 
 /** The ids the last `vault_list` answer named as taken. */
 let lastTakenIds: readonly string[] = [];
@@ -145,21 +118,19 @@ export const nativeVaultService = createLiveVaultService({
     return rpcVaultExportCapabilities();
   },
   sweepUnfinished: () => rpcVaultUnfinishedSweep(),
-  importZip: (input, job) =>
-    finishImport(input.importPackage?.archivePath ?? "", () => rpcVaultImportZip(input, job)),
-  import7z: (input, job) =>
-    finishImport(input.importPackage?.archivePath ?? "", () => rpcVaultImport7z(input, job)),
-  importFilesZip: (input, job) =>
-    finishImport(input.importPackage?.archivePath ?? "", () => rpcVaultImportFilesZip(input, job)),
-  importOsPath: (input, job) => {
-    const path = input.importPackage?.archivePath ?? "";
-    const tree = contentTreeClaimedForCreate(input.settings.vault.id);
-    if (tree) {
-      return finishContentImport(tree, () => importContentTree(input, tree, contentIo, job));
-    }
-    if (isContentUri(path)) {
-      return Promise.reject(new RpcError("invalid_request", "import folder is unavailable"));
-    }
-    return finishImport(path, () => rpcVaultImportOsPath(input, job));
+  // The vault of a picked folder is copied from its tree's root.
+  importStore: (input, job) => {
+    const chosen = input.importPackage;
+    return nativePickedTrees.withPickedFolder(chosen?.archivePath ?? "", job, (archivePath) =>
+      rpcVaultImportStore({ ...input, importPackage: chosen && { ...chosen, archivePath } }, job),
+    );
+  },
+  import7z: (input, job) => rpcVaultImport7z(input, job),
+  importFilesZip: (input, job) => rpcVaultImportFilesZip(input, job),
+  // One document, or the ones the create window listed in a picked folder.
+  async importOsPath(input, job) {
+    const tree = await contentTreeClaimedForCreate(input.settings.vault.id);
+    if (!tree) throw new RpcError("invalid_request", "nothing was listed for this import");
+    return importContentTree(input, tree, contentIo, job);
   },
 });

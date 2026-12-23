@@ -13,7 +13,7 @@ import {
  * Screens of the vault settings window. Each has its own footer action: Save,
  * Change password (or Finish), Change unlock effort, or Change storage.
  */
-const VAULT_SETTINGS_AREAS = ["preferences", "password", "kdf", "storage", "group"] as const;
+const VAULT_SETTINGS_AREAS = ["preferences", "group", "password", "kdf", "storage"] as const;
 
 /** The screens whose change takes the vault's password and runs as a job on a closed vault. */
 const CLOSED_VAULT_CHANGES = [
@@ -25,10 +25,16 @@ const CLOSED_VAULT_CHANGES = [
 export type VaultSettingsAreaId = (typeof VAULT_SETTINGS_AREAS)[number];
 
 /**
- * Entries of a vault row's Settings menu: the settings screens, Reset
+ * What a vault row's Settings menu can open: the settings screens, Reset
  * workspace while the vault is open, and Delete vault while a delete can start.
  */
-export type VaultSettingsMenuEntry = VaultSettingsAreaId | "reset_workspace" | "delete";
+export type VaultSettingsMenuEntryId = VaultSettingsAreaId | "reset_workspace" | "delete";
+
+export interface VaultSettingsMenuEntry {
+  id: VaultSettingsMenuEntryId;
+  /** Waits under the menu's More options row. */
+  more: boolean;
+}
 
 export const VAULT_SETTINGS_MENU_I18N = {
   preferences: "modal.settings.area.preferences",
@@ -38,7 +44,7 @@ export const VAULT_SETTINGS_MENU_I18N = {
   group: "modal.settings.area.group",
   reset_workspace: "modal.reset_workspace.title",
   delete: "modal.delete_vault.title",
-} as const satisfies Record<VaultSettingsMenuEntry, I18nKey>;
+} as const satisfies Record<VaultSettingsMenuEntryId, I18nKey>;
 
 export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
   return VAULT_SETTINGS_MENU_I18N[area];
@@ -54,6 +60,8 @@ export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
  * start (`action.delete`: closed or in recovery), so an open vault has none.
  * A vault being deleted offers that window alone, so it can reopen with its
  * progress or Continue. A vault a newer Upriv's file holds offers none.
+ * Preferences, Group, and what runs, a change or a delete, show at once; the
+ * others wait under More options (`more`).
  */
 export function vaultSettingsMenuEntries(
   vault: VaultRow,
@@ -61,7 +69,7 @@ export function vaultSettingsMenuEntries(
 ): readonly VaultSettingsMenuEntry[] {
   const status = resolveVaultListStatus(vault, pipeline);
   if (isVaultTooNewHeld(vault, status)) return [];
-  if (status === "deleting") return ["delete"];
+  if (status === "deleting") return [{ id: "delete", more: false }];
   const changesAllowed =
     vaultConfigEditAllowed("action.change_password", vault, pipeline) &&
     vaultConfigEditAllowed("action.change_kdf", vault, pipeline) &&
@@ -75,11 +83,15 @@ export function vaultSettingsMenuEntries(
         : null;
   const closedChange = (area: VaultSettingsAreaId) =>
     (CLOSED_VAULT_CHANGES as readonly VaultSettingsAreaId[]).includes(area);
-  const areas = VAULT_SETTINGS_AREAS.filter(
+  const ids: VaultSettingsMenuEntryId[] = VAULT_SETTINGS_AREAS.filter(
     (area) => changesAllowed || !closedChange(area) || area === inFlight,
   );
-  if (status === "open") return [...areas, "reset_workspace"];
-  return vaultConfigEditAllowed("action.delete", vault, pipeline) ? [...areas, "delete"] : areas;
+  if (status === "open") ids.push("reset_workspace");
+  else if (vaultConfigEditAllowed("action.delete", vault, pipeline)) ids.push("delete");
+  return ids.map((id) => ({
+    id,
+    more: id !== "preferences" && id !== "group" && id !== inFlight,
+  }));
 }
 
 /** Which row controls are closed for this vault's list status. */
@@ -163,4 +175,4 @@ export const VAULT_SETTINGS_MENU_ICON = {
   group: "layers",
   reset_workspace: "refresh",
   delete: "trash",
-} as const satisfies Record<VaultSettingsMenuEntry, IconName>;
+} as const satisfies Record<VaultSettingsMenuEntryId, IconName>;

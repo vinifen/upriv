@@ -124,9 +124,10 @@ export const CORE_RPC_COMMANDS = {
   VAULT_EXPORT: "vault_export",
   VAULT_UNFINISHED_SWEEP: "vault_unfinished_sweep",
   VAULT_EXPORT_CAPABILITIES: "vault_export_capabilities",
-  VAULT_IMPORT_ZIP: "vault_import_zip",
+  /** The vault a `.zip` or a folder holds, copied as it is. */
+  VAULT_IMPORT_STORE: "vault_import_store",
   VAULT_IMPORT_7Z: "vault_import_7z",
-  /** Ordinary `.zip` of documents. Not a Upriv store zip. */
+  /** Ordinary `.zip` of documents, or a plain-text `.zip` export. */
   VAULT_IMPORT_FILES_ZIP: "vault_import_files_zip",
   /** One OS file, or the children of one OS folder, streamed into a new vault. */
   VAULT_IMPORT_OS_PATH: "vault_import_os_path",
@@ -137,6 +138,7 @@ export const CORE_RPC_COMMANDS = {
    * core: the file manager's batch, or a phone's picked folder.
    */
   IMPORT_ROOM: "import_room",
+  /** What a chosen file or folder holds, read before anything is made. */
   VAULT_IMPORT_PROBE: "vault_import_probe",
   VAULT_FS_LIST: "vault_fs_list",
   VAULT_FS_SEARCH: "vault_fs_search",

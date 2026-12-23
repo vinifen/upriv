@@ -9,6 +9,7 @@ import {
   type VaultWorkspaceState,
 } from "@upriv/shared";
 import { I18nProvider } from "@/i18n";
+import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
 import { FileTreeContextMenu } from "../FileTreeContextMenu";
 
@@ -59,23 +60,55 @@ function renderMenu(
   return dispatch;
 }
 
+/** The menu's entries, top to bottom, once its words load. */
+async function entries(): Promise<(string | null)[]> {
+  return (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+}
+
+/** Waits for the menu, then presses its More options. */
+async function showMore() {
+  await screen.findByText("More options");
+  pressMoreOptions();
+}
+
 describe("FileTreeContextMenu", () => {
-  it("hides the OS folder actions when the vault has no mount", async () => {
-    renderMenu(false);
-    expect(await screen.findByText("Copy path")).toBeTruthy();
-    expect(screen.queryByText("Show in unlocked folder")).toBeNull();
-    expect(screen.queryByText("Open in terminal")).toBeNull();
+  it("keeps the least used entries of a row under More options", async () => {
+    renderMenu(true);
+    const file = ["Rename", "Show in unlocked folder"];
+    expect(await entries()).toEqual([...file, "More options"]);
+    await showMore();
+    expect(await entries()).toEqual([...file, "Copy path", "Open in terminal", "Delete"]);
+    cleanup();
+
+    renderMenu(true, "/docs");
+    const folder = ["New file", "New folder", ...file];
+    expect(await entries()).toEqual([...folder, "More options"]);
+    await showMore();
+    expect(await entries()).toEqual([...folder, "Copy path", "Open in terminal", "Delete"]);
+    cleanup();
+
+    renderMenu(true, "/");
+    const top = ["New file", "New folder", "Show in unlocked folder"];
+    expect(await entries()).toEqual([...top, "More options"]);
+    await showMore();
+    expect(await entries()).toEqual([
+      ...top,
+      "Copy path",
+      "Open in terminal",
+      "Refresh",
+      "Hide explorer",
+    ]);
   });
 
-  it("shows the OS folder actions when the mount is live", async () => {
-    renderMenu(true);
-    expect(await screen.findByText("Show in unlocked folder")).toBeTruthy();
-    expect(screen.getByText("Open in terminal")).toBeTruthy();
+  it("hides the OS folder actions when the vault has no mount", async () => {
+    renderMenu(false);
+    await showMore();
+    expect(await entries()).toEqual(["Rename", "Copy path", "Delete"]);
   });
 
   it("offers no folder actions on a vault whose folder holds everything", async () => {
     renderMenu(true);
-    await screen.findByText("Copy path");
+    await showMore();
     expect(screen.queryByText("Send to folder")).toBeNull();
     expect(screen.queryByText("Remove from folder")).toBeNull();
   });
@@ -91,10 +124,8 @@ describe("FileTreeContextMenu", () => {
     cleanup();
 
     renderMenu(true, "/note.md", { folderPresence: new Map([["/note.md", "none"]]) });
-    await screen.findByText("Send to folder");
-    expect(screen.queryByText("Remove from folder")).toBeNull();
-    expect(screen.queryByText("Show in unlocked folder")).toBeNull();
-    expect(screen.queryByText("Open in terminal")).toBeNull();
+    await showMore();
+    expect(await entries()).toEqual(["Rename", "Send to folder", "Copy path", "Delete"]);
   });
 
   it("removes a file the folder holds", async () => {
@@ -124,29 +155,34 @@ describe("FileTreeContextMenu", () => {
 
   it("offers Hide explorer only on the explorer root menu", async () => {
     const dispatch = renderMenu(false, "/");
-    fireEvent.click(await screen.findByText("Hide explorer"));
+    await showMore();
+    fireEvent.click(screen.getByText("Hide explorer"));
     expect(dispatch).toHaveBeenCalledWith({ type: "set_explorer_collapsed", collapsed: true });
 
     cleanup();
-    renderMenu(false);
-    expect(await screen.findByText("Copy path")).toBeTruthy();
+    renderMenu(true);
+    await showMore();
+    expect(screen.getByText("Open in terminal")).toBeTruthy();
     expect(screen.queryByText("Hide explorer")).toBeNull();
   });
 
   it("offers Refresh on the explorer root menu only when an unlocked folder is live", async () => {
     const refreshExplorer = vi.fn(async () => undefined);
     renderMenu(true, "/", { refreshExplorer });
-    fireEvent.click(await screen.findByText("Refresh"));
+    await showMore();
+    fireEvent.click(screen.getByText("Refresh"));
     expect(refreshExplorer).toHaveBeenCalledTimes(1);
 
     cleanup();
     renderMenu(false, "/");
-    expect(await screen.findByText("Hide explorer")).toBeTruthy();
+    await showMore();
+    expect(screen.getByText("Hide explorer")).toBeTruthy();
     expect(screen.queryByText("Refresh")).toBeNull();
 
     cleanup();
     renderMenu(true, "/note.md", { refreshExplorer });
-    expect(await screen.findByText("Copy path")).toBeTruthy();
+    await showMore();
+    expect(screen.getByText("Open in terminal")).toBeTruthy();
     expect(screen.queryByText("Refresh")).toBeNull();
   });
 
@@ -160,7 +196,7 @@ describe("FileTreeContextMenu", () => {
     cleanup();
 
     renderMenu(false, "/note.md");
-    await screen.findByText("Copy path");
+    await screen.findByText("Rename");
     expect(screen.queryByText("Save")).toBeNull();
   });
 
@@ -176,7 +212,7 @@ describe("FileTreeContextMenu", () => {
     cleanup();
 
     renderMenu(false, "/docs", {}, { dirtyPaths: ["/note.md"] });
-    await screen.findByText("Copy path");
+    await screen.findByText("Rename");
     expect(screen.queryByText(/Save all/)).toBeNull();
   });
 
@@ -204,15 +240,15 @@ describe("FileTreeContextMenu", () => {
       },
     );
     expect(await screen.findByText("2 selected")).toBeTruthy();
+    const group = ["Save all (1)", "Send to folder", "Remove from folder"];
+    expect(await entries()).toEqual([...group, "More options"]);
+    await showMore();
     // Single-row items stay off a group's menu.
-    for (const single of ["Rename", "New file", "Show in unlocked folder", "Open in terminal"]) {
-      expect(screen.queryByText(single)).toBeNull();
-    }
+    expect(await entries()).toEqual([...group, "Copy paths", "Delete (2)"]);
     fireEvent.click(screen.getByText("Save all (1)"));
     expect(saveFiles).toHaveBeenCalledWith(["/docs/a.md"]);
     fireEvent.click(screen.getByText("Send to folder"));
     expect(sendToFolder).toHaveBeenCalledWith(["/note.md", "/docs"]);
-    expect(screen.getByText("Remove from folder")).toBeTruthy();
     fireEvent.click(screen.getByText("Copy paths"));
     expect(copyText).toHaveBeenCalledWith("/note.md\n/docs");
     fireEvent.click(screen.getByText("Delete (2)"));

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Modal, Toast } from "@/components/ui";
+import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { VaultSettingsSection } from "@/components/settings";
-import { useErrorToast } from "@/hooks/useErrorToast";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import {
   hereDevice,
@@ -21,11 +20,13 @@ import {
   appBackupFixedFolders,
   appSettingsEqual,
   appUnlockedFixedFolders,
+  catalogTranslator,
   holdsTooNew,
   isRpcError,
   encryptedFolderUnchosen,
   listDraftBlocks,
   listsSavedNotice,
+  loadLocale,
   shouldBumpDataFolderEpoch,
   normalizeAppSettings,
   dataFolderGoneRpcError,
@@ -45,8 +46,6 @@ import {
   AppSettingsVaultListSection,
 } from "./appSettingsForm";
 
-const SAVED_INDICATOR_MS = 1500;
-
 interface AppSettingsModalProps {
   open: boolean;
   onClose: () => void;
@@ -54,8 +53,8 @@ interface AppSettingsModalProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** A vault is open: this device's unlocked folders keep their rows and choice. */
   hasOpenVault?: boolean;
-  /** List toast. A save keeps running after the window closes and reports here. */
-  onNotice?: (message: string) => void;
+  /** List toast: what a save did, and why one failed after this window closed. */
+  onNotice: (message: string, durationMs?: number) => void;
   /** A vault's display name, by id, for the save's toasts. */
   vaultName?: (vaultId: string) => string;
 }
@@ -81,7 +80,6 @@ export function AppSettingsModal({
   vaultName = (vaultId) => vaultId,
 }: AppSettingsModalProps) {
   const { t } = useTranslation();
-  const { toast, dismiss, showError } = useErrorToast();
   const openRef = useRef(open);
   openRef.current = open;
   const dataFolderService = useDataFolderService();
@@ -101,16 +99,14 @@ export function AppSettingsModal({
   const [draftShowHiddenVaultsSession, setDraftShowHiddenVaultsSession] = useState(false);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [savedVisible, setSavedVisible] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [resolvedRootPath, setResolvedRootPath] = useState<string | null>(null);
   const [resolveFailure, setResolveFailure] = useState<unknown>(null);
   /**
-   * The settings as the window opened, or as the last save left them. A save
-   * sends the lists' change from here, so a switch core made meanwhile stays.
+   * The settings as the window opened. A save sends the lists' change from
+   * here, so a switch core made meanwhile stays.
    */
   const [baseline, setBaseline] = useState<AppSettingsConfig | null>(null);
-  const savedHideRef = useRef<ReturnType<typeof setTimeout>>();
   const openedSessionRef = useRef(false);
   const commitSaveLock = useRef(false);
   /** Bumped only when a save runs past `OPERATION_LIMIT_MS`; closing never drops a result. */
@@ -194,7 +190,6 @@ export function AppSettingsModal({
       setDraftShowHiddenVaultsSession(showHiddenVaultsSession);
       setSaveConfirmOpen(false);
       setDiscardConfirmOpen(false);
-      setSavedVisible(false);
     }
   }, [open, showHiddenVaultsSession]);
 
@@ -205,18 +200,19 @@ export function AppSettingsModal({
   }, [isDirty]);
 
   useEffect(() => {
-    return () => clearTimeout(savedHideRef.current);
-  }, []);
-
-  useEffect(() => {
     if (!saveLimit.timedOut || !saveBusy) return;
     saveBusyGen.current += 1;
     commitSaveLock.current = false;
     setSaveBusy(false);
-    setPendingSave(null);
-    if (openRef.current) showError(new Error("operation timed out"), "error.operation_timed_out");
-    else onNotice?.(t("error.operation_timed_out"));
-  }, [saveLimit.timedOut, saveBusy, showError, onNotice, t]);
+    const failure = t("error.operation_timed_out");
+    setPendingSave((current) => (current ? { ...current, failure } : current));
+    if (!openRef.current) onNotice(failure);
+  }, [saveLimit.timedOut, saveBusy, onNotice, t]);
+
+  /** An edit: why the last save failed no longer fits what the window shows. */
+  const clearSaveFailure = useCallback(() => {
+    setPendingSave((current) => (current && current.failure !== null ? null : current));
+  }, []);
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -227,6 +223,7 @@ export function AppSettingsModal({
     <S extends keyof AppSettingsConfig>(section: S, patch: Partial<AppSettingsConfig[S]>) => {
       setDiscardConfirmOpen(false);
       setSaveConfirmOpen(false);
+      clearSaveFailure();
       setDraft((current) =>
         current
           ? {
@@ -236,14 +233,18 @@ export function AppSettingsModal({
           : current,
       );
     },
-    [],
+    [clearSaveFailure],
   );
 
-  const setDraftHiddenSession = useCallback((value: boolean) => {
-    setDiscardConfirmOpen(false);
-    setSaveConfirmOpen(false);
-    setDraftShowHiddenVaultsSession(value);
-  }, []);
+  const setDraftHiddenSession = useCallback(
+    (value: boolean) => {
+      setDiscardConfirmOpen(false);
+      setSaveConfirmOpen(false);
+      clearSaveFailure();
+      setDraftShowHiddenVaultsSession(value);
+    },
+    [clearSaveFailure],
+  );
 
   const handleClose = () => {
     setSaveConfirmOpen(false);
@@ -292,6 +293,7 @@ export function AppSettingsModal({
   const handleDiscardAndClose = () => {
     setDraft(settings);
     setDraftShowHiddenVaultsSession(showHiddenVaultsSession);
+    clearSaveFailure();
     handleClose();
   };
 
@@ -337,38 +339,31 @@ export function AppSettingsModal({
     // This device's unlocked folders keep their rows while a vault is open (`no_open_session`).
     const lists = appListChanges(listBase, normalized, hereId, { unlockedHere: hasOpenVault });
     const showHidden = draftShowHiddenVaultsSession;
+    dismissFooterConfirm();
     setSaveBusy(true);
     setPendingSave({ config: normalized, showHidden, failure: null });
     let failure: string | null = null;
     let left: string | null = null;
     void (async () => {
       try {
+        // What the save did reads in the language it leaves the app in.
+        const inSaved = catalogTranslator(await loadLocale(normalized.ui.locale));
         if (!appSettingsEqual(normalized, listBase)) {
           const saved = await replaceSettings(normalized, { lists });
-          left = listsSavedNotice(saved, t, vaultName);
+          left = listsSavedNotice(saved, inSaved, vaultName);
           if (generation !== saveBusyGen.current) {
-            if (left) onNotice?.(left);
+            if (left) onNotice(left);
             return;
-          }
-          if (openRef.current) {
-            setDraft(normalized);
-            setBaseline(normalized);
           }
         }
         if (generation !== saveBusyGen.current) return;
         setShowHiddenVaultsSession(showHidden);
-        if (!openRef.current) {
-          onNotice?.([t("modal.app_settings.saved_closed"), left].filter(Boolean).join(" "));
-          return;
-        }
-        if (left) onNotice?.(left);
-        setSavedVisible(true);
-        clearTimeout(savedHideRef.current);
-        savedHideRef.current = setTimeout(() => setSavedVisible(false), SAVED_INDICATOR_MS);
-        setSaveConfirmOpen(false);
+        const done = inSaved("modal.app_settings.saved_closed");
+        if (left) onNotice(`${done} ${left}`, 8000);
+        else onNotice(done);
+        if (openRef.current) onClose();
       } catch (error) {
         if (generation !== saveBusyGen.current) return;
-        setSaveConfirmOpen(false);
         if (shouldBumpDataFolderEpoch(error)) {
           // Context already toasted + bumped Gate epoch; dismiss so the Gate's list is usable.
           setDraft(settings);
@@ -380,8 +375,7 @@ export function AppSettingsModal({
             ? APP_SETTINGS_ERROR_I18N_KEYS.INVALID_REQUEST
             : APP_SETTINGS_ERROR_I18N_KEYS.SAVE_FAILED;
         failure = t(desktopErrorI18nKey(error, fallback));
-        if (openRef.current) showError(error, fallback);
-        else onNotice?.(failure);
+        if (!openRef.current) onNotice(failure);
       } finally {
         if (generation === saveBusyGen.current) {
           commitSaveLock.current = false;
@@ -400,8 +394,6 @@ export function AppSettingsModal({
     <p className="text-on-surface-variant">{t("modal.settings.discard_confirm")}</p>
   ) : saveConfirmOpen ? (
     <p className="text-on-surface-variant">{t("modal.app_settings.save_confirm")}</p>
-  ) : savedVisible ? (
-    <p className="text-vault-open">{t("modal.settings.saved")}</p>
   ) : saveBusy && saveLimit.visible ? (
     <p className="text-on-surface-variant" role="status">
       {t("modal.settings.saving")}
@@ -497,8 +489,6 @@ export function AppSettingsModal({
           </VaultSettingsSection>
         ))}
       </div>
-      {/* A portal: it shows above this window. */}
-      <Toast toast={toast} onDismiss={dismiss} />
     </Modal>
   );
 }

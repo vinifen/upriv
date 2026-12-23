@@ -11,15 +11,23 @@ export {
   createVaultImportNeedsArchivePassword,
   createVaultImportPackage,
   createVaultImportSelectionPatch,
+  createVaultMakesNewStore,
   createVaultSettingsLocked,
+  createVaultSourcePatch,
+  importCopiesFolder,
   importExtractApplies,
-  importExtractEnabled,
+  importIsLookedInto,
   importKeepBackupsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
+  importPending,
+  importSevenZipHasNoPassword,
+  importsVaultCopy,
+  importUnpacksSevenZip,
+  importUnpacksZip,
   importUsesCarriedSettings,
-  importZipWrapsDocuments,
-  createVaultImportPackageKind,
+  importVaultOnlyApplies,
+  type VaultImportPackage,
 } from "./importKind";
 export {
   createDraftForImportSource,
@@ -34,35 +42,46 @@ export {
 } from "./defaults";
 export { createVaultNewPassword, createVaultPasswords, createVaultSetsPassword } from "./password";
 export {
-  importZipClassificationFromProbe,
-  type ImportZipClassification,
-} from "./zipClassification";
+  importClassificationFromProbe,
+  ORDINARY_FILES,
+  type ImportClassification,
+  type ImportProbeRequest,
+} from "./importClassification";
 export {
   IMPORT_BLOCK_REASON_I18N,
   IMPORT_BLOCKED_LIST_MAX,
-  emptyImportList,
+  importAnswer,
   importBlockedCopy,
   importBlockedList,
   importBlockedUnnamed,
   importLeftOutCount,
   importLeftOutList,
+  importQuestion,
   importSourceReason,
   importSpaceShort,
   importSpaceShortText,
   importStoppedOutCount,
   importStoppedOutText,
   leftOutReport,
+  parseCreateEnding,
   parseImportBlocked,
   parseImportEnding,
   withTooLarge,
+  type CreateEnding,
+  type ImportAnswers,
   type ImportBlocked,
   type ImportBlockedCopy,
   type ImportBlockedItem,
-  type ImportBlockedLine,
   type ImportBlockedReport,
   type ImportBlockReason,
   type ImportEnding,
 } from "./importBlocked";
+export {
+  createVaultPasswordIntro,
+  importNoteLine,
+  importSourceLines,
+  type ImportLine,
+} from "./importLines";
 export { filesTooLarge, type ImportRoomCheck, type ImportRoomRequest } from "./importRoom";
 export {
   NO_CREATE_VAULT_LISTS,

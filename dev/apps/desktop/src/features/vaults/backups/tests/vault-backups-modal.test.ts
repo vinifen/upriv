@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
+  BackupDestination,
   DeleteMode,
   VaultBackupDeleting,
   VaultBackupEntry,
@@ -18,6 +19,7 @@ import type {
 } from "@upriv/shared/react";
 import { useExportFolder } from "@/hooks/useExportFolder";
 import { backupEntry, dataFolderListing } from "@/lib/tests/backupStubs";
+import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { pressStop } from "@/lib/tests/pressStop";
 import { VaultBackupsModal } from "../VaultBackupsModal";
 
@@ -61,11 +63,25 @@ const ON_DRIVE = backupEntry("20260103000000", {
   path: "/mnt/drive/upriv-notes-backups/20260103000000-notes.zip",
 });
 
+/** The folders of this device's lists Move offers: `f2`, then the default path. */
+const DESTINATIONS: BackupDestination[] = [
+  {
+    path: "/mnt/drive/upriv-notes-backups",
+    choice: { kind: "row", number: 1, name: "Travel drive" },
+    folder: "/mnt/drive",
+  },
+  {
+    path: "/data/upriv-backups/notes",
+    choice: { kind: "fixed", choice: "default_path" },
+    folder: null,
+  },
+];
+
 // The same service objects on every render, as the app's context gives them.
 const services = vi.hoisted(() => ({
   dataFolder: {} as { pickFolder?: unknown },
   backups: {
-    destinations: async () => ["/mnt/drive/upriv-notes-backups"],
+    destinations: async (): Promise<unknown> => [],
     move: vi.fn().mockResolvedValue(undefined),
     listBackups: async (): Promise<unknown> => ({ sections: [] }),
     renameBackup: async (..._args: unknown[]): Promise<unknown> => null,
@@ -80,6 +96,7 @@ const services = vi.hoisted(() => ({
   },
 }));
 services.dataFolder.pickFolder = pickFolder;
+services.backups.destinations = async () => DESTINATIONS;
 services.backups.listBackups = async () => BOTH;
 
 /** What the window lists from now on. */
@@ -206,12 +223,13 @@ function rowButton(entry: VaultBackupEntry, name: string): HTMLButtonElement {
   return within(row(entry)).getByRole("button", { name });
 }
 
-/** Opens the ⋯ menu of a backup's row and returns that menu. */
+/** Opens the ⋯ menu of a backup's row, More options too, and returns that menu. */
 function rowMenu(entry: VaultBackupEntry): HTMLElement {
   const trigger = within(row(entry)).getByRole("button", { name: "action.row_options" });
   fireEvent.click(trigger);
   const menu = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
   if (!menu) throw new Error(`no menu for ${entry.stamp}`);
+  pressMoreOptions(menu);
   return menu;
 }
 
@@ -304,6 +322,7 @@ afterEach(() => {
   cleanup();
   pickFolder.mockReset();
   services.backups.listBackups = async () => BOTH;
+  services.backups.destinations = async () => DESTINATIONS;
 });
 
 describe("Move backups", () => {
@@ -311,7 +330,7 @@ describe("Move backups", () => {
     services.backups.move.mockClear();
     await show();
     fireEvent.click(rowAction(PLAIN, "modal.backup.move"));
-    await within(row(PLAIN)).findByText("/mnt/drive/upriv-notes-backups");
+    await within(row(PLAIN)).findByText("Travel drive");
     fireEvent.click(rowButton(PLAIN, "modal.backup.move"));
     await waitFor(() =>
       expect(services.backups.move).toHaveBeenCalledWith(
@@ -322,6 +341,35 @@ describe("Move backups", () => {
       ),
     );
   });
+
+  it("names each folder as the lists do, and shows where the chosen one is", async () => {
+    services.backups.move.mockClear();
+    listing(dataSection([PLAIN]), folderSection("in_use", [ON_DRIVE]));
+    await show();
+    for (const entry of [PLAIN, ON_DRIVE]) fireEvent.click(rowBox(entry));
+    fireEvent.click(screen.getByRole("button", { name: "modal.backup.move_selected" }));
+    const select = await screen.findByRole("combobox");
+    expect(select.textContent).toBe("Travel drive");
+    const [drive, defaultPath] = DESTINATIONS.map(({ path }) => path);
+    // Under the select; the folder's own section names it too.
+    const chosenPath = () => select.parentElement?.parentElement?.querySelector("bdi")?.textContent;
+    expect(chosenPath()).toBe(drive);
+
+    fireEvent.click(select);
+    fireEvent.click(screen.getByText("folder_list.choice.default_path"));
+    expect(select.textContent).toBe("folder_list.choice.default_path");
+    expect(chosenPath()).toBe(defaultPath);
+    fireEvent.click(screen.getByRole("button", { name: "modal.backup.move" }));
+    await waitFor(() =>
+      expect(services.backups.move).toHaveBeenCalledWith(
+        "notes",
+        [ON_DRIVE.key],
+        defaultPath,
+        expect.any(String),
+      ),
+    );
+  });
+
   it("moves both tiers and skips items already at the destination", async () => {
     services.backups.move.mockClear();
     listing(dataSection([PIN, PLAIN]), folderSection("in_use", [ON_DRIVE]));
@@ -339,52 +387,80 @@ describe("Move backups", () => {
       ),
     );
   });
+
+  /** Move of what is selected, in the bar under the list. */
+  const moveSelected = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "modal.backup.move_selected" });
+
+  it("is disabled, in the row's menu and for what is selected, with no other folder set up", async () => {
+    services.backups.destinations = async () => [DESTINATIONS[1]];
+    await show();
+    fireEvent.click(rowBox(PLAIN));
+    expect(moveSelected().disabled).toBe(true);
+    expect(rowAction(PLAIN, "modal.backup.move").disabled).toBe(true);
+    expect(screen.queryByText("modal.backup.move_to")).toBeNull();
+  });
+
+  it("is disabled for what is selected while an export reads one of them, a Save included", async () => {
+    await show({ exportJob: job([PIN_KEY]) });
+    fireEvent.click(rowBox(PLAIN));
+    expect(moveSelected().disabled).toBe(false);
+    fireEvent.click(rowBox(PIN));
+    expect(moveSelected().disabled).toBe(true);
+  });
+
+  it("closes its panel when the backup leaves the list", async () => {
+    const other = backupEntry("20260100000000");
+    listing(dataSection([PIN, PLAIN, other]));
+    const onExport = vi.fn();
+    const { rerender } = render(createElement(Harness, { onExport }));
+    await screen.findByText(PLAIN.fileName);
+    fireEvent.click(rowAction(PLAIN, "modal.backup.move"));
+    await screen.findByText("modal.backup.move_to");
+    expect(rowBox(PIN).disabled).toBe(true);
+
+    listing(dataSection([PIN, other]));
+    rerender(createElement(Harness, { onExport, listRefreshToken: 1 }));
+    await waitFor(() => expect(screen.queryByText("modal.backup.move_to")).toBeNull());
+    expect(rowBox(PIN).disabled).toBe(false);
+  });
 });
 
 describe("VaultBackupsModal export", () => {
-  it("picks a folder and exports one backup with no name step", async () => {
-    pickFolder.mockResolvedValue("/media/usb");
-    const onExport = await show();
-
-    fireEvent.click(rowAction(PLAIN, "modal.backup.export"));
-    await waitFor(() => expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/usb"));
-    expect(pickFolder).toHaveBeenCalledWith(null, "modal.backup.export_picker_title");
-  });
-
-  it("grows the row with the folder step when the pick is cancelled, so a path can be typed", async () => {
-    pickFolder.mockResolvedValue(null);
+  it("grows the row with the folder step and opens no picker, so a path can be typed", async () => {
     const onExport = await show();
 
     fireEvent.click(rowAction(PLAIN, "modal.backup.export"));
     const field = await within(row(PLAIN)).findByLabelText("modal.export_folder.label");
+    expect(document.activeElement).toBe(field);
     expect(rowAction(PLAIN, "modal.backup.export").getAttribute("aria-checked")).toBe("true");
     fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(pickFolder).toHaveBeenCalledOnce());
     fireEvent.change(field, { target: { value: "/media/typed" } });
     fireEvent.click(rowButton(PLAIN, "modal.backup.export_confirm"));
     expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/typed");
+    expect(pickFolder).not.toHaveBeenCalled();
   });
 
-  it("shows the kept folder and waits for Export, or starts from a new pick", async () => {
+  it("fills the field from Choose folder and waits for Export, then keeps the folder", async () => {
     pickFolder.mockResolvedValueOnce("/media/usb");
     const onExport = await show();
 
     fireEvent.click(rowAction(PLAIN, "modal.backup.export"));
-    await waitFor(() => expect(onExport).toHaveBeenCalledOnce());
+    const field = await within(row(PLAIN)).findByLabelText("modal.export_folder.label");
+    fireEvent.click(rowButton(PLAIN, "modal.export_folder.choose"));
+    await waitFor(() => expect((field as HTMLInputElement).value).toBe("/media/usb"));
+    expect(pickFolder).toHaveBeenCalledWith(null, "modal.backup.export_picker_title");
+    expect(onExport).not.toHaveBeenCalled();
+    fireEvent.click(rowButton(PLAIN, "modal.backup.export_confirm"));
+    expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/usb");
 
     fireEvent.click(rowAction(PIN, "modal.backup.export"));
-    const field = await within(row(PIN)).findByLabelText("modal.export_folder.label");
-    expect((field as HTMLInputElement).value).toBe("/media/usb");
-    expect(pickFolder).toHaveBeenCalledOnce();
+    const kept = await within(row(PIN)).findByLabelText("modal.export_folder.label");
+    expect((kept as HTMLInputElement).value).toBe("/media/usb");
     expect(onExport).toHaveBeenCalledOnce();
-
-    pickFolder.mockResolvedValueOnce("/media/other");
-    fireEvent.click(rowButton(PIN, "modal.export_folder.choose"));
-    await waitFor(() => expect(onExport).toHaveBeenLastCalledWith([PIN_KEY], "/media/other"));
   });
 
   it("puts the step for several under the list, above the selection bar", async () => {
-    pickFolder.mockResolvedValue(null);
     const onExport = await show();
 
     for (const box of sectionBoxes()) fireEvent.click(box);
@@ -395,7 +471,6 @@ describe("VaultBackupsModal export", () => {
     expect(follows(title, screen.getByText("modal.backup.selected_count"))).toBe(true);
     expect(within(row(PIN)).queryByLabelText("modal.export_folder.label")).toBeNull();
 
-    await waitFor(() => expect(pickFolder).toHaveBeenCalledOnce());
     fireEvent.change(screen.getByLabelText("modal.export_folder.label"), {
       target: { value: "/media/typed" },
     });
@@ -409,8 +484,10 @@ describe("VaultBackupsModal export", () => {
 
     expect(within(row(PLAIN)).getByRole("progressbar")).toBeDefined();
     expect(within(row(PIN)).queryByRole("progressbar")).toBeNull();
-    expect(rowAction(PLAIN, "action.delete").disabled).toBe(true);
-    expect(rowAction(PLAIN, "modal.backup.export").disabled).toBe(true);
+    const exporting = within(rowMenu(PLAIN));
+    for (const name of ["modal.backup.export", "action.delete"]) {
+      expect(exporting.getByText(name).closest("button")?.disabled).toBe(true);
+    }
     expect(rowAction(PIN, "action.delete").disabled).toBe(false);
 
     pressStop(rowButton(PLAIN, "modal.backup.export_stop"));
@@ -465,7 +542,6 @@ describe("VaultBackupsModal export", () => {
   });
 
   it("bases the export hint on keys.length and falls back to the vault id when the backup's folder id is not a slug", async () => {
-    pickFolder.mockResolvedValue(null);
     const invalidId = backupEntry("20260101000000", { vaultId: "My Notes" });
     listing(dataSection([PIN, invalidId]));
     listParams.length = 0;
@@ -663,6 +739,23 @@ describe("VaultBackupsModal delete", () => {
     expect(rowAction(PLAIN, "action.open_folder").disabled).toBe(false);
   });
 
+  it("keeps Delete alone under More options of that menu", async () => {
+    await show({ onCreateVaultFromBackup: () => {} });
+    fireEvent.click(rowButton(PLAIN, "action.row_options"));
+    const entries = () =>
+      [...document.querySelectorAll("[role^=menuitem]")].map((entry) => entry.textContent);
+    const first = [
+      "action.create_vault_from_backup",
+      "modal.backup.rename",
+      "modal.backup.move",
+      "modal.backup.export",
+      "action.open_folder",
+    ];
+    expect(entries()).toEqual([...first, "app.menu.more"]);
+    pressMoreOptions();
+    expect(entries()).toEqual([...first, "action.delete"]);
+  });
+
   it("confirms with the vault ID and the count, names the vault's Overwriting mode, and puts the delete in the queue", async () => {
     const onDelete = vi.fn((_keys: readonly string[], _mode: DeleteMode, _now: boolean) => true);
     listParams.length = 0;
@@ -674,9 +767,9 @@ describe("VaultBackupsModal delete", () => {
     const confirmation = within(field.parentElement as HTMLElement);
     // No choice here: the setting decides, and the line names it.
     expect(confirmation.queryAllByRole("radio")).toEqual([]);
-    expect(confirmation.getByText("modal.backup.delete_mode_in_use")).not.toBeNull();
+    expect(confirmation.getByText("modal.delete_mode.in_use")).not.toBeNull();
     expect(listParams).toContainEqual({
-      key: "modal.backup.delete_mode_in_use",
+      key: "modal.delete_mode.in_use",
       params: { mode: "modal.delete_mode.none.title" },
     });
     expect(confirmation.getByText("notes_1")).not.toBeNull();
@@ -696,7 +789,7 @@ describe("VaultBackupsModal delete", () => {
     await show({ onDelete });
     fireEvent.click(rowAction(PLAIN, "action.delete"));
     expect(listParams).toContainEqual({
-      key: "modal.backup.delete_mode_in_use",
+      key: "modal.delete_mode.in_use",
       params: { mode: "modal.delete_mode.keys.title" },
     });
     const field = screen.getByLabelText<HTMLInputElement>("modal.backup.delete_confirm");

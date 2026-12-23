@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { I18nParams } from "../../../i18n/types";
-import { emptyImportList } from "../../vault-create/importBlocked";
+import { parseCreateEnding } from "../../vault-create/importBlocked";
 import {
   createdVaultText,
+  createdVaultToastMs,
   pipelineCompleteText,
   unfinishedVaultsRemovedText,
 } from "../completeToast";
@@ -10,15 +11,9 @@ import {
 const t = (key: string, params?: I18nParams) =>
   params ? `${key} ${Object.values(params).join(" ")}` : key;
 
-/** A create that left `walk` items out as the person chose, and `unread` files its copy could not read. */
-const leftOut = (walk: number, unread = 0) => ({
-  leftOut: walk,
-  renamed: 0,
-  unreadable: { ...emptyImportList(), count: unread },
-  notReached: 0,
-  stopped: false,
-  removed: false,
-});
+/** A create that left `asked` items out as the person chose, and `unread` files its copy could not read. */
+const leftOut = (asked: number, unread = 0) =>
+  parseCreateEnding({ leftOut: asked, unreadable: { count: unread } });
 
 describe("createdVaultText", () => {
   it("says a create is ready, and counts everything it left out", () => {
@@ -59,6 +54,30 @@ describe("createdVaultText", () => {
     expect(createdVaultText("Work", { ...leftOut(0), renamed: 2, stopped: true }, t)).toBe(
       "toast.pipeline_complete_create_stopped Work toast.import_renamed 2",
     );
+  });
+
+  it("says what a copied vault came short of: damaged parts, and backups left out", () => {
+    const copied = (partsDamaged: number, backupsLeftOut: number) =>
+      createdVaultText("Work", parseCreateEnding({ partsDamaged, backupsLeftOut }), t);
+    expect(copied(0, 0)).toBe("toast.pipeline_complete_create Work");
+    expect(copied(1, 0)).toBe(
+      "toast.pipeline_complete_create_then Work toast.import_parts_damaged_one",
+    );
+    expect(copied(0, 1)).toBe(
+      "toast.pipeline_complete_create_then Work toast.import_backups_left_out_one",
+    );
+    expect(copied(4, 2)).toBe(
+      "toast.pipeline_complete_create_then Work toast.import_parts_damaged 4 toast.import_backups_left_out 2",
+    );
+  });
+});
+
+describe("createdVaultToastMs", () => {
+  it("keeps a stop and a copy that came short on screen longer", () => {
+    expect(createdVaultToastMs(leftOut(2, 1))).toBeUndefined();
+    for (const more of [{ stopped: true }, { partsDamaged: 1 }, { backupsLeftOut: 1 }]) {
+      expect(createdVaultToastMs(parseCreateEnding(more))).toBe(8000);
+    }
   });
 });
 

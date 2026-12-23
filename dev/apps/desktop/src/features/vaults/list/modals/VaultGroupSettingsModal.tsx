@@ -10,7 +10,8 @@ import {
 } from "@/components/settings";
 import { Icon } from "@/components/icons";
 import { Button, Modal, SwitchRow } from "@/components/ui";
-import { useOperationLimit } from "@upriv/shared/react";
+import { useWindowSave } from "@upriv/shared/react";
+import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import {
@@ -39,33 +40,37 @@ export interface VaultGroupSettingsSavePatch {
 }
 
 interface VaultGroupSettingsModalProps {
+  /** The group the window is open for; it stays set after that group left the list. */
+  groupId: string | null;
   group: VaultGroup | null;
   vaults: VaultListItem[];
   groups: VaultGroup[];
   includeHidden?: boolean;
-  open: boolean;
   onClose: () => void;
-  onSave: (patch: VaultGroupSettingsSavePatch) => Promise<void> | void;
+  onSave: (patch: VaultGroupSettingsSavePatch) => Promise<void>;
+  /** List toast. */
+  onNotice: (message: string) => void;
   onBusyTimeout?: () => void;
 }
 
 /** Group settings, the first entry of the group's Settings menu; Delete group is its last. */
 export function VaultGroupSettingsModal({
+  groupId,
   group,
   vaults,
   groups,
   includeHidden = false,
-  open,
   onClose,
   onSave,
+  onNotice,
   onBusyTimeout,
 }: VaultGroupSettingsModalProps) {
   const { t } = useTranslation();
+  const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const nameId = useId();
   const orderId = useId();
   const sortModeId = useId();
   const sortDirId = useId();
-  const busyGen = useRef(0);
   const hydratedGroupId = useRef<string | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [order, setOrder] = useState(0);
@@ -73,22 +78,25 @@ export function VaultGroupSettingsModal({
   const [vaultSort, setVaultSort] = useState<GroupedVaultSortMode>("order");
   const [vaultSortDirection, setVaultSortDirection] = useState<VaultListSortDirection>("asc");
   const [hidden, setHidden] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const limit = useOperationLimit(busy);
+  const { busy, failure, run } = useWindowSave({
+    windowKey: groupId,
+    onClose,
+    onNotice,
+    onTimeout: onBusyTimeout,
+    onDataFolderLost: (error) => void reportDataFolderIntegrityFailure(error),
+    t,
+    errorKey: desktopErrorI18nKey,
+  });
 
   useEffect(() => {
-    if (!open || !group) {
+    if (!group) {
       hydratedGroupId.current = null;
-      busyGen.current += 1;
       setDisplayName("");
       setOrder(0);
       setMemberIds([]);
       setVaultSort("order");
       setVaultSortDirection("asc");
       setHidden(false);
-      setBusy(false);
-      setError(null);
       return;
     }
     if (hydratedGroupId.current === group.id) return;
@@ -99,15 +107,7 @@ export function VaultGroupSettingsModal({
     setVaultSort(group.vaultSort);
     setVaultSortDirection(group.vaultSortDirection);
     setHidden(group.hidden);
-  }, [open, group]);
-
-  useEffect(() => {
-    if (!limit.timedOut || !busy) return;
-    busyGen.current += 1;
-    onBusyTimeout?.();
-    setBusy(false);
-    setError(t("error.operation_timed_out"));
-  }, [limit.timedOut, busy, onBusyTimeout, t]);
+  }, [group]);
 
   const validation = validateDisplayName(displayName);
   const canSave = Boolean(group) && !validation && !busy;
@@ -118,53 +118,48 @@ export function VaultGroupSettingsModal({
     );
   };
 
-  const close = () => {
-    if (busy) return;
-    onClose();
-  };
-
-  const save = async () => {
+  const save = () => {
     if (!canSave) return;
-    const generation = ++busyGen.current;
-    setBusy(true);
-    setError(null);
-    try {
-      await onSave({
-        displayName: normalizeStoredName(displayName),
-        order,
-        vaults: memberIds,
-        vaultSort,
-        vaultSortDirection,
-        hidden,
-      });
-      if (generation !== busyGen.current) return;
-      onClose();
-    } catch (caught) {
-      if (generation !== busyGen.current) return;
-      setError(t(desktopErrorI18nKey(caught)));
-      setBusy(false);
-    }
+    const name = normalizeStoredName(displayName);
+    run(
+      () =>
+        onSave({
+          displayName: name,
+          order,
+          vaults: memberIds,
+          vaultSort,
+          vaultSortDirection,
+          hidden,
+        }),
+      t("toast.group_saved", { name }),
+    );
   };
 
-  if (!open || !group) return null;
+  if (!group) return null;
 
   return (
     <Modal
-      open={open}
+      open
       title={t("vault.group.settings.title")}
       titleIcon="layers"
       contextTitle={group.displayName}
-      onClose={close}
-      dismissible={!busy}
+      onClose={onClose}
       panelClassName="max-w-3xl"
       footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="md" onClick={close} disabled={busy}>
-            {t("action.cancel")}
-          </Button>
-          <Button variant="primary" size="md" disabled={!canSave} onClick={() => void save()}>
-            {t("vault.group.settings.save")}
-          </Button>
+        <div className="space-y-3">
+          {failure ? (
+            <p role="alert" className="text-sm text-on-error-container">
+              {failure}
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="md" onClick={onClose}>
+              {t("action.cancel")}
+            </Button>
+            <Button variant="primary" size="md" disabled={!canSave} onClick={save}>
+              {t("vault.group.settings.save")}
+            </Button>
+          </div>
         </div>
       }
     >
@@ -288,8 +283,6 @@ export function VaultGroupSettingsModal({
             />
           </SettingsFormGrid>
         </VaultSettingsSection>
-
-        {error ? <p className="text-sm text-on-error-container">{error}</p> : null}
       </div>
     </Modal>
   );

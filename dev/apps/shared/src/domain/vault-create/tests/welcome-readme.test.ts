@@ -7,12 +7,14 @@ import { interpolate } from "../../../i18n/interpolate";
 import type { I18nParams } from "../../../i18n/types";
 import { parseMarkdownNote } from "../../file-manager/markdownDocument";
 import { parseWorkspaceSnapshot } from "../../file-manager/workspaceSnapshot";
+import { buildCreateVaultResult } from "../buildResult";
 import {
   buildVaultWelcomeFiles,
   isRootWelcomeReadmePath,
   vaultGetsWelcomeReadme,
   VAULT_WELCOME_README_PATH,
 } from "../welcomeReadme";
+import { createVaultDraftFixture } from "./fixtures";
 
 function translator(catalog: Record<string, string>) {
   return (key: I18nKey, params?: I18nParams) => interpolate(catalog[key] ?? key, params);
@@ -32,19 +34,42 @@ describe("vaultGetsWelcomeReadme", () => {
   it("is on for scratch and for imports of ordinary files", () => {
     expect(vaultGetsWelcomeReadme({ source: "scratch" })).toBe(true);
     expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "docs.zip", zipLayout: "files" }),
+      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "docs.zip", importLayout: "files" }),
     ).toBe(true);
     expect(vaultGetsWelcomeReadme({ ...ordinary, importFileName: "export.7z" })).toBe(true);
     expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "Photos", importShape: "directory" }),
+      vaultGetsWelcomeReadme({
+        ...ordinary,
+        importFileName: "Photos",
+        importShape: "directory",
+        importLayout: "files",
+      }),
     ).toBe(true);
     expect(vaultGetsWelcomeReadme({ ...ordinary, importFileName: "note.pdf" })).toBe(true);
   });
 
+  it("is on for a .zip core cannot open, once the person keeps it as one file", () => {
+    const draft = createVaultDraftFixture([], {
+      ...ordinary,
+      importFileName: "broken.zip",
+      importFilePath: "/home/me/broken.zip",
+      importRejected: true,
+      importExtract: false,
+    });
+    expect(vaultGetsWelcomeReadme(buildCreateVaultResult(draft, []))).toBe(true);
+  });
+
   it("is off for a vault the user already had", () => {
-    expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "vault.zip", zipLayout: "store" }),
-    ).toBe(false);
+    for (const importShape of ["file", "directory"] as const) {
+      expect(
+        vaultGetsWelcomeReadme({
+          ...ordinary,
+          importFileName: "vault.zip",
+          importShape,
+          importLayout: "store",
+        }),
+      ).toBe(false);
+    }
     expect(
       vaultGetsWelcomeReadme({
         source: "import",
@@ -53,7 +78,7 @@ describe("vaultGetsWelcomeReadme", () => {
       }),
     ).toBe(false);
     expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "x.zip", importZipProbeFailed: true }),
+      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "x.zip", importProbeFailed: true }),
     ).toBe(false);
     expect(vaultGetsWelcomeReadme({ source: null })).toBe(false);
   });
@@ -75,7 +100,7 @@ describe("buildVaultWelcomeFiles", () => {
       ...scratch,
       source: "import" as const,
       importFileName: "vault.zip",
-      zipLayout: "store" as const,
+      importLayout: "store" as const,
     };
     expect(buildVaultWelcomeFiles(storeZip, ctx)).toBeUndefined();
     expect(buildVaultWelcomeFiles(scratch, ctx)).toBeDefined();

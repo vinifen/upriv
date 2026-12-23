@@ -20,7 +20,11 @@ const MAX_DIFFERENT_NEEDED = 8;
 /** How much of a password known text must cover to be the reason: a short word recurs. */
 const MIN_KNOWN_SHARE = 1 / 3;
 
-export type PasswordWeakness = "too_short" | "predictable" | "common" | "public" | "current";
+/** A space of any kind at the start or the end, where nobody sees it. */
+const EDGE_SPACE = /^\s|\s$/;
+
+export type PasswordWeakness =
+  "too_short" | "predictable" | "common" | "public" | "current" | "edge_space";
 
 export const PASSWORD_WEAKNESS_I18N_KEYS = {
   too_short: "password_weakness.too_short",
@@ -28,6 +32,7 @@ export const PASSWORD_WEAKNESS_I18N_KEYS = {
   common: "password_weakness.common",
   public: "password_weakness.public",
   current: "password_weakness.current",
+  edge_space: "password_weakness.edge_space",
 } as const satisfies Record<PasswordWeakness, I18nKey>;
 
 /** What anyone with a copy of the vault can read without its password. */
@@ -47,19 +52,34 @@ function worthLeft(lower: readonly string[], coverage: Coverage): number {
 }
 
 /**
- * What is objectively wrong with a password, or `null` when nothing is. It says
- * nothing about how strong a password is. Every character counts unless the
- * vault's public text, the current password, a common word, or a pattern gives
- * it away, and a password is flagged when too little is left, when it uses too
- * few different characters, or when it is one word with a number or symbol stuck
- * on it. `currentPassword` is the one it must stay apart from: the current
- * password on a change, the vault's for a `.7z` export's new password, and
- * empty otherwise. It runs on the value the field already holds and keeps nothing.
+ * What is objectively wrong with a new password, then what is easy to get wrong
+ * when it is typed again; empty when neither is. It says nothing about how
+ * strong a password is. Every character counts unless the vault's public text,
+ * the current password, a common word, or a pattern gives it away, and a
+ * password is flagged, for one reason, when too little is left, when it uses
+ * too few different characters, or when it is one word with a number or symbol
+ * stuck on it. One that starts or ends with a space, which is part of it, also
+ * holds `edge_space`, last. `currentPassword` is the one it must stay apart
+ * from: the current password on a change, the vault's for a `.7z` export's new
+ * password, and empty otherwise. It runs on the value the field already holds
+ * and keeps nothing.
  */
-export function findPasswordWeakness(
+export function findPasswordWeaknesses(
   password: string,
   vaultText: readonly string[],
   currentPassword = "",
+): PasswordWeakness[] {
+  const found: PasswordWeakness[] = [];
+  const weak = findWeak(password, vaultText, currentPassword);
+  if (weak) found.push(weak);
+  if (EDGE_SPACE.test(password)) found.push("edge_space");
+  return found;
+}
+
+function findWeak(
+  password: string,
+  vaultText: readonly string[],
+  currentPassword: string,
 ): PasswordWeakness | null {
   const text = readText(password);
   const { lower, folded } = text;

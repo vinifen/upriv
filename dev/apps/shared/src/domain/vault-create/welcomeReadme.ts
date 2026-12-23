@@ -6,7 +6,7 @@ import {
   WORKSPACE_SNAPSHOT_FORMAT_VERSION,
 } from "../file-manager/workspaceSnapshot";
 import { DEFAULT_KDF_COST, kdfCostLabel } from "../vault-settings/kdf";
-import { createVaultImportPackageKind, type ImportDecision } from "./importKind";
+import { createVaultMakesNewStore, type ImportDecision } from "./importKind";
 import type { CreateVaultResult } from "./types";
 
 /** Same logical path as core `WELCOME_README_LOGICAL_PATH`. */
@@ -58,18 +58,12 @@ function createdLabel(now: Date, locale: string): string {
 
 /**
  * A new vault gets a welcome note: scratch, or an import of ordinary files
- * (documents `.zip`, `.7z`, a folder, one file). A Upriv vault `.zip` or a
- * backup is a vault the user already had, so it never gets one. Core also
- * skips the note when the imported root already has a `README.md`.
+ * (documents `.zip`, `.7z`, a folder, one file). A vault copied from a `.zip`,
+ * a folder, or a backup is one the person already had, so it never gets one.
+ * Core also skips the note when the imported root already has a `README.md`.
  */
 export function vaultGetsWelcomeReadme(result: ImportDecision): boolean {
-  if (result.source === "scratch") return true;
-  if (result.source !== "import") return false;
-  try {
-    return createVaultImportPackageKind(result) !== "store_zip";
-  } catch {
-    return false;
-  }
+  return result.source !== null && createVaultMakesNewStore(result);
 }
 
 /**

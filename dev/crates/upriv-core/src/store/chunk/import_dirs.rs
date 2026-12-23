@@ -1,6 +1,7 @@
 //! Keep the two directories that name a native Linux import open from
 //! creation through publication. Relative operations use the held directories
 //! even if the removable drive's mount point is reused.
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{KnownShards, Result};
+use crate::vault::new_files::flush_each;
 
 /// The shard folder a native Linux import makes its blob in, held with the
 /// session's `data/` from the blob's creation until the file is named.
@@ -114,23 +116,36 @@ impl ImportDirs {
         Ok(())
     }
 
-    /// Flush the shard folder, then `data/` unless an import of the session
-    /// flushed it after this very folder existed; `known` then knows it.
-    pub(super) fn sync(&self, known: &KnownShards) -> Result<()> {
-        self.verify()?;
+    /// Flush the shard folders `held`, each once and many at once, then
+    /// `data/` unless an import of the session flushed it after each of these
+    /// very folders existed; `known` then knows them all.
+    pub(super) fn sync(held: Vec<&Self>, known: &KnownShards) -> Result<()> {
+        // Every blob holds its shard folder by a handle of its own.
+        let mut shards = BTreeMap::new();
+        for dirs in held {
+            dirs.verify()?;
+            let meta = dirs.shard.metadata()?;
+            shards.entry((meta.dev(), meta.ino())).or_insert(dirs);
+        }
         #[cfg(test)]
-        super::check_folder_flush(&self.name)?;
-        self.shard.sync_all()?;
-        let meta = self.shard.metadata()?;
-        let identity = (meta.dev(), meta.ino());
-        if known.lock().imports.get(&self.name) != Some(&identity) {
-            #[cfg(test)]
-            super::check_folder_flush(self.name.parent().unwrap())?;
-            self.data.sync_all()?;
-            self.verify()?;
-            let mut names = known.lock();
-            names.paths.insert(self.name.clone());
-            names.imports.insert(self.name.clone(), identity);
+        for dirs in shards.values() {
+            super::check_folder_flush(&dirs.name)?;
+        }
+        flush_each(shards.values(), |dirs| Ok(dirs.shard.sync_all()?))?;
+        shards.retain(|identity, dirs| known.lock().imports.get(&dirs.name) != Some(identity));
+        let Some(dirs) = shards.values().next() else {
+            return Ok(());
+        };
+        #[cfg(test)]
+        super::check_folder_flush(dirs.name.parent().unwrap())?;
+        dirs.data.sync_all()?;
+        for dirs in shards.values() {
+            dirs.verify()?;
+        }
+        let mut names = known.lock();
+        for (identity, dirs) in shards {
+            names.paths.insert(dirs.name.clone());
+            names.imports.insert(dirs.name.clone(), identity);
         }
         Ok(())
     }

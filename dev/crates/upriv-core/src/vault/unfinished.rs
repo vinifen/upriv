@@ -3,8 +3,8 @@
 //!
 //! A job that writes a file outside the vault (a vault export, a backup
 //! export, the data-folder zip) records that file in `state.json` before its
-//! first byte. A create, and an import that copies a store, records its new
-//! vault before the vault's folder exists. A job that ends forgets its record.
+//! first byte. A create, and an import that copies a vault, records its new
+//! vault before it writes the vault's store. A job that ends forgets its record.
 //! [`sweep_unfinished`] clears what is still recorded: it removes each
 //! proven unfinished file, overwriting a plain-text one first on a thread of its own,
 //! and deletes each vault whose create or copy never finished, which holds
@@ -33,7 +33,7 @@ use crate::runtime_state::{
 };
 use crate::session::{job_status, Job};
 
-use super::backup::vault_id_log_field;
+use super::backup::{sync_dir, vault_id_log_field};
 use super::export_folder::PART_SUFFIX;
 use super::open_close::delete_failed_import;
 use super::partial::{discard_partial, is_leaving, wipe_partial_behind, PartialWork};
@@ -54,11 +54,17 @@ pub(super) fn has_creating_marker(vault_dir: &Path) -> bool {
     creating_marker_path(vault_dir).host_exists()
 }
 
+/// Refuse an export anyone can read at `path` when a later launch could not
+/// prove its unfinished file is Upriv's, and so could not overwrite it.
 pub(super) fn require_plain_export_recovery(path: &Path) -> Result<()> {
-    if crate::host_fs::is_bridge_path(path) || crate::device::this_device().id.is_none() {
+    if !plain_export_recoverable(path, crate::device::this_device().id.is_some()) {
         return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
     }
     Ok(())
+}
+
+fn plain_export_recoverable(path: &Path, device_known: bool) -> bool {
+    device_known && !crate::host_fs::is_bridge_path(path)
 }
 
 /// Reserve once, then write recovery evidence before handing out the handle.
@@ -116,8 +122,10 @@ pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
 
 /// Mark the new vault folder `vault_dir` and record `vault_id` before a create
 /// or store copy writes its store: the vault is not whole until the create or
-/// copy lands and drops both the marker and the record.
+/// copy lands and drops both the marker and the record. The folder's name goes
+/// to the disk here, so a power cut after that never takes a whole vault.
 pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Result<String> {
+    sync_dir(&root.vaults_dir())?;
     let token = Uuid::new_v4().simple().to_string();
     let marker = creating_marker_path(vault_dir);
     crate::host_fs::write(&marker, token.as_bytes())?;
@@ -385,6 +393,13 @@ mod tests {
             .ok()
             .and_then(|file| crate::runtime_state::PartialIdentity::capture(path, &file).ok());
         record
+    }
+
+    #[test]
+    fn a_readable_export_needs_a_known_device_and_a_folder_with_a_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(plain_export_recoverable(tmp.path(), true));
+        assert!(!plain_export_recoverable(tmp.path(), false));
     }
 
     #[test]

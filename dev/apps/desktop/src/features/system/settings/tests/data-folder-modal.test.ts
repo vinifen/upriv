@@ -13,6 +13,7 @@ import {
 } from "@upriv/shared";
 import { DataFolderDeleteProvider, type DataFolderExportJob } from "@upriv/shared/react";
 import type { DataFolderExportControls } from "@/features/system/data-folder-export";
+import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { pressStop } from "@/lib/tests/pressStop";
 import { DataFolderModal } from "../DataFolderModal";
 
@@ -96,8 +97,8 @@ function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExpo
   return {
     canStart: true,
     job: null,
-    written: null,
-    clearWritten: vi.fn(),
+    failure: null,
+    clearFailure: vi.fn(),
     onStart: vi.fn(() => true),
     onStop: vi.fn(),
     ...patch,
@@ -212,11 +213,15 @@ const IN_USE: DataFolderExportTarget = { row: null, inUse: true };
 const OTHER: DataFolderExportTarget = { row: 1, inUse: false };
 const ALL: DataFolderExportInclude = { backups: "none" as const, logs: false };
 
-/** Opens a choice's ⋯ menu (Default first, then the rows) and picks Export. */
-async function openExport(index: 0 | 1) {
+/** Opens a choice's ⋯ menu (Default first, then the rows). */
+async function openChoiceMenu(index: 0 | 1) {
   await screen.findByText(ROW_TITLE);
   await waitFor(() => expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2));
   fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[index]);
+}
+
+async function openExport(index: 0 | 1) {
+  await openChoiceMenu(index);
   fireEvent.click(menuItem(EXPORT));
 }
 
@@ -228,6 +233,38 @@ function menuItem(label: string): HTMLButtonElement {
 function exportButton(): HTMLButtonElement {
   return screen.getByRole("button", { name: "modal.data_folder_export.confirm" });
 }
+
+describe("the ⋯ menu of a data folder", () => {
+  /** The open menu's entries, top to bottom. */
+  function entries(): (string | null)[] {
+    return [...document.querySelectorAll("[role^=menuitem]")].map((entry) => entry.textContent);
+  }
+
+  it("keeps what takes a row away, Copy path, and what it cannot do under More options", async () => {
+    show(controls());
+    await openChoiceMenu(1);
+    const inSight = ["folder_list.action.edit", "action.open_folder", EXPORT];
+    expect(entries()).toEqual([...inSight, "app.menu.more"]);
+    pressMoreOptions();
+    // The only row has nowhere to move.
+    expect(entries()).toEqual([
+      ...inSight,
+      "folder_list.action.move_up",
+      "folder_list.action.move_down",
+      "folder_list.action.copy_path",
+      "folder_list.action.remove",
+      "modal.data_folder_delete.action",
+    ]);
+  });
+
+  it("shows Export copy on Default, and its delete under More options", async () => {
+    show(controls());
+    await openChoiceMenu(0);
+    expect(entries()).toEqual([EXPORT, "app.menu.more"]);
+    pressMoreOptions();
+    expect(entries()).toEqual([EXPORT, "modal.data_folder_delete.action"]);
+  });
+});
 
 describe("DataFolderModal export", () => {
   it("gives the nested export its own action without Apply", async () => {
@@ -317,8 +354,7 @@ describe("DataFolderModal export", () => {
     expect(exportButton().disabled).toBe(true);
   });
 
-  it("goes from the name to the folder picker on Enter, then exports", async () => {
-    pickFolder.mockResolvedValue("/media/usb");
+  it("goes from the name to the folder field on Enter, then exports", async () => {
     const exportControls = controls();
     show(exportControls);
     await openExport(0);
@@ -326,18 +362,17 @@ describe("DataFolderModal export", () => {
     // A name that cannot be used keeps Enter in its field.
     fireEvent.change(nameInput(), { target: { value: "trip/copy" } });
     fireEvent.keyDown(nameInput(), { key: "Enter" });
-    expect(pickFolder).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(folderInput());
 
     fireEvent.change(nameInput(), { target: { value: "trip copy" } });
     fireEvent.keyDown(nameInput(), { key: "Enter" });
-    expect(pickFolder).toHaveBeenCalledWith(null, "modal.data_folder_export.picker_title");
     expect(document.activeElement).toBe(folderInput());
     expect(exportControls.onStart).not.toHaveBeenCalled();
-    await waitFor(() => expect(exportButton().disabled).toBe(false));
+    fireEvent.change(folderInput(), { target: { value: "/media/usb" } });
 
     fireEvent.keyDown(nameInput(), { key: "Enter" });
     expect(exportControls.onStart).toHaveBeenCalledWith(IN_USE, "/media/usb", "trip copy", ALL);
-    expect(pickFolder).toHaveBeenCalledOnce();
+    expect(pickFolder).not.toHaveBeenCalled();
   });
 
   it("turns Export off and says why while the name cannot be used", async () => {
@@ -355,33 +390,35 @@ describe("DataFolderModal export", () => {
     expect(exportButton().disabled).toBe(true);
   });
 
-  it("keeps the folder after an export and says the zip was saved by name, while the name starts over", async () => {
-    const exportControls = controls();
-    const view = show(exportControls);
+  it("keeps the panel and what was typed after a failed copy, and closes it after a written one", async () => {
+    const base = controls();
+    const view = show(base);
+    const showWith = (patch: Partial<DataFolderExportControls>) =>
+      view.rerender(
+        createElement(DataFolderModal, {
+          open: true,
+          onClose: () => {},
+          exportControls: { ...base, ...patch },
+        }),
+      );
     await openExport(0);
     fireEvent.change(folderInput(), { target: { value: "/media/usb" } });
     fireEvent.change(nameInput(), { target: { value: "trip copy" } });
 
-    // A failed export ends with nothing written, and keeps what was typed.
-    view.rerender(
-      createElement(DataFolderModal, { open: true, onClose: () => {}, exportControls }),
-    );
+    showWith({ job: running });
+    showWith({ failure: { target: IN_USE, error: new Error("away") } });
+    expect(screen.getByText("toast.data_folder_export_failed")).toBeDefined();
+    expect(folderInput().value).toBe("/media/usb");
     expect(nameInput().value).toBe("trip copy");
 
-    view.rerender(
-      createElement(DataFolderModal, {
-        open: true,
-        onClose: () => {},
-        exportControls: {
-          ...exportControls,
-          written: { path: "/media/usb/trip copy.zip", size: 1, target: IN_USE },
-        },
-      }),
-    );
+    showWith({ job: running });
+    showWith({});
+    await waitFor(() => expect(screen.queryByLabelText(NAME_LABEL)).toBeNull());
+
+    // The folder stays for the next export, and the name starts over.
+    await openExport(0);
     expect(folderInput().value).toBe("/media/usb");
     expect(nameInput().value).toMatch(DEFAULT_NAME);
-    expect(screen.getByText("modal.data_folder_export.done")).toBeDefined();
-    expect(screen.queryByDisplayValue("/media/usb/trip copy.zip")).toBeNull();
   });
 
   it("starts Include logs off at each opening and resets backup scope", async () => {
@@ -410,15 +447,10 @@ describe("DataFolderModal export", () => {
     );
   });
 
-  it("drops the saved line when the window opens and when it closes", () => {
+  it("drops the reason of an export from before when the window opens", () => {
     const exportControls = controls();
-    const view = show(exportControls);
-    expect(exportControls.clearWritten).toHaveBeenCalledTimes(1);
-
-    view.rerender(
-      createElement(DataFolderModal, { open: false, onClose: () => {}, exportControls }),
-    );
-    expect(exportControls.clearWritten).toHaveBeenCalledTimes(2);
+    show(exportControls);
+    expect(exportControls.clearFailure).toHaveBeenCalledTimes(1);
   });
 
   it("opens the running copy in its choice's card with Stop, and locks the list", async () => {
@@ -491,6 +523,18 @@ describe("DataFolderModal apply", () => {
     return { rendered, props, finish: () => finish() };
   }
 
+  it("closes at once when Apply ends, with the list toast, before the new settings load", async () => {
+    const order: string[] = [];
+    const onClose = vi.fn(() => void order.push("close"));
+    const onNotice = vi.fn((message: string) => void order.push(message));
+    adoptDataFolder.mockImplementationOnce(async () => void order.push("adopt"));
+    const { finish } = await applyDefault(onClose, onNotice);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => finish());
+    expect(order).toEqual(["close", "toast.data_folder_applied", "adopt"]);
+  });
+
   it("closes while Apply runs, and the list toast reports how it ended", async () => {
     const onClose = vi.fn();
     const onNotice = vi.fn();
@@ -501,7 +545,7 @@ describe("DataFolderModal apply", () => {
     rendered.rerender(createElement(DataFolderModal, { ...props, open: false }));
 
     await act(async () => finish());
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("modal.data_folder.applied"));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("toast.data_folder_applied"));
     expect(adoptDataFolder).toHaveBeenCalled();
   });
 

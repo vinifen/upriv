@@ -14,20 +14,13 @@ interface ExportFolderFieldProps {
   hint?: string;
   /** Locked while the export runs. */
   disabled?: boolean;
-  /** The picker answered with a folder. */
-  onPicked?: (folder: string) => void;
 }
 
 /**
  * Where an export goes: a folder from the picker. The export itself starts
  * from its window's own button.
  */
-export function ExportFolderField({
-  folder,
-  hint,
-  disabled = false,
-  onPicked,
-}: ExportFolderFieldProps) {
+export function ExportFolderField({ folder, hint, disabled = false }: ExportFolderFieldProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
 
@@ -47,7 +40,7 @@ export function ExportFolderField({
         label={t("modal.export_folder.choose")}
         disabled={disabled || folder.picking}
         busy={folder.picking}
-        onPress={() => folder.choose(onPicked)}
+        onPress={folder.choose}
       />
       {folder.pickFailed ? (
         <Text

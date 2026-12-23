@@ -18,7 +18,6 @@ import {
 export interface ImportLogicalFile {
   name: string;
   relativePath: string;
-  mime?: string;
   /** Absolute OS path for daemon `vault_fs_import_os_file`. */
   osPath?: string;
 }
@@ -85,10 +84,11 @@ export interface ImportLogicalOptions<T extends ImportLogicalFile> {
   /** Stop before starting the next file. The write already in flight still finishes. */
   signal?: AbortSignal;
   /**
-   * How many files to read and encrypt at once. `1` keeps the batch serial.
-   * Only byte imports use more than one. Text imports stay one file at a time.
+   * How many files to send to core at once (`desktopImportsAtOnce`,
+   * `phoneImportsAtOnce`). `1` keeps the batch serial. Only byte imports use
+   * more than one. Text imports stay one file at a time.
    */
-  importSlots?: number;
+  importsAtOnce?: number;
   /**
    * Whether what the batch came from still answers, asked after a file is
    * gone or unreadable where core cannot tell (a phone's picked folder).
@@ -138,7 +138,7 @@ function endsBatch(outcome: FileOutcome): boolean {
 
 /**
  * Read + write one OS/picker batch. Does not toast or dispatch workspace
- * actions. Byte imports overlap up to `importSlots` files, with folders made
+ * actions. Byte imports overlap up to `importsAtOnce` files, with folders made
  * in order; text imports run one at a time. A file that cannot be read is
  * left out and the batch goes on; once the rest is in, each such file is
  * tried once more, one at a time. A stop names the files already left out
@@ -151,8 +151,7 @@ export async function importLogicalFiles<T extends ImportLogicalFile>(
   options: ImportLogicalOptions<T>,
 ): Promise<ImportLogicalResult> {
   const batch = { ...options, ensureFolder: ensureEachFolderOnce(options.ensureFolder) };
-  const slots =
-    options.importBinaryFile === undefined ? 1 : Math.max(1, Math.floor(options.importSlots ?? 1));
+  const atOnce = options.importBinaryFile === undefined ? 1 : (options.importsAtOnce ?? 1);
   // Folder creation stays in order while writes overlap.
   let folderGate: Promise<void> = Promise.resolve();
   const resolve = (file: T) => {
@@ -187,7 +186,7 @@ export async function importLogicalFiles<T extends ImportLogicalFile>(
     }
   };
   if (files.length > 0) {
-    await Promise.all(Array.from({ length: Math.min(slots, files.length) }, () => worker()));
+    await Promise.all(Array.from({ length: Math.min(atOnce, files.length) }, () => worker()));
   }
 
   // Once the rest is in, each file left out is tried once more, one at a time.

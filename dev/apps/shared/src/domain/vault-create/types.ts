@@ -5,8 +5,14 @@ import type { VaultSettingsConfig } from "../vault-settings";
 
 export type CreateVaultSource = "import" | "scratch";
 
-/** Result of reading a `.zip` central directory. `null` until the probe returns. */
-export type ZipImportLayout = "store" | "files";
+/** What a chosen `.zip` or folder holds: a vault (`store`), or ordinary files. */
+export type ImportLayout = "store" | "files";
+
+/**
+ * What else is in a choice that goes in as ordinary files: vaults Upriv does
+ * not bring in from there.
+ */
+export type ImportNote = "several_vaults" | "data_folder" | "vault_in_7z";
 
 /** How an import draft was chosen — a backup tree is not a `.7z` archive. */
 export type CreateVaultImportKind = "file" | "backup";
@@ -58,9 +64,14 @@ export interface CreateVaultDraft {
   importShape: CreateVaultImportShape;
   /**
    * Unpack an ordinary `.zip` or `.7z`. Ignored for a folder, a normal file,
-   * and a Upriv store `.zip`. Defaults on.
+   * and a vault copied as it is. Defaults on.
    */
   importExtract: boolean;
+  /**
+   * Bring in only the vault the chosen `.zip` or folder holds. Off, everything
+   * in it goes in as ordinary files. Defaults on.
+   */
+  importVaultOnly: boolean;
   /** Keep the file manager layout the archive carries. Defaults on. */
   importKeepWorkspace: boolean;
   /** Use the vault settings the archive carries. Defaults on. */
@@ -68,16 +79,16 @@ export interface CreateVaultDraft {
   /** The chosen `.zip` of files carries a file manager layout. */
   importCarriesWorkspace: boolean;
   /**
-   * The chosen file carries vault settings. A `.zip` says so when it is read,
-   * a `.7z` when its password test passes.
+   * What was chosen carries vault settings. A `.zip` and a folder say so when
+   * they are looked into, a `.7z` when its password test passes.
    */
   importCarriesSettings: boolean;
   /**
-   * Bring the backups a store `.zip` carries into the new vault's backups.
-   * Defaults on: the file holds them because the person chose to.
+   * Bring the backups beside the chosen vault into the new vault's backups.
+   * Defaults on: they are there because the person chose to export them.
    */
   importKeepBackups: boolean;
-  /** How many backups the chosen store `.zip` carries, which it says when it is read. */
+  /** How many backups are beside the chosen vault. */
   importBackupCount: number;
   /**
    * The vault settings the chosen file carries are a newer Upriv's: they are
@@ -87,26 +98,32 @@ export interface CreateVaultDraft {
   importFileName: string;
   importFilePath: string;
   /**
-   * Set when a `.zip` has been examined. `store` copies ciphertext.
-   * `files` wraps the documents into a new vault. `null` for scratch, `.7z`,
-   * backup, or a `.zip` still being read.
+   * What core found in the chosen `.zip`, backup, or folder. `null` for
+   * anything else, and until core has looked into it.
    */
-  zipLayout: ZipImportLayout | null;
-  /** Classification refused this `.zip` (not a store copy and not documents). */
-  importZipRejected: boolean;
+  importLayout: ImportLayout | null;
+  /** The name of the vault core found in it; `null` when it holds none, or none with a name. */
+  importVaultName: string | null;
+  /** The files and folders beside that vault, which Import only the vault leaves out. */
+  importOtherItems: number;
+  /** What the person should know before what they chose goes in as ordinary files. */
+  importNote: ImportNote | null;
+  /** Core cannot open the chosen `.zip`. It can still go in as one file. */
+  importRejected: boolean;
   /**
-   * The probe threw before it returned a layout. The zip stays blocked.
-   * This is not a classification refusal, so Extract stays hidden.
+   * Core could not look into what was chosen, so the import stays blocked.
+   * This says nothing about the file, so Extract stays hidden.
    */
-  importZipProbeFailed: boolean;
-  /** The probe failed because a newer Upriv wrote the store in this `.zip`. */
-  importZipTooNew: boolean;
+  importProbeFailed: boolean;
+  /** The look failed because a newer Upriv wrote the vault that was chosen. */
+  importTooNew: boolean;
   displayName: string;
   /** The new vault's own password, with its confirmation. */
   password: string;
   passwordConfirm: string;
   /** The password that opens the chosen `.7z`, tested before the steps after it. */
   archivePassword: string;
+  /** The `.7z` opened with `archivePassword`. With an empty one, it has no password. */
   archivePasswordValidated: boolean;
   /** The last test refused the password. */
   archivePasswordTestFailed: boolean;
@@ -125,9 +142,9 @@ export interface CreateVaultDraft {
   /** The unlock effort the new store is sealed with — written to `vault.header`, not `config.toml`. */
   kdf: KdfChoice;
   /**
-   * The effort a store `.zip` or a backup already holds in its `vault.header`,
-   * shown on the disabled fields. `null` means the file did not say, so no
-   * option is chosen.
+   * The effort the vault being copied already holds in its `vault.header`,
+   * shown on the disabled fields. `null` means it did not say, so no option is
+   * chosen.
    */
   archiveKdf: KdfCost | null;
   storage: VaultSettingsConfig["storage"];
@@ -161,10 +178,12 @@ export interface CreateVaultResult {
   importKind: CreateVaultImportKind;
   importShape: CreateVaultImportShape;
   importExtract: boolean;
+  importVaultOnly: boolean;
   importKeepWorkspace: boolean;
   importKeepBackups: boolean;
   importBackupCount: number;
-  zipLayout: ZipImportLayout | null;
+  importLayout: ImportLayout | null;
+  importRejected: boolean;
   importFilePath?: string;
   importFileName?: string;
 }

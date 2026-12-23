@@ -22,11 +22,6 @@ function cacheRoots() {
   };
 }
 
-/** True when `path` is a document-picker copy that import still needs to read. */
-export function retainsImportCache(path: string): boolean {
-  return classifyImportCachePath(path, cacheRoots()) === "file";
-}
-
 function fileUriFromOsPath(osPath: string): string {
   const parts = osPath.split("/").map((part) => encodeURIComponent(part));
   return `file://${parts.join("/")}`;

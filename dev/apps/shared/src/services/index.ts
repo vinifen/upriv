@@ -5,11 +5,7 @@ export type {
 } from "./app-settings/AppSettingsService";
 export type { BackupDeleteInput, BackupService } from "./backup/BackupService";
 export type { ClipboardService } from "./clipboard/ClipboardService";
-export {
-  NO_IMPORT_PACKAGE_PROBE,
-  type CreateVaultService,
-  type ImportPackageProbe,
-} from "./vault-create/CreateVaultService";
+export type { CreateVaultService, ImportPackageFile } from "./vault-create/CreateVaultService";
 export type { DataFolderExportService } from "./data-folder-export/DataFolderExportService";
 export type { DeviceService } from "./device/DeviceService";
 export { createFileNoticeFeed, type FileNoticeFeed } from "./file-notices/FileNoticeFeed";
@@ -43,7 +39,6 @@ export type {
   CreateVaultInput,
   CreatedVault,
   VaultDeleteInput,
-  VaultImportPackage,
   VaultRenameResult,
   VaultService,
 } from "./vault/VaultService";

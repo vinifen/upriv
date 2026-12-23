@@ -7,10 +7,12 @@ import {
 } from "./applyEmbeddedVaultSettings";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
+  CREATE_VAULT_IMPORT_UNREAD,
   createEmptyCreateVaultDraft,
   createVaultDraftEqual,
 } from "./defaults";
-import { importUsesCarriedSettings } from "./importKind";
+import type { ImportClassification } from "./importClassification";
+import { importUsesCarriedSettings, importVaultOnlyApplies } from "./importKind";
 import { CREATE_VAULT_STEPS } from "./types";
 import type { CreateVaultDraft, CreateVaultStepId, CreateVaultStepStatus } from "./types";
 import {
@@ -33,15 +35,20 @@ export interface CreateVaultWizardContext {
 /** The vault settings the chosen file carries, kept so a switch can take them out again. */
 interface CarriedSettings {
   embedded: EmbeddedVaultSettings;
-  snapshot: EmbeddedSettingsSnapshot;
   /** The draft right after they went in. `null` while they are not in it. */
   applied: CreateVaultDraft | null;
 }
 
 export interface CreateVaultWizardState {
+  /** The window is up. Nothing looks into a file once it closes. */
+  open: boolean;
   /** Draft as it was when the wizard opened — restored on discard. */
   baseline: CreateVaultDraft;
   draft: CreateVaultDraft;
+  /** Counts what was chosen, so each choice is looked into once: the same file chosen again too. */
+  choice: number;
+  /** The draft as the last choice left it, before anything the file carries filled it. */
+  chosen: EmbeddedSettingsSnapshot;
   carried: CarriedSettings | null;
   currentStep: CreateVaultStepId;
   /** Steps the user tried to leave — gates inline errors and stepper badges. */
@@ -56,6 +63,12 @@ export interface CreateVaultWizardState {
 /** Nothing in the footer. Any edit, step change, or close clears it. */
 const NOTHING_IN_FOOTER = { discardConfirmOpen: false, weaknessNoticeOpen: false } as const;
 
+/** What core found in the chosen file or folder, and the names a new vault cannot take. */
+interface ImportFound {
+  found: ImportClassification;
+  existingDisplayNames: readonly string[];
+}
+
 export type CreateVaultWizardAction =
   | { type: "opened"; draft: CreateVaultDraft; step: CreateVaultStepId }
   | { type: "draftPatched"; patch: Partial<CreateVaultDraft> }
@@ -63,36 +76,20 @@ export type CreateVaultWizardAction =
   | { type: "backRequested" }
   | { type: "nextRequested"; context: CreateVaultWizardContext }
   | { type: "submitRequested" }
+  /** Core looked into the chosen file or folder. */
+  | ({ type: "importClassified" } & ImportFound)
+  /**
+   * Core could not: it cannot open the `.zip` (`rejected`), a newer Upriv
+   * wrote the vault (`too_new`), or the look failed.
+   */
+  | { type: "importLookFailed"; reason: "rejected" | "too_new" | "failed" }
   | { type: "importPasswordTestStarted" }
-  /** `error`: why the test could not tell; absent when it told (`ok`, or a wrong password). */
-  | { type: "importPasswordTestFinished"; ok: boolean; error?: ErrorMessage }
-  /** The person stopped the test: the step stays as it was, nothing marked or filled. */
+  /** `password` opens the `.7z`, and this is what it holds. An empty one: it has no password. */
+  | ({ type: "importPasswordTestPassed"; password: string } & ImportFound)
+  /** `error`: why the test could not tell; `null` when the password is wrong. */
+  | { type: "importPasswordTestFailed"; error: ErrorMessage | null }
+  /** The test ended with no answer: the step stays as it was, nothing marked or filled. */
   | { type: "importPasswordTestStopped" }
-  | {
-      type: "embeddedSettings";
-      embedded: EmbeddedVaultSettings;
-      snapshot: EmbeddedSettingsSnapshot;
-    }
-  /** The file names its vault: the name field takes it unless edited since `snapshot`. */
-  | {
-      type: "vaultNamed";
-      vaultName: string;
-      snapshot: EmbeddedSettingsSnapshot;
-      existingDisplayNames: readonly string[];
-    }
-  /** The file's settings are a newer Upriv's: the switch turns off and stays so. */
-  | { type: "settingsTooNew" }
-  | {
-      type: "zipClassified";
-      zipLayout: CreateVaultDraft["zipLayout"];
-      rejected: boolean;
-      probeFailed?: boolean;
-      /** The probe failed because a newer Upriv wrote the zip's store. */
-      tooNew?: boolean;
-      carriesWorkspace?: boolean;
-      /** How many backups a store copy carries. */
-      backupCount?: number;
-    }
   | { type: "discardConfirmRequested" }
   | { type: "weaknessNoticeRequested" }
   | { type: "footerMessageDismissed" }
@@ -104,8 +101,11 @@ export function createVaultWizardInitialState(
 ): CreateVaultWizardState {
   const draft = createEmptyCreateVaultDraft(existingOrders);
   return {
+    open: false,
     baseline: draft,
     draft,
+    choice: 0,
+    chosen: draft,
     carried: null,
     currentStep: "source",
     attemptedSteps: new Set(),
@@ -127,44 +127,90 @@ function stepAt(offset: number, from: CreateVaultStepId): CreateVaultStepId | nu
   return CREATE_VAULT_STEPS[index] ?? null;
 }
 
-/** Apply only the carried preferences, preserving local folder choices. */
+/**
+ * Put the carried settings in the draft, or take them back out, as its switches
+ * ask. They never touch this device's folder choices.
+ */
 function settleCarriedSettings(
   carried: CarriedSettings | null,
   draft: CreateVaultDraft,
+  chosen: EmbeddedSettingsSnapshot,
 ): Pick<CreateVaultWizardState, "carried" | "draft"> {
   if (!carried) return { carried, draft };
-  let next = carried;
-  let current = draft;
-  const wanted = importUsesCarriedSettings(current);
-  if (wanted && !next.applied) {
-    current = applyEmbeddedVaultSettings(current, next.embedded, next.snapshot);
-    next = { ...next, applied: current };
-  } else if (!wanted && next.applied) {
-    current = revertEmbeddedVaultSettings(current, next.applied, next.snapshot);
-    next = { ...next, applied: null };
+  const wanted = importUsesCarriedSettings(draft);
+  if (wanted && !carried.applied) {
+    const applied = applyEmbeddedVaultSettings(draft, carried.embedded, chosen);
+    return { carried: { ...carried, applied }, draft: applied };
   }
-  return next === carried ? { carried, draft } : { carried: next, draft: current };
+  if (!wanted && carried.applied) {
+    return {
+      carried: { ...carried, applied: null },
+      draft: revertEmbeddedVaultSettings(draft, carried.applied, chosen),
+    };
+  }
+  return { carried, draft };
 }
 
-/** Another file: nothing the last one carried or chose applies to it. */
+/** Another choice: nothing the last file carried, or its switches chose, applies to it. */
 function forgetChosenFile(
-  carried: CarriedSettings | null,
+  { carried, chosen }: CreateVaultWizardState,
   draft: CreateVaultDraft,
 ): CreateVaultDraft {
-  let next = draft;
-  if (carried?.applied) {
-    next = revertEmbeddedVaultSettings(next, carried.applied, carried.snapshot);
-  }
-  return {
-    ...next,
-    importKeepWorkspace: true,
-    importKeepSettings: true,
-    importCarriesWorkspace: false,
-    importCarriesSettings: false,
-    importKeepBackups: true,
-    importBackupCount: 0,
-    importSettingsTooNew: false,
+  const cleared = carried?.applied
+    ? revertEmbeddedVaultSettings(draft, carried.applied, chosen)
+    : draft;
+  return { ...cleared, ...CREATE_VAULT_IMPORT_UNREAD };
+}
+
+/**
+ * `draft` with what core found in the chosen file: what it is, the name of its
+ * vault, and the settings it carries. A field the person edited since the
+ * choice stays. The baseline takes it too, since none of it is an edit:
+ * closing a window nobody touched asks nothing.
+ */
+function takeFound(
+  state: CreateVaultWizardState,
+  draft: CreateVaultDraft,
+  { found, existingDisplayNames }: ImportFound,
+): CreateVaultWizardState {
+  const facts = {
+    importLayout: found.layout,
+    importVaultName: found.vaultName,
+    importOtherItems: found.otherItems,
+    importNote: found.note,
+    importCarriesWorkspace: found.carriesWorkspace,
+    importCarriesSettings: found.embedded !== null,
+    importSettingsTooNew: found.settingsTooNew,
+    importBackupCount: found.backupCount,
+    // Settings a newer Upriv wrote are not used: their switch turns off and stays so.
+    ...(found.settingsTooNew ? { importKeepSettings: false } : {}),
   };
+  const known = { ...draft, ...facts };
+  const named = found.vaultName
+    ? applyImportVaultName(known, found.vaultName, state.chosen, existingDisplayNames)
+    : known;
+  // A second password test of the same file reads the same settings.
+  const carried =
+    state.carried ?? (found.embedded ? { embedded: found.embedded, applied: null } : null);
+  const settled = settleCarriedSettings(carried, named, state.chosen);
+  const untouched = createVaultDraftEqual(state.draft, state.baseline);
+  return {
+    ...state,
+    ...settled,
+    baseline: untouched ? settled.draft : { ...state.baseline, ...facts },
+  };
+}
+
+/**
+ * The steps open in any order, so core may answer once the person has moved
+ * on. The Source step says what is left out, and what goes in as files: when
+ * either applies, the window goes back to it.
+ */
+function showSourceNotes(state: CreateVaultWizardState): CreateVaultWizardState {
+  const { draft } = state;
+  return draft.importNote !== null || importVaultOnlyApplies(draft)
+    ? { ...state, currentStep: "source" }
+    : state;
 }
 
 export function createVaultWizardReducer(
@@ -174,8 +220,11 @@ export function createVaultWizardReducer(
   switch (action.type) {
     case "opened":
       return {
+        open: true,
         baseline: action.draft,
         draft: action.draft,
+        choice: state.choice + 1,
+        chosen: action.draft,
         carried: null,
         currentStep: action.step,
         attemptedSteps: new Set(),
@@ -186,17 +235,21 @@ export function createVaultWizardReducer(
 
     case "draftPatched": {
       const draft = { ...state.draft, ...action.patch };
-      if (draft.importFilePath !== state.draft.importFilePath) {
+      // Every choice writes its path, the same file chosen again too: it may have changed.
+      if (action.patch.importFilePath !== undefined) {
+        const chosen = forgetChosenFile(state, draft);
         return {
           ...state,
+          draft: chosen,
+          choice: state.choice + 1,
+          chosen,
           carried: null,
-          draft: forgetChosenFile(state.carried, draft),
           ...NOTHING_IN_FOOTER,
         };
       }
       return {
         ...state,
-        ...settleCarriedSettings(state.carried, draft),
+        ...settleCarriedSettings(state.carried, draft, state.chosen),
         ...NOTHING_IN_FOOTER,
       };
     }
@@ -238,76 +291,48 @@ export function createVaultWizardReducer(
     case "importPasswordTestStopped":
       return { ...state, testingPassword: false };
 
-    // Leaves the footer alone: an async probe answering is not the user
+    // An answer from core leaves the footer alone: it is not the person
     // answering the close prompt they opened while it was in flight.
-    case "importPasswordTestFinished":
+    case "importClassified":
+      return showSourceNotes(takeFound(state, state.draft, action));
+
+    case "importLookFailed": {
+      const failure = {
+        importRejected: action.reason === "rejected",
+        importProbeFailed: action.reason !== "rejected",
+        importTooNew: action.reason === "too_new",
+      };
+      return {
+        ...state,
+        draft: { ...state.draft, ...failure },
+        baseline: { ...state.baseline, ...failure },
+      };
+    }
+
+    case "importPasswordTestPassed": {
+      const opened = {
+        ...state.draft,
+        archivePassword: action.password,
+        archivePasswordValidated: true,
+        archivePasswordTestFailed: false,
+        archivePasswordTestError: null,
+      };
+      const next = { ...takeFound(state, opened, action), testingPassword: false };
+      // The Password step, where a password is tested, says the same itself.
+      return action.password ? next : showSourceNotes(next);
+    }
+
+    case "importPasswordTestFailed":
       return {
         ...state,
         testingPassword: false,
         draft: {
           ...state.draft,
-          archivePasswordValidated: action.ok,
-          archivePasswordTestFailed: !action.ok && !action.error,
-          archivePasswordTestError: action.error ?? null,
+          archivePasswordValidated: false,
+          archivePasswordTestFailed: action.error === null,
+          archivePasswordTestError: action.error,
         },
       };
-
-    case "zipClassified": {
-      const zipFields = {
-        zipLayout: action.zipLayout,
-        importZipRejected: action.rejected,
-        importZipProbeFailed: action.probeFailed === true,
-        importZipTooNew: action.tooNew === true,
-        importCarriesWorkspace: action.carriesWorkspace === true,
-        importBackupCount: action.backupCount ?? 0,
-      };
-      return {
-        ...state,
-        draft: { ...state.draft, ...zipFields },
-        baseline: { ...state.baseline, ...zipFields },
-      };
-    }
-
-    case "settingsTooNew": {
-      const fields = { importSettingsTooNew: true, importKeepSettings: false };
-      return {
-        ...state,
-        draft: { ...state.draft, ...fields },
-        baseline: { ...state.baseline, ...fields },
-      };
-    }
-
-    case "embeddedSettings": {
-      // A second password test of the same file reads the same settings.
-      if (state.carried) return state;
-      const settled = settleCarriedSettings(
-        {
-          embedded: action.embedded,
-          snapshot: action.snapshot,
-          applied: null,
-        },
-        {
-          ...state.draft,
-          importCarriesSettings: true,
-        },
-      );
-      const baseline = createVaultDraftEqual(state.draft, state.baseline)
-        ? settled.draft
-        : state.baseline;
-      return { ...state, ...settled, baseline };
-    }
-
-    case "vaultNamed": {
-      const draft = applyImportVaultName(
-        state.draft,
-        action.vaultName,
-        action.snapshot,
-        action.existingDisplayNames,
-      );
-      if (draft === state.draft) return state;
-      const baseline = createVaultDraftEqual(state.draft, state.baseline) ? draft : state.baseline;
-      return { ...state, draft, baseline };
-    }
 
     case "discardConfirmRequested":
       return { ...state, ...NOTHING_IN_FOOTER, discardConfirmOpen: true };
@@ -325,6 +350,7 @@ export function createVaultWizardReducer(
     case "closed":
       return {
         ...state,
+        open: false,
         draft: {
           ...state.draft,
           password: "",

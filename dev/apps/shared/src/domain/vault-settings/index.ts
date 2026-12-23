@@ -44,7 +44,6 @@ export {
 } from "./areas";
 export {
   ARGON2_LANES,
-  createVaultChoosesStoreSettings,
   DEFAULT_KDF_COST,
   formatKdfMemory,
   KDF_MEMORY_OTHER_START,

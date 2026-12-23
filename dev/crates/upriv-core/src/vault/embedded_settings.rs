@@ -29,19 +29,24 @@ pub struct EmbeddedVaultSettings {
     pub kdf: Option<KdfCost>,
 }
 
-/// Serialize a read-only snapshot of the vault's settings, with the standard TOML header.
-/// Individual snapshots never carry device folder lists or runtime marks.
-pub(crate) fn snapshot_settings_bytes(vault_dir: &Path) -> Result<Vec<u8>> {
-    let path = vault_config_path(vault_dir);
-    let mut config =
-        crate::config::vault_config::parse_carried_config(&crate::host_fs::read(&path)?, &path)?;
-
+/// The settings a copy of a vault takes from its `config.toml`, `bytes` read
+/// from `path`. Its folder lists, its marks, and its password date belong to
+/// that vault alone and stay out.
+fn carried_config(bytes: &[u8], path: &Path) -> Result<VaultConfig> {
+    let mut config = crate::config::vault_config::parse_carried_config(bytes, path)?;
     config.unlocked_folder.devices = Default::default();
     config.backup.devices = Default::default();
     config.security.password_changed_at = None;
     config.deleting = None;
     config.importing = None;
-    Ok(crate::config::serialize_vault_config_toml(&config)?.into_bytes())
+    Ok(config)
+}
+
+/// The `config.toml` a copy of the vault carries ([`carried_config`]).
+pub(crate) fn snapshot_settings_bytes(vault_dir: &Path) -> Result<Vec<u8>> {
+    let path = vault_config_path(vault_dir);
+    let config = carried_config(&crate::host_fs::read(&path)?, &path)?;
+    Ok(crate::config::vault_config::serialize_carried_config_toml(&config)?.into_bytes())
 }
 
 pub fn store_zip_readme(created_stamp: &str, store_bytes: u64) -> Result<String> {
@@ -83,13 +88,11 @@ pub(crate) fn format_backup_bytes(bytes: u64) -> String {
     shown
 }
 
-/// The settings a carried `config.toml` holds. The effort is the caller's to
-/// read, from where the copy keeps it.
+/// The settings of a `config.toml` chosen with what a vault is made from: a
+/// copy's, or a vault folder's own ([`carried_config`]). The effort is the
+/// caller's to read, from where the copy keeps it.
 pub fn parse_embedded_settings(bytes: &[u8]) -> Result<EmbeddedVaultSettings> {
-    let config = crate::config::vault_config::parse_carried_config(
-        bytes,
-        std::path::Path::new(ZIP_CONFIG_ENTRY),
-    )?;
+    let config = carried_config(bytes, Path::new(ZIP_CONFIG_ENTRY))?;
     Ok(EmbeddedVaultSettings { config, kdf: None })
 }
 
@@ -184,8 +187,22 @@ idle_minutes = 30
 
         let carried = snapshot_settings_bytes(&dir).unwrap();
         let text = String::from_utf8(carried.clone()).unwrap();
+        assert!(
+            text.starts_with(
+                "# Upriv settings of this vault.\n\
+                 # Written by Upriv. A copy of the vault's settings, read when a vault is made\n\
+                 # from it. Lines that cannot be read are left out.\n\
+                 format_version = 1\n\n[vault]\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("\n\n#"), "no section is explained: {text}");
         assert!(!text.contains("devices"), "{text}");
-        let parsed = parse_embedded_settings(&carried).unwrap().config;
+        let parsed = parse_embedded_settings(&carried).unwrap();
+        // The vault's own file, read where a vault's folder was chosen.
+        let own = std::fs::read(vault_config_path(&dir)).unwrap();
+        assert_eq!(parse_embedded_settings(&own).unwrap(), parsed);
+        let parsed = parsed.config;
         assert!(parsed.backup.devices.is_empty());
         assert!(parsed.unlocked_folder.devices.is_empty());
         assert_eq!(parsed.security.password_changed_at, None);
@@ -197,11 +214,17 @@ idle_minutes = 30
         assert!(!parsed.security.hide_sizes);
     }
 
-    /// A vault of this device with one backup row and one unlocked folder
-    /// row, each under `~`, and another device's backup group.
     #[test]
-    fn readme_records_the_copy_time_and_a_rounded_store_size() {
+    fn readme_says_how_to_use_the_copy_when_it_was_written_and_its_rounded_size() {
         let readme = store_zip_readme("20260529120000", 512).unwrap();
+        assert!(
+            readme.starts_with(
+                "# Upriv vault\n\n\
+                 To use this vault, choose New vault in Upriv, then Import vault file, and select \
+                 this ZIP or the folder it unzips to. It keeps its password.\n"
+            ),
+            "{readme}"
+        );
         assert!(readme.contains("Created: 2026-05-29T12:00:00Z"));
         assert!(readme.contains("Size: 512 B"));
         assert!(readme.contains("The ZIP itself has no password."));

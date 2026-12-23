@@ -17,7 +17,11 @@ import {
 } from "../folder-lists";
 import { storageModeIsPlaintext } from "../vault/types";
 import type { CreateVaultDraft, CreateVaultStepId, CreateVaultStepStatus } from "./types";
-import { createVaultImportNeedsArchivePassword, createVaultSettingsLocked } from "./importKind";
+import {
+  createVaultImportNeedsArchivePassword,
+  createVaultSettingsLocked,
+  importPending,
+} from "./importKind";
 import { createVaultSetsPassword } from "./password";
 
 export type CreateVaultValidationCode =
@@ -25,9 +29,13 @@ export type CreateVaultValidationCode =
   | "duplicate"
   | "source_missing"
   | "import_file_missing"
-  | "import_zip_pending"
-  | "import_zip_rejected"
-  /** A newer Upriv wrote the store the chosen `.zip` holds. */
+  /** Core is still looking into what was chosen. */
+  | "import_pending"
+  /** Core cannot open the chosen `.zip`, which Extract asks it to unpack. */
+  | "import_rejected"
+  /** Core could not look into what was chosen. */
+  | "import_unreadable"
+  /** A newer Upriv wrote the vault that was chosen. */
   | "import_file_too_new"
   | "password_empty"
   | "password_mismatch"
@@ -104,19 +112,29 @@ export function isMockLifecyclePasswordValid(password: string): boolean {
 }
 
 /**
- * Live unlock / close prompt: trim only to detect an empty field.
- * Argon2 receives the password bytes exactly as typed.
+ * Something was typed. Spaces are a password like any other: Argon2 receives
+ * the password bytes exactly as typed, and only an empty field is refused.
  */
 export function isLifecyclePasswordPresent(password: string): boolean {
-  return password.trim().length > 0;
+  return password.length > 0;
 }
 
 function importSourcePathAccepted(draft: CreateVaultDraft): boolean {
+  if (draft.importKind === "backup") return draft.importFilePath.trim() !== "";
   if (!draft.importFileName.trim()) return false;
   if (draft.importShape === "directory") {
     return isAbsoluteOsFilesystemPath(draft.importFilePath) || isContentUri(draft.importFilePath);
   }
   return isAbsoluteOsFilesystemPath(draft.importFilePath);
+}
+
+/** What keeps the chosen file or folder from being imported; `null` when nothing does. */
+function importProblem(draft: CreateVaultDraft): CreateVaultValidationCode | null {
+  if (!importSourcePathAccepted(draft)) return "import_file_missing";
+  if (draft.importTooNew) return "import_file_too_new";
+  if (draft.importProbeFailed) return "import_unreadable";
+  if (draft.importRejected && draft.importExtract) return "import_rejected";
+  return importPending(draft) ? "import_pending" : null;
 }
 
 export function validateCreateVaultStep(
@@ -129,27 +147,9 @@ export function validateCreateVaultStep(
 ): CreateVaultValidationCode[] {
   switch (stepId) {
     case "source": {
-      const errors: CreateVaultValidationCode[] = [];
-      if (!draft.source) errors.push("source_missing");
-      if (draft.source === "import") {
-        if (draft.importKind === "backup") {
-          if (!draft.importFilePath.trim()) errors.push("import_file_missing");
-        } else if (!importSourcePathAccepted(draft)) {
-          errors.push("import_file_missing");
-        } else if (
-          draft.importShape !== "directory" &&
-          draft.importFileName.trim().toLowerCase().endsWith(".zip")
-        ) {
-          if (draft.importZipProbeFailed) {
-            errors.push(draft.importZipTooNew ? "import_file_too_new" : "import_zip_rejected");
-          } else if (!draft.zipLayout && !draft.importZipRejected) {
-            errors.push("import_zip_pending");
-          } else if (draft.importZipRejected && draft.importExtract) {
-            errors.push("import_zip_rejected");
-          }
-        }
-      }
-      return errors;
+      if (!draft.source) return ["source_missing"];
+      const problem = draft.source === "import" ? importProblem(draft) : null;
+      return problem ? [problem] : [];
     }
     case "identity": {
       // The name may still come from the file, and this step's fields are locked.
@@ -163,7 +163,8 @@ export function validateCreateVaultStep(
     case "password": {
       const errors: CreateVaultValidationCode[] = [];
       if (createVaultImportNeedsArchivePassword(draft)) {
-        if (!draft.archivePassword.trim()) errors.push("archive_password_empty");
+        if (!isLifecyclePasswordPresent(draft.archivePassword))
+          errors.push("archive_password_empty");
         if (draft.archivePasswordTestError) {
           errors.push("archive_password_test_error");
         } else if (!draft.archivePasswordValidated) {
@@ -175,7 +176,7 @@ export function validateCreateVaultStep(
         }
       }
       if (createVaultSetsPassword(draft)) {
-        if (!draft.password.trim()) errors.push("password_empty");
+        if (!isLifecyclePasswordPresent(draft.password)) errors.push("password_empty");
         if (draft.password !== draft.passwordConfirm) errors.push("password_mismatch");
       }
       return errors;

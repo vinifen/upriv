@@ -7,9 +7,11 @@ import {
   isJobStopped,
   isRootWelcomeReadmePath,
   isSkippedOnImport,
+  parseCreateEnding,
   portableName,
   type CreateVaultInput,
   type CreatedVault,
+  type ImportBlocked,
   type ImportBlockReason,
   type ImportBlockedItem,
   type ImportRoomCheck,
@@ -166,62 +168,6 @@ export function contentTreeFromPickedFile(picked: {
   return { directoryUri, picked: "file", folderName: name, directories: [], files };
 }
 
-type ContentTreeSlot = {
-  /** Listing the wizard is showing. `null` after that pick was cancelled or handed to a job. */
-  wizard: ContentImportTree | null;
-  jobs: Set<ContentImportTree>;
-};
-
-/** Listings. The permission stays while the wizard or a creating job still needs it. */
-export function createContentTreeRegistry() {
-  const entries = new Map<string, ContentTreeSlot>();
-
-  const dropIfIdle = (key: string, slot: ContentTreeSlot): boolean => {
-    if (slot.wizard || slot.jobs.size > 0) return false;
-    entries.delete(key);
-    return true;
-  };
-
-  return {
-    remember(tree: ContentImportTree): void {
-      const current = entries.get(tree.directoryUri);
-      if (current) {
-        current.wizard = tree;
-        return;
-      }
-      entries.set(tree.directoryUri, { wizard: tree, jobs: new Set() });
-    },
-    has(path: string): boolean {
-      const slot = entries.get(path.trim());
-      return Boolean(slot && (slot.wizard || slot.jobs.size > 0));
-    },
-    /** Hand the current listing to one creating job and clear the wizard's claim. */
-    takeForJob(path: string): ContentImportTree | undefined {
-      const key = path.trim();
-      const slot = entries.get(key);
-      if (!slot?.wizard) return undefined;
-      const tree = slot.wizard;
-      slot.jobs.add(tree);
-      slot.wizard = null;
-      return tree;
-    },
-    /** `true` when the folder permission can be dropped. */
-    releaseWizard(path: string): boolean {
-      const key = path.trim();
-      const slot = entries.get(key);
-      if (!slot?.wizard) return false;
-      slot.wizard = null;
-      return dropIfIdle(key, slot);
-    },
-    releaseJob(tree: ContentImportTree): boolean {
-      const key = tree.directoryUri.trim();
-      const slot = entries.get(key);
-      if (!slot?.jobs.delete(tree)) return false;
-      return dropIfIdle(key, slot);
-    },
-  };
-}
-
 /**
  * Create the vault, stream the folder in, then close it, as the job `job`,
  * by the import rule every import of files and folders follows:
@@ -297,17 +243,7 @@ export async function importContentTree(
         await io.abort(created.id);
         // A stop before any file got in removes the vault and still names
         // what the copy had already failed to read. A failure rejects.
-        if (isJobStopped(error)) {
-          return {
-            vault: null,
-            leftOut: 0,
-            renamed: 0,
-            unreadable: names([]),
-            notReached: files.length,
-            stopped: true,
-            removed: true,
-          };
-        }
+        if (isJobStopped(error)) return removed(names([]), files.length);
         throw error;
       }
       // Out of reach of the delete: core seals what got in, or leaves the vault
@@ -322,15 +258,7 @@ export async function importContentTree(
       : 0;
     if (streamed.stopped && progress.filesIn === 0) {
       await io.abort(created.id);
-      return {
-        vault: null,
-        leftOut: 0,
-        renamed: 0,
-        unreadable,
-        notReached,
-        stopped: true,
-        removed: true,
-      };
+      return removed(unreadable, notReached);
     }
     const end = streamed.stopped ? "stopped" : "whole";
     try {
@@ -343,17 +271,22 @@ export async function importContentTree(
       throw error;
     }
     return {
+      ...parseCreateEnding({}),
       vault: created,
-      leftOut: 0,
       renamed: progress.renamed,
       unreadable,
       notReached,
       stopped: streamed.stopped,
-      removed: false,
     };
   } finally {
     io.filling(created.id, false);
   }
+}
+
+/** The person's stop before any file got in, which deleted the new vault. */
+function removed(unreadable: ImportBlocked, notReached: number): CreatedVault {
+  const ending = parseCreateEnding({});
+  return { ...ending, vault: null, unreadable, notReached, stopped: true, removed: true };
 }
 
 /**

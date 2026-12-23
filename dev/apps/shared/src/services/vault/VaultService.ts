@@ -3,47 +3,25 @@ import type { VaultExportRequest, VaultExportResult, VaultListItem } from "../..
 import type { VaultSettingsConfig } from "../../domain/vault-settings";
 import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
 import type { VaultDeleteOutcome, VaultDeleteRequest, VaultRow } from "../../domain/vault";
-import type { ImportEnding } from "../../domain/vault-create/importBlocked";
+import type { CreateEnding } from "../../domain/vault-create/importBlocked";
+import type { VaultImportPackage } from "../../domain/vault-create/importKind";
 import type { VaultWelcomeFiles } from "../../domain/vault-create/welcomeReadme";
 import type { VaultDiskUsage } from "../../domain/vault-info";
 import type { ClosePhaseEvents } from "../../domain/vault-lifecycle/closePhase";
 import type { ImportedInto, ImportIntoInput } from "./importInto";
 
-export type VaultImportPackageKind = "store_zip" | "seven_zip" | "files_zip" | "os_tree";
-
 /**
- * Store zip, logical `.7z`, or a zip of ordinary files.
- * Prefer `archivePath` so large files skip NDJSON.
+ * A vault a create made, and how its import ended. `vault` is null when the
+ * person's stop removed it because no file got in.
  */
-export interface VaultImportPackage {
-  kind: VaultImportPackageKind;
-  archivePath?: string;
-  contentB64?: string;
-  archivePassword?: string;
-  /** A `.7z` or `.zip` of files: keep the file manager layout it carries. */
-  keepWorkspace?: boolean;
-  /** A store `.zip`: the backups it carries join the new vault's backups. */
-  keepBackups?: boolean;
-  /**
-   * A file or folder (`os_tree`): import without the items that cannot be
-   * imported, as the person chose after the import named them.
-   */
-  leaveOut?: boolean;
-}
-
-/**
- * A vault a create made, and how its import ended: the items it left out
- * (`leaveOut` only), and whether the person stopped it. `vault` is null when
- * that stop removed the vault because no file got in.
- */
-export interface CreatedVault extends ImportEnding {
+export interface CreatedVault extends CreateEnding {
   vault: VaultListItem | null;
 }
 
 export interface CreateVaultInput {
   password: string;
   /**
-   * The unlock effort a new store is sealed with. A store `.zip` or a backup
+   * The unlock effort a new store is sealed with. A vault copied as it is
    * keeps the one its header holds and sends none.
    */
   kdf?: KdfCost;
@@ -52,8 +30,7 @@ export interface CreateVaultInput {
   /**
    * Welcome `README.md` + layout (`buildVaultWelcomeFiles`). Scratch and
    * ordinary-file imports; core skips it when the root already has a README
-   * or the import keeps a layout.
-   * A store `.zip` / backup import never sends it.
+   * or the import keeps a layout. A vault copied as it is never sends it.
    */
   welcome?: VaultWelcomeFiles;
 }

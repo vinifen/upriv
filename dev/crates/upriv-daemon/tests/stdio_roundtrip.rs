@@ -432,21 +432,27 @@ fn stdio_a_quit_answers_job_status_while_it_closes_and_can_turn_into_close_now()
     assert!(closed_vault_backups(root.path()) <= 1);
 }
 
-#[test]
-fn stdio_a_lost_index_is_rebuilt_from_its_blobs() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (mut child, mut stdin, mut stdout, _stderr) = daemon_with_open_vault(root.path());
-    let mut call = |id: u64, method: &str, params: serde_json::Value| {
+/// Sends one request at a time, and answers with its response.
+fn caller(
+    mut stdin: std::process::ChildStdin,
+    mut stdout: impl BufRead,
+) -> impl FnMut(&str, serde_json::Value) -> serde_json::Value {
+    move |method, params| {
         let request = serde_json::json!({
-            "type": "request", "id": id, "method": method, "params": params
+            "type": "request", "id": 20, "method": method, "params": params
         });
         writeln!(stdin, "{request}").expect("write request");
         stdin.flush().expect("flush stdin");
-        let response: serde_json::Value =
-            serde_json::from_str(&read_line(&mut stdout)).expect("parse response");
-        response
-    };
-    let closed = call(20, "vault_close", serde_json::json!({ "id": "left-open" }));
+        serde_json::from_str(&read_line(&mut stdout)).expect("parse response")
+    }
+}
+
+#[test]
+fn stdio_a_lost_index_is_rebuilt_from_its_blobs() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (mut child, stdin, stdout, _stderr) = daemon_with_open_vault(root.path());
+    let mut call = caller(stdin, stdout);
+    let closed = call("vault_close", serde_json::json!({ "id": "left-open" }));
     assert_eq!(closed["ok"], true, "{closed}");
     let index = root.path().join(".upriv/vaults/left-open/store/index");
     std::fs::write(index.join("root.idx.enc"), b"torn").expect("break primary");
@@ -454,27 +460,237 @@ fn stdio_a_lost_index_is_rebuilt_from_its_blobs() {
 
     let open =
         serde_json::json!({ "id": "left-open", "password": "pass-word-ok", "job": "stdio-reopen" });
-    let refused = call(21, "vault_open", open.clone());
+    let refused = call("vault_open", open.clone());
     assert_eq!(
         refused["error"]["code"], "vault_index_unreadable",
         "{refused}"
     );
     let rebuilt = call(
-        22,
         "vault_rebuild",
         serde_json::json!({ "id": "left-open", "password": "pass-word-ok", "job": "stdio-rebuild" }),
     );
     assert_eq!(rebuilt["ok"], true, "{rebuilt}");
     assert_eq!(rebuilt["result"]["unclaimed"], 0, "{rebuilt}");
     assert!(rebuilt["result"]["files"].as_u64().expect("files") >= 1);
-    let opened = call(23, "vault_open", open);
+    let opened = call("vault_open", open);
     assert_eq!(opened["ok"], true, "{opened}");
     let read = call(
-        24,
         "vault_fs_read",
         serde_json::json!({ "id": "left-open", "path": "/note.txt" }),
     );
     assert_eq!(read["result"]["contentB64"], "aGVsbG8=", "{read}");
+
+    child.kill().expect("kill daemon");
+    child.wait().expect("wait on daemon");
+}
+
+/// The file manager sends the files of a batch together, each in a call of its
+/// own.
+#[test]
+fn stdio_the_files_of_a_batch_sent_at_once_all_go_in() {
+    const FILES: usize = 64;
+    let root = tempfile::tempdir().expect("tempdir");
+    let chosen = tempfile::tempdir().expect("tempdir");
+    let (mut child, mut stdin, mut stdout, _stderr) = daemon_with_open_vault(root.path());
+    for at in 0..FILES {
+        let name = format!("{at}.txt");
+        let file = chosen.path().join(&name);
+        std::fs::write(&file, b"hello").expect("write source");
+        let request = serde_json::json!({
+            "type": "request",
+            "id": at,
+            "method": "vault_fs_import_os_file",
+            "params": {
+                "id": "left-open",
+                "parentPath": "/",
+                "name": name,
+                "osPath": file,
+                "sourceFolder": chosen.path(),
+                "job": format!("stdio-batch-{at}")
+            }
+        });
+        writeln!(stdin, "{request}").expect("write request");
+    }
+    stdin.flush().expect("flush stdin");
+    let mut paths = std::collections::BTreeSet::new();
+    for _ in 0..FILES {
+        let imported: serde_json::Value =
+            serde_json::from_str(&read_line(&mut stdout)).expect("parse response");
+        assert_eq!(imported["ok"], true, "{imported}");
+        let path = format!("/{}.txt", imported["id"]);
+        assert_eq!(imported["result"]["path"], path);
+        paths.insert(path);
+    }
+    assert_eq!(paths.len(), FILES);
+
+    let mut call = caller(stdin, stdout);
+    for path in paths {
+        let read = call(
+            "vault_fs_read",
+            serde_json::json!({ "id": "left-open", "path": path }),
+        );
+        assert_eq!(read["result"]["contentB64"], "aGVsbG8=", "{read}");
+    }
+
+    child.kill().expect("kill daemon");
+    child.wait().expect("wait on daemon");
+}
+
+/// Every place `needle` starts in `bytes`.
+fn places(bytes: &[u8], needle: &[u8]) -> Vec<usize> {
+    (0..bytes.len())
+        .filter(|&at| bytes[at..].starts_with(needle))
+        .collect()
+}
+
+/// Exports the closed vault `left-open` into `out` with what `options` adds.
+fn export_left_open(
+    call: &mut impl FnMut(&str, serde_json::Value) -> serde_json::Value,
+    out: &std::path::Path,
+    options: serde_json::Value,
+) -> std::path::PathBuf {
+    let mut params = options;
+    params["id"] = "left-open".into();
+    params["destDir"] = serde_json::json!(out);
+    params["job"] = "stdio-export".into();
+    let exported = call("vault_export", params);
+    assert_eq!(exported["ok"], true, "{exported}");
+    exported["result"]["path"].as_str().expect("path").into()
+}
+
+/// The settings of a new vault made from an archive.
+fn imported_settings() -> serde_json::Value {
+    serde_json::json!({
+        "vault": { "id": "brought-back", "display_name": "Brought Back", "order": 2 },
+        "storage": { "mode": "encrypted" }
+    })
+}
+
+#[test]
+fn stdio_an_archive_asks_about_a_locked_file_then_goes_in_without_it() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let out = tempfile::tempdir().expect("tempdir");
+    let (mut child, stdin, stdout, _stderr) = daemon_with_open_vault(root.path());
+    let mut call = caller(stdin, stdout);
+    let kept = call(
+        "vault_fs_write",
+        serde_json::json!({ "id": "left-open", "path": "/kept.txt", "contentB64": "b2s=" }),
+    );
+    assert_eq!(kept["ok"], true, "{kept}");
+    let closed = call("vault_close", serde_json::json!({ "id": "left-open" }));
+    assert_eq!(closed["ok"], true, "{closed}");
+    let archive = export_left_open(
+        &mut call,
+        out.path(),
+        serde_json::json!({ "format": "plain_zip", "password": "pass-word-ok" }),
+    );
+
+    // The archive's list names an entry 46 bytes in; bit 0 of its flags, 8
+    // bytes in, says a zip password locks it.
+    let stem = archive.file_stem().expect("stem").to_string_lossy();
+    let mut bytes = std::fs::read(&archive).expect("read archive");
+    let name = format!("{stem}/left-open/note.txt");
+    let listed = places(&bytes, name.as_bytes()).pop().expect("listed") - 46;
+    bytes[listed + 8] |= 1;
+    std::fs::write(&archive, bytes).expect("lock the entry");
+
+    let probed = call(
+        "vault_import_probe",
+        serde_json::json!({ "kind": "zip", "archivePath": archive }),
+    );
+    assert_eq!(probed["result"]["kind"], "files_zip", "{probed}");
+    assert_eq!(probed["result"]["vaultName"], "left-open", "{probed}");
+
+    let mut import = serde_json::json!({
+        "settings": imported_settings(),
+        "password": "pass-word-ok",
+        "kdf": { "memoryMib": 32, "passes": 1 },
+        "archivePath": archive,
+        "job": "stdio-import"
+    });
+    let asked = call("vault_import_files_zip", import.clone());
+    assert_eq!(asked["error"]["code"], "import_blocked", "{asked}");
+    assert_eq!(
+        asked["error"]["details"],
+        serde_json::json!({
+            "count": 1,
+            "items": [{ "path": "note.txt", "reason": "locked" }],
+            "whole": false
+        })
+    );
+    import["leaveOut"] = true.into();
+    let imported = call("vault_import_files_zip", import);
+    assert_eq!(imported["ok"], true, "{imported}");
+    assert_eq!(imported["result"]["vault"]["id"], "brought-back");
+    assert_eq!(imported["result"]["leftOut"], 1, "{imported}");
+    assert_eq!(imported["result"]["unreadable"]["count"], 0, "{imported}");
+
+    child.kill().expect("kill daemon");
+    child.wait().expect("wait on daemon");
+}
+
+#[test]
+fn stdio_a_vault_copy_counts_its_damaged_parts_and_the_backups_left_out() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let out = tempfile::tempdir().expect("tempdir");
+    let (mut child, stdin, stdout, _stderr) = daemon_with_open_vault(root.path());
+    let mut call = caller(stdin, stdout);
+    // The close writes the vault's one backup.
+    let closed = call("vault_close", serde_json::json!({ "id": "left-open" }));
+    assert_eq!(closed["ok"], true, "{closed}");
+    let archive = export_left_open(
+        &mut call,
+        out.path(),
+        serde_json::json!({ "format": "store_zip", "includeBackups": "all" }),
+    );
+
+    // The start of each file's first piece is there twice: in the vault, and
+    // in its backup.
+    let mut bytes = std::fs::read(&archive).expect("read archive");
+    let mut blobs = 0;
+    let data = root.path().join(".upriv/vaults/left-open/store/data");
+    for shard in std::fs::read_dir(data).expect("data").flatten() {
+        for blob in std::fs::read_dir(shard.path()).expect("shard").flatten() {
+            let blob = std::fs::read(blob.path()).expect("read blob");
+            let copies = places(&bytes, &blob[4096..4096 + 24]);
+            assert_eq!(copies.len(), 2);
+            for at in copies {
+                bytes[at] ^= 1;
+            }
+            blobs += 1;
+        }
+    }
+    std::fs::write(&archive, bytes).expect("damage the copies");
+
+    let probed = call(
+        "vault_import_probe",
+        serde_json::json!({ "kind": "zip", "archivePath": archive }),
+    );
+    assert_eq!(probed["result"]["kind"], "store", "{probed}");
+    assert_eq!(probed["result"]["backupCount"], 1, "{probed}");
+    let imported = call(
+        "vault_import_store",
+        serde_json::json!({
+            "settings": imported_settings(),
+            "archivePath": archive,
+            "keepBackups": true,
+            "job": "stdio-import"
+        }),
+    );
+    assert_eq!(imported["ok"], true, "{imported}");
+    assert_eq!(imported["result"]["partsDamaged"], blobs, "{imported}");
+    assert_eq!(imported["result"]["backupsLeftOut"], 1, "{imported}");
+    // The vault still opens, and a damaged file does not.
+    let opened = call(
+        "vault_open",
+        serde_json::json!({ "id": "brought-back", "password": "pass-word-ok", "job": "stdio-open" }),
+    );
+    assert_eq!(opened["ok"], true, "{opened}");
+    let read = call(
+        "vault_fs_read",
+        serde_json::json!({ "id": "brought-back", "path": "/note.txt" }),
+    );
+    assert_eq!(read["error"]["code"], "vault_file_unreadable", "{read}");
 
     child.kill().expect("kill daemon");
     child.wait().expect("wait on daemon");

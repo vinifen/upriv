@@ -1894,7 +1894,7 @@ mod tests {
 
     /// A leftover is real plain text on the disk, whatever `config.toml`
     /// says the vault is: an open whose copy says encrypted is refused too,
-    /// and Remove the folder lets it through.
+    /// and Delete the folder lets it through.
     #[test]
     fn a_leftover_blocks_an_open_whose_copy_says_encrypted() {
         let (tmp, root) = data_folder_with(&[]);

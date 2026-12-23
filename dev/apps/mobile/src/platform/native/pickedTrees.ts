@@ -31,8 +31,9 @@ export interface PickedTreeIo {
 
 /**
  * The folders picked on a phone, each reached at its own tree root: the vault
- * export, the backup export, and Export data folder write straight there, an
- * import into a vault reads from one, and nothing is staged in app storage.
+ * export, the backup export, and Export data folder write straight there,
+ * every import reads from one, and nothing is staged in app storage. Nothing
+ * else drops a picked folder's grant.
  */
 export interface PickedTrees extends PickedFolderGrants {
   /**

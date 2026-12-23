@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor } from "electron";
@@ -17,12 +16,7 @@ import {
 } from "./daemon";
 import { QUIT_PROBE_TIMEOUT_MS, SHUTDOWN_NOW_TIMEOUT_MS, settleInvoke } from "./daemonProtocol";
 import { IDLE_WORK, parseWorkReport, workKeepsAwake, type WorkReport } from "./workReport";
-import {
-  classifyDroppedPath,
-  readDroppedImportPaths,
-  readDroppedPathRange,
-  statDroppedImportPaths,
-} from "./droppedImport";
+import { classifyDroppedPath, statDroppedImportPaths } from "./droppedImport";
 import { ELECTRON_IPC_METHODS } from "./ipcMethods";
 import { quitCopyForLocale } from "./quitCopy";
 import { QuitNowRequests, type VaultsOpen } from "./quitNowRequest";
@@ -628,21 +622,6 @@ ipcMain.on("upriv-quit-now", (event, id: unknown, confirmed: unknown) => {
   quitNowRequests.answer(id, confirmed === true);
 });
 
-/** Same CPU count Rust `available_parallelism` uses for the import pool. */
-function logicalProcessorCount(): number {
-  const count =
-    typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
-  return count >= 1 ? count : 1;
-}
-
-ipcMain.on("upriv-logical-processors", (event) => {
-  event.returnValue = logicalProcessorCount();
-});
-
-ipcMain.handle("upriv-read-dropped", async (_event, paths: unknown) => {
-  return readDroppedImportPaths(paths);
-});
-
 ipcMain.handle("upriv-stat-dropped", async (_event, paths: unknown) => {
   return statDroppedImportPaths(paths);
 });
@@ -650,13 +629,6 @@ ipcMain.handle("upriv-stat-dropped", async (_event, paths: unknown) => {
 ipcMain.handle("upriv-classify-dropped", async (_event, osPath: unknown) => {
   return classifyDroppedPath(osPath);
 });
-
-ipcMain.handle(
-  "upriv-read-dropped-range",
-  async (_event, osPath: unknown, offset: unknown, len: unknown) => {
-    return readDroppedPathRange(osPath, offset, len);
-  },
-);
 
 ipcMain.handle("upriv-retrieve-portal-drop", async (_event, key: unknown) => {
   return retrievePortalTransferPaths(key);

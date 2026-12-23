@@ -263,12 +263,10 @@ pub enum UprivError {
     #[error("import archive unreadable: {0}")]
     ImportArchiveNotFound(PathBuf),
 
-    /// A chosen `.7z` or `.zip` of files that an import cannot use: its data
-    /// is damaged, or what it holds cannot go into a vault (an unsafe or
-    /// reserved path, a path that is a file and a folder at once, no vault
-    /// content, a zip password). The archive is at fault, not the vault it
-    /// was for. A store zip's copy answers `VaultStoreInvalid`, since the
-    /// store it copies is the new vault's.
+    /// A chosen archive that an import cannot use: it does not read, nothing
+    /// in it can go into a vault, a path in it is unsafe, or it is a vault's
+    /// `.zip` that names no vault or unpacks far past its size. The archive
+    /// is at fault, not the vault it was for.
     #[error("the archive cannot be imported: {detail}")]
     ImportArchiveInvalid { detail: String },
 
@@ -283,14 +281,14 @@ pub enum UprivError {
         reason: ImportBlockReason,
     },
 
-    /// The walk of the chosen file or folder, or the plan of a chosen
-    /// archive, found items that cannot be imported, so nothing was: no vault
+    /// The walk of the chosen file or folder, or the file list of a chosen
+    /// archive, holds items that cannot be imported, so nothing was: no vault
     /// made, none unlocked. Every one is counted; the first
     /// `IMPORT_BLOCKED_LIST_MAX` (`vault/os_import.rs`) are named by their
     /// path from the chosen item, its own name first (an archive's file by its
-    /// path in the new vault). `whole` when the chosen item itself is one, or
-    /// is an archive, which imports whole, so nothing could be imported
-    /// without them. Wire `details`, never the log.
+    /// path from the vault's top, as the archive names it). `whole` when
+    /// nothing would be left to import without them. Wire `details`, never
+    /// the log.
     #[error("{count} items of the chosen file or folder cannot be imported")]
     ImportBlocked {
         count: usize,
@@ -302,6 +300,13 @@ pub enum UprivError {
     /// vault, checked before anything is written.
     #[error("the import needs {needed} bytes free, {available} free")]
     ImportSpaceShort { needed: u64, available: u64 },
+
+    /// The files of a chosen archive take far more room than the archive
+    /// (`vault/archive_import.rs`), so the person says whether to go on, before
+    /// a vault is made. `packed` is the archive's size, and `bytes` and `files`
+    /// what its files hold and how many there are.
+    #[error("the archive of {packed} bytes unpacks to {bytes} bytes in {files} files")]
+    ImportUnpacksLarge { packed: u64, bytes: u64, files: u64 },
 
     /// The chosen file or folder stopped answering while its files were
     /// copied: its drive was removed, or its network share or storage-access
@@ -519,12 +524,13 @@ pub enum PlainDestinationReason {
     PrivateStorage,
 }
 
-/// One line of an import's list: an item the walk found that cannot be
-/// imported, or a file a copy left out.
+/// One line of an import's list: an item that cannot be imported, found
+/// before anything is made, or a file a copy left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportBlockedItem {
     /// From the chosen item, its own name first, `/` between names; an
-    /// archive's file by its path in the new vault.
+    /// archive's file by its path from the vault's top, as the archive names
+    /// it.
     pub path: String,
     pub reason: ImportBlockReason,
     /// A folder none of whose files a copy got in: how many it held. Its
@@ -547,6 +553,12 @@ pub enum ImportBlockReason {
     Link,
     /// Larger than the data folder's drive can hold as one file (FAT32).
     TooLarge,
+    /// An archive packed it in a way Upriv does not read.
+    Unsupported,
+    /// A `.zip` holds it locked with a password of its own.
+    Locked,
+    /// Its data in the archive is damaged, or was packed after a damaged part.
+    Damaged,
 }
 
 impl ImportBlockReason {
@@ -558,6 +570,9 @@ impl ImportBlockReason {
             Self::Special => "special",
             Self::Link => "link",
             Self::TooLarge => "too_large",
+            Self::Unsupported => "unsupported",
+            Self::Locked => "locked",
+            Self::Damaged => "damaged",
         }
     }
 }

@@ -345,24 +345,43 @@ pub(crate) fn file_size_limit(path: &Path) -> Option<u64> {
     is_fat32(path).then_some(u64::from(u32::MAX))
 }
 
+/// `MSDOS_SUPER_MAGIC`, the number of FAT.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const FAT_MAGIC: i64 = 0x4d44;
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn is_fat32(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    /// `MSDOS_SUPER_MAGIC`.
-    const FAT_MAGIC: i64 = 0x4d44;
     if crate::host_fs::is_bridge_path(path) {
         return false;
     }
     let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
+    // SAFETY: the path ends in a NUL and outlives the call, which writes `st`.
+    file_system_magic(|st| unsafe { libc::statfs(c_path.as_ptr(), st) }) == Some(FAT_MAGIC)
+}
+
+/// Whether `file` is on FAT or exFAT.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_on_fat(file: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    /// `EXFAT_SUPER_MAGIC`.
+    const EXFAT_MAGIC: i64 = 0x2011_bab0;
+    // SAFETY: the descriptor is open for the life of `file`, and the call
+    // writes `st`.
+    let magic = file_system_magic(|st| unsafe { libc::fstatfs(file.as_raw_fd(), st) });
+    matches!(magic, Some(FAT_MAGIC | EXFAT_MAGIC))
+}
+
+/// The number of the file system that `ask` asks about, by `statfs` or
+/// `fstatfs`. `None` when it does not answer.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn file_system_magic(ask: impl FnOnce(&mut libc::statfs) -> libc::c_int) -> Option<i64> {
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statfs(c_path.as_ptr(), &mut st) } != 0 {
-        return false;
-    }
+    let answered = ask(&mut st) == 0;
     #[allow(clippy::unnecessary_cast)]
-    let kind = st.f_type as i64;
-    kind == FAT_MAGIC
+    answered.then_some(st.f_type as i64)
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]

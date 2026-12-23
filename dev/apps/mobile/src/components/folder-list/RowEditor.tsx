@@ -73,6 +73,8 @@ export function RowEditor({
             value={folder.path}
             placeholder={t("modal.folder_field.placeholder")}
             accessibilityLabel={t("folder_list.field.path")}
+            // A new row opens on its path: the step it still lacks.
+            autoFocus={!folder.path.trim()}
             autoCapitalize="none"
             autoCorrect={false}
             onChangeText={folder.onPath}

@@ -1,6 +1,7 @@
 export type { VaultPipelineKind } from "./kinds";
 export {
   createdVaultText,
+  createdVaultToastMs,
   pipelineCompleteText,
   unfinishedVaultsRemovedText,
 } from "./completeToast";

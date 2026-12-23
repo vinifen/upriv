@@ -1,15 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { exportFolderIssue } from "../domain";
 
 /** What the step needs from a platform's export folder field. */
 export interface BackupExportFolder {
   path: string;
   picking: boolean;
-  /**
-   * While no usable folder is set, opens the picker and answers `true`.
-   * `onPicked` runs with the folder the picker answers with.
-   */
-  chooseIfMissing: (onPicked?: (folder: string) => void) => boolean;
   /** A pick still open is let go when it answers. */
   cancelPick: () => void;
 }
@@ -29,9 +24,8 @@ export interface UseBackupExportStepOptions {
 
 /**
  * The folder step of a backup export in the Backups window. `begin` shows the
- * step for its backups and, while no folder is kept, opens the picker. A
- * folder from the picker starts the export at once. A kept or typed folder
- * waits for `confirm`, so the person sees where the file goes.
+ * step for its backups. The field's own button opens the picker, and `confirm`
+ * starts the export, so the person sees where the file goes.
  */
 export function useBackupExportStep({
   folder,
@@ -42,21 +36,7 @@ export function useBackupExportStep({
   onStart,
 }: UseBackupExportStepOptions) {
   const [keys, setKeys] = useState<readonly string[] | null>(null);
-  // A picker can answer after the step was cancelled or replaced.
-  const active = useRef(keys);
-  active.current = open && !busy && keys?.every((key) => listed.includes(key)) ? keys : null;
-  const folderRef = useRef(folder);
-  folderRef.current = folder;
-  const onStartRef = useRef(onStart);
-  onStartRef.current = onStart;
-  const { cancelPick } = folder;
-
-  const start = useCallback((chosen: readonly string[], destDir: string) => {
-    if (active.current !== chosen) return;
-    active.current = null;
-    setKeys(null);
-    onStartRef.current(chosen, destDir);
-  }, []);
+  const { path, picking, cancelPick } = folder;
 
   const begin = useCallback(
     (chosen: readonly string[]) => {
@@ -72,34 +52,19 @@ export function useBackupExportStep({
 
   /** Export into the folder in the field. Waits while it is missing or a pick is open. */
   const confirm = useCallback(() => {
-    const { path, picking } = folderRef.current;
     if (keys === null || picking || exportFolderIssue(path) !== null) return;
-    start(keys, path.trim());
-  }, [keys, start]);
+    setKeys(null);
+    onStart(keys, path.trim());
+  }, [keys, onStart, path, picking]);
 
   const cancel = useCallback(() => {
-    active.current = null;
     setKeys(null);
     cancelPick();
   }, [cancelPick]);
-
-  /** The field's own Choose folder answered. */
-  const picked = useCallback(
-    (destDir: string) => {
-      if (keys !== null) start(keys, destDir);
-    },
-    [keys, start],
-  );
-
-  // After the step renders, so the field is there to type in when a pick is cancelled.
-  useEffect(() => {
-    if (keys === null) return;
-    folderRef.current.chooseIfMissing((destDir) => start(keys, destDir));
-  }, [keys, start]);
 
   useEffect(() => {
     if (!open || (keys && (busy || keys.some((key) => !listed.includes(key))))) cancel();
   }, [busy, cancel, keys, listed, open]);
 
-  return { keys, begin, confirm, cancel, picked };
+  return { keys, begin, confirm, cancel };
 }

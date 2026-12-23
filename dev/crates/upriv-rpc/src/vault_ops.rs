@@ -12,15 +12,13 @@ use upriv_core::{
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list,
     fs_move, fs_os_path, fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename,
     fs_search, fs_stat, fs_tree_revision, fs_truncate, fs_unclaimed_delete, fs_unclaimed_list,
-    fs_unclaimed_put_back, fs_write_file, import_into_vault, import_logical_files_zip,
-    import_logical_files_zip_path, import_logical_os_path, import_logical_seven_zip,
-    import_logical_seven_zip_path, import_room, import_store_from_archive_path, import_store_zip,
-    parse_backup_import_path, probe_import_zip_bytes, probe_import_zip_path,
-    probe_logical_seven_zip, probe_logical_seven_zip_path, read_import_zip_bytes_settings,
-    read_import_zip_settings, save_backup, save_backup_now, seven_zip_export_available,
-    sweep_unfinished, vault_list_item, BlockedItems, ChosenItem, DataFolder, DeleteMode,
-    ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost, OsFolder,
-    PreviewKind, StoreExportInclude, VaultConfig, ZipImportClass,
+    fs_unclaimed_put_back, fs_write_file, import_into_vault, import_logical_files_zip_path,
+    import_logical_os_path, import_logical_seven_zip_path, import_room, import_store,
+    probe_import_folder, probe_import_zip, probe_logical_seven_zip_path, save_backup,
+    save_backup_now, seven_zip_export_available, sweep_unfinished, vault_list_item, ArchiveAnswers,
+    BlockedItems, ChosenItem, DataFolder, DeleteMode, ExportInclude, FsDeleted, ImportExtras,
+    ImportNote, ImportProbe, ImportedVault, KdfCost, OsFolder, PreviewKind, StoreExportInclude,
+    UprivError, VaultConfig,
 };
 
 use super::secret::{secret_bytes, SecretString};
@@ -66,13 +64,6 @@ fn file_response(bytes: Vec<u8>) -> RpcResponse {
     result["contentB64"] =
         Value::String(base64::engine::general_purpose::STANDARD.encode(&bytes.0));
     ok(result)
-}
-
-fn b64_decode(raw: &str) -> Result<Vec<u8>, RpcResponse> {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD
-        .decode(raw.trim())
-        .map_err(|error| err("invalid_request", format!("invalid base64: {error}")))
 }
 
 #[derive(Debug, Deserialize)]
@@ -279,8 +270,12 @@ struct VaultExportParams {
     format: Option<String>,
     #[serde(default)]
     password: Option<SecretString>,
+    /// Encrypts the `.7z`. A `.7z` takes this or `archive_unencrypted`, never both.
     #[serde(default)]
     archive_password: Option<SecretString>,
+    /// The `.7z` gets no password: anyone who gets the file reads the vault.
+    #[serde(default)]
+    archive_unencrypted: bool,
     #[serde(default)]
     seven_zip: Option<upriv_core::config::vault_config::VaultSevenZipSection>,
     /// `.upriv-meta/` of a `.7z` or a plain-text `.zip` carries the file-manager layout.
@@ -308,13 +303,13 @@ struct BackupWriteParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultImportZipParams {
+struct VaultImportStoreParams {
     settings: VaultConfig,
+    archive_path: String,
+    /// The name a folder's picker showed, when the path does not end in it.
     #[serde(default)]
-    content_b64: Option<String>,
-    #[serde(default)]
-    archive_path: Option<String>,
-    /// The backups the zip carries join the new vault's backups.
+    name: Option<String>,
+    /// The backups the vault carries join the new vault's backups.
     #[serde(default)]
     keep_backups: bool,
     job: String,
@@ -327,10 +322,8 @@ struct VaultImport7zParams {
     password: SecretString,
     /// The unlock effort the new store is sealed with.
     kdf: KdfCost,
-    #[serde(default)]
-    content_b64: Option<String>,
-    #[serde(default)]
-    archive_path: Option<String>,
+    archive_path: String,
+    /// Left out, or empty, for a `.7z` with nothing encrypted.
     #[serde(default)]
     archive_password: Option<SecretString>,
     job: String,
@@ -339,6 +332,12 @@ struct VaultImport7zParams {
     /// Keep the file-manager layout the archive carries.
     #[serde(default)]
     keep_workspace: bool,
+    /// The person chose to import without the items that cannot be imported.
+    #[serde(default)]
+    leave_out: bool,
+    /// The person chose to import an archive that unpacks to a lot of data.
+    #[serde(default)]
+    allow_large: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -348,16 +347,19 @@ struct VaultImportFilesZipParams {
     password: SecretString,
     /// The unlock effort the new store is sealed with.
     kdf: KdfCost,
-    #[serde(default)]
-    content_b64: Option<String>,
-    #[serde(default)]
-    archive_path: Option<String>,
+    archive_path: String,
     job: String,
     #[serde(default)]
     welcome: Option<super::VaultWelcomeParams>,
     /// Keep the file-manager layout the archive carries.
     #[serde(default)]
     keep_workspace: bool,
+    /// The person chose to import without the items that cannot be imported.
+    #[serde(default)]
+    leave_out: bool,
+    /// The person chose to import an archive that unpacks to a lot of data.
+    #[serde(default)]
+    allow_large: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -377,50 +379,48 @@ struct VaultImportOsPathParams {
     leave_out: bool,
 }
 
+/// What was chosen, which says how it is examined.
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultImportProbeParams {
-    #[serde(default)]
-    content_b64: Option<String>,
-    #[serde(default)]
-    archive_path: Option<String>,
-    #[serde(default)]
-    archive_password: Option<SecretString>,
-    #[serde(default)]
-    kind: Option<String>,
-    /// The job a `.7z` password test runs as. Required for a `.7z`; a zip is
-    /// read at once and takes none.
-    #[serde(default)]
-    job: Option<String>,
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum VaultImportProbeParams {
+    /// Read at once, so it takes no job.
+    Zip { archive_path: String },
+    SevenZip {
+        archive_path: String,
+        /// Left out, or empty, to ask whether the `.7z` has a password.
+        #[serde(default)]
+        archive_password: Option<SecretString>,
+        job: String,
+    },
+    Folder {
+        archive_path: String,
+        /// The name its picker showed, when the path does not end in it.
+        #[serde(default)]
+        name: Option<String>,
+        job: String,
+    },
 }
 
-/// The archive a request carries in `contentB64`. A request with a path reads
-/// it from the file instead.
-fn load_archive_bytes(content_b64: Option<&str>) -> Result<Vec<u8>, RpcResponse> {
-    if let Some(raw) = content_b64.map(str::trim).filter(|s| !s.is_empty()) {
-        return b64_decode(raw);
+/// The path of what was chosen, without the spaces around it.
+fn chosen_path(path: &str) -> Result<&str, RpcResponse> {
+    match path.trim() {
+        "" => Err(err("invalid_request", "source path is required".into())),
+        path => Ok(path),
     }
-    Err(err(
-        "invalid_request",
-        "archivePath or contentB64 is required".into(),
-    ))
 }
 
-fn infer_import_kind(kind: Option<&str>, archive_path: Option<&str>) -> &'static str {
-    if let Some(raw) = kind.map(str::trim).filter(|s| !s.is_empty()) {
-        if raw.eq_ignore_ascii_case("seven_zip") || raw.eq_ignore_ascii_case("7z") {
-            return "seven_zip";
-        }
-        return "store_zip";
+/// What the person said about the items that cannot be imported (`leaveOut`).
+fn blocked_items(leave_out: bool) -> BlockedItems {
+    if leave_out {
+        BlockedItems::LeaveOut
+    } else {
+        BlockedItems::Refuse
     }
-    if archive_path
-        .map(str::trim)
-        .filter(|s| s.to_ascii_lowercase().ends_with(".7z"))
-        .is_some()
-    {
-        return "seven_zip";
-    }
-    "store_zip"
 }
 
 #[derive(Debug, Deserialize)]
@@ -1106,6 +1106,16 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
     if !dest_dir.is_absolute() {
         return err("invalid_request", "destDir must be an absolute path".into());
     }
+    let archive_protection_named = match &parsed.archive_password {
+        Some(password) => !password.is_empty() && !parsed.archive_unencrypted,
+        None => parsed.archive_unencrypted,
+    };
+    if parsed.format.as_deref() == Some("seven_zip") && !archive_protection_named {
+        return err(
+            "invalid_request",
+            "a seven_zip export takes archivePassword or archiveUnencrypted".into(),
+        );
+    }
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
@@ -1115,25 +1125,16 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
         settings: parsed.include_settings,
     };
     let exported = match parsed.format.as_deref().unwrap_or("store_zip") {
-        "seven_zip" => {
-            let archive_pw = secret_bytes(parsed.archive_password.as_ref());
-            if archive_pw.is_empty() {
-                return err(
-                    "invalid_request",
-                    "archivePassword is required for seven_zip export".into(),
-                );
-            }
-            export_logical_seven_zip(
-                &root,
-                parsed.id.trim(),
-                secret_bytes(parsed.password.as_ref()),
-                archive_pw,
-                parsed.seven_zip.as_ref(),
-                include,
-                &dest_dir,
-                &parsed.job,
-            )
-        }
+        "seven_zip" => export_logical_seven_zip(
+            &root,
+            parsed.id.trim(),
+            secret_bytes(parsed.password.as_ref()),
+            parsed.archive_password.as_ref().map(SecretString::as_bytes),
+            parsed.seven_zip.as_ref(),
+            include,
+            &dest_dir,
+            &parsed.job,
+        ),
         "plain_zip" => export_plain_zip(
             &root,
             parsed.id.trim(),
@@ -1170,43 +1171,38 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn vault_import_zip(params: Value) -> RpcResponse {
-    let parsed: VaultImportZipParams = match serde_json::from_value(params) {
+/// Make a vault from the one a `.zip`, a folder, or a backup holds, which
+/// keeps its password. Answers the vault, the encrypted parts of it that were
+/// damaged there (`partsDamaged`), and the backups of it left out
+/// (`backupsLeftOut`).
+pub(super) fn vault_import_store(params: Value) -> RpcResponse {
+    let parsed: VaultImportStoreParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let path = match chosen_path(&parsed.archive_path) {
+        Ok(path) => path,
+        Err(response) => return response,
     };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let imported = if let Some(path) = parsed
-        .archive_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        import_store_from_archive_path(
-            &root,
-            parsed.settings,
-            path,
-            parsed.keep_backups,
-            &parsed.job,
-        )
-    } else {
-        match load_archive_bytes(parsed.content_b64.as_deref()) {
-            Ok(bytes) => import_store_zip(
-                &root,
-                parsed.settings,
-                &bytes,
-                parsed.keep_backups,
-                &parsed.job,
-            ),
-            Err(response) => return response,
-        }
-    };
+    let imported = import_store(
+        &root,
+        parsed.settings,
+        path,
+        parsed.name.as_deref(),
+        parsed.keep_backups,
+        &parsed.job,
+    );
     match imported {
-        Ok(id) => match vault_list_item(&root, &id) {
-            Ok(item) => ok(json!({ "vault": super::vault_list_item_json(&item) })),
+        Ok(imported) => match vault_list_item(&root, &imported.id) {
+            Ok(item) => ok(json!({
+                "vault": super::vault_list_item_json(&item),
+                "partsDamaged": imported.parts_damaged,
+                "backupsLeftOut": imported.backups_left_out,
+            })),
             Err(error) => map_core_err(error),
         },
         Err(error) => map_core_err(error),
@@ -1221,11 +1217,14 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
+    let path = match chosen_path(&parsed.archive_path) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let archive_pw = secret_bytes(parsed.archive_password.as_ref());
     let extras = ImportExtras {
         welcome: parsed
             .welcome
@@ -1233,38 +1232,20 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
             .map(super::VaultWelcomeParams::as_core),
         keep_workspace: parsed.keep_workspace,
     };
-    let imported = if let Some(path) = parsed
-        .archive_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        import_logical_seven_zip_path(
-            &root,
-            parsed.settings,
-            parsed.password.as_bytes(),
-            parsed.kdf,
-            Path::new(path),
-            archive_pw,
-            extras,
-            &parsed.job,
-        )
-    } else {
-        let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
-            Ok(bytes) => bytes,
-            Err(response) => return response,
-        };
-        import_logical_seven_zip(
-            &root,
-            parsed.settings,
-            parsed.password.as_bytes(),
-            parsed.kdf,
-            &bytes,
-            archive_pw,
-            extras,
-            &parsed.job,
-        )
-    };
+    let imported = import_logical_seven_zip_path(
+        &root,
+        parsed.settings,
+        parsed.password.as_bytes(),
+        parsed.kdf,
+        Path::new(path),
+        secret_bytes(parsed.archive_password.as_ref()),
+        extras,
+        ArchiveAnswers {
+            blocked_items: blocked_items(parsed.leave_out),
+            allow_large: parsed.allow_large,
+        },
+        &parsed.job,
+    );
     match imported {
         Ok(imported) => imported_vault_answer(&root, imported),
         Err(error) => map_core_err(error),
@@ -1273,10 +1254,10 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
 
 /// The answer of an import that filled a new vault: the vault, `leftOut`
 /// (the items left out because they could not be imported), `renamed` (the
-/// names the vault made portable), `unreadable`
-/// (files the copy had already failed to read), and `stopped` (the person
-/// stopped it). `removed` is true when that stop deleted the vault because
-/// no file got in: the answer then has no vault.
+/// names the vault made portable), `unreadable` (the files that could not be
+/// read once the copy began), `notReached` (how many files a stop kept out),
+/// and `stopped` (the person stopped it). `removed` is true when that stop
+/// deleted the vault because no file got in: the answer then has no vault.
 fn imported_vault_answer(root: &DataFolder, imported: ImportedVault) -> RpcResponse {
     match vault_list_item(root, &imported.id) {
         Ok(item) => ok(json!({
@@ -1316,6 +1297,10 @@ pub(super) fn vault_import_files_zip(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
+    let path = match chosen_path(&parsed.archive_path) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
@@ -1327,43 +1312,25 @@ pub(super) fn vault_import_files_zip(params: Value) -> RpcResponse {
             .map(super::VaultWelcomeParams::as_core),
         keep_workspace: parsed.keep_workspace,
     };
-    let path = parsed
-        .archive_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let imported = if let Some(path) = path {
-        import_logical_files_zip_path(
-            &root,
-            parsed.settings,
-            parsed.password.as_bytes(),
-            parsed.kdf,
-            Path::new(path),
-            extras,
-            &parsed.job,
-        )
-    } else {
-        match load_archive_bytes(parsed.content_b64.as_deref()) {
-            Ok(bytes) => import_logical_files_zip(
-                &root,
-                parsed.settings,
-                parsed.password.as_bytes(),
-                parsed.kdf,
-                &bytes,
-                extras,
-                &parsed.job,
-            ),
-            Err(response) => return response,
-        }
-    };
+    let imported = import_logical_files_zip_path(
+        &root,
+        parsed.settings,
+        parsed.password.as_bytes(),
+        parsed.kdf,
+        Path::new(path),
+        extras,
+        ArchiveAnswers {
+            blocked_items: blocked_items(parsed.leave_out),
+            allow_large: parsed.allow_large,
+        },
+        &parsed.job,
+    );
     match imported {
         Ok(imported) => imported_vault_answer(&root, imported),
         Err(error) => map_core_err(error),
     }
 }
 
-/// Answers as every import that fills a new vault ([`imported_vault_answer`]);
-/// `leftOut` counts only when `leaveOut` asked for that.
 pub(super) fn vault_import_os_path(params: Value) -> RpcResponse {
     let parsed: VaultImportOsPathParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -1372,18 +1339,13 @@ pub(super) fn vault_import_os_path(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
-    let path = parsed.archive_path.trim();
-    if path.is_empty() {
-        return err("invalid_request", "source path is required".into());
-    }
+    let path = match chosen_path(&parsed.archive_path) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
-    };
-    let blocked_items = if parsed.leave_out {
-        BlockedItems::LeaveOut
-    } else {
-        BlockedItems::Refuse
     };
     match import_logical_os_path(
         &root,
@@ -1395,7 +1357,7 @@ pub(super) fn vault_import_os_path(params: Value) -> RpcResponse {
             .welcome
             .as_ref()
             .map(super::VaultWelcomeParams::as_core),
-        blocked_items,
+        blocked_items(parsed.leave_out),
         &parsed.job,
     ) {
         Ok(imported) => imported_vault_answer(&root, imported),
@@ -1466,18 +1428,13 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
-    let source = parsed.source.trim();
-    if source.is_empty() {
-        return err("invalid_request", "source path is required".into());
-    }
+    let source = match chosen_path(&parsed.source) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
-    };
-    let blocked_items = if parsed.leave_out {
-        BlockedItems::LeaveOut
-    } else {
-        BlockedItems::Refuse
     };
     let chosen = ChosenItem {
         path: Path::new(source),
@@ -1488,7 +1445,7 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
         &parsed.id,
         parsed.password.as_bytes(),
         chosen,
-        blocked_items,
+        blocked_items(parsed.leave_out),
         parsed.backup,
         &parsed.job,
     ) {
@@ -1513,116 +1470,73 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
     }
 }
 
+/// Examine what the person chose before a vault is made from it
+/// ([`import_probe_json`]). `ok` is false only for a `.7z` the password does
+/// not open.
 pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
     let parsed: VaultImportProbeParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
+    let (VaultImportProbeParams::Zip { archive_path }
+    | VaultImportProbeParams::SevenZip { archive_path, .. }
+    | VaultImportProbeParams::Folder { archive_path, .. }) = &parsed;
+    let path = match chosen_path(archive_path) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let kind = infer_import_kind(parsed.kind.as_deref(), parsed.archive_path.as_deref());
-    let archive_pw = secret_bytes(parsed.archive_password.as_ref());
-    let path = parsed
-        .archive_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let probed = if kind == "seven_zip" {
-        let Some(job) = parsed.job.as_deref() else {
-            return err(
-                "invalid_request",
-                "a .7z password test requires a job".into(),
-            );
-        };
-        if let Some(path) = path {
-            probe_logical_seven_zip_path(&root, Path::new(path), archive_pw, job)
-        } else {
-            let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
-                Ok(bytes) => bytes,
-                Err(response) => return response,
+    let probed = match &parsed {
+        VaultImportProbeParams::Zip { .. } => probe_import_zip(&root, path),
+        VaultImportProbeParams::SevenZip {
+            archive_password,
+            job,
+            ..
+        } => probe_logical_seven_zip_path(
+            &root,
+            Path::new(path),
+            secret_bytes(archive_password.as_ref()),
+            job,
+        ),
+        VaultImportProbeParams::Folder { name, job, .. } => {
+            let chosen = ChosenItem {
+                path: Path::new(path),
+                name: name.as_deref(),
             };
-            probe_logical_seven_zip(&root, &bytes, archive_pw, job)
-        }
-        .map(|probe| (probe.settings, probe.vault_name, 0))
-    } else if let Some(path) = path {
-        if parse_backup_import_path(path).is_none() {
-            match probe_import_zip_path(Path::new(path)) {
-                Ok(probe) if probe.class == ZipImportClass::Files => {
-                    return ok(files_zip_probe_body(&probe))
-                }
-                Ok(_) => {}
-                Err(error) => return map_core_err(error),
-            }
-        }
-        read_import_zip_settings(&root, path)
-            .map(|store| (store.settings, store.vault_name, store.backups))
-    } else {
-        let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
-            Ok(bytes) => bytes,
-            Err(response) => return response,
-        };
-        match probe_import_zip_bytes(&bytes) {
-            Ok(probe) if probe.class == ZipImportClass::Files => {
-                return ok(files_zip_probe_body(&probe))
-            }
-            Ok(_) => read_import_zip_bytes_settings(&bytes)
-                .map(|store| (store.settings, store.vault_name, store.backups)),
-            Err(error) => return map_core_err(error),
+            probe_import_folder(chosen, job)
         }
     };
     match probed {
-        Ok((settings, vault_name, backups)) => {
-            let mut body = probe_ok_body(kind, &settings, vault_name.as_deref());
-            if backups > 0 {
-                body["backupCount"] = json!(backups);
-            }
-            ok(body)
-        }
-        Err(upriv_core::UprivError::WrongPassword) => ok(json!({ "ok": false, "kind": kind })),
-        Err(error @ upriv_core::UprivError::FileTooNew { .. }) => map_core_err(error),
-        Err(error) if kind == "seven_zip" => map_core_err(error),
-        Err(_) => ok(json!({ "ok": false, "kind": kind })),
+        Ok(probe) => ok(import_probe_json(&probe)),
+        Err(UprivError::WrongPassword) => ok(json!({ "ok": false })),
+        Err(error) => map_core_err(error),
     }
 }
 
-/// A `.zip` of readable files, with what its `.upriv-meta/` carries.
-fn files_zip_probe_body(probe: &ImportZipProbe) -> Value {
-    let mut body = probe_ok_body("files_zip", &probe.settings, probe.vault_name.as_deref());
-    body["carriesWorkspace"] = json!(probe.workspace);
-    body
-}
-
-/// `vaultName` is the vault's own name, when the file knows it: an export's
-/// vault folder, or the name a backup's settings hold. `settingsTooNew` when
-/// the settings it carries are a newer Upriv's, which the wizard does not use.
-fn probe_ok_body(
-    kind: &str,
-    settings: &upriv_core::CarriedSettings,
-    vault_name: Option<&str>,
-) -> Value {
-    let mut body = json!({ "ok": true, "kind": kind });
-    if let Some(name) = vault_name {
-        body["vaultName"] = json!(name);
-    }
-    if settings.too_new() {
-        body["settingsTooNew"] = json!(true);
-    }
-    let Some(parsed) = settings.read() else {
-        return body;
-    };
-    if let Ok(mut value) = serde_json::to_value(&parsed.config) {
-        if let Some(security) = value
-            .get_mut("security")
-            .and_then(|item| item.as_object_mut())
-        {
-            security.remove("password_changed_at");
-        }
-        body["settings"] = value;
-    }
-    if let Some(cost) = parsed.kdf {
-        body["kdf"] = json!(cost);
+/// What a probe found: `kind` (what was chosen is), the vault's own name when
+/// it shows one (`vaultName`), the settings it carries and the unlock effort
+/// beside them (`settings`, `kdf`), or `settingsTooNew` when they are a newer
+/// Upriv's, which the wizard does not use; whether it carries a file manager
+/// layout (`carriesWorkspace`); the backups a vault brings (`backupCount`) and
+/// what was chosen with it that is not its own (`otherItems`); and why files
+/// that hold a vault go in as files (`note`).
+fn import_probe_json(probe: &ImportProbe) -> Value {
+    let mut body = json!({
+        "ok": true,
+        "kind": probe.kind.as_str(),
+        "vaultName": probe.vault_name,
+        "settingsTooNew": probe.settings.too_new(),
+        "carriesWorkspace": probe.workspace,
+        "backupCount": probe.backups,
+        "otherItems": probe.other_items,
+        "note": probe.note.map(ImportNote::as_str),
+    });
+    if let Some(carried) = probe.settings.read() {
+        body["settings"] = json!(carried.config);
+        body["kdf"] = json!(carried.kdf);
     }
     body
 }
@@ -1748,7 +1662,7 @@ pub(super) fn backup_destinations(params: Value) -> RpcResponse {
         Err(response) => return response,
     };
     match upriv_core::backup_destinations(&root, parsed.id.trim()) {
-        Ok(paths) => ok(json!(paths)),
+        Ok(destinations) => ok(json!(destinations)),
         Err(error) => map_core_err(error),
     }
 }
@@ -1851,5 +1765,99 @@ mod file_buffer_tests {
             "id":"fixture", "path":"/note", "offset":0, "contentB64":"AP8B!!"
         }));
         assert_eq!(invalid.error.unwrap().code, "invalid_request");
+    }
+}
+
+#[cfg(test)]
+mod import_probe_tests {
+    use upriv_core::{CarriedSettings, EmbeddedVaultSettings, ImportProbeKind};
+
+    use super::*;
+
+    fn nothing_carried(kind: ImportProbeKind) -> ImportProbe {
+        ImportProbe {
+            kind,
+            settings: CarriedSettings::None,
+            vault_name: None,
+            workspace: false,
+            backups: 0,
+            other_items: 0,
+            note: None,
+        }
+    }
+
+    #[test]
+    fn a_vault_answers_its_name_its_settings_and_what_was_chosen_with_it() {
+        let config: VaultConfig = serde_json::from_value(json!({
+            "vault": { "id": "notes", "display_name": "My notes", "order": 1 },
+            "storage": { "mode": "encrypted" }
+        }))
+        .unwrap();
+        let effort = json!({ "memoryMib": 256, "passes": 8 });
+        let carried = EmbeddedVaultSettings {
+            config: config.clone(),
+            kdf: serde_json::from_value(effort.clone()).unwrap(),
+        };
+        let body = import_probe_json(&ImportProbe {
+            settings: CarriedSettings::Read(Box::new(carried)),
+            vault_name: Some("My notes".into()),
+            backups: 2,
+            other_items: 3,
+            ..nothing_carried(ImportProbeKind::Store)
+        });
+        assert_eq!(
+            body,
+            json!({
+                "ok": true,
+                "kind": "store",
+                "vaultName": "My notes",
+                "settingsTooNew": false,
+                "carriesWorkspace": false,
+                "backupCount": 2,
+                "otherItems": 3,
+                "note": null,
+                "settings": config,
+                "kdf": effort,
+            })
+        );
+    }
+
+    #[test]
+    fn files_answer_why_a_vault_they_hold_goes_in_as_files() {
+        for (kind, note, wire) in [
+            (
+                ImportProbeKind::Folder,
+                ImportNote::SeveralVaults,
+                ["folder", "several_vaults"],
+            ),
+            (
+                ImportProbeKind::FilesZip,
+                ImportNote::DataFolder,
+                ["files_zip", "data_folder"],
+            ),
+            (
+                ImportProbeKind::SevenZip,
+                ImportNote::VaultIn7z,
+                ["seven_zip", "vault_in_7z"],
+            ),
+        ] {
+            let body = import_probe_json(&ImportProbe {
+                note: Some(note),
+                ..nothing_carried(kind)
+            });
+            assert_eq!([&body["kind"], &body["note"]], wire);
+        }
+    }
+
+    #[test]
+    fn settings_a_newer_upriv_wrote_are_named_and_left_out() {
+        let body = import_probe_json(&ImportProbe {
+            settings: CarriedSettings::TooNew,
+            workspace: true,
+            ..nothing_carried(ImportProbeKind::FilesZip)
+        });
+        assert_eq!(body["settingsTooNew"], true);
+        assert_eq!(body["carriesWorkspace"], true);
+        assert!(body.get("settings").is_none() && body.get("kdf").is_none());
     }
 }

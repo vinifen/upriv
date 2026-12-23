@@ -5,7 +5,6 @@ import {
   vaultConfigEditAllowed,
   requireVaultConfigEditLockedI18nKey,
   type ImportIntoChoice,
-  type ImportIntoRetry,
   type ImportIntoSource,
   type VaultListItem,
   type VaultPipelineListStatus,
@@ -31,18 +30,18 @@ interface ImportIntoVaultModalProps {
   pipelineListStatus: VaultPipelineListStatus;
   /** The import into a vault the list runs, if any. */
   job: ImportIntoJob | null;
-  /** What the window opens with after core refused its password. */
-  retry: ImportIntoRetry | null;
+  /** Why core refused the password the last import used, until it is edited. */
+  passwordError: string | null;
+  onPasswordEdited: () => void;
   onClose: () => void;
-  /** Start the import; the list closes the window. False when another import runs. */
+  /** Start the import. False when another import runs. */
   onImport: (vault: VaultListItem, choice: ImportIntoChoice, password: string) => boolean;
   onStop: () => void;
 }
 
 /**
  * The Import into vault window, from Import in the row's More options. Each opening starts with
- * nothing typed or chosen, and the switch as the vault's backups are; after a
- * refused password it keeps what was chosen and marks the field.
+ * nothing typed or chosen, and the switch as the vault's backups are.
  */
 export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalProps) {
   if (!vault) return null;
@@ -51,15 +50,17 @@ export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalPr
 
 /**
  * The vault's password, above the choice, what to import, where it lands,
- * and Back up when it ends. Import starts the job, which the list owns, and
- * the window closes; opened again while it runs, the window shows it with
- * Stop, which keeps what got in.
+ * and Back up when it ends. Import starts the job, which the list owns: the
+ * window shows it with Stop, which keeps what got in, and the list closes the
+ * window when it ends. A refused password comes back to the field, with what
+ * was chosen. Closed meanwhile, the import keeps running.
  */
 function ImportIntoVaultWindow({
   vault,
   pipelineListStatus,
   job,
-  retry,
+  passwordError,
+  onPasswordEdited,
   onClose,
   onImport,
   onStop,
@@ -69,17 +70,11 @@ function ImportIntoVaultWindow({
   const createVaultService = useCreateVaultService();
   const passwordId = useId();
   const sourceId = useId();
-  const kept = retry?.vaultId === vault.id ? retry : null;
   /** Why the last pick failed; `null` once a pick answers. */
   const [pickError, setPickError] = useState<I18nKey | null>(null);
   const [password, setPassword] = useState("");
-  const [passwordError, setPasswordError] = useState(kept?.errorKey ?? null);
-  const [source, setSource] = useState<ImportIntoSource | null>(kept?.choice.source ?? null);
-  const [backup, setBackup] = useImportIntoBackup(
-    vaultService,
-    vault.id,
-    kept?.choice.backup ?? null,
-  );
+  const [source, setSource] = useState<ImportIntoSource | null>(null);
+  const [backup, setBackup] = useImportIntoBackup(vaultService, vault.id);
 
   const running = job?.vaultId === vault.id ? job : null;
   const blocked = !vaultConfigEditAllowed("action.import_into", vault, pipelineListStatus);
@@ -169,7 +164,7 @@ function ImportIntoVaultWindow({
               aria-errormessage={passwordError ? `${passwordId}-error` : undefined}
               onChange={(event) => {
                 setPassword(event.target.value);
-                setPasswordError(null);
+                onPasswordEdited();
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") submit();
@@ -182,7 +177,7 @@ function ImportIntoVaultWindow({
                 role="alert"
                 className="text-xs text-on-error-container"
               >
-                {t(passwordError)}
+                {passwordError}
               </p>
             ) : null}
           </SettingsField>

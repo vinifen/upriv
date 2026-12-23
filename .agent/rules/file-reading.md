@@ -41,6 +41,15 @@ Every settings file starts with its title line, then:
 # Upriv renames the file with .corrupt and starts over.
 ```
 
+The `config.toml` a copy of a vault carries (in a store `.zip`, a backup, or a `.upriv-meta/`) has its own warning:
+
+```
+# Written by Upriv. A copy of the vault's settings, read when a vault is made
+# from it. Lines that cannot be read are left out.
+```
+
+A comment inside a file sits right above the section it explains: the two folder lists of `settings.toml`, and `[storage]` of a vault's own `config.toml` (never a copy's). That section is written on its own, after its comment (`SettingsBody`); nothing looks for a section's title in finished text.
+
 Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv settings of this vault.` (`config.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them.
 
 ## `format_version`
@@ -58,7 +67,7 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 
 - `<name>.tmp.<pid>.<nonce>`: one atomic write not finished. The first write of `<name>` in a run removes the ones another process left; in a mode that overwrites, a header's or an index's is erased first.
 - `<name>.old.<pid>.<nonce>`: a replaced header or index file waiting for its overwrite (Windows and storage-access folders).
-- On Linux and macOS every file Upriv makes is owner-only (`0600`); only a file the person takes out (a store `.zip`, a `.7z`, a backup export, Export data folder) takes the system's mode (`File::create_shared`).
+- On Linux and macOS every file Upriv makes is owner-only (`0600`); only an encrypted file the person takes out (a store `.zip`, a `.7z` with a password, a backup export, Export data folder) takes the system's mode (`File::create_shared`).
 - Times inside files are RFC 3339 UTC with milliseconds, under keys ending in `_at`. The compact `YYYYMMDDHHmmss` stamp appears only in file names.
 
 ## Do not

@@ -6,14 +6,12 @@ import {
   JobStopButton,
   Modal,
   PasswordInput,
-  Toast,
 } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
-import { useErrorToast } from "@/hooks/useErrorToast";
 import { useRevealWhen } from "@/hooks/useRevealWhen";
 import {
   useOperationLimit,
-  usePasswordWeakness,
+  usePasswordWeaknesses,
   useVaultChangeScreens,
   type PasswordChangeJob,
   type PasswordChangeOutcome,
@@ -21,7 +19,6 @@ import {
   type KdfChangeOutcome,
   type StorageChangeJob,
   type StorageChangeOutcome,
-  type VaultChangeMade,
 } from "@upriv/shared/react";
 import { hereDevice, useDeviceInfo } from "@upriv/shared/react";
 import { useDeviceService, useVaultService } from "@/platform/services";
@@ -73,9 +70,7 @@ import {
   displayNameTaken,
   NO_VAULT_GROUPS,
   isVaultInHiddenGroup,
-  isHiddenGroup,
   resolveVaultListStatus,
-  selectedGroupIdAfterAssignment,
   normalizeVaultSettingsConfig,
   peekVaultSettings,
   vaultSettingsEqual,
@@ -94,8 +89,6 @@ import {
   jobStepCopy,
 } from "@upriv/shared";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
-
-const SAVED_INDICATOR_MS = 1500;
 
 /** A Save still in flight, or one that failed, which the window shows again on reopen. */
 type PendingSave = {
@@ -125,8 +118,8 @@ interface VaultSettingsModalProps {
     vaultId: string,
     assignment: CreateVaultGroupAssignment,
   ) => Promise<void> | void;
-  /** List toast. A save or a change can finish after this modal closes. */
-  onNotice?: (message: string) => void;
+  /** List toast: what a save did, and why one failed after this window closed. */
+  onNotice: (message: string, durationMs?: number) => void;
   /** The password change or Finish in flight; the list owns it. */
   passwordJob?: PasswordChangeJob | null;
   /** How the last password change or Finish ended. */
@@ -160,7 +153,7 @@ export function VaultSettingsModal({
   onVaultSettingsSaved,
   onPersistBusyChange,
   onCommitGroupAssignment,
-  onNotice,
+  onNotice: notice,
   passwordJob = null,
   passwordOutcome = null,
   onChangePassword,
@@ -176,17 +169,6 @@ export function VaultSettingsModal({
   onStopStorageChange,
 }: VaultSettingsModalProps) {
   const { t } = useTranslation();
-  const { toast, dismiss, showError, show } = useErrorToast();
-  const onNoticeRef = useRef(onNotice);
-  onNoticeRef.current = onNotice;
-  const notice = useCallback(
-    (message: string) => {
-      const report = onNoticeRef.current;
-      if (report) report(message);
-      else show(message);
-    },
-    [show],
-  );
   const {
     settings: appSettings,
     showHiddenVaultsSession,
@@ -206,7 +188,6 @@ export function VaultSettingsModal({
   const [draft, setDraft] = useState<VaultSettingsConfig | null>(null);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [savedVisible, setSavedVisible] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [newGroupName, setNewGroupName] = useState("");
   const [sectionBusy, setSectionBusy] = useState(false);
@@ -222,7 +203,6 @@ export function VaultSettingsModal({
   openRef.current = open;
   vaultIdRef.current = vaultId;
 
-  const savedHideRef = useRef<ReturnType<typeof setTimeout>>();
   const openedForVaultRef = useRef<string | null>(null);
   const draftTouchedRef = useRef(false);
   const [seededFor, setSeededFor] = useState<string | null>(null);
@@ -295,38 +275,6 @@ export function VaultSettingsModal({
     setSaveConfirmOpen(false);
   }, []);
 
-  /** A change made for this vault: the window's copy of its settings follows. */
-  const followChange = (change: VaultChangeMade) => {
-    if (change.area === "storage") {
-      if (!config) return;
-      replaceConfig({ ...config, storage: change.storage });
-      setDraft((current) => (current ? { ...current, storage: change.storage } : current));
-      return;
-    }
-    // The change stamps `password_changed_at`.
-    void vaultService
-      .getSettings(change.vaultId)
-      .then((fresh) => {
-        if (!fresh || !openRef.current || vaultIdRef.current !== change.vaultId) return;
-        const normalized = normalizeVaultSettingsConfig(fresh);
-        replaceConfig(normalized);
-        setDraft((current) =>
-          current
-            ? {
-                ...current,
-                security: {
-                  ...current.security,
-                  password_changed_at: normalized.security.password_changed_at,
-                },
-              }
-            : current,
-        );
-      })
-      .catch(() => {
-        // The password already changed. A settings refresh must not hide that.
-      });
-  };
-
   const changes = useVaultChangeScreens({
     open,
     vaultId,
@@ -359,7 +307,6 @@ export function VaultSettingsModal({
     errorKey: (error) => desktopErrorI18nKey(error, "error.settings_save_failed"),
     notice,
     dismissConfirm: dismissFooterConfirm,
-    onChanged: followChange,
   });
   const { password: passwordScreen, kdf: kdfScreen, storage: storageScreen } = changes;
   /** A change starting here brings its progress into view. */
@@ -377,7 +324,7 @@ export function VaultSettingsModal({
     () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
     [vault?.displayName],
   );
-  const passwordWeakness = usePasswordWeakness(
+  const passwordWeaknesses = usePasswordWeaknesses(
     passwordScreen.fields.newPassword,
     vaultText,
     passwordScreen.fields.currentPassword,
@@ -419,7 +366,6 @@ export function VaultSettingsModal({
       openedForVaultRef.current = null;
       setSaveConfirmOpen(false);
       setDiscardConfirmOpen(false);
-      setSavedVisible(false);
       setSelectedGroupId("");
       setNewGroupName("");
       setLoadTimedOut(false);
@@ -429,16 +375,6 @@ export function VaultSettingsModal({
   useEffect(() => {
     if (!areaDirty) setSaveConfirmOpen(false);
   }, [areaDirty]);
-
-  useEffect(() => {
-    return () => clearTimeout(savedHideRef.current);
-  }, []);
-
-  const flashSaved = useCallback(() => {
-    setSavedVisible(true);
-    clearTimeout(savedHideRef.current);
-    savedHideRef.current = setTimeout(() => setSavedVisible(false), SAVED_INDICATOR_MS);
-  }, []);
 
   const persistPreferences = useCallback(
     async (next: VaultSettingsConfig) => {
@@ -470,18 +406,16 @@ export function VaultSettingsModal({
           toSave.vault.display_name !== normalizeStoredName(baseline.vault.display_name);
         if (nameDirty) {
           if (displayNameTaken(toSave.vault.display_name, otherDisplayNames)) {
-            show(t("vault.create.error.duplicate"));
+            failure = t("vault.create.error.duplicate");
             return;
           }
           const validation = validateDisplayName(toSave.vault.display_name);
           if (validation) {
-            show(
-              t(
-                displayNameErrorI18nKey(validation),
-                validation === "too_long"
-                  ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) }
-                  : undefined,
-              ),
+            failure = t(
+              displayNameErrorI18nKey(validation),
+              validation === "too_long"
+                ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) }
+                : undefined,
             );
             return;
           }
@@ -523,11 +457,7 @@ export function VaultSettingsModal({
           }
         }
         const otherDirty = !vaultSettingsEqualIgnoringIdentity(baseline, toSave);
-        if (!nameDirty && !otherDirty) {
-          if (generation !== sectionBusyGenRef.current) return;
-          setSaveConfirmOpen(false);
-          return;
-        }
+        if (!nameDirty && !otherDirty) return;
         let left: string | null = null;
         if (otherDirty) {
           // This device's unlocked folder group keeps its rows while the vault is not quiet.
@@ -547,16 +477,10 @@ export function VaultSettingsModal({
           if (left) notice(left);
           return;
         }
-        if (!showing()) {
-          const saved = t("toast.settings_saved_for", { name: toSave.vault.display_name });
-          notice([saved, left].filter(Boolean).join(" "));
-          return;
-        }
-        if (left) notice(left);
-        replaceConfig(toSave);
-        setDraft(toSave);
-        flashSaved();
-        setSaveConfirmOpen(false);
+        const saved = t("toast.settings_saved_for", { name: toSave.vault.display_name });
+        if (left) notice(`${saved} ${left}`, 8000);
+        else notice(saved);
+        if (showing()) onClose();
       } catch (error) {
         if (renamedIdentity) {
           onVaultSettingsSaved?.(
@@ -570,8 +494,7 @@ export function VaultSettingsModal({
         }
         if (generation !== sectionBusyGenRef.current) return;
         failure = t(desktopErrorI18nKey(error, "error.settings_save_failed"));
-        if (showing()) showError(error, "error.settings_save_failed");
-        else notice(failure);
+        if (!showing()) notice(failure);
       } finally {
         onPersistBusyChange?.(null);
         submitInFlightRef.current = false;
@@ -595,12 +518,10 @@ export function VaultSettingsModal({
       onVaultSettingsSaved,
       onPersistBusyChange,
       notice,
-      showError,
-      show,
+      onClose,
       t,
       otherDisplayNames,
       vaultService,
-      flashSaved,
       unlockedLocked,
     ],
   );
@@ -622,28 +543,14 @@ export function VaultSettingsModal({
         : selectedGroupId
           ? { kind: "existing", groupId: selectedGroupId }
           : { kind: "none" };
-      const nextSelectedId = selectedGroupIdAfterAssignment(
-        assignment,
-        groupsRef.current.map((group) => group.id),
-      );
       await onCommitGroupAssignment?.(forId, assignment);
       if (generation !== sectionBusyGenRef.current) return;
-      if (!showing()) {
-        notice(t("toast.settings_saved_for", { name }));
-        return;
-      }
-      setNewGroupName("");
-      setSelectedGroupId(nextSelectedId);
-      if (nextSelectedId && isHiddenGroup(groupsRef.current, nextSelectedId)) {
-        lockDraftHidden();
-      }
-      flashSaved();
-      setSaveConfirmOpen(false);
+      notice(t("toast.settings_saved_for", { name }));
+      if (showing()) onClose();
     } catch (error) {
       if (generation !== sectionBusyGenRef.current) return;
       failure = t(desktopErrorI18nKey(error, "error.settings_save_failed"));
-      if (showing()) showError(error, "error.settings_save_failed");
-      else notice(failure);
+      if (!showing()) notice(failure);
     } finally {
       submitInFlightRef.current = false;
       if (generation === sectionBusyGenRef.current) {
@@ -659,10 +566,8 @@ export function VaultSettingsModal({
     selectedGroupId,
     onCommitGroupAssignment,
     notice,
-    showError,
+    onClose,
     t,
-    flashSaved,
-    lockDraftHidden,
   ]);
 
   const submitLimit = useOperationLimit(sectionBusy);
@@ -676,15 +581,18 @@ export function VaultSettingsModal({
   }, [loadLimit.timedOut, settingsLoading, invalidateLoad]);
 
   useEffect(() => {
-    if (!submitLimit.timedOut) return;
+    if (!submitLimit.timedOut || !sectionBusy) return;
     sectionBusyGenRef.current += 1;
     submitInFlightRef.current = false;
     setSectionBusy(false);
-    setPendingSave(null);
-    if (!renameCommittedRef.current) {
-      notice(t("error.operation_timed_out"));
+    if (!pendingSave || renameCommittedRef.current) {
+      setPendingSave(null);
+      return;
     }
-  }, [submitLimit.timedOut, notice, t]);
+    const failure = t("error.operation_timed_out");
+    setPendingSave({ ...pendingSave, failure });
+    if (!openRef.current || vaultIdRef.current !== pendingSave.vaultId) notice(failure);
+  }, [submitLimit.timedOut, sectionBusy, pendingSave, notice, t]);
 
   const formConfig = draft ?? config;
   if (open && vaultId && seededFor !== vaultId) {
@@ -702,11 +610,21 @@ export function VaultSettingsModal({
     setSeededFor(null);
   }
 
+  /** An edit: why the last save of this vault failed no longer fits what the window shows. */
+  const clearSaveFailure = useCallback(() => {
+    setPendingSave((current) =>
+      current && current.failure !== null && current.vaultId === vaultIdRef.current
+        ? null
+        : current,
+    );
+  }, []);
+
   const patchDraft = useCallback(
     <S extends keyof VaultSettingsConfig>(section: S, patch: Partial<VaultSettingsConfig[S]>) => {
       draftTouchedRef.current = true;
       setDiscardConfirmOpen(false);
       setSaveConfirmOpen(false);
+      clearSaveFailure();
       setDraft((current) => {
         if (!current) return current;
 
@@ -726,7 +644,7 @@ export function VaultSettingsModal({
         };
       });
     },
-    [displayNameLocked, unlockedLocked, unlockedConfirmLocked],
+    [clearSaveFailure, displayNameLocked, unlockedLocked, unlockedConfirmLocked],
   );
 
   const resetActiveAreaDraft = () => {
@@ -772,6 +690,7 @@ export function VaultSettingsModal({
   const handleDiscardConfirmed = () => {
     if (sectionBusy) return;
     resetActiveAreaDraft();
+    clearSaveFailure();
     setDiscardConfirmOpen(false);
     handleCloseModal();
   };
@@ -821,10 +740,12 @@ export function VaultSettingsModal({
     if (!activeArea || sectionBusy) return;
     if (activeArea === "preferences") {
       if (!draft || !preferencesDirty || listsBlocked) return;
+      dismissFooterConfirm();
       void persistPreferences(draft);
       return;
     }
     if (activeArea === "group") {
+      dismissFooterConfirm();
       void persistGroupAssignment();
       return;
     }
@@ -864,7 +785,7 @@ export function VaultSettingsModal({
       : t("modal.settings.save_confirm");
 
   // While a change runs its progress takes the screen's place, as an export's
-  // does, and the window shows it; once it ends, its report takes the place.
+  // does, and the window shows it; once it ends, the list closes the window.
   const changeProgress = changeJobHere ? (
     <div ref={changeProgressRef} className="space-y-1.5">
       <JobProgressBar
@@ -890,8 +811,6 @@ export function VaultSettingsModal({
             <p className="text-on-surface-variant">{t("modal.settings.discard_confirm")}</p>
           ) : saveConfirmOpen ? (
             <p className="text-on-surface-variant">{confirmCopy}</p>
-          ) : savedVisible ? (
-            <p className="text-vault-open">{t("modal.settings.saved")}</p>
           ) : sectionBusy && pendingSave !== null && submitLimit.visible ? (
             <p className="text-on-surface-variant" role="status">
               {savingHere ? t("modal.settings.saving") : t("modal.settings.saving_other")}
@@ -983,10 +902,12 @@ export function VaultSettingsModal({
                 setSelectedGroupId(groupId);
                 setNewGroupName("");
                 dismissFooterConfirm();
+                clearSaveFailure();
               }}
               onNewGroupNameChange={(name) => {
                 setNewGroupName(name);
                 dismissFooterConfirm();
+                clearSaveFailure();
               }}
             />
           </div>
@@ -1059,7 +980,6 @@ export function VaultSettingsModal({
               changeProgress
             ) : activeArea === "password" ? (
               <div className="space-y-3">
-                <ChangeReportLines lines={passwordScreen.report} />
                 {passwordScreen.mode === "finish" ? (
                   <>
                     <p className="text-sm leading-relaxed text-on-surface-variant">
@@ -1105,7 +1025,7 @@ export function VaultSettingsModal({
                     <VaultChangePasswordFields
                       key={vaultId}
                       fields={passwordScreen.fields}
-                      weakness={passwordWeakness}
+                      weaknesses={passwordWeaknesses}
                       vaultText={vaultText}
                       backUpFirst={passwordScreen.backUpFirst}
                       onBackUpFirstChange={passwordScreen.setBackUpFirst}
@@ -1119,57 +1039,35 @@ export function VaultSettingsModal({
               </div>
             ) : activeArea === "kdf" ? (
               kdfScreen.fields && kdfScreen.current !== undefined ? (
-                <div className="space-y-3">
-                  <ChangeReportLines lines={kdfScreen.report} />
-                  <VaultChangeKdfFields
-                    current={kdfScreen.current}
-                    blocked={changeBlocked}
-                    fields={kdfScreen.fields}
-                    passwordFieldError={kdfScreen.passwordFieldError}
-                    onChange={kdfScreen.edit}
-                    error={kdfScreen.formError}
-                  />
-                </div>
+                <VaultChangeKdfFields
+                  current={kdfScreen.current}
+                  blocked={changeBlocked}
+                  fields={kdfScreen.fields}
+                  passwordFieldError={kdfScreen.passwordFieldError}
+                  onChange={kdfScreen.edit}
+                  error={kdfScreen.formError}
+                />
               ) : (
                 // The list row has not read the header's cost yet.
                 <ContentSkeleton label={t("modal.info.loading")} />
               )
             ) : activeArea === "storage" && storageScreen.fields && storageScreen.current ? (
-              <div className="space-y-3">
-                <ChangeReportLines lines={storageScreen.report} />
-                <VaultChangeStorageFields
-                  vaultId={vault.id}
-                  current={storageScreen.current}
-                  blocked={changeBlocked}
-                  fields={storageScreen.fields}
-                  passwordFieldError={storageScreen.passwordFieldError}
-                  onChange={storageScreen.edit}
-                  error={storageScreen.formError}
-                />
-              </div>
+              <VaultChangeStorageFields
+                vaultId={vault.id}
+                current={storageScreen.current}
+                blocked={changeBlocked}
+                fields={storageScreen.fields}
+                passwordFieldError={storageScreen.passwordFieldError}
+                onChange={storageScreen.edit}
+                error={storageScreen.formError}
+              />
             ) : null}
           </>
         ) : (
           <ContentSkeleton label={t("modal.info.loading")} />
         )}
       </div>
-      {/* A portal: it shows above this window. */}
-      <Toast toast={toast} onDismiss={dismiss} />
     </Modal>
-  );
-}
-
-/** What the last change of this screen did, once it ended. */
-function ChangeReportLines({ lines }: { lines: string[] | null }) {
-  if (!lines || lines.length === 0) return null;
-  return (
-    <div className="space-y-1 rounded-lg bg-surface-container-high p-3" role="status">
-      {lines.map((line) => (
-        <p key={line} className="text-sm leading-relaxed text-on-surface">
-          {line}
-        </p>
-      ))}
-    </div>
   );
 }
 

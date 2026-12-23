@@ -17,6 +17,13 @@ describe("fileTabMenuItems", () => {
     ]);
   });
 
+  it("keeps only delete under More options", () => {
+    const waiting = fileTabMenuItems(["/a.md", "/b.md"], { ...clean, dirty: true, dirtyCount: 2 })
+      .filter((item) => item.more)
+      .map((item) => item.id);
+    expect(waiting).toEqual(["delete"]);
+  });
+
   it("hides the bulk close items when only one tab is open", () => {
     expect(ids(["/a.md"])).toEqual(["close", "rename", "delete"]);
   });

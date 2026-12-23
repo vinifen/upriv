@@ -29,6 +29,48 @@ export const CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED: Readonly<
   vaultPasswordChoice: "archive",
 };
 
+/**
+ * What an import holds before core has looked into the chosen file or folder,
+ * with the switches that answer what it finds. A new draft starts here, and so
+ * does each new choice.
+ */
+export const CREATE_VAULT_IMPORT_UNREAD: Readonly<
+  Pick<
+    CreateVaultDraft,
+    | "importLayout"
+    | "importVaultName"
+    | "importOtherItems"
+    | "importNote"
+    | "importRejected"
+    | "importProbeFailed"
+    | "importTooNew"
+    | "importCarriesWorkspace"
+    | "importCarriesSettings"
+    | "importSettingsTooNew"
+    | "importBackupCount"
+    | "importVaultOnly"
+    | "importKeepWorkspace"
+    | "importKeepSettings"
+    | "importKeepBackups"
+  >
+> = {
+  importLayout: null,
+  importVaultName: null,
+  importOtherItems: 0,
+  importNote: null,
+  importRejected: false,
+  importProbeFailed: false,
+  importTooNew: false,
+  importCarriesWorkspace: false,
+  importCarriesSettings: false,
+  importSettingsTooNew: false,
+  importBackupCount: 0,
+  importVaultOnly: true,
+  importKeepWorkspace: true,
+  importKeepSettings: true,
+  importKeepBackups: true,
+};
+
 export function createVaultDraftEqual(a: CreateVaultDraft, b: CreateVaultDraft): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -44,19 +86,9 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
     importKind: "file",
     importShape: "file",
     importExtract: true,
-    importKeepWorkspace: true,
-    importKeepSettings: true,
-    importCarriesWorkspace: false,
-    importCarriesSettings: false,
-    importKeepBackups: true,
-    importBackupCount: 0,
-    importSettingsTooNew: false,
     importFileName: "",
     importFilePath: "",
-    zipLayout: null,
-    importZipRejected: false,
-    importZipProbeFailed: false,
-    importZipTooNew: false,
+    ...CREATE_VAULT_IMPORT_UNREAD,
     displayName: "",
     password: "",
     passwordConfirm: "",

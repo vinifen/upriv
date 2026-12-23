@@ -37,7 +37,7 @@ const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
   },
   removing: {
     key: "folder_list.badge.removing",
-    className: "bg-error-container/15 text-on-error-container",
+    className: "bg-surface-container-highest text-on-surface-variant",
   },
   deleting: {
     key: "folder_list.badge.deleting",
@@ -146,7 +146,7 @@ export function RowMenu({ name, items }: { name: string; items: DropdownMenuItem
   );
 }
 
-/** A question a row asks before it goes, under it, with its confirm and Cancel. */
+/** A question a row asks before it leaves the list, under it, with Cancel and its confirm. */
 export function RowConfirm({
   question,
   confirmLabel,
@@ -168,7 +168,7 @@ export function RowConfirm({
         <Button variant="ghost" size="sm" onClick={onCancel}>
           {t("action.cancel")}
         </Button>
-        <Button variant="danger" size="sm" onClick={onConfirm}>
+        <Button variant="primary" size="sm" onClick={onConfirm}>
           {confirmLabel}
         </Button>
       </div>

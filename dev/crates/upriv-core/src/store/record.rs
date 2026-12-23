@@ -746,13 +746,7 @@ fn make_swaps_durable(swaps: &[Swap]) -> std::io::Result<()> {
     if !swaps.is_empty() && crate::paths::take_failed_file_flush() {
         return Err(std::io::Error::other("test: file flush failed"));
     }
-    let mut local = Vec::with_capacity(swaps.len());
-    for swap in swaps {
-        match swap.file.as_local() {
-            Some(file) => local.push(file),
-            None => swap.file.sync_all()?,
-        }
-    }
+    let local = crate::vault::wipe::flush_remote(swaps.iter().map(|swap| &swap.file))?;
     crate::vault::wipe::make_durable(&local)
 }
 

@@ -6,7 +6,6 @@ import {
   requireVaultConfigEditLockedI18nKey,
   vaultConfigEditAllowed,
   type ImportIntoChoice,
-  type ImportIntoRetry,
   type ImportIntoSource,
   type VaultListItem,
   type VaultPipelineListStatus,
@@ -16,6 +15,7 @@ import { PathField } from "@/components/PathField";
 import { FieldLabel, PasswordInput, SwitchRow } from "@/components/settings";
 import { Button, JobProgressBar, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
 import { pickImportFolderGrant } from "@/features/vaults/file-manager/lib/osFileImport";
+import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
 import { createPickedFolderHold } from "@/lib/pickedFolderHold";
 import { usePickedFolderGrants, useVaultService } from "@/platform/services";
@@ -28,18 +28,18 @@ interface ImportIntoVaultModalProps {
   pipelineListStatus: VaultPipelineListStatus;
   /** The import into a vault the list runs, if any. */
   job: ImportIntoJob | null;
-  /** What the window opens with after core refused its password. */
-  retry: ImportIntoRetry | null;
+  /** Why core refused the password the last import used, until it is edited. */
+  passwordError: string | null;
+  onPasswordEdited: () => void;
   onClose: () => void;
-  /** Start the import; the list closes the window. False when another import runs. */
+  /** Start the import. False when another import runs. */
   onImport: (vault: VaultListItem, choice: ImportIntoChoice, password: string) => boolean;
   onStop: () => void;
 }
 
 /**
  * The Import into vault window, from Import in the row's More options. Each opening starts with
- * nothing typed or chosen, and the switch as the vault's backups are; after a
- * refused password it keeps what was chosen and marks the field.
+ * nothing typed or chosen, and the switch as the vault's backups are.
  */
 export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalProps) {
   if (!vault) return null;
@@ -50,15 +50,17 @@ export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalPr
  * The vault's password, above the choice, the folder to import (a picked
  * storage-access folder: a phone imports a folder), where it lands, and Back
  * up when it ends. The window holds the grant of the folder it shows until it
- * closes. Import starts the job, which the list owns, and the window closes;
- * opened again while it runs, the window shows it with Stop, which keeps
- * what got in.
+ * closes. Import starts the job, which the list owns: the window shows it with
+ * Stop, which keeps what got in, and the list closes the window when it ends.
+ * A refused password comes back to the field, with what was chosen. Closed
+ * meanwhile, the import keeps running.
  */
 function ImportIntoVaultWindow({
   vault,
   pipelineListStatus,
   job,
-  retry,
+  passwordError,
+  onPasswordEdited,
   onClose,
   onImport,
   onStop,
@@ -68,17 +70,12 @@ function ImportIntoVaultWindow({
   const vaultService = useVaultService();
   const grants = usePickedFolderGrants();
   const [hold] = useState(() => createPickedFolderHold(grants));
-  const kept = retry?.vaultId === vault.id ? retry : null;
   const [password, setPassword] = useState("");
-  const [passwordError, setPasswordError] = useState(kept?.errorKey ?? null);
-  const [source, setSource] = useState<ImportIntoSource | null>(kept?.choice.source ?? null);
+  const passwordRef = useOpeningFocus(password);
+  const [source, setSource] = useState<ImportIntoSource | null>(null);
   const [picking, setPicking] = useState(false);
   const [pickFailed, setPickFailed] = useState(false);
-  const [backup, setBackup] = useImportIntoBackup(
-    vaultService,
-    vault.id,
-    kept?.choice.backup ?? null,
-  );
+  const [backup, setBackup] = useImportIntoBackup(vaultService, vault.id);
   const mounted = useRef(true);
 
   // The folder shown keeps its grant until the window closes.
@@ -189,10 +186,10 @@ function ImportIntoVaultWindow({
           <View style={styles.group}>
             <FieldLabel>{t("modal.import_into.password")}</FieldLabel>
             <PasswordInput
+              ref={passwordRef}
               value={password}
               editable={!blocked}
               invalid={passwordError !== null}
-              autoFocus
               autoComplete="password"
               autoCapitalize="none"
               autoCorrect={false}
@@ -200,7 +197,7 @@ function ImportIntoVaultWindow({
               onSubmitEditing={submit}
               onChangeText={(value) => {
                 setPassword(value);
-                setPasswordError(null);
+                onPasswordEdited();
               }}
             />
             {passwordError ? (
@@ -208,7 +205,7 @@ function ImportIntoVaultWindow({
                 accessibilityRole="alert"
                 style={[typography.caption, { color: colors.onErrorContainer }]}
               >
-                {t(passwordError)}
+                {passwordError}
               </Text>
             ) : null}
           </View>

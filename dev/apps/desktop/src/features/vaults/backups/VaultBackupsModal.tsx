@@ -1,9 +1,6 @@
-import { useBackupMove, type BackupMoveProps } from "@upriv/shared/react";
-import { useJobService } from "@/platform/services";
-import { Select } from "@/components/ui";
-import { ListBadge } from "@/components/folder-list/parts";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { useBackupService } from "@/platform/services";
+import { useBackupService, useJobService } from "@/platform/services";
+import { ListBadge } from "@/components/folder-list";
 import { Icon } from "@/components/icons";
 import { CopyPathButton } from "@/components/CopyPathButton";
 import { RevealPathButton, useRevealFolder } from "@/components/RevealPathButton";
@@ -14,6 +11,8 @@ import {
   JobProgressBar,
   JobStopButton,
   Modal,
+  PathLine,
+  Select,
   Toast,
   type DropdownMenuItem,
 } from "@/components/ui";
@@ -26,6 +25,7 @@ import {
   backupExportFilename,
   backupExportRowKey,
   backupListSections,
+  backupMoveDestinations,
   backupNameMaxChars,
   deleteModeOverwrites,
   deviceName,
@@ -61,8 +61,10 @@ import { VaultSettingsSection, settingsControlClass } from "@/components/setting
 import {
   useDeviceRegistry,
   useBackupExportStep,
+  useBackupMove,
   useVaultBackups,
   type BackupExportJob,
+  type BackupMoveProps,
   type DeleteQueueView,
   type PasswordChangeBackupStep,
   type VaultBackupJob,
@@ -156,6 +158,7 @@ export function VaultBackupsModal({
   const vaultId = vault?.id ?? null;
   const {
     sections: folders,
+    destinations,
     save,
     renameBackup,
     forgetFolder,
@@ -171,7 +174,7 @@ export function VaultBackupsModal({
   /** The backup whose name is being edited. */
   const [renaming, setRenaming] = useState<string | null>(null);
 
-  const [moving, setMoving] = useState<{ keys: string[]; batch: boolean } | null>(null);
+  const [moveStep, setMoveStep] = useState<{ keys: string[]; batch: boolean } | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const isBusy = serviceBusy || moveBusy;
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -183,6 +186,12 @@ export function VaultBackupsModal({
   const confirmRef = useRevealWhen<HTMLDivElement>(deleteTargets !== null);
 
   const rowKeys = useMemo(() => backups.map((entry) => entry.key), [backups]);
+  /** A configured folder can take one of these. */
+  const canMove = (keys: readonly string[]) =>
+    backupMoveDestinations(destinations, keys, folders).length > 0;
+  // The open Move panel. It ends once nothing of it can move, as when a close
+  // rotates its backup away; a running move keeps it.
+  const moving = moveStep && (moveBusy || canMove(moveStep.keys)) ? moveStep : null;
   /** This vault's backups a delete in the queue covers: shown as deleting or queued. */
   const covered = useMemo(
     () =>
@@ -234,7 +243,7 @@ export function VaultBackupsModal({
 
   useEffect(() => {
     if (!open) {
-      setMoving(null);
+      setMoveStep(null);
       setSelected(new Set());
       setDeleteTargets(null);
       setConfirmText("");
@@ -385,7 +394,6 @@ export function VaultBackupsModal({
         title={title(keys.length)}
         onConfirm={exportStep.confirm}
         onCancel={exportStep.cancel}
-        onPicked={exportStep.picked}
       />
     );
   };
@@ -429,11 +437,12 @@ export function VaultBackupsModal({
         keys={moving.keys}
         id={vaultId}
         folders={folders}
-        close={() => setMoving(null)}
+        destinations={destinations}
+        close={() => setMoveStep(null)}
         onBusy={setMoveBusy}
         fail={(err) => showError(err, "modal.backup.move_failed")}
         done={() => {
-          setMoving(null);
+          setMoveStep(null);
           setSelected(new Set());
           void resetBackups().catch(() => undefined);
         }}
@@ -450,8 +459,11 @@ export function VaultBackupsModal({
             showError(err, "toast.backup_save_failed");
           });
         }}
+        moveDisabled={
+          isBusy || !canMove(selectedKeys) || selectedKeys.some((key) => exportingKeys.has(key))
+        }
         onMove={
-          backupService.move ? () => setMoving({ keys: selectedKeys, batch: true }) : undefined
+          backupService.move ? () => setMoveStep({ keys: selectedKeys, batch: true }) : undefined
         }
         onExport={() => {
           if (!moveBusy) exportStep.begin(selectedKeys);
@@ -645,11 +657,12 @@ export function VaultBackupsModal({
                       ? movePanel
                       : rowExportPanel(key)
                   }
+                  canMove={(key) => canMove([key])}
                   onMove={
                     backupService.move
                       ? (key) => {
                           setRenaming(null);
-                          setMoving({ keys: [key], batch: false });
+                          setMoveStep({ keys: [key], batch: false });
                         }
                       : undefined
                   }
@@ -674,7 +687,7 @@ export function VaultBackupsModal({
               <div ref={confirmRef} className="space-y-3 rounded-xl bg-surface-container px-4 py-4">
                 <DeleteTargetsSentence targets={deleteTargets} />
                 <p className="text-sm leading-relaxed text-on-surface-variant">
-                  {t("modal.backup.delete_mode_in_use", {
+                  {t("modal.delete_mode.in_use", {
                     mode: t(DELETE_MODE_I18N[overwrite].title),
                   })}
                 </p>
@@ -810,10 +823,13 @@ interface BackupSectionProps {
   covered: ReadonlyMap<string, QueuedBackupState>;
   /** Deleting backups is allowed now. */
   deleteAllowed: boolean;
-  /** Grows the row: its folder step or its running export. */
+  /** The backup whose Move panel is open. */
   movingKey: string | undefined;
+  /** Grows the row: its Move panel, its folder step, or its running export. */
   rowExportPanel: (key: string) => ReactNode;
   onToggleSelected?: (key: string) => void;
+  /** A configured folder can take this backup. */
+  canMove: (key: string) => boolean;
   onMove?: ((key: string) => void) | undefined;
   onExport: (key: string) => void;
   onDelete: (key: string) => void;
@@ -857,6 +873,7 @@ function BackupSection({
   movingKey,
   rowExportPanel,
   onToggleSelected,
+  canMove,
   onMove,
   onExport,
   onDelete,
@@ -904,12 +921,10 @@ function BackupSection({
     >
       {section.folder ? (
         <div className="flex min-w-0 items-center gap-0.5">
-          <p
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-on-surface-variant/80"
-            title={section.folder}
-          >
-            {section.folder}
-          </p>
+          <PathLine
+            path={section.folder}
+            className="min-w-0 flex-1 font-mono text-[11px] text-on-surface-variant/80"
+          />
           <CopyPathButton path={section.folder} row />
           {reachable ? <RevealPathButton path={section.folder} row /> : null}
         </div>
@@ -1002,6 +1017,7 @@ function BackupSection({
                     moveOpen={movingKey === key}
                     exportPanel={rowExportPanel(key)}
                     onToggleSelected={onToggleSelected ? () => onToggleSelected(key) : undefined}
+                    movable={canMove(key)}
                     onMove={onMove ? () => onMove(key) : undefined}
                     onExport={() => onExport(key)}
                     onDelete={() => onDelete(key)}
@@ -1092,6 +1108,7 @@ interface BackupSelectionBarProps {
   saveCount: number;
   saveDisabled: boolean;
   onSaveSelected: () => void;
+  moveDisabled: boolean;
   onMove?: (() => void) | undefined;
   onExport: () => void;
   deleteDisabled: boolean;
@@ -1104,6 +1121,7 @@ function BackupSelectionBar({
   saveCount,
   saveDisabled,
   onSaveSelected,
+  moveDisabled,
   onMove,
   onExport,
   deleteDisabled,
@@ -1132,7 +1150,7 @@ function BackupSelectionBar({
             label={t("modal.backup.move_selected")}
             size="row"
             variant="row-action"
-            disabled={saveDisabled}
+            disabled={moveDisabled}
             onClick={onMove}
           >
             <Icon name="folder" size={18} />
@@ -1175,11 +1193,14 @@ interface BackupRowProps {
   deleteAllowed: boolean;
   /** Its folder answers, so Open folder can show the zip there. */
   folderReachable: boolean;
-  /** Under the row: this backup's folder step or running export. */
+  /** The panel under the row is its Move. */
   moveOpen: boolean;
+  /** Under the row: this backup's Move, folder step, or running export. */
   exportPanel: ReactNode;
   /** Omitted when the list has a single entry: no checkbox. */
   onToggleSelected?: () => void;
+  /** A configured folder can take it; without one, Move is disabled. */
+  movable: boolean;
   onMove?: (() => void) | undefined;
   onExport: () => void;
   onDelete: () => void;
@@ -1195,8 +1216,8 @@ interface BackupRowProps {
 
 /**
  * One backup on one line, its name truncated: its actions in one ⋯ menu
- * (Create vault, Rename, Export, Open folder, Delete), then Save at the end
- * of a Standard backup's row.
+ * (Create vault, Rename, Move, Export, Open folder, Delete), then Save at the
+ * end of a Standard backup's row.
  */
 function BackupRow({
   entry,
@@ -1210,6 +1231,7 @@ function BackupRow({
   moveOpen,
   exportPanel,
   onToggleSelected,
+  movable,
   onMove,
   onExport,
   onDelete,
@@ -1254,7 +1276,7 @@ function BackupRow({
             id: "move",
             label: t("modal.backup.move"),
             icon: <Icon name="folder" size={16} />,
-            disabled: held,
+            disabled: held || !movable,
             checked: moveOpen,
             onSelect: onMove,
           },
@@ -1283,6 +1305,7 @@ function BackupRow({
       label: t("action.delete"),
       icon: <Icon name="trash" size={16} />,
       danger: true,
+      more: true,
       disabled: held || !deleteAllowed,
       onSelect: onDelete,
     },
@@ -1503,19 +1526,16 @@ function BackupRenameEditor({
 
 function MovePanel(props: BackupMoveProps) {
   const { t } = useTranslation();
-  const m = useBackupMove(useBackupService(), useJobService(), props);
+  const m = useBackupMove(useBackupService(), useJobService(), props, t);
   const title = t("modal.backup.move_to", { count: String(m.count) });
-  const status = m.loading
-    ? t("modal.info.loading")
-    : !m.path
-      ? t("modal.backup.move_none")
-      : m.job && m.progress?.bytesTotal
-        ? Math.floor((100 * m.progress.bytesDone) / m.progress.bytesTotal) + "%"
-        : title;
+  const status =
+    m.job && m.progress?.bytesTotal
+      ? Math.floor((100 * m.progress.bytesDone) / m.progress.bytesTotal) + "%"
+      : title;
   return (
     <div className="grid gap-2 text-sm text-on-surface">
       <span role="status">{status}</span>
-      {m.path ? (
+      <div className="grid min-w-0 gap-1">
         <Select
           aria-label={title}
           options={m.options}
@@ -1523,7 +1543,8 @@ function MovePanel(props: BackupMoveProps) {
           onChange={m.choose}
           disabled={!!m.job}
         />
-      ) : null}
+        <PathLine path={m.path} className="min-w-0 font-mono text-[11px] text-on-surface-variant" />
+      </div>
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={m.job ? m.stop : props.close}>
           {t(m.job ? "action.stop" : "action.cancel")}

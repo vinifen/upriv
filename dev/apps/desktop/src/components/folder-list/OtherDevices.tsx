@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import {
   accountMarker,
   appendRow,
-  deleteRow,
   deviceName,
   displayFolderRows,
   folderShownName,
@@ -13,6 +12,7 @@ import {
   phoneFolderInput,
   removeDeviceLine,
   removeGroup,
+  removeRow,
   restoreGroup,
   restoreRow,
   rowLabel,
@@ -43,7 +43,7 @@ import { RowEditor } from "./RowEditor";
  * removes it. Opened, a device shows its rows, the one it selects marked,
  * each with its ⋯ menu: Copy path, and text edits checked against that
  * device's own system. No radio, no status: only the device in use chooses,
- * and only it can check its folders. A deleted row, and a removed device,
+ * and only it can check its folders. A removed row, and a removed device,
  * stay marked until Save, with Undo; Remove device takes only this list's
  * setting for it, and that device keeps working with the list's default.
  */
@@ -182,8 +182,8 @@ function OtherDevice<F extends string>({
     {
       id: "remove",
       label: t("folder_list.action.remove_device"),
-      icon: <Icon name="trash" size={16} />,
-      danger: true,
+      icon: <Icon name="remove" size={16} />,
+      more: true,
       onSelect: () => {
         setEditing(null);
         onChange(removeGroup(groups, id));
@@ -192,17 +192,6 @@ function OtherDevice<F extends string>({
   ];
 
   const rowItems = (row: FolderRow, index: number): DropdownMenuItem[] => [
-    // A phone's folder is a storage-access address no app can use as text.
-    ...(!phone && copyPath(row.path)
-      ? [
-          {
-            id: "copy_path",
-            label: t("folder_list.action.copy_path"),
-            icon: <Icon name="copy" size={16} />,
-            onSelect: () => onCopyPath(row.path),
-          },
-        ]
-      : []),
     {
       id: "edit",
       label: t("folder_list.action.edit"),
@@ -224,14 +213,26 @@ function OtherDevice<F extends string>({
       disabled: index === group.rows.length - 1,
       onSelect: () => onChange(moveRow(groups, id, row.number, 1, policy)),
     },
+    // A phone's folder is a storage-access address no app can use as text.
+    ...(!phone && copyPath(row.path)
+      ? [
+          {
+            id: "copy_path",
+            label: t("folder_list.action.copy_path"),
+            icon: <Icon name="copy" size={16} />,
+            more: true,
+            onSelect: () => onCopyPath(row.path),
+          },
+        ]
+      : []),
     {
-      id: "delete",
-      label: t("folder_list.action.delete"),
-      icon: <Icon name="trash" size={16} />,
-      danger: true,
+      id: "remove",
+      label: t("folder_list.action.remove"),
+      icon: <Icon name="remove" size={16} />,
+      more: true,
       onSelect: () => {
         if (editing === row.number) setEditing(null);
-        onChange(deleteRow(groups, id, row.number, policy));
+        onChange(removeRow(groups, id, row.number, policy));
       },
     },
   ];

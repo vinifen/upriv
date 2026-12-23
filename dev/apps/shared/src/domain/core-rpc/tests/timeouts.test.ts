@@ -28,7 +28,7 @@ const NO_DEADLINE = new Set<string>([
   CORE_RPC_COMMANDS.VAULT_DELETE,
   CORE_RPC_COMMANDS.BACKUP_DELETE,
   CORE_RPC_COMMANDS.VAULT_EXPORT,
-  CORE_RPC_COMMANDS.VAULT_IMPORT_ZIP,
+  CORE_RPC_COMMANDS.VAULT_IMPORT_STORE,
   CORE_RPC_COMMANDS.VAULT_IMPORT_7Z,
   CORE_RPC_COMMANDS.VAULT_IMPORT_FILES_ZIP,
   CORE_RPC_COMMANDS.VAULT_IMPORT_OS_PATH,
@@ -55,13 +55,10 @@ describe("CORE_RPC_TIMEOUT_MS", () => {
     }
   });
 
-  it("runs a .7z password test as a job and reads a zip at once", () => {
+  it("runs a .7z password test and a folder's walk as jobs, and reads a .zip at once", () => {
     expect(vaultImportProbeTimeoutMs({ kind: "seven_zip" })).toBe(NO_DEADLINE_MS);
-    expect(vaultImportProbeTimeoutMs({ kind: "7z" })).toBe(NO_DEADLINE_MS);
-    expect(vaultImportProbeTimeoutMs({ archivePath: "/tmp/notes.7z" })).toBe(NO_DEADLINE_MS);
-    expect(vaultImportProbeTimeoutMs({ kind: "store_zip", archivePath: "/tmp/notes.7z" })).toBe(
-      OPERATION_LIMIT_MS,
-    );
+    expect(vaultImportProbeTimeoutMs({ kind: "folder" })).toBe(NO_DEADLINE_MS);
+    expect(vaultImportProbeTimeoutMs({ kind: "zip" })).toBe(OPERATION_LIMIT_MS);
   });
 
   it("runs a phone's copy of its data folder as a job", () => {

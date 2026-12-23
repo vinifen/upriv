@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ScrollView, StyleSheet, Text, View, type ScrollViewProps } from "react-native";
 import {
+  importCopiesFolder,
   NO_VAULT_GROUPS,
   PASSWORD_WEAKNESS_I18N_KEYS,
   type CreateVaultDraft,
@@ -12,10 +13,9 @@ import {
 } from "@upriv/shared";
 import { useAppSettingsContext } from "@/features/system/settings";
 import {
-  importFolderListingError,
-  releaseContentTree,
+  importFolderListingFailed,
   releasePendingImport,
-  retainsPendingImport,
+  startContentTreeListing,
   subscribeImportFolderListing,
 } from "@/platform/native/contentTreeImport";
 import { useCreateVaultService, useDeviceService, useJobService } from "@/platform/services";
@@ -96,8 +96,8 @@ export function CreateVaultModal({
 
   const includeHidden = appSettings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
 
+  /** What the open window holds, until it lets it go or a create takes it. */
   const importPathRef = useRef("");
-  const keepImportCopy = useRef(false);
   const wizard = useCreateVaultWizard({
     open,
     existingVaultIds,
@@ -109,26 +109,25 @@ export function CreateVaultModal({
     initialStep,
     onCreate: (result, passwords) => {
       onCreate(result, passwords);
-      keepImportCopy.current = retainsPendingImport(result.importFilePath ?? "");
+      importPathRef.current = "";
     },
     onClose: () => {
-      const path = importPathRef.current;
-      const keep = keepImportCopy.current;
-      keepImportCopy.current = false;
-      if (keep) releaseContentTree(path);
-      else void releasePendingImport(path).catch(() => undefined);
+      releasePendingImport(importPathRef.current);
+      importPathRef.current = "";
       onClose();
     },
-    testImportPassword: (password, importFile, job) =>
-      createVaultService.testImportPackagePassword(password, importFile, job),
+    testImportPassword: (password, path, job) =>
+      createVaultService.testImportPackagePassword(password, path, job),
     errorKey: (error) =>
       mobileErrorI18nKey(error, "vault.create.error.archive_password_test_error"),
     stopJob: (job) => jobService.stop(job, "user"),
-    readImportPackageSettings: (importFile) =>
-      createVaultService.readImportPackageSettings(importFile),
+    readImportPackageSettings: (importFile, job) =>
+      createVaultService.readImportPackageSettings(importFile, job),
     onDataFolderFailure: reportImportDataFolderFailure,
   });
-  importPathRef.current = wizard.draft.importFilePath;
+  importPathRef.current = open ? wizard.draft.importFilePath : "";
+  // The window also goes with its screen, as when the data folder is lost.
+  useEffect(() => () => releasePendingImport(importPathRef.current), []);
 
   const {
     draft,
@@ -139,8 +138,8 @@ export function CreateVaultModal({
     isLastStep,
     canCreate,
     discardConfirmOpen,
-    passwordWeakness,
-    footerPasswordWeakness,
+    passwordWeaknesses,
+    footerWeaknessOpen,
     testingPassword,
     passwordTestStartedAt,
     patchDraft,
@@ -155,12 +154,15 @@ export function CreateVaultModal({
     dismissFooterConfirm,
     stepFocus,
   } = wizard;
+  // The files of a folder go in one by one, so they are listed while the window is still open.
+  const { importFilePath, importFileName } = draft;
+  const copiesFolder = open && importCopiesFolder(draft);
+  useEffect(() => {
+    if (copiesFolder) startContentTreeListing(importFilePath, importFileName);
+  }, [copiesFolder, importFileName, importFilePath]);
   const folderListingFailed = useSyncExternalStore(
     subscribeImportFolderListing,
-    () =>
-      wizard.draft.source === "import" &&
-      wizard.draft.importShape === "directory" &&
-      importFolderListingError(wizard.draft.importFilePath) != null,
+    () => copiesFolder && importFolderListingFailed(importFilePath),
     () => false,
   );
   useEffect(() => {
@@ -168,7 +170,7 @@ export function CreateVaultModal({
   }, [currentStep, folderListingFailed, goToStep]);
   const dismissConfirmOnBodyTap = useTapNotPan(
     dismissFooterConfirm,
-    discardConfirmOpen || footerPasswordWeakness !== null,
+    discardConfirmOpen || footerWeaknessOpen,
   );
 
   useEffect(() => {
@@ -181,7 +183,7 @@ export function CreateVaultModal({
       {createError ? (
         <Text style={[typography.caption, { color: colors.onErrorContainer }]}>{createError}</Text>
       ) : null}
-      {footerPasswordWeakness && !createError ? (
+      {footerWeaknessOpen && !createError ? (
         <Text
           accessibilityLiveRegion="polite"
           style={[
@@ -190,7 +192,9 @@ export function CreateVaultModal({
             { backgroundColor: colors.surfaceContainerHigh, color: colors.onErrorContainer },
           ]}
         >
-          {t(PASSWORD_WEAKNESS_I18N_KEYS[footerPasswordWeakness])}
+          {passwordWeaknesses
+            .map((weakness) => t(PASSWORD_WEAKNESS_I18N_KEYS[weakness]))
+            .join("\n")}
         </Text>
       ) : null}
       {discardConfirmOpen ? (
@@ -287,11 +291,12 @@ export function CreateVaultModal({
           groupsUnavailable,
           includeHidden,
           lists,
+          folderListingFailed,
           onTestImportPassword: handleTestImportPassword,
           onStopTestImportPassword: stopTestImportPassword,
           testingPassword,
           passwordTestStartedAt,
-          passwordWeakness,
+          passwordWeaknesses,
           ...stepFocus,
         })}
       </CreateVaultStepPane>

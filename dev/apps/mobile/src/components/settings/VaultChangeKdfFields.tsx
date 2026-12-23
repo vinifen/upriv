@@ -7,6 +7,7 @@ import {
   type ChangeKdfFieldsState,
   type KdfCost,
 } from "@upriv/shared";
+import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
 import { spacing } from "@/theme/tokens";
 import { KdfCostFields } from "./KdfCostFields";
@@ -35,6 +36,7 @@ export function VaultChangeKdfFields({
   error?: string | null;
 }) {
   const { t } = useTranslation();
+  const passwordRef = useOpeningFocus(fields.password);
   const next = changeKdfFormCost(fields);
   const changed = !kdfCostsEqual(next, current);
   const downgrade = changeKdfFormIsDowngrade(current, next);
@@ -48,6 +50,7 @@ export function VaultChangeKdfFields({
       <FieldHint>{t("vault.change_kdf.backups_note")}</FieldHint>
       <FieldLabel disabled={blocked}>{t("vault.change_kdf.current")}</FieldLabel>
       <PasswordInput
+        ref={passwordRef}
         value={fields.password}
         disabled={blocked}
         invalid={Boolean(passwordFieldError)}

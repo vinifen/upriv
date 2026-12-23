@@ -44,7 +44,7 @@ const DEFAULT_DESC_KEYS: Record<AppDistribution, I18nKey> = {
 interface DataFolderListSectionProps {
   list: DataFolderListDraft;
   here: HereDevice | null;
-  /** The data folder in use wears In use, and deleting its row asks first. Setup has none. */
+  /** The data folder in use wears In use, and removing its row asks first. Setup has none. */
   showInUse: boolean;
   /** The window's own work runs: nothing changes meanwhile. */
   disabled: boolean;
@@ -179,11 +179,18 @@ export function DataFolderListSection({
     if (openPanel) panelKindRef.current.set(openPanel.choice, openPanel.kind);
   }, [openPanel]);
 
+  // A copy opens its card's panel while it runs, and closes it once written or
+  // stopped. A failed one keeps it open with the reason.
+  const exportFailed = exportControls?.failure != null;
+  const exportedChoiceRef = useRef(runningExportChoice);
   useEffect(() => {
     if (runningExportChoice !== null) {
       setOpenPanel({ kind: "export", choice: runningExportChoice });
+    } else if (exportedChoiceRef.current !== null && !exportFailed) {
+      setOpenPanel(null);
     }
-  }, [runningExportChoice]);
+    exportedChoiceRef.current = runningExportChoice;
+  }, [exportFailed, runningExportChoice]);
 
   useEffect(() => {
     let current = true;
@@ -273,8 +280,8 @@ export function DataFolderListSection({
   const isDeletingChoice = (choice: Selection<DataFolderChoice>) =>
     deleteRunning !== null && deleteRunning.target.row === rowOf(choice);
 
-  const confirmDelete = (row: FolderRow) =>
-    inUse === row.number ? t("modal.data_folder.delete_in_use") : null;
+  const confirmRemove = (row: FolderRow) =>
+    inUse === row.number ? t("modal.data_folder.remove_in_use") : null;
   const rowInUse = (row: FolderRow) =>
     deleteRunning?.target.row === row.number ||
     deleteWaiting.some((item) => item.target.row === row.number);
@@ -410,6 +417,7 @@ export function DataFolderListSection({
           label: t("modal.data_folder_delete.action"),
           icon: <Icon name="trash" size={16} />,
           danger: true,
+          more: true,
           disabled: applyBusy || dataFolderExporting,
           checked: panelOpen("delete", choice),
           onSelect: () => toggleDeleteChoice(choice),
@@ -589,7 +597,7 @@ export function DataFolderListSection({
         inUse={inUse}
         rowInUse={rowInUse}
         rowEditBlocked={rowEditBlocked}
-        confirmDelete={confirmDelete}
+        confirmRemove={confirmRemove}
         choiceDisabled={choiceDisabled}
         choiceBadge={choiceBadge}
         choiceFooter={choiceFooter}

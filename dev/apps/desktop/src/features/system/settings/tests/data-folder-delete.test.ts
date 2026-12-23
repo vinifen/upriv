@@ -21,6 +21,7 @@ import {
   useDataFolderDelete,
   type StagedDataFolderDelete,
 } from "@upriv/shared/react";
+import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { DataFolderDeletePanel } from "../DataFolderDeletePanel";
 import { DataFolderDeletingScreen } from "../DataFolderDeletingScreen";
 import { DataFolderModal } from "../DataFolderModal";
@@ -183,6 +184,13 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+/** Chooses `action`, under More options of the ⋯ menu of the row `name`. */
+function chooseMore(name: string, action: string) {
+  fireEvent.click(screen.getByRole("button", { name: `action.row_options:{"name":"${name}"}` }));
+  pressMoreOptions();
+  fireEvent.click(screen.getByText(action));
+}
+
 describe("DataFolderDeletePanel", () => {
   it("refuses a saved row that points elsewhere before the preview", async () => {
     mocks.deleteProbe.mockResolvedValueOnce(baseProbe({ rowPath: "/other" }));
@@ -237,6 +245,14 @@ describe("DataFolderDeletePanel", () => {
     expect(screen.getByText("modal.data_folder_delete.plain_kept")).toBeDefined();
     expect(screen.getByText(/Notes/)).toBeDefined();
     expect(screen.getByText("BackupDrive_2")).toBeDefined();
+
+    // Overwrite the keys starts chosen, and is the one recommended.
+    const recommended = screen.getByText("modal.settings.badge.recommended");
+    const chosen = recommended
+      .closest("label")
+      ?.querySelector<HTMLInputElement>("input[type=radio]");
+    expect(chosen?.value).toBe("keys");
+    expect(chosen?.checked).toBe(true);
 
     // Outside-backups switch starts off.
     const outsideSwitch = screen.getByRole("switch");
@@ -474,8 +490,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     expect(screen.getByRole("button", { name: "action.apply" })).toHaveProperty("disabled", true);
 
     // Stage USB for deletion inside its card.
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
-    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    chooseMore("USB", "modal.data_folder_delete.action");
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "USB_1" } });
     fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
 
@@ -485,8 +500,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     expect(screen.getByRole("button", { name: "action.apply" })).toHaveProperty("disabled", false);
 
     // Stage NAS too so two deletes are queued sequentially.
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"NAS"}' }));
-    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    chooseMore("NAS", "modal.data_folder_delete.action");
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "NAS_0" } });
     fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
 
@@ -554,13 +568,11 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     );
 
     // Mark NAS for list removal -> stays visible with Will be removed badge.
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"NAS"}' }));
-    fireEvent.click(screen.getByText("folder_list.action.delete"));
+    chooseMore("NAS", "folder_list.action.remove");
     expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
 
     // Mark USB for disk deletion.
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
-    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    chooseMore("USB", "modal.data_folder_delete.action");
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "USB_0" } });
     fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
     expect(await screen.findByText("folder_list.badge.deleting")).toBeDefined();
@@ -616,8 +628,8 @@ describe("DataFolderModal staged delete + Apply queue", () => {
         exportControls: {
           canStart: true,
           job: null,
-          written: null,
-          clearWritten: vi.fn(),
+          failure: null,
+          clearFailure: vi.fn(),
           onStart: vi.fn(() => true),
           onStop: vi.fn(),
         },
@@ -637,8 +649,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
         .find((button) => button?.getAttribute("role") === "menuitemcheckbox") as HTMLButtonElement;
 
     // Stage USB delete, then open Default's Export: the staged delete stays.
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
-    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    chooseMore("USB", "modal.data_folder_delete.action");
     fireEvent.change(await screen.findByLabelText(/modal\.data_folder_delete\.confirm/), {
       target: { value: "USB_0" },
     });
@@ -759,15 +770,23 @@ describe("DataFolderSetupModal inline staged delete", () => {
     await waitFor(() =>
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
-    const usbMenu = screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' });
-    fireEvent.click(usbMenu);
-    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    // Setup has no Export: Default's delete, all its menu has, shows directly.
+    const defaultMenu = screen.getByRole("button", {
+      name: 'action.row_options:{"name":"folder_list.choice.default"}',
+    });
+    fireEvent.click(defaultMenu);
+    expect(screen.getByText("modal.data_folder_delete.action")).toBeDefined();
+    expect(screen.queryByText("app.menu.more")).toBeNull();
+    fireEvent.click(defaultMenu);
+    await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
+
+    chooseMore("USB", "modal.data_folder_delete.action");
     expect(
       await screen.findByRole("button", { name: "modal.data_folder_delete.stage" }),
     ).toBeDefined();
 
     // Opening Edit closes the inline delete panel.
-    fireEvent.click(usbMenu);
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
     fireEvent.click(screen.getByText("folder_list.action.edit"));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "modal.data_folder_delete.stage" })).toBeNull(),

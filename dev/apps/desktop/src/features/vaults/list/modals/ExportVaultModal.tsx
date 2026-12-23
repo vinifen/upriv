@@ -30,8 +30,8 @@ import {
   DEFAULT_VAULT_EXPORT_INCLUDE,
   VAULT_EXPORT_PROGRESS_COPY,
   exportFilenameSanitizeKind,
-  sevenZipArchivePassword,
   sevenZipNewPasswordPending,
+  sevenZipProtection,
   vaultExportFilename,
   vaultExportPending,
   vaultPublicText,
@@ -43,7 +43,7 @@ import {
   type VaultListItem,
   type VaultSettingsConfig,
 } from "@upriv/shared";
-import { usePasswordWeakness } from "@upriv/shared/react";
+import { usePasswordWeaknesses } from "@upriv/shared/react";
 import type { VaultExportFolders } from "../hooks/useVaultExportFolders";
 
 const NO_PASSWORDS: Record<VaultExportPasswordFormat, string> = { seven_zip: "", plain_zip: "" };
@@ -223,7 +223,7 @@ export function ExportVaultModal({
    * Only a new password is judged, and against the vault's as well: a `.7z`
    * password close to it is not a password of its own.
    */
-  const archiveWeakness = usePasswordWeakness(
+  const archiveWeaknesses = usePasswordWeaknesses(
     archiveFields.choice === "own" ? archiveFields.password : "",
     vaultText,
     passwords.seven_zip,
@@ -312,6 +312,11 @@ export function ExportVaultModal({
     archiveFields.choice === "own" &&
     archiveFields.confirm.length > 0 &&
     archiveFields.confirm !== archiveFields.password;
+  /** The `.7z` has no password: anyone who gets the file reads the vault. */
+  const sevenZipUnencrypted =
+    running?.format === "seven_zip"
+      ? running.archiveUnencrypted === true
+      : archiveFields.choice === "none";
   const folder = folders[format];
   const formatReady =
     format === "store_zip"
@@ -329,10 +334,7 @@ export function ExportVaultModal({
         format,
         sevenZip,
         password: format === "store_zip" ? undefined : passwords[format],
-        archivePassword:
-          format === "seven_zip"
-            ? sevenZipArchivePassword(passwords.seven_zip, archiveFields)
-            : undefined,
+        ...(format === "seven_zip" ? sevenZipProtection(passwords.seven_zip, archiveFields) : {}),
         include:
           format === "store_zip"
             ? {
@@ -354,7 +356,10 @@ export function ExportVaultModal({
       (pending === "archive_password" ? archivePasswordRef : archiveConfirmRef).current?.focus();
       return;
     }
-    if (folders[option].chooseIfMissing()) return;
+    if (pending !== null) {
+      folders[option].fieldRef.current?.focus();
+      return;
+    }
     confirm();
   };
 
@@ -370,11 +375,15 @@ export function ExportVaultModal({
       (pending === "archive_password" ? archivePasswordRef : archiveConfirmRef).current?.focus();
       return;
     }
-    if (passwordPending("seven_zip") === "password" || passwordError !== null) {
+    const missing = passwordPending("seven_zip");
+    if (missing === "password" || passwordError !== null) {
       sevenZipPasswordRef.current?.focus();
       return;
     }
-    if (folders.seven_zip.chooseIfMissing()) return;
+    if (missing !== null) {
+      folders.seven_zip.fieldRef.current?.focus();
+      return;
+    }
     confirm();
   };
 
@@ -449,7 +458,7 @@ export function ExportVaultModal({
             {t("action.generate_password_failed")}
           </p>
         ) : null}
-        <PasswordWeaknessNotice id={archiveWeaknessId} weakness={archiveWeakness} />
+        <PasswordWeaknessNotice id={archiveWeaknessId} weaknesses={archiveWeaknesses} />
       </ExportPasswordField>
       <ExportPasswordField
         inputRef={archiveConfirmRef}
@@ -575,6 +584,8 @@ export function ExportVaultModal({
                 ? t("vault.export.option.seven_zip_desc")
                 : t("vault.export.dialog.seven_zip_unavailable")
             }
+            badge={sevenZipUnencrypted ? "insecure" : undefined}
+            tone={sevenZipUnencrypted ? "insecure" : "default"}
             disabled={exporting ? format !== "seven_zip" : !sevenZipAvailable}
             attention={passwordPending("seven_zip") !== null || passwordError !== null}
             onSelect={selectSevenZip}
@@ -616,6 +627,19 @@ export function ExportVaultModal({
                         onSelect={chooseArchiveOwn}
                         footer={archiveOwnFields}
                       />
+                      <PolicyRadioOption
+                        groupName={archiveChoiceGroup}
+                        value="none"
+                        checked={archiveFields.choice === "none"}
+                        title={t("vault.export.dialog.seven_zip_archive_none")}
+                        description={t("vault.export.dialog.seven_zip_archive_none_desc")}
+                        badge="insecure"
+                        tone="insecure"
+                        disabled={exporting}
+                        onSelect={() =>
+                          setArchiveFields((current) => ({ ...current, choice: "none" }))
+                        }
+                      />
                     </div>
                   </div>
                   <ExportFolderField
@@ -626,6 +650,7 @@ export function ExportVaultModal({
                   <VaultSettingsSevenZipSection
                     config={sevenZip}
                     disabled={exporting}
+                    unencrypted={sevenZipUnencrypted}
                     onChange={(patch) => setSevenZip((current) => ({ ...current, ...patch }))}
                   />
                   {includeSwitches("seven_zip")}

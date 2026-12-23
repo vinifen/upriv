@@ -32,7 +32,7 @@ interface VaultRecoveryModalProps {
  * - A password change that left files on an earlier key: Finish, on the
  *   Password screen, or an unlock that leaves it for later.
  * - An import an error after files got in, a quit, or a crash cut off: an
- *   unlock keeps what got in, or the Delete vault window removes it.
+ *   unlock keeps what got in, or the Delete vault window deletes it.
  * - A password change that did not finish: the unlock asks for the new password.
  * - A close that did not finish: unlock the store as it is.
  */
@@ -72,7 +72,7 @@ export function VaultRecoveryModal({
     case "remove_folder":
       actions = (
         <Button
-          label={t("recovery.remove")}
+          label={t("recovery.delete_folder")}
           variant="danger"
           size="sm"
           onPress={() => onAction({ kind: "remove_folder" })}
@@ -81,7 +81,7 @@ export function VaultRecoveryModal({
       body = (
         <View style={styles.stack}>
           {text(t(leftoverHint.key, leftoverHint.params))}
-          {text(t("recovery.remove_desc"))}
+          {text(t("recovery.delete_folder_desc"))}
         </View>
       );
       break;

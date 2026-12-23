@@ -419,7 +419,7 @@ internal object CoreLanes {
     "vault_blobs_update" -> blobsUpdate
     "vault_fs_import_os_file", "vault_import_probe",
     "vault_fs_delete", "vault_fs_unclaimed_delete" -> importFiles
-    "vault_import_zip",
+    "vault_import_store",
     "vault_import_7z",
     "vault_import_files_zip",
     "vault_import_os_path",

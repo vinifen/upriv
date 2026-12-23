@@ -9,12 +9,14 @@ import {
   NO_APP_LIST_CHANGES,
   NO_VAULT_LIST_CHANGES,
   dataFolderApplyTimeoutMs,
+  importClassificationFromProbe,
   RpcError,
   isRpcError,
   normalizeAppSettings,
   normalizeVaultSettingsConfig,
   parseAppLogFile,
   parseAttachAnswer,
+  parseBackupDestinations,
   parseBackupEntry,
   parseDataFolderApplied,
   parseDataFolderDeleteOutcome,
@@ -25,7 +27,6 @@ import {
   parseDataFolderStatus,
   parseDeviceInfo,
   parseDeviceRegistry,
-  parseEmbeddedVaultSettings,
   parseFolderStatus,
   parseListsSaved,
   parseOsFolderAnswer,
@@ -34,7 +35,7 @@ import {
   parseVaultGroupList,
   parseVaultGroupWire,
   parseVaultListItemWire,
-  parseImportEnding,
+  parseCreateEnding,
   parseVaultCloseHurry,
   parseVaultCloseState,
   parseVaultListResult,
@@ -69,8 +70,10 @@ import {
   type BlobsUpdate,
   type ChangeVaultPasswordInput,
   type CloseVaultOutcome,
+  type ImportClassification,
   type ImportedInto,
   type ImportIntoInput,
+  type ImportProbeRequest,
   type ImportRoomRequest,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
@@ -78,6 +81,7 @@ import {
   type KdfCost,
   type BackupDeleteInput,
   type BackupDeleteOutcome,
+  type BackupDestination,
   type VaultDeleteInput,
   type VaultKeyStatus,
   type JobProgress,
@@ -971,6 +975,7 @@ export async function rpcVaultExportToFolder(
     format: request.format,
     password: request.password,
     archivePassword: request.archivePassword,
+    archiveUnencrypted: request.archiveUnencrypted,
     sevenZip: request.sevenZip,
     includeWorkspace: request.include?.workspace,
     includeSettings: request.include?.settings,
@@ -1005,31 +1010,33 @@ export async function rpcVaultUnfinishedSweep(): Promise<{
   };
 }
 
-/** Each import runs as the job `job`; a stop removes the vault it was making. */
-export async function rpcVaultImportZip(
-  input: CreateVaultInput,
-  job: string,
-): Promise<VaultListItem> {
-  const pkg = input.importPackage;
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_ZIP, {
-    settings: input.settings,
-    archivePath: pkg?.archivePath,
-    contentB64: pkg?.contentB64,
-    keepBackups: pkg?.keepBackups,
-    job,
-  });
-  return parseVaultResult(raw, "vault_import_zip");
+/**
+ * The vault an import made, and how its import ended. A stop that removed the
+ * new vault, because no file got in, has no vault.
+ */
+function parseCreatedVault(raw: unknown, method: string): CreatedVault {
+  const ending = parseCreateEnding(requireRecord(raw, method));
+  return { vault: ending.removed ? null : parseVaultResult(raw, method), ...ending };
 }
 
 /**
- * The vault an import filled, and how its import ended. A stop that removed
- * the new vault, because no file got in, has no vault.
+ * A copy of the vault in a `.zip`, a backup, or a picked folder, whose
+ * `archivePath` is its tree's root. Each import runs as the job `job`; a stop
+ * of this one removes the vault it was making.
  */
-function parseCreatedVault(raw: unknown, method: string): CreatedVault {
-  const record = requireRecord(raw, method);
-  const ending = parseImportEnding(record);
-  if (ending.removed) return { vault: null, ...ending };
-  return { vault: parseVaultResult(raw, method), ...ending };
+export async function rpcVaultImportStore(
+  input: CreateVaultInput,
+  job: string,
+): Promise<CreatedVault> {
+  const pkg = input.importPackage;
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_STORE, {
+    settings: input.settings,
+    archivePath: pkg?.archivePath,
+    name: pkg?.name,
+    keepBackups: pkg?.keepBackups,
+    job,
+  });
+  return parseCreatedVault(raw, "vault_import_store");
 }
 
 export async function rpcVaultImport7z(
@@ -1042,10 +1049,11 @@ export async function rpcVaultImport7z(
     password: input.password,
     kdf: input.kdf,
     archivePath: pkg?.archivePath,
-    contentB64: pkg?.contentB64,
     archivePassword: pkg?.archivePassword,
     keepWorkspace: pkg?.keepWorkspace,
     welcome: input.welcome,
+    leaveOut: pkg?.leaveOut === true,
+    allowLarge: pkg?.allowLarge === true,
     job,
   });
   return parseCreatedVault(raw, "vault_import_7z");
@@ -1061,29 +1069,13 @@ export async function rpcVaultImportFilesZip(
     password: input.password,
     kdf: input.kdf,
     archivePath: pkg?.archivePath,
-    contentB64: pkg?.contentB64,
     keepWorkspace: pkg?.keepWorkspace,
     welcome: input.welcome,
+    leaveOut: pkg?.leaveOut === true,
+    allowLarge: pkg?.allowLarge === true,
     job,
   });
   return parseCreatedVault(raw, "vault_import_files_zip");
-}
-
-export async function rpcVaultImportOsPath(
-  input: CreateVaultInput,
-  job: string,
-): Promise<CreatedVault> {
-  const pkg = input.importPackage;
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_OS_PATH, {
-    settings: input.settings,
-    password: input.password,
-    kdf: input.kdf,
-    archivePath: pkg?.archivePath,
-    welcome: input.welcome,
-    leaveOut: pkg?.leaveOut === true,
-    job,
-  });
-  return parseCreatedVault(raw, "vault_import_os_path");
 }
 
 /**
@@ -1113,40 +1105,16 @@ export async function rpcImportRoom(request: ImportRoomRequest): Promise<number 
   return typeof limit === "number" && Number.isFinite(limit) ? limit : null;
 }
 
-/** A `.7z` password test runs as the job `job`; a zip is read at once and takes none. */
-export async function rpcVaultImportProbe(params: {
-  archivePath?: string;
-  contentB64?: string;
-  archivePassword?: string;
-  kind?: string;
-  job?: string;
-}): Promise<{
-  ok: boolean;
-  kind: string;
-  embedded: ReturnType<typeof parseEmbeddedVaultSettings>;
-  carriesWorkspace: boolean;
-  vaultName: string | null;
-  settingsTooNew: boolean;
-  backupCount: number;
-}> {
+/** What core finds in the file or folder of `request`; `null` for a wrong `.7z` password. */
+export async function rpcVaultImportProbe(
+  request: ImportProbeRequest,
+): Promise<ImportClassification | null> {
   const raw = await nativeInvokeRaw(
     CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE,
-    params,
-    vaultImportProbeTimeoutMs(params),
+    { ...request },
+    vaultImportProbeTimeoutMs(request),
   );
-  const record = requireRecord(raw, "vault_import_probe");
-  return {
-    ok: record.ok === true,
-    kind: typeof record.kind === "string" ? record.kind : "store_zip",
-    embedded: parseEmbeddedVaultSettings(record),
-    carriesWorkspace: record.carriesWorkspace === true,
-    vaultName: typeof record.vaultName === "string" ? record.vaultName : null,
-    settingsTooNew: record.settingsTooNew === true,
-    backupCount:
-      typeof record.backupCount === "number" && Number.isInteger(record.backupCount)
-        ? Math.max(0, record.backupCount)
-        : 0,
-  };
+  return importClassificationFromProbe(requireRecord(raw, "vault_import_probe"));
 }
 
 /** The direct children of each folder of `paths`; parsed by the shared file system service. */
@@ -1475,12 +1443,13 @@ export async function rpcBackupDelete(
 
 export const rpcBackupPreview = (target: { id: string } | { row: number | null }) =>
   nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PREVIEW, target);
-export async function rpcBackupDestinations(id: string): Promise<string[]> {
-  const paths = await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DESTINATIONS, { id });
-  if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string"))
-    throw new Error("Invalid backup destinations");
-  return paths;
+
+export async function rpcBackupDestinations(id: string): Promise<BackupDestination[]> {
+  return parseBackupDestinations(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DESTINATIONS, { id }),
+  );
 }
+
 export async function rpcBackupMove(
   id: string,
   keys: string[],

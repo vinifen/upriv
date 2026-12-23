@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import {
-  kdfChangeReportLines,
+  kdfChangeToast,
   parseBlobsUpdate,
   parseKdfChangeResult,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
   parseVaultKeyStatus,
-  passwordChangeReportLines,
   passwordChangeSpaceShort,
+  passwordChangeToast,
   type PasswordChangeResult,
 } from "..";
 
@@ -22,92 +22,63 @@ function changed(patch: Partial<PasswordChangeResult> = {}): PasswordChangeResul
   };
 }
 
-const keys = (lines: ReturnType<typeof passwordChangeReportLines>) =>
-  lines?.map((line) => line.key) ?? null;
+/** Each text as its key and params, so a toast reads as the list of what it says. */
+const tr = (key: string, params?: Record<string, string>) =>
+  params ? `${key}(${Object.values(params).join(",")})` : key;
 
-describe("passwordChangeReportLines", () => {
+describe("passwordChangeToast", () => {
   it("says the change is made and the backup it wrote is kept", () => {
-    expect(
-      keys(passwordChangeReportLines({ kind: "change", result: changed(), stopped: false })),
-    ).toEqual(["vault.change_password.success", "vault.change_password.backup_kept"]);
+    expect(passwordChangeToast("change", changed(), "Notes", tr)).toBe(
+      "toast.password_changed(Notes) vault.change_password.backup_kept",
+    );
   });
 
   it("names why no backup was written, and says nothing when the switch was off", () => {
-    const noRoom = changed({ backup: null, backupSkipped: "no_room" });
-    expect(
-      keys(passwordChangeReportLines({ kind: "change", result: noRoom, stopped: false })),
-    ).toEqual(["vault.change_password.success", "vault.change_password.backup_skipped.no_room"]);
-    const stopped = changed({ backup: null, backupSkipped: "stopped" });
-    expect(
-      keys(passwordChangeReportLines({ kind: "change", result: stopped, stopped: false })),
-    ).toEqual(["vault.change_password.success", "vault.change_password.backup_skipped.stopped"]);
-    const off = changed({ backup: null, backupSkipped: "off" });
-    expect(
-      keys(passwordChangeReportLines({ kind: "change", result: off, stopped: false })),
-    ).toEqual(["vault.change_password.success"]);
+    const skipped = (backupSkipped: PasswordChangeResult["backupSkipped"]) =>
+      passwordChangeToast("change", changed({ backup: null, backupSkipped }), "Notes", tr);
+    expect(skipped("no_room")).toBe(
+      "toast.password_changed(Notes) vault.change_password.backup_skipped.no_room",
+    );
+    expect(skipped("stopped")).toBe(
+      "toast.password_changed(Notes) vault.change_password.backup_skipped.stopped",
+    );
+    expect(skipped("off")).toBe("toast.password_changed(Notes)");
   });
 
   it("counts the files with unreadable parts, and says when key copies wait", () => {
-    const lines = passwordChangeReportLines({
-      kind: "change",
-      result: changed({ unreadable: 3, keyCopies: "waiting" }),
-      stopped: false,
-    });
-    expect(keys(lines)).toEqual([
-      "vault.change_password.success_key_copies_waiting",
-      "vault.change_password.backup_kept",
-      "vault.change_password.unreadable_count",
-    ]);
-    expect(lines?.[2].params).toEqual({ count: "3" });
+    const result = changed({ unreadable: 3, keyCopies: "waiting" });
+    expect(passwordChangeToast("change", result, "Notes", tr)).toBe(
+      "toast.password_changed(Notes) toast.key_copies_waiting(Notes) " +
+        "vault.change_password.backup_kept vault.change_password.unreadable_count(3)",
+    );
   });
 
-  it("reports Finish with no backup line", () => {
-    expect(
-      keys(
-        passwordChangeReportLines({
-          kind: "finish",
-          result: { unreadable: 0, keyCopies: "done" },
-          stopped: false,
-        }),
-      ),
-    ).toEqual(["vault.change_password.finished"]);
+  it("says nothing of a backup after Finish", () => {
+    const result = { unreadable: 0, keyCopies: "done" } as const;
+    expect(passwordChangeToast("finish", result, "Notes", tr)).toBe(
+      "toast.password_change_finished(Notes)",
+    );
   });
 
   it("says a stop left the password, or the waiting files, as they were", () => {
-    expect(
-      keys(passwordChangeReportLines({ kind: "change", result: null, stopped: true })),
-    ).toEqual(["vault.change_password.stopped"]);
-    expect(
-      keys(passwordChangeReportLines({ kind: "finish", result: null, stopped: true })),
-    ).toEqual(["vault.change_password.finish_stopped"]);
-  });
-
-  it("leaves a failure to the error line", () => {
-    expect(passwordChangeReportLines({ kind: "change", result: null, stopped: false })).toBeNull();
+    expect(passwordChangeToast("change", null, "Notes", tr)).toBe(
+      "toast.password_change_stopped(Notes)",
+    );
+    expect(passwordChangeToast("finish", null, "Notes", tr)).toBe(
+      "vault.change_password.finish_stopped",
+    );
   });
 });
 
-describe("kdfChangeReportLines", () => {
-  it("says the change is made, or that key copies wait, or that it stopped", () => {
-    expect(
-      kdfChangeReportLines({
-        result: { keyCopies: "done", weakerUnlockBackups: 0 },
-        stopped: false,
-      })?.map((line) => line.key),
-    ).toEqual(["vault.change_kdf.success"]);
-    expect(
-      kdfChangeReportLines({
-        result: { keyCopies: "waiting", weakerUnlockBackups: 2 },
-        stopped: false,
-      }),
-    ).toEqual([
-      { key: "vault.change_kdf.success_key_copies_waiting" },
-      { key: "vault.change_kdf.older_backups_weaker", params: { count: "2" } },
-    ]);
-    expect(kdfChangeReportLines({ result: null, stopped: true })?.[0].key).toBe(
-      "vault.change_kdf.stopped",
+describe("kdfChangeToast", () => {
+  it("says the change is made, what waits, which backups are weaker, or that it stopped", () => {
+    expect(kdfChangeToast({ keyCopies: "done", weakerUnlockBackups: 0 }, "Notes", tr)).toBe(
+      "toast.kdf_changed(Notes)",
     );
-    expect(kdfChangeReportLines({ result: null, stopped: false })).toBeNull();
+    expect(kdfChangeToast({ keyCopies: "waiting", weakerUnlockBackups: 2 }, "Notes", tr)).toBe(
+      "toast.kdf_changed(Notes) toast.key_copies_waiting(Notes) toast.kdf_older_backups(2)",
+    );
+    expect(kdfChangeToast(null, "Notes", tr)).toBe("toast.kdf_change_stopped(Notes)");
   });
 });
 

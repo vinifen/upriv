@@ -29,8 +29,8 @@ use super::unfinished::end_import_mark;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedVault {
     pub id: String,
-    /// Items the walk found that cannot be imported, which the person chose
-    /// to leave out.
+    /// Items found before the vault was made that cannot be imported, which
+    /// the person chose to leave out.
     pub left_out: usize,
     /// Folders and files whose own name the vault made portable
     /// ([`crate::store::portable_name`]), counted for the toast.

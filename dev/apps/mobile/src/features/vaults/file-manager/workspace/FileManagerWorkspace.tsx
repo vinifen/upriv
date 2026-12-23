@@ -2,7 +2,7 @@ import { Linking } from "react-native";
 import { VaultLinkContext } from "./VaultLinkContext";
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
-import type { FileManagerEntry, VaultWorkspaceAction } from "@upriv/shared";
+import type { DeleteMode, FileManagerEntry, VaultWorkspaceAction } from "@upriv/shared";
 import {
   useFileManagerEntry,
   useTreeSplitDrag,
@@ -30,6 +30,8 @@ function treeSlotExtentStyle(extent: number | `${number}%`, narrow: boolean): Vi
 interface FileManagerWorkspaceProps {
   vaultId: string;
   active?: boolean;
+  /** The vault's Overwriting setting. */
+  overwrite: DeleteMode;
   onDismissConfirmed: (vaultId: string) => void;
 }
 
@@ -45,6 +47,7 @@ export const FileManagerWorkspace = memo(function FileManagerWorkspace({
 function OpenFileManagerWorkspace({
   entry,
   active = true,
+  overwrite,
   onDismissConfirmed,
 }: Omit<FileManagerWorkspaceProps, "vaultId"> & { entry: FileManagerEntry }) {
   const vaultId = entry.vaultId;
@@ -70,6 +73,7 @@ function OpenFileManagerWorkspace({
   const fm = useVaultFileManager({
     entry,
     active,
+    overwrite,
     dispatch,
     onDismissConfirmed: handleDismissConfirmed,
   });

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { I18nContext, type I18nContextValue } from "./context";
-import { DEFAULT_LOCALE, interpolate, loadLocale } from "@upriv/shared";
+import { catalogTranslator, DEFAULT_LOCALE, interpolate, loadLocale } from "@upriv/shared";
 import type { I18nCatalog, I18nKey, I18nParams, LocaleId } from "./types";
 
 interface I18nProviderProps {
@@ -39,13 +39,7 @@ export function I18nProvider({ locale = DEFAULT_LOCALE, children }: I18nProvider
 
   const value = useMemo<I18nContextValue>(() => {
     if (!catalog) return createFallbackValue(activeLocale);
-
-    const t = (key: I18nKey, params?: I18nParams): string => {
-      const raw = catalog[key] ?? key;
-      return interpolate(raw, params);
-    };
-
-    return { locale: activeLocale, catalog, t, ready: true };
+    return { locale: activeLocale, catalog, t: catalogTranslator(catalog), ready: true };
   }, [activeLocale, catalog]);
 
   if (!catalog) return null;

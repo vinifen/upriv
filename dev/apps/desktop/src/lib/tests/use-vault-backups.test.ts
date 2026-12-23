@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
+import type { BackupDestination, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
 import { useVaultBackups } from "@upriv/shared/react";
 import {
   backupEntry as entry,
@@ -118,6 +118,33 @@ describe("useVaultBackups", () => {
       await result.current.renameBackup(entry("s1").key, "Trip");
     });
     expect(renamed).toEqual([`${entry("s1").key}=Trip`]);
+  });
+
+  it("brings the folders Move offers with the list, and lists the backups when they fail", async () => {
+    const offered: BackupDestination[] = [
+      {
+        path: "/data/upriv-backups/notes",
+        choice: { kind: "fixed", choice: "default_path" },
+        folder: null,
+      },
+    ];
+    let read: () => Promise<BackupDestination[]> = async () => offered;
+    const backupService = serviceWith({
+      listBackups: async () => listing([entry("s1")]),
+      destinations: () => read(),
+    });
+    const { result, rerender } = renderHook(
+      ({ token }: { token: number }) => useVaultBackups(backupService, "vault-a", true, token),
+      { initialProps: { token: 0 } },
+    );
+    await waitFor(() => expect(stamps(result.current.sections)).toEqual(["s1"]));
+    expect(result.current.destinations).toEqual(offered);
+
+    read = async () => Promise.reject(new Error("unreadable"));
+    rerender({ token: 1 });
+    await waitFor(() => expect(result.current.destinations).toEqual([]));
+    expect(stamps(result.current.sections)).toEqual(["s1"]);
+    expect(result.current.error).toBeNull();
   });
 
   it("reloads an open list when refreshToken changes", async () => {

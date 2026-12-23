@@ -67,6 +67,8 @@ interface DropdownPanelProps {
   trigger: ReactElement<TriggerProps>;
   /** When false the trigger only anchors the menu; open it through the ref (double-tap). */
   openOnPress?: boolean;
+  /** Each time the menu opens. */
+  onOpen?: () => void;
   children: ReactNode;
 }
 
@@ -75,12 +77,12 @@ export interface DropdownPanelHandle {
   open: (touch?: { pageX: number; pageY: number }) => void;
 }
 
-const PanelCloseContext = createContext<(() => void) | null>(null);
+/** The default is for a row drawn outside a menu: it has none to close. */
+const PanelCloseContext = createContext<() => void>(() => undefined);
 
-/** Closes the parent dropdown after selection — desktop `useDropdownPanelClose` parity. */
+/** Closes the menu a row sits in. */
 export function useDropdownPanelClose(): () => void {
-  const close = useContext(PanelCloseContext);
-  return close ?? (() => undefined);
+  return useContext(PanelCloseContext);
 }
 
 /** Desktop `menuGroupLabelClass` — small uppercase section title inside a menu. */
@@ -200,7 +202,7 @@ interface MenuSurfaceProps {
   maxPanelW: number;
   maxPanelH: number;
   backgroundColor: string;
-  close: () => void;
+  onClose: () => void;
   opacity: Animated.Value;
   scale: Animated.Value;
   onHeight: (height: number) => void;
@@ -209,7 +211,8 @@ interface MenuSurfaceProps {
 
 /**
  * Short menus use a plain View (ScrollView + overflow:hidden clipped the last
- * row on Android). Long menus fall back to a capped ScrollView.
+ * row on Android). Long menus fall back to a capped ScrollView, which mounts
+ * the rows again: what a menu keeps while it is open lives above its rows.
  */
 function DropdownMenuSurface({
   label,
@@ -220,7 +223,7 @@ function DropdownMenuSurface({
   maxPanelW,
   maxPanelH,
   backgroundColor,
-  close,
+  onClose,
   opacity,
   scale,
   onHeight,
@@ -252,8 +255,8 @@ function DropdownMenuSurface({
   };
 
   const body = (
-    <PanelCloseContext.Provider value={close}>
-      {title ? <MenuPanelHeader title={title} onClose={close} /> : null}
+    <PanelCloseContext.Provider value={onClose}>
+      {title ? <MenuPanelHeader title={title} onClose={onClose} /> : null}
       {children}
     </PanelCloseContext.Provider>
   );
@@ -294,6 +297,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
       maxWidth = 320,
       trigger,
       openOnPress = true,
+      onOpen,
       children,
     },
     ref,
@@ -312,6 +316,8 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
     const [contentH, setContentH] = useState(0);
     const openRef = useRef(false);
     openRef.current = open;
+    const onOpenRef = useRef(onOpen);
+    onOpenRef.current = onOpen;
     const exitingRef = useRef(false);
     const openGen = useRef(0);
     const menuOpacity = useRef(new Animated.Value(0)).current;
@@ -461,6 +467,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
             exitingRef.current = false;
             setExiting(false);
             setOpen(true);
+            onOpenRef.current?.();
           });
         };
 
@@ -551,7 +558,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
             maxPanelW={maxPanelW}
             maxPanelH={placed.maxHeight}
             backgroundColor={colors.surfaceContainerHigh}
-            close={close}
+            onClose={close}
             opacity={menuOpacity}
             scale={menuScale}
             onHeight={setContentH}

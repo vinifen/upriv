@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { CopyPathButton } from "@/components/CopyPathButton";
 import { RevealPathButton } from "@/components/RevealPathButton";
 
@@ -18,9 +18,18 @@ interface PathFieldProps {
 }
 
 /**
+ * Scroll a path longer than its field to its end, what tells one folder from
+ * another. Left alone while the person is in the field.
+ */
+function showPathEnd(input: HTMLInputElement | null) {
+  if (input && input !== document.activeElement) input.scrollLeft = input.scrollWidth;
+}
+
+/**
  * One path rectangle with Copy path and the file-manager button inside it,
  * while it holds a path. The buttons are flex siblings, so they stay inside
- * the rounded box. The ref is the text input.
+ * the rounded box. While nobody types in it, a long path shows its end. The
+ * ref is the text input.
  */
 export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function PathField(
   {
@@ -37,6 +46,9 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
   },
   ref,
 ) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => inputRef.current as HTMLInputElement, []);
+  useLayoutEffect(() => showPathEnd(inputRef.current), [value]);
   const locked = readOnly || disabled || !onChange;
   return (
     <div
@@ -52,7 +64,7 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
         .join(" ")}
     >
       <input
-        ref={ref}
+        ref={inputRef}
         id={id}
         type="text"
         value={value}
@@ -62,6 +74,8 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
         aria-label={label}
         aria-invalid={invalid ? true : undefined}
         onChange={onChange ? (event) => onChange(event.target.value) : undefined}
+        // Chromium takes the text back to its start right after a blur.
+        onBlur={() => requestAnimationFrame(() => showPathEnd(inputRef.current))}
         className={[
           "min-w-0 flex-1 border-0 bg-transparent px-3 py-2 font-mono text-xs text-on-surface outline-none",
           "placeholder:text-on-surface-variant",

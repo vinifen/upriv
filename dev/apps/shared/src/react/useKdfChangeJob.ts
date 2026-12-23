@@ -15,14 +15,10 @@ export type KdfChangeJob = CoreJob<KdfChangeTarget>;
 
 /** How an Unlock effort change ended, as the list hands it to the settings window. */
 export interface KdfChangeOutcome extends KdfChangeTarget {
-  /** Grows with each outcome, so the same result twice still applies. */
+  /** Grows with each outcome, so the same failure twice still applies. */
   seq: number;
-  /** What the change did; `null` when it failed or was stopped. */
-  result: KdfChangeResult | null;
-  /** `null` when it was made. */
+  /** `null` when it was made or stopped. */
   error: unknown;
-  /** Stopped before the change was made: the unlock effort is as it was. */
-  stopped: boolean;
 }
 
 export interface KdfChangeJobEvents {

@@ -1,98 +1,141 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ContentImportTree } from "../contentTreePlan";
 
-const bridge = vi.hoisted(() => ({ safReleaseImportTree: vi.fn() }));
+const native = vi.hoisted(() => ({
+  list: vi.fn(),
+  releaseFolder: vi.fn(),
+  releaseCopy: vi.fn(async () => undefined),
+}));
 
-vi.mock("@/platform/native/safDataFolder", () => ({
-  safReleaseImportTree: bridge.safReleaseImportTree,
+vi.mock("@/features/vaults/file-manager/lib/osFileImport", () => ({
+  listGrantedImportFolder: native.list,
 }));
-vi.mock("../importCache", () => ({
-  releaseImportCache: () => Promise.resolve(),
-  retainsImportCache: () => false,
-}));
+vi.mock("../importCache", () => ({ releaseImportCache: native.releaseCopy }));
+vi.mock("../pickedTrees", () => ({ nativePickedTrees: { release: native.releaseFolder } }));
 
 import {
-  claimContentTreeForCreate,
+  claimPendingImport,
   contentTreeClaimedForCreate,
-  contentTreeFromFolderPick,
-  releaseContentJob,
-  releaseContentTree,
+  contentTreeFromPickedFile,
+  importFolderListingFailed,
+  releaseClaimedImport,
   releasePendingImport,
-  retainsPendingImport,
+  rememberContentTree,
   startContentTreeListing,
+  subscribeImportFolderListing,
 } from "../contentTreeImport";
 
-function pickedFolder(path: string): ContentImportTree {
-  return contentTreeFromFolderPick({
-    folderName: "Camera",
-    releaseSafTree: path,
-    files: [{ relativePath: "Camera/a.jpg", uri: "content://doc/a", size: 1 }],
-  });
-}
-
-/** The listing of a picked folder, which ends when the test says. */
-function startListing(path: string): (tree: ContentImportTree) => void {
-  let finish!: (tree: ContentImportTree) => void;
-  startContentTreeListing(
-    path,
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
+/** Start to list the chosen folder at `path`; the listing ends when the test says. */
+function startListing(path: string) {
+  let finish!: () => void;
+  let fail!: () => void;
+  native.list.mockReturnValueOnce(
+    new Promise((resolve, reject) => {
+      finish = () =>
+        resolve({
+          folderName: "Camera",
+          directories: [],
+          files: [{ relativePath: "Camera/a.jpg", uri: "content://doc/a", size: 1 }],
+          releaseSafTree: path,
+        });
+      fail = () => reject(new Error("the folder cannot be listed"));
+    }),
   );
-  return finish;
-}
-
-/**
- * The wizard's create: the create claims the folder, and the wizard keeps
- * what the create still needs when it closes right after.
- */
-async function createAndClose(vaultId: string, path: string): Promise<void> {
-  const claim = claimContentTreeForCreate(vaultId, path);
-  if (retainsPendingImport(path)) releaseContentTree(path);
-  else await releasePendingImport(path);
-  await claim;
+  startContentTreeListing(path, "Camera");
+  return { finish, fail };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
-  bridge.safReleaseImportTree.mockClear();
+  vi.clearAllMocks();
 });
 
 describe("a picked folder's listing", () => {
-  it("goes to the create that started while it still ran", async () => {
-    const path = "content://tree/camera-running";
-    const tree = pickedFolder(path);
-    const finish = startListing(path);
-    const created = createAndClose("camera", path);
-    finish(tree);
-    await created;
-    expect(contentTreeClaimedForCreate("camera")).toBe(tree);
-    expect(bridge.safReleaseImportTree).not.toHaveBeenCalled();
-    releaseContentJob(tree);
-    expect(bridge.safReleaseImportTree).toHaveBeenCalledWith(path);
+  it("goes to the create that took it while it still ran, and the folder goes when that ends", async () => {
+    const path = "content://tree/running";
+    const listing = startListing(path);
+    claimPendingImport("camera", path);
+    listing.finish();
+    await expect(contentTreeClaimedForCreate("camera")).resolves.toMatchObject({
+      directoryUri: path,
+      files: [{ relativePath: "a.jpg", uri: "content://doc/a", size: 1 }],
+    });
+    // A create that asks something runs again, so what it took stays until it ends.
+    expect(native.releaseFolder).not.toHaveBeenCalled();
+    releaseClaimedImport("camera");
+    releaseClaimedImport("camera");
+    expect(native.releaseFolder).toHaveBeenCalledExactlyOnceWith(path);
+    expect(contentTreeClaimedForCreate("camera")).toBeUndefined();
   });
 
-  it("goes to the create that started once it ended", async () => {
-    const path = "content://tree/camera-listed";
-    const tree = pickedFolder(path);
-    startListing(path)(tree);
+  it("lets the folder go when the window drops it, listed or not", async () => {
+    const running = startListing("content://tree/dropped-running");
+    releasePendingImport("content://tree/dropped-running");
+    running.finish();
+    startListing("content://tree/dropped-listed").finish();
     await settle();
-    await createAndClose("listed", path);
-    expect(contentTreeClaimedForCreate("listed")).toBe(tree);
-    expect(bridge.safReleaseImportTree).not.toHaveBeenCalled();
-    releaseContentJob(tree);
-    expect(bridge.safReleaseImportTree).toHaveBeenCalledWith(path);
+    releasePendingImport("content://tree/dropped-listed");
+    expect(native.releaseFolder.mock.calls).toEqual([
+      ["content://tree/dropped-running"],
+      ["content://tree/dropped-listed"],
+    ]);
   });
 
-  it("lets the folder go when the wizard closes with no create", async () => {
-    const path = "content://tree/camera-closed";
-    const finish = startListing(path);
-    await releasePendingImport(path);
-    finish(pickedFolder(path));
+  it("runs once for a chosen folder, and only for a folder of the phone", () => {
+    startListing("content://tree/once");
+    startContentTreeListing("content://tree/once", "Camera");
+    startContentTreeListing("/mock/import/Photos", "Photos");
+    expect(native.list).toHaveBeenCalledExactlyOnceWith("content://tree/once", "Camera", true);
+    releasePendingImport("content://tree/once");
+  });
+
+  it("is a second window's own, and leaves the one a waiting create took", async () => {
+    const path = "content://tree/twice";
+    startListing(path).finish();
+    claimPendingImport("first", path);
+    startListing(path);
+    releasePendingImport(path);
+    await expect(contentTreeClaimedForCreate("first")).resolves.toMatchObject({
+      directoryUri: path,
+    });
+    // Each pick holds the folder on its own.
+    expect(native.releaseFolder).toHaveBeenCalledTimes(1);
+    releaseClaimedImport("first");
+    expect(native.releaseFolder).toHaveBeenCalledTimes(2);
+  });
+
+  it("is told when it fails, and a folder chosen again is listed again", async () => {
+    const path = "content://tree/failed";
+    const told = vi.fn();
+    const unsubscribe = subscribeImportFolderListing(told);
+    startListing(path).fail();
+    expect(importFolderListingFailed(path)).toBe(false);
     await settle();
-    expect(bridge.safReleaseImportTree).toHaveBeenCalledWith(path);
-    expect(retainsPendingImport(path)).toBe(false);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(importFolderListingFailed(path)).toBe(true);
+    unsubscribe();
+
+    releasePendingImport(path);
+    startListing(path);
+    expect(importFolderListingFailed(path)).toBe(false);
+    releasePendingImport(path);
+  });
+});
+
+describe("a picked file", () => {
+  it("is copied in by the create that took it, and its copy goes when that ends", async () => {
+    const path = "/data/user/0/app/cache/DocumentPicker/note.pdf";
+    const note = contentTreeFromPickedFile({
+      path,
+      uri: `file://${path}`,
+      fileName: "note.pdf",
+      size: 7,
+    });
+    rememberContentTree(note);
+    claimPendingImport("notes", path);
+    await expect(contentTreeClaimedForCreate("notes")).resolves.toBe(note);
+    expect(native.releaseCopy).not.toHaveBeenCalled();
+    releaseClaimedImport("notes");
+    expect(native.releaseCopy).toHaveBeenCalledExactlyOnceWith(path);
   });
 });

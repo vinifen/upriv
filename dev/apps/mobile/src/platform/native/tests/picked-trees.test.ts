@@ -69,7 +69,7 @@ describe("picked trees", () => {
     ]);
   });
 
-  it("forgets a deleted row only when the last reference is gone", () => {
+  it("forgets a removed row only when the last reference is gone", () => {
     let listed = true;
     const { bridge, calls } = io({ isListed: () => listed });
     const trees = createPickedTrees(bridge);

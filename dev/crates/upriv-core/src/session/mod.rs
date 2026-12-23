@@ -15,7 +15,9 @@ use crate::store::{Keyring, OpenedStore, VaultHeader, VaultIndex};
 
 mod jobs;
 
-pub(crate) use jobs::{active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader};
+pub(crate) use jobs::{
+    active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader, STOP_POLL,
+};
 pub use jobs::{
     hurry_job, job_status, log_request_panic, note_panic, skip_job_backup, stop_all_jobs, stop_job,
     JobStatus, JobStep, JobStop,
@@ -74,6 +76,10 @@ pub struct OpenSession {
     /// session's first seal.
     #[zeroize(skip)]
     pub(crate) next_paced_seal: Option<Instant>,
+    /// Where the files the file manager imports wait for the disk, each in a
+    /// call of its own.
+    #[zeroize(skip)]
+    pub(crate) import_line: Arc<crate::vault::import_line::CallLine>,
     /// Blob files named in the session and not yet flushed with the index.
     #[zeroize(skip)]
     pub(crate) staged_blobs: crate::store::StagedBlobs,
@@ -165,6 +171,7 @@ impl OpenSession {
             ingest: None,
             unsealed_imports: 0,
             next_paced_seal: None,
+            import_line: Arc::default(),
             staged_blobs,
             pending_writes: crate::store::PendingChunkWrites::default(),
             deferred: None,

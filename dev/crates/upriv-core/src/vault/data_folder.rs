@@ -47,13 +47,10 @@ use crate::paths::{
     DataFolderContent, DataFolderSource, LandError, LandMode, Landing, UprivDirRelocate,
     DATA_FOLDER_SETTINGS_REL,
 };
-use crate::session::{same_data_folder_upriv, Job, JobKind};
+use crate::session::{same_data_folder_upriv, Job, JobKind, STOP_POLL};
 
 use super::lost_sessions::{active_data_folder_root, end_lost_sessions, lost_work_runs};
 use super::persistence::load_vault_persistence;
-
-/// How often a search waiting on a folder looks whether it was stopped.
-const SEARCH_STOP_POLL: Duration = Duration::from_millis(100);
 
 /// `data_folder_list`: every device's group, and where this device's
 /// Default is.
@@ -961,7 +958,7 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
             if job.is_stopped() {
                 return Try::Stop(UprivError::JobStopped);
             }
-            match receiver.recv_timeout(SEARCH_STOP_POLL) {
+            match receiver.recv_timeout(STOP_POLL) {
                 Ok((at, answer)) => answers[at] = Some(answer),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
@@ -1009,7 +1006,7 @@ fn wait_until_root_idle(job: &Job, ended: &mut Vec<String>) -> Result<()> {
         if job.is_stopped() {
             return Err(UprivError::JobStopped);
         }
-        std::thread::sleep(SEARCH_STOP_POLL);
+        std::thread::sleep(STOP_POLL);
     }
 }
 

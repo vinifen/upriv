@@ -7,7 +7,7 @@ import {
   dataFolderZipNameFromInput,
   dataFolderZipNameIssue,
   dataFolderZipNameIssueI18nKey,
-  fileNameOfPath,
+  exportFolderIssue,
   type DataFolderExportTarget,
 } from "@upriv/shared";
 import { ExportFolderField } from "@/components/ExportFolderField";
@@ -15,6 +15,7 @@ import { Icon } from "@/components/icons";
 import { FieldHint, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
 import { Button, JobProgressBar, JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
+import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import type {
@@ -35,9 +36,10 @@ interface DataFolderExportPanelProps {
 
 /**
  * Export, inside a data folder choice's card (its ⋯ menu): what the zip is
- * called, where it goes, and what it holds, then the running copy with Stop
- * export, and a saved line once this window saw the zip written. On a phone
- * every export holds every vault, so its note is always the same.
+ * called, where it goes, and what it holds, then the running copy with Stop.
+ * The list section closes it once the copy is written or stopped; a copy that
+ * failed says why here, with what was typed. On a phone every export holds
+ * every vault, so its note is always the same.
  */
 export function DataFolderExportPanel({
   controls,
@@ -46,7 +48,7 @@ export function DataFolderExportPanel({
   blocked,
   onClose,
 }: DataFolderExportPanelProps) {
-  const { job, written, onStop } = controls;
+  const { job, failure, onStop } = controls;
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const running = job !== null && job.target.row === target.row;
@@ -54,16 +56,16 @@ export function DataFolderExportPanel({
   const ready = !backupsBlocked && !blocked && dataFolderExportReady(controls, destination);
   const nameIssue = dataFolderZipNameIssue(dataFolderZipNameFromInput(destination.zipName));
   const nameIssueKey = nameIssue ? dataFolderZipNameIssueI18nKey(nameIssue) : null;
-  const saved = written !== null && written.target.row === target.row ? written : null;
+  const failed = failure !== null && failure.target.row === target.row ? failure : null;
   const nameRef = useRef<TextInput>(null);
   const start = () => {
     if (ready) startDataFolderExport(controls, destination, target);
   };
 
-  /** Return in the name: on to the folder picker while no folder is picked, then Export. */
+  /** Return in the name: with no folder yet the keyboard closes, so its field shows; then Export. */
   const nameEntered = () => {
     if (nameIssue) return;
-    if (destination.folder.chooseIfMissing()) {
+    if (exportFolderIssue(destination.folder.path) !== null) {
       nameRef.current?.blur();
       return;
     }
@@ -146,12 +148,12 @@ export function DataFolderExportPanel({
             label={t("modal.data_folder_export.include_logs")}
             hint={t("modal.data_folder_export.include_logs_help")}
           />
-          {saved ? (
+          {failed ? (
             <Text
-              accessibilityRole="text"
-              style={[typography.body, { color: colors.vaultStatusOpen }]}
+              accessibilityRole="alert"
+              style={[typography.body, { color: colors.onErrorContainer }]}
             >
-              {t("modal.data_folder_export.done", { name: fileNameOfPath(saved.path) })}
+              {t(mobileErrorI18nKey(failed.error, "toast.data_folder_export_failed"))}
             </Text>
           ) : null}
           <View style={styles.actions}>

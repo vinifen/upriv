@@ -1,10 +1,7 @@
-import {
-  createVaultChoosesStoreSettings,
-  kdfCostFromChoice,
-  normalizeVaultSettingsConfig,
-} from "../vault-settings";
+import { kdfCostFromChoice, normalizeVaultSettingsConfig } from "../vault-settings";
 import { normalizeStoredName } from "../format/storedName";
 import { displayNameToVaultId } from "../vault/displayName";
+import { createVaultMakesNewStore } from "./importKind";
 import type { CreateVaultDraft, CreateVaultGroupAssignment, CreateVaultResult } from "./types";
 
 export function resolveCreateVaultGroupAssignment(
@@ -49,16 +46,18 @@ export function buildCreateVaultResult(
     order: draft.order,
     storageMode: settings.storage.mode,
     settings,
-    kdf: createVaultChoosesStoreSettings(draft) ? kdfCostFromChoice(draft.kdf) : undefined,
+    kdf: createVaultMakesNewStore(draft) ? kdfCostFromChoice(draft.kdf) : undefined,
     groupAssignment: resolveCreateVaultGroupAssignment(draft),
     source: draft.source ?? "scratch",
     importKind: draft.importKind,
     importShape: draft.importShape,
     importExtract: draft.importExtract,
+    importVaultOnly: draft.importVaultOnly,
     importKeepWorkspace: draft.importKeepWorkspace,
     importKeepBackups: draft.importKeepBackups,
     importBackupCount: draft.importBackupCount,
-    zipLayout: draft.zipLayout,
+    importLayout: draft.importLayout,
+    importRejected: draft.importRejected,
     importFilePath: draft.importFilePath,
     importFileName: draft.importFileName,
   };

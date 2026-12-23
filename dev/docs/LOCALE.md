@@ -35,6 +35,10 @@ Electron main keeps native quit copy in `apps/electron/src/quitCopy.ts`. The loc
 
 Upriv is a name: no locale translates it, and every text writes it Upriv (capital U, the rest lowercase). Lowercase `upriv` appears only inside technical names (`.upriv`, `upriv-unlocked`, `upriv-backups`, `com.upriv.*`), which every locale keeps as they are.
 
+### Delete and Remove
+
+**Delete** erases data (`Excluir` or `Apagar`; `Eliminar` or `Borrar`). **Remove** takes something off a list or out of a place, and its files stay (`Remover` or `Tirar`; `Quitar`). No text uses one for the other.
+
 ### Key naming
 
 - Dot-separated, lowercase: `vault.status.unlocked`, `action.lock`, `modal.backup.title`

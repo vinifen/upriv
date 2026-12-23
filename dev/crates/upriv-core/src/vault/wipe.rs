@@ -27,8 +27,8 @@ use crate::paths::{open_nofollow, NofollowMode};
 /// file would hold a stop for minutes.
 const OVERWRITE_SYNC_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Overwritten files a batch holds before they are made durable together,
-/// and their bytes. Bounds the open descriptors and how long a stop waits.
+/// Files a batch holds before they are made durable together, and their
+/// bytes. Bounds the open descriptors and how long a stop waits.
 pub(crate) const BATCH_FILES: usize = 256;
 pub(crate) const BATCH_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -215,16 +215,9 @@ fn erase_replaced(store_dir: &Path, replaced: Vec<(crate::paths::Replaced, CopyP
             Err(_) => kept += 1,
         }
     }
-    let local: Vec<&std::fs::File> = written
-        .iter()
-        .filter_map(|(file, _)| file.as_local())
-        .collect();
-    let durable = make_durable(&local).is_ok()
-        && written
-            .iter()
-            .filter(|(file, _)| file.as_local().is_none())
-            .all(|(file, _)| file.sync_all().is_ok());
-    if durable {
+    let durable =
+        flush_remote(written.iter().map(|(file, _)| file)).and_then(|local| make_durable(&local));
+    if durable.is_ok() {
         for (file, aside) in written {
             drop(file);
             if let Some(aside) = aside {
@@ -393,11 +386,28 @@ fn overwrite_ranges(
     Ok(())
 }
 
+/// The local files of `files`. One a storage-access folder holds is flushed
+/// here, on its own.
+pub(crate) fn flush_remote<'f>(
+    files: impl IntoIterator<Item = &'f fs::File>,
+) -> io::Result<Vec<&'f std::fs::File>> {
+    let mut local = Vec::new();
+    for file in files {
+        match file.as_local() {
+            Some(file) => local.push(file),
+            None => file.sync_all()?,
+        }
+    }
+    Ok(local)
+}
+
 /// Every file's overwrite on the disk, with one flush of the drive's cache
 /// for all of them. One file is a plain flush of that file. Nothing else
 /// the file system holds unwritten goes out with them: plain text an open
 /// just wrote would hold the batch, and a close hurried meanwhile, until a
-/// slow drive took all of it. The files are on one device.
+/// slow drive took all of it. The files are on one device. A file just made
+/// is not for this: where it keeps its bytes may wait for a flush of its own
+/// (`vault::new_files`).
 #[cfg(target_os = "linux")]
 pub(crate) fn make_durable(files: &[&std::fs::File]) -> io::Result<()> {
     match files {

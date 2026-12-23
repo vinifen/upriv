@@ -4,7 +4,7 @@ import { useTheme } from "@/theme";
 import { colorAlpha, spacing } from "@/theme/tokens";
 import { useDropdownPanelClose } from "./DropdownPanel";
 
-interface MenuActionItemProps {
+interface MenuRowProps {
   label: string;
   description?: string;
   icon?: IconName;
@@ -13,10 +13,12 @@ interface MenuActionItemProps {
   danger?: boolean;
   /** Highlight as the current choice (sort/view menus) — desktop checkmark parity. */
   selected?: boolean;
+  /** The row only shows more of its menu, which stays open. */
+  expands?: boolean;
 }
 
 /** Icon + label row — desktop `menuItem` / `MenuPanelOption` parity (flat, not cards). */
-export function MenuActionItem({
+export function MenuRow({
   label,
   description,
   icon,
@@ -24,14 +26,10 @@ export function MenuActionItem({
   disabled,
   danger,
   selected,
-}: MenuActionItemProps) {
+  expands = false,
+}: MenuRowProps) {
   const { colors, typography } = useTheme();
-  const closeMenu = useDropdownPanelClose();
-  const labelColor = danger
-    ? colors.onErrorContainer
-    : selected
-      ? colors.onSurface
-      : colors.onSurface;
+  const labelColor = danger ? colors.onErrorContainer : colors.onSurface;
   const iconColor = danger
     ? colors.onErrorContainer
     : selected
@@ -40,13 +38,14 @@ export function MenuActionItem({
 
   return (
     <Pressable
-      onPress={() => {
-        onPress();
-        closeMenu();
-      }}
+      onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityState={{ selected: selected === true, disabled: disabled === true }}
+      accessibilityState={{
+        selected: selected === true,
+        disabled: disabled === true,
+        expanded: expands ? false : undefined,
+      }}
       accessibilityLabel={label}
       style={({ pressed }) => [
         styles.row,
@@ -96,6 +95,20 @@ export function MenuActionItem({
         </Text>
       ) : null}
     </Pressable>
+  );
+}
+
+/** A choice of a `DropdownPanel` (sort, view), which closes it. */
+export function MenuActionItem({ onPress, ...row }: Omit<MenuRowProps, "expands">) {
+  const close = useDropdownPanelClose();
+  return (
+    <MenuRow
+      {...row}
+      onPress={() => {
+        onPress();
+        close();
+      }}
+    />
   );
 }
 

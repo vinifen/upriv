@@ -9,11 +9,13 @@
 //! 2. The data folder's drive must hold the files: a file larger than it can
 //!    hold is one of the walk's items, and a total that does not fit refuses
 //!    the import (`ImportSpaceShort`) before anything is written.
-//! 3. The files stream several at once ([`import_slots`]), each durable as it
-//!    lands. A file that cannot be read once its copy began is left out, tried
-//!    once more when the rest is in, and then named ([`ImportUnreadable`]).
-//!    The person's stop names the files already left out and does not try
-//!    them again, and counts the files it kept out, naming none.
+//! 3. The files stream several at once ([`import_slots`]) and go into the
+//!    vault in groups, each file durable before it is named
+//!    ([`confirm_in_groups`]). A file that cannot be read once its copy began
+//!    is left out, tried once more when the rest is written, and then named
+//!    ([`ImportUnreadable`]). The person's stop names the files already left
+//!    out and does not try them again, and counts the files it kept out,
+//!    naming none.
 //! 4. The chosen item no longer answering ends the copy (`ImportSourceGone`),
 //!    and so does a write into the vault that fails. What got in stays. A
 //!    quit's stop leaves the vault as it is.
@@ -48,9 +50,9 @@ use crate::store::{
 
 use super::fs::{
     fs_ensure_folder_path_staged, fs_import_reader, fs_seal_staged_imports, fs_seal_staged_wave,
-    fs_write_staged,
 };
 use super::import_job::{close_filled_vault, fill_new_vault, ImportEnd, ImportedVault};
+use super::import_line::{confirm_in_groups, import_end, ImportLine};
 use super::import_names::ImportNames;
 use super::import_slots::import_slots;
 use super::open_close::{delete_failed_import, open_vault_for_ingest, CloseVaultOutcome};
@@ -98,26 +100,32 @@ pub(super) struct PlannedOs {
     /// The folders whose own name the rule changed, the chosen one included
     /// when it lands under its name.
     renamed_folders: usize,
-    blocked: Blocked,
+    pub(super) blocked: Blocked,
 }
 
 impl PlannedOs {
-    /// `raw` as the person finds it: from the chosen item, its name first.
-    /// A chosen file is its own name.
-    fn shown(&self, raw: &str) -> String {
-        if raw.is_empty() || self.is_file {
-            self.name.clone()
-        } else {
-            format!("{}/{raw}", self.name.trim_end_matches('/'))
-        }
-    }
-
+    /// The item at `raw` cannot be imported; `""` is the chosen item itself.
     fn block(&mut self, raw: &str, reason: ImportBlockReason) {
-        let path = self.shown(raw);
+        let path = shown_path(Some(&self.name), raw);
         self.blocked.add(path, reason);
         if raw.is_empty() {
             self.blocked.whole = true;
         }
+    }
+
+    /// The end window's list of the files that `failed`, by their place in
+    /// the plan ([`report_unreadable`]).
+    fn unreadable(&self, failed: &[(usize, ImportBlockReason)]) -> ImportUnreadable {
+        let chosen = (!self.is_file).then_some(self.name.as_str());
+        let failed: Vec<_> = failed
+            .iter()
+            .map(|&(index, reason)| (self.files[index].raw.as_str(), reason))
+            .collect();
+        report_unreadable(
+            chosen,
+            self.files.iter().map(|file| file.raw.as_str()),
+            &failed,
+        )
     }
 
     /// Land the chosen item under `name` in the vault's top folder: a folder
@@ -151,6 +159,17 @@ impl PlannedOs {
     }
 }
 
+/// The file or folder the person chose.
+#[derive(Debug, Clone, Copy)]
+pub struct ChosenItem<'a> {
+    /// Where it is read from.
+    pub path: &'a Path,
+    /// Its name, when its path does not end in it: a phone's picked folder is
+    /// reached at `/upriv-saf-tree/<key>`, so its picker's name is given.
+    /// `None` takes the path's own name.
+    pub name: Option<&'a str>,
+}
+
 /// What happens to the name of the chosen item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChosenName<'a> {
@@ -176,7 +195,7 @@ impl<'a> ChosenName<'a> {
 
     /// The name the chosen item `source` reads as, and that name made
     /// portable, with whether the rule changed it.
-    fn of(self, source: &Path) -> (String, String, bool) {
+    pub(super) fn of(self, source: &Path) -> (String, String, bool) {
         if let Some(given) = self.given() {
             let landing = portable_name(given);
             let changed = landing != given;
@@ -199,7 +218,7 @@ impl<'a> ChosenName<'a> {
 }
 
 /// The files a copy left out, as the end window lists them
-/// ([`unreadable_lines`]): every file counted, a folder none of whose files
+/// ([`report_unreadable`]): every file counted, a folder none of whose files
 /// got in one line, and the first [`IMPORT_BLOCKED_LIST_MAX`] lines in path
 /// order. A stop names the files whose copy had already failed; the files it
 /// kept out are counted beside the list, never named.
@@ -209,19 +228,81 @@ pub struct ImportUnreadable {
     pub items: Vec<ImportBlockedItem>,
 }
 
-/// Every item the walk found that cannot be imported, counted; the first
-/// [`IMPORT_BLOCKED_LIST_MAX`] are named.
-#[derive(Default)]
-struct Blocked {
-    count: usize,
+/// How many items each reason keeps out, in the order the reasons were met.
+#[derive(Debug, Default)]
+struct ReasonCounts(Vec<(ImportBlockReason, usize)>);
+
+impl ReasonCounts {
+    fn add(&mut self, reason: ImportBlockReason) {
+        match self.0.iter_mut().find(|(seen, _)| *seen == reason) {
+            Some((_, count)) => *count += 1,
+            None => self.0.push((reason, 1)),
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.0.iter().map(|(_, count)| count).sum()
+    }
+
+    /// The reason most items share; the earliest met on a tie.
+    fn most_common(&self) -> Option<ImportBlockReason> {
+        self.0
+            .iter()
+            .reduce(|best, next| if next.1 > best.1 { next } else { best })
+            .map(|&(reason, _)| reason)
+    }
+
+    /// What the log says of them: how many there are, then how many each
+    /// reason keeps out. Counts only, never a path or a name.
+    fn fields(&self) -> Vec<(&'static str, String)> {
+        let reasons = self
+            .0
+            .iter()
+            .map(|&(reason, count)| (reason.as_str(), count));
+        std::iter::once(("count", self.total()))
+            .chain(reasons)
+            .map(|(name, count)| (name, count.to_string()))
+            .collect()
+    }
+
+    /// Log `event` with [`Self::fields`]; nothing when there are none.
+    fn log(&self, event: &str) {
+        if self.0.is_empty() {
+            return;
+        }
+        let fields = self.fields();
+        let fields: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(name, count)| (*name, count.as_str()))
+            .collect();
+        log_event(LogLevel::Info, event, &fields);
+    }
+}
+
+impl FromIterator<ImportBlockReason> for ReasonCounts {
+    fn from_iter<I: IntoIterator<Item = ImportBlockReason>>(reasons: I) -> Self {
+        let mut counts = Self::default();
+        for reason in reasons {
+            counts.add(reason);
+        }
+        counts
+    }
+}
+
+/// The items of a chosen file, folder, or archive that cannot be imported,
+/// found before anything is made. Every one is counted, by its reason; the
+/// first [`IMPORT_BLOCKED_LIST_MAX`] are named.
+#[derive(Debug, Default)]
+pub(super) struct Blocked {
+    reasons: ReasonCounts,
     items: Vec<ImportBlockedItem>,
-    /// The chosen item itself cannot be imported, so nothing of it can.
-    whole: bool,
+    /// Nothing would be left to import without them.
+    pub(super) whole: bool,
 }
 
 impl Blocked {
-    fn add(&mut self, path: String, reason: ImportBlockReason) {
-        self.count += 1;
+    pub(super) fn add(&mut self, path: String, reason: ImportBlockReason) {
+        self.add_unnamed(reason);
         if self.items.len() < IMPORT_BLOCKED_LIST_MAX {
             self.items.push(ImportBlockedItem {
                 path,
@@ -231,25 +312,42 @@ impl Blocked {
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.count == 0
+    /// One more item, whose name does not read.
+    pub(super) fn add_unnamed(&mut self, reason: ImportBlockReason) {
+        self.reasons.add(reason);
     }
 
-    /// The error naming what blocks, in path order.
-    fn into_error(mut self) -> UprivError {
-        self.items.sort_by(|a, b| a.path.cmp(&b.path));
-        UprivError::ImportBlocked {
-            count: self.count,
-            items: self.items,
-            whole: self.whole,
+    pub(super) fn count(&self) -> usize {
+        self.reasons.total()
+    }
+
+    /// The question: `ImportBlocked`, naming them in path order, unless there
+    /// are none, or the person chose to import without them and something is
+    /// left.
+    pub(super) fn ask(&mut self, answer: BlockedItems) -> Result<()> {
+        if self.count() == 0 || (answer == BlockedItems::LeaveOut && !self.whole) {
+            return Ok(());
         }
+        let mut items = std::mem::take(&mut self.items);
+        items.sort_by(|a, b| a.path.cmp(&b.path));
+        Err(UprivError::ImportBlocked {
+            count: self.count(),
+            items,
+            whole: self.whole,
+        })
+    }
+
+    /// The import went on without them: log their counts.
+    pub(super) fn log_left_out(&self) {
+        self.reasons.log("import_left_out");
     }
 }
 
 /// What to do with items that cannot be imported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BlockedItems {
     /// Import nothing and name them all (`ImportBlocked`).
+    #[default]
     Refuse,
     /// The person chose to import without them: the rest goes in, and the
     /// answer counts what was left out.
@@ -265,7 +363,7 @@ pub(crate) fn read_reason(error: &std::io::Error) -> ImportBlockReason {
     }
 }
 
-fn join_logical(prefix: &str, name: &str) -> String {
+pub(super) fn join_logical(prefix: &str, name: &str) -> String {
     if prefix.is_empty() {
         name.to_string()
     } else {
@@ -469,7 +567,7 @@ fn plan_folder(planned: &mut PlannedOs, names: &mut ImportNames) {
 
 /// A folder's entries, sorted by name, or why it cannot be listed. A folder
 /// swapped for a link after its parent was listed is refused.
-fn list_folder(dir: &Path) -> std::result::Result<Vec<fs::DirEntry>, ImportBlockReason> {
+pub(super) fn list_folder(dir: &Path) -> std::result::Result<Vec<fs::DirEntry>, ImportBlockReason> {
     match listed(dir).map_err(|error| read_reason(&error))? {
         Listed::Dir => {}
         Listed::Link => return Err(ImportBlockReason::Link),
@@ -522,13 +620,10 @@ pub(super) fn ready_to_copy(
     planned: &mut PlannedOs,
     blocked_items: BlockedItems,
 ) -> Result<()> {
-    if let Some(limit) = drive_file_limit(&root.vaults_dir()) {
-        leave_out_too_large(planned, largest_storable(limit));
+    if let Some(largest) = largest_importable(root) {
+        leave_out_too_large(planned, largest);
     }
-    let blocked = &planned.blocked;
-    if blocked.whole || (blocked_items == BlockedItems::Refuse && !blocked.is_empty()) {
-        return Err(std::mem::take(&mut planned.blocked).into_error());
-    }
+    planned.blocked.ask(blocked_items)?;
     let bytes = planned
         .files
         .iter()
@@ -550,41 +645,16 @@ fn leave_out_too_large(planned: &mut PlannedOs, largest: u64) {
     }
 }
 
-/// The room for the files an archive import keeps, each named by its path in
-/// the new vault with the size its entry declares, checked before anything
-/// is made, as a walk's room is. An archive imports whole, so a file larger
-/// than the data folder's drive can hold as one file refuses it
-/// (`ImportBlocked`, `whole`, naming each such file); then the files must fit
-/// together (`ImportSpaceShort`). A drive that does not report its file
-/// limit or its free space is not checked for it.
-pub(super) fn ensure_archive_fits<'a>(
-    root: &DataFolder,
-    files: impl IntoIterator<Item = (&'a str, u64)>,
-) -> Result<()> {
-    let largest = drive_file_limit(&root.vaults_dir()).map(largest_storable);
-    let mut blocked = Blocked {
-        whole: true,
-        ..Blocked::default()
-    };
-    let (mut bytes, mut count) = (0u64, 0u64);
-    for (logical, size) in files {
-        if largest.is_some_and(|largest| size > largest) {
-            blocked.add(logical.to_string(), ImportBlockReason::TooLarge);
-        }
-        bytes = bytes.saturating_add(size);
-        count += 1;
-    }
-    if !blocked.is_empty() {
-        return Err(blocked.into_error());
-    }
-    ensure_import_room(root, bytes, count)
+/// `ImportSpaceShort` when `files` files holding `bytes` bytes in all do not
+/// fit on the data folder's drive now, once in a vault.
+pub(super) fn ensure_import_room(root: &DataFolder, bytes: u64, files: u64) -> Result<()> {
+    ensure_free_bytes(root, stored_bytes(bytes, files))
 }
 
-/// `ImportSpaceShort` when `files` files holding `bytes` bytes in all do not
-/// fit on the data folder's drive now, once in a vault. A drive that does not
-/// report its free space is not checked.
-fn ensure_import_room(root: &DataFolder, bytes: u64, files: u64) -> Result<()> {
-    let needed = stored_bytes(bytes, files);
+/// `ImportSpaceShort` when the data folder's drive has fewer than `needed`
+/// bytes free now. A drive that does not report its free space is not
+/// checked.
+pub(super) fn ensure_free_bytes(root: &DataFolder, needed: u64) -> Result<()> {
     match drive_free_bytes(&root.vaults_dir()) {
         Some(available) if available < needed => {
             Err(UprivError::ImportSpaceShort { needed, available })
@@ -629,12 +699,19 @@ fn drive_free_bytes(drive: &Path) -> Option<u64> {
 }
 
 /// The largest file `drive` holds, or what a test set for this thread.
-fn drive_file_limit(drive: &Path) -> Option<u64> {
+pub(super) fn drive_file_limit(drive: &Path) -> Option<u64> {
     #[cfg(test)]
     if let Some(limit) = FILE_LIMIT.with(std::cell::Cell::get) {
         return Some(limit);
     }
     file_size_limit(drive)
+}
+
+/// The largest file an import can put in a vault of this data folder, whose
+/// drive must hold it as one file. `None` when the drive does not report its
+/// limit.
+pub(super) fn largest_importable(root: &DataFolder) -> Option<u64> {
+    drive_file_limit(&root.vaults_dir()).map(largest_storable)
 }
 
 /// The room for an import whose walk ran outside core (the file manager's
@@ -645,18 +722,12 @@ fn drive_file_limit(drive: &Path) -> Option<u64> {
 /// caller asks again for the rest. `ImportSpaceShort` when the files do not
 /// fit, and `Ok(None)` when they do.
 pub fn import_room(root: &DataFolder, bytes: u64, files: u64, largest: u64) -> Result<Option<u64>> {
-    if let Some(limit) = drive_file_limit(&root.vaults_dir()).map(largest_storable) {
+    if let Some(limit) = largest_importable(root) {
         if largest > limit {
             return Ok(Some(limit));
         }
     }
     ensure_import_room(root, bytes, files).map(|()| None)
-}
-
-/// The items of `planned` the walk found blocked, which an import that leaves
-/// them out counts.
-pub(super) fn blocked_count(planned: &PlannedOs) -> usize {
-    planned.blocked.count
 }
 
 /// What [`ingest_planned`] put in. `stopped` is the person's stop: `unreadable`
@@ -670,60 +741,29 @@ pub(super) struct Ingested {
     pub not_reached: usize,
 }
 
-/// One worker's files that went in, those that could not be read, and why
-/// that worker ended.
-#[derive(Debug)]
-struct Streamed {
-    imported: usize,
-    failed: Vec<(usize, ImportBlockReason)>,
-    end: Result<()>,
-}
+/// The files a copy could not read, by their place in the plan, and why.
+type LeftOut = Vec<(usize, ImportBlockReason)>;
 
-/// The second pass: files that failed again, or every file not successfully
-/// retried when the person stopped during it.
-#[derive(Debug)]
-struct Retried {
-    imported: usize,
-    lost: Vec<(usize, ImportBlockReason)>,
-    stopped: bool,
-}
+/// What a test does with the job each time a file is left out.
+#[cfg(test)]
+type LeftOutHook = Box<dyn FnMut(&Job)>;
 
 #[cfg(test)]
 thread_local! {
-    static STOP_AFTER_LEFT_OUTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    static LEFT_OUTS_SEEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Set by a test that stops a copy between files. The worker that leaves
+    /// a file out is the one that sees it, so the test runs with one worker.
+    static LEFT_OUT_HOOK: std::cell::RefCell<Option<LeftOutHook>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Stop this thread's job after `count` files are left out, so a test can
-/// stop between files. `0` is off. The worker that leaves the file out is the
-/// one that sees it, so the test runs with one worker.
-#[cfg(test)]
-pub(super) fn stop_after_left_outs(count: u32) {
-    STOP_AFTER_LEFT_OUTS.with(|flag| flag.set(count));
-    LEFT_OUTS_SEEN.with(|seen| seen.set(0));
-}
-
-#[cfg(test)]
-pub(super) fn clear_stop_after_left_outs() {
-    STOP_AFTER_LEFT_OUTS.with(|flag| flag.set(0));
-    LEFT_OUTS_SEEN.with(|seen| seen.set(0));
-}
-
-/// The next file this thread leaves out may stop `job`, when a test asked.
+/// This thread left a file of `job` out.
 #[cfg(test)]
 fn note_left_out(job: &Job) {
-    let stop_at = STOP_AFTER_LEFT_OUTS.with(|flag| flag.get());
-    if stop_at == 0 {
-        return;
-    }
-    let seen = LEFT_OUTS_SEEN.with(|seen| {
-        let next = seen.get().saturating_add(1);
-        seen.set(next);
-        next
+    LEFT_OUT_HOOK.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(job);
+        }
     });
-    if seen >= stop_at {
-        job.stop_flag().store(true, Ordering::Relaxed);
-    }
 }
 
 /// Stage everything `planned` holds, under where it lands
@@ -731,12 +771,14 @@ fn note_left_out(job: &Job) {
 ///
 /// One thread makes the folders first, in the planned order. Then `workers`
 /// threads (an import passes [`import_slots`]) each take the next planned
-/// file and stream it; each file is durable before the index can name it
-/// ([`fs_write_staged`]). A full wave seals the index under the vault's lock,
-/// and the tail is sealed once at the end when the copy finishes. A file that
-/// cannot be opened or read once a worker took it is left out, and the copy
-/// goes on. Once the rest is in, each such file is tried once more, one at a
-/// time, and the ones that fail again are the answer ([`unreadable_lines`]).
+/// file and stream it, while one more puts what they wrote in the vault, in
+/// groups: each file is durable before the index can name it
+/// ([`confirm_in_groups`]). A full wave seals the index under the vault's
+/// lock, and the tail is sealed once at the end when the copy finishes. A
+/// file that cannot be opened or read once a worker took it is left out, and
+/// the copy goes on. Once the rest is written, each such file is tried once
+/// more, one at a time, and the ones that fail again are the answer
+/// ([`PlannedOs::unreadable`]).
 /// The person's stop ends the copy: no worker takes another file, files
 /// already left out are named and not tried again, and the files it kept out
 /// otherwise are counted, not named. The chosen item no longer answering
@@ -755,10 +797,48 @@ pub(super) fn ingest_planned(
         .fold(0u64, |sum, file| sum.saturating_add(file.size));
     job.set_total(total_bytes);
     make_folders(root, vault_id, planned, job)?;
+    let mut left_out = LeftOut::new();
+    let copied = confirm_in_groups(root, vault_id, job, |line| {
+        stream_files(planned, workers, &mut left_out, line, job)?;
+        try_again(planned, &mut left_out, line, job)
+    })?;
+    let stopped = match copied.end {
+        Ok(()) => false,
+        Err(UprivError::JobStopped) => true,
+        // The person's stop is what they hear, also when the chosen item went
+        // away with it.
+        Err(UprivError::ImportSourceGone) if job.is_stopped() => true,
+        Err(error) => return Err(error),
+    };
+    // A quit's stop leaves the vault as it is. A copy that finished has
+    // nothing left to stop.
+    if stopped && is_quitting() {
+        return Err(UprivError::JobStopped);
+    }
+    if !stopped {
+        job.import_write(fs_seal_staged_imports(root, vault_id))?;
+    }
+    let in_or_named = copied.files + left_out.len();
+    Ok(Ingested {
+        unreadable: planned.unreadable(&left_out),
+        stopped,
+        not_reached: planned.files.len().saturating_sub(in_or_named),
+    })
+}
+
+/// Stream every planned file, by `workers` threads that each take the next
+/// one. The ones that cannot be read join `left_out`.
+fn stream_files(
+    planned: &PlannedOs,
+    workers: usize,
+    left_out: &mut LeftOut,
+    line: &ImportLine,
+    job: &Job,
+) -> Result<()> {
     let queue = FileQueue::new(&planned.files);
-    let work = || stream_files(root, vault_id, planned, &queue, job);
+    let work = || stream_queue(planned, &queue, line, job);
     let workers = workers.clamp(1, planned.files.len().max(1));
-    let ended = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         // A worker that cannot start leaves its files to the others; this
         // thread is always one of them.
         let others: Vec<_> = (1..workers)
@@ -775,128 +855,41 @@ pub(super) fn ingest_planned(
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         }));
-        ended
-    });
-    let mut failed = Vec::new();
-    let mut imported = 0usize;
-    let mut cancelled = false;
-    let mut real = None;
-    for streamed in ended {
-        imported += streamed.imported;
-        failed.extend(streamed.failed);
-        if let Err(error) = streamed.end {
-            if matches!(error, UprivError::JobStopped) {
-                cancelled = true;
-            } else if !matches!(error, UprivError::ImportSourceGone) {
-                return job.import_write(Err(error));
-            } else if real.is_none() {
-                real = Some(error);
-            }
-        }
-    }
-    // A quit leaves the vault as it is. The person's stop keeps the files
-    // already left out; a vault or source error is what the person hears.
-    // A copy that finished is not a quit's stop: the caller seals it.
-    if is_quitting() && (cancelled || job.is_stopped()) {
-        return Err(UprivError::JobStopped);
-    }
-    // The planned files neither in nor named.
-    let not_reached = |in_after: usize, named: usize| {
-        planned
-            .files
-            .len()
-            .saturating_sub(imported + in_after + named)
-    };
-    if cancelled || (real.is_some() && job.is_stopped()) {
-        return Ok(Ingested {
-            not_reached: not_reached(0, failed.len()),
-            unreadable: unreadable_lines(planned, &failed),
-            stopped: true,
-        });
-    }
-    if let Some(error) = real {
-        return Err(error);
-    }
-    let retried = try_again(root, vault_id, planned, failed, job)?;
-    if retried.stopped {
-        return Ok(Ingested {
-            not_reached: not_reached(retried.imported, retried.lost.len()),
-            unreadable: unreadable_lines(planned, &retried.lost),
-            stopped: true,
-        });
-    }
-    job.import_write(fs_seal_staged_imports(root, vault_id))?;
-    Ok(Ingested {
-        unreadable: unreadable_lines(planned, &retried.lost),
-        stopped: false,
-        not_reached: 0,
+        let (failed, ends): (Vec<_>, Vec<_>) = ended.into_iter().unzip();
+        left_out.extend(failed.into_iter().flatten());
+        import_end(ends)
     })
 }
 
-/// Stream each of the files that `failed` once more, one at a time and in the
-/// walk's order, so the answer is the same however the workers ran. This
-/// catches a file another program held for a moment. The ones that fail again
-/// are `lost`. The person's stop names every file not successfully retried,
-/// the one it cut with the reason it failed the first time, and tries none
-/// of the rest.
+/// Stream each file in `left_out` once more, one at a time and in the walk's
+/// order, so the answer is the same however the workers ran. This catches a
+/// file another program held for a moment. The ones that fail again stay in
+/// `left_out`. What ends this pass early leaves the file it cut there too,
+/// and the ones after it, for the reason they failed the first time.
 fn try_again(
-    root: &DataFolder,
-    vault_id: &str,
     planned: &PlannedOs,
-    mut failed: Vec<(usize, ImportBlockReason)>,
+    left_out: &mut LeftOut,
+    line: &ImportLine,
     job: &Job,
-) -> Result<Retried> {
-    failed.sort_unstable_by_key(|&(index, _)| index);
-    let mut imported = 0usize;
-    let mut lost = Vec::new();
-    for at in 0..failed.len() {
-        let (index, first) = failed[at];
-        if job.ensure_running().is_err() {
-            if is_quitting() {
-                return Err(UprivError::JobStopped);
-            }
-            lost.extend(failed[at..].iter().copied());
-            return Ok(Retried {
-                imported,
-                lost,
-                stopped: true,
-            });
+) -> Result<()> {
+    left_out.sort_unstable_by_key(|&(index, _)| index);
+    let mut end = Ok(());
+    left_out.retain_mut(|(index, reason)| {
+        if end.is_err() {
+            return true;
         }
-        match ingest_file(root, vault_id, planned, &planned.files[index], job) {
-            Ok(None) => {
-                imported += 1;
-                job.import_write(fs_seal_staged_wave(root, vault_id))?;
-            }
-            Ok(Some(reason)) => {
-                lost.push((index, reason));
+        match ingest_file(planned, &planned.files[*index], line, job) {
+            Ok(None) => return false,
+            Ok(Some(again)) => {
+                *reason = again;
                 #[cfg(test)]
                 note_left_out(job);
             }
-            Err(error) => {
-                if !matches!(error, UprivError::JobStopped | UprivError::ImportSourceGone) {
-                    return job.import_write(Err(error));
-                }
-                if is_quitting() {
-                    return Err(UprivError::JobStopped);
-                }
-                if job.is_stopped() || matches!(error, UprivError::JobStopped) {
-                    lost.push((index, first));
-                    lost.extend(failed[at + 1..].iter().copied());
-                    return Ok(Retried {
-                        imported,
-                        lost,
-                        stopped: true,
-                    });
-                }
-                return Err(error);
-            }
+            Err(error) => end = Err(error),
         }
-    }
-    Ok(Retried {
-        imported,
-        lost,
-        stopped: false,
-    })
+        true
+    });
+    end
 }
 
 /// Make every planned folder, each after its parent, sealing each wave that
@@ -956,80 +949,53 @@ impl Drop for HaltOnEnd<'_, '_> {
     }
 }
 
-/// One worker of [`ingest_planned`]: stream files from `queue` until none is
-/// left. `failed` names the ones it could not read, by their place in the
-/// plan. `end` is the stop, the vault's error, or the chosen item gone; the
-/// files already in `failed` stay with it.
-fn stream_files(
-    root: &DataFolder,
-    vault_id: &str,
+/// One worker of [`stream_files`]: stream files from `queue` until none is
+/// left. Answers the ones it could not read, and what ended it early: the
+/// stop, the vault's error, or the chosen item gone.
+fn stream_queue(
     planned: &PlannedOs,
     queue: &FileQueue<'_>,
+    line: &ImportLine,
     job: &Job,
-) -> Streamed {
+) -> (LeftOut, Result<()>) {
     let _halt = HaltOnEnd(queue);
-    let mut imported = 0usize;
     let mut failed = Vec::new();
-    let mut end = Ok(());
     while let Some((index, file)) = queue.take() {
-        if let Err(error) = job.ensure_running() {
-            end = Err(error);
-            break;
-        }
-        match ingest_file(root, vault_id, planned, file, job) {
-            Ok(None) => {
-                // Staged and durable: the seal of a stop's end names it too.
-                imported += 1;
-                if let Err(error) = fs_seal_staged_wave(root, vault_id) {
-                    end = Err(error);
-                    break;
-                }
-            }
+        match ingest_file(planned, file, line, job) {
+            Ok(None) => {}
             Ok(Some(reason)) => {
                 failed.push((index, reason));
                 #[cfg(test)]
                 note_left_out(job);
             }
-            Err(error) => {
-                end = Err(error);
-                break;
-            }
+            Err(error) => return (failed, Err(error)),
         }
     }
-    Streamed {
-        imported,
-        failed,
-        end,
-    }
+    (failed, Ok(()))
 }
 
-/// Stream one file into the vault, where `planned` lands it; its folder is
-/// already made. `Some` says why the file itself could not be opened or
-/// read. An error is the vault's, a stop, or the chosen item gone.
+/// Write one file for the vault, where `planned` lands it, and leave it in
+/// `line` for its group; its folder is already made. `Some` says why the file
+/// itself could not be opened or read. An error is the vault's, a stop, or
+/// the chosen item gone.
 fn ingest_file(
-    root: &DataFolder,
-    vault_id: &str,
     planned: &PlannedOs,
     file: &PlannedFile,
+    line: &ImportLine,
     job: &Job,
 ) -> Result<Option<ImportBlockReason>> {
+    job.ensure_running()?;
     let reason = match open_source(&file.source) {
         Ok(source) => {
             let mut reader = SourceReader {
                 inner: job.progress_reader(source),
                 failed: None,
             };
-            let written = fs_write_staged(
-                root,
-                vault_id,
-                &format!("/{}", planned.target(&file.logical)),
-                &mut reader,
-                file.size,
-            );
+            let written = line.write(&planned.target(&file.logical), &mut reader, file.size);
             match reader.failed {
                 Some(_) if job.is_stopped() => return Err(UprivError::JobStopped),
                 Some(reason) => reason,
-                None => return job.import_write(written).map(|_| None),
+                None => return job.import_write(written).map(|()| None),
             }
         }
         Err(reason) => reason,
@@ -1051,54 +1017,53 @@ pub(crate) fn source_gone(chosen: &Path, reason: ImportBlockReason) -> bool {
     ) && listed(chosen).is_err()
 }
 
-/// The end window's lines for the files a copy left out, `failed` by their
-/// place in the plan, in that order. The highest folder none of whose files
-/// got in is one line, with how many files it held and the reason most of
-/// them failed with; every other file left out is a line of its own. Every
-/// file is counted, and the lines are sorted by path and cut to
-/// [`IMPORT_BLOCKED_LIST_MAX`].
-fn unreadable_lines(
-    planned: &PlannedOs,
-    failed: &[(usize, ImportBlockReason)],
+/// The end window's list of the files a copy left out, `failed`, among the
+/// `files` it was to bring in, and the log line that counts them by reason.
+/// Each file is its path as its names read, from the folder named `chosen`,
+/// or from the top when no folder was chosen (a chosen file, an archive). The
+/// highest folder none of whose files got in is one line, with how many files
+/// it held and the reason most of them failed with; every other file left out
+/// is a line of its own. Every file is counted, and the lines are sorted by
+/// path and cut to [`IMPORT_BLOCKED_LIST_MAX`].
+pub(super) fn report_unreadable<'a>(
+    chosen: Option<&str>,
+    files: impl IntoIterator<Item = &'a str>,
+    failed: &[(&'a str, ImportBlockReason)],
 ) -> ImportUnreadable {
     if failed.is_empty() {
         return ImportUnreadable::default();
     }
-    // How many planned files each folder holds, and how many of them failed.
+    let reasons: ReasonCounts = failed.iter().map(|&(_, reason)| reason).collect();
+    reasons.log("import_unreadable");
+    let folders_above = |raw| folders_above(chosen.is_some(), raw);
+    // How many files each folder holds, and how many of them failed.
     let mut held: HashMap<&str, usize> = HashMap::new();
-    for file in &planned.files {
-        for folder in folders_above(planned, &file.raw) {
-            *held.entry(folder).or_default() += 1;
-        }
+    for folder in files.into_iter().flat_map(folders_above) {
+        *held.entry(folder).or_default() += 1;
     }
     let mut lost: HashMap<&str, usize> = HashMap::new();
-    for &(index, _) in failed {
-        for folder in folders_above(planned, &planned.files[index].raw) {
-            *lost.entry(folder).or_default() += 1;
-        }
+    for folder in failed.iter().flat_map(|&(raw, _)| folders_above(raw)) {
+        *lost.entry(folder).or_default() += 1;
     }
-    let mut empty_folders: HashMap<&str, Vec<ImportBlockReason>> = HashMap::new();
+    let mut empty_folders: HashMap<&str, ReasonCounts> = HashMap::new();
     let mut items = Vec::new();
-    for &(index, reason) in failed {
-        let raw = planned.files[index].raw.as_str();
-        match folders_above(planned, raw).find(|folder| lost.get(folder) == held.get(folder)) {
-            Some(folder) => empty_folders.entry(folder).or_default().push(reason),
+    for &(raw, reason) in failed {
+        match folders_above(raw).find(|folder| lost.get(folder) == held.get(folder)) {
+            Some(folder) => empty_folders.entry(folder).or_default().add(reason),
             None => items.push(ImportBlockedItem {
-                path: planned.shown(raw),
+                path: shown_path(chosen, raw),
                 reason,
                 files: None,
             }),
         }
     }
-    items.extend(
-        empty_folders
-            .into_iter()
-            .map(|(folder, reasons)| ImportBlockedItem {
-                path: planned.shown(folder),
-                reason: most_common(&reasons),
-                files: Some(reasons.len()),
-            }),
-    );
+    items.extend(empty_folders.into_iter().filter_map(|(folder, reasons)| {
+        Some(ImportBlockedItem {
+            path: shown_path(chosen, folder),
+            reason: reasons.most_common()?,
+            files: Some(reasons.total()),
+        })
+    }));
     items.sort_by(|a, b| a.path.cmp(&b.path));
     items.truncate(IMPORT_BLOCKED_LIST_MAX);
     ImportUnreadable {
@@ -1107,28 +1072,23 @@ fn unreadable_lines(
     }
 }
 
-/// The folders above `raw`, a path of the plan as its names read, from the
-/// top down: a chosen folder itself is `""`, and a chosen file has none.
-fn folders_above<'a>(planned: &PlannedOs, raw: &'a str) -> impl Iterator<Item = &'a str> {
-    let chosen = (!planned.is_file).then_some("");
-    chosen
+/// The folders above `raw`, a path as its names read, from the top down. A
+/// chosen folder itself is `""`, above everything in it.
+fn folders_above(in_folder: bool, raw: &str) -> impl Iterator<Item = &str> {
+    in_folder
+        .then_some("")
         .into_iter()
         .chain(raw.match_indices('/').map(|(at, _)| &raw[..at]))
 }
 
-/// The reason most of `reasons` share; the earliest of them on a tie.
-fn most_common(reasons: &[ImportBlockReason]) -> ImportBlockReason {
-    let mut counts: Vec<(ImportBlockReason, usize)> = Vec::new();
-    for &reason in reasons {
-        match counts.iter_mut().find(|(seen, _)| *seen == reason) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((reason, 1)),
-        }
+/// `raw` as the person finds it: under the name of the folder they chose, or
+/// as it is when they chose none. `""` is that folder itself.
+fn shown_path(chosen: Option<&str>, raw: &str) -> String {
+    match chosen {
+        Some(name) if raw.is_empty() => name.to_string(),
+        Some(name) => format!("{}/{raw}", name.trim_end_matches('/')),
+        None => raw.to_string(),
     }
-    counts
-        .into_iter()
-        .reduce(|best, next| if next.1 > best.1 { next } else { best })
-        .map_or(ImportBlockReason::Unreadable, |(reason, _)| reason)
 }
 
 /// Create a vault and stream `source` into it, as the job `job_id`.
@@ -1170,7 +1130,6 @@ pub fn import_logical_os_path(
         }
         // A refused import makes no vault.
         ready_to_copy(root, &mut planned, blocked_items)?;
-        let left_out = blocked_count(&planned);
         let renamed = planned.renamed();
         let mut unreadable = ImportUnreadable::default();
         let mut not_reached = 0;
@@ -1189,35 +1148,16 @@ pub fn import_logical_os_path(
             }
             Ok(())
         })?;
-        log_import_counts(left_out, renamed, &unreadable);
+        planned.blocked.log_left_out();
+        log_renamed(renamed);
         Ok(ImportedVault {
-            left_out,
+            left_out: planned.blocked.count(),
             renamed,
             unreadable,
             not_reached,
             ..filled
         })
     })
-}
-
-/// Counts only, never a path or a name: the walk's items the person left
-/// out, the names the vault made portable, and the files a copy left out.
-fn log_import_counts(left_out: usize, renamed: usize, unreadable: &ImportUnreadable) {
-    if left_out > 0 {
-        log_event(
-            LogLevel::Info,
-            "import_left_out",
-            &[("count", left_out.to_string().as_str())],
-        );
-    }
-    log_renamed(renamed);
-    if unreadable.count > 0 {
-        log_event(
-            LogLevel::Info,
-            "import_unreadable",
-            &[("count", unreadable.count.to_string().as_str())],
-        );
-    }
 }
 
 /// How many names an import made portable, when any: the count only, never a
@@ -1267,19 +1207,12 @@ pub fn ingest_import_reader(
     job_id: &str,
 ) -> Result<String> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
-        fs_import_reader(
-            root,
-            vault_id,
-            parent_ui,
-            name,
-            size_hint,
-            job.progress_reader(reader),
-        )
-        .map(|(path, _)| path)
-        .or_else(|error| match error {
-            UprivError::ImportSourceUnreadable { .. } => Err(error),
-            _ => job.import_write(Err(error)),
-        })
+        fs_import_reader(root, vault_id, parent_ui, name, size_hint, reader, job)
+            .map(|(path, _)| path)
+            .or_else(|error| match error {
+                UprivError::ImportSourceUnreadable { .. } => Err(error),
+                _ => job.import_write(Err(error)),
+            })
     })
 }
 
@@ -1321,8 +1254,9 @@ mod tests {
     use std::io::Write;
 
     use super::*;
-    use crate::store::is_reserved_logical;
-    use crate::test_support::FAST_KDF;
+    use crate::test_support::{open_vault_files, wait_for_files, FAST_KDF};
+    use crate::vault::fs::STAGED_IMPORT_WAVE;
+    use crate::vault::import_line::LINE_FILES;
 
     fn config() -> VaultConfig {
         toml::from_str(
@@ -1513,10 +1447,59 @@ mode = "encrypted"
         for index in (0..IMPORT_BLOCKED_LIST_MAX + 3).rev() {
             list.add(format!("Docs/{index:04}"), ImportBlockReason::Permission);
         }
-        let (count, items) = blocked(list.into_error());
+        assert_eq!(list.count(), IMPORT_BLOCKED_LIST_MAX + 3);
+        let (count, items) = blocked(list.ask(BlockedItems::Refuse).unwrap_err());
         assert_eq!(count, IMPORT_BLOCKED_LIST_MAX + 3);
         assert_eq!(items.len(), IMPORT_BLOCKED_LIST_MAX);
         assert!(items.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    }
+
+    #[test]
+    fn blocked_items_ask_unless_left_out_with_something_left() {
+        let mut none = Blocked::default();
+        none.ask(BlockedItems::Refuse).unwrap();
+
+        let list = || {
+            let mut list = Blocked::default();
+            list.add("Docs/a".into(), ImportBlockReason::Locked);
+            // One whose name does not read is counted, and named by no line.
+            list.add_unnamed(ImportBlockReason::Damaged);
+            list
+        };
+        list().ask(BlockedItems::LeaveOut).unwrap();
+        assert_eq!(
+            blocked(list().ask(BlockedItems::Refuse).unwrap_err()),
+            (2, vec![("Docs/a".into(), ImportBlockReason::Locked)])
+        );
+        // Nothing would be left without them, so leaving them out asks too.
+        let mut whole = list();
+        whole.whole = true;
+        let error = whole.ask(BlockedItems::LeaveOut).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                UprivError::ImportBlocked {
+                    count: 2,
+                    whole: true,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_log_counts_items_by_reason_and_names_none() {
+        use ImportBlockReason::{Damaged, Locked};
+        let counts: ReasonCounts = [Damaged, Locked, Damaged].into_iter().collect();
+        assert_eq!(
+            counts.fields(),
+            [
+                ("count", "3".into()),
+                ("damaged", "2".into()),
+                ("locked", "1".into()),
+            ]
+        );
     }
 
     #[cfg(unix)]
@@ -1575,23 +1558,6 @@ mode = "encrypted"
         }
     }
 
-    /// The files the open vault's index names, sorted.
-    fn files_in(root: &DataFolder) -> Vec<String> {
-        let vault_dir = root.vault_dir("notes").unwrap();
-        let mut files = crate::session::with_open_session(&vault_dir, |session| {
-            Ok(session
-                .index
-                .nodes()
-                .iter()
-                .filter(|node| node.as_file().is_some() && !is_reserved_logical(&node.path))
-                .map(|node| node.path.clone())
-                .collect::<Vec<_>>())
-        })
-        .unwrap();
-        files.sort();
-        files
-    }
-
     #[test]
     fn a_file_gone_since_the_walk_is_left_out_named_and_the_copy_goes_on() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
@@ -1618,22 +1584,26 @@ mode = "encrypted"
                 line("Album/d.txt", ImportBlockReason::Missing),
             ]
         );
-        assert_eq!(files_in(&root), ["a.txt", "c.txt"]);
+        assert_eq!(open_vault_files(&root, "notes"), ["a.txt", "c.txt"]);
         abort_import_vault(&root, "notes").unwrap();
     }
 
-    /// Clears the stop-after-left-out seam when the test ends, including a panic.
-    struct ResetLeftOutStop;
-
-    impl Drop for ResetLeftOutStop {
-        fn drop(&mut self) {
-            super::clear_stop_after_left_outs();
-        }
+    /// Stop the job of this test's copy at the `count`th file it leaves out,
+    /// once the vault holds `files` files.
+    fn stop_at_left_out(root: &DataFolder, count: usize, files: usize) {
+        let root = root.clone();
+        let mut seen = 0;
+        LEFT_OUT_HOOK.set(Some(Box::new(move |job| {
+            seen += 1;
+            if seen == count {
+                wait_for_files(&root, "notes", files);
+                job.stop_flag().store(true, Ordering::Relaxed);
+            }
+        })));
     }
 
     #[test]
     fn a_stop_names_a_file_already_left_out_and_counts_the_ones_not_started() {
-        let _reset = ResetLeftOutStop;
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(&dir).unwrap();
@@ -1644,37 +1614,22 @@ mode = "encrypted"
         // The walk opens no file, so this fails once the copy has begun.
         fs::remove_file(dir.join("a.txt")).unwrap();
         ingest_session(&root);
-        super::stop_after_left_outs(1);
+        stop_at_left_out(&root, 1, 0);
 
         let ingested = ingest_planned(&root, "notes", &planned, 1, &Job::untracked()).unwrap();
-        let at = planned
-            .files
-            .iter()
-            .position(|file| file.logical == "a.txt")
-            .unwrap();
-        let mut before: Vec<String> = planned.files[..at]
-            .iter()
-            .map(|file| file.logical.clone())
-            .collect();
-        before.sort();
         assert!(ingested.stopped);
         assert_eq!(ingested.unreadable.count, 1);
         assert_eq!(
             ingested.unreadable.items,
             [line("Album/a.txt", ImportBlockReason::Missing)]
         );
-        assert_eq!(
-            ingested.not_reached,
-            planned.files.len() - at - 1,
-            "every file after the one left out"
-        );
-        assert_eq!(files_in(&root), before);
+        assert_eq!(ingested.not_reached, 3, "every file after the one left out");
+        assert!(open_vault_files(&root, "notes").is_empty());
         abort_import_vault(&root, "notes").unwrap();
     }
 
     #[test]
     fn a_stop_during_the_second_try_names_every_file_not_retried() {
-        let _reset = ResetLeftOutStop;
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(&dir).unwrap();
@@ -1687,7 +1642,7 @@ mode = "encrypted"
         }
         ingest_session(&root);
         // Two failures on the first pass, then the first of the second.
-        super::stop_after_left_outs(3);
+        stop_at_left_out(&root, 3, 2);
 
         let ingested = ingest_planned(&root, "notes", &planned, 1, &Job::untracked()).unwrap();
         assert!(ingested.stopped);
@@ -1699,7 +1654,8 @@ mode = "encrypted"
                 line("Album/c.txt", ImportBlockReason::Missing),
             ]
         );
-        assert_eq!(files_in(&root), ["b.txt", "d.txt"]);
+        assert_eq!(ingested.not_reached, 0);
+        assert_eq!(open_vault_files(&root, "notes"), ["b.txt", "d.txt"]);
         abort_import_vault(&root, "notes").unwrap();
     }
 
@@ -1731,7 +1687,6 @@ mode = "encrypted"
         }
     }
 
-    /// A new vault open for an import, as [`fill_new_vault`] opens it.
     /// The vault `notes` made for an import, as a phone's picked folder makes
     /// it (marked `[importing]`), with its import session open.
     fn ingest_session(root: &DataFolder) {
@@ -1762,8 +1717,9 @@ mode = "encrypted"
     #[test]
     fn workers_get_every_folder_first_and_seal_the_import_in_waves() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        let wave = crate::vault::fs::STAGED_IMPORT_WAVE as usize;
-        let (dir, files) = album(_tmp.path(), 3 * wave + 5);
+        // More than one seal can name: less than a wave that waits, then a
+        // whole group.
+        let (dir, files) = album(_tmp.path(), STAGED_IMPORT_WAVE as usize + LINE_FILES);
         ingest_session(&root);
         let vault_dir = root.vault_dir("notes").unwrap();
         let first = crate::session::with_open_session(&vault_dir, |session| {
@@ -1879,24 +1835,21 @@ mode = "encrypted"
         ingest_session(&root);
         let job = Job::untracked();
         make_folders(&root, "notes", &planned, &job).unwrap();
-        let queue = FileQueue::new(&planned.files);
-        let streamed = stream_files(&root, "notes", &planned, &queue, &job);
-        assert!(streamed.end.is_ok());
-        assert_eq!(
-            streamed.failed,
-            [
-                (1, ImportBlockReason::Missing),
-                (3, ImportBlockReason::Missing)
-            ]
-        );
-
-        // Another program let go of one before the second try.
-        fs::write(&held.source, &body).unwrap();
-        let again = try_again(&root, "notes", &planned, streamed.failed, &job).unwrap();
-        assert!(!again.stopped);
-        assert_eq!(again.lost, [(3, ImportBlockReason::Missing)]);
-        assert!(files_in(&root).contains(&held.logical));
-        assert!(!files_in(&root).contains(&lost.logical));
+        let missing = |index| (index, ImportBlockReason::Missing);
+        let mut left_out = LeftOut::new();
+        let copied = confirm_in_groups(&root, "notes", &job, |line| {
+            stream_files(&planned, 1, &mut left_out, line, &job)?;
+            assert_eq!(left_out, [missing(1), missing(3)]);
+            // Another program let go of one before the second try.
+            fs::write(&held.source, &body).unwrap();
+            try_again(&planned, &mut left_out, line, &job)
+        })
+        .unwrap();
+        copied.end.unwrap();
+        assert_eq!(copied.files, planned.files.len() - 1);
+        assert_eq!(left_out, [missing(3)]);
+        assert!(open_vault_files(&root, "notes").contains(&held.logical));
+        assert!(!open_vault_files(&root, "notes").contains(&lost.logical));
         abort_import_vault(&root, "notes").unwrap();
     }
 
@@ -1912,11 +1865,12 @@ mode = "encrypted"
         make_folders(&root, "notes", &planned, &job).unwrap();
 
         let queue = FileQueue::new(&planned.files);
-        let ended = stream_files(&root, "notes", &planned, &queue, &job);
-        assert!(
-            matches!(ended.end, Err(UprivError::ImportSourceGone)),
-            "{ended:?}"
-        );
+        let copied = confirm_in_groups(&root, "notes", &job, |line| {
+            stream_queue(&planned, &queue, line, &job).1
+        })
+        .unwrap();
+        let end = copied.end;
+        assert!(matches!(end, Err(UprivError::ImportSourceGone)), "{end:?}");
         assert!(queue.take().is_none(), "the queue is halted for the others");
         abort_import_vault(&root, "notes").unwrap();
     }
@@ -1975,7 +1929,7 @@ mode = "encrypted"
         let planned = plan_of(&["p/x/1", "p/x/2", "p/y/1", "q/1", "q/2", "r"]);
         // Everything under `p` failed, and one file of `q`.
         let failed = [(0, Permission), (1, Permission), (2, Missing), (3, Missing)];
-        let lines = unreadable_lines(&planned, &failed);
+        let lines = planned.unreadable(&failed);
         assert_eq!(lines.count, 4);
         assert_eq!(
             lines.items,
@@ -1988,8 +1942,19 @@ mode = "encrypted"
         // Nothing of the chosen folder got in: it is the one line.
         let all: Vec<_> = (0..6).map(|index| (index, Missing)).collect();
         assert_eq!(
-            unreadable_lines(&planned, &all).items,
+            planned.unreadable(&all).items,
             [folder_line("Album", Missing, 6)]
+        );
+    }
+
+    #[test]
+    fn an_archive_s_files_are_named_from_the_top_with_no_folder_above_them() {
+        use ImportBlockReason::Damaged;
+        let files = ["d/1", "d/2", "e"];
+        let all = files.map(|raw| (raw, Damaged));
+        assert_eq!(
+            report_unreadable(None, files, &all).items,
+            [folder_line("d", Damaged, 2), line("e", Damaged)]
         );
     }
 
@@ -1999,7 +1964,7 @@ mode = "encrypted"
         let planned = plan_of(&["d/1", "d/2", "d/3", "e"]);
         let failed = [(0, Missing), (1, Permission), (2, Permission)];
         assert_eq!(
-            unreadable_lines(&planned, &failed).items,
+            planned.unreadable(&failed).items,
             [folder_line("Album/d", Permission, 3)]
         );
     }
@@ -2027,7 +1992,7 @@ mode = "encrypted"
         let failed: Vec<_> = (0..many)
             .map(|index| (2 * index, ImportBlockReason::Missing))
             .collect();
-        let lines = unreadable_lines(&planned, &failed);
+        let lines = planned.unreadable(&failed);
         assert_eq!(lines.count, many);
         assert_eq!(lines.items.len(), IMPORT_BLOCKED_LIST_MAX);
         assert_eq!(lines.items[0].path, "Album/d0000/lost");
@@ -2042,7 +2007,7 @@ mode = "encrypted"
         let mut planned = plan_of(&["photo.jpg"]);
         planned.is_file = true;
         planned.name = "photo.jpg".into();
-        let lines = unreadable_lines(&planned, &[(0, ImportBlockReason::Permission)]);
+        let lines = planned.unreadable(&[(0, ImportBlockReason::Permission)]);
         assert_eq!(
             lines.items,
             [line("photo.jpg", ImportBlockReason::Permission)]
@@ -2074,7 +2039,7 @@ mode = "encrypted"
         leave_out_too_large(&mut planned, largest);
         assert_eq!(planned.files.len(), 1);
         assert_eq!(
-            blocked(std::mem::take(&mut planned.blocked).into_error()),
+            blocked(planned.blocked.ask(BlockedItems::Refuse).unwrap_err()),
             (1, vec![("Album/big".into(), ImportBlockReason::TooLarge)])
         );
 
@@ -2106,45 +2071,6 @@ mode = "encrypted"
         );
         let room = with_free_bytes(needed, || import_room(&root, 1000, 2, 600));
         assert_eq!(room.unwrap(), None);
-    }
-
-    #[test]
-    fn an_archive_with_a_file_the_drive_cannot_hold_is_refused_whole() {
-        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        let limit = 1 << 20;
-        let largest = crate::store::largest_storable(limit);
-        let files = [
-            ("Videos/b.mkv", largest + 1),
-            ("notes.txt", 5),
-            ("Videos/a.mkv", largest + 7),
-            ("fits.bin", largest),
-        ];
-        let err = with_file_limit(limit, || ensure_archive_fits(&root, files)).unwrap_err();
-        assert!(
-            matches!(err, UprivError::ImportBlocked { whole: true, .. }),
-            "{err:?}"
-        );
-        assert_eq!(
-            blocked(err),
-            (
-                2,
-                vec![
-                    ("Videos/a.mkv".into(), ImportBlockReason::TooLarge),
-                    ("Videos/b.mkv".into(), ImportBlockReason::TooLarge),
-                ]
-            )
-        );
-        // Every file fits as one file: then all of them must fit together.
-        let kept = [("fits.bin", largest), ("notes.txt", 5)];
-        with_file_limit(limit, || ensure_archive_fits(&root, kept)).unwrap();
-        let needed = stored_bytes(largest + 5, 2);
-        let short = with_file_limit(limit, || {
-            with_free_bytes(needed - 1, || ensure_archive_fits(&root, kept))
-        });
-        assert!(
-            matches!(short, Err(UprivError::ImportSpaceShort { needed: asked, .. }) if asked == needed),
-            "{short:?}"
-        );
     }
 
     #[cfg(unix)]
@@ -2277,7 +2203,7 @@ mode = "encrypted"
         assert!(crate::session::is_vault_open_at(&dir));
         crate::close_vault(&root, "notes").unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        assert_eq!(files_in(&root), ["kept.txt"]);
+        assert_eq!(open_vault_files(&root, "notes"), ["kept.txt"]);
         crate::close_vault(&root, "notes").unwrap();
 
         let (_other, fresh) = crate::test_support::data_folder_with(&[]);

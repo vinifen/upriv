@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { Button, DropdownPanel, IconButton } from "@/components/ui";
+import { Button, DropdownMenu, IconButton, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";
@@ -66,12 +66,8 @@ function badgeColors(kind: BadgeKind, colors: ThemeColors) {
     case "unsaved":
       return { backgroundColor: colorAlpha(colors.accent, 0.18), color: colors.accent };
     case "selected_there":
-      return { backgroundColor: colors.surfaceContainerHighest, color: colors.onSurfaceVariant };
     case "removing":
-      return {
-        backgroundColor: colorAlpha(colors.errorContainer, 0.15),
-        color: colors.onErrorContainer,
-      };
+      return { backgroundColor: colors.surfaceContainerHighest, color: colors.onSurfaceVariant };
     case "deleting":
       return {
         backgroundColor: colorAlpha(colors.errorContainer, 0.22),
@@ -163,12 +159,11 @@ export function RowText({
  * outside the row's radio, so none of them selects it. The button sits in
  * the middle of the row's height and keeps a full touch target.
  */
-export function RowMenu({ name, children }: { name: string; children: ReactNode }) {
+export function RowMenu({ name, items }: { name: string; items: readonly DropdownMenuItem[] }) {
   const { t } = useTranslation();
   return (
-    <DropdownPanel
+    <DropdownMenu
       label={name}
-      heading={name}
       align="right"
       minWidth={220}
       trigger={
@@ -179,13 +174,12 @@ export function RowMenu({ name, children }: { name: string; children: ReactNode 
           style={styles.menuTrigger}
         />
       }
-    >
-      {children}
-    </DropdownPanel>
+      items={items}
+    />
   );
 }
 
-/** A question a row asks before it goes, under it, with Cancel and its confirm. */
+/** A question a row asks before it leaves the list, under it, with Cancel and its confirm. */
 export function RowConfirm({
   question,
   confirmLabel,
@@ -206,7 +200,7 @@ export function RowConfirm({
       </Text>
       <View style={styles.actions}>
         <Button label={t("action.cancel")} size="sm" variant="ghost" onPress={onCancel} />
-        <Button label={confirmLabel} size="sm" variant="danger" onPress={onConfirm} />
+        <Button label={confirmLabel} size="sm" variant="primary" onPress={onConfirm} />
       </View>
     </View>
   );

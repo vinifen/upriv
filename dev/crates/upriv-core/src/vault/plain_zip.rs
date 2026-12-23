@@ -3,15 +3,15 @@
 //! files directly inside and `My notes-plain-text/.upriv-meta/` beside it.
 //! It is the person's way to take their data out with no app and no password.
 //!
-//! This is the one export that puts readable vault bytes on ordinary disk, by
-//! the person's own choice and only behind the vault password. Each file is
-//! decrypted one chunk at a time straight into the zip; nothing is staged. A
-//! worker thread decrypts the next chunks while the zip is written, holding at
-//! most [`DECRYPT_QUEUE_CHUNKS`] of them in RAM, each wiped once it is used.
-//! The file is written owner-only. Until it is complete it is a `.upriv-part`
-//! with a record in `state.json`: a stop or a failure overwrites it and removes
-//! it, and a later launch does the same for what a crash left behind
-//! (`super::unfinished`).
+//! This export and a `.7z` with no password are the two that put readable vault
+//! bytes on ordinary disk, by the person's own choice and only behind the vault
+//! password. Each file is decrypted one chunk at a time straight into the zip;
+//! nothing is staged. A worker thread decrypts the next chunks while the zip is
+//! written, holding at most [`DECRYPT_QUEUE_CHUNKS`] of them in RAM, each wiped
+//! once it is used. The file is written owner-only. Until it is complete it is
+//! a `.upriv-part` with a record in `state.json`: a stop or a failure
+//! overwrites it and removes it, and a later launch does the same for what a
+//! crash left behind (`super::unfinished`).
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -27,7 +27,7 @@ use crate::host_fs::File;
 use crate::session::Job;
 use crate::store::{is_reserved_logical, VaultIndex, VaultNode, CHUNK_SIZE};
 
-use super::files_zip::PLAIN_ZIP_COMMENT;
+use super::found_vault::PLAIN_ZIP_COMMENT;
 use super::meta_folder::MetaFile;
 use super::package::Package;
 use super::seven_zip_pack::{

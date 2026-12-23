@@ -1,21 +1,21 @@
-import { createVaultImportNeedsArchivePassword, importSetsVaultPassword } from "./importKind";
+import { createVaultImportNeedsArchivePassword, createVaultMakesNewStore } from "./importKind";
 import type { CreateVaultDraft, CreateVaultPasswords } from "./types";
 
 /**
  * The wizard asks for a new vault password with its confirmation: a vault
  * from scratch, an import that wraps its files in a new store, or a `.7z`
- * whose vault takes a password of its own. A `.7z` whose vault opens with the
- * `.7z`'s password asks for that one only, and a store `.zip` or a backup
- * keeps the password it has.
+ * whose vault takes a password of its own, which a `.7z` with no password
+ * always does. A `.7z` whose vault opens with the `.7z`'s password asks for
+ * that one only, and a vault copied as it is keeps the password it has.
  */
 export function createVaultSetsPassword(draft: CreateVaultDraft): boolean {
   if (createVaultImportNeedsArchivePassword(draft)) return draft.vaultPasswordChoice === "own";
-  return draft.source !== "import" || importSetsVaultPassword(draft);
+  return createVaultMakesNewStore(draft);
 }
 
 /**
  * The password the new vault is sealed with, as the person typed it, for the
- * weakness line. `null` for a store `.zip` or a backup, which keep their own.
+ * weakness lines. `null` for a vault copied as it is, which keeps its own.
  */
 export function createVaultNewPassword(draft: CreateVaultDraft): string | null {
   if (createVaultImportNeedsArchivePassword(draft) && draft.vaultPasswordChoice === "archive") {

@@ -6,6 +6,7 @@ import {
   type VaultStorage,
 } from "@upriv/shared";
 import { useUnlockedDestination } from "@upriv/shared/react";
+import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
 import { rpcVaultUnlockedDestination } from "@/lib/rpc";
 import { spacing } from "@/theme/tokens";
@@ -44,6 +45,7 @@ export function VaultChangeStorageFields({
   error?: string | null;
 }) {
   const { t } = useTranslation();
+  const passwordRef = useOpeningFocus(fields.password);
   const destination = useUnlockedDestination(
     rpcVaultUnlockedDestination,
     vaultId,
@@ -66,6 +68,7 @@ export function VaultChangeStorageFields({
           <>
             <FieldLabel disabled={blocked}>{t("vault.change_storage.password")}</FieldLabel>
             <PasswordInput
+              ref={passwordRef}
               value={fields.password}
               disabled={blocked}
               invalid={Boolean(passwordFieldError)}

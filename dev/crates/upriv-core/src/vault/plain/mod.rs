@@ -241,7 +241,7 @@ pub struct PlainCloseSummary {
     pub removed: u32,
     pub kept: u32,
     /// The kept files stay in a folder its marker still proves is this
-    /// vault's: the list shows a leftover until Remove the folder wipes it.
+    /// vault's: the list shows a leftover until Delete the folder wipes it.
     pub leftover: bool,
     pub totals: PlainTotals,
     /// The backup from before this session was kept for good.

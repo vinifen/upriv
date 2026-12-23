@@ -17,12 +17,14 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::error::{Result, UprivError};
 use crate::failure::{classify_write_failure, WriteFailureClass};
 use crate::logging::{log_event, LogLevel};
 
+/// How often a wait that a stop does not wake looks for one.
+pub(crate) const STOP_POLL: Duration = Duration::from_millis(100);
 /// Longest job id, in bytes. The UI's ids are far shorter.
 const JOB_ID_MAX_BYTES: usize = 64;
 /// Stops kept for jobs that have not started. A stop for a job that already
@@ -38,7 +40,8 @@ pub(crate) enum JobKind {
     VaultCreate,
     /// A new vault from a zip, a `.7z`, files, or a backup.
     VaultImport,
-    /// The password test and settings read of a `.7z` before an import.
+    /// What was chosen, read before an import: the password test of a `.7z`,
+    /// or the look into a folder.
     ImportProbe,
     /// One file streamed into an open vault.
     FileImport,
@@ -593,13 +596,14 @@ impl Job {
 
     /// `result` of a write into the vault this job imports into. Its failure
     /// stays the job's answer through every later [`Job::settle`], even after
-    /// a stop: the vault did not take what the import wrote. A session that
-    /// closed under the import ([`UprivError::VaultNotOpen`]) is no failed
-    /// write: whatever closed it settles what the session held, and a stop
-    /// that came with it, a quit's or the person's, is the answer.
+    /// a stop: the vault did not take what the import wrote. The stop itself
+    /// is no failed write, and neither is a session that closed under the
+    /// import ([`UprivError::VaultNotOpen`]): whatever closed it settles what
+    /// the session held, and a stop that came with it, a quit's or the
+    /// person's, is the answer.
     pub(crate) fn import_write<T>(&self, result: Result<T>) -> Result<T> {
         result.inspect_err(|error| {
-            if !matches!(error, UprivError::VaultNotOpen(_)) {
+            if !matches!(error, UprivError::JobStopped | UprivError::VaultNotOpen(_)) {
                 self.state
                     .import_write_failed
                     .store(true, Ordering::Relaxed);
@@ -1185,6 +1189,16 @@ mod tests {
             job.settle::<()>(Err(UprivError::VaultBusy)),
             Err(UprivError::VaultBusy)
         ));
+    }
+
+    #[test]
+    fn a_stop_that_ends_a_write_of_an_import_is_no_failed_write() {
+        let job = Job::stopped_by(Arc::new(AtomicBool::new(true)));
+        let stopped = job.import_write::<()>(Err(UprivError::JobStopped));
+        assert!(matches!(job.settle(stopped), Err(UprivError::JobStopped)));
+        // A read the stop cut short after it reads as the stop too.
+        let cut = Err(UprivError::Io(std::io::Error::other("read")));
+        assert!(matches!(job.settle::<()>(cut), Err(UprivError::JobStopped)));
     }
 
     #[test]

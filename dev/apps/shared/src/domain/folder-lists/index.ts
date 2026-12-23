@@ -48,7 +48,6 @@ export { parseDeviceGroups, parseSelection } from "./normalize";
 export {
   addRow,
   appendRow,
-  deleteRow,
   displayFolderRows,
   groupHere,
   hasOtherDevices,
@@ -56,6 +55,7 @@ export {
   normalizeRowName,
   otherGroups,
   removeGroup,
+  removeRow,
   removedGroups,
   removedSavedRows,
   restoreGroup,

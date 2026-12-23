@@ -15,16 +15,20 @@ import {
   createEmptyCreateVaultDraft,
   createVaultImportNeedsArchivePassword,
   createVaultNewPassword,
+  createVaultSetsPassword,
   createVaultPasswords,
   createVaultWizardInitialState,
   createVaultWizardReducer,
   firstInvalidCreateVaultField,
+  importIsLookedInto,
+  importUnpacksSevenZip,
   isJobStopped,
   isRpcError,
   MODAL_OPEN_MS,
   newJobId,
   NO_CREATE_VAULT_LISTS,
   NO_VAULT_GROUPS,
+  ORDINARY_FILES,
   ROW_ROLE_GUARD_MS,
   resolveCreateVaultCloseIntent,
   resolveCreateVaultFocusTarget,
@@ -38,19 +42,18 @@ import {
   vaultPublicText,
   type CreateVaultDraft,
   type CreateVaultLists,
-  type EmbeddedSettingsSnapshot,
-  type EmbeddedVaultSettings,
-  type ImportZipClassification,
   type CreateVaultFocusField,
   type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
+  type CreateVaultWizardAction,
+  type ImportClassification,
   type VaultGroup,
 } from "../domain";
 import type { I18nKey } from "../i18n/catalog";
-import type { ImportPackageProbe } from "../services/vault-create/CreateVaultService";
+import type { CreateVaultService } from "../services/vault-create/CreateVaultService";
 import { scheduleAnimationFrame, scheduleTimeout } from "./schedule";
-import { usePasswordWeakness } from "./usePasswordWeakness";
+import { usePasswordWeaknesses } from "./usePasswordWeaknesses";
 
 /** Web inputs expose `select()`; React Native `TextInput` only has `focus()`. */
 export type CreateVaultFocusableField = {
@@ -84,12 +87,8 @@ export interface UseCreateVaultWizardOptions {
    */
   onCreate: (result: CreateVaultResult, passwords: CreateVaultPasswords) => void;
   onClose: () => void;
-  /** A `.7z` test runs as the core job `job`; it has no time limit, and Stop ends it. */
-  testImportPassword: (
-    password: string,
-    importFile: { path: string; fileName: string; kind?: "file" | "backup" },
-    job: string,
-  ) => Promise<ImportPackageProbe>;
+  testImportPassword: CreateVaultService["testImportPackagePassword"];
+  readImportPackageSettings: CreateVaultService["readImportPackageSettings"];
   /**
    * The app's copy of a failure (`desktopErrorI18nKey`, `mobileErrorI18nKey`):
    * what the field under a `.7z`'s password says when its test cannot tell.
@@ -97,15 +96,9 @@ export interface UseCreateVaultWizardOptions {
   errorKey: (error: unknown) => I18nKey;
   /** Ask core to stop the job `job` (`job_stop`). */
   stopJob: (job: string) => Promise<void>;
-  /** Classify a `.zip` and load the settings it carries. A `.7z` waits for its password. */
-  readImportPackageSettings?: (importFile: {
-    path: string;
-    fileName: string;
-    kind?: "file" | "backup";
-  }) => Promise<ImportZipClassification | null>;
   /**
-   * A data folder gone, found by a `.zip`'s read or a `.7z`'s password
-   * test. Neither marks its file or its password.
+   * A data folder gone, found by a look into the chosen file or a `.7z`'s
+   * password test. Neither marks its file or its password.
    */
   onDataFolderFailure?: (error: unknown) => void;
 }
@@ -124,9 +117,9 @@ export function useCreateVaultWizard<
   onCreate,
   onClose,
   testImportPassword,
+  readImportPackageSettings,
   errorKey,
   stopJob,
-  readImportPackageSettings,
   onDataFolderFailure,
 }: UseCreateVaultWizardOptions) {
   const [state, dispatch] = useReducer(
@@ -147,8 +140,11 @@ export function useCreateVaultWizard<
 
   const { displayName } = state.draft;
   const vaultText = useMemo(() => vaultPublicText({ displayName }), [displayName]);
-  const passwordWeakness = usePasswordWeakness(
-    createVaultNewPassword(state.draft) ?? "",
+  /** The `.7z`'s own password is judged as the vault's only once the test proved it is right. */
+  const passwordProven =
+    createVaultSetsPassword(state.draft) || state.draft.archivePasswordValidated;
+  const passwordWeaknesses = usePasswordWeaknesses(
+    (passwordProven && createVaultNewPassword(state.draft)) || "",
     vaultText,
   );
   /** When the footer notice appeared: the second half of a double click must not answer it. */
@@ -165,41 +161,38 @@ export function useCreateVaultWizard<
   const wasOpen = useRef(false);
   /** When true, first focus waits for the modal enter tween. */
   const deferFocusOnOpen = useRef(false);
-  /** Invalidates in-flight import-password probes (unmount, reopen, re-test). */
-  const passwordTestGen = useRef(0);
-  /** The core job of the `.7z` test in flight. */
+  /** The core job of the `.7z` test in flight. An answer of any other test is dropped. */
   const passwordTestJob = useRef<string | null>(null);
   /** When the test in flight was sent; the step counts from here. */
   const [passwordTestStartedAt, setPasswordTestStartedAt] = useState<number | null>(null);
-  const stopJobRef = useRef(stopJob);
-  stopJobRef.current = stopJob;
-  /** A test nobody waits for any more (closed wizard) must not keep the import lane. */
-  const dropPasswordTest = useCallback(() => {
-    passwordTestGen.current += 1;
-    const job = passwordTestJob.current;
-    passwordTestJob.current = null;
-    if (job) void stopJobRef.current(job).catch(() => undefined);
-  }, []);
-  const existingDisplayNamesRef = useRef(existingDisplayNames);
-  existingDisplayNamesRef.current = existingDisplayNames;
-  /** Draft when the import path was chosen, before embedded settings replace untouched fields. */
-  const settingsSnapshot = useRef<EmbeddedSettingsSnapshot | null>(null);
-  const settingsPath = useRef<string | null>(null);
-  const settingsGen = useRef(0);
-  /** One number per open. The settings effect waits until this visit's draft is in state. */
-  const [visit, setVisit] = useState(0);
-  /** False for the render that still shows the previous visit, until `opened` lands. */
-  const acceptSettings = useRef(true);
   const draftRef = useRef(state.draft);
   draftRef.current = state.draft;
+  /** What a look or a test that answers later uses: the owner's, as of the last render. */
+  const owner = {
+    testImportPassword,
+    readImportPackageSettings,
+    errorKey,
+    stopJob,
+    onDataFolderFailure,
+    existingDisplayNames,
+  };
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const stopQuietly = useCallback((job: string) => {
+    void ownerRef.current.stopJob(job).catch(() => undefined);
+  }, []);
+  /** A test nobody waits for any more must not keep the import lane. */
+  const dropPasswordTest = useCallback(() => {
+    const job = passwordTestJob.current;
+    passwordTestJob.current = null;
+    if (job) stopQuietly(job);
+  }, [stopQuietly]);
 
   // Reset on the closed→open edge only: the vault list keeps refreshing while the
   // wizard is up, and reacting to those new arrays would wipe what the user typed.
   useEffect(() => {
     if (open && !wasOpen.current) {
       deferFocusOnOpen.current = true;
-      acceptSettings.current = false;
-      setVisit((current) => current + 1);
       dispatch({
         type: "opened",
         draft: initialDraft ?? createEmptyCreateVaultDraft(existingOrders),
@@ -209,103 +202,124 @@ export function useCreateVaultWizard<
       lastFocusByStep.current = {};
       visitedSteps.current = new Set();
       pendingStepFocus.current = null;
-      settingsSnapshot.current = null;
-      settingsPath.current = null;
-      passwordTestGen.current += 1;
-      settingsGen.current += 1;
     }
     if (!open) {
       deferFocusOnOpen.current = false;
-      if (wasOpen.current) {
-        settingsSnapshot.current = null;
-        settingsPath.current = null;
-        dropPasswordTest();
-        settingsGen.current += 1;
-        dispatch({ type: "closed" });
-      }
+      if (wasOpen.current) dispatch({ type: "closed" });
     }
     wasOpen.current = open;
-  }, [open, existingOrders, initialDraft, initialStep, dropPasswordTest]);
+  }, [open, existingOrders, initialDraft, initialStep]);
 
+  // Each choice is looked into once. Another choice, or a closed window, drops
+  // the look: a folder's is a job to stop, while a `.zip` answers at once.
   useEffect(() => {
-    if (!acceptSettings.current) {
-      acceptSettings.current = true;
-      return;
-    }
-    if (!open || !readImportPackageSettings || visit === 0) return;
-    const path = state.draft.importFilePath.trim();
-    if (!path || settingsPath.current === path) return;
     const draft = draftRef.current;
-    settingsPath.current = path;
-    settingsSnapshot.current = draft;
-    if (draft.source !== "import") return;
-    const isZip =
-      draft.importShape !== "directory" &&
-      (draft.importKind === "backup" || draft.importFileName.toLowerCase().endsWith(".zip"));
-    if (!isZip) return;
-    const generation = (settingsGen.current += 1);
-    void readImportPackageSettings({
-      path,
-      fileName: draft.importFileName,
-      kind: draft.importKind,
-    })
-      .then((classified) => {
-        if (settingsGen.current !== generation) return;
-        if (!classified) {
-          dispatch({ type: "zipClassified", zipLayout: null, rejected: true });
-          return;
-        }
-        dispatch({
-          type: "zipClassified",
-          zipLayout: classified.zipLayout,
-          rejected: false,
-          carriesWorkspace: classified.carriesWorkspace,
-          backupCount: classified.backupCount,
-        });
-        if (classified.vaultName) {
-          dispatch({
-            type: "vaultNamed",
-            vaultName: classified.vaultName,
-            snapshot: draft,
-            existingDisplayNames: existingDisplayNamesRef.current,
-          });
-        }
-        if (classified.embedded) {
-          dispatch({ type: "embeddedSettings", embedded: classified.embedded, snapshot: draft });
-        }
-        if (classified.settingsTooNew) dispatch({ type: "settingsTooNew" });
-      })
-      .catch((error: unknown) => {
-        if (settingsGen.current !== generation) return;
-        if (shouldBumpDataFolderEpoch(error)) {
-          onDataFolderFailure?.(error);
-          return;
-        }
-        dispatch({
-          type: "zipClassified",
-          zipLayout: null,
-          rejected: false,
-          probeFailed: true,
-          tooNew: isRpcError(error) && error.code === VAULT_ERROR_CODES.FILE_TOO_NEW,
-        });
-      });
-  }, [
-    open,
-    visit,
-    readImportPackageSettings,
-    state.draft.importFilePath,
-    state.draft.importFileName,
-    state.draft.importKind,
-    state.draft.importShape,
-    onDataFolderFailure,
-  ]);
+    const path = draft.importFilePath.trim();
+    if (!state.open || !path || !importIsLookedInto(draft)) return;
+    const folder = draft.importShape === "directory";
+    const job = newJobId();
+    let waiting = true;
+    const settle = (action: CreateVaultWizardAction) => {
+      if (!waiting) return;
+      waiting = false;
+      dispatch(action);
+    };
+    const classified = (found: ImportClassification) => {
+      const { existingDisplayNames } = ownerRef.current;
+      settle({ type: "importClassified", found, existingDisplayNames });
+    };
+    const failed = (error: unknown) => {
+      if (waiting && shouldBumpDataFolderEpoch(error)) {
+        waiting = false;
+        ownerRef.current.onDataFolderFailure?.(error);
+        return;
+      }
+      const code = isRpcError(error) ? error.code : null;
+      if (code === VAULT_ERROR_CODES.FILE_TOO_NEW) {
+        settle({ type: "importLookFailed", reason: "too_new" });
+      } else if (folder) {
+        classified(ORDINARY_FILES);
+      } else {
+        const rejected =
+          code === VAULT_ERROR_CODES.IMPORT_ARCHIVE_INVALID && draft.importKind !== "backup";
+        settle({ type: "importLookFailed", reason: rejected ? "rejected" : "failed" });
+      }
+    };
+    ownerRef.current
+      .readImportPackageSettings(
+        { path, fileName: draft.importFileName, kind: draft.importKind, shape: draft.importShape },
+        job,
+      )
+      .then(classified, failed);
+    return () => {
+      if (waiting && folder) stopQuietly(job);
+      waiting = false;
+    };
+  }, [state.open, state.choice, stopQuietly]);
 
+  /**
+   * Test `password` on the chosen `.7z`. `quiet` is the test it gets as soon as
+   * it is chosen, with no password: it says that the file has none, or why it
+   * could not tell, and stays silent when the file asks for one.
+   */
+  const runPasswordTest = useCallback(
+    async (password: string, quiet: boolean) => {
+      dropPasswordTest();
+      const job = newJobId();
+      passwordTestJob.current = job;
+      if (!quiet) {
+        setPasswordTestStartedAt(Date.now());
+        dispatch({ type: "importPasswordTestStarted" });
+      }
+      let found: ImportClassification | null = null;
+      /** What the test threw instead of an answer. */
+      let failure: { error: unknown } | null = null;
+      try {
+        found = await ownerRef.current.testImportPassword(
+          password,
+          draftRef.current.importFilePath,
+          job,
+        );
+      } catch (error) {
+        failure = { error };
+      }
+      if (passwordTestJob.current !== job) return;
+      passwordTestJob.current = null;
+      const { errorKey, onDataFolderFailure, existingDisplayNames } = ownerRef.current;
+      // The data folder is gone: the Gate takes over, and the step stays as it was.
+      const lost = failure !== null && shouldBumpDataFolderEpoch(failure.error);
+      if (
+        lost ||
+        (failure && isJobStopped(failure.error)) ||
+        (quiet && !found && !failure) ||
+        // Edited while its test ran: the answer is not about the password there now.
+        (!quiet && draftRef.current.archivePassword !== password)
+      ) {
+        dispatch({ type: "importPasswordTestStopped" });
+        if (lost) onDataFolderFailure?.(failure?.error);
+      } else if (found) {
+        dispatch({ type: "importPasswordTestPassed", password, found, existingDisplayNames });
+      } else {
+        dispatch({
+          type: "importPasswordTestFailed",
+          error: failure ? archiveTestErrorMessage(failure.error, errorKey(failure.error)) : null,
+        });
+      }
+    },
+    [dropPasswordTest],
+  );
+
+  // A `.7z` is tried with no password as soon as it is chosen, so the Password
+  // step asks for one only when the file has it.
+  const unpacksSevenZip = importUnpacksSevenZip(state.draft);
   useEffect(() => {
+    if (!state.open || !unpacksSevenZip) return;
+    void runPasswordTest("", true);
     return () => {
       dropPasswordTest();
-      settingsGen.current += 1;
+      dispatch({ type: "importPasswordTestStopped" });
     };
-  }, [dropPasswordTest]);
+  }, [state.open, state.choice, unpacksSevenZip, runPasswordTest, dropPasswordTest]);
 
   const patchDraft = useCallback((patch: Partial<CreateVaultDraft>) => {
     dispatch({ type: "draftPatched", patch });
@@ -328,87 +342,15 @@ export function useCreateVaultWizard<
   }, []);
 
   const handleTestImportPassword = useCallback(() => {
-    if (!createVaultImportNeedsArchivePassword(state.draft)) return;
-    const generation = (passwordTestGen.current += 1);
-    dispatch({ type: "importPasswordTestStarted" });
-    const password = state.draft.archivePassword;
-    const path = state.draft.importFilePath;
-    const job = newJobId();
-    passwordTestJob.current = job;
-    setPasswordTestStartedAt(Date.now());
-    void (async () => {
-      let ok = false;
-      let embedded: EmbeddedVaultSettings | null = null;
-      let vaultName: string | null = null;
-      let settingsTooNew = false;
-      /** What the test threw instead of an answer. */
-      let failure: { error: unknown } | null = null;
-      try {
-        const probed = await testImportPassword(
-          password,
-          {
-            path,
-            fileName: state.draft.importFileName,
-            kind: state.draft.importKind,
-          },
-          job,
-        );
-        ok = probed.ok;
-        embedded = probed.embedded;
-        vaultName = probed.vaultName;
-        settingsTooNew = probed.settingsTooNew;
-      } catch (error) {
-        failure = { error };
-      }
-      if (passwordTestJob.current === job) passwordTestJob.current = null;
-      if (passwordTestGen.current !== generation) return;
-      setPasswordTestStartedAt(null);
-      // A password or a file changed while the test ran: its answer is not about them.
-      const current = draftRef.current;
-      if (
-        (failure && isJobStopped(failure.error)) ||
-        current.archivePassword !== password ||
-        current.importFilePath !== path
-      ) {
-        dispatch({ type: "importPasswordTestStopped" });
-        return;
-      }
-      if (failure) {
-        const { error } = failure;
-        // The data folder is gone: the Gate takes over, and the step stays as it was.
-        if (shouldBumpDataFolderEpoch(error)) {
-          dispatch({ type: "importPasswordTestStopped" });
-          onDataFolderFailure?.(error);
-          return;
-        }
-        dispatch({
-          type: "importPasswordTestFinished",
-          ok: false,
-          error: archiveTestErrorMessage(error, errorKey(error)),
-        });
-        return;
-      }
-      dispatch({ type: "importPasswordTestFinished", ok });
-      if (!ok) return;
-      const snapshot = settingsSnapshot.current ?? draftRef.current;
-      if (vaultName) {
-        dispatch({
-          type: "vaultNamed",
-          vaultName,
-          snapshot,
-          existingDisplayNames: existingDisplayNamesRef.current,
-        });
-      }
-      if (embedded) dispatch({ type: "embeddedSettings", embedded, snapshot });
-      if (settingsTooNew) dispatch({ type: "settingsTooNew" });
-    })();
-  }, [state.draft, testImportPassword, errorKey, onDataFolderFailure]);
+    const draft = draftRef.current;
+    if (!createVaultImportNeedsArchivePassword(draft)) return;
+    void runPasswordTest(draft.archivePassword, false);
+  }, [runPasswordTest]);
 
   /** Stop the `.7z` test in flight. Its own call ends it, with nothing marked or filled. */
   const stopTestImportPassword = useCallback(() => {
-    const job = passwordTestJob.current;
-    if (job) void stopJob(job).catch(() => undefined);
-  }, [stopJob]);
+    if (passwordTestJob.current) stopQuietly(passwordTestJob.current);
+  }, [stopQuietly]);
 
   const handleClose = useCallback(() => {
     dispatch({ type: "closed" });
@@ -429,7 +371,7 @@ export function useCreateVaultWizard<
     ) {
       return;
     }
-    if (passwordWeakness !== null) {
+    if (passwordWeaknesses.length > 0) {
       // The window closes on create, so a press without the notice only brings it up.
       if (!state.weaknessNoticeOpen) {
         weaknessNoticeAt.current = Date.now();
@@ -446,7 +388,7 @@ export function useCreateVaultWizard<
   }, [
     state.draft,
     state.weaknessNoticeOpen,
-    passwordWeakness,
+    passwordWeaknesses,
     existingVaultIds,
     context.existingDisplayNames,
     context.knownGroupIds,
@@ -566,10 +508,10 @@ export function useCreateVaultWizard<
     testingPassword: state.testingPassword,
     passwordTestStartedAt: state.testingPassword ? passwordTestStartedAt : null,
     discardConfirmOpen: state.discardConfirmOpen,
-    /** What is wrong with the new password, `null` when nothing is or this draft sets none. */
-    passwordWeakness,
-    /** The same, for the footer: from a press on Create until the next interaction. */
-    footerPasswordWeakness: state.weaknessNoticeOpen ? passwordWeakness : null,
+    /** What is wrong with the new password, empty when nothing is or this draft sets none. */
+    passwordWeaknesses,
+    /** The same lines show in the footer: from a press on Create until the next interaction. */
+    footerWeaknessOpen: state.weaknessNoticeOpen && passwordWeaknesses.length > 0,
     ...view,
     patchDraft,
     goToStep,

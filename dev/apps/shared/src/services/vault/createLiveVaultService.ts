@@ -1,5 +1,5 @@
 import { RpcError } from "../../domain/core-rpc/errors";
-import { emptyImportList } from "../../domain/vault-create/importBlocked";
+import { parseCreateEnding } from "../../domain/vault-create/importBlocked";
 import {
   IMPORT_CLOSE_PHASE_POLL_MS,
   waitForClose,
@@ -56,7 +56,8 @@ export interface LiveVaultRpc {
     removedVaults: string[];
     unconfirmedBackups: string[];
   }>;
-  importZip?: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
+  /** `vault_import_store`: a vault in a `.zip`, a folder, or a backup, copied as it is. */
+  importStore?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
   import7z?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
   importFilesZip?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
   /**
@@ -71,17 +72,9 @@ export interface LiveVaultRpc {
   closePhase?: (vaultId: string) => Promise<VaultCloseState | null>;
 }
 
-/** A create that leaves nothing out and that a stop never keeps. */
+/** A create from scratch: nothing to leave out, and a stop never keeps it. */
 async function whole(made: Promise<VaultListItem>): Promise<CreatedVault> {
-  return {
-    vault: await made,
-    leftOut: 0,
-    renamed: 0,
-    unreadable: emptyImportList(),
-    notReached: 0,
-    stopped: false,
-    removed: false,
-  };
+  return { vault: await made, ...parseCreateEnding({}) };
 }
 
 /** Shared live adapter — desktop daemon and native FFI pass their `rpc*` fns. */
@@ -100,9 +93,9 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
     listVaults: () => rpc.listVaults(),
     takenIds: () => rpc.takenIds?.() ?? [],
     async createVault(input, job) {
-      if (input.importPackage?.kind === "store_zip") {
-        if (!rpc.importZip) notImplemented("Vault zip import");
-        return whole(rpc.importZip(input, job));
+      if (input.importPackage?.kind === "store") {
+        if (!rpc.importStore) notImplemented("Vault copy import");
+        return rpc.importStore(input, job);
       }
       if (input.importPackage?.kind === "seven_zip") {
         if (!rpc.import7z) notImplemented("Vault 7z import");

@@ -1,5 +1,6 @@
 import type {
   BackupDeleteOutcome,
+  BackupDestination,
   VaultBackupEntry,
   VaultBackupListing,
   VaultBackupWritten,
@@ -32,7 +33,9 @@ export interface BackupService {
    */
   deleteBackups(vaultId: string, input: BackupDeleteInput): Promise<BackupDeleteOutcome>;
   preview?(target: { id: string } | { row: number | null }): Promise<unknown>;
-  destinations?(id: string): Promise<string[]>;
+  /** The folders of this device's lists that Move offers, in the order a failover tries them. */
+  destinations?(id: string): Promise<BackupDestination[]>;
+  /** Move the backups named by `keys` into `destDir`, the `path` of one of `destinations`. */
   move?(id: string, keys: string[], destDir: string, job: string): Promise<void>;
   /** Pin a standard backup: it moves into Saves (`backup_save`). */
   save(vaultId: string, key: string): Promise<void>;

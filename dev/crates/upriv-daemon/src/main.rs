@@ -18,9 +18,10 @@
 //! - `upriv-data-folder`: the zip of the whole data folder, and a phone's copy
 //!   of its private data folder. Work it refuses on the other lanes answers at
 //!   once instead of waiting behind the copy.
-//! - `upriv-import`: file imports, the `.7z` password test, and the file
-//!   manager's deletes. One thread per import slot (one file on a single core,
-//!   up to four on a large desktop).
+//! - `upriv-import`: the file manager's imports and deletes, and the look at
+//!   what an import chose. Many threads: each file waits on one until the
+//!   group it goes into the vault with is on the disk, while the core streams
+//!   only a few files at a time.
 //! - `upriv-folder`: the calls that reach a folder of a list (a row's status,
 //!   an unlocked folder's attach, the backup folders). Several threads, so the
 //!   rows of a list check side by side; a folder that stopped answering holds
@@ -30,6 +31,9 @@
 //!   search). A read waits for its vault's session while it seals; four
 //!   threads, so that wait holds neither stdin nor another vault's reads. The
 //!   file manager's writes stay on stdin, in the order they come.
+//!
+//! A lane of several threads starts each one when a call finds the others
+//! busy, so a lane nobody uses holds none.
 //!
 //! Light RPCs stay on the stdin loop, so `job_status` and `job_stop` answer
 //! beside every job. Electron matches responses by `id`. One Argon2 at a time:
@@ -44,6 +48,7 @@
 mod clipboard;
 mod plain_watch;
 mod wire;
+mod worker_pool;
 
 use std::io::{self, BufRead, Write};
 use std::panic::{self, AssertUnwindSafe};
@@ -57,6 +62,7 @@ use wire::{
     handle_request, heavy_lane, is_heavy_method, waits_before_lane, HeavyLane, WireIn, WireOut,
     SHUTDOWN_METHOD,
 };
+use worker_pool::WorkerPool;
 
 struct WireLine(String);
 
@@ -142,49 +148,34 @@ fn run_request_caught(id: u64, method: String, params: serde_json::Value) -> Wir
     )
 }
 
-/// Threads of the folder lane: enough for the rows of a list to check side by
-/// side while a stuck drive holds one.
+/// The most threads of the folder lane: enough for the rows of a list to check
+/// side by side while a stuck drive holds one.
 const FOLDER_LANE_SLOTS: usize = 4;
 
-/// Threads of the read lane: one vault's reads go on while another vault's
-/// wait for its session, even with a player's reads among those waiting.
+/// The most threads of the read lane: one vault's reads go on while another
+/// vault's wait for its session, even with a player's reads among those
+/// waiting.
 const READ_LANE_SLOTS: usize = 4;
 
-fn spawn_worker_pool(
-    count: usize,
-    thread_name: &'static str,
-    stdout: Arc<Mutex<io::Stdout>>,
-) -> (Sender<HeavyJob>, Vec<JoinHandle<()>>) {
-    let count = count.max(1);
-    let (tx, rx) = mpsc::channel::<HeavyJob>();
-    let rx = Arc::new(Mutex::new(rx));
-    let mut handles = Vec::with_capacity(count);
-    for index in 0..count {
-        let rx = Arc::clone(&rx);
-        let stdout = Arc::clone(&stdout);
-        let name = format!("{thread_name}-{index}");
-        let handle = thread::Builder::new()
-            .name(name.clone())
-            .spawn(move || loop {
-                let job = {
-                    let guard = rx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    guard.recv()
-                };
-                match job {
-                    Ok(HeavyJob::Shutdown) | Err(_) => break,
-                    Ok(HeavyJob::Request { id, method, params }) => {
-                        let response = run_request_caught(id, method, params);
-                        if let Err(error) = write_out(&stdout, &response) {
-                            log_stderr(format_args!("{name} stdout error: {error}"));
-                            break;
-                        }
-                    }
-                }
-            })
-            .unwrap_or_else(|_| panic!("spawn {thread_name} worker"));
-        handles.push(handle);
+/// The most threads of the import lane. The app sends up to 64 files of a
+/// batch at once, so two batches fit, with room for a password test and a
+/// delete beside them.
+const IMPORT_LANE_SLOTS: usize = 2 * 64 + 8;
+
+/// Run one call and send its answer. `false` ends the thread that ran it: at
+/// the quit, or once the app is gone.
+fn answer(job: HeavyJob, stdout: &Mutex<io::Stdout>) -> bool {
+    let HeavyJob::Request { id, method, params } = job else {
+        return false;
+    };
+    let response = run_request_caught(id, method, params);
+    let sent = write_out(stdout, &response);
+    if let Err(error) = &sent {
+        let worker = thread::current();
+        let name = worker.name().unwrap_or("worker");
+        log_stderr(format_args!("{name} stdout error: {error}"));
     }
-    (tx, handles)
+    sent.is_ok()
 }
 
 fn spawn_named_worker(
@@ -194,20 +185,7 @@ fn spawn_named_worker(
     let (tx, rx) = mpsc::channel::<HeavyJob>();
     let handle = thread::Builder::new()
         .name(thread_name.into())
-        .spawn(move || {
-            while let Ok(job) = rx.recv() {
-                match job {
-                    HeavyJob::Shutdown => break,
-                    HeavyJob::Request { id, method, params } => {
-                        let response = run_request_caught(id, method, params);
-                        if let Err(error) = write_out(&stdout, &response) {
-                            log_stderr(format_args!("{thread_name} stdout error: {error}"));
-                            break;
-                        }
-                    }
-                }
-            }
-        })
+        .spawn(move || while rx.recv().is_ok_and(|job| answer(job, &stdout)) {})
         .unwrap_or_else(|_| panic!("spawn {thread_name} worker"));
     (tx, handle)
 }
@@ -247,13 +225,13 @@ fn run() -> io::Result<()> {
     let (pack_tx, pack_join) = spawn_named_worker("upriv-pack", Arc::clone(&stdout));
     let (data_folder_tx, data_folder_join) =
         spawn_named_worker("upriv-data-folder", Arc::clone(&stdout));
-    let (folder_tx, folder_joins) =
-        spawn_worker_pool(FOLDER_LANE_SLOTS, "upriv-folder", Arc::clone(&stdout));
-    let (read_tx, read_joins) =
-        spawn_worker_pool(READ_LANE_SLOTS, "upriv-read", Arc::clone(&stdout));
-    let import_count = upriv_core::import_slots();
-    let (import_tx, import_joins) =
-        spawn_worker_pool(import_count, "upriv-import", Arc::clone(&stdout));
+    let pool = |thread_name, most| {
+        let stdout = Arc::clone(&stdout);
+        WorkerPool::new(thread_name, most, move |job| answer(job, &stdout))
+    };
+    let mut folder_lane = pool("upriv-folder", FOLDER_LANE_SLOTS);
+    let mut read_lane = pool("upriv-read", READ_LANE_SLOTS);
+    let mut import_lane = pool("upriv-import", IMPORT_LANE_SLOTS);
 
     write_out(&stdout, &WireOut::Ready)?;
     write_out(
@@ -362,20 +340,20 @@ fn run() -> io::Result<()> {
                 }
                 if is_heavy_method(&method, &params) {
                     let lane = heavy_lane(&method, &params).expect("heavy method has a lane");
-                    let tx = match lane {
-                        HeavyLane::Argon2 => &argon2_tx,
-                        HeavyLane::Lifecycle => &lifecycle_tx,
-                        HeavyLane::Keys => &keys_tx,
-                        HeavyLane::Delete => &delete_tx,
-                        HeavyLane::BlobsUpdate => &blobs_update_tx,
-                        HeavyLane::Pack => &pack_tx,
-                        HeavyLane::Import => &import_tx,
-                        HeavyLane::DataFolder => &data_folder_tx,
-                        HeavyLane::Folder => &folder_tx,
-                        HeavyLane::Read => &read_tx,
+                    let job = HeavyJob::Request { id, method, params };
+                    let taken = match lane {
+                        HeavyLane::Argon2 => argon2_tx.send(job).is_ok(),
+                        HeavyLane::Lifecycle => lifecycle_tx.send(job).is_ok(),
+                        HeavyLane::Keys => keys_tx.send(job).is_ok(),
+                        HeavyLane::Delete => delete_tx.send(job).is_ok(),
+                        HeavyLane::BlobsUpdate => blobs_update_tx.send(job).is_ok(),
+                        HeavyLane::Pack => pack_tx.send(job).is_ok(),
+                        HeavyLane::Import => import_lane.send(job),
+                        HeavyLane::DataFolder => data_folder_tx.send(job).is_ok(),
+                        HeavyLane::Folder => folder_lane.send(job),
+                        HeavyLane::Read => read_lane.send(job),
                     };
-                    if tx.send(HeavyJob::Request { id, method, params }).is_err() {
-                        let _ = write_out(&stdout, &internal_error_response(id));
+                    if !taken && write_out(&stdout, &internal_error_response(id)).is_err() {
                         break;
                     }
                     continue;
@@ -431,19 +409,9 @@ fn run() -> io::Result<()> {
     // A call stuck on a dead drive must not hold the core open: these workers
     // are left to the process exit rather than joined. A read writes nothing
     // the next launch needs.
-    for (tx, joins) in [(folder_tx, folder_joins), (read_tx, read_joins)] {
-        for _ in 0..joins.len() {
-            let _ = tx.send(HeavyJob::Shutdown);
-        }
-        drop(tx);
-        drop(joins);
-    }
-    for _ in 0..import_joins.len() {
-        let _ = import_tx.send(HeavyJob::Shutdown);
-    }
-    drop(import_tx);
-    for handle in import_joins {
-        if let Err(error) = handle.join() {
+    drop((folder_lane, read_lane));
+    for worker in import_lane.close() {
+        if let Err(error) = worker.join() {
             log_stderr(format_args!("import worker join panicked: {error:?}"));
         }
     }

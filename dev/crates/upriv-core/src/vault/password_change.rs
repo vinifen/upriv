@@ -1423,7 +1423,15 @@ mod tests {
             copy_dir(copy, &store);
         };
         put(&header_only);
-        assert!(change_pending(&root.vault_dir("notes").unwrap()));
+        let vault = root.vault_dir("notes").unwrap();
+        assert!(change_pending(&vault));
+        // No copy is made of it meanwhile, its own folder chosen included.
+        let config = quiet_config("copy", "Copy");
+        let source = vault.to_str().unwrap();
+        assert!(matches!(
+            crate::vault::import_store(&root, config, source, None, false, &test_job_id()),
+            Err(UprivError::PasswordChangeInterrupted)
+        ));
         // No batch converted: the old password cancels the change.
         reads_whole(&root, OLD, &files);
         assert!(!change_pending(&root.vault_dir("notes").unwrap()));

@@ -138,80 +138,53 @@ export function parseVaultKeyStatus(raw: unknown): VaultKeyStatus | null {
   };
 }
 
-/** A line a change that ended leaves in its window: a text key and its values. */
-export interface KeyChangeReportLine {
-  key: I18nKey;
-  params?: Record<string, string>;
-}
+type Translate = (key: I18nKey, params?: Record<string, string>) => string;
 
 /**
- * What a password change or Finish that ended leaves in its window: what it
- * did, or that it stopped. `null` when it failed, since the window shows the
- * error instead.
+ * The toast of a password change or Finish that ended: what it did, whether
+ * key copies wait for the next open, what became of its backup, and how many
+ * files hold parts the vault could not read. No `result` means it was stopped.
  */
-export function passwordChangeReportLines(outcome: {
-  kind: "change" | "finish";
-  result: PasswordChangeResult | PasswordChangeFinishResult | null;
-  stopped: boolean;
-}): KeyChangeReportLine[] | null {
-  const finish = outcome.kind === "finish";
-  const { result } = outcome;
+export function passwordChangeToast(
+  kind: "change" | "finish",
+  result: PasswordChangeResult | PasswordChangeFinishResult | null,
+  name: string,
+  tr: Translate,
+): string {
   if (!result) {
-    if (!outcome.stopped) return null;
-    return [
-      { key: finish ? "vault.change_password.finish_stopped" : "vault.change_password.stopped" },
-    ];
+    return kind === "finish"
+      ? tr("vault.change_password.finish_stopped")
+      : tr("toast.password_change_stopped", { name });
   }
-  const waiting = result.keyCopies === "waiting";
-  const lines: KeyChangeReportLine[] = [
-    {
-      key: finish
-        ? waiting
-          ? "vault.change_password.finished_key_copies_waiting"
-          : "vault.change_password.finished"
-        : waiting
-          ? "vault.change_password.success_key_copies_waiting"
-          : "vault.change_password.success",
-    },
+  const lines = [
+    tr(kind === "finish" ? "toast.password_change_finished" : "toast.password_changed", { name }),
   ];
+  if (result.keyCopies === "waiting") lines.push(tr("toast.key_copies_waiting", { name }));
   if ("backup" in result) {
-    if (result.backup) lines.push({ key: "vault.change_password.backup_kept" });
+    if (result.backup) lines.push(tr("vault.change_password.backup_kept"));
     else if (result.backupSkipped !== null && result.backupSkipped !== "off") {
-      lines.push({ key: `vault.change_password.backup_skipped.${result.backupSkipped}` });
+      lines.push(tr(`vault.change_password.backup_skipped.${result.backupSkipped}`));
     }
   }
   if (result.unreadable > 0) {
-    lines.push({
-      key: "vault.change_password.unreadable_count",
-      params: { count: String(result.unreadable) },
-    });
+    lines.push(tr("vault.change_password.unreadable_count", { count: String(result.unreadable) }));
   }
-  return lines;
+  return lines.join(" ");
 }
 
-/** What an Unlock effort change that ended leaves in its window; `null` when it failed. */
-export function kdfChangeReportLines(outcome: {
-  result: KdfChangeResult | null;
-  stopped: boolean;
-}): KeyChangeReportLine[] | null {
-  if (outcome.result) {
-    const lines: KeyChangeReportLine[] = [
-      {
-        key:
-          outcome.result.keyCopies === "waiting"
-            ? "vault.change_kdf.success_key_copies_waiting"
-            : "vault.change_kdf.success",
-      },
-    ];
-    if (outcome.result.weakerUnlockBackups > 0) {
-      lines.push({
-        key: "vault.change_kdf.older_backups_weaker",
-        params: { count: String(outcome.result.weakerUnlockBackups) },
-      });
-    }
-    return lines;
+/** The toast of an Unlock effort change that ended. No `result` means it was stopped. */
+export function kdfChangeToast(
+  result: KdfChangeResult | null,
+  name: string,
+  tr: Translate,
+): string {
+  if (!result) return tr("toast.kdf_change_stopped", { name });
+  const lines = [tr("toast.kdf_changed", { name })];
+  if (result.keyCopies === "waiting") lines.push(tr("toast.key_copies_waiting", { name }));
+  if (result.weakerUnlockBackups > 0) {
+    lines.push(tr("toast.kdf_older_backups", { count: String(result.weakerUnlockBackups) }));
   }
-  return outcome.stopped ? [{ key: "vault.change_kdf.stopped" }] : null;
+  return lines.join(" ");
 }
 
 /** The sizes of a `password_change_space_short` refusal; null for any other error. */

@@ -7,7 +7,7 @@
 use crate::host_fs::File;
 use crate::host_fs::HostFsQuery;
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use zeroize::{Zeroize, Zeroizing};
@@ -19,25 +19,26 @@ use crate::error::{Result, UprivError};
 use crate::session::Job;
 
 use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in};
-use super::carried_backups::{count_carried_backups, CarriedBackup, CARRIED_BACKUPS_DIR};
+use super::carried_backups::{CarriedBackup, CARRIED_BACKUPS_DIR};
 use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
 use super::package::Package;
 use super::positions::{hash_index_file, read_bounded, read_valid, PositionsList};
 
 use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
-    blob_file_id, parse_header_bytes, record_chain, slot_ranges, KdfCost, VaultHeader,
-    DATA_DIR_NAME, HEADER_COPY_FILE_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME, INDEX_COPY_FILE_NAME,
-    INDEX_DIR_NAME, INDEX_FILE_NAME, META_DIR,
+    blob_file_id, record_chain, slot_ranges, DATA_DIR_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME,
+    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, META_DIR,
 };
 
-const ZIP_WRITE_BUFFER: usize = 256 * 1024;
+/// What [`SeekBufWriter`] holds. A zip writes a few bytes at a time, and the
+/// AES coder of a `.7z` 16: a storage-access file pays for each write.
+pub(super) const ZIP_WRITE_BUFFER: usize = 256 * 1024;
 /// Bytes an export or backup file writes between two steps of sending it to
 /// the disk ([`PacedFile`]). One flush at the end of a large file would hold
 /// its last step for minutes on a slow drive.
 const PACED_WINDOW_BYTES: u64 = 64 * 1024 * 1024;
 /// Bytes moved per read when a file goes into or out of a zip.
-const ZIP_COPY_BUFFER: usize = 256 * 1024;
+pub(super) const ZIP_COPY_BUFFER: usize = 256 * 1024;
 /// What [`SeekBufReader`] reads at a time. A scan of local headers reads at
 /// most this much per entry, so a zip of large files is not read through.
 const ZIP_READ_WINDOW: usize = 8 * 1024;
@@ -53,8 +54,8 @@ struct ZipWindow<'a> {
     pos: usize,
 }
 
-/// Batches small ZIP writes. Callers must flush explicitly before publishing.
-/// Drop wipes the buffer without writing it.
+/// Batches the small writes of a zip, or of an export `.7z`. Callers must
+/// flush explicitly before publishing. Drop wipes the buffer without writing it.
 ///
 /// Once a write, flush, or seek fails, every later one fails too. The zip
 /// writer rewrites each finished entry's header in place: a rewrite that fails
@@ -80,10 +81,10 @@ pub(super) fn buffered_zip_file<W: Write + Seek>(file: W) -> SeekBufWriter<'stat
     }
 }
 
-/// The file a zip of `job` writes: [`buffered_zip_file`] over `file`, with
-/// every write refused once the job is asked to stop. The stop sits beneath
-/// the buffer, so the write it refuses fails the buffer, and with it every
-/// later write, flush, and seek of the zip.
+/// The file a zip or an export `.7z` of `job` writes: [`buffered_zip_file`]
+/// over `file`, with every write refused once the job is asked to stop. The
+/// stop sits beneath the buffer, so the write it refuses fails the buffer, and
+/// with it every later write, flush, and seek of the archive.
 pub(super) fn job_zip_file<'a, W: Write + Seek + 'a>(
     job: &'a Job,
     file: W,
@@ -126,16 +127,16 @@ impl<W: Write + Seek> SeekBufWriter<'_, W> {
     }
 }
 
-/// An export or backup file that goes to the disk while it is written, one
-/// [`PACED_WINDOW_BYTES`] window at a time, so the flush before its rename
-/// stays short and a stop is never far behind one.
+/// A file of an export, a backup, or a copied vault. It goes to the disk while
+/// it is written, one [`PACED_WINDOW_BYTES`] window at a time, so the flush
+/// that ends it stays short and a stop is never far behind one.
 ///
 /// On Linux each window starts going out without a wait, after the window
 /// before it is waited for: the disk writes while the next window is made, and
-/// at most two windows wait in RAM. Elsewhere each window is flushed. Neither
-/// reaches the drive's own cache: the export's install flushes the whole file
-/// (`sync_file_durable`) before it renames it. A failed send fails the file,
-/// and is never tried again.
+/// at most two windows wait in RAM. Elsewhere each window is flushed. The whole
+/// file is still flushed at its end: an export's install does it
+/// (`sync_file_durable`) before the rename, and [`super::new_files`] for a
+/// copied vault. A failed send fails the file, and is never tried again.
 pub(super) struct PacedFile {
     file: File,
     /// [`PACED_WINDOW_BYTES`], smaller in a test.
@@ -191,7 +192,7 @@ impl PacedFile {
 /// Wait until `..from` of `file` is written, writing what is still dirty
 /// there (a header rewritten in place), then start `from..to` without a wait.
 #[cfg(target_os = "linux")]
-fn send_range(file: &File, from: u64, to: u64) -> std::io::Result<()> {
+pub(super) fn send_range(file: &File, from: u64, to: u64) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
     let range = |offset: u64, len: u64, flags: libc::c_uint| {
         let (Ok(offset), Ok(len)) = (
@@ -224,7 +225,7 @@ fn send_range(file: &File, from: u64, to: u64) -> std::io::Result<()> {
 
 /// A file system or descriptor that cannot send a range: it is flushed.
 #[cfg(target_os = "linux")]
-fn range_unsupported(error: &std::io::Error) -> bool {
+pub(super) fn range_unsupported(error: &std::io::Error) -> bool {
     matches!(
         error.raw_os_error(),
         Some(libc::ENOSYS | libc::EINVAL | libc::ESPIPE | libc::EOPNOTSUPP)
@@ -469,7 +470,7 @@ impl<R: Read + Seek> Seek for SeekBufReader<R> {
 
 /// `std::io::copy` through `buf`, one read per `buf.len()` bytes rather than
 /// its 8 KiB.
-fn copy_through(
+pub(super) fn copy_through(
     reader: &mut impl Read,
     writer: &mut impl Write,
     buf: &mut [u8],
@@ -1019,98 +1020,16 @@ pub(super) fn finish_zip_file<W: Write + Seek>(mut zip: ZipWriter<W>, dest: &Pat
     written_len(out, dest)
 }
 
-/// A store zip's envelope, the `config.toml` beside its `store/`, and the
-/// unlock effort of its header, from one open of the zip. All `None` when the
-/// zip holds no store.
-pub(crate) fn read_store_zip_config<R: Read + Seek>(reader: R) -> Result<StoreZipCarried> {
-    let mut archive = ZipArchive::new(reader).map_err(|e| zip_err(Path::new("zip"), e))?;
-    let Some(envelope) = StoreEnvelope::find(&archive) else {
-        return Ok(StoreZipCarried::default());
-    };
-    let config = read_envelope_entry(&mut archive, &envelope, ZIP_CONFIG_ENTRY)?;
-    let kdf = store_zip_kdf(&mut archive, &envelope)?;
-    let backups = count_carried_backups(&envelope, archive.file_names());
-    Ok(StoreZipCarried {
-        envelope: Some(envelope),
-        config,
-        kdf,
-        backups,
-    })
-}
-
-/// What a store zip carries beside its ciphertext ([`read_store_zip_config`]).
-#[derive(Default)]
-pub(crate) struct StoreZipCarried {
-    /// `None` when the zip holds no store.
-    pub envelope: Option<StoreEnvelope>,
-    /// The `config.toml` beside `store/`.
-    pub config: Option<Vec<u8>>,
-    /// The unlock effort its header names in the clear.
-    pub kdf: Option<KdfCost>,
-    /// How many backups it carries beside its vault folder.
-    pub backups: usize,
-}
-
-/// Far above any real header file.
-const HEADER_READ_MAX: u64 = 64 * 1024;
-
-/// The unlock effort of the newer of the two header files of the store in
-/// `archive` that parse; `None` when neither does. `FileTooNew` when either
-/// is a newer Upriv's: this Upriv does not read that store.
-fn store_zip_kdf<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
-    envelope: &StoreEnvelope,
-) -> Result<Option<KdfCost>> {
-    let mut headers = Vec::with_capacity(2);
-    for file in [HEADER_FILE_NAME, HEADER_COPY_FILE_NAME] {
-        let name = envelope.member(&format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/{file}"));
-        let Some(raw) = read_small_zip_entry(archive, &name, HEADER_READ_MAX) else {
-            continue;
-        };
-        match parse_header_bytes(&raw) {
-            Err(error @ UprivError::FileTooNew { .. }) => return Err(error),
-            parsed => headers.extend(parsed.ok()),
-        }
-    }
-    Ok(headers
-        .into_iter()
-        .max_by_key(VaultHeader::newest_generation)
-        .and_then(|header| header.kdf_cost()))
-}
-
-/// One file beside `store/` in a store zip's envelope (`config.toml` or
-/// `README.md`), not a file inside `store/`. `None` when the zip holds no
-/// store or lacks that file.
+/// The file at `path` in a store zip's envelope (`config.toml`, or
+/// `store/data/ab/….blob`). `None` when the zip holds no store or lacks it.
 #[cfg(test)]
 pub(crate) fn read_store_zip_entry<R: Read + Seek>(
     reader: R,
-    entry: &str,
+    path: &str,
 ) -> Result<Option<Vec<u8>>> {
     let mut archive = ZipArchive::new(reader).map_err(|e| zip_err(Path::new("zip"), e))?;
-    let Some(envelope) = StoreEnvelope::find(&archive) else {
-        return Ok(None);
-    };
-    read_envelope_entry(&mut archive, &envelope, entry)
-}
-
-fn read_envelope_entry<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
-    envelope: &StoreEnvelope,
-    entry: &str,
-) -> Result<Option<Vec<u8>>> {
-    for i in 0..archive.len() {
-        let mut file = archive
-            .by_index(i)
-            .map_err(|e| zip_err(Path::new("zip"), e))?;
-        if envelope.inside(&file.name().replace('\\', "/")) != Some(entry) {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|e| zip_err(Path::new(entry), e))?;
-        return Ok(Some(bytes));
-    }
-    Ok(None)
+    let member = StoreEnvelope::find(&archive).map(|envelope| envelope.member(path));
+    Ok(member.and_then(|member| read_small_zip_entry(&mut archive, &member, 1024 * 1024)))
 }
 
 /// One folder or file of a tree being zipped, by its path under the tree's
@@ -1381,8 +1300,12 @@ struct RepackPlan {
     total_zip_bytes: u64,
 }
 
+/// Ciphertext barely compresses. A `.zip` that unpacks to more than this many
+/// times its own size holds no vault an Upriv wrote.
+pub(super) const ZIP_EXPAND_FACTOR: u64 = 8;
+
 fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan> {
-    let (file, _) = open_regular_nofollow(src)?;
+    let (file, metadata) = open_regular_nofollow(src)?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
     let source_envelope = StoreEnvelope::find(&archive)
         .ok_or_else(|| zip_err(src, "zip holds no store/header/vault.header"))?;
@@ -1461,6 +1384,12 @@ fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan
             .saturating_add(entry.size);
         payload_bytes = payload_bytes.saturating_add(entry.size);
     }
+    if payload_bytes > metadata.len().saturating_mul(ZIP_EXPAND_FACTOR) {
+        return Err(zip_err(
+            src,
+            "it unpacks to more than a vault of its size holds",
+        ));
+    }
     let cd_offset = offset;
     let mut cd_size = 0u64;
     for entry in &entries {
@@ -1519,7 +1448,8 @@ fn write_repackaged_store_zip<W: Write>(
         written += write_stored_local_header(out, entry).map_err(|e| zip_err(src, e))?;
         if let Some(src_index) = entry.src_index {
             let src_entry = archive.by_index(src_index).map_err(|e| zip_err(src, e))?;
-            let mut reader = job.progress_reader(src_entry);
+            // One byte past the size it lists shows data that goes on.
+            let mut reader = job.progress_reader(src_entry.take(entry.size.saturating_add(1)));
             let copied = copy_through(&mut reader, out, &mut buf).map_err(|e| zip_err(src, e))?;
             if copied != entry.size {
                 return Err(zip_err(src, "backup zip entry size mismatch"));
@@ -1688,173 +1618,6 @@ fn write_stored_eocd<W: Write>(
     Ok(written + 22)
 }
 
-/// Return the remaining expansion allowance for carried backups.
-/// Extract a `.zip` of `store/` into `dest`. Rejects path escape. Each read
-/// fails once `job` is asked to stop.
-pub fn unzip_store_bytes(bytes: &[u8], dest: &Path, job: &Job) -> Result<u64> {
-    let len = bytes.len() as u64;
-    job.set_total(len);
-    unzip_store_reader(job.progress_reader(Cursor::new(bytes)), dest, len)
-}
-
-/// Return the remaining expansion allowance for carried backups.
-/// Extract a zip file into `dest`, copying each entry without a second full
-/// buffer. Each read fails once `job` is asked to stop.
-pub fn unzip_store_path(path: &Path, dest: &Path, job: &Job) -> Result<u64> {
-    let file =
-        File::open(path).map_err(|error| super::import::map_archive_open_error(path, error))?;
-    let len = file.metadata()?.len();
-    job.set_total(len);
-    unzip_store_reader(job.progress_reader(buffered_zip_reader(file)?), dest, len)
-}
-
-/// Ciphertext barely compresses. A much larger unpack is a zip bomb, not a store export.
-const ZIP_EXPAND_FACTOR: u64 = 8;
-
-fn ensure_created_dir<'a>(
-    created: &mut HashSet<PathBuf>,
-    dir: &'a Path,
-    create: impl FnOnce(&'a Path) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    if created.contains(dir) {
-        return Ok(());
-    }
-    create(dir)?;
-    let mut current = Some(dir);
-    while let Some(path) = current {
-        if !created.insert(path.to_path_buf()) {
-            break;
-        }
-        current = path.parent();
-    }
-    Ok(())
-}
-
-fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -> Result<u64> {
-    let mut remaining = source_len.saturating_mul(ZIP_EXPAND_FACTOR);
-    crate::host_fs::create_dir_all_private(dest)?;
-    let mut archive = ZipArchive::new(reader).map_err(|e| zip_err(dest, e))?;
-    let envelope = StoreEnvelope::find(&archive).ok_or_else(|| UprivError::VaultStoreInvalid {
-        path: dest.to_path_buf(),
-        detail: "zip holds no store/header/vault.header".into(),
-    })?;
-    let mut buf = vec![0u8; ZIP_COPY_BUFFER];
-    let mut seen_files: HashSet<String> = HashSet::new();
-    let mut seen_dirs: HashSet<String> = HashSet::new();
-    let mut created_dirs: HashSet<PathBuf> = HashSet::from([dest.to_path_buf()]);
-    for i in 0..archive.len() {
-        let file = archive.by_index(i).map_err(|e| zip_err(dest, e))?;
-        let name = file.name().replace('\\', "/");
-        // The package folders, and what a system leaves beside them.
-        let Some(rest) = envelope.inside(&name) else {
-            continue;
-        };
-        let Some(enclosed) = enclosed_path(rest) else {
-            return Err(UprivError::VaultStoreInvalid {
-                path: dest.to_path_buf(),
-                detail: "zip entry escapes destination".into(),
-            });
-        };
-        let enclosed = match enclosed.strip_prefix(STORE_DIR_NAME) {
-            // What `store/` holds beside the store's own files (its warning,
-            // or a file a system or a sync tool put there) is no ciphertext:
-            // unpack leaves it out, as the export copied it in.
-            Ok(inner) if !store_entry_allowed(inner, file.is_dir()) => continue,
-            Ok(inner) => inner.to_path_buf(),
-            Err(_) if read_beside_store(&enclosed) => continue,
-            Err(_) => {
-                return Err(UprivError::VaultStoreInvalid {
-                    path: dest.join(&enclosed),
-                    detail: "zip entry is not part of store/".into(),
-                });
-            }
-        };
-        let out = dest.join(&enclosed);
-        if !out.starts_with(dest) {
-            return Err(UprivError::VaultStoreInvalid {
-                path: out,
-                detail: "zip entry escapes destination".into(),
-            });
-        }
-        let norm_key = normalized_store_entry_key(&enclosed);
-        if file.is_dir() {
-            if seen_files.contains(&norm_key) {
-                return Err(UprivError::VaultStoreInvalid {
-                    path: out,
-                    detail: "zip entry collides with an earlier file".into(),
-                });
-            }
-            seen_dirs.insert(norm_key);
-            ensure_created_dir(
-                &mut created_dirs,
-                &out,
-                crate::host_fs::create_dir_all_private,
-            )?;
-            continue;
-        }
-        if seen_dirs.contains(&norm_key) || !seen_files.insert(norm_key) {
-            return Err(UprivError::VaultStoreInvalid {
-                path: out,
-                detail: "zip holds duplicate store entry".into(),
-            });
-        }
-        let entry_len = file.size();
-        if entry_len > remaining {
-            return Err(UprivError::VaultStoreInvalid {
-                path: dest.to_path_buf(),
-                detail: "zip expands beyond the archive".into(),
-            });
-        }
-        if let Some(parent) = out.parent() {
-            ensure_created_dir(
-                &mut created_dirs,
-                parent,
-                crate::host_fs::create_dir_all_private,
-            )?;
-        }
-        let mut dest_file = crate::host_fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&out)?;
-        // Stated size only, and no zip checksum gate: a damaged blob is
-        // copied as it is, so the rest of the vault still comes back. Its own
-        // AEAD tag fails that one file when it is read (recovery B).
-        let copied = copy_through(&mut file.take(entry_len), &mut dest_file, &mut buf)?;
-        remaining -= copied;
-    }
-    Ok(remaining)
-}
-
-fn normalized_store_entry_key(path: &Path) -> String {
-    path.components()
-        .filter_map(|component| match component {
-            std::path::Component::Normal(part) => Some(part.to_string_lossy().to_ascii_lowercase()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// A path under `store/` an unpack writes: in its header, index, or data
-/// folder, or its positions list, a file at the store root. Import writes
-/// the canonical `DANGER-DO-NOT-EDIT.md` into the new `store/` itself.
-fn store_entry_allowed(path: &Path, is_dir: bool) -> bool {
-    let name = path.to_string_lossy().replace('\\', "/");
-    let top = name.split('/').next().unwrap_or("");
-    matches!(top, "header" | "index" | "data") || (name == POSITIONS_FILE_NAME && !is_dir)
-}
-
-/// The vault folder itself, and `README.md` and `config.toml` beside
-/// `store/`: import reads the settings on its own and writes its own
-/// `config.toml` outside `store/`.
-fn read_beside_store(path: &Path) -> bool {
-    if path.as_os_str().is_empty() {
-        return true;
-    }
-    let name = path.to_string_lossy().replace('\\', "/");
-    name == ZIP_README_ENTRY || name == ZIP_CONFIG_ENTRY
-}
-
 /// Where a store zip keeps `README.md`, `config.toml`, and `store/`: the
 /// vault folder of its package (`super::package`). A backup's is one folder
 /// named after the vault's id when it was written (`notes/store/…`); an
@@ -1948,9 +1711,9 @@ fn enclosed_path(rest: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use crate::host_fs::HostFsQuery;
     use crate::store::STORE_DANGER_FILE_NAME;
-    use std::io::Write;
+    use crate::test_support::ZipBytes;
+    use std::io::{Cursor, Write};
 
     use super::*;
 
@@ -2304,62 +2067,31 @@ mod tests {
         }
     }
 
+    /// The Export copy of a backup writes nothing for one that unpacks to more
+    /// than a vault of its size holds, and stops at a part that holds more
+    /// than the size it lists.
     #[test]
-    fn unpack_never_truncates_an_existing_file() {
+    fn a_backup_no_upriv_wrote_is_not_packaged_past_its_size() {
         let tmp = tempfile::tempdir().unwrap();
-        let zip = tmp.path().join("store.zip");
-        write_zip(
-            &zip,
-            &[("notes/store/header/vault.header".to_owned(), vec![1])],
-        );
-        let dest = tmp.path().join("unpacked");
-        let header = dest.join("header/vault.header");
-        crate::host_fs::create_dir_all(dest.join("header")).unwrap();
-        crate::host_fs::write(&header, [2]).unwrap();
-        assert!(unzip_store_path(&zip, &dest, &Job::untracked()).is_err());
-        assert_eq!(crate::host_fs::read(header).unwrap(), [2]);
-    }
-
-    #[test]
-    fn import_handles_siblings_and_revisited_directories_without_directory_entries() {
-        let tmp = tempfile::tempdir().unwrap();
-        let zip = tmp.path().join("store.zip");
-        let dest = tmp.path().join("unpacked");
-        let entries = [
-            ("notes/store/header/vault.header".to_owned(), vec![1]),
-            ("notes/store/data/aa/a.blob".to_owned(), vec![2; 65537]),
-            ("notes/store/data/aa/b.blob".to_owned(), vec![3]),
-            ("notes/store/data/bb/c.blob".to_owned(), vec![4]),
-            ("notes/store/data/aa/d.blob".to_owned(), vec![5]),
-        ];
-        write_zip(&zip, &entries);
-        verify_store_zip_entries(&zip, &Job::untracked()).unwrap();
-        unzip_store_path(&zip, &dest, &Job::untracked()).unwrap();
-        for (name, expected) in entries {
-            let path = dest.join(name.strip_prefix("notes/store/").unwrap());
-            assert_eq!(crate::host_fs::read(path).unwrap(), expected);
-        }
-    }
-
-    #[test]
-    fn ensure_created_dir_skips_revisited_folders_and_ancestors() {
-        let dest = PathBuf::from("/vault/store");
-        let mut created = HashSet::from([dest.clone()]);
-        let mut calls = Vec::new();
-        let mut record = |path: &Path| {
-            ensure_created_dir(&mut created, path, |dir| {
-                calls.push(dir.to_path_buf());
-                Ok(())
-            })
-            .unwrap();
+        let src = tmp.path().join("backup.zip");
+        let zip = ZipBytes::holding(&[
+            ("notes/store/header/vault.header", b"h"),
+            ("notes/store/data/aa/a.blob", b"cipher"),
+        ]);
+        let package = Package::new("Notes-backup", "notes");
+        let plan = |zip: ZipBytes| {
+            crate::host_fs::write(&src, &zip.0).unwrap();
+            plan_repackaged_store_zip(&src, &package)
         };
+        // Its header is one byte.
+        let most = (zip.0.len() as u64 * ZIP_EXPAND_FACTOR - 1) as u32;
+        assert!(plan(zip.clone().declare("a.blob", most)).is_ok());
+        assert!(plan(zip.clone().declare("a.blob", most + 1)).is_err());
 
-        record(&dest.join("data/aa"));
-        record(&dest.join("data"));
-        record(&dest.join("data/bb"));
-        record(&dest.join("data/aa"));
-        record(&dest);
-        assert_eq!(calls, vec![dest.join("data/aa"), dest.join("data/bb")]);
+        let short = plan(zip.declare("a.blob", 3)).unwrap();
+        let mut out = Vec::new();
+        assert!(write_repackaged_store_zip(&src, &short, &mut out, &Job::untracked()).is_err());
+        assert!(!out.ends_with(b"cipher"));
     }
 
     /// Run with cargo test --release -p upriv-core --lib store_transfer_cost_report -- --ignored --nocapture
@@ -2368,8 +2100,8 @@ mod tests {
     fn store_transfer_cost_report() {
         use crate::test_support::{data_folder_with, quiet_config, test_job_id, FAST_KDF};
         use crate::vault::{
-            close_vault, create_vault, export_store_zip, fs_read_file, fs_write_file,
-            import_store_from_archive_path, open_vault, save_backup_now,
+            close_vault, create_vault, export_store_zip, fs_read_file, fs_write_file, import_store,
+            open_vault, save_backup_now,
         };
         use std::time::Instant;
 
@@ -2400,14 +2132,9 @@ mod tests {
                 let export = start.elapsed();
                 let config = quiet_config(&format!("copy{i}"), &format!("Copy {i}"));
                 let start = Instant::now();
-                let id = import_store_from_archive_path(
-                    &root,
-                    config,
-                    zip.path.to_str().unwrap(),
-                    false,
-                    &test_job_id(),
-                )
-                .unwrap();
+                let source = zip.path.to_str().unwrap();
+                let copied = import_store(&root, config, source, None, false, &test_job_id());
+                let id = copied.unwrap().id;
                 eprintln!(
                     "{files} x {size} bytes: backup {backup:?}, export {export:?}, import {:?}",
                     start.elapsed()
@@ -2449,7 +2176,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_and_an_export_both_unzip_to_their_store() {
+    fn a_backup_and_an_export_both_hold_their_store() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join(crate::paths::STORE_DIR_NAME);
         crate::host_fs::create_dir_all(src.join("header")).unwrap();
@@ -2457,11 +2184,10 @@ mod tests {
         crate::host_fs::write(src.join("header").join("vault.header"), b"header-bytes").unwrap();
         crate::host_fs::write(src.join("data").join("a.blob"), b"cipher").unwrap();
         let config = b"[vault]\ndisplay_name = \"Notes\"\n";
-        for (envelope, out_dir, backup) in [
-            (StoreEnvelope::backup("notes"), "backup", true),
+        for (envelope, backup) in [
+            (StoreEnvelope::backup("notes"), true),
             (
                 StoreEnvelope::export(Package::new("Notes-upriv", "notes")),
-                "export",
                 false,
             ),
         ] {
@@ -2485,22 +2211,14 @@ mod tests {
             let found = StoreEnvelope::find(&archive).unwrap();
             assert_eq!(found, envelope);
             assert_eq!(found.package().vault, "notes");
-            assert_eq!(
-                read_store_zip_entry(Cursor::new(zipped.as_slice()), ZIP_CONFIG_ENTRY)
-                    .unwrap()
-                    .unwrap(),
-                config
-            );
-            let dest = tmp.path().join(out_dir);
-            unzip_store_bytes(&zipped, &dest, &Job::untracked()).unwrap();
-            assert_eq!(
-                crate::host_fs::read(dest.join("header").join("vault.header")).unwrap(),
-                b"header-bytes"
-            );
-            assert_eq!(
-                crate::host_fs::read(dest.join("data").join("a.blob")).unwrap(),
-                b"cipher"
-            );
+            for (path, body) in [
+                (ZIP_CONFIG_ENTRY, &config[..]),
+                ("store/header/vault.header", b"header-bytes"),
+                ("store/data/a.blob", b"cipher"),
+            ] {
+                let held = read_store_zip_entry(Cursor::new(zipped.as_slice()), path).unwrap();
+                assert_eq!(held.as_deref(), Some(body), "{path}");
+            }
         }
     }
 
@@ -2674,29 +2392,6 @@ mod tests {
         assert_eq!(store_zip_ranges(&cut), None);
     }
 
-    /// A store zip's positions list unpacks with its store, as a file; a
-    /// folder of that name does not.
-    #[test]
-    fn the_positions_list_unpacks_with_its_store() {
-        let (tmp, _root, zip) = backup_of_two_files();
-        let dest = tmp.path().join("unpacked");
-        unzip_store_path(&zip, &dest, &Job::untracked()).unwrap();
-        assert_eq!(
-            crate::host_fs::read(dest.join(POSITIONS_FILE_NAME)).unwrap(),
-            zip_entries(&zip)
-                .into_iter()
-                .find(|(name, _)| *name == format!("notes/store/{POSITIONS_FILE_NAME}"))
-                .unwrap()
-                .1
-        );
-        assert!(store_entry_allowed(Path::new(POSITIONS_FILE_NAME), false));
-        assert!(!store_entry_allowed(Path::new(POSITIONS_FILE_NAME), true));
-        assert!(!store_entry_allowed(
-            &Path::new(POSITIONS_FILE_NAME).join("x"),
-            false
-        ));
-    }
-
     #[test]
     fn a_store_at_the_root_or_in_three_folders_is_no_store_zip() {
         for header in [
@@ -2759,145 +2454,13 @@ mod tests {
                 "{member}"
             );
         }
-        let readme = read_store_zip_entry(Cursor::new(zipped.clone()), "README.md")
+        let readme = read_store_zip_entry(Cursor::new(zipped), "README.md")
             .unwrap()
             .unwrap();
         let readme = String::from_utf8(readme).unwrap();
         assert!(readme.contains("Created: 2026-05-29T12:00:00Z"));
         assert!(readme.contains("Size: 18 B"));
         assert!(readme.contains("The complete ZIP is slightly larger."));
-        let dest = tmp.path().join("out");
-        unzip_store_bytes(&zipped, &dest, &Job::untracked()).unwrap();
-        assert!(!dest.join("config.toml").host_exists());
-        assert!(!dest.join("README.md").host_exists());
-        assert!(!dest.join(STORE_DANGER_FILE_NAME).host_exists());
-        assert_eq!(
-            crate::host_fs::read(dest.join("header").join("vault.header")).unwrap(),
-            b"header-bytes"
-        );
-    }
-
-    #[test]
-    fn unzip_rejects_a_file_outside_the_store_tree() {
-        let mut cursor = Cursor::new(Vec::new());
-        let mut zip = ZipWriter::new(&mut cursor);
-        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        zip.start_file("notes/store/header/vault.header", options)
-            .unwrap();
-        zip.write_all(b"header-bytes").unwrap();
-        zip.start_file("notes/vault.header", options).unwrap();
-        zip.write_all(b"not-under-header").unwrap();
-        zip.start_file("notes/notes.txt", options).unwrap();
-        zip.write_all(b"nope").unwrap();
-        zip.finish().unwrap();
-        drop(zip);
-        let tmp = tempfile::tempdir().unwrap();
-        let err = unzip_store_bytes(
-            &cursor.into_inner(),
-            &tmp.path().join("out"),
-            &Job::untracked(),
-        )
-        .unwrap_err();
-        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
-    }
-
-    #[test]
-    fn unzip_leaves_out_what_the_store_root_holds_beside_the_store() {
-        let mut cursor = Cursor::new(Vec::new());
-        let mut zip = ZipWriter::new(&mut cursor);
-        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        zip.start_file("notes/store/header/vault.header", options)
-            .unwrap();
-        zip.write_all(b"header-bytes").unwrap();
-        zip.start_file(format!("notes/store/{POSITIONS_FILE_NAME}"), options)
-            .unwrap();
-        zip.write_all(b"positions").unwrap();
-        for stray in [
-            "notes/store/WARNING-OF-ANOTHER-NAME.md",
-            "notes/store/.DS_Store",
-            "notes/store/positions.json.tmp.1.2",
-            "notes/store/@eaDir/header",
-        ] {
-            zip.start_file(stray, options).unwrap();
-            zip.write_all(b"not ciphertext").unwrap();
-        }
-        zip.add_directory("notes/store/.stfolder/", options)
-            .unwrap();
-        zip.finish().unwrap();
-        drop(zip);
-        let tmp = tempfile::tempdir().unwrap();
-        let dest = tmp.path().join("out");
-        unzip_store_bytes(&cursor.into_inner(), &dest, &Job::untracked()).unwrap();
-        let mut names: Vec<String> = crate::host_fs::read_dir(&dest)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["header", POSITIONS_FILE_NAME]);
-        assert_eq!(
-            crate::host_fs::read(dest.join("header").join("vault.header")).unwrap(),
-            b"header-bytes"
-        );
-    }
-
-    #[test]
-    fn unzip_rejects_a_header_at_the_zip_root() {
-        for name in ["vault.header", "vault.header.copy"] {
-            let mut cursor = Cursor::new(Vec::new());
-            let mut zip = ZipWriter::new(&mut cursor);
-            let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-            zip.start_file(name, options).unwrap();
-            zip.write_all(b"not-under-header").unwrap();
-            zip.finish().unwrap();
-            drop(zip);
-            let tmp = tempfile::tempdir().unwrap();
-            let err = unzip_store_bytes(
-                &cursor.into_inner(),
-                &tmp.path().join("out"),
-                &Job::untracked(),
-            )
-            .unwrap_err();
-            assert!(
-                matches!(err, UprivError::VaultStoreInvalid { .. }),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn unzip_rejects_a_path_that_leaves_the_archive() {
-        let mut cursor = Cursor::new(Vec::new());
-        let mut zip = ZipWriter::new(&mut cursor);
-        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        zip.start_file("../header/vault.header", options).unwrap();
-        zip.write_all(b"outside").unwrap();
-        zip.finish().unwrap();
-        drop(zip);
-        let tmp = tempfile::tempdir().unwrap();
-        let dest = tmp.path().join("out");
-        let err = unzip_store_bytes(&cursor.into_inner(), &dest, &Job::untracked()).unwrap_err();
-        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
-        assert!(!dest.join("header").join("vault.header").host_exists());
-    }
-
-    #[test]
-    fn unzip_rejects_an_archive_that_expands_far_past_its_size() {
-        let mut cursor = Cursor::new(Vec::new());
-        let mut zip = ZipWriter::new(&mut cursor);
-        let options = FileOptions::default().compression_method(CompressionMethod::Deflated);
-        zip.start_file("notes/store/header/vault.header", options)
-            .unwrap();
-        zip.write_all(b"header-bytes").unwrap();
-        zip.start_file("notes/store/data/zeros", options).unwrap();
-        zip.write_all(&vec![0u8; 64 * 1024]).unwrap();
-        zip.finish().unwrap();
-        drop(zip);
-        let bytes = cursor.into_inner();
-        assert!(bytes.len() < 8 * 1024);
-        let tmp = tempfile::tempdir().unwrap();
-        let err =
-            unzip_store_bytes(&bytes, &tmp.path().join("out"), &Job::untracked()).unwrap_err();
-        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
     }
 
     #[test]
@@ -3254,45 +2817,5 @@ mod tests {
         assert!(!entry_uses_large_file(u64::from(u32::MAX) - 1));
         assert!(entry_uses_large_file(u64::from(u32::MAX)));
         assert!(entry_uses_large_file(u64::from(u32::MAX) + 1));
-    }
-
-    #[test]
-    fn unzip_store_rejects_duplicate_entries() {
-        let mut raw = Cursor::new(Vec::new());
-        {
-            let mut zip = ZipWriter::new(&mut raw);
-            let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
-            zip.start_file("notes/store/header/vault.header", opts)
-                .unwrap();
-            zip.write_all(b"first").unwrap();
-            zip.start_file("notes/store/index/root.idx.enc", opts)
-                .unwrap();
-            zip.write_all(b"idx-1").unwrap();
-            zip.start_file("notes/store/index/root.idx.enc", opts)
-                .unwrap();
-            zip.write_all(b"idx-2").unwrap();
-            zip.finish().unwrap();
-        }
-        let dest = tempfile::tempdir().unwrap();
-        let err = unzip_store_bytes(&raw.into_inner(), dest.path(), &Job::untracked()).unwrap_err();
-        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
-
-        // Also reject case-colliding duplicate entries (e.g. for macOS/Windows).
-        let mut raw_case = Cursor::new(Vec::new());
-        {
-            let mut zip = ZipWriter::new(&mut raw_case);
-            let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
-            zip.start_file("notes/store/header/vault.header", opts)
-                .unwrap();
-            zip.write_all(b"first").unwrap();
-            zip.start_file("notes/store/header/VAULT.HEADER", opts)
-                .unwrap();
-            zip.write_all(b"second").unwrap();
-            zip.finish().unwrap();
-        }
-        let dest2 = tempfile::tempdir().unwrap();
-        let err2 =
-            unzip_store_bytes(&raw_case.into_inner(), dest2.path(), &Job::untracked()).unwrap_err();
-        assert!(matches!(err2, UprivError::VaultStoreInvalid { .. }));
     }
 }

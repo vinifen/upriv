@@ -47,6 +47,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   import_archive_invalid: "error.import_archive_invalid",
   import_source_unreadable: "error.import_source_unreadable",
   import_blocked: "error.import_blocked",
+  import_unpacks_large: "error.import_unpacks_large",
   import_space_short: "error.import_space_short",
   import_source_gone: "error.import_source_gone",
   vault_must_be_closed: "error.vault_must_be_closed",

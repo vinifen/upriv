@@ -93,9 +93,18 @@ describe("resolveCreateVaultFocusTarget", () => {
       source: "import",
       importFileName: "Notes-upriv.zip",
       importFilePath: "/home/me/Notes-upriv.zip",
-      zipLayout: "store",
+      importLayout: "store",
     });
     expect(resolveCreateVaultFocusTarget("password", undefined, false, storeZip)).toBeNull();
+  });
+
+  it("starts the password step of a .7z with no password on the vault's own", () => {
+    const open = sevenZip({ archivePassword: "", archivePasswordValidated: true });
+    expect(resolveCreateVaultFocusTarget("password", undefined, false, open)).toBe("password");
+    expect(resolveCreateVaultFocusTarget("password", "passwordConfirm", true, open)).toBe(
+      "passwordConfirm",
+    );
+    expect(resolveCreateVaultFocusTarget("password", "archivePassword", true, open)).toBeNull();
   });
 });
 

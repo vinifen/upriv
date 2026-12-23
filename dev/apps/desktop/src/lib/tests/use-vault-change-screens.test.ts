@@ -34,7 +34,6 @@ function options(over: Partial<UseVaultChangeScreensOptions> = {}): UseVaultChan
     errorKey: () => "error.settings_save_failed",
     notice: vi.fn(),
     dismissConfirm: vi.fn(),
-    onChanged: vi.fn(),
     ...over,
   };
 }
@@ -46,15 +45,7 @@ function render(initial: UseVaultChangeScreensOptions) {
 }
 
 function storageOutcome(over: Partial<StorageChangeOutcome>): StorageChangeOutcome {
-  return {
-    vaultId: "notes",
-    storage: PLAIN,
-    seq: 1,
-    result: null,
-    error: null,
-    stopped: false,
-    ...over,
-  };
+  return { vaultId: "notes", storage: PLAIN, seq: 1, error: null, ...over };
 }
 
 const WRONG_PASSWORD = new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong");
@@ -134,39 +125,26 @@ describe("useVaultChangeScreens", () => {
     expect(result.current.storage.formError).toBeNull();
   });
 
-  it("empties the form after a change is made, reports it, and hands the window the value", () => {
+  it("empties the form once a change ended with no failure", () => {
     const opts = options();
     const { result, rerender } = render(opts);
     act(() => result.current.storage.edit({ password: "pw", storage: PLAIN }));
     rerender({
       ...opts,
-      storageChange: {
-        ...opts.storageChange,
-        outcome: storageOutcome({ result: { storage: PLAIN } }),
-      },
-    });
-    expect(opts.onChanged).toHaveBeenCalledWith({
-      area: "storage",
-      vaultId: "notes",
       storage: PLAIN,
+      storageChange: { ...opts.storageChange, outcome: storageOutcome({}) },
     });
-    expect(result.current.storage.report).not.toBeNull();
-    rerender({ ...opts, storage: PLAIN });
     expect(result.current.storage.fields).toEqual({ password: "", storage: PLAIN });
   });
 
-  it("reports nothing to the window when it shows another vault", () => {
+  it("shows no failure of another vault's change", () => {
     const opts = options({ vaultId: "other" });
     const { result, rerender } = render(opts);
     rerender({
       ...opts,
-      storageChange: {
-        ...opts.storageChange,
-        outcome: storageOutcome({ result: { storage: PLAIN } }),
-      },
+      storageChange: { ...opts.storageChange, outcome: storageOutcome({ error: new Error("x") }) },
     });
-    expect(opts.onChanged).not.toHaveBeenCalled();
-    expect(result.current.storage.report).toBeNull();
+    expect(result.current.storage.formError).toBeNull();
   });
 
   it("keeps the form of a running change when the window closes, and empties it otherwise", () => {
@@ -293,18 +271,10 @@ describe("useVaultChangeScreens", () => {
       kdf: MORE,
       kdfChange: {
         ...opts.kdfChange,
-        outcome: {
-          vaultId: "notes",
-          kdf: MORE,
-          seq: 1,
-          result: { keyCopies: "done", weakerUnlockBackups: 0 },
-          error: null,
-          stopped: false,
-        },
+        outcome: { vaultId: "notes", kdf: MORE, seq: 1, error: null },
       },
     });
     expect(result.current.kdf.fields).toEqual({ password: "", ...kdfChoiceFromCost(MORE) });
-    expect(result.current.kdf.report).not.toBeNull();
   });
 
   it("names the sizes of a refusal for lack of RAM, and offers less memory", () => {
@@ -318,12 +288,10 @@ describe("useVaultChangeScreens", () => {
           vaultId: "notes",
           kdf: { memoryMib: 4096, passes: 8 },
           seq: 1,
-          result: null,
           error: new RpcError(VAULT_ERROR_CODES.INSUFFICIENT_RAM, "short", {
             needed: 4160 * 1024 * 1024,
             available: null,
           }),
-          stopped: false,
         },
       },
     });

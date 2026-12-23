@@ -38,46 +38,6 @@ describe("archiveTestErrorMessage", () => {
     });
   });
 
-  it("names the first file the drive cannot hold, and how many there are", () => {
-    const oneItem = { path: "docs/film.mkv", reason: "too_large" };
-    const one = new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
-      count: 1,
-      items: [oneItem],
-      whole: true,
-    });
-    expect(archiveTestErrorMessage(one, appKey)).toEqual({
-      key: "vault.create.error.import_7z_too_large_one",
-      params: { name: "docs/film.mkv" },
-    });
-    const many = new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
-      count: 3,
-      items: [oneItem, { path: "docs/raw.iso", reason: "too_large" }],
-      whole: true,
-    });
-    expect(archiveTestErrorMessage(many, appKey)).toEqual({
-      key: "vault.create.error.import_7z_too_large",
-      params: { name: "docs/film.mkv", count: "3" },
-    });
-  });
-
-  it("reads a list with another reason, or with no line, as the app's map gives it", () => {
-    const mixed = new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
-      count: 2,
-      items: [
-        { path: "a.txt", reason: "too_large" },
-        { path: "b.txt", reason: "special" },
-      ],
-      whole: true,
-    });
-    expect(archiveTestErrorMessage(mixed, appKey)).toEqual({ key: appKey });
-    const unnamed = new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
-      count: 2,
-      items: [],
-      whole: true,
-    });
-    expect(archiveTestErrorMessage(unnamed, appKey)).toEqual({ key: appKey });
-  });
-
   it("says the file is refused when its data or its listing is", () => {
     const damaged = new RpcError(VAULT_ERROR_CODES.IMPORT_ARCHIVE_INVALID, "checksum");
     expect(archiveTestErrorMessage(damaged, appKey)).toEqual({
@@ -120,7 +80,7 @@ describe("createVaultErrorMessage", () => {
   it("shows every other code by its key alone, whatever the test said", () => {
     const reason = { key: "error.import_archive_not_found" } as const;
     expect(createVaultErrorMessage("archive_password_wrong", reason)).toEqual({
-      key: "error.wrong_password",
+      key: "vault.create.error.archive_password_wrong",
     });
   });
 });

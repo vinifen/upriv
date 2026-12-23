@@ -1,5 +1,10 @@
 import { useId } from "react";
-import { DELETE_MODE_I18N, DELETE_MODES, type DeleteMode } from "@upriv/shared";
+import {
+  DEFAULT_DELETE_MODE,
+  DELETE_MODE_I18N,
+  DELETE_MODES,
+  type DeleteMode,
+} from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { PolicyRadioOption } from "./vaultSettingsForm";
 
@@ -14,7 +19,9 @@ interface DeleteModeOptionsProps {
 }
 
 /**
- * The three modes in their order, with the current choice checked. No mode needs another step, so choosing one opens nothing.
+ * The three modes in their order, with the current choice checked and the
+ * default one marked Recommended. No mode needs another step, so choosing one
+ * opens nothing.
  */
 export function DeleteModeOptions({
   value,
@@ -39,6 +46,7 @@ export function DeleteModeOptions({
           value={mode}
           checked={value === mode}
           title={t(DELETE_MODE_I18N[mode].title)}
+          badge={mode === DEFAULT_DELETE_MODE ? "recommended" : undefined}
           description={t(
             describes === "setting"
               ? DELETE_MODE_I18N[mode].setting

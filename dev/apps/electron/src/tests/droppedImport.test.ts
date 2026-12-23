@@ -7,7 +7,6 @@ import importList from "../../../shared/src/domain/vault-create/import-list.json
 import {
   BLOCKED_LIST_MAX,
   classifyDroppedPath,
-  readDroppedPathRange,
   statDroppedImportPaths,
   statListFitsInFreeMemory,
 } from "../droppedImport";
@@ -161,25 +160,6 @@ describe("statDroppedImportPaths", () => {
       expect(result.files).toEqual([]);
       expect(result.blockedCount).toBe(total);
       expect(result.blocked).toHaveLength(importList.lineLimit);
-    } finally {
-      await fs.rm(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("readDroppedPathRange", () => {
-  it("reads a regular file and refuses a symlink", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upriv-drop-"));
-    try {
-      const real = path.join(dir, "real.txt");
-      await fs.writeFile(real, "secret");
-      const link = path.join(dir, "link.txt");
-      const linked = await symlinkOrSkip(real, link);
-      const read = await readDroppedPathRange(real, 0, 6);
-      expect(Buffer.from(read.contentB64, "base64").toString()).toBe("secret");
-      if (linked) {
-        await expect(readDroppedPathRange(link, 0, 6)).rejects.toThrow("refusing a symlink");
-      }
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

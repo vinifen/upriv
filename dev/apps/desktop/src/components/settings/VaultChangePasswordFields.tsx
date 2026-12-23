@@ -22,8 +22,8 @@ interface VaultChangePasswordFieldsProps {
   /** **Back up first**: on each time the window opens. */
   backUpFirst: boolean;
   onBackUpFirstChange: (on: boolean) => void;
-  /** What is wrong with the new password; `null` when nothing is. */
-  weakness: PasswordWeakness | null;
+  /** What is wrong with the new password; empty when nothing is. */
+  weaknesses: readonly PasswordWeakness[];
   /** Public text of this vault so generated passwords stay clear of it. */
   vaultText?: readonly string[];
   /** A refused current password — ring and message on that field. */
@@ -39,7 +39,7 @@ export function VaultChangePasswordFields({
   onChange,
   backUpFirst,
   onBackUpFirstChange,
-  weakness,
+  weaknesses,
   vaultText = [],
   passwordFieldError,
   error,
@@ -124,7 +124,7 @@ export function VaultChangePasswordFields({
             {t("action.generate_password_failed")}
           </p>
         ) : null}
-        <PasswordWeaknessNotice id={weaknessId} weakness={weakness} />
+        <PasswordWeaknessNotice id={weaknessId} weaknesses={weaknesses} />
       </SettingsField>
 
       <SettingsField

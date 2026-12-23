@@ -128,18 +128,19 @@ export function VaultRowActions({
 
   const settingsItems = useMemo(
     () =>
-      vaultSettingsMenuEntries(vault, pipelineListStatus).map((entry) => ({
-        id: entry,
-        label: t(VAULT_SETTINGS_MENU_I18N[entry]),
-        icon: <Icon name={VAULT_SETTINGS_MENU_ICON[entry]} size={18} />,
-        danger: entry === "delete",
+      vaultSettingsMenuEntries(vault, pipelineListStatus).map(({ id, more }) => ({
+        id,
+        label: t(VAULT_SETTINGS_MENU_I18N[id]),
+        icon: <Icon name={VAULT_SETTINGS_MENU_ICON[id]} size={18} />,
+        danger: id === "delete",
         disabled: controls.settingsGearBlocked,
+        more,
         onSelect: () => {
           if (controls.settingsGearBlocked) return;
           window.requestAnimationFrame(() => {
-            if (entry === "delete") onOpenDelete(vault.id);
-            else if (entry === "reset_workspace") onOpenResetWorkspace(vault.id);
-            else onOpenSettings(vault.id, entry);
+            if (id === "delete") onOpenDelete(vault.id);
+            else if (id === "reset_workspace") onOpenResetWorkspace(vault.id);
+            else onOpenSettings(vault.id, id);
           });
         },
       })),

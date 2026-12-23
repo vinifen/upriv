@@ -14,7 +14,7 @@ import {
   formatStoppedImportToast,
   leftOutReport,
   importLogicalFiles,
-  importFileSlots,
+  phoneImportsAtOnce,
   filesTooLarge,
   importSpaceShortText,
   sourceFolderOf,
@@ -52,6 +52,7 @@ import {
   activeImportWriteForPath,
   topMostPaths,
   type ActiveImportWrite,
+  type DeleteMode,
   type FileDeleteTarget,
   type FileManagerEntry,
   type FileTreeNode,
@@ -77,6 +78,7 @@ import {
   useVaultUnclaimed,
   useExplorerSearchResults,
 } from "@upriv/shared/react";
+import { nativePickedTrees } from "@/platform/native/pickedTrees";
 import { useJobService, useVaultFileSystemService, useVaultService } from "@/platform/services";
 import { rpcImportContentUri } from "@/lib/rpc";
 import { useTranslation } from "@/i18n";
@@ -107,6 +109,8 @@ interface UseVaultFileManagerOptions {
   entry: FileManagerEntry;
   /** True while this vault's file manager is shown on screen. */
   active?: boolean;
+  /** The vault's Overwriting setting, which its delete questions name. */
+  overwrite: DeleteMode;
   dispatch: (action: VaultWorkspaceAction) => void;
   onDismissConfirmed?: () => void;
 }
@@ -114,6 +118,7 @@ interface UseVaultFileManagerOptions {
 export function useVaultFileManager({
   entry,
   active = true,
+  overwrite,
   dispatch,
   onDismissConfirmed,
 }: UseVaultFileManagerOptions) {
@@ -739,7 +744,7 @@ export function useVaultFileManager({
           ensureFolder: fs.ensureFolder,
           importFile: fs.importFile,
           signal,
-          importSlots: importFileSlots(nativeProcessorCount(), true),
+          importsAtOnce: phoneImportsAtOnce(nativeProcessorCount()),
           sourceAnswers: pickedFolder ? () => pickedFolderAnswers(pickedFolder) : undefined,
           importBinaryFile: async (id, parent, name, file) => {
             if (Platform.OS === "android" && file.uri.startsWith("content:")) {
@@ -873,6 +878,8 @@ export function useVaultFileManager({
         throw error;
       }
       if (!grant) return;
+      // Let go by `finishMobileImportSession`, whichever way the import ends.
+      nativePickedTrees.hold(grant.directoryUri);
       const sessionId = beginImportSession();
       const signal = importAbortRef.current.signal;
       setPendingImports((prev) =>
@@ -1312,6 +1319,7 @@ export function useVaultFileManager({
 
   return {
     vaultId,
+    overwrite,
     tree,
     displayTree,
     treeStatus,

@@ -137,7 +137,7 @@ impl Package {
         }
     }
 
-    pub(super) fn under<'a>(&self, name: &'a str, folder: &str) -> Option<&'a str> {
+    fn under<'a>(&self, name: &'a str, folder: &str) -> Option<&'a str> {
         let rest = name.trim_start_matches('/');
         let rest = match &self.outer {
             Some(outer) => rest.strip_prefix(outer.as_str())?.strip_prefix('/')?,
@@ -241,13 +241,14 @@ impl Package {
     }
 }
 
-/// The name a vault made from an archive takes: the name the settings it
-/// carries hold, as the person typed it, or else the name of its package's
-/// vault folder, the id of the vault it came from.
-pub(crate) fn imported_vault_name(carried: Option<&str>, package: &Package) -> String {
+/// The name a vault made from what was chosen takes: the name the settings it
+/// carries hold, as the person typed it, or else that of the vault's folder,
+/// the id of the vault it came from. `None` when it has neither.
+pub(crate) fn imported_vault_name(carried: Option<&str>, folder: Option<&str>) -> Option<String> {
     carried
         .filter(|name| !name.trim().is_empty())
-        .map_or_else(|| package.vault.clone(), str::to_string)
+        .or(folder)
+        .map(str::to_string)
 }
 
 fn split_safe_parts(name: &str) -> Option<Vec<&str>> {
@@ -302,13 +303,15 @@ mod tests {
 
     #[test]
     fn an_import_takes_the_name_its_settings_carry_or_else_the_vault_folder() {
-        let package = Package::new("My notes-upriv", "my-notes");
+        let named = |carried, folder| imported_vault_name(carried, folder);
+        let folder = Some("my-notes");
         assert_eq!(
-            imported_vault_name(Some("My notes: 2026"), &package),
-            "My notes: 2026"
+            named(Some("My notes: 2026"), folder).as_deref(),
+            Some("My notes: 2026")
         );
-        assert_eq!(imported_vault_name(None, &package), "my-notes");
-        assert_eq!(imported_vault_name(Some("  "), &package), "my-notes");
+        assert_eq!(named(None, folder).as_deref(), folder);
+        assert_eq!(named(Some("  "), folder).as_deref(), folder);
+        assert_eq!(named(None, None), None);
     }
 
     #[test]

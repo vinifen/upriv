@@ -15,6 +15,7 @@ import {
   type VaultBackupChoice,
 } from "@upriv/shared";
 import { DeviceNamesProvider } from "@upriv/shared/react";
+import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { FolderList, type FolderListProps } from "../FolderList";
 import { DeviceHeading } from "../DeviceName";
 import { RowEditor } from "../RowEditor";
@@ -134,6 +135,18 @@ function choose(label: string, action: string) {
   fireEvent.click(item(openMenu(label), action));
 }
 
+/** The same for an `action` under that menu's More options. */
+function chooseMore(label: string, action: string) {
+  const menu = openMenu(label);
+  pressMoreOptions(menu);
+  fireEvent.click(item(menu, action));
+}
+
+/** The entries of an open menu, top to bottom. */
+function entries(menu: HTMLElement): string[] {
+  return [...menu.querySelectorAll("[role^=menuitem]")].map((entry) => entry.textContent ?? "");
+}
+
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -215,7 +228,7 @@ describe("FolderList", () => {
     expect(radio("First").checked).toBe(false);
   });
 
-  it("edits, moves, and deletes from a row's menu, which never selects it", () => {
+  it("edits, moves, and removes from a row's menu, which never selects it", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
 
     choose("Second", "folder_list.action.edit");
@@ -226,7 +239,7 @@ describe("FolderList", () => {
     expect(radio("First").checked).toBe(true);
     expect(screen.getAllByRole("radio")[1]).toBe(radio("Second"));
 
-    choose("Second", "folder_list.action.delete");
+    chooseMore("Second", "folder_list.action.remove");
     const group = screen.getByRole("radiogroup");
     expect(within(group).getByText("Second")).toBeDefined();
     expect(within(group).getByText("folder_list.badge.removing")).toBeDefined();
@@ -238,19 +251,32 @@ describe("FolderList", () => {
     expect(radio("First").checked).toBe(true);
     expect(radio("Second").disabled).toBe(false);
 
-    // Deleting a brand-new unsaved row drops it immediately without a removal stub.
+    // Removing a brand-new unsaved row drops it immediately without a removal stub.
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
-    choose("folder_list.row.unnamed 3", "folder_list.action.delete");
+    chooseMore("folder_list.row.unnamed 3", "folder_list.action.remove");
     expect(within(group).queryByText("folder_list.row.unnamed 3")).toBeNull();
   });
 
-  it("offers each move only where the row can go", () => {
+  it("keeps Copy path, Remove from the list, and what the row cannot do under More options", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
-    const first = openMenu("First");
-    expect(item(first, "folder_list.action.move_up").disabled).toBe(true);
-    expect(item(first, "folder_list.action.move_down").disabled).toBe(false);
+    const menu = openMenu("First");
     // A folder of this computer opens in its file manager.
-    expect(item(first, "action.open_folder").disabled).toBe(false);
+    const inSight = [
+      "folder_list.action.edit",
+      "action.open_folder",
+      "folder_list.action.move_down",
+    ];
+    expect(entries(menu)).toEqual([...inSight, "app.menu.more"]);
+    pressMoreOptions(menu);
+    expect(entries(menu)).toEqual([
+      ...inSight,
+      "folder_list.action.move_up",
+      "folder_list.action.copy_path",
+      "folder_list.action.remove",
+    ]);
+    // The first row has nowhere to go up.
+    expect(item(menu, "folder_list.action.move_up").disabled).toBe(true);
+    expect(item(menu, "folder_list.action.move_down").disabled).toBe(false);
   });
 
   it("keeps each edit in the draft as typed, and Edit again closes the fields", async () => {
@@ -284,7 +310,7 @@ describe("FolderList", () => {
     expect(card("First").className).not.toContain("vault-status-recovery");
   });
 
-  it("keeps the delete and the path of a row an open vault uses, and says why", () => {
+  it("locks the removal and the path of a row an open vault uses, and says why", () => {
     render(
       createElement(Harness, {
         initial: HERE_ONLY,
@@ -293,7 +319,8 @@ describe("FolderList", () => {
     );
     const second = card("Second");
     const menu = openMenu("Second");
-    expect(item(menu, "folder_list.action.delete").disabled).toBe(true);
+    pressMoreOptions(menu);
+    expect(item(menu, "folder_list.action.remove").disabled).toBe(true);
     expect(within(menu).getByText("folder_list.row.in_use")).toBeDefined();
 
     fireEvent.click(item(menu, "folder_list.action.edit"));
@@ -303,12 +330,14 @@ describe("FolderList", () => {
     );
     expect(within(second).queryByRole("button", { name: "folder_list.action.browse" })).toBeNull();
     expect(within(second).getByText("folder_list.row.in_use")).toBeDefined();
-    // Its name can still change, and the other row keeps its delete.
+    // Its name can still change, and the other row can still go.
     expect(within(second).getByLabelText("folder_list.field.name")).toHaveProperty(
       "readOnly",
       false,
     );
-    expect(item(openMenu("First"), "folder_list.action.delete").disabled).toBe(false);
+    const first = openMenu("First");
+    pressMoreOptions(first);
+    expect(item(first, "folder_list.action.remove").disabled).toBe(false);
   });
 
   it("marks a new or edited row as not saved, and a moved one not", () => {
@@ -337,9 +366,9 @@ describe("FolderList", () => {
     expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
   });
 
-  it("selects the next row when the selected one is deleted", () => {
+  it("selects the next row when the selected one is removed", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
-    choose("First", "folder_list.action.delete");
+    chooseMore("First", "folder_list.action.remove");
     expect(radio("Second").checked).toBe(true);
   });
 
@@ -446,7 +475,14 @@ describe("OtherDevices", () => {
     render(createElement(Harness, { initial: WITH_OTHERS }));
     expand(/bbbbb/);
     const drive = openMenu("Drive");
-    expect(within(drive).queryByText("folder_list.action.copy")).toBeNull();
+    pressMoreOptions(drive);
+    expect(entries(drive)).toEqual([
+      "folder_list.action.edit",
+      "folder_list.action.move_up",
+      "folder_list.action.move_down",
+      "folder_list.action.copy_path",
+      "folder_list.action.remove",
+    ]);
     fireEvent.click(item(drive, "folder_list.action.copy_path"));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("D:\\Backups"));
     expect(await screen.findByText("toast.path_copied D:\\Backups")).toBeDefined();
@@ -457,14 +493,17 @@ describe("OtherDevices", () => {
     // A phone's tree shows where it is, not its address.
     expect(screen.getByText("1234-5678/Upriv")).toBeDefined();
     expect(screen.getByText("folder_list.phone_typed_hint")).toBeDefined();
-    expect(within(openMenu("Card")).queryByText("folder_list.action.copy_path")).toBeNull();
+    const phoneRow = openMenu("Card");
+    pressMoreOptions(phoneRow);
+    expect(within(phoneRow).getByText("folder_list.action.remove")).toBeDefined();
+    expect(within(phoneRow).queryByText("folder_list.action.copy_path")).toBeNull();
   });
 
   it("says when the path could not be copied", async () => {
     const writeText = vi.fn(async () => Promise.reject(new Error("denied")));
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(createElement(Harness, { initial: HERE_ONLY }));
-    choose("First", "folder_list.action.copy_path");
+    chooseMore("First", "folder_list.action.copy_path");
     expect(await screen.findByText("toast.path_copy_failed")).toBeDefined();
   });
 
@@ -486,10 +525,10 @@ describe("OtherDevices", () => {
     expect(device()).toContain("vault-status-recovery");
   });
 
-  it("keeps a device whose last folder is deleted", () => {
+  it("keeps a device whose last folder is removed", () => {
     render(createElement(Harness, { initial: WITH_OTHERS }));
     expand(/bbbbb/);
-    choose("Drive", "folder_list.action.delete");
+    chooseMore("Drive", "folder_list.action.remove");
     const desk = screen.getByRole("button", { name: /^device.name.*bbbbb/ });
     expect(desk.textContent).toContain(
       "folder_list.selected_there folder_list.choice.default_path",
@@ -497,6 +536,21 @@ describe("OtherDevices", () => {
     expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
     expect(screen.getByText("Drive")).toBeDefined();
+  });
+
+  it("keeps Remove device under More options once the card also renames it", () => {
+    render(
+      createElement(DeviceNamesProvider, {
+        names: { [DESK]: { system: "windows", number: 1, name: "Desk" } },
+        activation: "A",
+        service: { load: vi.fn(), save: vi.fn(), renameDevice: vi.fn(async () => ({})) },
+        children: createElement(Harness, { initial: WITH_OTHERS }),
+      }),
+    );
+    const menu = openMenu("device.name Desk bbbbb");
+    expect(entries(menu)).toEqual(["folder_list.rename", "app.menu.more"]);
+    pressMoreOptions(menu);
+    expect(entries(menu)).toEqual(["folder_list.rename", "folder_list.action.remove_device"]);
   });
 
   it("marks removal of another device in its place until Save, with Undo and no question", () => {

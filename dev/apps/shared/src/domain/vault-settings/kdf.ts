@@ -133,35 +133,3 @@ export const KDF_PASSES_RADIO_META: Record<KdfPassesRadio, KdfRadioMeta> = {
     badge: "more-secure",
   },
 };
-
-/**
- * True when the create makes a **new** `store/`, so the person chooses what
- * it is sealed with: the unlock effort and the storage value. Scratch, a
- * documents `.zip`, and a `.7z` import make one. A Upriv `.zip` and
- * create-from-backup (`importKind: "backup"`) copy a store as it is, which
- * keeps the unlock effort of its header and the storage value of its index,
- * so both show locked. A folder named `backups` is not that copy. A `.zip`
- * whose layout is still unknown stays locked, so a default is not shown as
- * chosen. Extract off stores that `.zip` as one file, in a new store.
- */
-export function createVaultChoosesStoreSettings(draft: {
-  source: "import" | "scratch" | null;
-  importFileName: string;
-  /** Present on drafts. A directory named `backups` does not hide the picker. */
-  importFilePath?: string;
-  importKind?: "file" | "backup";
-  importShape?: "file" | "directory";
-  importExtract?: boolean;
-  zipLayout?: "store" | "files" | null;
-}): boolean {
-  if (draft.source !== "import") return true;
-  if (draft.importKind === "backup") return false;
-  if (draft.importShape === "directory") return true;
-  const name = draft.importFileName.trim().toLowerCase();
-  if (name.endsWith(".zip")) {
-    if (draft.zipLayout === "store") return false;
-    if (draft.importExtract === false) return true;
-    return draft.zipLayout === "files";
-  }
-  return true;
-}

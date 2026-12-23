@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Dimensions, Easing, Image, StyleSheet, View } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { Animated, Dimensions, Easing, Image, StatusBar, StyleSheet, View } from "react-native";
 import { BOOT_COVER_FADE_MS, BOOT_COVER_MIN_MS, DEFAULT_UI_THEME } from "@upriv/shared";
 import { hideNativeSplash, isNativeSplashVisible, msSinceLaunch } from "@/lib/nativeSplash";
 import { ThemeScope, colorsForTheme } from "@/theme";
@@ -81,7 +80,9 @@ export function AppBootCover({ done, status }: AppBootCoverProps) {
         pointerEvents={done ? "none" : "auto"}
         accessibilityViewIsModal={!done}
       >
-        {done ? null : <StatusBar style="light" translucent />}
+        {done ? null : (
+          <StatusBar translucent backgroundColor="transparent" barStyle="light-content" />
+        )}
         {logoTop === null ? null : (
           <>
             <Image

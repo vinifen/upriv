@@ -151,6 +151,7 @@ export function VaultGroupRow({
                 label: t("vault.group.settings.delete_entry"),
                 icon: <Icon name="trash" size={18} />,
                 danger: true,
+                more: true,
                 onSelect: () => window.requestAnimationFrame(() => onOpenDelete(group.id)),
               },
             ]}

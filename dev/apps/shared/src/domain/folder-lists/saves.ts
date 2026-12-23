@@ -39,7 +39,7 @@ export interface ListsSaved {
    * that vault's own settings can make the change.
    */
   unchangedVaults: string[];
-  /** `upriv-unlocked` folders of deleted rows that stayed: they hold files or could not be reached. */
+  /** `upriv-unlocked` folders of removed rows that stayed: they hold files or could not be reached. */
   keptFolders: string[];
 }
 

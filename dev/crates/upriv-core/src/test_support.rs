@@ -316,6 +316,222 @@ pub fn backup_rows(config: &mut crate::config::VaultConfig, folders: &[&Path]) {
     );
 }
 
+/// The paths of the files the open vault `vault_id` holds, as a person sees
+/// them, sorted.
+pub fn open_vault_files(root: &DataFolder, vault_id: &str) -> Vec<String> {
+    let vault_dir = root.vault_dir(vault_id).unwrap();
+    let mut files = crate::session::with_open_session(&vault_dir, |session| {
+        let nodes = session.index.nodes().iter();
+        Ok(nodes
+            .filter(|node| node.as_file().is_some())
+            .filter(|node| !crate::store::is_reserved_logical(&node.path))
+            .map(|node| node.path.clone())
+            .collect::<Vec<_>>())
+    })
+    .unwrap();
+    files.sort();
+    files
+}
+
+/// Wait until the open vault `vault_id` holds `count` files. An import puts
+/// the files it writes in the vault on a thread of its own, so a test that
+/// ends one part way waits here for the files it expects.
+pub fn wait_for_files(root: &DataFolder, vault_id: &str, count: usize) {
+    let started = std::time::Instant::now();
+    while open_vault_files(root, vault_id).len() < count {
+        assert!(started.elapsed().as_secs() < 30, "the files never got in");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The files the closed vault `vault_id` holds, as a person sees them, by
+/// their paths. `None` for one that cannot be read.
+pub fn vault_files(
+    root: &DataFolder,
+    vault_id: &str,
+    password: &[u8],
+) -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
+    crate::vault::open_vault(root, vault_id, password).unwrap();
+    let files = open_vault_files(root, vault_id)
+        .into_iter()
+        .map(|path| {
+            let body = crate::vault::fs_read_file(root, vault_id, &format!("/{path}")).ok();
+            (path, body)
+        })
+        .collect();
+    crate::vault::close_vault(root, vault_id).unwrap();
+    files
+}
+
+/// A `.zip` in memory, whose entries a test damages by the ends of their
+/// names.
+#[derive(Debug, Clone)]
+pub struct ZipBytes(pub Vec<u8>);
+
+impl ZipBytes {
+    /// A `.zip` of `files`, each a name and what it holds, none compressed.
+    pub fn holding(files: &[(&str, &[u8])]) -> Self {
+        Self(Vec::new()).with(|_| true, files)
+    }
+
+    /// The entries whose names `keep` answers for, then `files`.
+    pub fn with(&self, keep: impl Fn(&str) -> bool, files: &[(&str, &[u8])]) -> Self {
+        use std::io::Write;
+        let stored =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        if !self.0.is_empty() {
+            let mut kept = zip::ZipArchive::new(std::io::Cursor::new(&self.0)).unwrap();
+            for index in 0..kept.len() {
+                let entry = kept.by_index_raw(index).unwrap();
+                if keep(entry.name()) {
+                    zip.raw_copy_file(entry).unwrap();
+                }
+            }
+        }
+        for (name, body) in files {
+            zip.start_file(*name, stored).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        Self(zip.finish().unwrap().into_inner())
+    }
+
+    /// The whole name of the entry that ends in `name`.
+    pub fn whole_name(&self, name: &str) -> String {
+        let at = self.listed(name);
+        let len = self.number(at + 28, 2);
+        String::from_utf8(self.0[at + 46..at + 46 + len].to_vec()).unwrap()
+    }
+
+    /// The entry that ends in `name`, holding `body`.
+    pub fn replace(self, name: &str, body: &[u8]) -> Self {
+        let whole = self.whole_name(name);
+        self.with(|kept| kept != whole, &[(&whole, body)])
+    }
+
+    /// The little-endian number in the `len` bytes at `at`.
+    fn number(&self, at: usize, len: usize) -> usize {
+        self.0[at..at + len]
+            .iter()
+            .rev()
+            .fold(0, |number, byte| (number << 8) | usize::from(*byte))
+    }
+
+    /// Where the archive's list keeps the entry.
+    fn listed(&self, name: &str) -> usize {
+        let end = self
+            .0
+            .windows(4)
+            .rposition(|bytes| bytes == b"PK\x05\x06")
+            .expect("a .zip");
+        let mut at = self.number(end + 16, 4);
+        while at < end {
+            let len = self.number(at + 28, 2);
+            if self.0[at + 46..at + 46 + len].ends_with(name.as_bytes()) {
+                return at;
+            }
+            at += 46 + len + self.number(at + 30, 2) + self.number(at + 32, 2);
+        }
+        panic!("{name} is not in the .zip");
+    }
+
+    /// Where the entry's own header is.
+    fn header(&self, name: &str) -> usize {
+        self.number(self.listed(name) + 42, 4)
+    }
+
+    /// Where the entry's data starts.
+    pub fn data(&self, name: &str) -> usize {
+        let header = self.header(name);
+        header + 30 + self.number(header + 26, 2) + self.number(header + 28, 2)
+    }
+
+    /// Change the byte at `at` of its data, whose checksum no longer matches.
+    pub fn damage(mut self, name: &str, at: usize) -> Self {
+        let at = self.data(name) + at;
+        self.0[at] ^= 0xff;
+        self
+    }
+
+    /// Change the checksum listed for it, which its data no longer matches.
+    pub fn damage_checksum(mut self, name: &str) -> Self {
+        let at = self.listed(name) + 16;
+        self.0[at] ^= 0xff;
+        self
+    }
+
+    /// Damage its own header: it is listed and does not open.
+    pub fn damage_header(mut self, name: &str) -> Self {
+        let at = self.header(name);
+        self.0[at] ^= 0xff;
+        self
+    }
+
+    /// Lock it with a zip password.
+    pub fn lock(mut self, name: &str) -> Self {
+        let at = self.listed(name) + 8;
+        self.0[at] |= 1;
+        self
+    }
+
+    /// Say it is packed in a way Upriv does not read.
+    pub fn pack_unsupported(mut self, name: &str) -> Self {
+        let at = self.listed(name) + 10;
+        self.0[at..at + 2].copy_from_slice(&12u16.to_le_bytes());
+        self
+    }
+
+    /// End its data after `len` bytes.
+    pub fn cut(mut self, name: &str, len: u32) -> Self {
+        let at = self.listed(name) + 20;
+        self.0[at..at + 4].copy_from_slice(&len.to_le_bytes());
+        self
+    }
+
+    /// Declare `size` bytes for it, whatever it holds.
+    pub fn declare(mut self, name: &str, size: u32) -> Self {
+        let at = self.listed(name) + 24;
+        self.0[at..at + 4].copy_from_slice(&size.to_le_bytes());
+        self
+    }
+}
+
+/// A `.zip` that runs `on_read` before each read that reaches `at`.
+pub struct WatchedSource<F> {
+    zip: std::io::Cursor<Vec<u8>>,
+    at: std::ops::Range<u64>,
+    on_read: F,
+}
+
+impl<F> WatchedSource<F> {
+    pub fn new(zip: &ZipBytes, at: std::ops::Range<u64>, on_read: F) -> Self {
+        Self {
+            zip: std::io::Cursor::new(zip.0.clone()),
+            at,
+            on_read,
+        }
+    }
+}
+
+impl<F: FnMut() -> std::io::Result<()>> std::io::Read for WatchedSource<F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let from = self.zip.position();
+        if self.at.contains(&from) {
+            (self.on_read)()?;
+        }
+        // A read from before the range ends where it starts.
+        let before = self.at.start.checked_sub(from).filter(|left| *left > 0);
+        let max = before.map_or(buf.len(), |left| buf.len().min(left as usize));
+        self.zip.read(&mut buf[..max])
+    }
+}
+
+impl<F> std::io::Seek for WatchedSource<F> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.zip.seek(pos)
+    }
+}
+
 /// Rewrite the backup zip at `zip` so its `.upriv-meta/upriv-backup.json` says a
 /// newer Upriv wrote it; every other entry stays as it is.
 pub fn make_backup_too_new(zip: &Path) {

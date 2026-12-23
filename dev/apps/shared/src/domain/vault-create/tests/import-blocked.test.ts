@@ -5,18 +5,22 @@ import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import contract from "../import-list.json";
 import {
   IMPORT_BLOCKED_LIST_MAX,
+  importAnswer,
   importBlockedCopy,
   importBlockedList,
   importBlockedUnnamed,
   importLeftOutCount,
   importLeftOutList,
+  importQuestion,
   importSourceReason,
   importSpaceShort,
   importSpaceShortMessage,
   importStoppedOutCount,
   leftOutReport,
+  parseCreateEnding,
   parseImportBlocked,
   parseImportEnding,
+  parseImportUnpacksLarge,
 } from "../importBlocked";
 import { filesTooLarge, type ImportRoomRequest } from "../importRoom";
 
@@ -81,9 +85,57 @@ describe("parseImportBlocked", () => {
     ).toBe(true);
   });
 
+  it("reads why a file inside an archive cannot come in", () => {
+    const items = (["unsupported", "locked", "damaged"] as const).map((reason, index) => ({
+      path: `Photos/${index}.jpg`,
+      reason,
+    }));
+    expect(parseImportBlocked(blockedError({ count: 3, items }))?.items).toEqual(items);
+  });
+
   it("answers null for any other error", () => {
     expect(parseImportBlocked(new RpcError("wrong_password", "no"))).toBeNull();
     expect(parseImportBlocked(new Error("import_blocked: no"))).toBeNull();
+  });
+});
+
+describe("importQuestion", () => {
+  const largeError = (details: unknown) =>
+    new RpcError(VAULT_ERROR_CODES.IMPORT_UNPACKS_LARGE, "unpacks to a lot of data", details);
+  const large = { packed: 12_000_000, bytes: 40_000_000_000, files: 3 };
+
+  it("asks about the items that cannot come in, and about an archive that grows a lot", () => {
+    expect(importQuestion(blockedError({ count: 1 }), "Trip", "Trip.zip")).toEqual({
+      vaultName: "Trip",
+      blocked: { count: 1, items: [], whole: false },
+      stage: "refused",
+    });
+    expect(importQuestion(largeError(large), "Trip", "Trip.zip")).toEqual({
+      vaultName: "Trip",
+      fileName: "Trip.zip",
+      large,
+      stage: "large",
+    });
+  });
+
+  it("asks nothing about an error the person cannot answer", () => {
+    expect(importQuestion(new RpcError("wrong_password", "no"), "Trip", "Trip.zip")).toBeNull();
+    expect(parseImportUnpacksLarge(blockedError({ count: 1 }))).toBeNull();
+  });
+
+  it("reads a size that is missing or odd as none", () => {
+    expect(parseImportUnpacksLarge(largeError({ packed: "12", bytes: -1 }))).toEqual({
+      packed: 0,
+      bytes: 0,
+      files: 0,
+    });
+  });
+
+  it("answers each question with its own word, so a second run can carry both", () => {
+    const refused = importQuestion(blockedError({ count: 1 }), "Trip", "Trip.zip");
+    const grows = importQuestion(largeError(large), "Trip", "Trip.zip");
+    expect(refused && importAnswer(refused)).toEqual({ leaveOut: true });
+    expect(grows && importAnswer(grows)).toEqual({ allowLarge: true });
   });
 });
 
@@ -191,6 +243,21 @@ describe("parseImportEnding", () => {
   });
 });
 
+describe("parseCreateEnding", () => {
+  it("reads an import's ending, and what a copied vault came short of", () => {
+    expect(parseCreateEnding({ renamed: 2, partsDamaged: 3, backupsLeftOut: 1 })).toEqual({
+      ...parseImportEnding({ renamed: 2 }),
+      partsDamaged: 3,
+      backupsLeftOut: 1,
+    });
+    expect(parseCreateEnding({})).toEqual({
+      ...parseImportEnding({}),
+      partsDamaged: 0,
+      backupsLeftOut: 0,
+    });
+  });
+});
+
 describe("leftOutReport", () => {
   const unreadable = {
     count: 2,
@@ -231,26 +298,49 @@ describe("importBlockedCopy", () => {
     const refused = importBlockedCopy({ vaultName: "Trip", blocked: blocked(3), stage: "refused" });
     expect(refused).toEqual({
       title: "modal.import_blocked.title",
-      body: "modal.import_blocked.body",
+      body: { key: "modal.import_blocked.body" },
       count: { key: "modal.import_blocked.count", params: { count: "3" } },
       notReached: null,
-      closeOnly: false,
+      proceed: "modal.import_blocked.leave_out",
     });
     const whole = importBlockedCopy({
       vaultName: "Trip",
       blocked: blocked(1, true),
       stage: "refused",
     });
-    expect(whole.body).toBe("modal.import_blocked.body_whole");
+    expect(whole.body).toEqual({ key: "modal.import_blocked.body_whole" });
     expect(whole.count).toEqual({ key: "modal.import_blocked.count_one" });
-    expect(whole.closeOnly).toBe(true);
+    expect(whole.proceed).toBeNull();
+  });
+
+  it("gives the sizes to judge an archive that grows a lot by, with no list", () => {
+    const copy = (files: number) =>
+      importBlockedCopy({
+        vaultName: "Trip",
+        fileName: "Trip.zip",
+        large: { packed: 12_000_000, bytes: 40_000_000_000, files },
+        stage: "large",
+      });
+    const params = {
+      name: "Trip.zip",
+      packed: formatBytes(12_000_000),
+      unpacked: formatBytes(40_000_000_000),
+    };
+    expect(copy(3)).toEqual({
+      title: "modal.import_blocked.title_large",
+      body: { key: "modal.import_blocked.body_large", params: { ...params, count: "3" } },
+      count: null,
+      notReached: null,
+      proceed: "modal.import_blocked.import_anyway",
+    });
+    expect(copy(1).body).toEqual({ key: "modal.import_blocked.body_large_one", params });
   });
 
   it("says the rest is in the vault when the copy left files out", () => {
     const left = importBlockedCopy({ vaultName: "Trip", blocked: blocked(1), stage: "left_out" });
     expect(left.title).toBe("modal.import_blocked.title_left_out");
-    expect(left.body).toBe("modal.import_blocked.body_left_out");
-    expect(left.closeOnly).toBe(true);
+    expect(left.body).toEqual({ key: "modal.import_blocked.body_left_out" });
+    expect(left.proceed).toBeNull();
   });
 
   it("says a stopped import stopped, counts what it kept out, and says when the vault went", () => {
@@ -263,10 +353,10 @@ describe("importBlockedCopy", () => {
     });
     expect(stopped).toEqual({
       title: "modal.import_blocked.title_stopped",
-      body: "modal.import_blocked.body_stopped",
+      body: { key: "modal.import_blocked.body_stopped" },
       count: { key: "modal.import_blocked.count_stopped", params: { count: "2" } },
       notReached: { key: "modal.import_blocked.not_reached", params: { count: "7" } },
-      closeOnly: true,
+      proceed: null,
     });
     const removed = importBlockedCopy({
       vaultName: "Trip",
@@ -275,7 +365,7 @@ describe("importBlockedCopy", () => {
       notReached: 1,
       removed: true,
     });
-    expect(removed.body).toBe("modal.import_blocked.body_stopped_removed");
+    expect(removed.body).toEqual({ key: "modal.import_blocked.body_stopped_removed" });
     expect(removed.notReached).toEqual({ key: "modal.import_blocked.not_reached_one" });
     expect(
       importBlockedCopy({

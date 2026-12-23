@@ -34,7 +34,8 @@ use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    upriv_readme_bytes, DataFolder, ERASING_DIR_NAME, UPRIV_FOLDER, UPRIV_README_NAME,
+    upriv_readme_bytes, DataFolder, ERASING_DIR_NAME, UPRIV_DIR_NAME, UPRIV_FOLDER,
+    UPRIV_README_NAME,
 };
 use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
 use crate::session::{
@@ -62,7 +63,6 @@ pub struct DataFolderExport {
     pub size: u64,
 }
 
-const UPRIV_DIR_NAME: &str = ".upriv";
 const LOGS_DIR_NAME: &str = "logs";
 /// Locks of open vault sessions. They belong to the process that holds them,
 /// so the copy keeps the folder and leaves its files out.

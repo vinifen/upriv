@@ -95,22 +95,27 @@ export const VAULT_ERROR_CODES = {
   MOUNT_FAILED: "vault_mount_failed",
   /** Windows directory mount needs NTFS or ReFS. exFAT and FAT cannot hold it. */
   MOUNT_UNSUPPORTED: "vault_mount_unsupported",
-  /** Dropped/picked `.zip` / `.7z` path is missing, relative, or unreadable. */
+  /** The path of a dropped or picked `.zip`, `.7z`, or vault folder is missing, relative, or unreadable. */
   IMPORT_ARCHIVE_NOT_FOUND: "import_archive_not_found",
   /**
-   * A chosen `.7z` or `.zip` of files an import cannot use: its data is
-   * damaged, or what it holds cannot go into a vault. The archive is at
-   * fault, not the vault it was for.
+   * A chosen `.zip`, `.7z`, or vault folder an import cannot use: it is
+   * damaged past what the import goes around, or what it holds cannot go into
+   * a vault. What was chosen is at fault, not the vault it was for.
    */
   IMPORT_ARCHIVE_INVALID: "import_archive_invalid",
   /** File-manager OS path is relative, missing, a symlink, or inside `store/`. */
   IMPORT_SOURCE_UNREADABLE: "import_source_unreadable",
   /**
-   * The walk of the chosen file or folder found items that cannot be
-   * imported, so nothing was (`details.count`, `details.items`):
-   * `parseImportBlocked`.
+   * What the person chose holds items that cannot be imported, so nothing
+   * was (`details.count`, `details.items`): `parseImportBlocked`.
    */
   IMPORT_BLOCKED: "import_blocked",
+  /**
+   * The chosen archive unpacks to far more than its size, so nothing was
+   * imported before the person says so (`details.packed`, `details.bytes`,
+   * `details.files`): `parseImportUnpacksLarge`.
+   */
+  IMPORT_UNPACKS_LARGE: "import_unpacks_large",
   /**
    * The data folder's drive cannot hold what an import would put in the
    * vault, checked before anything is written (`details.needed`,

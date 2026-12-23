@@ -9,7 +9,7 @@ import {
   parseKdfCost,
 } from "../vault-settings";
 import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
-import { createVaultChoosesStoreSettings } from "../vault-settings/kdf";
+import { createVaultMakesNewStore } from "./importKind";
 import type { CreateVaultDraft } from "./types";
 
 /**
@@ -22,7 +22,7 @@ export type CarriedVaultSettings = Omit<VaultSettingsConfig, "unlocked_folder" |
   backup: Omit<VaultSettingsConfig["backup"], "devices">;
 };
 
-/** Settings read from a store zip, a backup zip, a `.7z`, or a plain-text `.zip`. */
+/** Settings read from a vault (in a `.zip` or a folder), a backup, a `.7z`, or a plain-text `.zip`. */
 export interface EmbeddedVaultSettings {
   settings: CarriedVaultSettings;
   /** The unlock effort the file names; `null` when it names none. */
@@ -97,7 +97,7 @@ export function applyEmbeddedVaultSettings(
     file_manager: unchanged(draft.file_manager, snapshot.file_manager, { ...source.file_manager }),
     archiveKdf: embedded.kdf,
   };
-  if (embedded.kdf && createVaultChoosesStoreSettings(next)) {
+  if (embedded.kdf && createVaultMakesNewStore(next)) {
     next.kdf = unchanged(draft.kdf, snapshot.kdf, kdfChoiceFromCost(embedded.kdf));
   }
   return next;

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { ImportBlockedReport } from "@upriv/shared";
+import { importBlockedCopy, type ImportBlockedReport } from "@upriv/shared";
 import { ImportBlockedModal } from "../ImportBlockedModal";
 
 vi.mock("@/i18n", () => ({
@@ -25,10 +25,10 @@ beforeAll(() => {
 afterEach(cleanup);
 
 function show(report: ImportBlockedReport | null) {
-  const onLeaveOut = vi.fn();
+  const onProceed = vi.fn();
   const onClose = vi.fn();
-  render(createElement(ImportBlockedModal, { report, onLeaveOut, onClose }));
-  return { onLeaveOut, onClose };
+  render(createElement(ImportBlockedModal, { report, onProceed, onClose }));
+  return { onProceed, onClose };
 }
 
 const DB: ImportBlockedReport = {
@@ -89,10 +89,27 @@ describe("ImportBlockedModal", () => {
   });
 
   it("imports without them, or cancels", () => {
-    const { onLeaveOut, onClose } = show(DB);
+    const { onProceed, onClose } = show(DB);
     expect(screen.getByText("modal.import_blocked.body")).toBeDefined();
     fireEvent.click(screen.getByText("modal.import_blocked.leave_out"));
-    expect(onLeaveOut).toHaveBeenCalledOnce();
+    expect(onProceed).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("action.cancel"));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("asks about an archive that unpacks to a lot, with no list", () => {
+    const report: ImportBlockedReport = {
+      vaultName: "Work",
+      fileName: "logs.zip",
+      large: { packed: 10_000_000, bytes: 9_800_000_000, files: 12 },
+      stage: "large",
+    };
+    const { onProceed, onClose } = show(report);
+    const copy = importBlockedCopy(report);
+    expect(screen.getByText(new RegExp(`${copy.body.key}.*logs\\.zip`))).toBeDefined();
+    expect(screen.queryByRole("list")).toBeNull();
+    fireEvent.click(screen.getByText(copy.proceed!));
+    expect(onProceed).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByText("action.cancel"));
     expect(onClose).toHaveBeenCalledOnce();
   });

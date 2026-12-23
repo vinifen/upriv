@@ -1,24 +1,12 @@
 import { Platform } from "react-native";
+import { RpcError, type CreateVaultService } from "@upriv/shared";
 import {
-  importZipClassificationFromProbe,
-  NO_IMPORT_PACKAGE_PROBE,
-  RpcError,
-  type CreateVaultService,
-} from "@upriv/shared";
-import {
-  listGrantedImportFolder,
   nativeOsPathFromImportUri,
   pickImportFolderGrant,
 } from "@/features/vaults/file-manager/lib/osFileImport";
 import { rpcVaultImportProbe } from "@/lib/rpc";
-import {
-  contentTreeFromFolderPick,
-  contentTreeFromPickedFile,
-  rememberContentTree,
-  startContentTreeListing,
-} from "./contentTreeImport";
-import { releaseImportCache } from "./importCache";
-import { safReleaseImportTree } from "./safDataFolder";
+import { contentTreeFromPickedFile, rememberContentTree } from "./contentTreeImport";
+import { nativePickedTrees } from "./pickedTrees";
 
 type DocumentPickerModule = typeof import("expo-document-picker");
 
@@ -46,7 +34,7 @@ function fsPathFromPickerUri(uri: string): string {
   return uri;
 }
 
-/** Native create-vault import picker + archive probe. */
+/** The phone's create-vault pickers, and the look into what they chose. */
 export const nativeCreateVaultService: CreateVaultService = {
   async selectImportPackageForProbe() {
     const DocumentPicker = loadDocumentPicker();
@@ -68,60 +56,33 @@ export const nativeCreateVaultService: CreateVaultService = {
     // Core makes the name portable as it stores the file.
     const fileName = asset.name?.trim() || "file";
     const path = fsPathFromPickerUri(asset.uri).trim();
-    let tree;
-    try {
-      tree = contentTreeFromPickedFile({ path, uri: asset.uri, fileName, size: asset.size ?? 0 });
-    } catch (error) {
-      void releaseImportCache(path).catch(() => undefined);
-      throw error;
-    }
-    rememberContentTree(tree);
-    return { path: tree.directoryUri, fileName: tree.folderName };
+    rememberContentTree(
+      contentTreeFromPickedFile({ path, uri: asset.uri, fileName, size: asset.size ?? 0 }),
+    );
+    return { path, fileName };
   },
 
   async selectImportFolder() {
     if (Platform.OS !== "android") return null;
     const grant = await pickImportFolderGrant();
     if (!grant) return null;
-    startContentTreeListing(grant.directoryUri, async () => {
-      const picked = await listGrantedImportFolder(grant.directoryUri, grant.folderName, true);
-      try {
-        return contentTreeFromFolderPick(picked);
-      } catch (error) {
-        if (picked.releaseSafTree) safReleaseImportTree(picked.releaseSafTree);
-        throw error;
-      }
-    });
+    // Let go by whoever holds the pick last: the create window, or the create it started.
+    nativePickedTrees.hold(grant.directoryUri);
     return { path: grant.directoryUri, fileName: grant.folderName };
   },
 
-  async testImportPackagePassword(password, importFile, job) {
-    if (importFile?.kind === "backup" || importFile?.fileName.toLowerCase().endsWith(".zip")) {
-      return { ...NO_IMPORT_PACKAGE_PROBE, ok: true };
-    }
-    if (!importFile?.path) return { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
-    const probed = await rpcVaultImportProbe({
-      archivePath: importFile.path,
-      archivePassword: password,
-      kind: "seven_zip",
-      job,
-    });
-    return probed.ok
-      ? {
-          ok: true,
-          embedded: probed.embedded,
-          vaultName: probed.vaultName,
-          settingsTooNew: probed.settingsTooNew,
-        }
-      : { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
-  },
+  testImportPackagePassword: (password, path, job) =>
+    rpcVaultImportProbe({ kind: "seven_zip", archivePath: path, archivePassword: password, job }),
 
-  async readImportPackageSettings(importFile) {
-    if (!importFile.path.trim()) return null;
-    const probed = await rpcVaultImportProbe({
-      archivePath: importFile.path,
-      kind: "store_zip",
-    });
-    return importZipClassificationFromProbe(probed);
+  async readImportPackageSettings({ path, fileName, shape }, job) {
+    const found =
+      shape === "directory"
+        ? await nativePickedTrees.withPickedFolder(path, job, (archivePath) =>
+            rpcVaultImportProbe({ kind: "folder", archivePath, name: fileName, job }),
+          )
+        : await rpcVaultImportProbe({ kind: "zip", archivePath: path });
+    // Only a `.7z` has a password to get wrong.
+    if (!found) throw new RpcError("invalid_response", "vault_import_probe");
+    return found;
   },
 };

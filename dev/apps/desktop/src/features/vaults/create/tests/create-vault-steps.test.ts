@@ -1,8 +1,10 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  LOADING_APPEAR_DELAY_MS,
   createEmptyCreateVaultDraft,
+  createVaultSourcePatch,
   type CreateVaultDraft,
   type CreateVaultStepId,
 } from "@upriv/shared";
@@ -37,6 +39,17 @@ function sevenZip(overrides: Partial<CreateVaultDraft> = {}): CreateVaultDraft {
     displayName: "Notes",
     ...overrides,
   };
+}
+
+/** A folder core found a vault in, and nothing beside it. */
+function vaultFolder(overrides: Partial<CreateVaultDraft> = {}): CreateVaultDraft {
+  return sevenZip({
+    importShape: "directory",
+    importFileName: "Notes",
+    importFilePath: "/tmp/Notes",
+    importLayout: "store",
+    ...overrides,
+  });
 }
 
 function show(step: CreateVaultStepId, draft: CreateVaultDraft) {
@@ -81,7 +94,7 @@ describe("the .7z field locks", () => {
   });
 
   it("does not lock another import", () => {
-    show("identity", sevenZip({ importFileName: "Notes plain text.zip", zipLayout: "files" }));
+    show("identity", sevenZip({ importFileName: "Notes plain text.zip", importLayout: "files" }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(isDisabled("vault.name.label")).toBe(false);
   });
@@ -181,6 +194,32 @@ describe("the vault password of a .7z", () => {
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(isDisabled("vault.create.password")).toBe(false);
   });
+
+  it("asks only for the vault's password when the .7z has none", () => {
+    show("password", sevenZip({ archivePasswordValidated: true }));
+    expect(screen.getByText("vault.create.option.import_7z_no_password")).toBeTruthy();
+    expect(screen.queryByLabelText("vault.create.archive_password")).toBeNull();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(isDisabled("vault.create.password")).toBe(false);
+  });
+
+  it("says after the test that the .7z holds a vault", () => {
+    show(
+      "password",
+      sevenZip({
+        archivePassword: "file-pass",
+        archivePasswordValidated: true,
+        importNote: "vault_in_7z",
+      }),
+    );
+    expect(screen.getByText("vault.create.option.import_7z_vault_note")).toBeTruthy();
+  });
+
+  it("asks for none when a vault is copied as it is", () => {
+    show("password", sevenZip({ importFileName: "Notes-upriv.zip", importLayout: "store" }));
+    expect(screen.getByText("vault.create.password_import_copy_intro")).toBeTruthy();
+    expect(screen.queryByLabelText("vault.create.password")).toBeNull();
+  });
 });
 
 describe("the Overwriting section", () => {
@@ -252,7 +291,7 @@ describe("the import switches", () => {
       "source",
       sevenZip({
         importFileName: "Notes plain text.zip",
-        zipLayout: "files",
+        importLayout: "files",
         importCarriesWorkspace: true,
       }),
     );
@@ -261,7 +300,7 @@ describe("the import switches", () => {
   });
 
   it("offers nothing on an encrypted vault zip", () => {
-    show("source", sevenZip({ importFileName: "Notes.zip", zipLayout: "store" }));
+    show("source", sevenZip({ importFileName: "Notes.zip", importLayout: "store" }));
     expect(screen.queryByLabelText("vault.create.keep_workspace")).toBeNull();
     expect(screen.queryByLabelText("vault.create.keep_settings")).toBeNull();
     expect(screen.queryByLabelText("vault.create.keep_backups")).toBeNull();
@@ -270,11 +309,76 @@ describe("the import switches", () => {
   it("offers the backups an encrypted vault zip carries, on by default", () => {
     const onChange = show(
       "source",
-      sevenZip({ importFileName: "Notes.zip", zipLayout: "store", importBackupCount: 2 }),
+      sevenZip({ importFileName: "Notes.zip", importLayout: "store", importBackupCount: 2 }),
     );
     expect(switchOn("vault.create.keep_backups")).toBe(true);
     fireEvent.click(input("vault.create.keep_backups"));
     expect(onChange).toHaveBeenCalledWith({ importKeepBackups: false });
+  });
+
+  it("offers Import only the vault where something else is beside it, on by default", () => {
+    const onChange = show("source", vaultFolder({ importOtherItems: 3 }));
+    expect(switchOn("vault.create.vault_only")).toBe(true);
+    expect(screen.getByText("vault.create.vault_only_hint")).toBeTruthy();
+    fireEvent.click(input("vault.create.vault_only"));
+    expect(onChange).toHaveBeenCalledWith({
+      importVaultOnly: false,
+      password: "",
+      passwordConfirm: "",
+    });
+    cleanup();
+    show("source", vaultFolder({ importOtherItems: 1 }));
+    expect(screen.getByText("vault.create.vault_only_hint_one")).toBeTruthy();
+    cleanup();
+    show("source", vaultFolder());
+    expect(screen.queryByLabelText("vault.create.vault_only")).toBeNull();
+  });
+});
+
+describe("what was chosen", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("says that a folder is a vault, or that its files are encrypted into the new one", () => {
+    show("source", vaultFolder());
+    expect(screen.getByText("vault.create.option.import_vault_plain_note")).toBeTruthy();
+    expect(screen.queryByText("vault.create.option.import_folder_note")).toBeNull();
+    cleanup();
+    show("source", vaultFolder({ importLayout: "files", importNote: "several_vaults" }));
+    expect(screen.getByText("vault.create.option.import_folder_note").getAttribute("role")).toBe(
+      "status",
+    );
+    expect(
+      screen.getByText("vault.create.option.import_several_vaults_note").getAttribute("role"),
+    ).toBe("alert");
+  });
+
+  it("says it is checking once that takes a moment", () => {
+    vi.useFakeTimers();
+    show("source", vaultFolder({ importLayout: null }));
+    expect(screen.queryByText("vault.create.error.import_pending")).toBeNull();
+    act(() => void vi.advanceTimersByTime(LOADING_APPEAR_DELAY_MS));
+    expect(screen.getByText("vault.create.error.import_pending")).toBeTruthy();
+  });
+
+  it("starts the other source with nothing chosen, and leaves the one in use alone", () => {
+    const onChange = show("source", vaultFolder());
+    fireEvent.click(screen.getByRole("radio", { name: /^vault\.create\.option\.import\b/ }));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: /^vault\.create\.option\.scratch\b/ }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(createVaultSourcePatch("scratch"));
+  });
+
+  it("says the storage is the copied vault's only for a copied vault", () => {
+    show("advanced", vaultFolder());
+    fireEvent.click(screen.getByRole("button", { name: "modal.settings.section.storage" }));
+    expect(screen.getByText("vault.create.storage_copied")).toBeTruthy();
+    cleanup();
+    show("advanced", vaultFolder({ importLayout: null }));
+    fireEvent.click(screen.getByRole("button", { name: "modal.settings.section.storage" }));
+    expect(screen.queryByText("vault.create.storage_copied")).toBeNull();
   });
 });
 

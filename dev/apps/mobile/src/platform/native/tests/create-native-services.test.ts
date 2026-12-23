@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DATA_FOLDER_ERROR_CODES,
   JOB_ERROR_CODES,
+  ORDINARY_FILES,
   RpcError,
   createDefaultAppSettings,
+  type CreateVaultInput,
   type DataFolderChoice,
   type DataFolderListView,
   type DeviceGroups,
@@ -54,6 +56,8 @@ const rpc = vi.hoisted(() => ({
   rpcDeviceTrees: vi.fn(),
   rpcDataFolderResolve: vi.fn(),
   rpcVaultExportToFolder: vi.fn(),
+  rpcVaultImportProbe: vi.fn(),
+  rpcVaultImportStore: vi.fn(),
   rpcVaultUnfinishedSweep: vi.fn(),
   rpcDataFolderExport: vi.fn(),
   rpcJobStatus: vi.fn(async () => null),
@@ -485,6 +489,64 @@ describe("the phone's data folder", () => {
     await dataFolder.status(ROW);
     expect(bridge.mountTree).toHaveBeenCalledWith(ROW);
     expect(rpc.rpcDataFolderStatus).toHaveBeenCalledWith(ROW);
+  });
+});
+
+describe("a new vault from what was picked", () => {
+  const VAULT = { ...ORDINARY_FILES, layout: "store" as const };
+  /** The create of a finished window that copies the vault at `archivePath`. */
+  const copyOf = (archivePath: string, name?: string) =>
+    ({ importPackage: { kind: "store", archivePath, name } }) as unknown as CreateVaultInput;
+
+  it("holds a folder from its pick, looks into it, and copies its vault at its tree's root", async () => {
+    const { createVault, vault } = await services();
+    const { StorageAccessFramework } = await import("expo-file-system");
+    vi.spyOn(StorageAccessFramework, "requestDirectoryPermissionsAsync").mockResolvedValueOnce({
+      granted: true,
+      directoryUri: PICKED,
+    });
+    const chosen = await createVault.selectImportFolder?.();
+    expect(chosen).toEqual({ path: PICKED, fileName: "Download" });
+
+    rpc.rpcVaultImportProbe.mockResolvedValueOnce(VAULT);
+    await expect(
+      createVault.readImportPackageSettings(
+        { path: PICKED, fileName: "Download", kind: "file", shape: "directory" },
+        "job-look",
+      ),
+    ).resolves.toEqual(VAULT);
+    const archivePath = bridge.mountTree.mock.results.at(-1)?.value;
+    expect(rpc.rpcVaultImportProbe).toHaveBeenCalledWith({
+      kind: "folder",
+      archivePath,
+      name: "Download",
+      job: "job-look",
+    });
+
+    await vault.createVault(copyOf(PICKED, "Download"), "job-copy");
+    expect(rpc.rpcVaultImportStore).toHaveBeenCalledWith(
+      copyOf(archivePath, "Download"),
+      "job-copy",
+    );
+    expect(bridge.safReleaseImportTree).not.toHaveBeenCalled();
+
+    const { releasePendingImport } = await import("../contentTreeImport");
+    releasePendingImport(PICKED);
+    expect(bridge.safReleaseImportTree).toHaveBeenCalledExactlyOnceWith(PICKED);
+  });
+
+  it("looks into a .zip and copies its vault at its own path", async () => {
+    const zip = "/data/user/0/app/cache/DocumentPicker/notes.zip";
+    const { createVault, vault } = await services();
+    rpc.rpcVaultImportProbe.mockResolvedValueOnce(VAULT);
+    await createVault.readImportPackageSettings(
+      { path: zip, fileName: "notes.zip", kind: "file", shape: "file" },
+      "job-look",
+    );
+    expect(rpc.rpcVaultImportProbe).toHaveBeenCalledWith({ kind: "zip", archivePath: zip });
+    await vault.createVault(copyOf(zip), "job-copy");
+    expect(rpc.rpcVaultImportStore).toHaveBeenCalledWith(copyOf(zip), "job-copy");
+    expect(bridge.mountTree).not.toHaveBeenCalled();
   });
 });
 

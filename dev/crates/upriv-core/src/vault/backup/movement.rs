@@ -1,18 +1,37 @@
 //! Move only to a destination resolved from this device's configured chain.
 //! Each item commits independently. Stop before publication keeps the original.
 use super::*;
+use crate::folder_list::ChoiceName;
 use crate::host_fs as fs;
 use crate::runtime_state::PartialIdentity;
 use std::io::{Read, Write};
 
-pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<PathBuf>> {
+/// A folder of this device's lists that can take a vault's backups.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BackupDestination {
+    /// The folder that holds the vault's zips there, which [`move_backups`]
+    /// takes.
+    pub path: PathBuf,
+    /// The choice, as its list names it.
+    pub choice: ChoiceName,
+    /// The folder the person added to the list. `None` for the default path.
+    pub folder: Option<String>,
+}
+
+/// The folders this device's lists offer for `id`'s backups, in the order a
+/// failover tries them, each once.
+pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<BackupDestination>> {
     let vault = root.vault_dir(id)?;
     let mut seen = HashSet::new();
     Ok(targets(root, id, &vault)
         .chain
         .into_iter()
-        .map(|t| t.dir)
-        .filter(|path| seen.insert(path.clone()))
+        .filter(|target| seen.insert(target.dir.clone()))
+        .map(|target| BackupDestination {
+            choice: target.place.choice_name(),
+            folder: target.place.row_path().map(str::to_owned),
+            path: target.dir,
+        })
         .collect())
 }
 

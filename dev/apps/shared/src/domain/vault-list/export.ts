@@ -92,15 +92,20 @@ export interface VaultExportRequest {
   sevenZip?: VaultSettingsConfig["seven_zip"];
   /** Unlocks `store/` so logical files can be decrypted. */
   password?: string;
-  /** Encrypts the exported `.7z` file under 7-Zip AES (`sevenZipArchivePassword`). */
+  /** Encrypts the exported `.7z` file under 7-Zip AES (`sevenZipProtection`). */
   archivePassword?: string;
+  /**
+   * The exported `.7z` gets no password: anyone who gets the file reads the
+   * vault. A `.7z` takes this or `archivePassword`; core refuses neither and both.
+   */
+  archiveUnencrypted?: boolean;
   include?: VaultExportInclude;
 }
 
 /** The `.7z` option's own password, as its choice and fields hold it. */
 export interface SevenZipPasswordFields {
-  /** The `.7z` takes the vault's password, or a new one typed for it. */
-  choice: "vault" | "own";
+  /** The `.7z` takes the vault's password, a new one typed for it, or none. */
+  choice: "vault" | "own" | "none";
   /** The new password and its confirmation, read only while `choice` is `own`. */
   password: string;
   confirm: string;
@@ -113,18 +118,22 @@ export const DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS: SevenZipPasswordFields = {
   confirm: "",
 };
 
-/** The password that encrypts the `.7z`: the vault's, or the new one typed for it. */
-export function sevenZipArchivePassword(
+/**
+ * What the export request says of the `.7z`'s encryption: the password that
+ * encrypts it (the vault's, or the new one typed for it), or that it has none.
+ */
+export function sevenZipProtection(
   vaultPassword: string,
   fields: SevenZipPasswordFields,
-): string {
-  return fields.choice === "own" ? fields.password : vaultPassword;
+): Pick<VaultExportRequest, "archivePassword" | "archiveUnencrypted"> {
+  if (fields.choice === "none") return { archiveUnencrypted: true };
+  return { archivePassword: fields.choice === "own" ? fields.password : vaultPassword };
 }
 
 /**
  * What a `.7z`'s new password still needs: the password, then a confirmation
  * that matches it. `null` once both are in, and while the `.7z` takes the
- * vault's password.
+ * vault's password or none.
  */
 export function sevenZipNewPasswordPending(
   fields: SevenZipPasswordFields,
@@ -135,8 +144,12 @@ export function sevenZipNewPasswordPending(
   return null;
 }
 
-/** Android's picker only returns a storage-access tree, which lacks durable file identity. */
-export function plainZipDestinationAvailable(folder: string, treePicker: boolean): boolean {
+/**
+ * Whether an export with no encryption (a plain-text `.zip`, a `.7z` with no
+ * password) can go into `folder`. Android's picker only returns a
+ * storage-access tree, which lacks durable file identity.
+ */
+export function unencryptedDestinationAvailable(folder: string, treePicker: boolean): boolean {
   return folder.trim() ? !isContentUri(folder.trim()) : !treePicker;
 }
 
@@ -168,6 +181,8 @@ export function vaultExportPending(
 /** A vault export in flight, as its Export window shows it. */
 export interface VaultExportRun {
   format: VaultExportFormat;
+  /** The `.7z` being written has no password. */
+  archiveUnencrypted?: boolean;
   /** When core started it; `null` while it waits for its lane (queued). */
   startedAt: number | null;
   /** `null` until core first answers `job_status`. */

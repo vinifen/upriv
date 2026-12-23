@@ -15,7 +15,7 @@ use super::chain::ChoiceName;
 use super::model::{prepare_groups, DeviceGroups, FixedChoice, Row, Selection};
 use super::path_rules::ListKind;
 use crate::config::tolerant::{
-    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes,
+    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes, SETTINGS_FILE_WARNING,
 };
 use crate::device::ThisDevice;
 use crate::error::{Result, UprivError};
@@ -183,7 +183,12 @@ fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Re
             "serialize the data folder list: {error}"
         )))
     })?;
-    let text = settings_file_text(TITLE, DATA_FOLDER_LIST_FORMAT_VERSION, &body);
+    let text = settings_file_text(
+        TITLE,
+        SETTINGS_FILE_WARNING,
+        DATA_FOLDER_LIST_FORMAT_VERSION,
+        &body,
+    );
     // An installed Upriv's app home does not exist until the first write under it.
     crate::host_fs::create_dir_all(home)?;
     crate::paths::write_if_unchanged(&path, original, &text)
@@ -344,8 +349,7 @@ mod tests {
         let text = std::fs::read_to_string(list_path(home.path())).unwrap();
         assert!(
             text.starts_with(&format!(
-                "{TITLE}\n{}\nformat_version = 1\n",
-                crate::config::tolerant::SETTINGS_FILE_WARNING
+                "{TITLE}\n{SETTINGS_FILE_WARNING}\nformat_version = 1\n"
             )),
             "{text}"
         );
