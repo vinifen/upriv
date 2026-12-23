@@ -11,20 +11,21 @@
 //! ([`confirm_in_groups`]). More files are on their way there, so a group
 //! waits for the line to fill, for [`GATHER`] at most. The file manager's
 //! files each come in a call of their own, and the calls into one open vault
-//! share its line ([`CallLine`]): one of those that wait confirms everything
-//! that waits when the group before it is in. A lone file waits for nothing
-//! there, and a slow drive gets large groups by itself.
+//! share its line ([`CallLine`]): one of those that wait confirms for them
+//! all. A batch sends its next files once their calls are answered, so right
+//! after a group the next one waits for them ([`Expected`]). A lone file waits
+//! for nothing.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::{Result, UprivError};
 use crate::paths::DataFolder;
-use crate::session::{lock_table, Job};
+use crate::session::{lock_table, Job, STOP_POLL};
 
 use super::fs::{confirm_imports, require_open, write_import, WrittenImport};
 use super::new_files::ClosedTogether;
@@ -39,9 +40,9 @@ use super::new_files::ClosedTogether;
 pub(super) const LINE_FILES: usize = 128;
 const LINE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// How long a group waits for the line to fill while the import still writes.
-/// A group costs the drive about the same however many files it has, so many
-/// small groups take longer than a few full ones.
+/// How long a group waits for more files at most. A group costs the drive
+/// about the same however many files it has, so many small groups take longer
+/// than a few full ones.
 const GATHER: Duration = Duration::from_secs(1);
 
 /// The line of an import that writes all of its files
@@ -162,14 +163,14 @@ impl Drop for ImportLine {
     }
 }
 
-/// Changes its line when dropped, so neither side waits for one that ended,
-/// after a panic too.
-struct AtEnd<'l>(&'l ImportLine, fn(&mut LineState));
+/// Changes the state of a line when dropped and tells those that wait for it,
+/// so nobody waits for one that ended, after a panic too.
+struct AtEnd<'l, S>(&'l Mutex<S>, &'l Condvar, fn(&mut S));
 
-impl Drop for AtEnd<'_> {
+impl<S> Drop for AtEnd<'_, S> {
     fn drop(&mut self) {
-        self.1(&mut lock_table(&self.0.state));
-        self.0.changed.notify_all();
+        self.2(&mut lock_table(self.0));
+        self.1.notify_all();
     }
 }
 
@@ -198,13 +199,13 @@ pub(super) fn confirm_in_groups(
         let confirm = std::thread::Builder::new()
             .name("upriv-confirm".into())
             .spawn_scoped(scope, move || {
-                let _closed = AtEnd(line, |state| state.closed = true);
+                let _closed = AtEnd(&line.state, &line.changed, |state| state.closed = true);
                 let mut files = 0;
                 let end = line.confirm_groups(job, &mut files);
                 (files, job.import_write(end))
             })?;
         let written = {
-            let _written = AtEnd(line, |state| state.written = true);
+            let _written = AtEnd(&line.state, &line.changed, |state| state.written = true);
             write(line)
         };
         let (files, confirmed) = confirm
@@ -238,14 +239,35 @@ pub(super) fn import_end(ends: impl IntoIterator<Item = Result<()>>) -> Result<(
 }
 
 /// The line of one open vault for files that each come in a call of their
-/// own. Each call leaves its file and waits for its turn. The first to get it
-/// confirms everything that waits, its own file too, and answers each of those
-/// calls: a call whose turn comes later finds its answer, or confirms the
-/// group that gathered meanwhile.
+/// own. Each call leaves its file. While no other call confirms, one of those
+/// that wait takes everything that waits as a group, its own file too, and
+/// answers each of its calls, which go on at once.
 #[derive(Default)]
 pub(crate) struct CallLine {
-    waiting: Mutex<Vec<(WrittenImport, WaitingCall)>>,
-    turn: Mutex<()>,
+    state: Mutex<CallLineState>,
+    /// Tells that a file joined the line.
+    joined: Condvar,
+    /// Tells that a group ended.
+    ended: Condvar,
+}
+
+#[derive(Default)]
+struct CallLineState {
+    waiting: Vec<(WrittenImport, WaitingCall)>,
+    /// One of the calls gathers a group or confirms it.
+    confirming: bool,
+    /// What the group before tells the next one to wait for.
+    expected: Option<Expected>,
+}
+
+/// The files a group waits for: as many as were in the line when the one
+/// before it ended.
+struct Expected {
+    /// That group's own files, and those that joined the line meanwhile.
+    files: usize,
+    /// As long after that group as it took, which is what one more costs, or
+    /// [`GATHER`] when it took longer.
+    until: Instant,
 }
 
 struct WaitingCall {
@@ -253,6 +275,23 @@ struct WaitingCall {
     stop: Arc<AtomicBool>,
     /// Takes the path the file took and the tree revision.
     answer: Sender<Result<(String, u64)>>,
+}
+
+impl WaitingCall {
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+impl CallLineState {
+    /// How much longer the next group may wait for more files. `None` once
+    /// nothing is left to wait for, or every call in it is stopped.
+    fn gathers(&self) -> Option<Duration> {
+        let expected = self.expected.as_ref()?;
+        let left = expected.until.checked_duration_since(Instant::now())?;
+        let goes_on = self.waiting.iter().any(|(_, call)| !call.is_stopped());
+        (goes_on && self.waiting.len() < expected.files).then_some(left)
+    }
 }
 
 impl CallLine {
@@ -267,44 +306,71 @@ impl CallLine {
     ) -> Result<(String, u64)> {
         let (answer, answered) = channel();
         let stop = job.stop_flag();
-        lock_table(&self.waiting).push((file, WaitingCall { stop, answer }));
-        let _turn = lock_table(&self.turn);
-        let answer = answered.try_recv().or_else(|none| match none {
-            TryRecvError::Empty => {
-                self.confirm_waiting(vault_dir);
-                answered.try_recv()
+        let mut state = lock_table(&self.state);
+        state.waiting.push((file, WaitingCall { stop, answer }));
+        self.joined.notify_one();
+        loop {
+            match answered.try_recv() {
+                Ok(answer) => return answer,
+                Err(TryRecvError::Empty) => {}
+                // The call that took the file ended in a panic.
+                Err(lost) => return Err(io::Error::other(lost).into()),
             }
-            // The call that took the file ended in a panic.
-            TryRecvError::Disconnected => Err(none),
-        });
-        answer.unwrap_or_else(|none| Err(io::Error::other(none).into()))
+            state = if state.confirming {
+                let ended = self.ended.wait(state);
+                ended.unwrap_or_else(PoisonError::into_inner)
+            } else {
+                self.confirm_group(vault_dir, state);
+                lock_table(&self.state)
+            };
+        }
     }
 
-    /// Confirm the files of every call that waits, as one group, and answer
-    /// each call. The group goes on while one of its calls does.
-    fn confirm_waiting(&self, vault_dir: &Path) {
-        let waiting = std::mem::take(&mut *lock_table(&self.waiting));
-        let (files, calls): (Vec<_>, Vec<_>) = waiting.into_iter().unzip();
-        let go_on = || {
-            let stopped = |call: &WaitingCall| call.stop.load(Ordering::Relaxed);
-            if calls.iter().all(stopped) {
-                return Err(UprivError::JobStopped);
-            }
-            Ok(())
-        };
-        let answers: Vec<_> = match confirm_imports(vault_dir, files, &go_on) {
-            // A seal that failed leaves the files staged for the batch's
-            // timer, which tries again and logs.
-            Ok(group) => group
-                .files
-                .into_iter()
-                .map(|path| Ok((path?, group.revision)))
-                .collect(),
-            Err(error) => calls.iter().map(|_| Err(same_failure(&error))).collect(),
-        };
-        for (call, answer) in calls.iter().zip(answers) {
-            let _ = call.answer.send(answer);
+    /// Wait for the files the next group expects, then confirm all that wait
+    /// as one group and answer their calls.
+    fn confirm_group(&self, vault_dir: &Path, mut state: MutexGuard<'_, CallLineState>) {
+        state.confirming = true;
+        while let Some(left) = state.gathers() {
+            let waited = self.joined.wait_timeout(state, left.min(STOP_POLL));
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
+        let group = std::mem::take(&mut state.waiting);
+        drop(state);
+
+        let _ended = AtEnd(&self.state, &self.ended, |state| state.confirming = false);
+        let (files, began) = (group.len(), Instant::now());
+        confirm_calls(vault_dir, group);
+        let took = began.elapsed().min(GATHER);
+        let mut state = lock_table(&self.state);
+        state.expected = Some(Expected {
+            files: files + state.waiting.len(),
+            until: Instant::now() + took,
+        });
+    }
+}
+
+/// Confirm the files of `group` and answer the call of each. The group goes on
+/// while one of its calls does.
+fn confirm_calls(vault_dir: &Path, group: Vec<(WrittenImport, WaitingCall)>) {
+    let (files, calls): (Vec<_>, Vec<_>) = group.into_iter().unzip();
+    let go_on = || {
+        if calls.iter().all(WaitingCall::is_stopped) {
+            return Err(UprivError::JobStopped);
+        }
+        Ok(())
+    };
+    let answers: Vec<_> = match confirm_imports(vault_dir, files, &go_on) {
+        // A seal that failed leaves the files staged for the batch's timer,
+        // which tries again and logs.
+        Ok(group) => group
+            .files
+            .into_iter()
+            .map(|path| Ok((path?, group.revision)))
+            .collect(),
+        Err(error) => calls.iter().map(|_| Err(same_failure(&error))).collect(),
+    };
+    for (call, answer) in calls.iter().zip(answers) {
+        let _ = call.answer.send(answer);
     }
 }
 
@@ -329,10 +395,9 @@ fn same_failure(error: &UprivError) -> UprivError {
 #[cfg(test)]
 mod tests {
     use std::panic::{catch_unwind, AssertUnwindSafe};
-    use std::time::Duration;
 
     use super::*;
-    use crate::session::stop_job;
+    use crate::session::{stop_job, with_open_session};
     use crate::test_support::{
         data_folder_with, open_vault_files, quiet_config, test_job_id, wait_for_files, FAST_KDF,
     };
@@ -340,6 +405,8 @@ mod tests {
     use crate::vault::{close_vault, create_vault, open_vault};
 
     const PW: &[u8] = b"pass-word-ok";
+    /// Longer than any wait of these tests takes.
+    const LONG: Duration = Duration::from_secs(30);
 
     /// A data folder with the open vault `notes`, and that vault's folder.
     fn open_notes() -> (tempfile::TempDir, DataFolder, PathBuf) {
@@ -496,7 +563,7 @@ mod tests {
             let state = lock_table(&line.state);
             let (state, waited) = line
                 .changed
-                .wait_timeout_while(state, Duration::from_secs(30), |state| !state.closed)
+                .wait_timeout_while(state, LONG, |state| !state.closed)
                 .unwrap();
             assert!(!waited.timed_out(), "the import goes on");
             drop(state);
@@ -526,7 +593,7 @@ mod tests {
 
         let line = ImportLine::new(dir);
         let confirms = || {
-            let _closed = AtEnd(&line, |state| state.closed = true);
+            let _closed = AtEnd(&line.state, &line.changed, |state| state.closed = true);
             panic!("test")
         };
         assert!(catch_unwind(AssertUnwindSafe(confirms)).is_err());
@@ -554,8 +621,35 @@ mod tests {
         ));
     }
 
-    /// What `line` answers the calls that bring `files`, which all wait for
-    /// their turn while `meanwhile` runs.
+    fn wait_until(ready: impl Fn() -> bool) {
+        let began = Instant::now();
+        while !ready() {
+            assert!(began.elapsed() < LONG, "it never came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Has the next group of `line` wait for `files`, as one that just ended
+    /// does.
+    fn expect(line: &CallLine, files: usize) {
+        let until = Instant::now() + LONG;
+        lock_table(&line.state).expected = Some(Expected { files, until });
+    }
+
+    /// How many files the group that ended last has the next one wait for.
+    fn expected(line: &CallLine) -> usize {
+        lock_table(&line.state).expected.as_ref().unwrap().files
+    }
+
+    /// Keeps the calls of `line` waiting, as one that confirms a group does,
+    /// until it is dropped.
+    fn confirming(line: &CallLine) -> AtEnd<'_, CallLineState> {
+        lock_table(&line.state).confirming = true;
+        AtEnd(&line.state, &line.ended, |state| state.confirming = false)
+    }
+
+    /// What `line` answers the calls that bring `files`, which all wait while
+    /// `meanwhile` runs.
     fn answers(
         dir: &Path,
         line: &CallLine,
@@ -563,16 +657,14 @@ mod tests {
         meanwhile: impl FnOnce(),
     ) -> Vec<Result<(String, u64)>> {
         std::thread::scope(|scope| {
-            let turn = lock_table(&line.turn);
+            let another = confirming(line);
             let calls: Vec<_> = files
                 .into_iter()
                 .map(|(file, job)| scope.spawn(move || line.confirm(dir, file, &job)))
                 .collect();
-            while lock_table(&line.waiting).len() < calls.len() {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            wait_until(|| lock_table(&line.state).waiting.len() == calls.len());
             meanwhile();
-            drop(turn);
+            drop(another);
             calls.into_iter().map(|call| call.join().unwrap()).collect()
         })
     }
@@ -602,6 +694,101 @@ mod tests {
     }
 
     #[test]
+    fn a_group_waits_for_the_files_it_expects_and_no_longer_than_the_last_one_took() {
+        let (_tmp, root, dir) = open_notes();
+        let before = fs_tree_revision(&root, "notes").unwrap();
+        let line = CallLine::default();
+        let bring = |name| {
+            let file = written(&dir, name);
+            line.confirm(&dir, file, &Job::untracked()).unwrap().1
+        };
+        expect(&line, 2);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| bring("a.txt"));
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!first.is_finished(), "another file is on its way");
+            assert_eq!(bring("b.txt"), before + 1);
+            assert_eq!(first.join().unwrap(), before + 1, "one group");
+        });
+        assert_eq!(expected(&line), 2);
+
+        // Nothing comes with this one, so the next expects no other.
+        assert_eq!(bring("c.txt"), before + 2);
+        assert_eq!(expected(&line), 1);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_stop_ends_the_wait_for_more_files() {
+        let (_tmp, root, dir) = open_notes();
+        let line = CallLine::default();
+        let file = written(&dir, "a.txt");
+        let stop = Arc::new(AtomicBool::new(false));
+        let job = Job::stopped_by(Arc::clone(&stop));
+        let began = Instant::now();
+        expect(&line, 2);
+        let stopped = std::thread::scope(|scope| {
+            let call = scope.spawn(|| line.confirm(&dir, file, &job));
+            wait_until(|| lock_table(&line.state).confirming);
+            stop.store(true, Ordering::Relaxed);
+            call.join().unwrap()
+        });
+        assert!(began.elapsed() < LONG);
+        assert!(
+            matches!(stopped, Err(UprivError::JobStopped)),
+            "{stopped:?}"
+        );
+        assert!(open_vault_files(&root, "notes").is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_file_that_joins_the_line_during_a_group_counts_for_the_next_one() {
+        let (_tmp, root, dir) = open_notes();
+        let line = CallLine::default();
+        let (answer, answered) = channel();
+        let [first, second] = ["a.txt", "b.txt"].map(|name| {
+            let (stop, answer) = (Arc::default(), answer.clone());
+            (written(&dir, name), WaitingCall { stop, answer })
+        });
+        lock_table(&line.state).waiting.push(first);
+        std::thread::scope(|scope| {
+            // A group names its files once the session is free.
+            let group = with_open_session(&dir, |_| {
+                let group = scope.spawn(|| line.confirm_group(&dir, lock_table(&line.state)));
+                wait_until(|| lock_table(&line.state).waiting.is_empty());
+                lock_table(&line.state).waiting.push(second);
+                Ok(group)
+            });
+            group.unwrap().join().unwrap();
+        });
+        assert_eq!(answered.try_recv().unwrap().unwrap().0, "a.txt");
+        assert_eq!(expected(&line), 2);
+        assert_eq!(open_vault_files(&root, "notes"), ["a.txt"]);
+        drop(line);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_call_goes_on_with_its_answer_while_another_group_is_confirmed() {
+        let (_tmp, root, dir) = open_notes();
+        let line = CallLine::default();
+        let file = written(&dir, "a.txt");
+        std::thread::scope(|scope| {
+            let another = confirming(&line);
+            let call = scope.spawn(|| line.confirm(&dir, file, &Job::untracked()));
+            wait_until(|| !lock_table(&line.state).waiting.is_empty());
+            let group = std::mem::take(&mut lock_table(&line.state).waiting);
+            confirm_calls(&dir, group);
+            line.ended.notify_all();
+            wait_until(|| call.is_finished());
+            drop(another);
+            assert_eq!(call.join().unwrap().unwrap().0, "a.txt");
+        });
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
     fn a_failed_group_answers_every_call_that_waits() {
         let (_tmp, root, dir) = open_notes();
         let before = blobs(&dir);
@@ -609,7 +796,7 @@ mod tests {
         let files = for_calls(&dir, &["a.txt", "b.txt", "c.txt"]);
         let failed = answers(&dir, &line, files, || {
             crate::paths::fail_file_flushes(1);
-            line.confirm_waiting(&dir);
+            line.confirm_group(&dir, lock_table(&line.state));
         });
         assert_eq!(failed.len(), 3);
         for answer in failed {
@@ -669,7 +856,9 @@ mod tests {
         let line = CallLine::default();
         let files = for_calls(&dir, &["a.txt"]);
         // What unwinding drops: the group, with the way to answer its calls.
-        let lost = answers(&dir, &line, files, || lock_table(&line.waiting).clear());
+        let lost = answers(&dir, &line, files, || {
+            lock_table(&line.state).waiting.clear();
+        });
         assert!(matches!(lost[0], Err(UprivError::Io(_))), "{lost:?}");
         close_vault(&root, "notes").unwrap();
     }

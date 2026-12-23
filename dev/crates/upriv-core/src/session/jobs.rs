@@ -17,12 +17,14 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::error::{Result, UprivError};
 use crate::failure::{classify_write_failure, WriteFailureClass};
 use crate::logging::{log_event, LogLevel};
 
+/// How often a wait that a stop does not wake looks for one.
+pub(crate) const STOP_POLL: Duration = Duration::from_millis(100);
 /// Longest job id, in bytes. The UI's ids are far shorter.
 const JOB_ID_MAX_BYTES: usize = 64;
 /// Stops kept for jobs that have not started. A stop for a job that already

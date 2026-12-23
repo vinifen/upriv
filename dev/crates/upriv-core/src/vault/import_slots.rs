@@ -12,10 +12,9 @@
 //! the interface, unlock, and close.
 
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
 
 use crate::error::Result;
-use crate::session::{lock_table, Job};
+use crate::session::{lock_table, Job, STOP_POLL};
 
 /// `phone` uses the smaller cap (Android and iOS). Desktop uses the larger one.
 fn import_slots_for(cores: usize, phone: bool) -> usize {
@@ -54,8 +53,6 @@ pub(super) fn in_import_slot<T>(job: &Job, write: impl FnOnce() -> Result<T>) ->
 
 impl Slots {
     fn run<T>(&self, count: usize, job: &Job, work: impl FnOnce() -> Result<T>) -> Result<T> {
-        /// How often the wait looks for a stop.
-        const STOP_POLL: Duration = Duration::from_millis(100);
         let mut taken = lock_table(&self.taken);
         loop {
             job.ensure_running()?;
@@ -86,6 +83,7 @@ impl Drop for Slot<'_> {
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::time::Duration;
 
     use super::*;
     use crate::error::UprivError;

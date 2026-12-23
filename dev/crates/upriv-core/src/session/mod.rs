@@ -15,7 +15,9 @@ use crate::store::{Keyring, OpenedStore, VaultHeader, VaultIndex};
 
 mod jobs;
 
-pub(crate) use jobs::{active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader};
+pub(crate) use jobs::{
+    active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader, STOP_POLL,
+};
 pub use jobs::{
     hurry_job, job_status, log_request_panic, note_panic, skip_job_backup, stop_all_jobs, stop_job,
     JobStatus, JobStep, JobStop,

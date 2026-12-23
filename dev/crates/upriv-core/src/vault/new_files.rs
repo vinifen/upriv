@@ -235,9 +235,6 @@ fn unless_stopped(
     call: impl FnOnce() -> std::io::Result<()> + Send + 'static,
 ) -> Result<()> {
     use std::sync::mpsc::{channel, RecvTimeoutError};
-    use std::time::Duration;
-    /// How often the wait looks whether the work goes on.
-    const STOP_POLL: Duration = Duration::from_millis(100);
     let (sender, receiver) = channel();
     std::thread::Builder::new()
         .name("upriv-flush".into())
@@ -246,7 +243,7 @@ fn unless_stopped(
         })?;
     loop {
         go_on()?;
-        match receiver.recv_timeout(STOP_POLL) {
+        match receiver.recv_timeout(crate::session::STOP_POLL) {
             Ok(answer) => return Ok(answer?),
             Err(RecvTimeoutError::Timeout) => {}
             Err(ended) => return Err(std::io::Error::other(ended).into()),
