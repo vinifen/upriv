@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "@/components/icons";
 import { placeAnchoredMenu } from "@upriv/shared";
+import { useMoreOptions } from "@upriv/shared/react";
 import { MenuPanelHeader } from "./MenuPanelHeader";
 import { menuItemClass, menuPanelClass } from "./menuStyles";
-import { MoreOptionsRow, useMoreOptions } from "./MoreOptions";
+import { MoreOptionsRow } from "./MoreOptions";
 
 export interface ContextMenuItem {
   id: string;
@@ -12,7 +13,7 @@ export interface ContextMenuItem {
   icon: IconName;
   onSelect: () => void;
   danger?: boolean;
-  /** Waits under the menu's last row, More options. */
+  /** Not used every day: it waits under the menu's last row, More options. */
   more?: boolean;
 }
 

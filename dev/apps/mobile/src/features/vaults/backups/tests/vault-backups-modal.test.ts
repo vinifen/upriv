@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackupDestination, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
+import type { DropdownMenuItem } from "@/components/ui";
 import { VaultBackupsModal } from "../VaultBackupsModal";
 
 const DRIVE = "/upriv-saf-tree/k1/upriv-notes-backups";
@@ -36,12 +37,10 @@ vi.mock("@/components/settings", () => ({
 vi.mock("@/components/ui", () => ({
   Button: "button",
   Checkbox: "checkbox",
-  DropdownPanel: "menu",
+  DropdownMenu: "menu",
   IconButton: "icon-button",
   JobProgressBar: "progress",
   JobStopButton: "stop",
-  MenuActionItem: "item",
-  MenuMoreOptions: "more-options",
   Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) =>
     createElement("section", null, children, footer),
   ModalFooterActions: "footer",
@@ -123,9 +122,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function show() {
+async function show(destinations = DESTINATIONS) {
   services.backups.listBackups.mockResolvedValue(LISTING);
-  services.backups.destinations.mockResolvedValue(DESTINATIONS);
+  services.backups.destinations.mockResolvedValue(destinations);
   services.backups.move.mockResolvedValue(undefined);
   await act(async () => {
     tree = create(
@@ -222,14 +221,27 @@ describe("Backups on Android", () => {
     );
   });
 
+  /** The labels of the entries of each backup's menu that `matches`. */
+  const menuEntries = (matches: (item: DropdownMenuItem) => boolean | undefined) =>
+    all("menu").map(({ items }) =>
+      (items as DropdownMenuItem[]).filter(matches).map(({ label }) => label),
+    );
+
   it("keeps Delete alone under More options of a backup's menu", async () => {
     await show();
-    const waiting = tree.root
-      .findAll((node) => (node.type as unknown) === "more-options")
-      .map((more) => more.findAll((node) => (node.type as unknown) === "item"));
-    expect(waiting.map((items) => items.map(({ props }) => props.label))).toEqual([
-      ["action.delete"],
-      ["action.delete"],
-    ]);
+    expect(menuEntries((item) => item.more)).toEqual([["action.delete"], ["action.delete"]]);
+    expect(menuEntries((item) => item.disabled)).toEqual([[], []]);
+  });
+
+  it("disables Move, in a row's menu and for what is selected, with no other folder set up", async () => {
+    await show([DESTINATIONS[1]]);
+    // The default path holds the first backup and can take only the second.
+    expect(menuEntries((item) => item.disabled)).toEqual([["modal.backup.move"], []]);
+    const [inData] = all("checkbox").filter(({ label }) => label === IN_DATA.fileName);
+    act(() => {
+      inData.onChange();
+    });
+    const [move] = all("icon-button").filter(({ label }) => label === "modal.backup.move_selected");
+    expect(move.disabled).toBe(true);
   });
 });

@@ -50,8 +50,6 @@ export function useVaultListModals() {
   const [groupDraftHidden, setGroupDraftHidden] = useState(false);
   /** The group the Delete group window is open for. */
   const [deleteGroup, setDeleteGroup] = useState<VaultGroup | null>(null);
-  const [groupFormError, setGroupFormError] = useState<string | null>(null);
-  const [groupBusy, setGroupBusy] = useState(false);
 
   return {
     settingsOpen,
@@ -113,9 +111,5 @@ export function useVaultListModals() {
     setGroupDraftHidden,
     deleteGroup,
     setDeleteGroup,
-    groupFormError,
-    setGroupFormError,
-    groupBusy,
-    setGroupBusy,
   };
 }

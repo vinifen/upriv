@@ -43,6 +43,7 @@ function renderDeletePrompt(
   deleteTargets = [{ path: "/note.md", name: "note.md", isFolder: false }],
 ) {
   const fm = {
+    overwrite: "none",
     workspace: {
       deleteTargets,
       unsavedPrompt: null,
@@ -131,7 +132,7 @@ describe("FileManagerDialogs delete prompt", () => {
     const fm = renderDeletePrompt();
     expect(
       await screen.findByText(
-        "How deleted files leave the disk is set in vault settings, under Overwriting.",
+        "Deleted the way this vault's Overwriting setting says: Don't overwrite.",
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -221,6 +222,7 @@ describe("FileManagerDialogs unclaimed data", () => {
       true,
     );
     const fm = {
+      overwrite: "all",
       workspace: { deleteTargets: [], unsavedPrompt: null },
       unclaimed,
       importBlocked: NO_IMPORT_REPORT,
@@ -267,7 +269,7 @@ describe("FileManagerDialogs unclaimed data", () => {
     expect(screen.getByText("Delete “report.txt” for good?")).toBeTruthy();
     expect(
       screen.getByText(
-        "How deleted files leave the disk is set in vault settings, under Overwriting.",
+        "Deleted the way this vault's Overwriting setting says: Overwrite everything.",
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

@@ -1,15 +1,18 @@
-import { useEffect, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
-import { useOperationLimit } from "@upriv/shared/react";
+import { useWindowSave } from "@upriv/shared/react";
+import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import type { VaultGroup } from "@upriv/shared";
 
 interface VaultGroupDeleteModalProps {
+  /** The group the window is open for; it stays set after that group left the list. */
+  groupId: string | null;
   group: VaultGroup | null;
-  open: boolean;
   onClose: () => void;
-  onDelete: () => Promise<void> | void;
+  onDelete: () => Promise<void>;
+  /** List toast. */
+  onNotice: (message: string) => void;
   onBusyTimeout?: () => void;
 }
 
@@ -18,70 +21,55 @@ interface VaultGroupDeleteModalProps {
  * vault is from a vault's: the group goes, its vaults stay.
  */
 export function VaultGroupDeleteModal({
+  groupId,
   group,
-  open,
   onClose,
   onDelete,
+  onNotice,
   onBusyTimeout,
 }: VaultGroupDeleteModalProps) {
   const { t } = useTranslation();
-  const busyGen = useRef(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const limit = useOperationLimit(busy);
+  const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
+  const { busy, failure, run } = useWindowSave({
+    windowKey: groupId,
+    onClose,
+    onNotice,
+    onTimeout: onBusyTimeout,
+    onDataFolderLost: (error) => void reportDataFolderIntegrityFailure(error),
+    t,
+    errorKey: desktopErrorI18nKey,
+  });
 
-  useEffect(() => {
-    if (open) return;
-    busyGen.current += 1;
-    setBusy(false);
-    setError(null);
-  }, [open]);
-
-  useEffect(() => {
-    if (!limit.timedOut || !busy) return;
-    busyGen.current += 1;
-    onBusyTimeout?.();
-    setBusy(false);
-    setError(t("error.operation_timed_out"));
-  }, [limit.timedOut, busy, onBusyTimeout, t]);
-
-  if (!open || !group) return null;
-
-  const remove = async () => {
-    if (busy) return;
-    const generation = ++busyGen.current;
-    setBusy(true);
-    setError(null);
-    try {
-      await onDelete();
-      if (generation !== busyGen.current) return;
-      onClose();
-    } catch (caught) {
-      if (generation !== busyGen.current) return;
-      setError(t(desktopErrorI18nKey(caught)));
-      setBusy(false);
-    }
-  };
+  if (!group) return null;
 
   return (
     <Modal
-      open={open}
+      open
       title={t("vault.group.settings.delete")}
       titleIcon="trash"
       contextTitle={group.displayName}
-      onClose={() => {
-        if (!busy) onClose();
-      }}
-      dismissible={!busy}
+      onClose={onClose}
       panelClassName="max-w-md"
       footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="md" onClick={onClose} disabled={busy}>
-            {t("action.cancel")}
-          </Button>
-          <Button variant="danger" size="md" disabled={busy} onClick={() => void remove()}>
-            {t("vault.group.settings.delete")}
-          </Button>
+        <div className="space-y-3">
+          {failure ? (
+            <p role="alert" className="text-sm text-on-error-container">
+              {failure}
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="md" onClick={onClose}>
+              {t("action.cancel")}
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              disabled={busy}
+              onClick={() => run(onDelete, t("toast.group_deleted", { name: group.displayName }))}
+            >
+              {t("vault.group.settings.delete")}
+            </Button>
+          </div>
         </div>
       }
     >
@@ -90,7 +78,6 @@ export function VaultGroupDeleteModal({
         <p className="text-sm text-on-surface-variant">
           {t("vault.group.settings.delete_confirm")}
         </p>
-        {error ? <p className="text-sm text-on-error-container">{error}</p> : null}
       </div>
     </Modal>
   );

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   addRow,
-  deleteRow,
   displayFolderRows,
   hasOtherDevices,
   moveRow,
   normalizeRowName,
   otherGroups,
   removeGroup,
+  removeRow,
   removedGroups,
   removedSavedRows,
   restoreGroup,
@@ -61,30 +61,30 @@ describe("folder list edits", () => {
     const group = groups[here.id];
     expect(group.rows.map((row) => row.number)).toEqual([1, 2]);
     expect(group.selected).toBe(2);
-    const deleted = deleteRow(groups, here.id, 2, APP_BACKUP_LIST);
-    const again = addRow(deleted, here, APP_BACKUP_LIST, "/mnt/c");
+    const removed = removeRow(groups, here.id, 2, APP_BACKUP_LIST);
+    const again = addRow(removed, here, APP_BACKUP_LIST, "/mnt/c");
     expect(again.number).toBe(3);
   });
 
   it("moves the selection to the top row left, then to the list's fallback", () => {
     let groups = withRows(["/mnt/a", "/mnt/b"]);
-    groups = deleteRow(groups, here.id, 2, APP_BACKUP_LIST);
+    groups = removeRow(groups, here.id, 2, APP_BACKUP_LIST);
     expect(groups[here.id].selected).toBe(1);
-    groups = deleteRow(groups, here.id, 1, APP_BACKUP_LIST);
+    groups = removeRow(groups, here.id, 1, APP_BACKUP_LIST);
     expect(groups[here.id]).toMatchObject({ rows: [], selected: "default_path", next_number: 3 });
   });
 
   it("skips folders marked for deletion when removing the selected row", () => {
     const groups = withRows(["/mnt/a", "/mnt/b", "/mnt/c"]);
-    const next = deleteRow(groups, here.id, 3, APP_BACKUP_LIST, (choice) => choice === 1);
+    const next = removeRow(groups, here.id, 3, APP_BACKUP_LIST, (choice) => choice === 1);
     expect(next[here.id].selected).toBe(2);
-    const last = deleteRow(next, here.id, 2, APP_BACKUP_LIST, (choice) => choice === 1);
+    const last = removeRow(next, here.id, 2, APP_BACKUP_LIST, (choice) => choice === 1);
     expect(last[here.id].selected).toBe("default_path");
   });
 
-  it("keeps a device's group once its rows are deleted", () => {
+  it("keeps a device's group once its rows are removed", () => {
     const before = { [laptop]: withRows(["/mnt/b"])[here.id] };
-    const emptied = deleteRow(before, laptop, 1, APP_BACKUP_LIST);
+    const emptied = removeRow(before, laptop, 1, APP_BACKUP_LIST);
     expect(emptied[laptop]).toMatchObject({ rows: [], selected: "default_path" });
     expect(removeGroup(emptied, laptop)[laptop]).toBeUndefined();
   });
@@ -92,7 +92,7 @@ describe("folder list edits", () => {
   it("makes a group only to hold something", () => {
     expect(selectHere({}, here, APP_UNLOCKED_LIST, NOTHING_SELECTED)).toEqual({});
     let unlocked = addRow({}, here, APP_UNLOCKED_LIST, "/mnt/a").groups;
-    unlocked = deleteRow(unlocked, here.id, 1, APP_UNLOCKED_LIST);
+    unlocked = removeRow(unlocked, here.id, 1, APP_UNLOCKED_LIST);
     // Made and emptied again in the draft: nothing to save.
     expect(isEmptyListChanges(listChanges({}, unlocked, APP_UNLOCKED_LIST))).toBe(true);
   });
@@ -209,7 +209,7 @@ describe("change sets", () => {
     expect(listChanges(before, removeGroup(before, laptop), APP_BACKUP_LIST).groups).toEqual({
       [laptop]: { remove: true },
     });
-    const emptied = deleteRow(before, laptop, 1, APP_BACKUP_LIST);
+    const emptied = removeRow(before, laptop, 1, APP_BACKUP_LIST);
     expect(listChanges(before, emptied, APP_BACKUP_LIST).groups).toEqual({
       [laptop]: { rows: [], selected: "default_path" },
     });
@@ -293,10 +293,10 @@ describe("change sets", () => {
   });
   it("keeps removed saved rows anchored in display order and restores them cleanly", () => {
     const saved = withRows(["/mnt/a", "/mnt/b", "/mnt/c"]);
-    const afterDeleteMid = deleteRow(saved, here.id, 2, APP_BACKUP_LIST);
-    expect(removedSavedRows(saved, afterDeleteMid, here.id).map((r) => r.number)).toEqual([2]);
+    const withoutMiddle = removeRow(saved, here.id, 2, APP_BACKUP_LIST);
+    expect(removedSavedRows(saved, withoutMiddle, here.id).map((r) => r.number)).toEqual([2]);
     expect(
-      displayFolderRows(saved[here.id].rows, afterDeleteMid[here.id].rows).map((entry) => [
+      displayFolderRows(saved[here.id].rows, withoutMiddle[here.id].rows).map((entry) => [
         entry.row.number,
         entry.removed,
       ]),
@@ -307,7 +307,7 @@ describe("change sets", () => {
     ]);
 
     const withNew = addRow(
-      deleteRow(saved, here.id, 3, APP_BACKUP_LIST),
+      removeRow(saved, here.id, 3, APP_BACKUP_LIST),
       here,
       APP_BACKUP_LIST,
       "/mnt/d",
@@ -324,7 +324,7 @@ describe("change sets", () => {
       [4, false],
     ]);
 
-    const restored = restoreRow(afterDeleteMid, saved, here.id, 2, APP_BACKUP_LIST);
+    const restored = restoreRow(withoutMiddle, saved, here.id, 2, APP_BACKUP_LIST);
     expect(restored[here.id].rows.map((r) => r.number)).toEqual([1, 2, 3]);
     expect(isEmptyListChanges(listChanges(saved, restored, APP_BACKUP_LIST))).toBe(true);
 

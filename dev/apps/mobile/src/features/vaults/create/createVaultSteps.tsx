@@ -452,14 +452,14 @@ function CreateVaultIdentityStep({
   );
 }
 
-/** The password step: the `.7z` test (no time limit, its Stop ends it) and the weakness line. */
+/** The password step: the `.7z` test (no time limit, its Stop ends it) and the weakness lines. */
 interface PasswordTestProps {
   onTestImportPassword?: () => void;
   onStopTestImportPassword?: () => void;
   testingPassword?: boolean;
   passwordTestStartedAt?: number | null;
-  /** What is wrong with the new password; `null` when nothing is. */
-  passwordWeakness?: PasswordWeakness | null;
+  /** What is wrong with the new password; empty when nothing is. */
+  passwordWeaknesses?: readonly PasswordWeakness[];
 }
 
 function CreateVaultPasswordStep({
@@ -470,7 +470,7 @@ function CreateVaultPasswordStep({
   onStopTestImportPassword,
   testingPassword = false,
   passwordTestStartedAt = null,
-  passwordWeakness = null,
+  passwordWeaknesses = [],
   bindFieldRef,
   onFieldFocus,
   onFieldSubmit,
@@ -482,7 +482,7 @@ function CreateVaultPasswordStep({
   const importNote = importNoteLine(draft);
   const setsVaultPassword = createVaultSetsPassword(draft);
   const needsArchivePassword = createVaultImportNeedsArchivePassword(draft);
-  /** The vault takes the `.7z`'s password: the weakness line sits under that field. */
+  /** The vault takes the `.7z`'s password: the weakness lines sit under that field. */
   const sealsWithArchivePassword = needsArchivePassword && draft.vaultPasswordChoice === "archive";
   const ownPasswordMissing = validateCreateVaultStep("password", draft, []).some(
     (code) => code === "password_empty" || code === "password_mismatch",
@@ -537,7 +537,7 @@ function CreateVaultPasswordStep({
         }}
       />
       {passwordGen.failed ? <Warning>{t("action.generate_password_failed")}</Warning> : null}
-      {setsVaultPassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
+      {setsVaultPassword ? <PasswordWeaknessNotice weaknesses={passwordWeaknesses} /> : null}
       <FieldErrors errors={createVaultErrorsForField(errors, "password")} />
       <FieldLabel>{t("vault.create.password_confirm")}</FieldLabel>
       <PasswordInput
@@ -580,7 +580,9 @@ function CreateVaultPasswordStep({
               })
             }
           />
-          {sealsWithArchivePassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
+          {sealsWithArchivePassword ? (
+            <PasswordWeaknessNotice weaknesses={passwordWeaknesses} />
+          ) : null}
           <FieldErrors
             errors={createVaultErrorsForField(errors, "archivePassword")}
             testError={draft.archivePasswordTestError}
@@ -602,7 +604,7 @@ function CreateVaultPasswordStep({
               <Button
                 label={t("vault.create.action.test_password")}
                 variant="ghost"
-                disabled={!draft.archivePassword.trim()}
+                disabled={!draft.archivePassword}
                 onPress={onTestImportPassword}
               />
             )}

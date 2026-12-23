@@ -98,7 +98,7 @@ describe("useDataFolderExportJob", () => {
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onExported).toHaveBeenCalledWith(written);
     expect(on.onFailed).not.toHaveBeenCalled();
-    expect(result.current.written).toEqual({ ...written, target: TARGET });
+    expect(result.current.failure).toBeNull();
   });
 
   it("runs each export as its own job", async () => {
@@ -118,37 +118,40 @@ describe("useDataFolderExportJob", () => {
     await act(async () => {
       first.resolve(written);
     });
-    await waitFor(() => expect(result.current.written).not.toBeNull());
+    await waitFor(() => expect(result.current.job).toBeNull());
 
     act(() => {
       result.current.start(TARGET, "/media/other", ZIP, INCLUDE);
     });
-    expect(result.current.written).toBeNull();
     expect(jobOf(exportTo, 1)).not.toBe(jobOf(exportTo, 0));
   });
 
-  it("keeps the written zip until the window lets it go", async () => {
-    const run = deferred<VaultPathWriteResult>();
+  it("keeps why it failed until the window lets it go, or another export starts", async () => {
+    const error = new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT, "space");
+    const exportTo = vi
+      .fn<DataFolderExportService["exportTo"]>()
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(error)
+      .mockReturnValueOnce(new Promise<VaultPathWriteResult>(() => undefined));
     const { result } = renderHook(() =>
-      useDataFolderExportJob(
-        service(() => run.promise),
-        jobs(),
-        events(),
-      ),
+      useDataFolderExportJob(service(exportTo), jobs(), events()),
     );
+    const start = () =>
+      act(() => {
+        result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
+      });
 
-    act(() => {
-      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
-    });
-    await act(async () => {
-      run.resolve(written);
-    });
-    await waitFor(() => expect(result.current.written).toEqual({ ...written, target: TARGET }));
+    start();
+    await waitFor(() => expect(result.current.failure).toEqual({ target: TARGET, error }));
+    act(() => result.current.clearFailure());
+    expect(result.current.failure).toBeNull();
 
-    act(() => {
-      result.current.clearWritten();
-    });
-    expect(result.current.written).toBeNull();
+    await waitFor(() => expect(result.current.job).toBeNull());
+    start();
+    await waitFor(() => expect(result.current.failure).not.toBeNull());
+    await waitFor(() => expect(result.current.job).toBeNull());
+    start();
+    expect(result.current.failure).toBeNull();
   });
 
   it("shows the progress core reports for its job", async () => {
@@ -199,7 +202,7 @@ describe("useDataFolderExportJob", () => {
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledTimes(1);
     expect(on.onFailed).not.toHaveBeenCalled();
-    expect(result.current.written).toBeNull();
+    expect(result.current.failure).toBeNull();
   });
 
   it("reports a failure and frees the job", async () => {
@@ -223,7 +226,7 @@ describe("useDataFolderExportJob", () => {
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onFailed).toHaveBeenCalledWith(error);
     expect(on.onCancelled).not.toHaveBeenCalled();
-    expect(result.current.written).toBeNull();
+    expect(result.current.failure).toEqual({ target: TARGET, error });
   });
 
   it("has no time limit: it waits for the zip however long it takes", async () => {

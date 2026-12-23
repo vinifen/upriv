@@ -1,4 +1,3 @@
-import type { I18nKey } from "../../i18n/catalog";
 import { portableName } from "../file-tree/portableName";
 import { uniqueFolderName, uniqueName } from "../file-tree/treeOps";
 import type { JobProgressCopy } from "../jobs/progress";
@@ -28,16 +27,6 @@ export interface ImportIntoSource {
 export interface ImportIntoChoice {
   source: ImportIntoSource;
   backup: boolean;
-}
-
-/**
- * The import window opened again after core refused its password: what it
- * chose, and the refusal, marked on the password field until it is edited.
- */
-export interface ImportIntoRetry {
-  vaultId: string;
-  choice: ImportIntoChoice;
-  errorKey: I18nKey;
 }
 
 /**

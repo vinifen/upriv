@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import {
   accountMarker,
   appendRow,
-  deleteRow,
   deviceName,
   displayFolderRows,
   folderShownName,
@@ -13,6 +12,7 @@ import {
   phoneFolderInput,
   removeDeviceLine,
   removeGroup,
+  removeRow,
   restoreGroup,
   restoreRow,
   rowLabel,
@@ -43,7 +43,7 @@ import { RowEditor } from "./RowEditor";
  * removes it. Opened, a device shows its rows, the one it selects marked,
  * each with its ⋯ menu: Copy path, and text edits checked against that
  * device's own system. No radio, no status: only the device in use chooses,
- * and only it can check its folders. A deleted row, and a removed device,
+ * and only it can check its folders. A removed row, and a removed device,
  * stay marked until Save, with Undo; Remove device takes only this list's
  * setting for it, and that device keeps working with the list's default.
  */
@@ -182,8 +182,7 @@ function OtherDevice<F extends string>({
     {
       id: "remove",
       label: t("folder_list.action.remove_device"),
-      icon: <Icon name="trash" size={16} />,
-      danger: true,
+      icon: <Icon name="remove" size={16} />,
       more: true,
       onSelect: () => {
         setEditing(null);
@@ -227,14 +226,13 @@ function OtherDevice<F extends string>({
         ]
       : []),
     {
-      id: "delete",
-      label: t("folder_list.action.delete"),
-      icon: <Icon name="trash" size={16} />,
-      danger: true,
+      id: "remove",
+      label: t("folder_list.action.remove"),
+      icon: <Icon name="remove" size={16} />,
       more: true,
       onSelect: () => {
         if (editing === row.number) setEditing(null);
-        onChange(deleteRow(groups, id, row.number, policy));
+        onChange(removeRow(groups, id, row.number, policy));
       },
     },
   ];

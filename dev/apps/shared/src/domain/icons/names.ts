@@ -43,6 +43,7 @@ export const ICON_NAMES = [
   "list-rows-loose",
   "list-rows-tight",
   "refresh",
+  "remove",
   "save",
   "search",
   "sort-alpha",

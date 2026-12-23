@@ -1,5 +1,6 @@
 //! Portable export: `.zip` of `store/` (ciphertext). `.7z` is Plan B. A
-//! plain-text `.zip` takes the data out readable, not encrypted at all.
+//! plain-text `.zip`, or a `.7z` with no password, takes the data out
+//! readable, not encrypted at all.
 //!
 //! An export writes `{display_name}-upriv.zip`, `{display_name}-sevenzip.7z`,
 //! or `{display_name}-plain-text.zip` into the folder the person chose. Each
@@ -10,7 +11,7 @@
 //! instead (`{display_name}-upriv_2.zip`, with its outer package folder named
 //! the same) and logs `vault_export_numbered`. Each
 //! export runs as a job the UI can stop by its id (`job_stop`); a stopped or
-//! failed export removes the file it was writing, overwriting a plain-text one
+//! failed export removes the file it was writing, overwriting a readable one
 //! first, and returns the error ([`UprivError::JobStopped`] for a stop).
 
 use std::collections::HashSet;
@@ -42,8 +43,8 @@ use super::package::{export_stem, Package, PackageKind};
 use super::partial::{wipe_partial_behind, PartialWork};
 use super::plain_zip::write_plain_zip;
 use super::seven_zip_pack::{
-    pack_logical_seven_zip_to_writer, plan_seven_zip_pack, ArchiveLayout, LogicalSource,
-    PackLimits, ReadableExport,
+    pack_logical_seven_zip_to_writer, plan_seven_zip_pack, sevenz_password, ArchiveLayout,
+    LogicalSource, PackLimits, ReadableExport,
 };
 use super::zip_io::{zip_store_with_config_to_path, PacedFile, StoreEnvelope};
 
@@ -263,7 +264,7 @@ fn log_export_numbered(vault_id: &str, format: &str, written: &Result<ExportedFi
 fn pack_logical_seven_zip(
     source: LogicalSource<'_>,
     index: &VaultIndex,
-    archive_password: &[u8],
+    archive_password: Option<&[u8]>,
     opts: &VaultSevenZipSection,
     layout: ArchiveLayout<'_>,
     file: crate::host_fs::File,
@@ -334,17 +335,19 @@ fn with_logical_store<T>(
 /// as `{display_name}-sevenzip.7z` by the job `job_id`, in its package
 /// (`{display_name}-sevenzip/{vault_id}/`), with `.upriv-meta/` beside the
 /// vault folder inside the package folder carrying what `include` asks for.
-/// Plaintext stays in RAM; the file is 7-Zip AES ciphertext. This vault must
-/// be closed; `vault_password` unlocks `store/` for the read and
-/// `archive_password` encrypts the `.7z`. Every file goes in: one whose data
-/// is missing or damaged keeps its readable parts, with zeros for the rest,
-/// and is named in [`ExportedFile::unreadable`].
+/// Plaintext stays in RAM; the file is 7-Zip AES ciphertext, encrypted with
+/// `archive_password`. With `None` it is **not encrypted**: anyone who gets the
+/// file reads the vault, and it is written as [`export_plain_zip`] writes its
+/// own. An empty password is refused. This vault must be closed;
+/// `vault_password` unlocks `store/` for the read. Every file goes in: one
+/// whose data is missing or damaged keeps its readable parts, with zeros for
+/// the rest, and is named in [`ExportedFile::unreadable`].
 #[allow(clippy::too_many_arguments)]
 pub fn export_logical_seven_zip(
     root: &DataFolder,
     vault_id: &str,
     vault_password: &[u8],
-    archive_password: &[u8],
+    archive_password: Option<&[u8]>,
     options: Option<&VaultSevenZipSection>,
     include: ExportInclude,
     dest_dir: &Path,
@@ -352,43 +355,82 @@ pub fn export_logical_seven_zip(
 ) -> Result<ExportedFile> {
     let mut unreadable = Vec::new();
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
-        super::seven_zip_pack::sevenz_password(archive_password)?;
+        archive_password.map(sevenz_password).transpose()?;
         let plan = export_target(root, vault_id, dest_dir, PackageKind::SevenZip)?;
+        if archive_password.is_none() {
+            super::unfinished::require_plain_export_recovery(dest_dir)?;
+        }
         let opts = options.cloned().unwrap_or(plan.config.seven_zip);
         let package_folder = plan.package.outer().unwrap_or(&plan.package.vault);
         let vault_folder = plan.package.root();
-        plan.target
-            .write(root, job, UnfinishedWork::VaultExport, |_, file| {
-                with_logical_store(
-                    root,
-                    vault_id,
-                    vault_password,
-                    |vault_dir, source, index| {
-                        let meta_files = meta_folder_files(vault_dir, source, index, include)?;
-                        let layout = ArchiveLayout {
-                            package_folder,
-                            vault_folder: &vault_folder,
-                            meta_files: &meta_files,
-                        };
-                        let packed = pack_logical_seven_zip(
-                            source,
-                            index,
-                            archive_password,
-                            &opts,
-                            layout,
-                            file,
-                            job,
-                        )?;
-                        unreadable = packed.unreadable;
-                        Ok(packed.size)
-                    },
-                )
-            })
+        with_logical_store(
+            root,
+            vault_id,
+            vault_password,
+            |vault_dir, source, index| {
+                let pack = |_: &Path, file| {
+                    let meta_files = meta_folder_files(vault_dir, source, index, include)?;
+                    let layout = ArchiveLayout {
+                        package_folder,
+                        vault_folder: &vault_folder,
+                        meta_files: &meta_files,
+                    };
+                    let packed = pack_logical_seven_zip(
+                        source,
+                        index,
+                        archive_password,
+                        &opts,
+                        layout,
+                        file,
+                        job,
+                    )?;
+                    unreadable = packed.unreadable;
+                    Ok(packed.size)
+                };
+                if archive_password.is_some() {
+                    plan.target
+                        .write(root, job, UnfinishedWork::VaultExport, pack)
+                } else {
+                    write_readable_export(&plan.target, root, job, pack)
+                }
+            },
+        )
     });
     let written = written.map(|file| ExportedFile { unreadable, ..file });
     log_export_numbered(vault_id, "7z", &written);
     log_export_unreadable(vault_id, &written);
+    if archive_password.is_none() {
+        log_exported_plain_text(vault_id, &written);
+    }
     written
+}
+
+/// Write an export anyone can read into `target` with `write`. Its partial is
+/// recorded as readable, and a stop or a failure answers at once and
+/// overwrites it behind ([`wipe_partial_behind`]).
+fn write_readable_export(
+    target: &NumberedExportTarget,
+    root: &DataFolder,
+    job: &Job,
+    write: impl FnOnce(&Path, crate::host_fs::File) -> Result<u64>,
+) -> Result<ExportedFile> {
+    target.write_clearing(
+        root,
+        job,
+        UnfinishedWork::PlainExport,
+        write,
+        |partial, record| {
+            wipe_partial_behind(root, partial, PartialWork::VaultExport, record);
+            false
+        },
+    )
+}
+
+fn log_exported_plain_text(vault_id: &str, written: &Result<ExportedFile>) {
+    if written.is_ok() {
+        let fields: Vec<_> = vault_id_log_field(vault_id).into_iter().collect();
+        log_event(LogLevel::Info, "vault_exported_plain_text", &fields);
+    }
 }
 
 /// Readable `.zip` of vault files, written into `dest_dir` as
@@ -415,38 +457,26 @@ pub fn export_plain_zip(
         let plan = export_target(root, vault_id, dest_dir, PackageKind::PlainText)?;
         super::unfinished::require_plain_export_recovery(dest_dir)?;
         with_logical_store(root, vault_id, password, |vault_dir, source, index| {
-            plan.target.write_clearing(
-                root,
-                job,
-                UnfinishedWork::PlainExport,
-                |partial, file| {
-                    let meta_files = meta_folder_files(vault_dir, source, index, include)?;
-                    let written = write_plain_zip(
-                        source,
-                        index,
-                        &plan.package,
-                        &meta_files,
-                        partial,
-                        file,
-                        job,
-                    )?;
-                    unreadable = written.unreadable;
-                    Ok(written.size)
-                },
-                |partial, record| {
-                    wipe_partial_behind(root, partial, PartialWork::VaultExport, record);
-                    false
-                },
-            )
+            write_readable_export(&plan.target, root, job, |partial, file| {
+                let meta_files = meta_folder_files(vault_dir, source, index, include)?;
+                let written = write_plain_zip(
+                    source,
+                    index,
+                    &plan.package,
+                    &meta_files,
+                    partial,
+                    file,
+                    job,
+                )?;
+                unreadable = written.unreadable;
+                Ok(written.size)
+            })
         })
     });
     let written = written.map(|file| ExportedFile { unreadable, ..file });
     log_export_numbered(vault_id, "plain_zip", &written);
     log_export_unreadable(vault_id, &written);
-    if written.is_ok() {
-        let fields: Vec<_> = vault_id_log_field(vault_id).into_iter().collect();
-        log_event(LogLevel::Info, "vault_exported_plain_text", &fields);
-    }
+    log_exported_plain_text(vault_id, &written);
     written
 }
 
@@ -507,7 +537,7 @@ mod tests {
             root,
             vault_id,
             password,
-            password,
+            Some(password),
             None,
             EVERYTHING,
             out.path(),
@@ -569,7 +599,7 @@ mod tests {
             &root,
             "notes",
             b"pass-word-ok",
-            b"archive-pw-ok",
+            Some(b"archive-pw-ok"),
             None,
             EVERYTHING,
             out.path(),
@@ -652,7 +682,7 @@ mod tests {
             &root,
             "notes",
             b"pass-word-ok",
-            b"archive-pw-ok",
+            Some(b"archive-pw-ok"),
             None,
             EVERYTHING,
             out.path(),
@@ -693,7 +723,7 @@ mod tests {
                 &root,
                 "notes",
                 b"wrong",
-                b"archive-pw-ok",
+                Some(b"archive-pw-ok"),
                 None,
                 EVERYTHING,
                 out.path(),
@@ -876,7 +906,7 @@ mode = "encrypted"
                 &root,
                 "notes",
                 password,
-                b"archive-pw-ok",
+                Some(b"archive-pw-ok"),
                 None,
                 EVERYTHING,
                 out.path(),
@@ -1328,13 +1358,25 @@ mode = "encrypted"
         assert_eq!(encrypted.path, out.path().join("My notes-upriv.zip"));
     }
 
+    /// Export `notes` as a `.7z` with no password, unlocked with `password`.
+    fn open_seven_zip(
+        root: &DataFolder,
+        password: &[u8],
+        dest_dir: &Path,
+        job_id: &str,
+    ) -> Result<ExportedFile> {
+        export_logical_seven_zip(
+            root, "notes", password, None, None, EVERYTHING, dest_dir, job_id,
+        )
+    }
+
     #[cfg(unix)]
     #[test]
-    fn only_the_owner_can_read_a_plain_text_zip() {
+    fn only_the_owner_can_read_an_export_with_no_encryption() {
         use std::os::unix::fs::PermissionsExt;
         let (_tmp, root) = notes_root();
         let out = tempfile::tempdir().unwrap();
-        let file = export_plain_zip(
+        let zip = export_plain_zip(
             &root,
             "notes",
             b"pass-word-ok",
@@ -1343,8 +1385,104 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        let mode = std::fs::metadata(&file.path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        let seven = open_seven_zip(&root, b"pass-word-ok", out.path(), &test_job_id()).unwrap();
+        for file in [zip, seven] {
+            let mode = std::fs::metadata(&file.path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{}", file.path.display());
+        }
+    }
+
+    #[test]
+    fn a_seven_zip_with_no_password_comes_back_whole() {
+        let (_tmp, root) = vault_with_a_layout();
+        let out = tempfile::tempdir().unwrap();
+        let file = open_seven_zip(&root, b"pass-word-ok", out.path(), &test_job_id()).unwrap();
+        assert_eq!(file.path, out.path().join("My notes-sevenzip.7z"));
+        assert!(crate::runtime_state::load_runtime_state(&root)
+            .unwrap()
+            .unfinished_files
+            .is_empty());
+        let bytes = crate::host_fs::read(&file.path).unwrap();
+        assert_eq!(file.size as usize, bytes.len());
+        // Another app reads it with no password.
+        let mut reader = sevenz_rust2::ArchiveReader::new(
+            std::io::Cursor::new(&bytes),
+            sevenz_rust2::Password::empty(),
+        )
+        .unwrap();
+        assert_eq!(
+            reader
+                .read_file("My notes-sevenzip/notes/docs/hi.txt")
+                .unwrap(),
+            b"hello-export"
+        );
+        let id = import_logical_seven_zip(
+            &root,
+            sample_config("copy", "Copy"),
+            b"new-vault-pass",
+            FAST_KDF,
+            &bytes,
+            b"",
+            KEEP_LAYOUT,
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &id, b"new-vault-pass").unwrap();
+        assert_eq!(root_names(&root, &id), ["docs", "empty"]);
+        assert_eq!(read_layout(&root, &id), LAYOUT);
+        close_vault(&root, &id).unwrap();
+    }
+
+    #[test]
+    fn a_seven_zip_with_no_password_still_needs_the_vault_password() {
+        let (_tmp, root) = notes_root();
+        let out = tempfile::tempdir().unwrap();
+        for password in [b"".as_slice(), b"not-the-password"] {
+            assert!(matches!(
+                open_seven_zip(&root, password, out.path(), &test_job_id()),
+                Err(UprivError::WrongPassword)
+            ));
+        }
+        // An empty password is a missing one, never a file with none.
+        assert!(matches!(
+            export_logical_seven_zip(
+                &root,
+                "notes",
+                b"pass-word-ok",
+                Some(b""),
+                None,
+                EVERYTHING,
+                out.path(),
+                &test_job_id(),
+            ),
+            Err(UprivError::WrongPassword)
+        ));
+        assert!(entry_names(out.path()).is_empty());
+    }
+
+    #[test]
+    fn exports_with_no_encryption_refuse_a_folder_picked_on_a_phone() {
+        let (_tmp, root) = notes_root();
+        let tree = crate::host_fs::test_bridge::TreeMounted::new(
+            "content://com.android.externalstorage.documents/tree/primary%3AReadable",
+        );
+        assert!(matches!(
+            open_seven_zip(&root, b"pass-word-ok", &tree.root, &test_job_id()),
+            Err(UprivError::PlainExportRecoveryUnavailable)
+        ));
+        assert!(matches!(
+            export_plain_zip(
+                &root,
+                "notes",
+                b"pass-word-ok",
+                EVERYTHING,
+                &tree.root,
+                &test_job_id(),
+            ),
+            Err(UprivError::PlainExportRecoveryUnavailable)
+        ));
+        assert!(tree.names().is_empty());
     }
 
     /// The files Upriv keeps are owner-only; an export the person takes
@@ -1379,7 +1517,7 @@ mode = "encrypted"
             &root,
             "notes",
             b"pass-word-ok",
-            b"pass-word-ok",
+            Some(b"pass-word-ok"),
             None,
             EVERYTHING,
             out.path(),
@@ -1580,10 +1718,10 @@ mode = "encrypted"
     #[test]
     fn a_stop_in_the_middle_of_any_export_ends_it_and_leaves_the_vault_usable() {
         let (_tmp, root) = vault_of_noise(6, 4 * 1024 * 1024);
-        for format in ["zip", "7z", "plain"] {
+        for format in ["zip", "7z", "7z with no password", "plain"] {
             let out = tempfile::tempdir().unwrap();
             // A drive that takes long to free a file: the stop answers first.
-            let hold = (format != "plain")
+            let hold = matches!(format, "zip" | "7z")
                 .then(|| crate::vault::partial::held::hold_removals_under(out.path()));
             let id = test_job_id();
             // Stop the export once it has written something.
@@ -1607,12 +1745,13 @@ mode = "encrypted"
                     &root,
                     "notes",
                     b"pass-word-ok",
-                    b"archive-pw-ok",
+                    Some(b"archive-pw-ok"),
                     None,
                     EVERYTHING,
                     out.path(),
                     &id,
                 ),
+                "7z with no password" => open_seven_zip(&root, b"pass-word-ok", out.path(), &id),
                 _ => export_plain_zip(&root, "notes", b"pass-word-ok", EVERYTHING, out.path(), &id),
             };
             stopper.join().unwrap();
@@ -1657,7 +1796,7 @@ mode = "encrypted"
                 }
                 drop(hold);
             }
-            // A ciphertext file is removed, and a plain-text one overwritten,
+            // A ciphertext file is removed, and a readable one overwritten,
             // behind the stop.
             crate::vault::wait_for_partials();
             assert_eq!(
@@ -2023,7 +2162,7 @@ mode = "encrypted"
             &root,
             "notes",
             b"pass-word-ok",
-            b"archive-pw-ok",
+            Some(b"archive-pw-ok"),
             None,
             EVERYTHING,
             out.path(),
@@ -2117,7 +2256,7 @@ mode = "encrypted"
                 &root,
                 "notes",
                 b"pass-word-ok",
-                b"pass-word-ok",
+                Some(b"pass-word-ok"),
                 Some(&options),
                 EVERYTHING,
                 out.path(),
@@ -2151,7 +2290,7 @@ mode = "encrypted"
             &root,
             "notes",
             b"pass-word-ok",
-            b"pass-word-ok",
+            Some(b"pass-word-ok"),
             Some(&options),
             EVERYTHING,
             out.path(),
@@ -2213,7 +2352,7 @@ mode = "encrypted"
             &root,
             "notes",
             b"pass-word-ok",
-            b"pass-word-ok",
+            Some(b"pass-word-ok"),
             None,
             VAULT_FILES_ONLY,
             out.path(),
@@ -2339,7 +2478,7 @@ mode = "encrypted"
                 &root,
                 "notes",
                 b"pass-word-ok",
-                b"archive-pw-ok",
+                Some(b"archive-pw-ok"),
                 None,
                 EVERYTHING,
                 out.path(),
@@ -2379,7 +2518,7 @@ mode = "encrypted"
                 keys: &opened.keys,
             },
             &opened.index,
-            b"pass-word-ok",
+            Some(b"pass-word-ok"),
             &VaultSevenZipSection::default(),
             ArchiveLayout {
                 package_folder: "Notes-sevenzip",
@@ -2485,7 +2624,7 @@ mode = "encrypted"
                 &root,
                 "notes",
                 b"pass-word-ok",
-                b"archive-pw-ok",
+                Some(b"archive-pw-ok"),
                 None,
                 EVERYTHING,
                 out.path(),
@@ -2508,7 +2647,7 @@ mode = "encrypted"
             &root,
             "notes",
             b"pass-word-ok",
-            b"separate-7z-pass",
+            Some(b"separate-7z-pass"),
             None,
             EVERYTHING,
             out.path(),

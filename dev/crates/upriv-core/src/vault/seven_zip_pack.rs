@@ -1,7 +1,8 @@
 //! In-RAM portable `.7z` encoder (Plan B export).
 //!
 //! Logical vault bytes stay in process memory. The destination `.7z` on disk is
-//! ciphertext. If RAM cannot hold the working set, the op fails closed — never
+//! ciphertext, unless the person chose a `.7z` with no password, which anyone
+//! can read. If RAM cannot hold the working set, the op fails closed — never
 //! a plaintext staging tree on ordinary disk or tmpfs.
 //!
 //! A worker thread decrypts the files from `store/` in archive order, one
@@ -9,14 +10,14 @@
 //! one-worker LZMA2 archive therefore holds a few chunks of plaintext at a
 //! time; several LZMA2 workers queue up to a block, which the RAM check counts.
 //! Files are grouped into 7z blocks that close at [`SEVEN_ZIP_BLOCK_BYTES`].
-//! The archive has one random AES salt, and each
+//! With a password, the archive has one random AES salt, and each
 //! block, and the encrypted header, its own random IV, so files that start
 //! alike do not encrypt alike. The key takes 2^24 SHA-256 rounds
 //! ([`SEVEN_ZIP_AES_CYCLES_POWER`]), derived once per pack and once per thread
 //! that reads the archive, since every block shares the salt. Each thread
 //! wipes the key it derived when its work ends ([`AesKeyWipe`]).
 
-use std::io::{BufWriter, Cursor, ErrorKind, Read, Seek, Write};
+use std::io::{Cursor, ErrorKind, Read, Seek, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
@@ -33,6 +34,7 @@ use crate::store::{read_file_chunks_keeping, VaultIndex, VaultNode, CHUNK_SIZE};
 use crate::sys_memory::mem_available_bytes;
 
 use super::meta_folder::MetaFile;
+use super::zip_io::{job_zip_file, ZIP_WRITE_BUFFER};
 
 const ARCHIVE_HEADER_SLACK: u64 = 1024 * 1024;
 /// Fixed fields of one member: the writer's entry and its rows in the header.
@@ -43,9 +45,6 @@ const ARCHIVE_NAME_COPIES: u64 = 6;
 /// Working room for the AES and copy coders, the CRCs, and the LZMA coder that
 /// packs the archive header.
 const ENCODER_SLACK: u64 = 32 * 1024 * 1024;
-/// The AES coder hands the archive 16 bytes per write, and a storage-access
-/// file pays for each write.
-const ARCHIVE_WRITE_BUFFER: usize = 1024 * 1024;
 /// Decrypted chunks the worker may hold ahead of the encoder.
 pub(super) const DECRYPT_QUEUE_CHUNKS: usize = 8;
 /// A 7z block closes before the file that would take it past this much
@@ -341,7 +340,7 @@ fn layout_seven_zip_pack<'a>(
         .fold(0, u64::saturating_add);
     let paths = dirs.iter().chain(&files).map(|node| node.path.len());
     let fixed = ENCODER_SLACK
-        .saturating_add(ARCHIVE_WRITE_BUFFER as u64)
+        .saturating_add(ZIP_WRITE_BUFFER as u64)
         .saturating_add(decrypt_stream_bytes())
         .saturating_add(archive_header_bytes(vault_folder, paths));
     let layout = |threads: u32| {
@@ -408,13 +407,13 @@ pub(super) fn archive_member_name(logical: &str) -> Result<String> {
     Ok(logical.to_string())
 }
 
-/// AES (the archive's salt, a fresh random IV) over the content coder.
+/// The content coder, under AES (the archive's salt, a fresh random IV) when
+/// the archive has a key. The archive's header is encrypted only under AES.
 fn content_methods(
     opts: &VaultSevenZipSection,
-    key: &PackKey,
+    key: Option<&PackKey>,
     threads: u32,
 ) -> Vec<sevenz_rust2::EncoderConfiguration> {
-    let aes = key.coder().into();
     let data = match opts.compression.lzma_preset() {
         None => EncoderMethod::COPY.into(),
         Some(preset) if threads <= 1 => Lzma2Options::from_level(u32::from(preset)).into(),
@@ -422,7 +421,8 @@ fn content_methods(
             Lzma2Options::from_level_mt(u32::from(preset), threads, lzma_dict_bytes(preset)).into()
         }
     };
-    vec![aes, data]
+    let aes = key.map(|key| key.coder().into());
+    aes.into_iter().chain([data]).collect()
 }
 
 pub(super) fn export_file_nodes<'a>(
@@ -582,7 +582,7 @@ fn push_blocks<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     queue: &Receiver<Zeroizing<Vec<u8>>>,
     opts: &VaultSevenZipSection,
-    key: &PackKey,
+    key: Option<&PackKey>,
     vault_folder: &str,
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
@@ -601,7 +601,7 @@ fn push_blocks<W: Write + Seek>(
                 file_size(node),
             )));
         }
-        // Each block is sealed with its own IV.
+        // Under a key, each block is sealed with its own IV.
         writer.set_content_methods(content_methods(opts, key, plan.threads));
         writer
             .push_archive_entries(entries, readers)
@@ -610,12 +610,12 @@ fn push_blocks<W: Write + Seek>(
     Ok(())
 }
 
-/// `.upriv-meta/` as the archive's first block, with its own IV. A password
-/// test reads it without decoding a vault file.
+/// `.upriv-meta/` as the archive's first block, with its own IV under a key.
+/// A password test reads it without decoding a vault file.
 fn push_config_block<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     opts: &VaultSevenZipSection,
-    key: &PackKey,
+    key: Option<&PackKey>,
     layout: ArchiveLayout<'_>,
 ) -> Result<()> {
     if layout.meta_files.is_empty() {
@@ -642,7 +642,7 @@ fn push_file_blocks<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     source: LogicalSource<'_>,
     opts: &VaultSevenZipSection,
-    key: &PackKey,
+    key: Option<&PackKey>,
     vault_folder: &str,
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
@@ -665,14 +665,15 @@ fn push_file_blocks<W: Write + Seek>(
     })
 }
 
-/// Pack the files of `plan` into `dest`. `job` is checked before each block,
+/// Pack the files of `plan` into `dest`, encrypted with `archive_password`,
+/// or readable by anyone with `None`. `job` is checked before each block,
 /// every write that reaches `dest` fails once it is asked to stop, and its progress counts
 /// the logical bytes packed. Returns `dest` and the files kept with zeros
 /// where their data was missing or damaged.
 pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
-    dest: W,
+    mut dest: W,
     source: LogicalSource<'_>,
-    archive_password: &[u8],
+    archive_password: Option<&[u8]>,
     opts: &VaultSevenZipSection,
     layout: ArchiveLayout<'_>,
     plan: &SevenZipPackPlan<'_>,
@@ -680,11 +681,12 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
 ) -> Result<(W, Vec<String>)> {
     let _wipe = AesKeyWipe;
     job.ensure_running()?;
-    let key = PackKey::new(archive_password)?;
+    let key = archive_password.map(PackKey::new).transpose()?;
+    let key = key.as_ref();
     // The coder's small writes land in the buffer; the stop is checked as it
-    // empties, at most one buffer away.
-    let buffered = BufWriter::with_capacity(ARCHIVE_WRITE_BUFFER, job.writer(dest));
-    let mut writer = ArchiveWriter::new(buffered).map_err(map_sevenz_error)?;
+    // empties, at most one buffer away. Without a key it holds readable
+    // bytes, and it wipes them each time they go out, and when it goes.
+    let mut writer = ArchiveWriter::new(job_zip_file(job, &mut dest)).map_err(map_sevenz_error)?;
     writer.set_encrypt_header(opts.encrypt_file_names);
     // A vault with no files and no folders is its package's vault folder.
     // Folders that exist in the vault, including empty ones, are members under it.
@@ -698,24 +700,23 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
         }
     }
     job.set_total(plan.bytes);
-    push_config_block(&mut writer, opts, &key, layout)?;
+    push_config_block(&mut writer, opts, key, layout)?;
     let unreadable = push_file_blocks(
         &mut writer,
         source,
         opts,
-        &key,
+        key,
         layout.vault_folder,
         plan,
         job,
     )?;
     job.ensure_running()?;
-    // The header is sealed with its own IV.
-    writer.set_content_methods(content_methods(opts, &key, plan.threads));
-    let buffered = writer.finish().map_err(map_io_error)?;
-    let dest = buffered
-        .into_inner()
-        .map_err(|error| map_io_error(error.into_error()))?
-        .into_inner();
+    // Under a key, the header is sealed with its own IV.
+    writer.set_content_methods(content_methods(opts, key, plan.threads));
+    let mut buffered = writer.finish().map_err(map_io_error)?;
+    // Dropping the buffer writes nothing out.
+    buffered.flush().map_err(map_io_error)?;
+    drop(buffered);
     Ok((dest, unreadable))
 }
 
@@ -804,11 +805,22 @@ mod tests {
         (tmp, root)
     }
 
-    /// Pack the closed vault `notes` into `dest` with `limits`. Also returns
-    /// the files kept with zeros.
+    /// Pack the closed vault `notes` into `dest` with `limits`, encrypted with
+    /// [`PASSWORD`]. Also returns the files kept with zeros.
     fn pack_into<W: Write + Seek>(
         root: &crate::paths::DataFolder,
         dest: W,
+        opts: &VaultSevenZipSection,
+        limits: PackLimits,
+        job: &Job,
+    ) -> Result<(W, Vec<String>)> {
+        pack_as(root, dest, Some(PASSWORD), opts, limits, job)
+    }
+
+    fn pack_as<W: Write + Seek>(
+        root: &crate::paths::DataFolder,
+        dest: W,
+        archive_password: Option<&[u8]>,
         opts: &VaultSevenZipSection,
         limits: PackLimits,
         job: &Job,
@@ -825,7 +837,7 @@ mod tests {
                 store_dir: &store,
                 keys: &opened.keys,
             },
-            PASSWORD,
+            archive_password,
             opts,
             ArchiveLayout {
                 package_folder: "Notes-sevenzip",
@@ -1134,6 +1146,47 @@ mod tests {
             coders[0][2..18],
             "two archives share a salt"
         );
+    }
+
+    #[test]
+    fn a_pack_with_no_password_has_no_aes_coder_and_reads_without_one() {
+        let text = b"readable by anyone ".repeat(400);
+        let (_tmp, root) = closed_vault(&[("/docs/hi.txt", &text)]);
+        // Encrypted file names need a password: without one they stay visible.
+        for compression in [SevenZipCompression::None, SevenZipCompression::Medium] {
+            let opts = VaultSevenZipSection {
+                encrypt_file_names: true,
+                compression,
+            };
+            for cores in [1, 2] {
+                let packed = pack_as(
+                    &root,
+                    Cursor::new(Vec::new()),
+                    None,
+                    &opts,
+                    roomy(cores),
+                    &Job::untracked(),
+                )
+                .unwrap()
+                .0
+                .into_inner();
+                let mut reader =
+                    sevenz_rust2::ArchiveReader::new(Cursor::new(&packed), Password::empty())
+                        .unwrap();
+                assert!(reader
+                    .archive()
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.coders)
+                    .all(|coder| coder.encoder_method_id() != EncoderMethod::ID_AES256_SHA256));
+                assert_eq!(
+                    reader
+                        .read_file("Notes-sevenzip/notes/docs/hi.txt")
+                        .unwrap(),
+                    text
+                );
+            }
+        }
     }
 
     #[test]

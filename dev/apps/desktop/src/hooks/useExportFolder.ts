@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
-import { exportFolderIssue } from "@upriv/shared";
 import { useDataFolderService } from "@/platform/services";
 
 /**
@@ -13,19 +12,10 @@ export interface ExportFolder {
   setPath: (path: string) => void;
   picking: boolean;
   pickFailed: boolean;
-  /** The folder field's text input, for `chooseIfMissing`. */
+  /** The folder field's text input, where Enter goes while no folder is set. */
   fieldRef: RefObject<HTMLInputElement>;
-  /**
-   * Opens the folder picker: the field's Choose folder button. `onPicked` runs
-   * with the folder when the picker answers with one.
-   */
-  choose: (onPicked?: (folder: string) => void) => void;
-  /**
-   * Enter in the field before this one. While no usable folder is set, it
-   * focuses the folder field, opens the picker, and answers `true`. Once a
-   * folder is set it answers `false`, so Enter goes on to Export.
-   */
-  chooseIfMissing: (onPicked?: (folder: string) => void) => boolean;
+  /** Opens the folder picker: the field's Choose folder button, and nothing else. */
+  choose: () => void;
   /** The window closed: a pick still open is not kept. The folder stays. */
   cancelPick: () => void;
 }
@@ -52,46 +42,31 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
     setPickFailed(false);
   }, []);
 
-  const choose = useCallback(
-    (onPicked?: (folder: string) => void) => {
-      if (pickOpen.current) return;
-      pickOpen.current = true;
-      const gen = pickGen.current;
-      setPicking(true);
-      setPickFailed(false);
-      void dataFolder
-        .pickFolder(pathRef.current.trim() || null, pickerTitle)
-        .then((picked) => {
-          const folder = picked?.trim();
-          if (!folder || gen !== pickGen.current) return;
-          setPathState(folder);
-          onPicked?.(folder);
-        })
-        .catch(() => {
-          if (gen === pickGen.current) setPickFailed(true);
-        })
-        .finally(() => {
-          pickOpen.current = false;
-          setPicking(false);
-        });
-    },
-    [pickerTitle, dataFolder],
-  );
-
-  const chooseIfMissing = useCallback(
-    (onPicked?: (folder: string) => void) => {
-      if (exportFolderIssue(pathRef.current) === null) return false;
-      fieldRef.current?.focus();
-      choose(onPicked);
-      return true;
-    },
-    [choose],
-  );
+  const choose = useCallback(() => {
+    if (pickOpen.current) return;
+    pickOpen.current = true;
+    const gen = pickGen.current;
+    setPicking(true);
+    setPickFailed(false);
+    void dataFolder
+      .pickFolder(pathRef.current.trim() || null, pickerTitle)
+      .then((picked) => {
+        const folder = picked?.trim();
+        if (folder && gen === pickGen.current) setPathState(folder);
+      })
+      .catch(() => {
+        if (gen === pickGen.current) setPickFailed(true);
+      })
+      .finally(() => {
+        pickOpen.current = false;
+        setPicking(false);
+      });
+  }, [pickerTitle, dataFolder]);
 
   const cancelPick = useCallback(() => {
     pickGen.current += 1;
     setPickFailed(false);
   }, []);
 
-  return { path, setPath, picking, pickFailed, fieldRef, choose, chooseIfMissing, cancelPick };
+  return { path, setPath, picking, pickFailed, fieldRef, choose, cancelPick };
 }

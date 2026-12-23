@@ -54,11 +54,17 @@ pub(super) fn has_creating_marker(vault_dir: &Path) -> bool {
     creating_marker_path(vault_dir).host_exists()
 }
 
+/// Refuse an export anyone can read at `path` when a later launch could not
+/// prove its unfinished file is Upriv's, and so could not overwrite it.
 pub(super) fn require_plain_export_recovery(path: &Path) -> Result<()> {
-    if crate::host_fs::is_bridge_path(path) || crate::device::this_device().id.is_none() {
+    if !plain_export_recoverable(path, crate::device::this_device().id.is_some()) {
         return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
     }
     Ok(())
+}
+
+fn plain_export_recoverable(path: &Path, device_known: bool) -> bool {
+    device_known && !crate::host_fs::is_bridge_path(path)
 }
 
 /// Reserve once, then write recovery evidence before handing out the handle.
@@ -387,6 +393,13 @@ mod tests {
             .ok()
             .and_then(|file| crate::runtime_state::PartialIdentity::capture(path, &file).ok());
         record
+    }
+
+    #[test]
+    fn a_readable_export_needs_a_known_device_and_a_folder_with_a_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(plain_export_recoverable(tmp.path(), true));
+        assert!(!plain_export_recoverable(tmp.path(), false));
     }
 
     #[test]

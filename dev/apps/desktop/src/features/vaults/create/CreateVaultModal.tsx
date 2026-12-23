@@ -103,8 +103,8 @@ export function CreateVaultModal({
     isLastStep,
     canCreate,
     discardConfirmOpen,
-    passwordWeakness,
-    footerPasswordWeakness,
+    passwordWeaknesses,
+    footerWeaknessOpen,
     testingPassword,
     passwordTestStartedAt,
     patchDraft,
@@ -133,10 +133,12 @@ export function CreateVaultModal({
             <p className="text-on-surface-variant">{t("modal.settings.discard_confirm")}</p>
           ) : createError ? (
             <p className="text-on-error-container">{createError}</p>
-          ) : footerPasswordWeakness ? (
-            <p className={FOOTER_NOTICE_CLASS}>
-              {t(PASSWORD_WEAKNESS_I18N_KEYS[footerPasswordWeakness])}
-            </p>
+          ) : footerWeaknessOpen ? (
+            <div className={FOOTER_NOTICE_CLASS}>
+              {passwordWeaknesses.map((weakness) => (
+                <p key={weakness}>{t(PASSWORD_WEAKNESS_I18N_KEYS[weakness])}</p>
+              ))}
+            </div>
           ) : null}
         </div>
         {!discardConfirmOpen ? (
@@ -205,7 +207,7 @@ export function CreateVaultModal({
         <div
           className="min-h-0 flex-1 overflow-y-auto p-1"
           onPointerDown={() => {
-            if (discardConfirmOpen || footerPasswordWeakness) dismissFooterConfirm();
+            if (discardConfirmOpen || footerWeaknessOpen) dismissFooterConfirm();
           }}
         >
           {renderCreateVaultStep(currentStep, {
@@ -222,7 +224,7 @@ export function CreateVaultModal({
             onStopTestImportPassword: stopTestImportPassword,
             testingPassword,
             passwordTestStartedAt,
-            passwordWeakness,
+            passwordWeaknesses,
             ...stepFocus,
           })}
         </div>

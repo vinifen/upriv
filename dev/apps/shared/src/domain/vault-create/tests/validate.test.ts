@@ -269,7 +269,7 @@ describe("validateCreateVaultStep", () => {
         createVaultDraftFixture([], { password: "   ", passwordConfirm: "   " }),
         [],
       ),
-    ).toContain("password_empty");
+    ).toEqual([]);
   });
 
   it("requires the .7z's password, tested, on the password step", () => {
@@ -591,8 +591,8 @@ describe("isLifecyclePasswordPresent", () => {
     ["  abcd  ", true],
     ["  ab", true],
     ["wrong", true],
+    ["   ", true],
     ["", false],
-    ["   ", false],
   ])("%j → %s", (password, expected) => {
     expect(isLifecyclePasswordPresent(password)).toBe(expected);
   });

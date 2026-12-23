@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayNameToGroupId, selectedGroupIdAfterAssignment } from "../slug";
+import { displayNameToGroupId } from "../slug";
 import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../../vault/constants";
 import { slugIdIsValid } from "../slugId";
 import { normalizeVaultGroup } from "../normalize";
@@ -23,24 +23,6 @@ describe("displayNameToGroupId", () => {
   it("slugifies like vault ids and avoids collisions", () => {
     expect(displayNameToGroupId("Work Notes", [])).toBe("work-notes");
     expect(displayNameToGroupId("Work Notes", ["work-notes"])).toBe("work-notes-2");
-  });
-});
-
-describe("selectedGroupIdAfterAssignment", () => {
-  it("slugs create against the pre-create id list", () => {
-    expect(
-      selectedGroupIdAfterAssignment({ kind: "create", displayName: "Medical Records" }, []),
-    ).toBe("medical-records");
-    expect(
-      selectedGroupIdAfterAssignment({ kind: "create", displayName: "Medical Records" }, [
-        "medical-records",
-      ]),
-    ).toBe("medical-records-2");
-  });
-
-  it("keeps an existing group id and clears none", () => {
-    expect(selectedGroupIdAfterAssignment({ kind: "existing", groupId: "work" }, [])).toBe("work");
-    expect(selectedGroupIdAfterAssignment({ kind: "none" }, ["work"])).toBe("");
   });
 });
 

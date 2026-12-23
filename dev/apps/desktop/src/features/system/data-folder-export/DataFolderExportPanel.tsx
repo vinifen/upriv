@@ -5,13 +5,14 @@ import { Icon } from "@/components/icons";
 import { SettingsField, settingsControlClass } from "@/components/settings";
 import { Button, JobProgressBar, JobStopButton, SwitchRow } from "@/components/ui";
 import { useTranslation } from "@/i18n";
+import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
   DATA_FOLDER_ZIP_NAME_MAX_BYTES,
   dataFolderZipNameFromInput,
   dataFolderZipNameIssue,
   dataFolderZipNameIssueI18nKey,
-  fileNameOfPath,
+  exportFolderIssue,
   type DataFolderExportTarget,
 } from "@upriv/shared";
 import type {
@@ -32,8 +33,9 @@ interface DataFolderExportPanelProps {
 
 /**
  * Export, inside a data folder choice's card (its ⋯ menu): what the zip is
- * called, where it goes, and what it holds, then the running copy with Stop
- * export, and a saved line once this window saw the zip written.
+ * called, where it goes, and what it holds, then the running copy with Stop.
+ * The list section closes it once the copy is written or stopped; a copy that
+ * failed says why here, with what was typed.
  */
 export function DataFolderExportPanel({
   controls,
@@ -42,7 +44,7 @@ export function DataFolderExportPanel({
   blocked,
   onClose,
 }: DataFolderExportPanelProps) {
-  const { job, written, onStop } = controls;
+  const { job, failure, onStop } = controls;
   const { t } = useTranslation();
   const nameId = useId();
   const running = job !== null && job.target.row === target.row;
@@ -50,7 +52,7 @@ export function DataFolderExportPanel({
   const ready = !backupsBlocked && !blocked && dataFolderExportReady(controls, destination, target);
   const nameIssue = dataFolderZipNameIssue(dataFolderZipNameFromInput(destination.zipName));
   const nameIssueKey = nameIssue ? dataFolderZipNameIssueI18nKey(nameIssue) : null;
-  const saved = written !== null && written.target.row === target.row ? written : null;
+  const failed = failure !== null && failure.target.row === target.row ? failure : null;
   const start = () => {
     if (ready) startDataFolderExport(controls, destination, target);
   };
@@ -58,7 +60,10 @@ export function DataFolderExportPanel({
   /** Enter in the name: on to the folder while it is missing, then Export. */
   const nameEntered = () => {
     if (nameIssue) return;
-    if (destination.folder.chooseIfMissing()) return;
+    if (exportFolderIssue(destination.folder.path) !== null) {
+      destination.folder.fieldRef.current?.focus();
+      return;
+    }
     start();
   };
 
@@ -146,9 +151,9 @@ export function DataFolderExportPanel({
             label={t("modal.data_folder_export.include_logs")}
             hint={t("modal.data_folder_export.include_logs_help")}
           />
-          {saved ? (
-            <p className="text-sm text-vault-open" role="status">
-              {t("modal.data_folder_export.done", { name: fileNameOfPath(saved.path) })}
+          {failed ? (
+            <p className="text-sm text-on-error-container" role="alert">
+              {t(desktopErrorI18nKey(failed.error, "toast.data_folder_export_failed"))}
             </p>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2 pt-1">

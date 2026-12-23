@@ -1,12 +1,10 @@
-import { createElement, type ReactNode } from "react";
+import { createElement } from "react";
 import type { GestureResponderEvent } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROW_ROLE_GUARD_MS } from "@upriv/shared";
+import { DropdownMenu, type DropdownMenuItem } from "../DropdownMenu";
 import { DropdownOverlayProvider } from "../DropdownOverlayHost";
-import { DropdownPanel } from "../DropdownPanel";
-import { MenuActionItem } from "../MenuActionItem";
-import { MenuMoreOptions } from "../MenuMoreOptions";
 
 vi.mock("react-native", () => {
   /** Over as soon as it starts. */
@@ -52,11 +50,21 @@ let tree: ReactTestRenderer;
 
 const byType = (type: string) => (node: ReactTestInstance) => (node.type as unknown) === type;
 
-const entry = (label: string, onPress: () => void = () => undefined) =>
-  createElement(MenuActionItem, { key: label, label, onPress });
+const entry = (label: string, props: Partial<DropdownMenuItem> = {}): DropdownMenuItem => ({
+  id: label,
+  label,
+  onSelect: () => undefined,
+  ...props,
+});
 
-const moreOptions = (children: ReactNode, alone = false) =>
-  createElement(MenuMoreOptions, { key: "more", alone, children });
+const menu = (items: DropdownMenuItem[]) =>
+  createElement(DropdownOverlayProvider, {
+    children: createElement(DropdownMenu, {
+      label: "Folder 2",
+      trigger: createElement(Trigger),
+      items,
+    }),
+  });
 
 async function openMenu() {
   await act(async () => {
@@ -64,23 +72,26 @@ async function openMenu() {
   });
 }
 
-async function show(...rows: ReactNode[]) {
-  const panel = createElement(DropdownPanel, {
-    label: "Folder 2",
-    trigger: createElement(Trigger),
-    children: rows,
-  });
+async function show(...items: DropdownMenuItem[]) {
   act(() => {
-    tree = create(createElement(DropdownOverlayProvider, { children: panel }), {
-      createNodeMock: () => NODE,
-    });
+    tree = create(menu(items), { createNodeMock: () => NODE });
   });
   await openMenu();
 }
 
-/** The open menu's entries, top to bottom; none once it closed. */
+/** The same menu, still open, once what it offers changed. */
+function change(...items: DropdownMenuItem[]) {
+  act(() => {
+    tree.update(menu(items));
+  });
+}
+
+/** The open menu's entries, top to bottom, without its heading's X; none once it closed. */
 function entries(): string[] {
-  return tree.root.findAll(byType("pressable")).map((row) => row.props.accessibilityLabel);
+  return tree.root
+    .findAll(byType("pressable"))
+    .map((row) => row.props.accessibilityLabel)
+    .filter((label) => label !== "action.close");
 }
 
 function press(label: string) {
@@ -111,14 +122,38 @@ afterEach(() => {
 
 describe("More options in a phone's menu", () => {
   it("comes last, and puts what waits under it in its place with the menu open", async () => {
-    await show(entry("Edit"), moreOptions([entry("Copy path"), entry("Delete")]));
+    await show(entry("Edit"), entry("Copy path", { more: true }), entry("Delete", { more: true }));
     expect(entries()).toEqual(["Edit", MORE]);
     press(MORE);
     expect(entries()).toEqual(["Edit", "Copy path", "Delete"]);
   });
 
+  it("holds an entry that cannot be chosen now, wherever it is listed", async () => {
+    await show(entry("Move up"), entry("Move down", { disabled: true }), entry("Edit"));
+    expect(entries()).toEqual(["Move up", "Edit", MORE]);
+    press(MORE);
+    expect(entries()).toEqual(["Move up", "Edit", "Move down"]);
+    const [moveDown] = tree.root
+      .findAll(byType("pressable"))
+      .filter((row) => row.props.accessibilityLabel === "Move down");
+    expect(moveDown.props.disabled).toBe(true);
+  });
+
+  it("keeps each entry in its place while the menu is open, and reads them again next time", async () => {
+    await show(entry("Edit"), entry("Export", { disabled: true }));
+    change(entry("Edit", { disabled: true }), entry("Export"));
+    expect(entries()).toEqual(["Edit", MORE]);
+
+    press(MORE);
+    vi.setSystemTime(Date.now() + ROW_ROLE_GUARD_MS);
+    press("Export");
+    expect(entries()).toEqual([]);
+    await openMenu();
+    expect(entries()).toEqual(["Export", MORE]);
+  });
+
   it("keeps showing them once the menu is tall enough to scroll", async () => {
-    await show(entry("Edit"), moreOptions([entry("Copy path"), entry("Delete")]));
+    await show(entry("Edit"), entry("Copy path", { more: true }), entry("Delete", { more: true }));
     press(MORE);
     const body = tree.root
       .find(byType("animated-view"))
@@ -132,7 +167,7 @@ describe("More options in a phone's menu", () => {
 
   it("ignores the second half of a double press, then takes the next one", async () => {
     const onDelete = vi.fn();
-    await show(entry("Edit"), moreOptions(entry("Delete", onDelete)));
+    await show(entry("Edit"), entry("Delete", { more: true, onSelect: onDelete }));
     press(MORE);
     press("Delete");
     expect(onDelete).not.toHaveBeenCalled();
@@ -145,7 +180,7 @@ describe("More options in a phone's menu", () => {
   });
 
   it("starts closed each time the menu opens", async () => {
-    await show(entry("Edit"), moreOptions(entry("Delete")));
+    await show(entry("Edit"), entry("Delete", { more: true }));
     press(MORE);
     vi.setSystemTime(Date.now() + ROW_ROLE_GUARD_MS);
     press("Edit");
@@ -155,12 +190,12 @@ describe("More options in a phone's menu", () => {
   });
 
   it("is not there when nothing waits, or when nothing else would show", async () => {
-    await show(entry("Edit"), moreOptions([null, false]));
+    await show(entry("Edit"));
     expect(entries()).toEqual(["Edit"]);
     act(() => {
       tree.unmount();
     });
-    await show(moreOptions(entry("Delete"), true));
-    expect(entries()).toEqual(["Delete"]);
+    await show(entry("Delete", { more: true }), entry("Export", { disabled: true }));
+    expect(entries()).toEqual(["Delete", "Export"]);
   });
 });

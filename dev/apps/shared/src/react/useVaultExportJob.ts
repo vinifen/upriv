@@ -8,6 +8,8 @@ export interface VaultExportTarget {
   vaultId: string;
   displayName: string;
   format: VaultExportFormat;
+  /** A `.7z` with no password. */
+  archiveUnencrypted?: boolean;
 }
 
 export interface VaultExportJobEvents {
@@ -45,7 +47,12 @@ export function useVaultExportJob(
   const start = useCallback(
     (vault: VaultRow, request: VaultExportRequest, destDir: string): boolean =>
       startJob(
-        { vaultId: vault.id, displayName: vault.displayName, format: request.format },
+        {
+          vaultId: vault.id,
+          displayName: vault.displayName,
+          format: request.format,
+          archiveUnencrypted: request.archiveUnencrypted,
+        },
         (id) => vaultService.exportToFolder(vault, request, destDir, id),
       ),
     [startJob, vaultService],

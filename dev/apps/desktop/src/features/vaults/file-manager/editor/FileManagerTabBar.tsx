@@ -283,6 +283,7 @@ export function FileManagerTabBar({
             icon: item.icon,
             label: t(item.labelKey),
             danger: item.danger,
+            more: item.more,
             onSelect: () => {
               const { path } = tabMenu;
               switch (item.id) {

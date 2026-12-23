@@ -226,10 +226,11 @@ export function moveRow<F extends string>(
 }
 
 /**
- * Delete a row. When it was selected, select the first available row
- * or the list's fallback. A folder marked for deletion cannot take over.
+ * Take a row off the list; its folder stays. When it was selected, select the
+ * first available row or the list's fallback. A folder marked for deletion
+ * cannot take over.
  */
-export function deleteRow<F extends string>(
+export function removeRow<F extends string>(
   groups: DeviceGroups<F>,
   id: DeviceId,
   number: number,
@@ -249,11 +250,11 @@ export function deleteRow<F extends string>(
 /** One row rendered in a folder list: either active in the draft or a saved row marked for removal. */
 export interface DisplayFolderRow {
   row: FolderRow;
-  /** True when this saved row was deleted in the draft and awaits Save/Apply (can be undone). */
+  /** True when this saved row was removed in the draft and awaits Save/Apply (can be undone). */
   removed: boolean;
 }
 
-/** Saved rows of `id` that were deleted in `draft` and still await Save/Apply. */
+/** Saved rows of `id` that were removed in `draft` and still await Save/Apply. */
 export function removedSavedRows<F extends string>(
   saved: DeviceGroups<F>,
   draft: DeviceGroups<F>,
@@ -317,7 +318,7 @@ export function displayFolderRows(
 }
 
 /**
- * Restore a saved row that was deleted from `groups[id]`, placing it back at
+ * Restore a saved row that was removed from `groups[id]`, placing it back at
  * its original relative position without changing the selection.
  */
 export function restoreRow<F extends string>(

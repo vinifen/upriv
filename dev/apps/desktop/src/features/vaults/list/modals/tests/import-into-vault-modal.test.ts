@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ImportIntoRetry, VaultListItem, VaultPipelineListStatus } from "@upriv/shared";
+import type { VaultListItem, VaultPipelineListStatus } from "@upriv/shared";
 import type { ImportIntoJob } from "@upriv/shared/react";
 import { pressStop } from "@/lib/tests/pressStop";
 import { ImportIntoVaultModal } from "../ImportIntoVaultModal";
@@ -46,25 +46,38 @@ function show(
   options: {
     pipeline?: VaultPipelineListStatus;
     job?: ImportIntoJob | null;
-    retry?: ImportIntoRetry | null;
   } = {},
 ) {
   const onImport = vi.fn(() => true);
   const onClose = vi.fn();
   const onStop = vi.fn();
-  render(
+  const onPasswordEdited = vi.fn();
+  const element = (job: ImportIntoJob | null, passwordError: string | null) =>
     createElement(ImportIntoVaultModal, {
       vault: CLOSED,
       pipelineListStatus: options.pipeline ?? {},
-      job: options.job ?? null,
-      retry: options.retry ?? null,
+      job,
+      passwordError,
+      onPasswordEdited,
       onClose,
       onImport,
       onStop,
-    }),
-  );
-  return { onImport, onClose, onStop };
+    });
+  const view = render(element(options.job ?? null, null));
+  const update = (job: ImportIntoJob | null, passwordError: string | null = null) =>
+    view.rerender(element(job, passwordError));
+  return { onImport, onClose, onStop, onPasswordEdited, update };
 }
+
+const RUNNING: ImportIntoJob = {
+  vaultId: "notes",
+  vaultName: "Notes",
+  sourceName: "Photos",
+  id: "job-1",
+  startedAt: Date.now(),
+  progress: { bytesDone: 0, bytesTotal: 0, stoppable: true },
+  stoppingSince: null,
+};
 
 function passwordField(): HTMLInputElement {
   return screen.getByLabelText("modal.import_into.password");
@@ -178,18 +191,23 @@ describe("ImportIntoVaultModal", () => {
     expect(backupSwitch().getAttribute("aria-checked")).toBe("true");
   });
 
-  it("opens again with what was chosen and the refused password marked until it is edited", async () => {
-    const retry: ImportIntoRetry = {
-      vaultId: "notes",
-      choice: { source: { path: "/home/a/Photos", name: "Photos", kind: "folder" }, backup: false },
-      errorKey: "error.wrong_password",
-    };
-    show({ retry });
-    expect(screen.getByRole("alert").textContent).toBe("error.wrong_password");
+  it("marks a refused password in place, with what was chosen, until it is edited", async () => {
+    const { update, onPasswordEdited } = show();
+    fireEvent.change(passwordField(), { target: { value: "wrong" } });
+    await chooseFolder();
+    fireEvent.click(backupSwitch());
+
+    update(RUNNING);
+    expect(screen.queryByLabelText("modal.import_into.password")).toBeNull();
+    update(null, "Wrong password.");
+    expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
     expect(screen.getByText("modal.import_into.lands Photos Photos_2")).toBeTruthy();
     expect(backupSwitch().getAttribute("aria-checked")).toBe("false");
-    expect(services.vault.getSettings).not.toHaveBeenCalled();
+    expect(importButton().disabled).toBe(true);
+
     fireEvent.change(passwordField(), { target: { value: "right" } });
+    expect(onPasswordEdited).toHaveBeenCalledTimes(2);
+    update(null);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(importButton().disabled).toBe(false);
   });
@@ -201,16 +219,7 @@ describe("ImportIntoVaultModal", () => {
   });
 
   it("shows the import that runs, with Stop in Import's place", () => {
-    const job: ImportIntoJob = {
-      vaultId: "notes",
-      vaultName: "Notes",
-      sourceName: "Photos",
-      id: "job-1",
-      startedAt: Date.now(),
-      progress: { bytesDone: 0, bytesTotal: 0, stoppable: true },
-      stoppingSince: null,
-    };
-    const { onStop } = show({ job });
+    const { onStop } = show({ job: RUNNING });
     expect(screen.queryByLabelText("modal.import_into.password")).toBeNull();
     expect(screen.getByText("modal.import_into.running Photos")).toBeTruthy();
     pressStop(screen.getByRole("button", { name: "action.stop" }));

@@ -10,6 +10,8 @@ export interface FileTabMenuItem {
   icon: IconName;
   labelKey: I18nKey;
   danger?: boolean;
+  /** It waits under More options, as the explorer's Delete does. */
+  more?: boolean;
 }
 
 const FILE_TAB_MENU_ITEMS = {
@@ -32,6 +34,7 @@ const FILE_TAB_MENU_ITEMS = {
     icon: "trash",
     labelKey: "modal.file_manager.context.delete",
     danger: true,
+    more: true,
   },
 } as const satisfies Record<FileTabMenuItemId, FileTabMenuItem>;
 

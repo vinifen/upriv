@@ -1,5 +1,5 @@
 import type { DataFolderExportInclude, DataFolderExportTarget } from "@upriv/shared";
-import type { DataFolderExportJob, DataFolderExportWritten } from "@upriv/shared/react";
+import type { DataFolderExportFailure, DataFolderExportJob } from "@upriv/shared/react";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 
 /** Export data folder, owned by the vault list so it keeps running while Data folder is closed. */
@@ -12,10 +12,10 @@ export interface DataFolderExportControls {
   canStart: boolean;
   /** The export in flight, with the choice it copies. */
   job: DataFolderExportJob | null;
-  /** The zip the last export wrote, until another one starts or `clearWritten`. */
-  written: DataFolderExportWritten | null;
-  /** The Data folder window opened or closed: its saved line goes. */
-  clearWritten: () => void;
+  /** Why the last export failed, until another one starts or `clearFailure`. */
+  failure: DataFolderExportFailure | null;
+  /** The Data folder window opened: a reason from before goes. */
+  clearFailure: () => void;
   /** True when the export of `target`'s data folder as `<name>.zip` started and took the folder. */
   onStart: (
     target: DataFolderExportTarget,

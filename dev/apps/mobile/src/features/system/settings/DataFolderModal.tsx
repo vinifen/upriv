@@ -30,7 +30,6 @@ import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
 import { useDataFolderCopy } from "./useDataFolderCopy";
 
-const APPLIED_INDICATOR_MS = 900;
 const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
 
 interface DataFolderModalProps {
@@ -59,8 +58,8 @@ interface DataFolderModalProps {
  * the footer holds Apply alone. The export's folder and its grant stay while
  * the vault list is up.
  *
- * Apply shows Applied, closes, and only then loads the new data folder's
- * settings, so its theme and language never flash in this window.
+ * Apply closes the window, and only then loads the new data folder's settings,
+ * so its theme and language never flash in it.
  */
 export function DataFolderModal({
   open,
@@ -84,7 +83,6 @@ export function DataFolderModal({
     subscribeFinished,
   } = useDataFolderDelete();
   const [busy, setBusy] = useState(false);
-  const [appliedVisible, setAppliedVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stagedDeletes, setStagedDeletes] =
     useState<readonly StagedDataFolderDelete[]>(EMPTY_STAGED);
@@ -95,8 +93,8 @@ export function DataFolderModal({
   const { resetZipName: resetExportZipName, setIncludeLogs: setExportIncludeLogs } =
     exportDestination;
   const { cancelPick: cancelExportPick } = exportDestination.folder;
-  const exportWritten = exportControls?.written ?? null;
-  const clearExportWritten = exportControls?.clearWritten;
+  const exportFailed = exportControls?.failure != null;
+  const clearExportFailure = exportControls?.clearFailure;
   const list = useDataFolderList({
     service: dataFolder,
     here,
@@ -118,7 +116,6 @@ export function DataFolderModal({
   const busyGen = useRef(0);
   const openRef = useRef(open);
   openRef.current = open;
-  const appliedHideRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Export holds Apply, but owns no part of the list draft.
   const [exportOpen, setExportOpen] = useState(false);
   const exporting = exportControls?.job != null;
@@ -133,19 +130,12 @@ export function DataFolderModal({
   }, [draftDirty, onDirtyChange, open]);
 
   useEffect(() => {
-    return () => clearTimeout(appliedHideRef.current);
-  }, []);
-
-  useEffect(() => {
     setConfirmOpen(false);
     setDiscardConfirmOpen(false);
-    setAppliedVisible(false);
     setError(null);
     setStagedDeletes(EMPTY_STAGED);
-    clearTimeout(appliedHideRef.current);
-    // The saved line belongs to one opening of the window; the folder stays.
-    clearExportWritten?.();
     if (open) {
+      clearExportFailure?.();
       resetExportZipName();
       // Include logs starts off at each opening; Include backups keeps its choice.
       setExportIncludeLogs(false);
@@ -153,12 +143,14 @@ export function DataFolderModal({
     }
     // An Apply in flight keeps running; its outcome comes back as a list toast.
     cancelExportPick();
-  }, [cancelExportPick, clearExportWritten, open, resetExportZipName, setExportIncludeLogs]);
+  }, [cancelExportPick, clearExportFailure, open, resetExportZipName, setExportIncludeLogs]);
 
   // A fresh name after each export. A failed one keeps what was typed.
+  const wasExporting = useRef(exporting);
   useEffect(() => {
-    if (exportWritten) resetExportZipName();
-  }, [exportWritten, resetExportZipName]);
+    if (wasExporting.current && !exporting && !exportFailed) resetExportZipName();
+    wasExporting.current = exporting;
+  }, [exportFailed, exporting, resetExportZipName]);
 
   // Vault work started: the list goes back to how it is saved, and Android drops staged deletes.
   useEffect(() => {
@@ -219,8 +211,6 @@ export function DataFolderModal({
   );
 
   const requestClose = useCallback(() => {
-    // The Applied line closes the window itself a moment later.
-    if (appliedVisible) return;
     // A folder being applied is not a draft: Apply keeps running and reports with a toast.
     if (busy) {
       onClose();
@@ -235,15 +225,7 @@ export function DataFolderModal({
       return;
     }
     onClose();
-  }, [
-    appliedVisible,
-    busy,
-    confirmOpen,
-    discardConfirmOpen,
-    dismissFooterConfirm,
-    draftDirty,
-    onClose,
-  ]);
+  }, [busy, confirmOpen, discardConfirmOpen, dismissFooterConfirm, draftDirty, onClose]);
 
   const handleDiscardAndClose = useCallback(() => {
     resetList();
@@ -266,13 +248,13 @@ export function DataFolderModal({
     stagedDeleteBlocked;
 
   const requestApply = () => {
-    if (busy || appliedVisible || applyBlocked || confirmOpen) return;
+    if (busy || applyBlocked || confirmOpen) return;
     setDiscardConfirmOpen(false);
     setConfirmOpen(true);
   };
 
   const commitApply = () => {
-    if (submitLock.current || busy || appliedVisible || applyBlocked) return;
+    if (submitLock.current || busy || applyBlocked) return;
     const toDelete = [...stagedDeletes];
     const applyList = hasListChanges;
     setError(null);
@@ -315,25 +297,13 @@ export function DataFolderModal({
         if (started && toDelete.some((item) => item.target.inUse)) {
           onClose();
         } else if (!openRef.current) {
-          onNotice?.(t("modal.data_folder.applied"));
+          onNotice?.(t("toast.data_folder_applied"));
         }
         return;
       }
-      if (!openRef.current) {
-        onNotice?.(t("modal.data_folder.applied"));
-        adopt();
-        return;
-      }
-      // Applied briefly, then close before the new data folder's settings load.
-      setConfirmOpen(false);
-      setAppliedVisible(true);
-      clearTimeout(appliedHideRef.current);
-      appliedHideRef.current = setTimeout(() => {
-        if (gen !== busyGen.current) return;
-        setAppliedVisible(false);
-        onClose();
-        adopt();
-      }, APPLIED_INDICATOR_MS);
+      if (openRef.current) onClose();
+      onNotice?.(t("toast.data_folder_applied"));
+      adopt();
     })()
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
@@ -359,8 +329,7 @@ export function DataFolderModal({
     !dataFolderDeleting &&
     exportControls?.job == null &&
     (vaultActivityBlocksChange || exportControls?.canStart === false);
-  const listLocked =
-    vaultActivityBlocksChange || busy || appliedVisible || exportControls?.job != null;
+  const listLocked = vaultActivityBlocksChange || busy || exporting;
 
   const deleteConfirmNotes = hasStagedDeletes
     ? [
@@ -386,15 +355,14 @@ export function DataFolderModal({
         />
       </ModalFooterActions>
     </View>
-  ) : exporting || (exportOpen && !draftDirty && !appliedVisible) ? null : (
+  ) : exporting || (exportOpen && !draftDirty) ? null : (
     <DataFolderConfirmFooter
-      busy={busy || appliedVisible}
+      busy={busy}
       blocked={applyBlocked}
       confirmOpen={confirmOpen}
       primaryAction="apply"
       notes={hasListChanges ? list.gate.confirmNotes : []}
       extraNotes={deleteConfirmNotes}
-      successKey={appliedVisible ? "modal.data_folder.applied" : undefined}
       onRequestPrimary={requestApply}
       onConfirmPrimary={commitApply}
       onCancelConfirm={() => setConfirmOpen(false)}
@@ -436,7 +404,7 @@ export function DataFolderModal({
           here={here}
           showInUse
           disabled={listLocked}
-          applyBusy={busy || appliedVisible}
+          applyBusy={busy}
           primaryAction="apply"
           canDelete={canDeleteDataFolder}
           onExportPanelChange={setExportOpen}

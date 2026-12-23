@@ -25,8 +25,6 @@ interface DataFolderConfirmFooterProps {
   primaryAction?: DataFolderConfirmAction;
   /** Shown above the primary when not confirming (e.g. folder inspect in progress). */
   idleStatusKey?: I18nKey;
-  /** Success line (e.g. Applied) — replaces idle/confirm copy while set. */
-  successKey?: I18nKey;
   /** First tap — open the confirm step. */
   onRequestPrimary: () => void;
   /** Second tap — run the side effects. */
@@ -41,8 +39,8 @@ interface DataFolderConfirmFooterProps {
 
 /**
  * Two-step primary footer: first tap opens confirm + notes; second tap commits.
- * Mirrors desktop `DataFolderConfirmFooter` semantics (busy timeout, success
- * line) using RN Button primitives.
+ * Mirrors desktop `DataFolderConfirmFooter` semantics (busy timeout) using RN
+ * Button primitives.
  */
 export function DataFolderConfirmFooter({
   busy,
@@ -52,7 +50,6 @@ export function DataFolderConfirmFooter({
   extraNotes = [],
   primaryAction = "continue",
   idleStatusKey,
-  successKey,
   onRequestPrimary,
   onConfirmPrimary,
   onCancelConfirm,
@@ -64,9 +61,9 @@ export function DataFolderConfirmFooter({
   const { colors, typography } = useTheme();
   const primaryDisabled = busy || blocked;
   const isApply = primaryAction === "apply";
-  const showIdleStatus = !confirmOpen && !successKey && idleStatusKey != null;
+  const showIdleStatus = !confirmOpen && idleStatusKey != null;
   // A copy has no time limit: it ends when it is done, fails, or is stopped.
-  const limit = useOperationLimit(busy && !successKey && !copy);
+  const limit = useOperationLimit(busy && !copy);
   const timedOutNotified = useRef(false);
 
   useEffect(() => {
@@ -82,14 +79,7 @@ export function DataFolderConfirmFooter({
   return (
     <View style={styles.wrap}>
       <View accessibilityLiveRegion="polite">
-        {successKey ? (
-          <Text
-            style={[typography.body, { color: colors.vaultStatusOpen }]}
-            accessibilityRole="text"
-          >
-            {t(successKey)}
-          </Text>
-        ) : copy ? (
+        {copy ? (
           <View style={styles.copyRow}>
             <Text style={typography.bodyMuted}>{t("modal.data_folder_setup.busy")}</Text>
             {copy.stoppingSince === null ? (
@@ -146,7 +136,7 @@ export function DataFolderConfirmFooter({
                   )
                 : t(isApply ? "action.apply" : "action.continue")
             }
-            busy={busy && !successKey}
+            busy={busy}
             disabled={primaryDisabled}
             onPress={confirmOpen ? onConfirmPrimary : onRequestPrimary}
           />

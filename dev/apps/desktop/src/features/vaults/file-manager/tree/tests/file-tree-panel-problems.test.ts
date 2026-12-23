@@ -272,7 +272,7 @@ describe("FileTreePanel deletes", () => {
     expect(stop).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Delete these files now?");
-    expect(dialog.textContent).toContain("What has not been overwritten yet is removed as it is.");
+    expect(dialog.textContent).toContain("What has not been overwritten yet is deleted as it is.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete now" }));
     expect(stop).toHaveBeenCalledOnce();
   });

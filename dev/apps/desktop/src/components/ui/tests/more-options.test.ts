@@ -23,14 +23,15 @@ function press(label: string) {
   fireEvent.click(row);
 }
 
+const dropdown = (items: DropdownMenuItem[]) =>
+  createElement(DropdownMenu, {
+    label: "Folder 2",
+    trigger: createElement("button", { type: "button", className: "trigger" }, "Options"),
+    items,
+  });
+
 function openDropdown(items: DropdownMenuItem[]): HTMLElement {
-  render(
-    createElement(DropdownMenu, {
-      label: "Folder 2",
-      trigger: createElement("button", { type: "button", className: "trigger" }, "Options"),
-      items,
-    }),
-  );
+  render(dropdown(items));
   const trigger = screen.getByText("Options");
   fireEvent.click(trigger);
   return trigger;
@@ -76,6 +77,40 @@ describe("More options in a menu", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     // The first of them that can be chosen takes the focus the row held.
     expect(document.activeElement?.textContent).toBe("Delete");
+  });
+
+  it("holds an entry that cannot be chosen now, wherever it is listed", () => {
+    openDropdown([
+      { id: "up", label: "Move up" },
+      { id: "down", label: "Move down", disabled: true },
+      { id: "edit", label: "Edit" },
+    ]);
+    expect(rows()).toEqual(["Move up", "Edit", MORE]);
+    press(MORE);
+    expect(rows()).toEqual(["Move up", "Edit", "Move down"]);
+    expect(screen.getByText("Move down").closest("button")?.disabled).toBe(true);
+  });
+
+  it("keeps each entry in its place while the menu is open, and reads them again next time", () => {
+    const { rerender } = render(
+      dropdown([
+        { id: "edit", label: "Edit" },
+        { id: "export", label: "Export", disabled: true },
+      ]),
+    );
+    const trigger = screen.getByText("Options");
+    fireEvent.click(trigger);
+    rerender(
+      dropdown([
+        { id: "edit", label: "Edit", disabled: true },
+        { id: "export", label: "Export" },
+      ]),
+    );
+    expect(rows()).toEqual(["Edit", MORE]);
+
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+    expect(rows()).toEqual(["Export", MORE]);
   });
 
   it("ignores the second half of a double press, then takes the next one", () => {

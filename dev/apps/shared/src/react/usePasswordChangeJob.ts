@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JobProgress, PasswordChangeFinishResult, PasswordChangeResult } from "../domain";
-import type { ChangeVaultPasswordInput, JobService, VaultSecurityService } from "../services";
+import {
+  forgetVaultSettings,
+  type ChangeVaultPasswordInput,
+  type JobService,
+  type VaultSecurityService,
+} from "../services";
 import { useCoreJob, type CoreJob } from "./useCoreJob";
 
 /**
@@ -42,14 +47,10 @@ interface JobMoment {
 
 /** How a password change or Finish ended, as the list hands it to the settings window. */
 export interface PasswordChangeOutcome extends PasswordChangeTarget {
-  /** Grows with each outcome, so the same result twice still applies. */
+  /** Grows with each outcome, so the same failure twice still applies. */
   seq: number;
-  /** What the change or Finish did; `null` when it failed or was stopped. */
-  result: PasswordChangeResult | PasswordChangeFinishResult | null;
-  /** `null` when it was made. */
+  /** `null` when it was made or stopped. */
   error: unknown;
-  /** Stopped: the password stays the current one. */
-  stopped: boolean;
 }
 
 export interface PasswordChangeJobEvents {
@@ -82,6 +83,8 @@ export function usePasswordChangeJob(
     stop,
   } = useCoreJob<PasswordChangeTarget, PasswordChangeResult | PasswordChangeFinishResult>(jobs, {
     onDone: (result, target) => {
+      // The change stamps `password_changed_at`: the next window reads it again.
+      forgetVaultSettings(target.vaultId);
       if (target.kind === "change") events.onChanged(result as PasswordChangeResult, target);
       else events.onFinished(result, target);
     },

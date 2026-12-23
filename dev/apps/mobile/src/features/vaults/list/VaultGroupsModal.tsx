@@ -4,7 +4,6 @@ import {
   APP_SETTINGS_ERROR_I18N_KEYS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   isRpcError,
-  shouldBumpDataFolderEpoch,
   validateDisplayName,
   normalizeStoredName,
   type VaultGroup,
@@ -14,7 +13,7 @@ import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import { Button, Modal, ModalFooterActions, Toast } from "@/components/ui";
+import { Button, Modal, ModalFooterActions } from "@/components/ui";
 import {
   FieldHint,
   FieldLabel,
@@ -23,11 +22,10 @@ import {
   DisplayNameFieldError,
 } from "@/components/settings";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
+import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
-import { useToast } from "@upriv/shared/react";
+import { useWindowSave } from "@upriv/shared/react";
 import { GroupedVaultPicker } from "@/features/vaults/list/GroupedVaultPicker";
-
-const SAVED_INDICATOR_MS = 1500;
 
 interface VaultGroupsModalProps {
   open: boolean;
@@ -35,11 +33,10 @@ interface VaultGroupsModalProps {
   vaults: VaultListItem[];
   groups: VaultGroup[];
   includeHidden?: boolean;
-  onCreateGroup?: (
-    displayName: string,
-    groupedVaultIds: string[],
-    hidden: boolean,
-  ) => Promise<void> | void;
+  onCreateGroup: (displayName: string, groupedVaultIds: string[], hidden: boolean) => Promise<void>;
+  /** List toast. */
+  onNotice: (message: string) => void;
+  onBusyTimeout?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -51,23 +48,35 @@ export function VaultGroupsModal({
   groups,
   includeHidden = false,
   onCreateGroup,
+  onNotice,
+  onBusyTimeout,
   onDirtyChange,
 }: VaultGroupsModalProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const { toast, show, dismiss } = useToast();
   const { settingsOnDisk, reportDataFolderIntegrityFailure } = useAppSettingsContext();
 
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [savedVisible, setSavedVisible] = useState(false);
-  const [saveBusy, setSaveBusy] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
+  const nameRef = useOpeningFocus(newGroupName, open);
   const [groupedVaultIds, setGroupedVaultIds] = useState<string[]>([]);
   const [hidden, setHidden] = useState(false);
-  const savedHideRef = useRef<ReturnType<typeof setTimeout>>();
-  const openedSessionRef = useRef(false);
-  const commitSaveLock = useRef(false);
+  const save = useWindowSave({
+    windowKey: open ? "new" : null,
+    onClose,
+    onNotice,
+    onTimeout: onBusyTimeout,
+    onDataFolderLost: (error) => void reportDataFolderIntegrityFailure(error),
+    t,
+    errorKey: (error) =>
+      mobileErrorI18nKey(
+        error,
+        isRpcError(error) && error.code === "invalid_request"
+          ? APP_SETTINGS_ERROR_I18N_KEYS.INVALID_REQUEST
+          : APP_SETTINGS_ERROR_I18N_KEYS.SAVE_FAILED,
+      ),
+  });
 
   const pendingGroupName = normalizeStoredName(newGroupName);
   const isDirty = pendingGroupName.length > 0;
@@ -78,31 +87,17 @@ export function VaultGroupsModal({
   }, [isDirty, onDirtyChange, open]);
 
   useEffect(() => {
-    if (!open) return;
-    if (openedSessionRef.current) return;
-    openedSessionRef.current = true;
+    if (open) return;
     setNewGroupName("");
     setGroupedVaultIds([]);
     setHidden(false);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) {
-      openedSessionRef.current = false;
-      setNewGroupName("");
-      setGroupedVaultIds([]);
-      setHidden(false);
-      setSaveConfirmOpen(false);
-      setDiscardConfirmOpen(false);
-      setSavedVisible(false);
-    }
+    setSaveConfirmOpen(false);
+    setDiscardConfirmOpen(false);
   }, [open]);
 
   useEffect(() => {
     if (!isDirty) setSaveConfirmOpen(false);
   }, [isDirty]);
-
-  useEffect(() => () => clearTimeout(savedHideRef.current), []);
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -113,10 +108,10 @@ export function VaultGroupsModal({
     discardConfirmOpen || saveConfirmOpen,
   );
 
-  const handleClose = () => {
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
-    onClose();
+  /** The form changed: a pending question, or why the last save failed, no longer fits it. */
+  const edited = () => {
+    dismissFooterConfirm();
+    save.clearFailure();
   };
 
   const hadOnDiskRef = useRef(false);
@@ -126,13 +121,14 @@ export function VaultGroupsModal({
 
   useEffect(() => {
     if (!open || settingsOnDisk || !hadOnDiskRef.current) return;
-    setSaveBusy(false);
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
     onClose();
   }, [open, settingsOnDisk, onClose]);
 
   const requestClose = () => {
+    if (save.busy) {
+      onClose();
+      return;
+    }
     if (discardConfirmOpen || saveConfirmOpen) {
       dismissFooterConfirm();
       return;
@@ -141,60 +137,26 @@ export function VaultGroupsModal({
       setDiscardConfirmOpen(true);
       return;
     }
-    handleClose();
-  };
-
-  const handleDiscardAndClose = () => {
-    setNewGroupName("");
-    setGroupedVaultIds([]);
-    setHidden(false);
-    handleClose();
+    onClose();
   };
 
   const handleSaveClick = () => {
-    if (!isDirty || saveBusy) return;
-    const validation = validateDisplayName(pendingGroupName);
-    if (validation) return;
-    dismissFooterConfirm();
+    if (saveBlocked) return;
+    save.clearFailure();
     setSaveConfirmOpen(true);
   };
 
   const commitSave = () => {
-    if (!isDirty || saveBusy) return;
-    if (commitSaveLock.current) return;
-    commitSaveLock.current = true;
-    setSaveBusy(true);
-    void (async () => {
-      try {
-        await onCreateGroup?.(pendingGroupName, groupedVaultIds, hidden);
-        setNewGroupName("");
-        setGroupedVaultIds([]);
-        setHidden(false);
-        setSavedVisible(true);
-        clearTimeout(savedHideRef.current);
-        savedHideRef.current = setTimeout(() => setSavedVisible(false), SAVED_INDICATOR_MS);
-        setSaveConfirmOpen(false);
-      } catch (error) {
-        setSaveConfirmOpen(false);
-        if (shouldBumpDataFolderEpoch(error)) {
-          void reportDataFolderIntegrityFailure(error).then(() => {
-            handleClose();
-          });
-          return;
-        }
-        const fallback =
-          isRpcError(error) && error.code === "invalid_request"
-            ? APP_SETTINGS_ERROR_I18N_KEYS.INVALID_REQUEST
-            : APP_SETTINGS_ERROR_I18N_KEYS.SAVE_FAILED;
-        show(t(mobileErrorI18nKey(error, fallback)));
-      } finally {
-        commitSaveLock.current = false;
-        setSaveBusy(false);
-      }
-    })();
+    if (!isDirty || save.busy) return;
+    dismissFooterConfirm();
+    save.run(
+      () => onCreateGroup(pendingGroupName, groupedVaultIds, hidden),
+      t("toast.group_created", { name: pendingGroupName }),
+    );
   };
 
-  const saveBlocked = !isDirty || saveBusy || saveConfirmOpen;
+  const saveBlocked =
+    !isDirty || save.busy || saveConfirmOpen || validateDisplayName(pendingGroupName) !== null;
 
   const footer = (
     <View style={styles.footerCol}>
@@ -203,9 +165,12 @@ export function VaultGroupsModal({
           <Text style={typography.bodyMuted}>{t("modal.settings.discard_confirm")}</Text>
         ) : saveConfirmOpen ? (
           <Text style={typography.bodyMuted}>{t("modal.groups.save_confirm")}</Text>
-        ) : savedVisible ? (
-          <Text style={[typography.body, { color: colors.vaultStatusOpen }]}>
-            {t("modal.settings.saved")}
+        ) : save.failure ? (
+          <Text
+            accessibilityRole="alert"
+            style={[typography.caption, { color: colors.onErrorContainer }]}
+          >
+            {save.failure}
           </Text>
         ) : null}
       </View>
@@ -214,7 +179,7 @@ export function VaultGroupsModal({
           <Button
             variant="danger"
             label={t("modal.settings.discard_confirm_action")}
-            onPress={handleDiscardAndClose}
+            onPress={onClose}
           />
           <Button
             variant="ghost"
@@ -229,14 +194,13 @@ export function VaultGroupsModal({
             label={
               saveConfirmOpen ? t("modal.settings.save_confirm_action") : t("modal.settings.save")
             }
-            disabled={saveConfirmOpen ? saveBusy : saveBlocked}
+            disabled={!saveConfirmOpen && saveBlocked}
             onPress={saveConfirmOpen ? commitSave : handleSaveClick}
           />
           {saveConfirmOpen ? (
             <Button
               variant="ghost"
               label={t("modal.settings.save_cancel")}
-              disabled={saveBusy}
               onPress={dismissFooterConfirm}
             />
           ) : null}
@@ -246,69 +210,64 @@ export function VaultGroupsModal({
   );
 
   return (
-    <>
-      <Modal
-        open={open}
-        title={t("app.menu.groups")}
-        titleIcon="layers"
-        onClose={requestClose}
-        panelClassName="max-w-3xl"
-        footer={footer}
-      >
-        <View style={styles.content} {...dismissConfirmOnBodyTap}>
-          <View style={styles.fields}>
-            <FieldHint>{t("modal.app_settings.section.groups_intro")}</FieldHint>
-            <View style={styles.fieldGroup}>
-              <FieldLabel>{t("modal.app_settings.field.new_group_name")}</FieldLabel>
-              <FieldHint>{t("modal.app_settings.field.new_group_name_help")}</FieldHint>
-              <ThemedInput
-                value={newGroupName}
-                maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
-                autoCorrect={false}
-                spellCheck={false}
-                onChangeText={(name) => {
-                  setNewGroupName(name);
-                  setSaveConfirmOpen(false);
-                  setDiscardConfirmOpen(false);
-                }}
-                placeholder={t("vault.group.create.name_label")}
-              />
-              <DisplayNameFieldError name={newGroupName} allowEmpty />
-            </View>
-            <View style={styles.fieldGroup}>
-              <FieldLabel>{t("vault.group.create.vaults")}</FieldLabel>
-              <FieldHint>{t("vault.group.create.vaults_help")}</FieldHint>
-              <GroupedVaultPicker
-                vaults={vaults}
-                groups={groups}
-                includeHidden={includeHidden}
-                selectedIds={groupedVaultIds}
-                onToggle={(vaultId) => {
-                  setGroupedVaultIds((current) =>
-                    current.includes(vaultId)
-                      ? current.filter((id) => id !== vaultId)
-                      : [...current, vaultId],
-                  );
-                  setSaveConfirmOpen(false);
-                  setDiscardConfirmOpen(false);
-                }}
-              />
-            </View>
-            <SwitchRow
-              label={t("vault.group.settings.hidden")}
-              hint={t("vault.group.settings.hidden_help")}
-              value={hidden}
-              onValueChange={(next) => {
-                setHidden(next);
-                setSaveConfirmOpen(false);
-                setDiscardConfirmOpen(false);
+    <Modal
+      open={open}
+      title={t("app.menu.groups")}
+      titleIcon="layers"
+      onClose={requestClose}
+      panelClassName="max-w-3xl"
+      footer={footer}
+    >
+      <View style={styles.content} {...dismissConfirmOnBodyTap}>
+        <View style={styles.fields}>
+          <FieldHint>{t("modal.app_settings.section.groups_intro")}</FieldHint>
+          <View style={styles.fieldGroup}>
+            <FieldLabel>{t("modal.app_settings.field.new_group_name")}</FieldLabel>
+            <FieldHint>{t("modal.app_settings.field.new_group_name_help")}</FieldHint>
+            <ThemedInput
+              ref={nameRef}
+              value={newGroupName}
+              maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
+              autoCorrect={false}
+              spellCheck={false}
+              onChangeText={(name) => {
+                setNewGroupName(name);
+                edited();
+              }}
+              placeholder={t("vault.group.create.name_label")}
+            />
+            <DisplayNameFieldError name={newGroupName} allowEmpty />
+          </View>
+          <View style={styles.fieldGroup}>
+            <FieldLabel>{t("vault.group.create.vaults")}</FieldLabel>
+            <FieldHint>{t("vault.group.create.vaults_help")}</FieldHint>
+            <GroupedVaultPicker
+              vaults={vaults}
+              groups={groups}
+              includeHidden={includeHidden}
+              selectedIds={groupedVaultIds}
+              onToggle={(vaultId) => {
+                setGroupedVaultIds((current) =>
+                  current.includes(vaultId)
+                    ? current.filter((id) => id !== vaultId)
+                    : [...current, vaultId],
+                );
+                edited();
               }}
             />
           </View>
+          <SwitchRow
+            label={t("vault.group.settings.hidden")}
+            hint={t("vault.group.settings.hidden_help")}
+            value={hidden}
+            onValueChange={(next) => {
+              setHidden(next);
+              edited();
+            }}
+          />
         </View>
-      </Modal>
-      <Toast toast={toast} onDismiss={dismiss} />
-    </>
+      </View>
+    </Modal>
   );
 }
 

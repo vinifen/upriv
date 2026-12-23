@@ -3,7 +3,6 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   accountMarker,
   appendRow,
-  deleteRow,
   deviceName,
   displayFolderRows,
   isPhoneSystem,
@@ -13,6 +12,7 @@ import {
   phoneFolderInput,
   removeDeviceLine,
   removeGroup,
+  removeRow,
   restoreGroup,
   restoreRow,
   rowLabel,
@@ -24,17 +24,11 @@ import {
   type DeviceGroups,
   type DeviceId,
   type FolderListPolicy,
+  type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
 import { useDeviceEditor, useDeviceRegistry, useToast } from "@upriv/shared/react";
-import {
-  Button,
-  Collapse,
-  DisclosureChevron,
-  MenuActionItem,
-  MenuMoreOptions,
-  Toast,
-} from "@/components/ui";
+import { Button, Collapse, DisclosureChevron, Toast, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
@@ -51,7 +45,7 @@ import { shownPath } from "./shownPath";
  * renames the device in place and removes it. Opened, a device shows its
  * rows, the one it selects marked, each with its ⋯ menu: Copy path for a
  * computer's folder, and text edits checked against that device's own
- * system. A deleted row, and a removed device, stay marked until Save, with
+ * system. A removed row, and a removed device, stay marked until Save, with
  * Undo; Remove device takes only this list's setting for it, and that
  * device keeps working with the list's default.
  */
@@ -196,16 +190,81 @@ function OtherDevice<F extends string>({
   const rename = useDeviceEditor(device);
   const phone = isPhoneSystem(group.system);
   const visible = displayFolderRows(saved[id]?.rows ?? [], group.rows);
-  const remove = () => {
-    setEditing(null);
-    onChange(removeGroup(groups, id));
-  };
   const name = deviceName(id, group.system, deviceRegistry, t);
   const summary = t("folder_list.selected_there", {
     choice: selectionLabel(group.selected, group, t),
   });
   const problems = rowProblems(saved[id], group, policy);
   const divider = { borderTopColor: colors.outlineVariant };
+
+  const deviceItems: DropdownMenuItem[] = [
+    ...(rename.canEdit
+      ? [
+          {
+            id: "rename",
+            label: t("folder_list.rename"),
+            icon: "pencil" as const,
+            onSelect: rename.start,
+          },
+        ]
+      : []),
+    {
+      id: "remove",
+      label: t("folder_list.action.remove_device"),
+      icon: "remove",
+      more: true,
+      onSelect: () => {
+        setEditing(null);
+        onChange(removeGroup(groups, id));
+      },
+    },
+  ];
+
+  const rowItems = (row: FolderRow, index: number): DropdownMenuItem[] => [
+    {
+      id: "edit",
+      label: t("folder_list.action.edit"),
+      icon: "pencil",
+      checked: editing === row.number,
+      onSelect: () => setEditing(editing === row.number ? null : row.number),
+    },
+    {
+      id: "up",
+      label: t("folder_list.action.move_up"),
+      icon: "arrow-up",
+      disabled: index === 0,
+      onSelect: () => onChange(moveRow(groups, id, row.number, -1, policy)),
+    },
+    {
+      id: "down",
+      label: t("folder_list.action.move_down"),
+      icon: "arrow-down",
+      disabled: index === group.rows.length - 1,
+      onSelect: () => onChange(moveRow(groups, id, row.number, 1, policy)),
+    },
+    // A phone's folder is a storage-access address no app can use as text.
+    ...(!phone && row.path.trim()
+      ? [
+          {
+            id: "copy_path",
+            label: t("folder_list.action.copy_path"),
+            icon: "copy" as const,
+            more: true,
+            onSelect: () => onCopyPath(row.path),
+          },
+        ]
+      : []),
+    {
+      id: "remove",
+      label: t("folder_list.action.remove"),
+      icon: "remove",
+      more: true,
+      onSelect: () => {
+        if (editing === row.number) setEditing(null);
+        onChange(removeRow(groups, id, row.number, policy));
+      },
+    },
+  ];
 
   return (
     <View
@@ -253,23 +312,7 @@ function OtherDevice<F extends string>({
               </Text>
             </View>
           </Pressable>
-          <RowMenu name={name}>
-            {rename.canEdit ? (
-              <MenuActionItem
-                icon="pencil"
-                label={t("folder_list.rename")}
-                onPress={rename.start}
-              />
-            ) : null}
-            <MenuMoreOptions alone={!rename.canEdit}>
-              <MenuActionItem
-                icon="trash"
-                label={t("folder_list.action.remove_device")}
-                danger
-                onPress={remove}
-              />
-            </MenuMoreOptions>
-          </RowMenu>
+          <RowMenu name={name} items={deviceItems} />
         </View>
       )}
       <Collapse open={open}>
@@ -349,45 +392,7 @@ function OtherDevice<F extends string>({
                           </Text>
                         ) : null}
                       </RowText>
-                      <RowMenu name={rowName}>
-                        <MenuActionItem
-                          icon="pencil"
-                          label={t("folder_list.action.edit")}
-                          selected={editing === row.number}
-                          onPress={() => setEditing(editing === row.number ? null : row.number)}
-                        />
-                        <MenuActionItem
-                          icon="arrow-up"
-                          label={t("folder_list.action.move_up")}
-                          disabled={index === 0}
-                          onPress={() => onChange(moveRow(groups, id, row.number, -1, policy))}
-                        />
-                        <MenuActionItem
-                          icon="arrow-down"
-                          label={t("folder_list.action.move_down")}
-                          disabled={index === group.rows.length - 1}
-                          onPress={() => onChange(moveRow(groups, id, row.number, 1, policy))}
-                        />
-                        <MenuMoreOptions>
-                          {/* A phone's folder is a storage-access address no app can use as text. */}
-                          {!phone && row.path.trim() ? (
-                            <MenuActionItem
-                              icon="copy"
-                              label={t("folder_list.action.copy_path")}
-                              onPress={() => onCopyPath(row.path)}
-                            />
-                          ) : null}
-                          <MenuActionItem
-                            icon="trash"
-                            label={t("folder_list.action.delete")}
-                            danger
-                            onPress={() => {
-                              if (editing === row.number) setEditing(null);
-                              onChange(deleteRow(groups, id, row.number, policy));
-                            }}
-                          />
-                        </MenuMoreOptions>
-                      </RowMenu>
+                      <RowMenu name={rowName} items={rowItems(row, index)} />
                     </View>
                     <Collapse open={editing === row.number}>
                       <RowEditor

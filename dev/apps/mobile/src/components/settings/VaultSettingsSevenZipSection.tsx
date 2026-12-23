@@ -13,10 +13,13 @@ export function VaultSettingsSevenZipSection({
   config,
   onChange,
   disabled = false,
+  unencrypted = false,
 }: {
   config: VaultSettingsConfig["seven_zip"];
   onChange: (patch: Partial<VaultSettingsConfig["seven_zip"]>) => void;
   disabled?: boolean;
+  /** The `.7z` has no password, so its names cannot be encrypted. */
+  unencrypted?: boolean;
 }) {
   const { t } = useTranslation();
   const preset = config.compression;
@@ -53,10 +56,10 @@ export function VaultSettingsSevenZipSection({
         label={t("modal.settings.field.seven_zip.encrypt_file_names_label")}
         hint={t("modal.settings.field.seven_zip.encrypt_file_names_help")}
         value={config.encrypt_file_names}
-        disabled={disabled}
+        disabled={disabled || unencrypted}
         onValueChange={(encrypt_file_names) => onChange({ encrypt_file_names })}
       />
-      {!disabled && !config.encrypt_file_names ? (
+      {!disabled && !unencrypted && !config.encrypt_file_names ? (
         <FieldHint>{t("modal.settings.field.seven_zip.encrypt_file_names_off_warn")}</FieldHint>
       ) : null}
     </View>

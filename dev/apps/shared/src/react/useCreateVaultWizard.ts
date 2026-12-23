@@ -15,6 +15,7 @@ import {
   createEmptyCreateVaultDraft,
   createVaultImportNeedsArchivePassword,
   createVaultNewPassword,
+  createVaultSetsPassword,
   createVaultPasswords,
   createVaultWizardInitialState,
   createVaultWizardReducer,
@@ -52,7 +53,7 @@ import {
 import type { I18nKey } from "../i18n/catalog";
 import type { CreateVaultService } from "../services/vault-create/CreateVaultService";
 import { scheduleAnimationFrame, scheduleTimeout } from "./schedule";
-import { usePasswordWeakness } from "./usePasswordWeakness";
+import { usePasswordWeaknesses } from "./usePasswordWeaknesses";
 
 /** Web inputs expose `select()`; React Native `TextInput` only has `focus()`. */
 export type CreateVaultFocusableField = {
@@ -139,8 +140,11 @@ export function useCreateVaultWizard<
 
   const { displayName } = state.draft;
   const vaultText = useMemo(() => vaultPublicText({ displayName }), [displayName]);
-  const passwordWeakness = usePasswordWeakness(
-    createVaultNewPassword(state.draft) ?? "",
+  /** The `.7z`'s own password is judged as the vault's only once the test proved it is right. */
+  const passwordProven =
+    createVaultSetsPassword(state.draft) || state.draft.archivePasswordValidated;
+  const passwordWeaknesses = usePasswordWeaknesses(
+    (passwordProven && createVaultNewPassword(state.draft)) || "",
     vaultText,
   );
   /** When the footer notice appeared: the second half of a double click must not answer it. */
@@ -367,7 +371,7 @@ export function useCreateVaultWizard<
     ) {
       return;
     }
-    if (passwordWeakness !== null) {
+    if (passwordWeaknesses.length > 0) {
       // The window closes on create, so a press without the notice only brings it up.
       if (!state.weaknessNoticeOpen) {
         weaknessNoticeAt.current = Date.now();
@@ -384,7 +388,7 @@ export function useCreateVaultWizard<
   }, [
     state.draft,
     state.weaknessNoticeOpen,
-    passwordWeakness,
+    passwordWeaknesses,
     existingVaultIds,
     context.existingDisplayNames,
     context.knownGroupIds,
@@ -504,10 +508,10 @@ export function useCreateVaultWizard<
     testingPassword: state.testingPassword,
     passwordTestStartedAt: state.testingPassword ? passwordTestStartedAt : null,
     discardConfirmOpen: state.discardConfirmOpen,
-    /** What is wrong with the new password, `null` when nothing is or this draft sets none. */
-    passwordWeakness,
-    /** The same, for the footer: from a press on Create until the next interaction. */
-    footerPasswordWeakness: state.weaknessNoticeOpen ? passwordWeakness : null,
+    /** What is wrong with the new password, empty when nothing is or this draft sets none. */
+    passwordWeaknesses,
+    /** The same lines show in the footer: from a press on Create until the next interaction. */
+    footerWeaknessOpen: state.weaknessNoticeOpen && passwordWeaknesses.length > 0,
     ...view,
     patchDraft,
     goToStep,

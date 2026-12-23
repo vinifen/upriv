@@ -568,7 +568,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     );
 
     // Mark NAS for list removal -> stays visible with Will be removed badge.
-    chooseMore("NAS", "folder_list.action.delete");
+    chooseMore("NAS", "folder_list.action.remove");
     expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
 
     // Mark USB for disk deletion.
@@ -628,8 +628,8 @@ describe("DataFolderModal staged delete + Apply queue", () => {
         exportControls: {
           canStart: true,
           job: null,
-          written: null,
-          clearWritten: vi.fn(),
+          failure: null,
+          clearFailure: vi.fn(),
           onStart: vi.fn(() => true),
           onStop: vi.fn(),
         },

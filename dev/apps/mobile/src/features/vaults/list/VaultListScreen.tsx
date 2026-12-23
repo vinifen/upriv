@@ -99,11 +99,11 @@ import { CenteredPanel } from "@/components/layout/CenteredPanel";
 import {
   Button,
   Collapse,
+  DropdownMenu,
   DropdownPanel,
   IconButton,
   MenuActionItem,
   MenuGroupLabel,
-  MenuMoreOptions,
   Modal,
   ModalFooterActions,
   Toast,
@@ -283,13 +283,9 @@ export function VaultListScreen() {
     setGroupDraftHidden,
     deleteGroup,
     setDeleteGroup,
-    groupFormError,
-    setGroupFormError,
-    groupBusy,
     insets,
     appHeaderHeight,
     groupsRef,
-    groupBusyGenRef,
     sortMode,
     sortDirection,
     viewMode,
@@ -351,9 +347,11 @@ export function VaultListScreen() {
     blockColumns,
     listData,
     blockCellWidth,
-    displayNameMessage,
+    dropLateGroupList,
+    groupSave,
+    groupDelete,
     applyListedIfCurrent,
-    runWithGroupBusy,
+    runGroupChange,
     persistRootOrders,
     persistDataFolderOrders,
     assignVaultToGroupByDrag,
@@ -464,13 +462,10 @@ export function VaultListScreen() {
       if (group) {
         const nextGroup = reorderGroupedVaults(group, action.draggedVaultId, action.targetVaultId);
         setGroups((current) => current.map((g) => (g.id === group.id ? nextGroup : g)));
-        void runWithGroupBusy(
-          async (generation) => {
-            await vaultGroupService.reorderVaults(group.id, nextGroup.vaults);
-            await applyListedIfCurrent(generation);
-          },
-          { ui: false },
-        ).catch(() => undefined);
+        void runGroupChange(async (generation) => {
+          await vaultGroupService.reorderVaults(group.id, nextGroup.vaults);
+          await applyListedIfCurrent(generation);
+        }).catch(() => undefined);
       }
       clearDrag();
       return;
@@ -721,7 +716,6 @@ export function VaultListScreen() {
     setGroupDraftGroupedVaultSort(group.vaultSort);
     setGroupDraftGroupedVaultSortDirection(group.vaultSortDirection);
     setGroupDraftHidden(group.hidden);
-    setGroupFormError(null);
   };
 
   const renderUngroupDrop = (groupId: string, opts?: { fullWidth?: boolean }) => {
@@ -846,7 +840,7 @@ export function VaultListScreen() {
           {showGroupSettings ? (
             // The group's Settings menu, as a vault row's gear opens its own.
             <View style={[styles.groupHeaderSide, { paddingVertical: rowPaddingY }]}>
-              <DropdownPanel
+              <DropdownMenu
                 label={t("vault.group.open_settings")}
                 heading={t("action.settings")}
                 align="right"
@@ -854,24 +848,23 @@ export function VaultListScreen() {
                 trigger={
                   <IconButton label={t("vault.group.open_settings")} icon="settings" size={18} />
                 }
-              >
-                <MenuActionItem
-                  icon="settings"
-                  label={t("vault.group.settings.title")}
-                  onPress={() => openGroupSettings(pack.group)}
-                />
-                <MenuMoreOptions>
-                  <MenuActionItem
-                    icon="trash"
-                    label={t("vault.group.settings.delete_entry")}
-                    danger
-                    onPress={() => {
-                      setGroupFormError(null);
-                      setDeleteGroup(pack.group);
-                    }}
-                  />
-                </MenuMoreOptions>
-              </DropdownPanel>
+                items={[
+                  {
+                    id: "settings",
+                    icon: "settings",
+                    label: t("vault.group.settings.title"),
+                    onSelect: () => openGroupSettings(pack.group),
+                  },
+                  {
+                    id: "delete",
+                    icon: "trash",
+                    label: t("vault.group.settings.delete_entry"),
+                    danger: true,
+                    more: true,
+                    onSelect: () => setDeleteGroup(pack.group),
+                  },
+                ]}
+              />
             </View>
           ) : null}
         </View>
@@ -1202,9 +1195,8 @@ export function VaultListScreen() {
           <UprivWordmark height={26} style={styles.brand} />
           <View style={styles.headerActions}>
             {showHeaderMore ? (
-              <DropdownPanel
+              <DropdownMenu
                 label={t("app.menu.more")}
-                heading={t("app.menu.more")}
                 align="right"
                 minWidth={220}
                 trigger={
@@ -1215,41 +1207,48 @@ export function VaultListScreen() {
                     style={[styles.headerChromeBtn, { borderColor: colors.outlineVariant }]}
                   />
                 }
-              >
-                {visibleVaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open")
-                  .length > 1 ? (
-                  <MenuActionItem
-                    icon="lock"
-                    label={t("app.menu.lock_all_vaults")}
-                    onPress={() => lifecycle.closeAllOpenVaults()}
-                  />
-                ) : null}
-                <MenuActionItem
-                  icon="refresh"
-                  label={t("action.refresh")}
-                  disabled={refreshing}
-                  onPress={() => void refresh()}
-                />
-                <MenuActionItem
-                  icon="terminal"
-                  label={t("app.menu.view_logs")}
-                  onPress={() => setLogsOpen(true)}
-                />
-                <MenuActionItem
-                  icon="help"
-                  label={t("app.menu.help")}
-                  onPress={() => setHelpOpen(true)}
-                />
-                <MenuActionItem
-                  icon="info"
-                  label={t("app.menu.system_info")}
-                  onPress={() => setSystemInfoOpen(true)}
-                />
-              </DropdownPanel>
+                items={[
+                  ...(visibleVaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open")
+                    .length > 1
+                    ? [
+                        {
+                          id: "lock-all",
+                          icon: "lock" as const,
+                          label: t("app.menu.lock_all_vaults"),
+                          onSelect: () => lifecycle.closeAllOpenVaults(),
+                        },
+                      ]
+                    : []),
+                  {
+                    id: "refresh",
+                    icon: "refresh",
+                    label: t("action.refresh"),
+                    disabled: refreshing,
+                    onSelect: () => void refresh(),
+                  },
+                  {
+                    id: "logs",
+                    icon: "terminal",
+                    label: t("app.menu.view_logs"),
+                    onSelect: () => setLogsOpen(true),
+                  },
+                  {
+                    id: "help",
+                    icon: "help",
+                    label: t("app.menu.help"),
+                    onSelect: () => setHelpOpen(true),
+                  },
+                  {
+                    id: "system-info",
+                    icon: "info",
+                    label: t("app.menu.system_info"),
+                    onSelect: () => setSystemInfoOpen(true),
+                  },
+                ]}
+              />
             ) : null}
-            <DropdownPanel
+            <DropdownMenu
               label={t("action.settings")}
-              heading={t("action.settings")}
               align="right"
               minWidth={220}
               trigger={
@@ -1260,65 +1259,69 @@ export function VaultListScreen() {
                   style={[styles.headerChromeBtn, { borderColor: colors.outlineVariant }]}
                 />
               }
-            >
-              <MenuActionItem
-                icon="settings"
-                label={t("app.menu.system_settings")}
-                onPress={() => {
-                  if (dataFolderDirty || groupsDirty) {
-                    show(
-                      t(
-                        groupsDirty
-                          ? "toast.groups_surface_blocked_dirty"
-                          : "toast.data_folder_blocked_dirty",
-                      ),
-                    );
-                    return;
-                  }
-                  setDataFolderOpen(false);
-                  setGroupsOpen(false);
-                  setSettingsOpen(true);
-                }}
-              />
-              <MenuActionItem
-                icon="layers"
-                label={t("app.menu.groups")}
-                onPress={() => {
-                  if (settingsDirty || dataFolderDirty) {
-                    show(
-                      t(
-                        dataFolderDirty
-                          ? "toast.data_folder_blocked_dirty"
-                          : "toast.settings_surface_blocked_dirty",
-                      ),
-                    );
-                    return;
-                  }
-                  setSettingsOpen(false);
-                  setDataFolderOpen(false);
-                  setGroupsOpen(true);
-                }}
-              />
-              <MenuActionItem
-                icon="folder"
-                label={t("app.menu.data_folder")}
-                onPress={() => {
-                  if (settingsDirty || groupsDirty) {
-                    show(
-                      t(
-                        groupsDirty
-                          ? "toast.groups_surface_blocked_dirty"
-                          : "toast.settings_surface_blocked_dirty",
-                      ),
-                    );
-                    return;
-                  }
-                  setSettingsOpen(false);
-                  setGroupsOpen(false);
-                  setDataFolderOpen(true);
-                }}
-              />
-            </DropdownPanel>
+              items={[
+                {
+                  id: "system-settings",
+                  icon: "settings",
+                  label: t("app.menu.system_settings"),
+                  onSelect: () => {
+                    if (dataFolderDirty || groupsDirty) {
+                      show(
+                        t(
+                          groupsDirty
+                            ? "toast.groups_surface_blocked_dirty"
+                            : "toast.data_folder_blocked_dirty",
+                        ),
+                      );
+                      return;
+                    }
+                    setDataFolderOpen(false);
+                    setGroupsOpen(false);
+                    setSettingsOpen(true);
+                  },
+                },
+                {
+                  id: "groups",
+                  icon: "layers",
+                  label: t("app.menu.groups"),
+                  onSelect: () => {
+                    if (settingsDirty || dataFolderDirty) {
+                      show(
+                        t(
+                          dataFolderDirty
+                            ? "toast.data_folder_blocked_dirty"
+                            : "toast.settings_surface_blocked_dirty",
+                        ),
+                      );
+                      return;
+                    }
+                    setSettingsOpen(false);
+                    setDataFolderOpen(false);
+                    setGroupsOpen(true);
+                  },
+                },
+                {
+                  id: "data-folder",
+                  icon: "folder",
+                  label: t("app.menu.data_folder"),
+                  onSelect: () => {
+                    if (settingsDirty || groupsDirty) {
+                      show(
+                        t(
+                          groupsDirty
+                            ? "toast.groups_surface_blocked_dirty"
+                            : "toast.settings_surface_blocked_dirty",
+                        ),
+                      );
+                      return;
+                    }
+                    setSettingsOpen(false);
+                    setGroupsOpen(false);
+                    setDataFolderOpen(true);
+                  },
+                },
+              ]}
+            />
           </View>
         </View>
       </StickyAppHeader>
@@ -1490,42 +1493,49 @@ export function VaultListScreen() {
         titleIcon="trash"
         contextTitle={deleteGroup?.displayName}
         panelClassName="max-w-md"
-        onClose={() => {
-          if (!groupBusy) setDeleteGroup(null);
-        }}
+        onClose={() => setDeleteGroup(null)}
         footer={
-          <ModalFooterActions layout="dialog">
-            <Button
-              label={t("action.cancel")}
-              variant="ghost"
-              disabled={groupBusy}
-              onPress={() => setDeleteGroup(null)}
-            />
-            <Button
-              label={t("vault.group.settings.delete")}
-              variant="danger"
-              disabled={!deleteGroup || groupBusy}
-              onPress={() => {
-                if (!deleteGroup || groupBusy) return;
-                void runWithGroupBusy(async (generation) => {
-                  await vaultGroupService.delete(deleteGroup.id);
-                  await applyListedIfCurrent(generation);
-                  if (generation !== groupBusyGenRef.current) return;
-                  setDeleteGroup(null);
-                }).catch(() => undefined);
-              }}
-            />
-          </ModalFooterActions>
+          <View style={styles.footerCol}>
+            {groupDelete.failure ? (
+              <Text
+                accessibilityRole="alert"
+                style={[typography.caption, { color: colors.onErrorContainer }]}
+              >
+                {groupDelete.failure}
+              </Text>
+            ) : null}
+            <ModalFooterActions layout="dialog">
+              <Button
+                label={t("action.cancel")}
+                variant="ghost"
+                onPress={() => setDeleteGroup(null)}
+              />
+              <Button
+                label={t("vault.group.settings.delete")}
+                variant="danger"
+                disabled={!deleteGroup || groupDelete.busy}
+                onPress={() => {
+                  if (!deleteGroup) return;
+                  groupDelete.run(
+                    () =>
+                      runGroupChange(
+                        async (generation) => {
+                          await vaultGroupService.delete(deleteGroup.id);
+                          await applyListedIfCurrent(generation);
+                        },
+                        { notify: false },
+                      ),
+                    t("toast.group_deleted", { name: deleteGroup.displayName }),
+                  );
+                }}
+              />
+            </ModalFooterActions>
+          </View>
         }
       >
         <View style={{ gap: spacing.sm }}>
           <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_help")}</Text>
           <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_confirm")}</Text>
-          {groupFormError ? (
-            <Text style={[typography.caption, { color: colors.onErrorContainer }]}>
-              {groupFormError}
-            </Text>
-          ) : null}
         </View>
       </Modal>
 
@@ -1536,50 +1546,53 @@ export function VaultListScreen() {
         titleIcon="layers"
         contextTitle={settingsGroup?.displayName}
         panelClassName="max-w-3xl"
-        onClose={() => {
-          setSettingsGroup(null);
-          setGroupFormError(null);
-        }}
+        onClose={() => setSettingsGroup(null)}
         footer={
-          <ModalFooterActions layout="dialog">
-            <Button
-              label={t("action.cancel")}
-              variant="ghost"
-              disabled={groupBusy}
-              onPress={() => {
-                setSettingsGroup(null);
-                setGroupFormError(null);
-              }}
-            />
-            <Button
-              label={t("vault.group.settings.save")}
-              variant="primary"
-              disabled={groupBusy}
-              onPress={() => {
-                if (!settingsGroup || groupBusy) return;
-                const name = normalizeStoredName(groupDraftName);
-                const validation = validateDisplayName(name);
-                if (validation) {
-                  setGroupFormError(displayNameMessage(validation));
-                  return;
-                }
-                void runWithGroupBusy(async (generation) => {
-                  await vaultGroupService.update({
-                    id: settingsGroup.id,
-                    displayName: name,
-                    order: groupDraftOrder,
-                    vaults: groupDraftGroupedVaults,
-                    vaultSort: groupDraftGroupedVaultSort,
-                    vaultSortDirection: groupDraftGroupedVaultSortDirection,
-                    hidden: groupDraftHidden,
-                  });
-                  await applyListedIfCurrent(generation);
-                  if (generation !== groupBusyGenRef.current) return;
-                  setSettingsGroup(null);
-                }).catch(() => undefined);
-              }}
-            />
-          </ModalFooterActions>
+          <View style={styles.footerCol}>
+            {groupSave.failure ? (
+              <Text
+                accessibilityRole="alert"
+                style={[typography.caption, { color: colors.onErrorContainer }]}
+              >
+                {groupSave.failure}
+              </Text>
+            ) : null}
+            <ModalFooterActions layout="dialog">
+              <Button
+                label={t("action.cancel")}
+                variant="ghost"
+                onPress={() => setSettingsGroup(null)}
+              />
+              <Button
+                label={t("vault.group.settings.save")}
+                variant="primary"
+                disabled={groupSave.busy || validateDisplayName(groupDraftName) !== null}
+                onPress={() => {
+                  if (!settingsGroup) return;
+                  const name = normalizeStoredName(groupDraftName);
+                  groupSave.run(
+                    () =>
+                      runGroupChange(
+                        async (generation) => {
+                          await vaultGroupService.update({
+                            id: settingsGroup.id,
+                            displayName: name,
+                            order: groupDraftOrder,
+                            vaults: groupDraftGroupedVaults,
+                            vaultSort: groupDraftGroupedVaultSort,
+                            vaultSortDirection: groupDraftGroupedVaultSortDirection,
+                            hidden: groupDraftHidden,
+                          });
+                          await applyListedIfCurrent(generation);
+                        },
+                        { notify: false },
+                      ),
+                    t("toast.group_saved", { name }),
+                  );
+                }}
+              />
+            </ModalFooterActions>
+          </View>
         }
       >
         <View style={{ gap: spacing.sm }}>
@@ -1590,27 +1603,16 @@ export function VaultListScreen() {
               maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
               autoCorrect={false}
               spellCheck={false}
-              onChangeText={(value) => {
-                setGroupDraftName(value);
-                setGroupFormError(null);
-              }}
+              onChangeText={setGroupDraftName}
               style={styles.groupInput}
             />
             <DisplayNameFieldError name={groupDraftName} />
-            {groupFormError ? (
-              <Text style={[typography.caption, { color: colors.onErrorContainer }]}>
-                {groupFormError}
-              </Text>
-            ) : null}
             <FieldLabel>{t("vault.group.settings.order")}</FieldLabel>
             <FieldHint>{t("vault.group.settings.order_help")}</FieldHint>
             <IntegerInput
               min={0}
               value={groupDraftOrder}
-              onChange={(order) => {
-                setGroupDraftOrder(order);
-                setGroupFormError(null);
-              }}
+              onChange={setGroupDraftOrder}
               style={styles.groupInput}
             />
             <FieldLabel>{t("vault.list.sort.by_label")}</FieldLabel>
@@ -1655,7 +1657,7 @@ export function VaultListScreen() {
               hint={t("vault.group.settings.hidden_help")}
               value={groupDraftHidden}
               onValueChange={setGroupDraftHidden}
-              disabled={groupBusy}
+              disabled={groupSave.busy}
             />
           </SettingsAccordionSection>
 
@@ -1718,7 +1720,7 @@ export function VaultListScreen() {
         onDeleteNow={deleteNowRunning}
       />
 
-      <FileManagerLayer />
+      <FileManagerLayer vaults={vaults} />
 
       <AppSettingsModal
         open={settingsOpen}
@@ -1736,6 +1738,8 @@ export function VaultListScreen() {
         groups={groups}
         includeHidden={showHidden}
         onCreateGroup={handleCreateGroup}
+        onNotice={show}
+        onBusyTimeout={dropLateGroupList}
         onClose={() => setGroupsOpen(false)}
         onDirtyChange={setGroupsDirty}
       />
@@ -2002,6 +2006,7 @@ const styles = StyleSheet.create({
   groupInput: {
     marginTop: spacing.sm,
   },
+  footerCol: { gap: spacing.sm },
   memberPick: { paddingVertical: spacing.sm },
   blockRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   blockCellFill: { flex: 1, minWidth: 0 },

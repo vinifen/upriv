@@ -50,17 +50,16 @@ export interface ImportIntoJobEvents {
   ) => void;
   /**
    * It failed: before the unlock (a refused password, no room), or after it,
-   * with what got in sealed and the vault closed. `choice` is what its window
-   * chose, to open it again on a refused password.
+   * with what got in sealed and the vault closed.
    */
-  onFailed: (error: unknown, target: ImportIntoTarget, choice: ImportIntoChoice) => void;
+  onFailed: (error: unknown, target: ImportIntoTarget) => void;
   /** Stopped before the vault was unlocked: nothing changed. */
   onCancelled: (target: ImportIntoTarget) => void;
   /** Core refused the stop: every file is in, and the vault closes. */
   onStopRefused: (error: unknown, target: ImportIntoTarget) => void;
 }
 
-type Run = (target: ImportIntoTarget, input: ImportIntoInput, choice: ImportIntoChoice) => boolean;
+type Run = (target: ImportIntoTarget, input: ImportIntoInput) => boolean;
 
 /**
  * The import into a closed vault (`vault_import_into`): its walk, then its
@@ -81,7 +80,7 @@ export function useImportIntoJob(
   const eventsRef = useRef(events);
   eventsRef.current = events;
   /** What the running import was asked, kept out of render state since it holds the password. */
-  const askedRef = useRef<{ input: ImportIntoInput; choice: ImportIntoChoice } | null>(null);
+  const askedRef = useRef<ImportIntoInput | null>(null);
   /** The vault whose import runs; `null` once it settled. */
   const runningRef = useRef<string | null>(null);
   const runRef = useRef<Run>(() => false);
@@ -112,14 +111,14 @@ export function useImportIntoJob(
       if (!asked) return;
       const blocked = parseImportBlocked(error);
       if (!blocked) {
-        eventsRef.current.onFailed(error, target, asked.choice);
+        eventsRef.current.onFailed(error, target);
         return;
       }
-      const again = { ...asked.input, leaveOut: true };
+      const again = { ...asked, leaveOut: true };
       eventsRef.current.onBlocked(
         blocked,
         target,
-        blocked.whole ? null : () => runRef.current(target, again, asked.choice),
+        blocked.whole ? null : () => runRef.current(target, again),
       );
     },
     onCancelled: (target) => {
@@ -130,7 +129,7 @@ export function useImportIntoJob(
   });
 
   const run = useCallback<Run>(
-    (target, input, choice) => {
+    (target, input) => {
       const started = startJob(target, (id) => {
         runningRef.current = target.vaultId;
         const onBackup = (progress: JobProgress | null) => {
@@ -155,7 +154,7 @@ export function useImportIntoJob(
             commitBackup(null);
           });
       });
-      if (started) askedRef.current = { input, choice };
+      if (started) askedRef.current = input;
       return started;
     },
     [commitBackup, startJob, vaults],
@@ -166,17 +165,13 @@ export function useImportIntoJob(
   const importInto = useCallback(
     (target: ImportIntoTarget, choice: ImportIntoChoice, password: string): boolean => {
       const { source } = choice;
-      return run(
-        target,
-        {
-          password,
-          source: source.path,
-          ...(source.namedByPicker ? { name: source.name } : {}),
-          leaveOut: false,
-          backup: choice.backup,
-        },
-        choice,
-      );
+      return run(target, {
+        password,
+        source: source.path,
+        ...(source.namedByPicker ? { name: source.name } : {}),
+        leaveOut: false,
+        backup: choice.backup,
+      });
     },
     [run],
   );

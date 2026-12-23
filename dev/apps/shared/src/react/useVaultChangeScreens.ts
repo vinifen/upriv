@@ -15,22 +15,18 @@ import {
   formatBytes,
   insufficientRamText,
   KDF_CHANGE_PROGRESS_STAGES,
-  kdfChangeReportLines,
   kdfChoiceFromCost,
   leaveKdfChoice,
   PASSWORD_CHANGE_NO_BACKUP_PROGRESS_STAGES,
   PASSWORD_CHANGE_PROGRESS_STAGES,
   PASSWORD_FINISH_PROGRESS_STAGES,
-  passwordChangeReportLines,
   passwordChangeSpaceShort,
   STORAGE_CHANGE_PROGRESS_STAGES,
-  storageChangeReportLines,
   type ChangeKdfFieldsState,
   type ChangePasswordFieldsState,
   type ChangeStorageFieldsState,
   type JobProgressStage,
   type KdfCost,
-  type KeyChangeReportLine,
   type VaultDisplayStatus,
   type VaultSettingsAreaId,
   type VaultStorage,
@@ -74,8 +70,6 @@ export interface VaultChangeScreen {
   passwordFieldError: string | null;
   /** Any other failure of the last change, until the form is edited. */
   formError: string | null;
-  /** What the last change did, once it ended, while this screen shows it. */
-  report: string[] | null;
 }
 
 export interface PasswordChangeScreen extends VaultChangeScreen {
@@ -107,11 +101,6 @@ export interface StorageChangeScreen extends VaultChangeScreen {
   fields: ChangeStorageFieldsState | null;
   edit: (patch: Partial<ChangeStorageFieldsState>) => void;
 }
-
-/** A change was made for the vault the window shows: its copy of the settings follows. */
-export type VaultChangeMade =
-  | { area: "password"; vaultId: string }
-  | { area: "storage"; vaultId: string; storage: VaultStorage };
 
 export interface UseVaultChangeScreensOptions {
   open: boolean;
@@ -151,9 +140,8 @@ export interface UseVaultChangeScreensOptions {
   errorKey: (error: unknown) => I18nKey;
   /** A toast of the vault list. */
   notice: (message: string) => void;
-  /** An edit, and a change that ends while its screen shows, close the footer's confirmation. */
+  /** An edit, and a change that starts, close the footer's confirmation. */
   dismissConfirm: () => void;
-  onChanged?: (change: VaultChangeMade) => void;
 }
 
 export interface VaultChangeScreens {
@@ -172,13 +160,6 @@ interface ChangeFailure {
   onPasswordField: boolean;
 }
 
-/** What the last change of a screen did. */
-interface ChangeReport {
-  vaultId: string;
-  area: VaultChangeArea;
-  lines: string[];
-}
-
 function isChangeArea(area: VaultSettingsAreaId | null): area is VaultChangeArea {
   return area === "password" || area === "kdf" || area === "storage";
 }
@@ -190,10 +171,9 @@ function jobFor<J extends { vaultId: string }>(job: J | null, vaultId: string | 
 /**
  * The settings window's three change screens: Change password (and Finish),
  * Unlock effort, and Storage. Each takes the vault's password and starts a job
- * the vault list owns, so this keeps what outlives one render: each form,
- * the last failure and report, and the form of a change that runs or failed
- * when the window closes. The window draws the fields and the footer from
- * what it returns.
+ * the vault list owns, so this keeps what outlives one render: each form, the
+ * last failure, and the form of a change that runs or failed when the window
+ * closes. The window draws the fields and the footer from what it returns.
  */
 export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): VaultChangeScreens {
   const {
@@ -217,7 +197,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
   const [kdfFields, setKdfFields] = useState<ChangeKdfFieldsState | null>(null);
   const [storageFields, setStorageFields] = useState<ChangeStorageFieldsState | null>(null);
   const [failure, setFailure] = useState<ChangeFailure | null>(null);
-  const [report, setReport] = useState<ChangeReport | null>(null);
   const failureRef = useRef(failure);
   failureRef.current = failure;
 
@@ -254,7 +233,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
   useEffect(() => {
     if (open) return;
     setBackUpFirst(true);
-    setReport(null);
     if (!changeHoldsForm(null)) resetAll();
   }, [open, vaultId, changeHoldsForm, resetAll]);
 
@@ -274,17 +252,11 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     storageFields ?? (currentStorage ? { password: "", storage: currentStorage } : null);
 
   /**
-   * A change ended: the list owns it and its toast. A failure stays on its
-   * screen; a change made empties its form and, while its screen shows,
-   * reports what it did.
+   * A change ended. A failure stays on its screen with the form; one made or
+   * stopped empties the form, and the list closes the window with a toast.
    */
   const applyOutcome = useCallback(
-    (
-      id: string,
-      changeArea: VaultChangeArea,
-      error: unknown,
-      lines: KeyChangeReportLine[] | null,
-    ) => {
+    (id: string, changeArea: VaultChangeArea, error: unknown) => {
       const current = latest.current;
       if (error !== null) {
         const space = passwordChangeSpaceShort(error);
@@ -305,49 +277,24 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
       }
       setFailure(null);
       if (!current.open || current.vaultId === id) resetArea(changeArea);
-      if (!current.open || current.vaultId !== id || current.area !== changeArea) return;
-      current.dismissConfirm();
-      setReport(
-        lines
-          ? {
-              vaultId: id,
-              area: changeArea,
-              lines: lines.map((line) => current.t(line.key, line.params)),
-            }
-          : null,
-      );
     },
     [resetArea],
   );
 
-  /** A change made for the vault the window shows updates the window's settings. */
-  const reportChange = useCallback((change: VaultChangeMade) => {
-    const current = latest.current;
-    if (current.open && current.vaultId === change.vaultId) current.onChanged?.(change);
-  }, []);
-
   const passwordOutcome = options.passwordChange.outcome;
   useEffect(() => {
-    if (!passwordOutcome) return;
-    const { vaultId: id, result, error } = passwordOutcome;
-    applyOutcome(id, "password", error, passwordChangeReportLines(passwordOutcome));
-    if (result) reportChange({ area: "password", vaultId: id });
-  }, [passwordOutcome, applyOutcome, reportChange]);
+    if (passwordOutcome) applyOutcome(passwordOutcome.vaultId, "password", passwordOutcome.error);
+  }, [passwordOutcome, applyOutcome]);
 
   const kdfOutcome = options.kdfChange.outcome;
   useEffect(() => {
-    if (!kdfOutcome) return;
-    // The new effort reaches the window through the list row.
-    applyOutcome(kdfOutcome.vaultId, "kdf", kdfOutcome.error, kdfChangeReportLines(kdfOutcome));
+    if (kdfOutcome) applyOutcome(kdfOutcome.vaultId, "kdf", kdfOutcome.error);
   }, [kdfOutcome, applyOutcome]);
 
   const storageOutcome = options.storageChange.outcome;
   useEffect(() => {
-    if (!storageOutcome) return;
-    const { vaultId: id, result, error } = storageOutcome;
-    applyOutcome(id, "storage", error, storageChangeReportLines(storageOutcome));
-    if (result) reportChange({ area: "storage", vaultId: id, storage: result.storage });
-  }, [storageOutcome, applyOutcome, reportChange]);
+    if (storageOutcome) applyOutcome(storageOutcome.vaultId, "storage", storageOutcome.error);
+  }, [storageOutcome, applyOutcome]);
 
   /** An edit clears the screen's failure, except a refused password while that field is not the one edited. */
   const clearFailureOnEdit = (changeArea: VaultChangeArea, passwordEdited: boolean) => {
@@ -364,7 +311,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
   /** A change started: the screen drops what the last one left, and the footer its question. */
   const started = () => {
     setFailure(null);
-    setReport(null);
     latest.current.dismissConfirm();
   };
 
@@ -374,8 +320,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     return {
       passwordFieldError: shown?.onPasswordField ? shown.message : null,
       failureMessage: shown && !shown.onPasswordField ? shown.message : null,
-      report:
-        report && report.vaultId === vaultId && report.area === changeArea ? report.lines : null,
     };
   };
 
@@ -435,7 +379,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     reset: resetPassword,
     passwordFieldError: passwordState.passwordFieldError,
     formError: passwordState.failureMessage,
-    report: passwordState.report,
     mode,
     fields: passwordFields,
     edit: (patch) => {
@@ -493,7 +436,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     reset: resetKdf,
     passwordFieldError: kdfState.passwordFieldError,
     formError: kdfState.failureMessage,
-    report: kdfState.report,
     current: currentKdf,
     fields: kdfForm,
     edit: (patch) => {
@@ -538,7 +480,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     reset: resetStorage,
     passwordFieldError: storageState.passwordFieldError,
     formError: storageState.failureMessage,
-    report: storageState.report,
     current: currentStorage,
     fields: storageForm,
     edit: (patch) => {

@@ -20,8 +20,6 @@ interface DataFolderConfirmFooterProps {
   primaryAction?: DataFolderConfirmAction;
   /** Shown above the primary when not confirming (e.g. folder inspect in progress). */
   idleStatusKey?: I18nKey;
-  /** Success line (e.g. Applied) — replaces idle/confirm copy while set. */
-  successKey?: I18nKey;
   /** First click — open the confirm step. */
   onRequestPrimary: () => void;
   /** Second click — run the side effects. */
@@ -44,7 +42,6 @@ export function DataFolderConfirmFooter({
   extraNotes = [],
   primaryAction = "continue",
   idleStatusKey,
-  successKey,
   onRequestPrimary,
   onConfirmPrimary,
   onCancelConfirm,
@@ -53,8 +50,8 @@ export function DataFolderConfirmFooter({
   const { t } = useTranslation();
   const primaryDisabled = busy || blocked;
   const isApply = primaryAction === "apply";
-  const showIdleStatus = !confirmOpen && !successKey && idleStatusKey != null;
-  const limit = useOperationLimit(busy && !successKey);
+  const showIdleStatus = !confirmOpen && idleStatusKey != null;
+  const limit = useOperationLimit(busy);
   const timedOutNotified = useRef(false);
 
   useEffect(() => {
@@ -70,11 +67,7 @@ export function DataFolderConfirmFooter({
   return (
     <div className="flex flex-col gap-3" aria-busy={showIdleStatus || busy || undefined}>
       <div className="text-sm" aria-live="polite">
-        {successKey ? (
-          <p className="text-vault-open" role="status">
-            {t(successKey)}
-          </p>
-        ) : confirmOpen ? (
+        {confirmOpen ? (
           <div className="space-y-1.5 text-on-surface-variant">
             <p>
               {t(

@@ -43,7 +43,7 @@ export function storageModeIsPlaintext(mode: StorageMode): boolean {
  * as open meanwhile.
  * `exporting` / `backing_up` / `changing_password` / `changing_kdf` / `changing_storage` /
  * `importing` / `deleting_backups` are closed-vault work.
- * `recovering` is Remove the folder wiping a leftover plain-text folder.
+ * `recovering` is Delete the folder wiping a leftover plain-text folder.
  * `deleting` is a delete of the vault running or waiting, or one that did
  * not finish; `deleting_backups` is a delete of its backups running or waiting.
  * The row names that work and open stays refused until it finishes.

@@ -4,12 +4,14 @@ import { Button, Checkbox, IconButton, Modal, ModalFooterActions } from "@/compo
 import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 import {
+  DELETE_MODE_I18N,
   UNCLAIMED_FILE_STANDING_I18N_KEYS,
   fileBaseName,
   formatBytes,
   formatIsoDate,
   getParentPath,
   unclaimedFileStanding,
+  type DeleteMode,
   type UnclaimedItem,
 } from "@upriv/shared";
 import {
@@ -54,6 +56,7 @@ export function UnclaimedFilesDialog({ fm, open }: { fm: FileManagerApi; open: b
         review.asking ? (
           <DeleteQuestion
             asking={review.asking}
+            overwrite={fm.overwrite}
             onCancel={review.cancelDelete}
             onConfirm={review.confirmDelete}
           />
@@ -312,10 +315,12 @@ const UnclaimedRow = memo(function UnclaimedRow({
 
 function DeleteQuestion({
   asking,
+  overwrite,
   onCancel,
   onConfirm,
 }: {
   asking: UnclaimedDeleteAsk;
+  overwrite: DeleteMode;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -337,7 +342,9 @@ function DeleteQuestion({
         <Text style={typography.bodyMuted}>
           {t("modal.file_manager.unclaimed.delete_irreversible")}
         </Text>
-        <Text style={typography.caption}>{t("modal.file_manager.delete.disk_note")}</Text>
+        <Text style={typography.caption}>
+          {t("modal.delete_mode.in_use", { mode: t(DELETE_MODE_I18N[overwrite].title) })}
+        </Text>
       </View>
       <ModalFooterActions layout="confirm">
         <Button label={t("action.delete")} variant="danger" onPress={onConfirm} />

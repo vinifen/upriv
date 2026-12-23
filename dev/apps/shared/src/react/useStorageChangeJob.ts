@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import type { StorageChangeResult, VaultStorage } from "../domain";
-import type { JobService, VaultSecurityService } from "../services";
+import { forgetVaultSettings, type JobService, type VaultSecurityService } from "../services";
 import { useCoreJob, type CoreJob } from "./useCoreJob";
 
 /** What a Storage change was started for. */
@@ -15,14 +15,10 @@ export type StorageChangeJob = CoreJob<StorageChangeTarget>;
 
 /** How a Storage change ended, as the list hands it to the settings window. */
 export interface StorageChangeOutcome extends StorageChangeTarget {
-  /** Grows with each outcome, so the same result twice still applies. */
+  /** Grows with each outcome, so the same failure twice still applies. */
   seq: number;
-  /** What the change stored; `null` when it failed or was stopped. */
-  result: StorageChangeResult | null;
-  /** `null` when it was made. */
+  /** `null` when it was made or stopped. */
   error: unknown;
-  /** Stopped before the index was written: the vault is as it was. */
-  stopped: boolean;
 }
 
 export interface StorageChangeJobEvents {
@@ -51,7 +47,11 @@ export function useStorageChangeJob(
     start: startJob,
     stop,
   } = useCoreJob<StorageChangeTarget, StorageChangeResult>(jobs, {
-    onDone: (result, target) => events.onChanged(result, target),
+    onDone: (result, target) => {
+      // The settings hold the storage value: the next window reads them again.
+      forgetVaultSettings(target.vaultId);
+      events.onChanged(result, target);
+    },
     onFailed: (error, target) => events.onFailed(error, target),
     onCancelled: (target) => events.onCancelled(target),
     onStopRefused: (error, target) => events.onStopRefused(error, target),

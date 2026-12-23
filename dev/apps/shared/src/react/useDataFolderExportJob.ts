@@ -6,8 +6,11 @@ import { useCoreJob, type CoreJob } from "./useCoreJob";
 /** The export in flight, with the choice of the data folder list it copies. */
 export type DataFolderExportJob = CoreJob<{ target: DataFolderExportTarget }>;
 
-/** The zip an export wrote, with the choice it copied. */
-export type DataFolderExportWritten = VaultPathWriteResult & { target: DataFolderExportTarget };
+/** Why the last export failed, with the choice it was copying. */
+export interface DataFolderExportFailure {
+  target: DataFolderExportTarget;
+  error: unknown;
+}
 
 export interface DataFolderExportJobEvents {
   onExported: (result: VaultPathWriteResult) => void;
@@ -24,26 +27,25 @@ export interface DataFolderExportJobEvents {
  * time and Stop; while it copies the data folder in use (every export on a
  * phone), every row refuses Open and new vaults wait.
  *
- * `written` is the last zip until another export starts or `clearWritten`
- * drops it: the Data folder window drops it when it opens and when it closes,
- * so its saved line belongs to the window that saw the export finish.
+ * `failure` is why the last export failed, until another one starts or
+ * `clearFailure` drops it: its card shows it while its Export panel stays open.
  */
 export function useDataFolderExportJob(
   service: DataFolderExportService | undefined,
   jobs: JobService,
   events: DataFolderExportJobEvents,
 ) {
-  const [written, setWritten] = useState<DataFolderExportWritten | null>(null);
+  const [failure, setFailure] = useState<DataFolderExportFailure | null>(null);
   const {
     job,
     start: startJob,
     stop,
   } = useCoreJob<{ target: DataFolderExportTarget }, VaultPathWriteResult>(jobs, {
-    onDone: (result, { target }) => {
-      setWritten({ ...result, target });
-      events.onExported(result);
+    onDone: (result) => events.onExported(result),
+    onFailed: (error, { target }) => {
+      setFailure({ target, error });
+      events.onFailed(error);
     },
-    onFailed: (error) => events.onFailed(error),
     onCancelled: () => events.onCancelled(),
     onStopRefused: (error) => events.onStopRefused(error),
   });
@@ -60,13 +62,13 @@ export function useDataFolderExportJob(
       const started = startJob({ target }, (id) =>
         service.exportTo(target.row, destDir, name, include, id),
       );
-      if (started) setWritten(null);
+      if (started) setFailure(null);
       return started;
     },
     [service, startJob],
   );
 
-  const clearWritten = useCallback(() => setWritten(null), []);
+  const clearFailure = useCallback(() => setFailure(null), []);
 
-  return { job, written, clearWritten, start, stop };
+  return { job, failure, clearFailure, start, stop };
 }

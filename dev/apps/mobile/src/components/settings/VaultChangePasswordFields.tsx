@@ -7,6 +7,7 @@ import {
 } from "@upriv/shared";
 import { useOptionalPasswordSettings } from "@/features/system/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
+import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
 import { View } from "react-native";
 import { PasswordWeaknessNotice } from "@/components/ui";
@@ -26,7 +27,7 @@ export function VaultChangePasswordFields({
   onChange,
   backUpFirst,
   onBackUpFirstChange,
-  weakness,
+  weaknesses,
   vaultText = [],
   passwordFieldError,
   error,
@@ -37,8 +38,8 @@ export function VaultChangePasswordFields({
   /** **Back up first**: on each time the window opens. */
   backUpFirst: boolean;
   onBackUpFirstChange: (on: boolean) => void;
-  /** What is wrong with the new password; `null` when nothing is. */
-  weakness: PasswordWeakness | null;
+  /** What is wrong with the new password; empty when nothing is. */
+  weaknesses: readonly PasswordWeakness[];
   /** Public text of this vault so generated passwords stay clear of it. */
   vaultText?: readonly string[];
   passwordFieldError?: string | null;
@@ -48,6 +49,7 @@ export function VaultChangePasswordFields({
 }) {
   const { t } = useTranslation();
   const passwordSettings = useOptionalPasswordSettings();
+  const currentPasswordRef = useOpeningFocus(fields.currentPassword);
   const [newRevealSignal, setNewRevealSignal] = useState(0);
   const passwordGen = useGeneratePassword({
     length: passwordSettings.generated_vault_length,
@@ -68,6 +70,7 @@ export function VaultChangePasswordFields({
       ) : null}
       <FieldLabel disabled={blocked}>{t("vault.change_password.current")}</FieldLabel>
       <PasswordInput
+        ref={currentPasswordRef}
         value={fields.currentPassword}
         disabled={blocked}
         invalid={Boolean(passwordFieldError)}
@@ -101,7 +104,7 @@ export function VaultChangePasswordFields({
         autoCorrect={false}
       />
       {passwordGen.failed ? <Warning>{t("action.generate_password_failed")}</Warning> : null}
-      <PasswordWeaknessNotice weakness={weakness} />
+      <PasswordWeaknessNotice weaknesses={weaknesses} />
       <FieldLabel disabled={blocked}>{t("vault.change_password.confirm")}</FieldLabel>
       <PasswordInput
         value={fields.confirmPassword}

@@ -142,9 +142,10 @@ pub struct PlainRecord {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum UnfinishedWork {
-    /// A `.zip` of `store/` or a `.7z`.
+    /// A `.zip` of `store/` or a `.7z` with a password.
     VaultExport,
-    /// A plain-text `.zip`: readable vault files, overwritten before removal.
+    /// A plain-text `.zip` or a `.7z` with no password: readable vault files,
+    /// overwritten before removal.
     PlainExport,
     BackupExport,
     DataFolderExport,

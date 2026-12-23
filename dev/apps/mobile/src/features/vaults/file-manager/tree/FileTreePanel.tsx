@@ -61,11 +61,11 @@ import { noteIdleActivity } from "@/lib/idleActivity";
 import {
   Button,
   Checkbox,
-  DropdownPanel,
+  DropdownMenu,
   ElapsedTime,
   IconButton,
   JobStopButton,
-  MenuActionItem,
+  type DropdownMenuItem,
   type DropdownPanelHandle,
 } from "@/components/ui";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
@@ -1273,6 +1273,99 @@ const FileTreeRow = memo(function FileTreeRow({
     );
   };
 
+  // No “open in terminal” on mobile — desktop-only (SDD §9.5).
+  const menuItems = (): DropdownMenuItem[] => {
+    const items: DropdownMenuItem[] = [];
+    if (isDirty) {
+      items.push({
+        id: "save",
+        icon: "save",
+        label: t("modal.file_manager.context.save"),
+        onSelect: () => actions.saveFile(path),
+      });
+    }
+    if (unsavedUnder > 0) {
+      items.push({
+        id: "save-all",
+        icon: "save",
+        label: t("modal.file_manager.context.save_all", { count: String(unsavedUnder) }),
+        onSelect: () => actions.saveAllUnder(path),
+      });
+    }
+    if (isFolder) {
+      items.push(
+        {
+          id: "new-file",
+          icon: "file",
+          label: t("modal.file_manager.context.new_file"),
+          onSelect: () => actions.createFile(parentForCreate),
+        },
+        {
+          id: "new-folder",
+          icon: "folder",
+          label: t("modal.file_manager.context.new_folder"),
+          onSelect: () => actions.createFolder(parentForCreate),
+        },
+      );
+    }
+    items.push(
+      {
+        id: "rename",
+        icon: "pencil",
+        label: t("modal.file_manager.context.rename"),
+        onSelect: () => actions.startRename(path),
+      },
+      {
+        id: "copy",
+        icon: "copy",
+        label: t("modal.file_manager.context.copy_path"),
+        more: true,
+        onSelect: copyPath,
+      },
+    );
+    if (folderMark === "none" || folderMark === "some") {
+      items.push({
+        id: "send-to-folder",
+        icon: "arrow-up",
+        label: t("modal.file_manager.context.send_to_folder"),
+        onSelect: () => actions.sendToFolder(path),
+      });
+    }
+    if (folderMark === "all" || folderMark === "some") {
+      items.push({
+        id: "remove-from-folder",
+        icon: "arrow-down",
+        label: t("modal.file_manager.context.remove_from_folder"),
+        onSelect: () => actions.removeFromFolder(path),
+      });
+    }
+    if (osFolderAvailable && folderMark !== "none") {
+      items.push({
+        id: "open-system",
+        icon: "file-manager",
+        label: t("modal.file_manager.context.show_in_unlocked_folder"),
+        onSelect: () => actions.openInSystemFileManager(path),
+      });
+    }
+    if (selectable) {
+      items.push({
+        id: "select",
+        icon: "list-rows",
+        label: t("modal.file_manager.context.select"),
+        onSelect: () => actions.startSelecting(path),
+      });
+    }
+    items.push({
+      id: "delete",
+      icon: "trash",
+      label: t("modal.file_manager.context.delete"),
+      danger: true,
+      more: true,
+      onSelect: () => actions.requestDelete(path),
+    });
+    return items;
+  };
+
   const iconColor =
     pathKind === "created"
       ? colors.vaultStatusOpen
@@ -1441,11 +1534,9 @@ const FileTreeRow = memo(function FileTreeRow({
         )}
       </View>
       {!isRenaming && !isPending && !isQueueSlot && !selecting ? (
-        // No “open in terminal” on mobile — desktop-only (SDD §9.5).
-        <DropdownPanel
+        <DropdownMenu
           ref={menuRef}
           label={name}
-          heading={name}
           align="right"
           minWidth={200}
           maxWidth={240}
@@ -1458,80 +1549,8 @@ const FileTreeRow = memo(function FileTreeRow({
               style={styles.rowMoreBtn}
             />
           }
-        >
-          {isDirty ? (
-            <MenuActionItem
-              icon="save"
-              label={t("modal.file_manager.context.save")}
-              onPress={() => actions.saveFile(path)}
-            />
-          ) : null}
-          {unsavedUnder > 0 ? (
-            <MenuActionItem
-              icon="save"
-              label={t("modal.file_manager.context.save_all", { count: String(unsavedUnder) })}
-              onPress={() => actions.saveAllUnder(path)}
-            />
-          ) : null}
-          {isFolder ? (
-            <>
-              <MenuActionItem
-                icon="file"
-                label={t("modal.file_manager.context.new_file")}
-                onPress={() => actions.createFile(parentForCreate)}
-              />
-              <MenuActionItem
-                icon="folder"
-                label={t("modal.file_manager.context.new_folder")}
-                onPress={() => actions.createFolder(parentForCreate)}
-              />
-            </>
-          ) : null}
-          <MenuActionItem
-            icon="pencil"
-            label={t("modal.file_manager.context.rename")}
-            onPress={() => actions.startRename(path)}
-          />
-          <MenuActionItem
-            icon="copy"
-            label={t("modal.file_manager.context.copy_path")}
-            onPress={copyPath}
-          />
-          {folderMark === "none" || folderMark === "some" ? (
-            <MenuActionItem
-              icon="arrow-up"
-              label={t("modal.file_manager.context.send_to_folder")}
-              onPress={() => actions.sendToFolder(path)}
-            />
-          ) : null}
-          {folderMark === "all" || folderMark === "some" ? (
-            <MenuActionItem
-              icon="arrow-down"
-              label={t("modal.file_manager.context.remove_from_folder")}
-              onPress={() => actions.removeFromFolder(path)}
-            />
-          ) : null}
-          {osFolderAvailable && folderMark !== "none" ? (
-            <MenuActionItem
-              icon="file-manager"
-              label={t("modal.file_manager.context.show_in_unlocked_folder")}
-              onPress={() => actions.openInSystemFileManager(path)}
-            />
-          ) : null}
-          {selectable ? (
-            <MenuActionItem
-              icon="list-rows"
-              label={t("modal.file_manager.context.select")}
-              onPress={() => actions.startSelecting(path)}
-            />
-          ) : null}
-          <MenuActionItem
-            icon="trash"
-            label={t("modal.file_manager.context.delete")}
-            danger
-            onPress={() => actions.requestDelete(path)}
-          />
-        </DropdownPanel>
+          items={menuItems()}
+        />
       ) : null}
     </View>
   );

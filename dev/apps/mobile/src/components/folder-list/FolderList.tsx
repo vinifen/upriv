@@ -4,11 +4,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   addRow,
-  deleteRow,
   deviceName,
   displayFolderRows,
   hasOtherDevices,
   moveRow,
+  removeRow,
   restoreRow,
   rowLabel,
   rowProblems,
@@ -23,9 +23,8 @@ import {
   type Selection,
 } from "@upriv/shared";
 import { useDeviceRegistry } from "@upriv/shared/react";
-import type { IconName } from "@/components/icons";
 import { useRevealFolder } from "@/components/RevealPathButton";
-import { Button, Collapse, MenuActionItem, MenuMoreOptions } from "@/components/ui";
+import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
@@ -43,33 +42,6 @@ import {
 import { problemKey } from "./problems";
 import { RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
-
-/** One extra action shown in a choice's ⋯ menu on this device. */
-export interface FolderChoiceAction {
-  id: string;
-  label: string;
-  icon?: IconName;
-  description?: string;
-  danger?: boolean;
-  disabled?: boolean;
-  selected?: boolean;
-  /** It waits under More options. */
-  more?: boolean;
-  onPress: () => void;
-}
-
-const choiceActionItem = (item: FolderChoiceAction) => (
-  <MenuActionItem
-    key={item.id}
-    icon={item.icon}
-    label={item.label}
-    description={item.description}
-    danger={item.danger}
-    disabled={item.disabled}
-    selected={item.selected}
-    onPress={item.onPress}
-  />
-);
 
 /** A choice a list always has, above its rows. */
 export interface FixedChoiceOption<F extends string> {
@@ -107,11 +79,11 @@ export interface FolderListProps<F extends string> {
   selectedFooter?: ReactNode;
   /** The choice in use now: it wears a badge. */
   inUse?: Selection<F> | null;
-  /** A row whose delete asks first, and the question. */
-  confirmDelete?: (row: FolderRow) => string | null;
+  /** A row whose removal asks first, and the question. */
+  confirmRemove?: (row: FolderRow) => string | null;
   /**
    * An open vault uses the row's folder: core keeps the row until that vault
-   * closes, so its delete and its folder wait; its name can still change.
+   * closes, so its removal and its folder wait; its name can still change.
    */
   rowInUse?: (row: FolderRow) => boolean;
   /**
@@ -131,12 +103,12 @@ export interface FolderListProps<F extends string> {
   /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
   choiceFooter?: (choice: Selection<F>) => ReactNode;
   /** Extra ⋯ menu items for this device's choices (shown after a row's own, or in a ⋯ menu on fixed choices). */
-  choiceActions?: (choice: Selection<F>) => FolderChoiceAction[];
+  choiceActions?: (choice: Selection<F>) => DropdownMenuItem[];
   /** Choice currently showing the caller's inline panel under its card (`null` when none). */
   openChoicePanel?: Selection<F> | null;
   /** Inline panel rendered inside a choice's card in a `Collapse`. */
   renderChoicePanel?: (choice: Selection<F>) => ReactNode;
-  /** Called when a row's own inline panel (Edit or Delete from list) opens. */
+  /** Called when a row's own inline panel (Edit, or the question of its removal) opens. */
   onRowPanelOpen?: () => void;
   /** Pick a folder on this phone: a storage-access grant, or `null` when cancelled. */
   pickFolder: (initial?: string) => Promise<string | null>;
@@ -151,10 +123,10 @@ export interface FolderListProps<F extends string> {
  * folder on the right at the bottom, so a picked folder lands right above
  * it. A failing folder hands over down the rows, then to the fixed choices.
  * A tap on a row selects it; its ⋯ menu sits outside that part and only acts
- * on the row, whose editor and delete question open under it. This phone's
- * folders are picked, never typed. With another device in the list, this
- * device's group shows under This device with its name, and the other
- * devices below it.
+ * on the row, whose editor and the question of its removal open under it.
+ * This phone's folders are picked, never typed. With another device in the
+ * list, this device's group shows under This device with its name, and the
+ * other devices below it.
  */
 export function FolderList<F extends string>({
   label,
@@ -169,7 +141,7 @@ export function FolderList<F extends string>({
   selectionAttention = false,
   selectedFooter = null,
   inUse = null,
-  confirmDelete,
+  confirmRemove,
   rowInUse,
   rowEditBlocked,
   markUnsaved = true,
@@ -240,11 +212,80 @@ export function FolderList<F extends string>({
     setAsking(null);
     if (editing === row.number) setEditing(null);
     if (openChoicePanel === row.number) onRowPanelOpen?.();
-    onChange(deleteRow(groups, hereId, row.number, policy, choiceDisabled));
+    onChange(removeRow(groups, hereId, row.number, policy, choiceDisabled));
   };
 
   const move = (row: FolderRow, by: -1 | 1) => {
     if (hereId) onChange(moveRow(groups, hereId, row.number, by, policy));
+  };
+
+  const rowItems = (row: FolderRow, index: number): DropdownMenuItem[] => {
+    const held = rowInUse?.(row) ?? false;
+    const blockedReason = rowEditBlocked?.(row) ?? null;
+    const location = reveal.locate(row.path);
+    const question = confirmRemove?.(row) ?? null;
+    return [
+      {
+        id: "edit",
+        label: t("folder_list.action.edit"),
+        icon: "pencil",
+        disabled: locked || blockedReason !== null,
+        description: blockedReason ?? undefined,
+        checked: editing === row.number,
+        onSelect: () => {
+          const next = editing === row.number ? null : row.number;
+          setEditing(next);
+          if (next !== null) {
+            setAsking(null);
+            onRowPanelOpen?.();
+          }
+        },
+      },
+      ...(location
+        ? [
+            {
+              id: "open",
+              label: t("action.open_folder"),
+              icon: "file-manager" as const,
+              onSelect: () => reveal.open(location),
+            },
+          ]
+        : []),
+      {
+        id: "up",
+        label: t("folder_list.action.move_up"),
+        icon: "arrow-up",
+        disabled: locked || blockedReason !== null || index === 0,
+        description: blockedReason ?? undefined,
+        onSelect: () => move(row, -1),
+      },
+      {
+        id: "down",
+        label: t("folder_list.action.move_down"),
+        icon: "arrow-down",
+        disabled: locked || blockedReason !== null || index === rows.length - 1,
+        description: blockedReason ?? undefined,
+        onSelect: () => move(row, 1),
+      },
+      {
+        id: "remove",
+        label: t("folder_list.action.remove"),
+        icon: "remove",
+        more: true,
+        disabled: locked || held || blockedReason !== null,
+        description: blockedReason ?? (held ? t("folder_list.row.in_use") : undefined),
+        onSelect: () => {
+          if (question) {
+            setAsking(row.number);
+            setEditing(null);
+            onRowPanelOpen?.();
+          } else {
+            remove(row);
+          }
+        },
+      },
+      ...(choiceActions?.(row.number) ?? []),
+    ];
   };
 
   return (
@@ -305,12 +346,7 @@ export function FolderList<F extends string>({
               {fixedActions.length > 0 ? (
                 <View style={styles.top}>
                   {radio}
-                  <RowMenu name={option.title}>
-                    {fixedActions.filter((item) => !item.more).map(choiceActionItem)}
-                    <MenuMoreOptions alone={fixedActions.every((item) => item.more)}>
-                      {fixedActions.filter((item) => item.more).map(choiceActionItem)}
-                    </MenuMoreOptions>
-                  </RowMenu>
+                  <RowMenu name={option.title} items={fixedActions} />
                 </View>
               ) : (
                 radio
@@ -366,10 +402,7 @@ export function FolderList<F extends string>({
           const radioLocked = locked || (choiceDisabled?.(row.number) ?? false);
           const problem = problems.get(row.number) ?? null;
           const held = rowInUse?.(row) ?? false;
-          const blockedReason = rowEditBlocked?.(row) ?? null;
-          const question = confirmDelete?.(row) ?? null;
-          const location = reveal.locate(row.path);
-          const rowActions = choiceActions?.(row.number) ?? [];
+          const blocked = rowEditBlocked != null && rowEditBlocked(row) !== null;
           const extraFooter = choiceFooter?.(row.number) ?? null;
           return (
             <View
@@ -416,66 +449,7 @@ export function FolderList<F extends string>({
                     ) : null}
                   </RowText>
                 </Pressable>
-                <RowMenu name={name}>
-                  <MenuActionItem
-                    icon="pencil"
-                    label={t("folder_list.action.edit")}
-                    description={blockedReason ?? undefined}
-                    disabled={locked || blockedReason !== null}
-                    selected={editing === row.number}
-                    onPress={() => {
-                      const next = editing === row.number ? null : row.number;
-                      setEditing(next);
-                      if (next !== null) {
-                        setAsking(null);
-                        onRowPanelOpen?.();
-                      }
-                    }}
-                  />
-                  {location ? (
-                    <MenuActionItem
-                      icon="file-manager"
-                      label={t("action.open_folder")}
-                      onPress={() => reveal.open(location)}
-                    />
-                  ) : null}
-                  <MenuActionItem
-                    icon="arrow-up"
-                    label={t("folder_list.action.move_up")}
-                    description={blockedReason ?? undefined}
-                    disabled={locked || blockedReason !== null || index === 0}
-                    onPress={() => move(row, -1)}
-                  />
-                  <MenuActionItem
-                    icon="arrow-down"
-                    label={t("folder_list.action.move_down")}
-                    description={blockedReason ?? undefined}
-                    disabled={locked || blockedReason !== null || index === rows.length - 1}
-                    onPress={() => move(row, 1)}
-                  />
-                  {rowActions.filter((item) => !item.more).map(choiceActionItem)}
-                  <MenuMoreOptions>
-                    <MenuActionItem
-                      icon="trash"
-                      label={t("folder_list.action.delete")}
-                      description={
-                        blockedReason ?? (held ? t("folder_list.row.in_use") : undefined)
-                      }
-                      danger
-                      disabled={locked || held || blockedReason !== null}
-                      onPress={() => {
-                        if (question) {
-                          setAsking(row.number);
-                          setEditing(null);
-                          onRowPanelOpen?.();
-                        } else {
-                          remove(row);
-                        }
-                      }}
-                    />
-                    {rowActions.filter((item) => item.more).map(choiceActionItem)}
-                  </MenuMoreOptions>
-                </RowMenu>
+                <RowMenu name={name} items={rowItems(row, index)} />
               </View>
               {checked && selectedFooter && !problem ? (
                 <View style={[styles.inset, styles.selectedFooter]}>{selectedFooter}</View>
@@ -484,14 +458,14 @@ export function FolderList<F extends string>({
               <Collapse open={asking === row.number}>
                 <View style={styles.inset}>
                   <RowConfirm
-                    question={question ?? ""}
-                    confirmLabel={t("folder_list.action.delete")}
+                    question={confirmRemove?.(row) ?? ""}
+                    confirmLabel={t("folder_list.action.remove")}
                     onConfirm={() => remove(row)}
                     onCancel={() => setAsking(null)}
                   />
                 </View>
               </Collapse>
-              {hereId && !locked && !held && !blockedReason ? (
+              {hereId && !locked && !held && !blocked ? (
                 <ConfirmFolder
                   key={row.path}
                   path={row.path}

@@ -4,12 +4,14 @@ import { Button, IconButton, Modal, PathLine } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useRevealWhen } from "@/hooks/useRevealWhen";
 import {
+  DELETE_MODE_I18N,
   UNCLAIMED_FILE_STANDING_I18N_KEYS,
   fileBaseName,
   formatBytes,
   formatIsoDate,
   getParentPath,
   unclaimedFileStanding,
+  type DeleteMode,
   type UnclaimedItem,
 } from "@upriv/shared";
 import {
@@ -128,7 +130,7 @@ export function UnclaimedFilesDialog({ fm, open }: { fm: FileManagerApi; open: b
               ref={confirmRef}
               className="mt-4 space-y-3 rounded-xl bg-surface-container px-4 py-4"
             >
-              <DeleteQuestion asking={review.asking} />
+              <DeleteQuestion asking={review.asking} overwrite={fm.overwrite} />
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" size="sm" onClick={review.cancelDelete}>
                   {t("action.cancel")}
@@ -348,7 +350,13 @@ const UnclaimedRow = memo(function UnclaimedRow({
   );
 });
 
-function DeleteQuestion({ asking }: { asking: UnclaimedDeleteAsk }) {
+function DeleteQuestion({
+  asking,
+  overwrite,
+}: {
+  asking: UnclaimedDeleteAsk;
+  overwrite: DeleteMode;
+}) {
   const { t } = useTranslation();
   const count = asking.names.length;
   const size = formatBytes(asking.bytes);
@@ -366,7 +374,7 @@ function DeleteQuestion({ asking }: { asking: UnclaimedDeleteAsk }) {
         {t("modal.file_manager.unclaimed.delete_irreversible")}
       </p>
       <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
-        {t("modal.file_manager.delete.disk_note")}
+        {t("modal.delete_mode.in_use", { mode: t(DELETE_MODE_I18N[overwrite].title) })}
       </p>
     </div>
   );

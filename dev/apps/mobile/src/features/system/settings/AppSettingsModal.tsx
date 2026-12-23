@@ -16,6 +16,7 @@ import {
   SUPPORTED_LOCALES,
   appListChanges,
   appSettingsEqual,
+  catalogTranslator,
   generatedPasswordEntropyBits,
   holdsTooNew,
   isRpcError,
@@ -31,16 +32,10 @@ import {
 } from "@upriv/shared";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useTranslation, type I18nKey } from "@/i18n";
+import { loadMobileLocaleSync } from "@/i18n/loadMobileLocale";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import {
-  Button,
-  Modal,
-  ModalFooterActions,
-  Select,
-  Toast,
-  type SelectOption,
-} from "@/components/ui";
+import { Button, Modal, ModalFooterActions, Select, type SelectOption } from "@/components/ui";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
 import {
   AppBackupsSection,
@@ -57,12 +52,10 @@ import {
   hereDevice,
   useDeviceInfo,
   useOperationLimit,
-  useToast,
   useDataFolderIntegrityClose,
 } from "@upriv/shared/react";
 import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 
-const SAVED_INDICATOR_MS = 1500;
 const THEMES: UiTheme[] = ["dark", "neutral", "light"];
 
 interface AppSettingsModalProps {
@@ -72,8 +65,8 @@ interface AppSettingsModalProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** A vault is open: this device's unlocked folders keep their rows and choice. */
   hasOpenVault?: boolean;
-  /** List toast. A save keeps running after the window closes and reports here. */
-  onNotice?: (message: string) => void;
+  /** List toast: what a save did, and why one failed after this window closed. */
+  onNotice: (message: string, durationMs?: number) => void;
   /** A vault's display name, by id, for the save's toasts. */
   vaultName?: (vaultId: string) => string;
 }
@@ -100,20 +93,8 @@ export function AppSettingsModal({
 }: AppSettingsModalProps) {
   const { t, locale } = useTranslation();
   const { colors, typography } = useTheme();
-  const { toast, show, dismiss } = useToast();
   const openRef = useRef(open);
   openRef.current = open;
-  const onNoticeRef = useRef(onNotice);
-  onNoticeRef.current = onNotice;
-  /** The window's own toast while it shows; the list's once it closed. */
-  const notice = useCallback(
-    (message: string) => {
-      const report = onNoticeRef.current;
-      if (!openRef.current && report) report(message);
-      else show(message);
-    },
-    [show],
-  );
   const dataFolderService = useDataFolderService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const settingsTooNew = holdsTooNew(useTooNew(), "settings");
@@ -131,15 +112,13 @@ export function AppSettingsModal({
   const [draftShowHiddenVaultsSession, setDraftShowHiddenVaultsSession] = useState(false);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [savedVisible, setSavedVisible] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [resolveFailure, setResolveFailure] = useState<unknown>(null);
   /**
-   * The settings as the window opened, or as the last save left them. A save
-   * sends the lists' change from here, so a switch core made meanwhile stays.
+   * The settings as the window opened. A save sends the lists' change from
+   * here, so a switch core made meanwhile stays.
    */
   const [baseline, setBaseline] = useState<AppSettingsConfig | null>(null);
-  const savedHideRef = useRef<ReturnType<typeof setTimeout>>();
   const openedSessionRef = useRef(false);
   const commitSaveLock = useRef(false);
   /** Bumped only when a save runs past `OPERATION_LIMIT_MS`; closing never drops a result. */
@@ -213,7 +192,6 @@ export function AppSettingsModal({
       setDraftShowHiddenVaultsSession(showHiddenVaultsSession);
       setSaveConfirmOpen(false);
       setDiscardConfirmOpen(false);
-      setSavedVisible(false);
     }
   }, [open, showHiddenVaultsSession]);
 
@@ -221,16 +199,20 @@ export function AppSettingsModal({
     if (!isDirty) setSaveConfirmOpen(false);
   }, [isDirty]);
 
-  useEffect(() => () => clearTimeout(savedHideRef.current), []);
-
   useEffect(() => {
     if (!saveLimit.timedOut || !saveBusy) return;
     saveBusyGen.current += 1;
     commitSaveLock.current = false;
     setSaveBusy(false);
-    setPendingSave(null);
-    notice(t("error.operation_timed_out"));
-  }, [saveLimit.timedOut, saveBusy, notice, t]);
+    const failure = t("error.operation_timed_out");
+    setPendingSave((current) => (current ? { ...current, failure } : current));
+    if (!openRef.current) onNotice(failure);
+  }, [saveLimit.timedOut, saveBusy, onNotice, t]);
+
+  /** An edit: why the last save failed no longer fits what the window shows. */
+  const clearSaveFailure = useCallback(() => {
+    setPendingSave((current) => (current && current.failure !== null ? null : current));
+  }, []);
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -245,6 +227,7 @@ export function AppSettingsModal({
     <S extends keyof AppSettingsConfig>(section: S, patch: Partial<AppSettingsConfig[S]>) => {
       setDiscardConfirmOpen(false);
       setSaveConfirmOpen(false);
+      clearSaveFailure();
       setDraft((current) =>
         current
           ? {
@@ -254,14 +237,18 @@ export function AppSettingsModal({
           : current,
       );
     },
-    [],
+    [clearSaveFailure],
   );
 
-  const setDraftHiddenSession = useCallback((value: boolean) => {
-    setDiscardConfirmOpen(false);
-    setSaveConfirmOpen(false);
-    setDraftShowHiddenVaultsSession(value);
-  }, []);
+  const setDraftHiddenSession = useCallback(
+    (value: boolean) => {
+      setDiscardConfirmOpen(false);
+      setSaveConfirmOpen(false);
+      clearSaveFailure();
+      setDraftShowHiddenVaultsSession(value);
+    },
+    [clearSaveFailure],
+  );
 
   const handleClose = () => {
     setSaveConfirmOpen(false);
@@ -307,6 +294,7 @@ export function AppSettingsModal({
   const handleDiscardAndClose = () => {
     setDraft(settings);
     setDraftShowHiddenVaultsSession(showHiddenVaultsSession);
+    clearSaveFailure();
     handleClose();
   };
 
@@ -337,6 +325,9 @@ export function AppSettingsModal({
     // This device's unlocked folders keep their rows while a vault is open (`no_open_session`).
     const lists = appListChanges(listBase, normalized, hereId, { unlockedHere: hasOpenVault });
     const showHidden = draftShowHiddenVaultsSession;
+    // What the save did reads in the language it leaves the app in.
+    const inSaved = catalogTranslator(loadMobileLocaleSync(normalized.ui.locale));
+    dismissFooterConfirm();
     setSaveBusy(true);
     setPendingSave({ config: normalized, showHidden, failure: null });
     let failure: string | null = null;
@@ -345,30 +336,20 @@ export function AppSettingsModal({
       try {
         if (!appSettingsEqual(normalized, listBase)) {
           const saved = await replaceSettings(normalized, { lists });
-          left = listsSavedNotice(saved, t, vaultName);
+          left = listsSavedNotice(saved, inSaved, vaultName);
           if (generation !== saveBusyGen.current) {
-            if (left) notice(left);
+            if (left) onNotice(left);
             return;
-          }
-          if (openRef.current) {
-            setDraft(normalized);
-            setBaseline(normalized);
           }
         }
         if (generation !== saveBusyGen.current) return;
         setShowHiddenVaultsSession(showHidden);
-        if (!openRef.current) {
-          notice([t("modal.app_settings.saved_closed"), left].filter(Boolean).join(" "));
-          return;
-        }
-        if (left) notice(left);
-        setSavedVisible(true);
-        clearTimeout(savedHideRef.current);
-        savedHideRef.current = setTimeout(() => setSavedVisible(false), SAVED_INDICATOR_MS);
-        setSaveConfirmOpen(false);
+        if (openRef.current) onClose();
+        const done = inSaved("modal.app_settings.saved_closed");
+        if (left) onNotice(`${done} ${left}`, 8000);
+        else onNotice(done);
       } catch (error) {
         if (generation !== saveBusyGen.current) return;
-        setSaveConfirmOpen(false);
         if (shouldBumpDataFolderEpoch(error)) {
           // Context already toasted + bumped Gate epoch; dismiss so the Gate's list is usable.
           setDraft(settings);
@@ -380,7 +361,7 @@ export function AppSettingsModal({
             ? APP_SETTINGS_ERROR_I18N_KEYS.INVALID_REQUEST
             : APP_SETTINGS_ERROR_I18N_KEYS.SAVE_FAILED;
         failure = t(mobileErrorI18nKey(error, fallback));
-        notice(failure);
+        if (!openRef.current) onNotice(failure);
       } finally {
         if (generation === saveBusyGen.current) {
           commitSaveLock.current = false;
@@ -399,10 +380,6 @@ export function AppSettingsModal({
     <Text style={typography.bodyMuted}>{t("modal.settings.discard_confirm")}</Text>
   ) : saveConfirmOpen ? (
     <Text style={typography.bodyMuted}>{t("modal.app_settings.save_confirm")}</Text>
-  ) : savedVisible ? (
-    <Text style={[typography.body, { color: colors.vaultStatusOpen }]}>
-      {t("modal.settings.saved")}
-    </Text>
   ) : saveBusy && saveLimit.visible ? (
     <Text style={typography.bodyMuted}>{t("modal.settings.saving")}</Text>
   ) : pendingSave?.failure ? (
@@ -455,102 +432,93 @@ export function AppSettingsModal({
   );
 
   return (
-    <>
-      <Modal
-        open={open}
-        title={t("modal.app_settings.title")}
-        titleIcon="settings"
-        onClose={requestClose}
-        panelClassName="max-w-3xl"
-        footer={settingsTooNew ? undefined : footer}
-      >
-        <View style={styles.content} {...dismissConfirmOnBodyTap}>
-          {settingsTooNew ? (
-            <Text
-              accessibilityRole="alert"
-              style={[typography.caption, { color: colors.onSurface }]}
-            >
-              {t("modal.app_settings.too_new")}
-            </Text>
-          ) : null}
-          {APP_SETTINGS_SECTIONS.map((sectionId) => (
-            <SettingsAccordionSection
-              key={sectionId}
-              title={t(`modal.app_settings.section.${sectionId}`)}
-              readOnly={settingsTooNew}
-            >
-              {sectionId === "language" ? (
-                <LanguageFields
-                  config={formConfig.ui}
-                  onChange={(patch) => patchDraft("ui", patch)}
-                />
-              ) : null}
-              {sectionId === "general" ? (
-                <GeneralFields
-                  config={formConfig.ui}
-                  onChange={(patch) => patchDraft("ui", patch)}
-                />
-              ) : null}
-              {sectionId === "passwords" ? (
-                <PasswordsFields
-                  config={formConfig.passwords}
-                  onChange={(patch) => patchDraft("passwords", patch)}
-                />
-              ) : null}
-              {sectionId === "unlocked_folders" ? (
-                <AppUnlockedFoldersSection
-                  config={formConfig.unlocked_folders}
-                  saved={listBase.unlocked_folders}
-                  here={here}
-                  lockedHint={
-                    hasOpenVault ? t("modal.app_settings.field.unlocked_folders.locked") : null
-                  }
-                  onChange={(patch) => patchDraft("unlocked_folders", patch)}
-                />
-              ) : null}
-              {sectionId === "backups" ? (
-                <AppBackupsSection
-                  config={formConfig.backups}
-                  saved={listBase.backups}
-                  here={here}
-                  onChange={(patch) => patchDraft("backups", patch)}
-                />
-              ) : null}
-              {sectionId === "vault_list" ? (
-                <VaultListFields
-                  config={formConfig.ui}
-                  onChange={(patch) => patchDraft("ui", patch)}
-                />
-              ) : null}
-              {sectionId === "groups" ? (
-                <GroupsPrefsFields
-                  config={formConfig.ui}
-                  onChange={(patch) => patchDraft("ui", patch)}
-                />
-              ) : null}
-              {sectionId === "logging" ? (
-                <LoggingFields
-                  config={formConfig.logging}
-                  locale={locale}
-                  onChange={(patch) => patchDraft("logging", patch)}
-                />
-              ) : null}
-              {sectionId === "hidden_vaults" ? (
-                <HiddenVaultsFields
-                  alwaysShowHiddenVaults={formConfig.ui.always_show_hidden_vaults}
-                  onAlwaysShowHiddenVaultsChange={(always_show_hidden_vaults) =>
-                    patchDraft("ui", { always_show_hidden_vaults })
-                  }
-                  showHiddenVaultsSession={draftShowHiddenVaultsSession}
-                  onShowHiddenVaultsSessionChange={setDraftHiddenSession}
-                />
-              ) : null}
-            </SettingsAccordionSection>
-          ))}
-        </View>
-      </Modal>
-      <Toast toast={toast} onDismiss={dismiss} />
-    </>
+    <Modal
+      open={open}
+      title={t("modal.app_settings.title")}
+      titleIcon="settings"
+      onClose={requestClose}
+      panelClassName="max-w-3xl"
+      footer={settingsTooNew ? undefined : footer}
+    >
+      <View style={styles.content} {...dismissConfirmOnBodyTap}>
+        {settingsTooNew ? (
+          <Text accessibilityRole="alert" style={[typography.caption, { color: colors.onSurface }]}>
+            {t("modal.app_settings.too_new")}
+          </Text>
+        ) : null}
+        {APP_SETTINGS_SECTIONS.map((sectionId) => (
+          <SettingsAccordionSection
+            key={sectionId}
+            title={t(`modal.app_settings.section.${sectionId}`)}
+            readOnly={settingsTooNew}
+          >
+            {sectionId === "language" ? (
+              <LanguageFields
+                config={formConfig.ui}
+                onChange={(patch) => patchDraft("ui", patch)}
+              />
+            ) : null}
+            {sectionId === "general" ? (
+              <GeneralFields config={formConfig.ui} onChange={(patch) => patchDraft("ui", patch)} />
+            ) : null}
+            {sectionId === "passwords" ? (
+              <PasswordsFields
+                config={formConfig.passwords}
+                onChange={(patch) => patchDraft("passwords", patch)}
+              />
+            ) : null}
+            {sectionId === "unlocked_folders" ? (
+              <AppUnlockedFoldersSection
+                config={formConfig.unlocked_folders}
+                saved={listBase.unlocked_folders}
+                here={here}
+                lockedHint={
+                  hasOpenVault ? t("modal.app_settings.field.unlocked_folders.locked") : null
+                }
+                onChange={(patch) => patchDraft("unlocked_folders", patch)}
+              />
+            ) : null}
+            {sectionId === "backups" ? (
+              <AppBackupsSection
+                config={formConfig.backups}
+                saved={listBase.backups}
+                here={here}
+                onChange={(patch) => patchDraft("backups", patch)}
+              />
+            ) : null}
+            {sectionId === "vault_list" ? (
+              <VaultListFields
+                config={formConfig.ui}
+                onChange={(patch) => patchDraft("ui", patch)}
+              />
+            ) : null}
+            {sectionId === "groups" ? (
+              <GroupsPrefsFields
+                config={formConfig.ui}
+                onChange={(patch) => patchDraft("ui", patch)}
+              />
+            ) : null}
+            {sectionId === "logging" ? (
+              <LoggingFields
+                config={formConfig.logging}
+                locale={locale}
+                onChange={(patch) => patchDraft("logging", patch)}
+              />
+            ) : null}
+            {sectionId === "hidden_vaults" ? (
+              <HiddenVaultsFields
+                alwaysShowHiddenVaults={formConfig.ui.always_show_hidden_vaults}
+                onAlwaysShowHiddenVaultsChange={(always_show_hidden_vaults) =>
+                  patchDraft("ui", { always_show_hidden_vaults })
+                }
+                showHiddenVaultsSession={draftShowHiddenVaultsSession}
+                onShowHiddenVaultsSessionChange={setDraftHiddenSession}
+              />
+            ) : null}
+          </SettingsAccordionSection>
+        ))}
+      </View>
+    </Modal>
   );
 }
 

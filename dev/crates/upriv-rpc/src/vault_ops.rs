@@ -270,8 +270,12 @@ struct VaultExportParams {
     format: Option<String>,
     #[serde(default)]
     password: Option<SecretString>,
+    /// Encrypts the `.7z`. A `.7z` takes this or `archive_unencrypted`, never both.
     #[serde(default)]
     archive_password: Option<SecretString>,
+    /// The `.7z` gets no password: anyone who gets the file reads the vault.
+    #[serde(default)]
+    archive_unencrypted: bool,
     #[serde(default)]
     seven_zip: Option<upriv_core::config::vault_config::VaultSevenZipSection>,
     /// `.upriv-meta/` of a `.7z` or a plain-text `.zip` carries the file-manager layout.
@@ -1102,6 +1106,16 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
     if !dest_dir.is_absolute() {
         return err("invalid_request", "destDir must be an absolute path".into());
     }
+    let archive_protection_named = match &parsed.archive_password {
+        Some(password) => !password.is_empty() && !parsed.archive_unencrypted,
+        None => parsed.archive_unencrypted,
+    };
+    if parsed.format.as_deref() == Some("seven_zip") && !archive_protection_named {
+        return err(
+            "invalid_request",
+            "a seven_zip export takes archivePassword or archiveUnencrypted".into(),
+        );
+    }
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
@@ -1111,25 +1125,16 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
         settings: parsed.include_settings,
     };
     let exported = match parsed.format.as_deref().unwrap_or("store_zip") {
-        "seven_zip" => {
-            let archive_pw = secret_bytes(parsed.archive_password.as_ref());
-            if archive_pw.is_empty() {
-                return err(
-                    "invalid_request",
-                    "archivePassword is required for seven_zip export".into(),
-                );
-            }
-            export_logical_seven_zip(
-                &root,
-                parsed.id.trim(),
-                secret_bytes(parsed.password.as_ref()),
-                archive_pw,
-                parsed.seven_zip.as_ref(),
-                include,
-                &dest_dir,
-                &parsed.job,
-            )
-        }
+        "seven_zip" => export_logical_seven_zip(
+            &root,
+            parsed.id.trim(),
+            secret_bytes(parsed.password.as_ref()),
+            parsed.archive_password.as_ref().map(SecretString::as_bytes),
+            parsed.seven_zip.as_ref(),
+            include,
+            &dest_dir,
+            &parsed.job,
+        ),
         "plain_zip" => export_plain_zip(
             &root,
             parsed.id.trim(),

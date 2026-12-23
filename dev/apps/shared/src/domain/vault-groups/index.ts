@@ -6,7 +6,7 @@ export {
   filterVaultListRowsBySearch,
   groupedVaultSortOf,
 } from "./hierarchy";
-export { displayNameToGroupId, selectedGroupIdAfterAssignment } from "./slug";
+export { displayNameToGroupId } from "./slug";
 export { slugIdIsValid } from "./slugId";
 export { normalizeVaultGroup } from "./normalize";
 export { vaultGroupsUnavailable, type VaultGroupsUnavailable } from "./unavailable";

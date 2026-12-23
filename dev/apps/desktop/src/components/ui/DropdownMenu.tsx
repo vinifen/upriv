@@ -7,10 +7,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { useMoreOptions } from "@upriv/shared/react";
 import { ABOVE_MODAL_Z_INDEX, AnchoredPopover } from "./AnchoredPopover";
 import { MenuPanelHeader } from "./MenuPanelHeader";
 import { menuItemClass, menuPanelClass } from "./menuStyles";
-import { MoreOptionsRow, useMoreOptions } from "./MoreOptions";
+import { MoreOptionsRow } from "./MoreOptions";
 
 export interface DropdownMenuItem {
   id: string;
@@ -18,13 +19,14 @@ export interface DropdownMenuItem {
   icon?: ReactNode;
   /** A second line under the label: why a disabled item waits, for one. */
   description?: string;
-  /** Deletes or removes something: the error color. */
+  /** Deletes something: the error color. */
   danger?: boolean;
   /** An item that turns something on and off: a check while it is on. */
   checked?: boolean;
   className?: string;
+  /** It cannot be chosen now: it waits under More options. */
   disabled?: boolean;
-  /** Waits under the menu's last row, More options. */
+  /** Not used every day: it waits under the menu's last row, More options. */
   more?: boolean;
   onSelect?: () => void;
 }
@@ -76,7 +78,7 @@ export function DropdownMenu({
           trigger.props.onClick?.(event);
           event.stopPropagation();
           if (!open) {
-            more.hide();
+            more.start();
             onOpen?.();
           }
           setOpen((prev) => !prev);

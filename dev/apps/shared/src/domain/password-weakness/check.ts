@@ -52,22 +52,34 @@ function worthLeft(lower: readonly string[], coverage: Coverage): number {
 }
 
 /**
- * What is objectively wrong with a new password, or easy to get wrong when it
- * is typed again, or `null` when neither is. It says nothing about how strong a
- * password is. Every character counts unless the vault's public text, the
- * current password, a common word, or a pattern gives it away, and a password
- * is flagged when too little is left, when it uses too few different
- * characters, or when it is one word with a number or symbol stuck on it. One
- * with none of that is `edge_space` when it starts or ends with a space, which
- * is part of it. `currentPassword` is the one it must stay apart from: the
- * current password on a change, the vault's for a `.7z` export's new password,
- * and empty otherwise. It runs on the value the field already holds and keeps
- * nothing.
+ * What is objectively wrong with a new password, then what is easy to get wrong
+ * when it is typed again; empty when neither is. It says nothing about how
+ * strong a password is. Every character counts unless the vault's public text,
+ * the current password, a common word, or a pattern gives it away, and a
+ * password is flagged, for one reason, when too little is left, when it uses
+ * too few different characters, or when it is one word with a number or symbol
+ * stuck on it. One that starts or ends with a space, which is part of it, also
+ * holds `edge_space`, last. `currentPassword` is the one it must stay apart
+ * from: the current password on a change, the vault's for a `.7z` export's new
+ * password, and empty otherwise. It runs on the value the field already holds
+ * and keeps nothing.
  */
-export function findPasswordWeakness(
+export function findPasswordWeaknesses(
   password: string,
   vaultText: readonly string[],
   currentPassword = "",
+): PasswordWeakness[] {
+  const found: PasswordWeakness[] = [];
+  const weak = findWeak(password, vaultText, currentPassword);
+  if (weak) found.push(weak);
+  if (EDGE_SPACE.test(password)) found.push("edge_space");
+  return found;
+}
+
+function findWeak(
+  password: string,
+  vaultText: readonly string[],
+  currentPassword: string,
 ): PasswordWeakness | null {
   const text = readText(password);
   const { lower, folded } = text;
@@ -89,7 +101,5 @@ export function findPasswordWeakness(
   if (!enoughLeft && shareOf("public") >= MIN_KNOWN_SHARE) return "public";
   if (!enoughLeft && coverage.includes("common")) return "common";
   if (length < MIN_LENGTH) return "too_short";
-  if (!enoughLeft) return "predictable";
-  // What was typed, not `text`, which stops before the end of a long paste.
-  return EDGE_SPACE.test(password) ? "edge_space" : null;
+  return enoughLeft ? null : "predictable";
 }

@@ -104,11 +104,7 @@ export {
 } from "./errors/messages";
 export type { VaultErrorI18nKey } from "./errors/messages";
 export { parseVaultRebuildResult, vaultRebuiltToast } from "./rebuild";
-export {
-  parseStorageChangeResult,
-  storageChangeReportLines,
-  type StorageChangeResult,
-} from "./storageChange";
+export { parseStorageChangeResult, type StorageChangeResult } from "./storageChange";
 export {
   parseVaultDeleteOutcome,
   type VaultDeleteOutcome,
@@ -116,19 +112,18 @@ export {
 } from "./delete";
 export type { VaultRebuildResult } from "./rebuild";
 export {
-  kdfChangeReportLines,
+  kdfChangeToast,
   parseBackupSkip,
   parseBlobsUpdate,
   parseKdfChangeResult,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
   parseVaultKeyStatus,
-  passwordChangeReportLines,
   passwordChangeSpaceShort,
+  passwordChangeToast,
   type BackupSkip,
   type BlobsUpdate,
   type KdfChangeResult,
-  type KeyChangeReportLine,
   type KeyCopies,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,

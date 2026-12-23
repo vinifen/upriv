@@ -61,25 +61,25 @@ function wizard(initialDraft: CreateVaultDraft) {
 describe("useCreateVaultWizard / password weakness", () => {
   it("checks the new password against the vault's own name", () => {
     const { result } = wizard(scratchDraft("Lighthouse Ledger 7"));
-    expect(result.current.passwordWeakness).toBe("public");
+    expect(result.current.passwordWeaknesses).toEqual(["public"]);
   });
 
   it("goes away once the password is fixed", () => {
-    const { result } = wizard(scratchDraft("abc"));
-    expect(result.current.passwordWeakness).toBe("too_short");
+    const { result } = wizard(scratchDraft("abc "));
+    expect(result.current.passwordWeaknesses).toEqual(["too_short", "edge_space"]);
     const password = "the quiet river behind us";
     act(() => result.current.patchDraft({ password, passwordConfirm: password }));
-    expect(result.current.passwordWeakness).toBeNull();
+    expect(result.current.passwordWeaknesses).toEqual([]);
   });
 
   it("shows the notice in the footer on the first press and creates on the next", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
     const { result, onCreate, onClose } = wizard(scratchDraft("password1"));
-    expect(result.current.passwordWeakness).toBe("common");
-    expect(result.current.footerPasswordWeakness).toBeNull();
+    expect(result.current.passwordWeaknesses).toEqual(["common"]);
+    expect(result.current.footerWeaknessOpen).toBe(false);
 
     act(() => result.current.handleCreate());
-    expect(result.current.footerPasswordWeakness).toBe("common");
+    expect(result.current.footerWeaknessOpen).toBe(true);
     expect(onCreate).not.toHaveBeenCalled();
 
     now.mockReturnValue(10_000 + ROW_ROLE_GUARD_MS);
@@ -107,9 +107,9 @@ describe("useCreateVaultWizard / password weakness", () => {
     const { result, onCreate } = wizard(scratchDraft("password1"));
     act(() => result.current.handleCreate());
     act(() => result.current.patchDraft({ password: "password2", passwordConfirm: "password2" }));
-    expect(result.current.footerPasswordWeakness).toBeNull();
+    expect(result.current.footerWeaknessOpen).toBe(false);
     act(() => result.current.handleCreate());
-    expect(result.current.footerPasswordWeakness).toBe("common");
+    expect(result.current.footerWeaknessOpen).toBe(true);
     expect(onCreate).not.toHaveBeenCalled();
   });
 
@@ -121,7 +121,7 @@ describe("useCreateVaultWizard / password weakness", () => {
       importFilePath: "/backups/2026-01-01-ledger.zip",
     });
     const { result } = wizard(backup);
-    expect(result.current.passwordWeakness).toBeNull();
+    expect(result.current.passwordWeaknesses).toEqual([]);
   });
 });
 
@@ -156,7 +156,7 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
 
   it("judges the password the vault takes", () => {
     const { result } = wizard(sevenZipDraft({ archivePassword: "password1" }));
-    expect(result.current.passwordWeakness).toBe("common");
+    expect(result.current.passwordWeaknesses).toEqual(["common"]);
     act(() =>
       result.current.patchDraft({
         vaultPasswordChoice: "own",
@@ -164,7 +164,20 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
         passwordConfirm: RIVER,
       }),
     );
-    expect(result.current.passwordWeakness).toBeNull();
+    expect(result.current.passwordWeaknesses).toEqual([]);
+  });
+
+  it("judges the .7z's password only once its test passed", () => {
+    const { result } = wizard(
+      sevenZipDraft({ archivePassword: "password1 ", archivePasswordValidated: false }),
+    );
+    expect(result.current.passwordWeaknesses).toEqual([]);
+    act(() => result.current.patchDraft({ archivePasswordValidated: true }));
+    expect(result.current.passwordWeaknesses).toEqual(["common", "edge_space"]);
+    act(() =>
+      result.current.patchDraft({ archivePassword: "password1", archivePasswordValidated: false }),
+    );
+    expect(result.current.passwordWeaknesses).toEqual([]);
   });
 
   it("waits for a new password once the person chose one", () => {

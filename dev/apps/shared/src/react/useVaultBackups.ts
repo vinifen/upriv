@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { VaultBackupSection } from "../domain";
+import type { BackupDestination, VaultBackupSection } from "../domain";
 import type { BackupService } from "../services";
 
 /**
- * A vault's backups, one section per folder, and what the Backups window
- * does with them: list, pin, rename, and forget a folder. Deletes go through
- * the delete queue the vault list owns (`useDeleteQueue`).
+ * A vault's backups, one section per folder, with the folders Move offers,
+ * and what the Backups window does with them: list, pin, rename, and forget
+ * a folder. Deletes go through the delete queue the vault list owns
+ * (`useDeleteQueue`).
  */
 export function useVaultBackups(
   backupService: BackupService,
@@ -15,6 +16,7 @@ export function useVaultBackups(
   refreshToken = 0,
 ) {
   const [sections, setSections] = useState<VaultBackupSection[]>([]);
+  const [destinations, setDestinations] = useState<BackupDestination[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -40,9 +42,14 @@ export function useVaultBackups(
     setIsLoading(true);
     setError(null);
     try {
-      const listing = await backupService.listBackups(vaultId);
+      const [listing, offered] = await Promise.all([
+        backupService.listBackups(vaultId),
+        // Only Move needs them: when they cannot be read, it stays disabled.
+        backupService.destinations?.(vaultId).catch(() => []),
+      ]);
       if (requestId !== requestIdRef.current) return;
       setSections(listing.sections);
+      setDestinations(offered ?? []);
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
       setError(err);
@@ -141,6 +148,8 @@ export function useVaultBackups(
 
   return {
     sections,
+    /** The folders of this device's lists that can take this vault's backups. */
+    destinations,
     isLoading,
     isBusy,
     error,

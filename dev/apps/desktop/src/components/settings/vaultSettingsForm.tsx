@@ -833,12 +833,15 @@ export function VaultSettingsBackupSection({
 
 interface VaultSettingsSevenZipSectionProps extends SectionPatchProps<"seven_zip"> {
   disabled?: boolean;
+  /** The `.7z` has no password, so its names cannot be encrypted. */
+  unencrypted?: boolean;
 }
 
 export function VaultSettingsSevenZipSection({
   config,
   onChange,
   disabled = false,
+  unencrypted = false,
 }: VaultSettingsSevenZipSectionProps) {
   const { t } = useTranslation();
   const compressionId = useId();
@@ -884,11 +887,11 @@ export function VaultSettingsSevenZipSection({
         id={encryptId}
         checked={config.encrypt_file_names}
         onChange={(encrypt_file_names) => onChange({ encrypt_file_names })}
-        disabled={disabled}
+        disabled={disabled || unencrypted}
         label={t("modal.settings.field.seven_zip.encrypt_file_names_label")}
         hint={t("modal.settings.field.seven_zip.encrypt_file_names_help")}
       />
-      {!disabled && !config.encrypt_file_names ? (
+      {!disabled && !unencrypted && !config.encrypt_file_names ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
           {t("modal.settings.field.seven_zip.encrypt_file_names_off_warn")}
         </p>

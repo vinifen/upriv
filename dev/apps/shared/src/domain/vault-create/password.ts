@@ -15,7 +15,7 @@ export function createVaultSetsPassword(draft: CreateVaultDraft): boolean {
 
 /**
  * The password the new vault is sealed with, as the person typed it, for the
- * weakness line. `null` for a vault copied as it is, which keeps its own.
+ * weakness lines. `null` for a vault copied as it is, which keeps its own.
  */
 export function createVaultNewPassword(draft: CreateVaultDraft): string | null {
   if (createVaultImportNeedsArchivePassword(draft) && draft.vaultPasswordChoice === "archive") {

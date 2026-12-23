@@ -4,12 +4,12 @@ import {
   DEFAULT_VAULT_EXPORT_FORMAT,
   exportFilenameSanitizeKind,
   parseVaultExportResult,
-  sevenZipArchivePassword,
   sevenZipNewPasswordPending,
+  sevenZipProtection,
+  unencryptedDestinationAvailable,
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
-  plainZipDestinationAvailable,
   vaultExportPending,
   vaultExportToast,
 } from "..";
@@ -80,11 +80,11 @@ describe("vaultExportToast", () => {
   });
 });
 
-it("refuses a plain ZIP before asking for a password on a tree-only picker", () => {
-  expect(plainZipDestinationAvailable("", true)).toBe(false);
-  expect(plainZipDestinationAvailable("content://provider/tree/Downloads", false)).toBe(false);
-  expect(plainZipDestinationAvailable("/media/usb", true)).toBe(true);
-  expect(plainZipDestinationAvailable("", false)).toBe(true);
+it("refuses an export with no encryption before asking for a password on a tree-only picker", () => {
+  expect(unencryptedDestinationAvailable("", true)).toBe(false);
+  expect(unencryptedDestinationAvailable("content://provider/tree/Downloads", false)).toBe(false);
+  expect(unencryptedDestinationAvailable("/media/usb", true)).toBe(true);
+  expect(unencryptedDestinationAvailable("", false)).toBe(true);
 });
 
 describe("vaultExportPending", () => {
@@ -114,9 +114,9 @@ describe("vaultExportPending", () => {
 
   it("asks a .7z that takes the vault's password for that password, then its folder", () => {
     expect(vaultExportPending("seven_zip", null, "")).toBe("password");
-    expect(vaultExportPending("seven_zip", "/media/usb", "   ")).toBe("password");
     expect(vaultExportPending("seven_zip", null, "vault password")).toBe("folder");
     expect(vaultExportPending("seven_zip", "/media/usb", " spaced ")).toBeNull();
+    expect(vaultExportPending("seven_zip", "/media/usb", "   ")).toBeNull();
   });
 
   it("asks a .7z with a new password for it and a matching confirmation before its folder", () => {
@@ -127,7 +127,7 @@ describe("vaultExportPending", () => {
       "archive_password",
     );
     expect(vaultExportPending("seven_zip", null, "vault password", own("   ", "   "))).toBe(
-      "archive_password",
+      "folder",
     );
     expect(vaultExportPending("seven_zip", null, "vault password", own("lantern", "lanter"))).toBe(
       "archive_confirm",
@@ -140,17 +140,35 @@ describe("vaultExportPending", () => {
     ).toBeNull();
   });
 
+  it("asks a .7z with no password for the vault's password and the folder only", () => {
+    const fields = { choice: "none", password: "lantern", confirm: "" } as const;
+    expect(vaultExportPending("seven_zip", "/media/usb", "", fields)).toBe("password");
+    expect(vaultExportPending("seven_zip", null, "vault password", fields)).toBe("folder");
+    expect(vaultExportPending("seven_zip", "/media/usb", "vault password", fields)).toBeNull();
+  });
+
   it("asks nothing of a new password that only the .7z would take", () => {
     const fields = { choice: "own", password: "", confirm: "" } as const;
     expect(vaultExportPending("plain_zip", "/media/usb", "vault password", fields)).toBeNull();
   });
 });
 
-describe("sevenZipArchivePassword", () => {
+describe("sevenZipProtection", () => {
+  const typed = { ...DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS, password: "lantern", confirm: "lantern" };
+
   it("encrypts the .7z with the vault's password until a new one is chosen", () => {
-    const typed = { ...DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS, password: "lantern", confirm: "lantern" };
-    expect(sevenZipArchivePassword("vault password", typed)).toBe("vault password");
-    expect(sevenZipArchivePassword("vault password", { ...typed, choice: "own" })).toBe("lantern");
+    expect(sevenZipProtection("vault password", typed)).toEqual({
+      archivePassword: "vault password",
+    });
+    expect(sevenZipProtection("vault password", { ...typed, choice: "own" })).toEqual({
+      archivePassword: "lantern",
+    });
+  });
+
+  it("names no password when the .7z has none", () => {
+    expect(sevenZipProtection("vault password", { ...typed, choice: "none" })).toEqual({
+      archiveUnencrypted: true,
+    });
   });
 });
 

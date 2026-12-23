@@ -15,15 +15,8 @@ import {
   vaultSettingsMenuEntries,
   type VaultListItem,
   type VaultSettingsAreaId,
-  type VaultSettingsMenuEntry,
 } from "@upriv/shared";
-import {
-  DropdownPanel,
-  FloatingToast,
-  IconButton,
-  MenuActionItem,
-  MenuMoreOptions,
-} from "@/components/ui";
+import { DropdownMenu, FloatingToast, IconButton, type DropdownMenuItem } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
@@ -125,16 +118,10 @@ export function VaultRowActions({
         show(t(mobileErrorI18nKey(error, "modal.file_manager.toast.open_system_failed")));
       });
   }, [fs, recheckOsFolder, show, t, vault.id]);
-  // A newer Upriv's file leaves the row only Info.
   const controls = vaultRowControls(vault, pipelineListStatus);
-  const canExport =
-    vaultService.canExportVault &&
-    vaultExportMenuShown(vault, pipelineListStatus) &&
-    !controls.tooNew;
+  const canExport = vaultService.canExportVault && vaultExportMenuShown(vault, pipelineListStatus);
   const canImportInto =
-    vaultService.canImportInto &&
-    vaultImportIntoMenuShown(vault, pipelineListStatus) &&
-    !controls.tooNew;
+    vaultService.canImportInto && vaultImportIntoMenuShown(vault, pipelineListStatus);
   const settingsEntries = vaultSettingsMenuEntries(vault, pipelineListStatus);
   const closeNowOffered = vaultCloseNowOffered(listStatus, vault.id, pipelineListStatus);
   const deleteNowOffered = vaultDeleteNowOffered(vault, listStatus, pipelineListStatus);
@@ -145,22 +132,97 @@ export function VaultRowActions({
 
   if (!showVaultMore && !showVaultSettings) return null;
 
-  const settingsItem = ({ id }: VaultSettingsMenuEntry) => (
-    <MenuActionItem
-      key={id}
-      icon={VAULT_SETTINGS_MENU_ICON[id]}
-      label={t(VAULT_SETTINGS_MENU_I18N[id])}
-      danger={id === "delete"}
-      disabled={controls.settingsGearBlocked}
-      onPress={() =>
-        id === "reset_workspace"
-          ? onOpenResetWorkspace(vault)
-          : id === "delete"
-            ? onOpenDelete(vault)
-            : onOpenSettings(vault, id)
-      }
-    />
-  );
+  const settingsItems = settingsEntries.map(({ id, more }): DropdownMenuItem => ({
+    id,
+    label: t(VAULT_SETTINGS_MENU_I18N[id]),
+    icon: VAULT_SETTINGS_MENU_ICON[id],
+    danger: id === "delete",
+    disabled: controls.settingsGearBlocked,
+    more,
+    onSelect: () => {
+      if (id === "delete") onOpenDelete(vault);
+      else if (id === "reset_workspace") onOpenResetWorkspace(vault);
+      else onOpenSettings(vault, id);
+    },
+  }));
+
+  const infoItem: DropdownMenuItem = {
+    id: "vault-info",
+    label: t("action.vault_info"),
+    icon: "info",
+    disabled: controls.moreMenuBlocked,
+    onSelect: () => onOpenVaultInfo(vault),
+  };
+  const moreItems: DropdownMenuItem[] = [];
+  if (includeLockAction && (isOpen || canUnlock)) {
+    moreItems.push({
+      id: isOpen ? "lock" : "unlock",
+      label: isOpen ? t("action.lock") : t("action.unlock"),
+      icon: isOpen ? "lock" : "lock-open",
+      disabled: controls.moreMenuBlocked,
+      onSelect: () => (isOpen ? onLockVault(vault) : onUnlockVault(vault)),
+    });
+  }
+  if (canUseOpenWorkspace) {
+    moreItems.push({
+      id: "open_upriv",
+      label: t("action.open_upriv"),
+      icon: "file-manager",
+      disabled: controls.moreMenuBlocked,
+      onSelect: () => onOpenFileManager(vault),
+    });
+  }
+  if (showOsFileManager) {
+    moreItems.push({
+      id: "open_os",
+      label: t("action.open_unlocked_folder"),
+      icon: "folder",
+      disabled: controls.moreMenuBlocked,
+      onSelect: openOsMount,
+    });
+  }
+  if (canExport) {
+    moreItems.push({
+      id: "export",
+      label: t("action.export_vault"),
+      icon: "download",
+      disabled: controls.moreMenuBlocked,
+      onSelect: () => onExportVault(vault),
+    });
+  }
+  if (canImportInto) {
+    moreItems.push({
+      id: "import-into",
+      label: t("action.import_into"),
+      icon: "add",
+      disabled: controls.moreMenuBlocked,
+      onSelect: () => onOpenImportInto(vault),
+    });
+  }
+  moreItems.push({
+    id: "backups",
+    label: t("action.backups"),
+    icon: "archive",
+    disabled: controls.moreMenuBlocked,
+    onSelect: () => onOpenBackups(vault),
+  });
+  if (isOpen || closeNowOffered) {
+    moreItems.push({
+      id: "close-now",
+      label: t("action.lock_now"),
+      icon: "lock",
+      onSelect: () => onCloseNow(vault),
+    });
+  }
+  if (deleteNowOffered) {
+    moreItems.push({
+      id: "delete-now",
+      label: t("action.delete_now"),
+      icon: "trash",
+      onSelect: () => onDeleteWork(vault, true),
+    });
+  }
+  moreItems.push(infoItem);
 
   return (
     <View
@@ -173,9 +235,8 @@ export function VaultRowActions({
       }}
     >
       {showVaultMore ? (
-        <DropdownPanel
+        <DropdownMenu
           label={t("app.menu.more")}
-          heading={t("app.menu.more")}
           align="right"
           minWidth={220}
           trigger={
@@ -187,83 +248,13 @@ export function VaultRowActions({
               style={iconStyle}
             />
           }
-        >
-          {includeLockAction && (isOpen || canUnlock) && !controls.tooNew ? (
-            <MenuActionItem
-              icon={isOpen ? "lock" : "lock-open"}
-              label={isOpen ? t("action.lock") : t("action.unlock")}
-              disabled={controls.moreMenuBlocked}
-              onPress={() => (isOpen ? onLockVault(vault) : onUnlockVault(vault))}
-            />
-          ) : null}
-          {canUseOpenWorkspace ? (
-            <>
-              <MenuActionItem
-                icon="file-manager"
-                label={t("action.open_upriv")}
-                disabled={controls.moreMenuBlocked}
-                onPress={() => onOpenFileManager(vault)}
-              />
-              {showOsFileManager ? (
-                <MenuActionItem
-                  icon="folder"
-                  label={t("action.open_unlocked_folder")}
-                  disabled={controls.moreMenuBlocked}
-                  onPress={openOsMount}
-                />
-              ) : null}
-            </>
-          ) : null}
-          {canExport ? (
-            <MenuActionItem
-              icon="download"
-              label={t("action.export_vault")}
-              disabled={controls.moreMenuBlocked}
-              onPress={() => onExportVault(vault)}
-            />
-          ) : null}
-          {canImportInto ? (
-            <MenuActionItem
-              icon="add"
-              label={t("action.import_into")}
-              disabled={controls.moreMenuBlocked}
-              onPress={() => onOpenImportInto(vault)}
-            />
-          ) : null}
-          {controls.tooNew ? null : (
-            <MenuActionItem
-              icon="archive"
-              label={t("action.backups")}
-              disabled={controls.moreMenuBlocked}
-              onPress={() => onOpenBackups(vault)}
-            />
-          )}
-          {isOpen || closeNowOffered ? (
-            <MenuActionItem
-              icon="lock"
-              label={t("action.lock_now")}
-              onPress={() => onCloseNow(vault)}
-            />
-          ) : null}
-          {deleteNowOffered ? (
-            <MenuActionItem
-              icon="trash"
-              label={t("action.delete_now")}
-              onPress={() => onDeleteWork(vault, true)}
-            />
-          ) : null}
-          <MenuActionItem
-            icon="info"
-            label={t("action.vault_info")}
-            disabled={controls.moreMenuBlocked}
-            onPress={() => onOpenVaultInfo(vault)}
-          />
-        </DropdownPanel>
+          // A newer Upriv's file leaves the row only Info.
+          items={controls.tooNew ? [infoItem] : moreItems}
+        />
       ) : null}
-      {showVaultSettings && settingsEntries.length > 0 ? (
-        <DropdownPanel
+      {showVaultSettings && settingsItems.length > 0 ? (
+        <DropdownMenu
           label={t("action.settings")}
-          heading={t("action.settings")}
           align="right"
           minWidth={220}
           trigger={
@@ -275,12 +266,8 @@ export function VaultRowActions({
               style={iconStyle}
             />
           }
-        >
-          {settingsEntries.filter((entry) => !entry.more).map(settingsItem)}
-          <MenuMoreOptions>
-            {settingsEntries.filter((entry) => entry.more).map(settingsItem)}
-          </MenuMoreOptions>
-        </DropdownPanel>
+          items={settingsItems}
+        />
       ) : null}
       <FloatingToast toast={toast} onDismiss={dismiss} />
     </View>

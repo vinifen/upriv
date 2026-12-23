@@ -67,7 +67,7 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 
 - `<name>.tmp.<pid>.<nonce>`: one atomic write not finished. The first write of `<name>` in a run removes the ones another process left; in a mode that overwrites, a header's or an index's is erased first.
 - `<name>.old.<pid>.<nonce>`: a replaced header or index file waiting for its overwrite (Windows and storage-access folders).
-- On Linux and macOS every file Upriv makes is owner-only (`0600`); only a file the person takes out (a store `.zip`, a `.7z`, a backup export, Export data folder) takes the system's mode (`File::create_shared`).
+- On Linux and macOS every file Upriv makes is owner-only (`0600`); only an encrypted file the person takes out (a store `.zip`, a `.7z` with a password, a backup export, Export data folder) takes the system's mode (`File::create_shared`).
 - Times inside files are RFC 3339 UTC with milliseconds, under keys ending in `_at`. The compact `YYYYMMDDHHmmss` stamp appears only in file names.
 
 ## Do not

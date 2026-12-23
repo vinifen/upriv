@@ -1,11 +1,10 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { ROW_ROLE_GUARD_MS } from "@upriv/shared";
 import { Icon, type IconName } from "@/components/icons";
 import { useTheme } from "@/theme";
 import { colorAlpha, spacing } from "@/theme/tokens";
-import { useDropdownPanel } from "./DropdownPanel";
+import { useDropdownPanelClose } from "./DropdownPanel";
 
-interface MenuActionItemProps {
+interface MenuRowProps {
   label: string;
   description?: string;
   icon?: IconName;
@@ -19,7 +18,7 @@ interface MenuActionItemProps {
 }
 
 /** Icon + label row — desktop `menuItem` / `MenuPanelOption` parity (flat, not cards). */
-export function MenuActionItem({
+export function MenuRow({
   label,
   description,
   icon,
@@ -28,9 +27,8 @@ export function MenuActionItem({
   danger,
   selected,
   expands = false,
-}: MenuActionItemProps) {
+}: MenuRowProps) {
   const { colors, typography } = useTheme();
-  const { close, moreShownAt } = useDropdownPanel();
   const labelColor = danger ? colors.onErrorContainer : colors.onSurface;
   const iconColor = danger
     ? colors.onErrorContainer
@@ -40,13 +38,7 @@ export function MenuActionItem({
 
   return (
     <Pressable
-      onPress={() => {
-        // Right after the entries of More options showed up, this is the
-        // second half of the press on that row, whose place they took.
-        if (moreShownAt !== null && Date.now() - moreShownAt < ROW_ROLE_GUARD_MS) return;
-        onPress();
-        if (!expands) close();
-      }}
+      onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{
@@ -103,6 +95,20 @@ export function MenuActionItem({
         </Text>
       ) : null}
     </Pressable>
+  );
+}
+
+/** A choice of a `DropdownPanel` (sort, view), which closes it. */
+export function MenuActionItem({ onPress, ...row }: Omit<MenuRowProps, "expands">) {
+  const close = useDropdownPanelClose();
+  return (
+    <MenuRow
+      {...row}
+      onPress={() => {
+        onPress();
+        close();
+      }}
+    />
   );
 }
 

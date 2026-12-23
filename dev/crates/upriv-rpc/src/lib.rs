@@ -2717,6 +2717,42 @@ mod contract_tests {
     }
 
     #[test]
+    fn a_seven_zip_export_takes_a_password_or_says_it_has_none() {
+        let export = |fields: serde_json::Value| {
+            let mut params = json!({
+                "id": "no-such-vault",
+                "format": "seven_zip",
+                "password": "pass-word-ok",
+                "destDir": std::env::temp_dir(),
+                "job": "rpc-seven-zip-protection",
+            });
+            for (key, value) in fields.as_object().unwrap() {
+                params[key] = value.clone();
+            }
+            call("vault_export", params)
+        };
+        for refused in [
+            json!({}),
+            json!({ "archivePassword": "" }),
+            json!({ "archiveUnencrypted": false }),
+            json!({ "archivePassword": "archive-pw-ok", "archiveUnencrypted": true }),
+            json!({ "archivePassword": "", "archiveUnencrypted": true }),
+        ] {
+            let response = export(refused.clone());
+            assert_eq!(error_code(&response), Some("invalid_request"), "{refused}");
+        }
+        // One of the two goes on to look for the vault.
+        for taken in [
+            json!({ "archivePassword": "archive-pw-ok" }),
+            json!({ "archiveUnencrypted": true }),
+        ] {
+            let response = export(taken.clone());
+            assert!(!response.ok, "{taken}");
+            assert_ne!(error_code(&response), Some("invalid_request"), "{taken}");
+        }
+    }
+
+    #[test]
     fn typo_method_is_unknown() {
         let response = handle_rpc(RpcRequest {
             method: "data_folder_clear_alias".into(),

@@ -15,17 +15,15 @@ interface BackupExportFolderStepProps {
   title?: string;
   onConfirm: () => void;
   onCancel: () => void;
-  onPicked: (folder: string) => void;
 }
 
-/** Where this export goes. A folder from the picker starts it; a kept one waits. */
+/** Where this export goes: a picked folder, which waits for Export. */
 export function BackupExportFolderStep({
   folder,
   hint,
   title,
   onConfirm,
   onCancel,
-  onPicked,
 }: BackupExportFolderStepProps) {
   const { t } = useTranslation();
   const { typography } = useTheme();
@@ -34,7 +32,7 @@ export function BackupExportFolderStep({
   return (
     <View style={styles.panel}>
       {title ? <Text style={[typography.body, styles.title]}>{title}</Text> : null}
-      <ExportFolderField folder={folder} hint={hint} onPicked={onPicked} />
+      <ExportFolderField folder={folder} hint={hint} />
       <ModalFooterActions layout="dialog">
         <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onCancel} />
         <Button

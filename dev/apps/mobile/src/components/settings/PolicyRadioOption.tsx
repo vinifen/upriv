@@ -135,11 +135,8 @@ export function PolicyRadioOption({
   }, [checked, disabled, scheduleFocus]);
 
   const handlePress = () => {
-    if (disabled) return;
-    if (checked) {
-      scheduleFocus();
-      return;
-    }
+    // A press on the option already chosen changes nothing, the keyboard included.
+    if (disabled || checked) return;
     if (primaryInputRef) pendingFocusRef.current = true;
     onSelect();
   };

@@ -18,7 +18,7 @@ import {
   runTimedPipeline,
   DATA_FOLDER_LIST,
   DEFAULT_KDF_COST,
-  deleteRow,
+  removeRow,
   displayNameToVaultId,
   normalizeStoredName,
   parseCloseVaultOutcome,
@@ -567,7 +567,7 @@ export function createMobileMockServices(): AppServices {
           settingsOnDisk = false;
           return { inUse, outsideKept: false, plainKept: 0 };
         }
-        dataFolderGroups = deleteRow(
+        dataFolderGroups = removeRow(
           dataFolderGroups,
           MOCK_DEVICE.id,
           request.row,

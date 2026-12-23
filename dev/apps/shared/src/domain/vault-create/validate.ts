@@ -112,11 +112,11 @@ export function isMockLifecyclePasswordValid(password: string): boolean {
 }
 
 /**
- * Live unlock / close prompt: trim only to detect an empty field.
- * Argon2 receives the password bytes exactly as typed.
+ * Something was typed. Spaces are a password like any other: Argon2 receives
+ * the password bytes exactly as typed, and only an empty field is refused.
  */
 export function isLifecyclePasswordPresent(password: string): boolean {
-  return password.trim().length > 0;
+  return password.length > 0;
 }
 
 function importSourcePathAccepted(draft: CreateVaultDraft): boolean {
@@ -163,7 +163,8 @@ export function validateCreateVaultStep(
     case "password": {
       const errors: CreateVaultValidationCode[] = [];
       if (createVaultImportNeedsArchivePassword(draft)) {
-        if (!draft.archivePassword.trim()) errors.push("archive_password_empty");
+        if (!isLifecyclePasswordPresent(draft.archivePassword))
+          errors.push("archive_password_empty");
         if (draft.archivePasswordTestError) {
           errors.push("archive_password_test_error");
         } else if (!draft.archivePasswordValidated) {
@@ -175,7 +176,7 @@ export function validateCreateVaultStep(
         }
       }
       if (createVaultSetsPassword(draft)) {
-        if (!draft.password.trim()) errors.push("password_empty");
+        if (!isLifecyclePasswordPresent(draft.password)) errors.push("password_empty");
         if (draft.password !== draft.passwordConfirm) errors.push("password_mismatch");
       }
       return errors;

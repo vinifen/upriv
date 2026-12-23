@@ -167,6 +167,9 @@ describe("Close now in More options", () => {
     expect(moreButton().disabled).toBe(false);
     fireEvent.click(moreButton());
     expect(closeNowItem()?.disabled).toBe(false);
+    // Backups waits for the close, so it steps back under the menu's own More options.
+    expect(menuItem("action.backups")).toBeNull();
+    pressMoreOptions();
     expect(menuItem("action.backups")?.disabled).toBe(true);
   });
 
@@ -223,17 +226,17 @@ describe("Settings menu", () => {
     return screen.getAllByRole("menuitem", { hidden: true }).map((item) => item.textContent);
   }
 
-  it("shows Preferences, and the rest of a closed vault's entries under More options", () => {
+  it("shows Preferences and Group, and the rest of a closed vault's entries under More options", () => {
     const { onOpenDelete, onOpenSettings } = show(CLOSED);
     fireEvent.click(settingsButton());
-    expect(entries()).toEqual(["modal.settings.area.preferences", "app.menu.more"]);
+    const inSight = ["modal.settings.area.preferences", "modal.settings.area.group"];
+    expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
     expect(entries()).toEqual([
-      "modal.settings.area.preferences",
+      ...inSight,
       "modal.settings.area.password",
       "modal.settings.area.kdf",
       "modal.settings.area.storage",
-      "modal.settings.area.group",
       "modal.delete_vault.title",
     ]);
     // Delete vault is a window of its own, never a settings screen.

@@ -178,7 +178,8 @@ export function VaultListPage() {
         vault={importInto.vault}
         pipelineListStatus={list.pipelineListStatus}
         job={importInto.job}
-        retry={importInto.retry}
+        passwordError={importInto.passwordError}
+        onPasswordEdited={importInto.onPasswordEdited}
         onClose={importInto.onClose}
         onImport={importInto.onImport}
         onStop={importInto.onStop}
@@ -221,23 +222,25 @@ export function VaultListPage() {
         onCommitGroupAssignment={settings.onCommitGroupAssignment}
       />
       <VaultGroupSettingsModal
+        groupId={groupSettings.groupId}
         group={groupSettings.group}
         vaults={groupSettings.vaults}
         groups={groupSettings.groups}
         includeHidden={groupSettings.includeHidden}
-        open={groupSettings.open}
         onClose={groupSettings.onClose}
         onSave={groupSettings.onSave}
+        onNotice={groupSettings.onNotice}
         onBusyTimeout={groupSettings.onBusyTimeout}
       />
       <VaultGroupDeleteModal
+        groupId={groupDelete.groupId}
         group={groupDelete.group}
-        open={groupDelete.open}
         onClose={groupDelete.onClose}
         onDelete={groupDelete.onDelete}
+        onNotice={groupDelete.onNotice}
         onBusyTimeout={groupDelete.onBusyTimeout}
       />
-      <FileManagerLayer />
+      <FileManagerLayer vaults={list.vaults} />
       <AppSettingsModal
         open={appSettings.open}
         onClose={appSettings.onClose}
@@ -256,6 +259,8 @@ export function VaultListPage() {
         groups={groupsModal.groups}
         includeHidden={groupsModal.includeHidden}
         onCreateGroup={groupsModal.onCreateGroup}
+        onNotice={groupsModal.onNotice}
+        onBusyTimeout={groupsModal.onBusyTimeout}
         onClose={groupsModal.onClose}
         onDirtyChange={groupsModal.onDirtyChange}
       />

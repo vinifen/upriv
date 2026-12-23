@@ -30,7 +30,9 @@ use crate::store::{
     INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, META_DIR,
 };
 
-const ZIP_WRITE_BUFFER: usize = 256 * 1024;
+/// What [`SeekBufWriter`] holds. A zip writes a few bytes at a time, and the
+/// AES coder of a `.7z` 16: a storage-access file pays for each write.
+pub(super) const ZIP_WRITE_BUFFER: usize = 256 * 1024;
 /// Bytes an export or backup file writes between two steps of sending it to
 /// the disk ([`PacedFile`]). One flush at the end of a large file would hold
 /// its last step for minutes on a slow drive.
@@ -52,8 +54,8 @@ struct ZipWindow<'a> {
     pos: usize,
 }
 
-/// Batches small ZIP writes. Callers must flush explicitly before publishing.
-/// Drop wipes the buffer without writing it.
+/// Batches the small writes of a zip, or of an export `.7z`. Callers must
+/// flush explicitly before publishing. Drop wipes the buffer without writing it.
 ///
 /// Once a write, flush, or seek fails, every later one fails too. The zip
 /// writer rewrites each finished entry's header in place: a rewrite that fails
@@ -79,10 +81,10 @@ pub(super) fn buffered_zip_file<W: Write + Seek>(file: W) -> SeekBufWriter<'stat
     }
 }
 
-/// The file a zip of `job` writes: [`buffered_zip_file`] over `file`, with
-/// every write refused once the job is asked to stop. The stop sits beneath
-/// the buffer, so the write it refuses fails the buffer, and with it every
-/// later write, flush, and seek of the zip.
+/// The file a zip or an export `.7z` of `job` writes: [`buffered_zip_file`]
+/// over `file`, with every write refused once the job is asked to stop. The
+/// stop sits beneath the buffer, so the write it refuses fails the buffer, and
+/// with it every later write, flush, and seek of the archive.
 pub(super) fn job_zip_file<'a, W: Write + Seek + 'a>(
     job: &'a Job,
     file: W,

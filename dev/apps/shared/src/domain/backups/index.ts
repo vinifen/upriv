@@ -16,7 +16,7 @@ export {
   parseBackupListing,
   parseBackupWritten,
 } from "./parse";
-export { backupDestinationLabels } from "./destinations";
+export { backupDestinationLabels, backupMoveDestinations, backupsMovedInto } from "./destinations";
 export {
   backupListSections,
   backupSectionSelection,

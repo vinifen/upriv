@@ -52,6 +52,7 @@ import {
   topMostPaths,
   vaultFileLanguageFromPath,
   type ActiveImportWrite,
+  type DeleteMode,
   type FileDeleteTarget,
   type FileManagerEntry,
   type FileNameErrorCode,
@@ -115,6 +116,8 @@ interface UseVaultFileManagerOptions {
   entry: FileManagerEntry;
   /** True while this vault's file manager is shown on screen. */
   active?: boolean;
+  /** The vault's Overwriting setting, which its delete questions name. */
+  overwrite: DeleteMode;
   dispatch: (action: VaultWorkspaceAction) => void;
   onDismissConfirmed?: () => void;
 }
@@ -122,6 +125,7 @@ interface UseVaultFileManagerOptions {
 export function useVaultFileManager({
   entry,
   active = true,
+  overwrite,
   dispatch,
   onDismissConfirmed,
 }: UseVaultFileManagerOptions) {
@@ -1404,6 +1408,7 @@ export function useVaultFileManager({
 
   return {
     vaultId,
+    overwrite,
     tree,
     displayTree,
     treeStatus,

@@ -312,7 +312,7 @@ export function useVaultLifecycle({
     }
     // A leftover is real plain text on the disk whatever the vault's mode:
     // its record decides, so a vault whose copy says encrypted is offered
-    // Remove the folder too.
+    // Delete the folder too.
     const vault = vaultsRef.current.find((item) => item.id === recoveryVaultId);
     if (!vault?.plainLeftover) {
       setRecoveryLeftover(null);

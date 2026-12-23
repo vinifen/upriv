@@ -4,6 +4,7 @@ import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { Button, Checkbox, Modal, ModalFooterActions, Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
+  DELETE_MODE_I18N,
   deleteTargetsBody,
   unsavedPromptBodyKey,
   unsavedPromptConfirmsAllFiles,
@@ -131,7 +132,9 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
             <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
               {deleteTargetsBody(deleteTargets, t)}
             </Text>
-            <Text style={typography.caption}>{t("modal.file_manager.delete.disk_note")}</Text>
+            <Text style={typography.caption}>
+              {t("modal.delete_mode.in_use", { mode: t(DELETE_MODE_I18N[fm.overwrite].title) })}
+            </Text>
             <Pressable
               onPress={() => setDontAskAgain((prev) => !prev)}
               style={{ flexDirection: "row", alignItems: "center", gap: 8 }}

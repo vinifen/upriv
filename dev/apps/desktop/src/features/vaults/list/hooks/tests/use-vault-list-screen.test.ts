@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import type { DragEvent } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -53,8 +54,13 @@ const mocks = vi.hoisted(() => {
   const lifecycleService = { hurryClose: vi.fn(async () => true) };
   const backupService = { saveNow: vi.fn() };
   /** What the list passed the lifecycle hook last, so a test can answer as a close. */
-  const lifecycleOptions: { current: { onOutsideBackups: (id: string, on: boolean) => void } } = {
-    current: { onOutsideBackups: () => {} },
+  const lifecycleOptions: {
+    current: {
+      onOutsideBackups: (id: string, on: boolean) => void;
+      modals: { setExportVaultId: (id: string) => void };
+    };
+  } = {
+    current: { onOutsideBackups: () => {}, modals: { setExportVaultId: () => {} } },
   };
   const createHooks: {
     onComplete: (ending: CreateEnding) => void;
@@ -70,6 +76,8 @@ const mocks = vi.hoisted(() => {
     stopVaultWork: vi.fn(),
     hurryRunningClose: vi.fn(),
     handleVaultDelete: vi.fn(),
+    handleExportVault: (vault: VaultListItem) =>
+      lifecycleOptions.current.modals.setExportVaultId(vault.id),
     startCreatePipeline: vi.fn(
       (_vaultId: string, _run: unknown, hooks: (typeof createHooks)[number]) => {
         createHooks.push(hooks);
@@ -239,6 +247,28 @@ it("shows both export and interrupted backup notices together", async () => {
     expect(result.current.toast.toast?.message).toContain("toast.import_backups_review"),
   );
   expect(result.current.toast.toast?.message).toContain("toast.export_review");
+});
+
+describe("useVaultListScreen: a file dropped on the list", () => {
+  type Screen = ReturnType<typeof useVaultListScreen>;
+
+  it.each<[string, (screen: Screen) => void]>([
+    ["Groups", (screen) => screen.header.onOpenGroups()],
+    ["Export copy", (screen) => screen.list.onExportVault(NOTES)],
+    ["the system's Info", (screen) => screen.header.onOpenSystemInfo()],
+    ["a vault's Info", (screen) => screen.list.onOpenVaultInfo("notes")],
+  ])("is not taken while %s is open over it", async (_window, open) => {
+    const hook = await renderScreen([NOTES]);
+    const drag = {
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      dataTransfer: { types: ["Files"], items: [], files: [] },
+    } as unknown as DragEvent;
+    act(() => hook.result.current.importDrop.onDragEnter(drag));
+    expect(hook.result.current.importDrop.isImportDropActive).toBe(true);
+    act(() => open(hook.result.current));
+    expect(hook.result.current.importDrop.isImportDropActive).toBe(false);
+  });
 });
 
 describe("useVaultListScreen: every vault hidden", () => {
@@ -462,7 +492,7 @@ describe("useVaultListScreen: an import into a vault", () => {
   it("shows the row importing, as work a quit waits for, until the import ends", async () => {
     const hook = await renderScreen([NOTES]);
     const { answer } = await startImport(hook);
-    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
     const pipeline = hook.result.current.list.pipelineListStatus;
     expect(resolveVaultListStatus(NOTES, pipeline)).toBe("importing");
     expect(pipeline.importIntoVaultIds).toEqual(["notes"]);
@@ -487,6 +517,7 @@ describe("useVaultListScreen: an import into a vault", () => {
     expect(resolveVaultListStatus(NOTES, hook.result.current.list.pipelineListStatus)).toBe(
       "closed",
     );
+    expect(hook.result.current.importInto.vault).toBeNull();
     expect(hook.result.current.toast.toast?.message).toContain("toast.import_into_done");
     expect(hook.result.current.importBlocked.report).toMatchObject({
       vaultName: "Notes",
@@ -519,18 +550,22 @@ describe("useVaultListScreen: an import into a vault", () => {
     });
   });
 
-  it("opens the window again on a refused password, with what was chosen", async () => {
+  it("marks a refused password in the open window, and says it in a toast once that closed", async () => {
     const hook = await renderScreen([NOTES]);
-    const { answer } = await startImport(hook);
-    await act(async () =>
-      answer.reject(new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong password")),
-    );
+    const refused = new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong password");
+    const first = await startImport(hook);
+    await act(async () => first.answer.reject(refused));
     expect(hook.result.current.importInto.vault?.id).toBe("notes");
-    expect(hook.result.current.importInto.retry).toEqual({
-      vaultId: "notes",
-      choice: CHOICE,
-      errorKey: "error.wrong_password",
-    });
+    expect(hook.result.current.importInto.passwordError).toBe("error.wrong_password");
+    expect(hook.result.current.toast.toast).toBeNull();
+    act(() => hook.result.current.importInto.onPasswordEdited());
+    expect(hook.result.current.importInto.passwordError).toBeNull();
+
+    const second = await startImport(hook);
+    act(() => hook.result.current.importInto.onClose());
+    await act(async () => second.answer.reject(refused));
+    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.toast.toast?.message).toBe("error.wrong_password");
   });
 
   it("asks about the walk's blocked items, and Import without them runs it again", async () => {
@@ -545,6 +580,7 @@ describe("useVaultListScreen: an import into a vault", () => {
       ),
     );
     expect(hook.result.current.importBlocked.report).toMatchObject({ stage: "refused" });
+    expect(hook.result.current.importInto.vault).toBeNull();
 
     mocks.vaultService.importInto.mockReturnValueOnce(deferred<ImportedInto>().promise);
     act(() => hook.result.current.importBlocked.onProceed());

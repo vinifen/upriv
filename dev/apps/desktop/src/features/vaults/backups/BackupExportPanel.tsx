@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { ExportFolderField } from "@/components/ExportFolderField";
 import { Button } from "@/components/ui";
 import type { ExportFolder } from "@/hooks/useExportFolder";
@@ -12,20 +13,28 @@ interface BackupExportFolderStepProps {
   title?: string;
   onConfirm: () => void;
   onCancel: () => void;
-  onPicked: (folder: string) => void;
 }
 
-/** Where this export goes. A folder from the picker starts it; a kept or typed one waits. */
+/**
+ * Where this export goes: a folder typed or picked, which waits for Export.
+ * With none kept from an earlier export, the field takes the cursor.
+ */
 export function BackupExportFolderStep({
   folder,
   hint,
   title,
   onConfirm,
   onCancel,
-  onPicked,
 }: BackupExportFolderStepProps) {
   const { t } = useTranslation();
-  const ready = !folder.picking && exportFolderIssue(folder.path) === null;
+  const missing = exportFolderIssue(folder.path) !== null;
+  const ready = !folder.picking && !missing;
+  const { fieldRef } = folder;
+  const [missingAtFirst] = useState(missing);
+
+  useEffect(() => {
+    if (missingAtFirst) fieldRef.current?.focus();
+  }, [fieldRef, missingAtFirst]);
 
   return (
     <form
@@ -36,7 +45,7 @@ export function BackupExportFolderStep({
       }}
     >
       {title ? <p className="text-sm font-medium text-on-surface">{title}</p> : null}
-      <ExportFolderField folder={folder} hint={hint} onPicked={onPicked} />
+      <ExportFolderField folder={folder} hint={hint} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           {t("action.cancel")}

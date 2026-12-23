@@ -3,6 +3,7 @@ import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { Button, Modal, Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
+  DELETE_MODE_I18N,
   deleteTargetsBody,
   unsavedPromptBodyKey,
   unsavedPromptConfirmsAllFiles,
@@ -116,7 +117,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
               {deleteTargetsBody(deleteTargets, t)}
             </p>
             <p className="text-xs leading-relaxed text-on-surface-variant">
-              {t("modal.file_manager.delete.disk_note")}
+              {t("modal.delete_mode.in_use", { mode: t(DELETE_MODE_I18N[fm.overwrite].title) })}
             </p>
             <label className="flex cursor-pointer items-center gap-2 text-sm text-on-surface-variant">
               <input

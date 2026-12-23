@@ -20,8 +20,8 @@ function folderActions(presences: readonly (FolderPresence | undefined)[]) {
 /**
  * The explorer's right-click menu. On a row of a group of 2 or more it is the
  * group's menu (Save all, the folder's Send and Remove, Copy paths, Delete);
- * on any other row it is that row's own, with Open in terminal, Refresh, and
- * Hide explorer under More options.
+ * on any other row it is that row's own. Copying a path, Open in terminal,
+ * Refresh, Hide explorer, and Delete wait under More options.
  */
 export function FileTreeContextMenu({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
@@ -87,6 +87,7 @@ function groupItems(fm: FileManagerApi, group: string[], t: Translate): ContextM
       id: "copy-paths",
       icon: "copy",
       label: t("modal.file_manager.context.copy_paths"),
+      more: true,
       onSelect: () =>
         void copyText(
           fm,
@@ -101,6 +102,7 @@ function groupItems(fm: FileManagerApi, group: string[], t: Translate): ContextM
       label: t("modal.file_manager.context.delete_count", { count: String(group.length) }),
       onSelect: () => fm.requestDelete(group),
       danger: true,
+      more: true,
     },
   );
   return items;
@@ -160,6 +162,7 @@ function rowItems(fm: FileManagerApi, path: string, t: Translate): ContextMenuIt
     id: "copy",
     icon: "copy",
     label: t("modal.file_manager.context.copy_path"),
+    more: true,
     onSelect: () => void copyText(fm, path, t("modal.file_manager.toast.copied"), t),
   });
   const folder = folderActions([presence]);
@@ -220,6 +223,7 @@ function rowItems(fm: FileManagerApi, path: string, t: Translate): ContextMenuIt
       label: t("modal.file_manager.context.delete"),
       onSelect: () => fm.requestDelete([path]),
       danger: true,
+      more: true,
     });
   }
   return items;

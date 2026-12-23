@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataFolderExportTarget } from "@upriv/shared";
 import { DataFolderExportPanel } from "../DataFolderExportPanel";
@@ -26,8 +26,8 @@ function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExpo
   return {
     canStart: true,
     job: null,
-    written: null,
-    clearWritten: vi.fn(),
+    failure: null,
+    clearFailure: vi.fn(),
     onStart: vi.fn(() => true),
     onStop: vi.fn(),
     ...patch,
@@ -45,7 +45,6 @@ function destination(
       pickFailed: false,
       fieldRef: { current: null },
       choose: vi.fn(),
-      chooseIfMissing: vi.fn(() => false),
       cancelPick: vi.fn(),
     },
     zipName: "trip copy",
@@ -172,6 +171,18 @@ describe("DataFolderExportPanel", () => {
     });
   });
 
+  it("moves to the folder field from Enter in the name while the folder is missing", () => {
+    const base = destination().folder;
+    const panelDestination = destination({
+      folder: { ...base, path: "", fieldRef: createRef<HTMLInputElement>() },
+    });
+    const { panelControls } = show({ panelDestination });
+    fireEvent.keyDown(screen.getByDisplayValue("trip copy"), { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByLabelText("modal.export_folder.label"));
+    expect(panelDestination.folder.choose).not.toHaveBeenCalled();
+    expect(panelControls.onStart).not.toHaveBeenCalled();
+  });
+
   it("says what the copy holds back: every vault for the data folder in use, the list otherwise", () => {
     show();
     expect(screen.getByText("modal.data_folder_export.hold_note")).toBeDefined();
@@ -210,12 +221,13 @@ describe("DataFolderExportPanel", () => {
     expect(screen.queryByLabelText(BACKUPS)).toBeNull();
   });
 
-  it("shows the saved line only in the card of the choice it copied", () => {
-    const written = { path: "/media/usb/trip copy.zip", size: 10, target: OTHER };
-    show({ target: OTHER, panelControls: controls({ written }) });
-    expect(screen.getByText("modal.data_folder_export.done")).toBeDefined();
+  it("says why a copy failed only in the card of the choice it copied", () => {
+    const failure = { target: OTHER, error: new Error("away") };
+    show({ target: OTHER, panelControls: controls({ failure }) });
+    expect(screen.getByRole("alert").textContent).toBe("toast.data_folder_export_failed");
+    expect(screen.getByDisplayValue("trip copy")).toBeDefined();
     cleanup();
-    show({ target: IN_USE, panelControls: controls({ written }) });
-    expect(screen.queryByText("modal.data_folder_export.done")).toBeNull();
+    show({ target: IN_USE, panelControls: controls({ failure }) });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

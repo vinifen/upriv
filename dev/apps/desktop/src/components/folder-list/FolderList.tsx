@@ -3,12 +3,12 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   NOTHING_SELECTED,
   addRow,
-  deleteRow,
   deviceName,
   displayFolderRows,
   folderShownName,
   hasOtherDevices,
   moveRow,
+  removeRow,
   restoreRow,
   rowLabel,
   rowProblems,
@@ -81,11 +81,11 @@ export interface FolderListProps<F extends string> {
   selectionMissing?: string | null;
   /** The choice in use now: it wears a badge. */
   inUse?: Selection<F> | null;
-  /** A row whose delete asks first, and the question. */
-  confirmDelete?: (row: FolderRow) => string | null;
+  /** A row whose removal asks first, and the question. */
+  confirmRemove?: (row: FolderRow) => string | null;
   /**
    * An open vault uses the row's folder: core keeps the row until that vault
-   * closes, so its delete and its path wait; its name can still change.
+   * closes, so its removal and its path wait; its name can still change.
    */
   rowInUse?: (row: FolderRow) => boolean;
   /**
@@ -110,7 +110,7 @@ export interface FolderListProps<F extends string> {
   openChoicePanel?: Selection<F> | null;
   /** Inline panel rendered inside a choice's card (under `ROW_INSET_CLASS` in a `Collapse`). */
   renderChoicePanel?: (choice: Selection<F>) => ReactNode;
-  /** Called when a row's own inline panel (Edit or Delete from list) opens. */
+  /** Called when a row's own inline panel (Edit, or the question of its removal) opens. */
   onRowPanelOpen?: () => void;
   /** Where the folder picker starts. */
   pickStart?: string | null;
@@ -136,9 +136,9 @@ export function problemKey(problem: RowProblem): I18nKey {
  * folder on the right at the bottom, so a new row opens right above it. A
  * failing folder hands over down the rows, then to the fixed choices. Each
  * row's radio part selects; its ⋯ menu sits outside the radio and only acts
- * on the row, whose editor and delete question open under it. With another
- * device in the list, this device's group shows under This device with its
- * name, and the other devices below it.
+ * on the row, whose editor and the question of its removal open under it.
+ * With another device in the list, this device's group shows under This
+ * device with its name, and the other devices below it.
  */
 export function FolderList<F extends string>({
   label,
@@ -156,7 +156,7 @@ export function FolderList<F extends string>({
   selectedFooter = null,
   selectionMissing = null,
   inUse = null,
-  confirmDelete,
+  confirmRemove,
   rowInUse,
   rowEditBlocked,
   markUnsaved = true,
@@ -226,7 +226,7 @@ export function FolderList<F extends string>({
     setAsking(null);
     if (editing === row.number) setEditing(null);
     if (openChoicePanel === row.number) onRowPanelOpen?.();
-    onChange(deleteRow(groups, hereId, row.number, policy, choiceDisabled));
+    onChange(removeRow(groups, hereId, row.number, policy, choiceDisabled));
   };
 
   const move = (row: FolderRow, by: -1 | 1) => {
@@ -237,7 +237,7 @@ export function FolderList<F extends string>({
     const held = rowInUse?.(row) ?? false;
     const blockedReason = rowEditBlocked?.(row) ?? null;
     const location = reveal.locate(row.path);
-    const question = confirmDelete?.(row) ?? null;
+    const question = confirmRemove?.(row) ?? null;
     return [
       {
         id: "edit",
@@ -293,10 +293,9 @@ export function FolderList<F extends string>({
           ]
         : []),
       {
-        id: "delete",
-        label: t("folder_list.action.delete"),
-        icon: <Icon name="trash" size={16} />,
-        danger: true,
+        id: "remove",
+        label: t("folder_list.action.remove"),
+        icon: <Icon name="remove" size={16} />,
         more: true,
         disabled: locked || held || blockedReason !== null,
         description: blockedReason ?? (held ? t("folder_list.row.in_use") : undefined),
@@ -499,8 +498,8 @@ export function FolderList<F extends string>({
               <Collapse open={asking === row.number}>
                 <div className={ROW_INSET_CLASS}>
                   <RowConfirm
-                    question={confirmDelete?.(row) ?? ""}
-                    confirmLabel={t("folder_list.action.delete")}
+                    question={confirmRemove?.(row) ?? ""}
+                    confirmLabel={t("folder_list.action.remove")}
                     onConfirm={() => remove(row)}
                     onCancel={() => setAsking(null)}
                   />

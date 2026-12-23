@@ -3,11 +3,11 @@ import {
   DATA_FOLDER_LIST,
   dataFolderFixedFolders,
   dataFolderGate,
-  deleteRow,
   isEmptyListChanges,
   landedFolderShown,
   listChanges,
   listDraftBlocks,
+  removeRow,
   selectionHere,
   type DataFolderChoice,
   type DataFolderChoiceGate,
@@ -210,7 +210,7 @@ export function useDataFolderList({
           if (!activeRef.current || loadTicketRef.current !== ticket) return;
           setView(loaded);
           if (hereId) {
-            setDraft((current) => deleteRow(current, hereId, rowNumber, DATA_FOLDER_LIST));
+            setDraft((current) => removeRow(current, hereId, rowNumber, DATA_FOLDER_LIST));
           }
           retry();
         },

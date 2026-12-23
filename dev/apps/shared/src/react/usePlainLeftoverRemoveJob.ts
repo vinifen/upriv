@@ -13,7 +13,7 @@ export interface PlainLeftoverRemoveJobEvents {
 }
 
 /**
- * Recovery's Remove the folder, owned by the vault list so the recovery window
+ * Recovery's Delete the folder, owned by the vault list so the recovery window
  * closes at once and the rest of the app stays usable. One at a time. While
  * `job` is set the list shows that vault as `recovering` and refuses to open
  * it.

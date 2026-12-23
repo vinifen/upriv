@@ -138,8 +138,8 @@ export function CreateVaultModal({
     isLastStep,
     canCreate,
     discardConfirmOpen,
-    passwordWeakness,
-    footerPasswordWeakness,
+    passwordWeaknesses,
+    footerWeaknessOpen,
     testingPassword,
     passwordTestStartedAt,
     patchDraft,
@@ -170,7 +170,7 @@ export function CreateVaultModal({
   }, [currentStep, folderListingFailed, goToStep]);
   const dismissConfirmOnBodyTap = useTapNotPan(
     dismissFooterConfirm,
-    discardConfirmOpen || footerPasswordWeakness !== null,
+    discardConfirmOpen || footerWeaknessOpen,
   );
 
   useEffect(() => {
@@ -183,7 +183,7 @@ export function CreateVaultModal({
       {createError ? (
         <Text style={[typography.caption, { color: colors.onErrorContainer }]}>{createError}</Text>
       ) : null}
-      {footerPasswordWeakness && !createError ? (
+      {footerWeaknessOpen && !createError ? (
         <Text
           accessibilityLiveRegion="polite"
           style={[
@@ -192,7 +192,9 @@ export function CreateVaultModal({
             { backgroundColor: colors.surfaceContainerHigh, color: colors.onErrorContainer },
           ]}
         >
-          {t(PASSWORD_WEAKNESS_I18N_KEYS[footerPasswordWeakness])}
+          {passwordWeaknesses
+            .map((weakness) => t(PASSWORD_WEAKNESS_I18N_KEYS[weakness]))
+            .join("\n")}
         </Text>
       ) : null}
       {discardConfirmOpen ? (
@@ -294,7 +296,7 @@ export function CreateVaultModal({
           onStopTestImportPassword: stopTestImportPassword,
           testingPassword,
           passwordTestStartedAt,
-          passwordWeakness,
+          passwordWeaknesses,
           ...stepFocus,
         })}
       </CreateVaultStepPane>

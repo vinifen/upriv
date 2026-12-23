@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ListTranslate } from "../../folder-lists";
-import { backupDestinationLabels } from "../destinations";
-import type { BackupDestination } from "../types";
+import { backupDestinationLabels, backupMoveDestinations, backupsMovedInto } from "../destinations";
+import type { BackupDestination, VaultBackupEntry, VaultBackupSection } from "../types";
 
 const t: ListTranslate = (key, params) => {
   if (key === "folder_list.row.unnamed") return `Folder ${params?.number}`;
@@ -18,6 +18,52 @@ const DEFAULT_PATH: BackupDestination = {
   choice: { kind: "fixed", choice: "default_path" },
   folder: null,
 };
+
+/** The section of the folder `path`, holding a backup of each key. */
+function section(path: string, keys: string[]): VaultBackupSection {
+  return {
+    folder: "data",
+    kind: "default_path",
+    path,
+    device: null,
+    status: "ok",
+    entries: keys.map((key) => ({ key }) as VaultBackupEntry),
+    deleting: [],
+    tooNewCount: 0,
+    unreadableCount: 0,
+  };
+}
+
+describe("backupMoveDestinations", () => {
+  const drive = row(1, "/media/~/USB");
+  const sections = [
+    section(DEFAULT_PATH.path, ["data/a.zip", "data/saves/b.zip"]),
+    section(drive.path, ["f2/c.zip"]),
+  ];
+
+  it("offers a folder only while it takes one of the chosen backups", () => {
+    const offered = (keys: string[]) =>
+      backupMoveDestinations([drive, DEFAULT_PATH], keys, sections).map(({ path }) => path);
+    expect(offered(["data/a.zip"])).toEqual([drive.path]);
+    expect(offered(["data/saves/b.zip", "f2/c.zip"])).toEqual([drive.path, DEFAULT_PATH.path]);
+    expect(offered([])).toEqual([]);
+  });
+
+  it("offers nothing when the one folder set up holds them all, or none is set up", () => {
+    expect(backupMoveDestinations([DEFAULT_PATH], ["data/a.zip"], sections)).toEqual([]);
+    expect(backupMoveDestinations([], ["data/a.zip"], sections)).toEqual([]);
+  });
+
+  it("offers nothing for a backup the list does not show", () => {
+    expect(backupMoveDestinations([drive, DEFAULT_PATH], ["data/gone.zip"], sections)).toEqual([]);
+  });
+
+  it("leaves out of a move the backups the folder already holds", () => {
+    expect(backupsMovedInto(drive.path, ["data/a.zip", "f2/c.zip"], sections)).toEqual([
+      "data/a.zip",
+    ]);
+  });
+});
 
 describe("backupDestinationLabels", () => {
   it("names each folder as the lists do", () => {

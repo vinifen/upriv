@@ -10,6 +10,7 @@ import { PaneResizeHandle } from "./PaneResizeHandle";
 import {
   TREE_SPLIT_MAX_PERCENT,
   TREE_SPLIT_MIN_PERCENT,
+  type DeleteMode,
   type FileManagerEntry,
   type VaultWorkspaceAction,
 } from "@upriv/shared";
@@ -29,6 +30,8 @@ import { useNativeOsFileDrop } from "../hooks/useNativeOsFileDrop";
 interface FileManagerWorkspaceProps {
   vaultId: string;
   active?: boolean;
+  /** The vault's Overwriting setting. */
+  overwrite: DeleteMode;
   onDismissConfirmed: (vaultId: string) => void;
 }
 
@@ -44,6 +47,7 @@ export const FileManagerWorkspace = memo(function FileManagerWorkspace({
 function OpenFileManagerWorkspace({
   entry,
   active = true,
+  overwrite,
   onDismissConfirmed,
 }: Omit<FileManagerWorkspaceProps, "vaultId"> & { entry: FileManagerEntry }) {
   const vaultId = entry.vaultId;
@@ -68,6 +72,7 @@ function OpenFileManagerWorkspace({
   const fm = useVaultFileManager({
     entry,
     active,
+    overwrite,
     dispatch,
     onDismissConfirmed: handleDismissConfirmed,
   });

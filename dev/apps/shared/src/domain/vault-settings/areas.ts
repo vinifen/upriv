@@ -13,7 +13,7 @@ import {
  * Screens of the vault settings window. Each has its own footer action: Save,
  * Change password (or Finish), Change unlock effort, or Change storage.
  */
-const VAULT_SETTINGS_AREAS = ["preferences", "password", "kdf", "storage", "group"] as const;
+const VAULT_SETTINGS_AREAS = ["preferences", "group", "password", "kdf", "storage"] as const;
 
 /** The screens whose change takes the vault's password and runs as a job on a closed vault. */
 const CLOSED_VAULT_CHANGES = [
@@ -60,8 +60,8 @@ export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
  * start (`action.delete`: closed or in recovery), so an open vault has none.
  * A vault being deleted offers that window alone, so it can reopen with its
  * progress or Continue. A vault a newer Upriv's file holds offers none.
- * Preferences and what runs, a change or a delete, show at once; the others
- * wait under More options (`more`).
+ * Preferences, Group, and what runs, a change or a delete, show at once; the
+ * others wait under More options (`more`).
  */
 export function vaultSettingsMenuEntries(
   vault: VaultRow,
@@ -88,7 +88,10 @@ export function vaultSettingsMenuEntries(
   );
   if (status === "open") ids.push("reset_workspace");
   else if (vaultConfigEditAllowed("action.delete", vault, pipeline)) ids.push("delete");
-  return ids.map((id) => ({ id, more: id !== "preferences" && id !== inFlight }));
+  return ids.map((id) => ({
+    id,
+    more: id !== "preferences" && id !== "group" && id !== inFlight,
+  }));
 }
 
 /** Which row controls are closed for this vault's list status. */

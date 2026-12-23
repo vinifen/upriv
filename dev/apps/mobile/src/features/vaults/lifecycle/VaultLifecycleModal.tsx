@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 import {
   kdfCostLabel,
   lifecycleBusyLabelKey,
@@ -20,6 +20,7 @@ import { useTranslation } from "@/i18n";
 import { Button, JobStepLine, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
 import { UnlockedFolderLineView } from "@/components/settings";
 import { FieldLabel, PasswordInput } from "@/components/settings/settingsFields";
+import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 
@@ -82,7 +83,7 @@ function UnlockDialog({
   const lifecycleService = useVaultLifecycleService();
   const [password, setPassword] = useState(initialPassword ?? "");
   const [error, setError] = useState<string | null>(null);
-  const passwordRef = useRef<TextInput>(null);
+  const passwordRef = useOpeningFocus(password);
   const mode = vault.storageMode ?? "encrypted";
   const lookedUp = useUnlockedDestination(
     rpcVaultUnlockedDestination,
@@ -96,14 +97,6 @@ function UnlockDialog({
     if (!verifyError) return;
     setError(t(verifyError.key, verifyError.params));
   }, [t, verifyError]);
-
-  useEffect(() => {
-    // Android shows the dialog with FLAG_NOT_FOCUSABLE and clears that flag
-    // only after Dialog.show() returns. autoFocus lands in that window, so
-    // the field looks focused and the keyboard never opens.
-    const id = setTimeout(() => passwordRef.current?.focus(), 100);
-    return () => clearTimeout(id);
-  }, []);
 
   const handleConfirm = () => {
     if (!lifecycleService.validateLifecyclePassword(password)) {

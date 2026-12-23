@@ -22,9 +22,9 @@ import {
 } from "@upriv/shared";
 import { Icon } from "@/components/icons";
 import {
-  DropdownPanel,
+  DropdownMenu,
   IconButton,
-  MenuActionItem,
+  type DropdownMenuItem,
   type DropdownPanelHandle,
 } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -209,29 +209,28 @@ export function FileManagerTabBar({
             pending: isPathPending(path),
             dirty,
             dirtyCount: workspace.dirtyPaths.length,
-          }).map((item) => (
-            <MenuActionItem
-              key={item.id}
-              icon={item.icon}
-              label={t(item.labelKey)}
-              danger={item.danger}
-              onPress={() => {
-                switch (item.id) {
-                  case "save":
-                    onSaveFile(path);
-                    return;
-                  case "save_all":
-                    onSaveAll();
-                    return;
-                  case "delete":
-                    onDelete(path);
-                    return;
-                  default:
-                    onWorkspaceAction(fileTabMenuAction(openTabs, path, item.id));
-                }
-              }}
-            />
-          ));
+          }).map((item): DropdownMenuItem => ({
+            id: item.id,
+            icon: item.icon,
+            label: t(item.labelKey),
+            danger: item.danger,
+            more: item.more,
+            onSelect: () => {
+              switch (item.id) {
+                case "save":
+                  onSaveFile(path);
+                  return;
+                case "save_all":
+                  onSaveAll();
+                  return;
+                case "delete":
+                  onDelete(path);
+                  return;
+                default:
+                  onWorkspaceAction(fileTabMenuAction(openTabs, path, item.id));
+              }
+            },
+          }));
           return (
             <TabChip
               key={path}
@@ -330,7 +329,7 @@ function TabChip({
   onDragCancel: () => void;
   closeLabel: string;
   /** Items of the menu a double tap opens (desktop right-click). */
-  menu: ReactNode;
+  menu: readonly DropdownMenuItem[];
 }) {
   const labelWeight = { fontWeight: isActive ? ("600" as const) : ("400" as const) };
   const armedRef = useRef(false);
@@ -543,18 +542,16 @@ function TabChip({
   );
 
   return (
-    <DropdownPanel
+    <DropdownMenu
       ref={menuRef}
       label={name}
-      heading={name}
       align="left"
       minWidth={200}
       maxWidth={240}
       openOnPress={false}
       trigger={tab}
-    >
-      {menu}
-    </DropdownPanel>
+      items={menu}
+    />
   );
 }
 
