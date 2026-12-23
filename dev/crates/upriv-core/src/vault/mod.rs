@@ -3,6 +3,7 @@
 //! Daemon and UI adapters call into this module; they must not reimplement vault I/O.
 
 use crate::host_fs::HostFsQuery;
+mod archive_import;
 mod backup;
 mod backup_delete;
 mod backup_folder;
@@ -20,12 +21,15 @@ mod export;
 mod export_folder;
 mod files_zip;
 mod folder_status;
+mod folder_vault;
+mod found_vault;
 pub(crate) mod fs;
 mod header_commit;
 mod import;
 mod import_into;
 mod import_job;
 mod import_names;
+mod import_probe;
 mod import_slots;
 mod kdf_change;
 mod key_pass;
@@ -54,6 +58,7 @@ mod unfinished;
 mod unlocked_destination;
 mod unlocked_folder;
 mod unlocked_trust;
+mod vault_source;
 mod welcome;
 pub(crate) mod wipe;
 mod zip_io;
@@ -71,12 +76,13 @@ use crate::store::{
     content_hash_hex, probe_header, KdfCost, PasswordChangeState, VaultStorageMode,
 };
 
+pub use archive_import::ArchiveAnswers;
 pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
     backup_destinations, backup_listing, backup_preview, export_backups, forget_backup_folder,
     list_backups, move_backups, rename_backup, save_backup, save_backup_now, BackupDeletingEntry,
-    BackupEntry, BackupListing, BackupNameRoom, BackupPreview, BackupSection, BackupSkip,
-    SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
+    BackupDestination, BackupEntry, BackupListing, BackupNameRoom, BackupPreview, BackupSection,
+    BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub(crate) use create::vault_folder_is_free;
@@ -102,10 +108,7 @@ pub use export::{
     export_logical_seven_zip, export_plain_zip, export_store_zip, BackupScope, StoreExportInclude,
 };
 pub use export_folder::ExportedFile;
-pub use files_zip::{
-    import_logical_files_zip, import_logical_files_zip_path, probe_import_zip_bytes,
-    probe_import_zip_path, ImportZipProbe, ZipImportClass,
-};
+pub use files_zip::import_logical_files_zip_path;
 pub use folder_status::{device_trees, folder_status, FolderDetails, FolderStatus, StatusList};
 pub use fs::{
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list,
@@ -115,12 +118,12 @@ pub use fs::{
     FsDeleted, FsListing, FsMoved, FsProblems, FsSearch, FsStat, OsFolder, PreviewFit, PreviewKind,
     UnclaimedFile, UnclaimedItem,
 };
-pub use import::{
-    import_store_from_archive_path, import_store_zip, parse_backup_import_path,
-    read_import_zip_bytes_settings, read_import_zip_settings, StoreZipSettings,
-};
-pub use import_into::{import_into_vault, ChosenItem, ImportedInto};
+pub use import::{import_store, parse_backup_import_path, ImportedStore};
+pub use import_into::{import_into_vault, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};
+pub use import_probe::{
+    probe_import_folder, probe_import_zip, ImportNote, ImportProbe, ImportProbeKind,
+};
 pub use import_slots::{import_slots, import_slots_for};
 pub use kdf_change::{change_vault_kdf, KdfChangeResult};
 pub use key_pass::{
@@ -138,7 +141,7 @@ pub use open_close::{
 };
 pub use os_import::{
     abort_import_vault, finish_import_session, import_logical_os_path, import_room,
-    ingest_import_reader, open_import_session, BlockedItems, ImportUnreadable,
+    ingest_import_reader, open_import_session, BlockedItems, ChosenItem, ImportUnreadable,
 };
 pub use partial::{hurry_partials, saf_cleanup_pending, wait_for_partials};
 pub use password_change::{
@@ -157,10 +160,7 @@ pub use plain::{
 };
 pub use rebuild::{rebuild_vault, VaultRebuild};
 pub use rename::{rename_vault, VaultRenameResult};
-pub use seven_zip::{
-    import_logical_seven_zip, import_logical_seven_zip_path, probe_logical_seven_zip,
-    probe_logical_seven_zip_path, SevenZipProbe,
-};
+pub use seven_zip::{import_logical_seven_zip_path, probe_logical_seven_zip_path};
 pub use seven_zip_pack::seven_zip_export_available;
 pub use storage_change::{change_vault_storage, StorageChangeResult};
 pub use unfinished::sweep_unfinished;

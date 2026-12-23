@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::chain::{Level, ListName, Switch};
+use super::chain::{ChoiceName, Level, ListName, Switch};
 use super::model::{DeviceGroups, FixedChoice, Row, Selection};
 use super::path_rules::{ListKind, SHARED_BACKUPS_CONTAINER};
 use crate::device::ThisDevice;
@@ -112,6 +112,20 @@ impl BackupPlace {
         match self {
             Self::DefaultPath => None,
             Self::AppRow(row) | Self::VaultRow(row) => Some(row.path.as_str()),
+        }
+    }
+
+    /// The choice as the UI names it. Each list numbers its own rows, so an
+    /// app row and a vault row can have the same name.
+    pub fn choice_name(&self) -> ChoiceName {
+        match self {
+            Self::DefaultPath => ChoiceName::Fixed {
+                choice: AppBackupChoice::DefaultPath.as_str(),
+            },
+            Self::AppRow(row) | Self::VaultRow(row) => ChoiceName::Row {
+                number: row.number,
+                name: row.name.clone(),
+            },
         }
     }
 }

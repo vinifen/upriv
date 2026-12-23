@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::tolerant::{
     parse_carried_toml, read_json_object, read_toml_file, read_toml_readonly, refuse_newer_toml,
-    settings_file_text, FileKind, FileRead, FileShape, Fixes,
+    settings_file_text, FileKind, FileRead, FileShape, Fixes, SettingsBody, SETTINGS_FILE_WARNING,
 };
 use crate::error::{Result, UprivError};
 use crate::folder_list::model::prepare_groups;
@@ -25,6 +25,16 @@ const CONFIG_FILE_NAME: &str = "config.toml";
 
 /// The first line of every `config.toml`.
 const CONFIG_TITLE: &str = "# Upriv settings of this vault.";
+
+/// The warning of the `config.toml` a copy of a vault carries.
+const CARRIED_CONFIG_WARNING: &str = "\
+# Written by Upriv. A copy of the vault's settings, read when a vault is made
+# from it. Lines that cannot be read are left out.";
+
+const STORAGE_COMMENT: &str = "\
+# A copy of the storage choice sealed inside the vault, read before the password.
+# Change it on the vault's Storage screen. If the two differ, the vault opens
+# encrypted and the choice goes back to the default.";
 
 /// The layout of `config.toml` this Upriv writes, and the highest it reads.
 pub(crate) const CONFIG_FORMAT_VERSION: u32 = 1;
@@ -342,8 +352,22 @@ pub fn set_vault_hidden(vault_dir: impl AsRef<Path>, hidden: bool) -> Result<boo
     Ok(true)
 }
 
-/// Serialize a vault config to TOML: the whole file, so no section is dropped.
+/// The whole `config.toml` of a vault in the data folder.
 pub fn serialize_vault_config_toml(config: &VaultConfig) -> Result<String> {
+    config_text(config, SETTINGS_FILE_WARNING, Some(STORAGE_COMMENT))
+}
+
+/// The whole `config.toml` a copy of a vault carries: in a store `.zip`, a
+/// backup, or a `.upriv-meta/`.
+pub(crate) fn serialize_carried_config_toml(config: &VaultConfig) -> Result<String> {
+    config_text(config, CARRIED_CONFIG_WARNING, None)
+}
+
+fn config_text(
+    config: &VaultConfig,
+    warning: &str,
+    storage_comment: Option<&str>,
+) -> Result<String> {
     let mut config = config.clone();
     config.vault.display_name = crate::paths::normalize_stored_name(&config.vault.display_name);
     config.auto_close.idle_minutes = types::clamp_idle_minutes(config.auto_close.idle_minutes);
@@ -351,15 +375,54 @@ pub fn serialize_vault_config_toml(config: &VaultConfig) -> Result<String> {
         types::clamp_clipboard_clear_minutes(config.clipboard.clear_minutes);
     config.unlocked_folder.devices.store_paths()?;
     config.backup.devices.store_paths()?;
-    let body = toml::to_string_pretty(&config).map_err(|error| UprivError::VaultConfigInvalid {
-        path: PathBuf::from("config.toml"),
-        detail: format!("serialize config.toml: {error}"),
-    })?;
+    let body =
+        config_body(&config, storage_comment).map_err(|error| UprivError::VaultConfigInvalid {
+            path: PathBuf::from("config.toml"),
+            detail: format!("serialize config.toml: {error}"),
+        })?;
     Ok(settings_file_text(
         CONFIG_TITLE,
+        warning,
         CONFIG_FORMAT_VERSION,
         &body,
     ))
+}
+
+/// The file below its `format_version`.
+fn config_body(
+    config: &VaultConfig,
+    storage_comment: Option<&str>,
+) -> std::result::Result<String, toml::ser::Error> {
+    let VaultConfig {
+        vault,
+        storage,
+        unlocked_folder,
+        backup,
+        security,
+        auto_close,
+        clipboard,
+        file_manager,
+        seven_zip,
+        deleting,
+        importing,
+    } = config;
+    let mut body = SettingsBody::default();
+    body.section("vault", None, vault)?;
+    body.section("storage", storage_comment, storage)?;
+    body.section("unlocked_folder", None, unlocked_folder)?;
+    body.section("backup", None, backup)?;
+    body.section("security", None, security)?;
+    body.section("auto_close", None, auto_close)?;
+    body.section("clipboard", None, clipboard)?;
+    body.section("file_manager", None, file_manager)?;
+    body.section("seven_zip", None, seven_zip)?;
+    if let Some(deleting) = deleting {
+        body.section("deleting", None, deleting)?;
+    }
+    if let Some(importing) = importing {
+        body.section("importing", None, importing)?;
+    }
+    Ok(body.into_text())
 }
 
 /// Folder name must equal `[vault].id` **exactly** (no casefold).
@@ -851,6 +914,18 @@ path = "relative/backups"
         let vault_dir = vaults.join("notes");
         crate::host_fs::create_dir_all(&vault_dir).unwrap();
         let raw = serialize_vault_config_toml(&cfg).expect("serialize");
+        assert!(
+            raw.starts_with(&format!(
+                "{CONFIG_TITLE}\n{SETTINGS_FILE_WARNING}\nformat_version = 1\n\n[vault]\n"
+            )),
+            "{raw}"
+        );
+        assert_eq!(
+            raw.matches(&format!("\n\n{STORAGE_COMMENT}\n[storage]\n"))
+                .count(),
+            1,
+            "{raw}"
+        );
         for section in [
             "[backup]",
             "[security]",

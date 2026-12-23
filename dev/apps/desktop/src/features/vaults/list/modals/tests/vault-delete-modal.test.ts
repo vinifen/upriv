@@ -63,6 +63,13 @@ function modeRadio(mode: "keys" | "none" | "all"): HTMLInputElement {
   return screen.getByRole("radio", { name: new RegExp(`modal\\.delete_mode\\.${mode}\\.title`) });
 }
 
+/** The mode that wears the window's one badge, which says Recommended. */
+function recommended(): string | undefined {
+  const badge = screen.getByText(/^modal\.settings\.badge\./);
+  expect(badge.textContent).toBe("modal.settings.badge.recommended");
+  return badge.closest("label")?.querySelector<HTMLInputElement>("input[type=radio]")?.value;
+}
+
 function runningDelete(mode: "keys" | "none" | "all"): NonNullable<DeleteQueueView["running"]> {
   return {
     kind: "vault",
@@ -99,14 +106,14 @@ describe("Delete vault window", () => {
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];
     expect(radios.map((radio) => radio.value)).toEqual(["keys", "none", "all"]);
     expect(modeRadio("keys").checked).toBe(true);
-    expect(screen.queryByText(/^modal\.settings\.badge\./)).toBeNull();
+    expect(recommended()).toBe("keys");
     expect(screen.getByText("modal.delete_mode.note")).not.toBeNull();
   });
 
   it("starts on the vault's Overwriting mode, and sends another chosen", () => {
     const { onDelete } = show({ ...CLOSED, overwrite: "all" });
     expect(modeRadio("all").checked).toBe(true);
-    expect(screen.queryByText(/^modal\.settings\.badge\./)).toBeNull();
+    expect(recommended()).toBe("keys");
     fireEvent.click(modeRadio("none"));
     fireEvent.change(confirmField(), { target: { value: "notes" } });
     fireEvent.click(deleteButton());

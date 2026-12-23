@@ -3,7 +3,7 @@ import {
   JOB_ERROR_CODES,
   RpcError,
   VAULT_ERROR_CODES,
-  emptyImportList,
+  parseCreateEnding,
   portableName,
   type CreateVaultInput,
   type VaultListItem,
@@ -11,7 +11,6 @@ import {
 import {
   contentTreeFromFolderPick,
   contentTreeFromPickedFile,
-  createContentTreeRegistry,
   importContentTree,
   relativeUnderPickedFolder,
   type ContentTreeImportIo,
@@ -150,6 +149,8 @@ describe("importContentTree", () => {
   });
   const unreadable = () =>
     new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "could not read");
+  /** The ending of an import with every file in. */
+  const WHOLE = parseCreateEnding({});
 
   /** `name` in the vault's folder `parent`, without the leading `/`, as the steps name it. */
   const at = (parent: string, name: string) =>
@@ -218,15 +219,7 @@ describe("importContentTree", () => {
   it("creates, streams, and closes without opening a file manager", async () => {
     const steps: string[] = [];
     const created = await importContentTree(input, tree, io(steps), JOB);
-    expect(created).toEqual({
-      vault: { id: "notes" },
-      leftOut: 0,
-      renamed: 0,
-      unreadable: emptyImportList(),
-      notReached: 0,
-      stopped: false,
-      removed: false,
-    });
+    expect(created).toEqual({ ...WHOLE, vault: { id: "notes" } });
     expect(steps).toEqual([
       "create",
       "open",
@@ -295,15 +288,7 @@ describe("importContentTree", () => {
   it("keeps the files that got in when the person stops it, and counts the ones it kept out", async () => {
     const steps: string[] = [];
     const created = await importContentTree(input, twoFiles, failingAt(steps, "b.txt", stop), JOB);
-    expect(created).toEqual({
-      vault: { id: "notes" },
-      leftOut: 0,
-      renamed: 0,
-      unreadable: emptyImportList(),
-      notReached: 1,
-      stopped: true,
-      removed: false,
-    });
+    expect(created).toEqual({ ...WHOLE, vault: { id: "notes" }, notReached: 1, stopped: true });
     expect(steps).toEqual(["create", "open", "file:a.txt", "file:b.txt", "close:stopped"]);
   });
 
@@ -311,10 +296,8 @@ describe("importContentTree", () => {
     const steps: string[] = [];
     const created = await importContentTree(input, twoFiles, failingAt(steps, "a.txt", stop), JOB);
     expect(created).toEqual({
+      ...WHOLE,
       vault: null,
-      leftOut: 0,
-      renamed: 0,
-      unreadable: emptyImportList(),
       notReached: 2,
       stopped: true,
       removed: true,
@@ -539,30 +522,5 @@ describe("importContentTree", () => {
     await expect(importContentTree(input, tree, failingAbort, JOB)).rejects.toThrow("disk full");
     expect(steps).toContain("abort");
     expect(steps.some((step) => step.startsWith("close"))).toBe(false);
-  });
-});
-
-describe("createContentTreeRegistry", () => {
-  const tree = contentTreeFromFolderPick({
-    folderName: "Photos",
-    releaseSafTree: "content://tree/photos",
-    files: [{ relativePath: "Photos/a.txt", uri: "content://doc/a", size: 0 }],
-  });
-
-  it("drops the permission only after the wizard and every job are done", () => {
-    const registry = createContentTreeRegistry();
-    registry.remember(tree);
-    registry.remember({ ...tree, files: [] });
-    const first = registry.takeForJob(tree.directoryUri);
-    expect(first?.files).toEqual([]);
-    const next = { ...tree, files: [{ relativePath: "b.txt", uri: "content://doc/b", size: 0 }] };
-    registry.remember(next);
-    expect(registry.releaseJob(first!)).toBe(false);
-    expect(registry.has(tree.directoryUri)).toBe(true);
-    const second = registry.takeForJob(tree.directoryUri);
-    expect(second?.files).toEqual(next.files);
-    expect(registry.releaseJob(second!)).toBe(true);
-    expect(registry.has(tree.directoryUri)).toBe(false);
-    expect(registry.releaseWizard(tree.directoryUri)).toBe(false);
   });
 });

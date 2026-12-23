@@ -10,6 +10,7 @@ import {
 import { ABOVE_MODAL_Z_INDEX, AnchoredPopover } from "./AnchoredPopover";
 import { MenuPanelHeader } from "./MenuPanelHeader";
 import { menuItemClass, menuPanelClass } from "./menuStyles";
+import { MoreOptionsRow, useMoreOptions } from "./MoreOptions";
 
 export interface DropdownMenuItem {
   id: string;
@@ -23,6 +24,8 @@ export interface DropdownMenuItem {
   checked?: boolean;
   className?: string;
   disabled?: boolean;
+  /** Waits under the menu's last row, More options. */
+  more?: boolean;
   onSelect?: () => void;
 }
 
@@ -59,6 +62,7 @@ export function DropdownMenu({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const more = useMoreOptions(items);
 
   const enhancedTrigger = isValidElement(trigger)
     ? cloneElement(trigger, {
@@ -71,7 +75,10 @@ export function DropdownMenu({
         onClick: (event: React.MouseEvent) => {
           trigger.props.onClick?.(event);
           event.stopPropagation();
-          if (!open) onOpen?.();
+          if (!open) {
+            more.hide();
+            onOpen?.();
+          }
           setOpen((prev) => !prev);
         },
       })
@@ -96,13 +103,14 @@ export function DropdownMenu({
       >
         <MenuPanelHeader title={label} onClose={() => setOpen(false)} />
         <ul>
-          {items.map((item) => (
+          {more.rows.map((item) => (
             <li key={item.id} role="none">
               <button
                 type="button"
                 role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
                 aria-checked={item.checked}
                 disabled={item.disabled}
+                autoFocus={item.id === more.focusId}
                 className={[
                   menuItemClass,
                   item.danger ? "!text-on-error-container" : "",
@@ -110,11 +118,12 @@ export function DropdownMenu({
                 ]
                   .filter(Boolean)
                   .join(" ")}
-                onClick={() => {
-                  if (item.disabled) return;
-                  item.onSelect?.();
-                  setOpen(false);
-                }}
+                onClick={() =>
+                  more.press(() => {
+                    item.onSelect?.();
+                    setOpen(false);
+                  })
+                }
               >
                 {item.icon ? (
                   <span
@@ -141,6 +150,12 @@ export function DropdownMenu({
               </button>
             </li>
           ))}
+          {more.waiting ? (
+            <li role="none">
+              {/* As large as the menu's other icons: 16 in a window, 18 on the list. */}
+              <MoreOptionsRow iconSize={aboveModal ? 16 : 18} onShow={more.show} />
+            </li>
+          ) : null}
         </ul>
       </AnchoredPopover>
     </div>

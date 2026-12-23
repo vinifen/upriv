@@ -71,13 +71,13 @@ export const CORE_RPC_TIMEOUT_MS = {
   [CORE_RPC_COMMANDS.VAULT_EXPORT]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.VAULT_UNFINISHED_SWEEP]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_EXPORT_CAPABILITIES]: OPERATION_LIMIT_MS,
-  [CORE_RPC_COMMANDS.VAULT_IMPORT_ZIP]: NO_DEADLINE_MS,
+  [CORE_RPC_COMMANDS.VAULT_IMPORT_STORE]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.VAULT_IMPORT_7Z]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.VAULT_IMPORT_FILES_ZIP]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.VAULT_IMPORT_OS_PATH]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.VAULT_IMPORT_INTO]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.IMPORT_ROOM]: OPERATION_LIMIT_MS,
-  /** A zip is read at once. A `.7z` password test is a job: see `vaultImportProbeTimeoutMs`. */
+  /** A `.zip` is read at once. A `.7z` and a folder are jobs: see `vaultImportProbeTimeoutMs`. */
   [CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_LIST]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_SEARCH]: OPERATION_LIMIT_MS,
@@ -139,12 +139,13 @@ export const MOBILE_ONLY_RPC_TIMEOUT_MS = {
   [MOBILE_ONLY_RPC_COMMANDS.VAULT_DISCARD_IMPORT]: OPERATION_LIMIT_MS,
 } as const satisfies Record<MobileOnlyRpcCommand, number>;
 
-/** Same rule as the daemon: `seven_zip` / `7z`, or a `.7z` path when kind is omitted. */
-export function vaultImportProbeTimeoutMs(params: { kind?: string; archivePath?: string }): number {
-  const kind = params.kind?.trim().toLowerCase();
-  if (kind === "seven_zip" || kind === "7z") return NO_DEADLINE_MS;
-  if (!kind && params.archivePath?.trim().toLowerCase().endsWith(".7z")) return NO_DEADLINE_MS;
-  return CORE_RPC_TIMEOUT_MS[CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE];
+/** A `.7z`'s password test and the look into a folder are jobs, which a stop ends. */
+export function vaultImportProbeTimeoutMs(params: {
+  kind: "zip" | "seven_zip" | "folder";
+}): number {
+  return params.kind === "zip"
+    ? CORE_RPC_TIMEOUT_MS[CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE]
+    : NO_DEADLINE_MS;
 }
 
 /** An apply that copies a phone's private data folder into the folder it selects is a job. */

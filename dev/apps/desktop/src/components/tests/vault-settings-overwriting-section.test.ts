@@ -33,7 +33,7 @@ function option(mode: "keys" | "none" | "all"): HTMLInputElement {
 afterEach(cleanup);
 
 describe("VaultSettingsOverwritingSection", () => {
-  it("offers the three modes in order, each said of what the vault lets go of, without badges", () => {
+  it("offers the three modes in order, each said of what the vault lets go of", () => {
     show({ security: { overwrite: "all" } });
     const group = screen.getByRole("radiogroup", { name: "modal.settings.section.overwriting" });
     const radios = Array.from(group.querySelectorAll<HTMLInputElement>("input[type=radio]"));
@@ -44,9 +44,15 @@ describe("VaultSettingsOverwritingSection", () => {
         `modal.settings.field.overwrite.${mode}.description`,
       );
     }
-    expect(screen.queryByText(/^modal\.settings\.badge\./)).toBeNull();
     expect(screen.getByText("modal.settings.field.overwrite.intro")).toBeTruthy();
     expect(screen.getByText("modal.settings.field.overwrite.note")).toBeTruthy();
+  });
+
+  it("recommends Overwrite the keys, whichever mode is chosen", () => {
+    show({ security: { overwrite: "all" } });
+    const badge = screen.getByText(/^modal\.settings\.badge\./);
+    expect(badge.textContent).toBe("modal.settings.badge.recommended");
+    expect(option("keys").closest("label")?.contains(badge)).toBe(true);
   });
 
   it("saves the mode chosen and the size switch below the note", () => {

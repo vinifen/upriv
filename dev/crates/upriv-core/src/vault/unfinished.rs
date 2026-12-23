@@ -3,8 +3,8 @@
 //!
 //! A job that writes a file outside the vault (a vault export, a backup
 //! export, the data-folder zip) records that file in `state.json` before its
-//! first byte. A create, and an import that copies a store, records its new
-//! vault before the vault's folder exists. A job that ends forgets its record.
+//! first byte. A create, and an import that copies a vault, records its new
+//! vault before it writes the vault's store. A job that ends forgets its record.
 //! [`sweep_unfinished`] clears what is still recorded: it removes each
 //! proven unfinished file, overwriting a plain-text one first on a thread of its own,
 //! and deletes each vault whose create or copy never finished, which holds
@@ -33,7 +33,7 @@ use crate::runtime_state::{
 };
 use crate::session::{job_status, Job};
 
-use super::backup::vault_id_log_field;
+use super::backup::{sync_dir, vault_id_log_field};
 use super::export_folder::PART_SUFFIX;
 use super::open_close::delete_failed_import;
 use super::partial::{discard_partial, is_leaving, wipe_partial_behind, PartialWork};
@@ -116,8 +116,10 @@ pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
 
 /// Mark the new vault folder `vault_dir` and record `vault_id` before a create
 /// or store copy writes its store: the vault is not whole until the create or
-/// copy lands and drops both the marker and the record.
+/// copy lands and drops both the marker and the record. The folder's name goes
+/// to the disk here, so a power cut after that never takes a whole vault.
 pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Result<String> {
+    sync_dir(&root.vaults_dir())?;
     let token = Uuid::new_v4().simple().to_string();
     let marker = creating_marker_path(vault_dir);
     crate::host_fs::write(&marker, token.as_bytes())?;

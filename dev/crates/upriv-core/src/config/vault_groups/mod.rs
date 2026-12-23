@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::config::tolerant::{
-    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes,
+    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes, SETTINGS_FILE_WARNING,
 };
 use crate::config::vault_config::set_vault_hidden;
 use crate::error::{Result, UprivError};
@@ -254,6 +254,7 @@ fn serialize_vault_groups(groups: &[VaultGroup]) -> Result<String> {
     })?;
     Ok(settings_file_text(
         GROUPS_TITLE,
+        SETTINGS_FILE_WARNING,
         GROUPS_FORMAT_VERSION,
         &body,
     ))
@@ -900,8 +901,7 @@ mod tests {
         let body = disk_body(&root);
         assert!(
             body.starts_with(&format!(
-                "{GROUPS_TITLE}\n{}\nformat_version = 1\n",
-                crate::config::tolerant::SETTINGS_FILE_WARNING
+                "{GROUPS_TITLE}\n{SETTINGS_FILE_WARNING}\nformat_version = 1\n"
             )),
             "{body}"
         );

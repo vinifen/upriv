@@ -683,6 +683,21 @@ pub(crate) fn document_address(path: &Path) -> io::Result<String> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+/// What tells the folder at `path` from any other, whichever way leads to it.
+/// Two picked trees reach one storage-access folder at two addresses, which
+/// end in the same document.
+pub(crate) fn folder_identity(path: &Path) -> io::Result<Vec<u8>> {
+    let mut identity = directory_identity(path)?;
+    if is_bridge_path(path) {
+        const DOCUMENT: &[u8] = b"/document/";
+        let mut parts = identity.windows(DOCUMENT.len());
+        if let Some(at) = parts.rposition(|part| part == DOCUMENT) {
+            identity.drain(..at + DOCUMENT.len());
+        }
+    }
+    Ok(identity)
+}
+
 /// Serve [`SAF_DATA_FOLDER`] from the folder at `address` from now on: the
 /// bridge of the data folder binds itself to it. A phone's apply binds the
 /// data folder to the Upriv folder it landed on inside the picked tree.
@@ -2057,7 +2072,7 @@ impl std::os::unix::fs::OpenOptionsExt for OpenOptions {
 pub(crate) mod test_bridge {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use super::SafBridge;
 
@@ -2115,6 +2130,43 @@ pub(crate) mod test_bridge {
         fn address(&self, path: &Path) -> String {
             let rel = path.strip_prefix(&self.base).unwrap_or(path);
             format!("content://test/{}", rel.display())
+        }
+    }
+
+    /// A picked tree mounted at its own root, dropped with the value. Its
+    /// read-only opens show another file identity, as a phone's can.
+    pub(crate) struct TreeMounted {
+        pub(crate) dir: tempfile::TempDir,
+        uri: String,
+        pub(crate) root: PathBuf,
+    }
+
+    impl TreeMounted {
+        pub(crate) fn new(tree_uri: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let bridge = TempBridge::new(dir.path());
+            bridge.read_only_apart.store(true, Ordering::Relaxed);
+            let root = super::mount_tree(tree_uri, Arc::new(bridge));
+            Self {
+                dir,
+                uri: tree_uri.to_string(),
+                root,
+            }
+        }
+
+        pub(crate) fn names(&self) -> Vec<String> {
+            let mut names: Vec<_> = std::fs::read_dir(self.dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for TreeMounted {
+        fn drop(&mut self) {
+            super::unmount_tree(&self.uri);
         }
     }
 
@@ -2332,7 +2384,7 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    use super::test_bridge::{TempBridge, MOUNT_LOCK as TEST_MOUNT};
+    use super::test_bridge::{TempBridge, TreeMounted, MOUNT_LOCK as TEST_MOUNT};
     use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_DATA_FOLDER};
 
     /// A tree is reached at the folder its key names, and `state.json` keeps
@@ -2442,6 +2494,40 @@ mod tests {
             b"content://test/.upriv".to_vec()
         );
         assert!(super::directory_identity(&Path::new(SAF_DATA_FOLDER).join("gone")).is_err());
+    }
+
+    /// Two picked trees lead to one folder by the address of each tree, with
+    /// the folder's document at its end.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_two_trees_lead_to_is_one_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["shared/notes", "shared/other", "tree/a", "tree/b"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        let roots = ["a", "b"].map(|tree| {
+            let document = dir.path().join("tree").join(tree).join("document");
+            std::os::unix::fs::symlink(dir.path().join("shared"), document).unwrap();
+            let bridge = TempBridge::at(dir.path(), &format!("tree/{tree}/document"));
+            super::mount_tree(
+                &format!("content://test/one-folder/{tree}"),
+                Arc::new(bridge),
+            )
+        });
+        let [by_a, by_b] = roots.each_ref().map(|root| root.join("notes"));
+        assert_ne!(
+            super::directory_identity(&by_a).unwrap(),
+            super::directory_identity(&by_b).unwrap()
+        );
+        let notes = super::folder_identity(&by_a).unwrap();
+        assert_eq!(notes, super::folder_identity(&by_b).unwrap());
+        assert_ne!(
+            notes,
+            super::folder_identity(&roots[1].join("other")).unwrap()
+        );
+        for tree in ["a", "b"] {
+            super::unmount_tree(&format!("content://test/one-folder/{tree}"));
+        }
     }
 
     #[cfg(unix)]
@@ -2883,43 +2969,6 @@ mode = "encrypted"
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert!(!spilled.exists());
         assert!(!super::is_bridge_path(&escaped_logical));
-    }
-
-    /// A second tree mounted at its own root, dropped with the value. Its
-    /// read-only opens show another file identity, as a phone's can.
-    struct TreeMounted {
-        dir: tempfile::TempDir,
-        uri: String,
-        root: PathBuf,
-    }
-
-    impl TreeMounted {
-        fn new(tree_uri: &str) -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let bridge = TempBridge::new(dir.path());
-            bridge.read_only_apart.store(true, Ordering::Relaxed);
-            let root = super::mount_tree(tree_uri, Arc::new(bridge));
-            Self {
-                dir,
-                uri: tree_uri.to_string(),
-                root,
-            }
-        }
-
-        fn names(&self) -> Vec<String> {
-            let mut names: Vec<_> = std::fs::read_dir(self.dir.path())
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            names
-        }
-    }
-
-    impl Drop for TreeMounted {
-        fn drop(&mut self) {
-            super::unmount_tree(&self.uri);
-        }
     }
 
     const DOWNLOAD_TREE: &str =

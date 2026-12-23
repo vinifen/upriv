@@ -1,5 +1,6 @@
 export type {
   BackupDeleteOutcome,
+  BackupDestination,
   BackupNameRoom,
   BackupSectionKind,
   VaultBackupDeleting,
@@ -10,10 +11,12 @@ export type {
 } from "./types";
 export {
   parseBackupDeleteOutcome,
+  parseBackupDestinations,
   parseBackupEntry,
   parseBackupListing,
   parseBackupWritten,
 } from "./parse";
+export { backupDestinationLabels } from "./destinations";
 export {
   backupListSections,
   backupSectionSelection,

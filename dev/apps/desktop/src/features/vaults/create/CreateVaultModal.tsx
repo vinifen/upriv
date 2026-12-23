@@ -84,13 +84,13 @@ export function CreateVaultModal({
     initialStep,
     onCreate,
     onClose,
-    testImportPassword: (password, importFile, job) =>
-      createVaultService.testImportPackagePassword(password, importFile, job),
+    testImportPassword: (password, path, job) =>
+      createVaultService.testImportPackagePassword(password, path, job),
     errorKey: (error) =>
       desktopErrorI18nKey(error, "vault.create.error.archive_password_test_error"),
     stopJob: (job) => jobService.stop(job, "user"),
-    readImportPackageSettings: (importFile) =>
-      createVaultService.readImportPackageSettings(importFile),
+    readImportPackageSettings: (importFile, job) =>
+      createVaultService.readImportPackageSettings(importFile, job),
     onDataFolderFailure: reportImportDataFolderFailure,
   });
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { RpcError, createDefaultAppSettings } from "@upriv/shared";
+import { RpcError, createDefaultAppSettings, type CreateVaultInput } from "@upriv/shared";
 
 const native = {
   invoke: vi.fn<(method: string, paramsJson: string) => Promise<string>>(),
@@ -391,6 +391,103 @@ describe("storage rpc", () => {
     await expect(
       rpcVaultChangeStorage("notes", "pw", { mode: "encrypted", plain_files: "chosen" }, "job-4"),
     ).rejects.toThrow("vault_change_storage: expected the stored value");
+  });
+});
+
+describe("new vault import rpcs", () => {
+  beforeEach(() => {
+    native.invoke.mockReset();
+  });
+
+  const vault = {
+    id: "notes",
+    displayName: "Notes",
+    session: null,
+    storageMode: "encrypted",
+    order: 1,
+    lastAccessedWhen: "—",
+    lastAccessedAt: "2026-12-01T10:00:00.000Z",
+    hidden: false,
+  };
+
+  it("sends an archive with every answer the person gave, and reads how it ended", async () => {
+    native.invoke.mockResolvedValueOnce(
+      JSON.stringify({
+        ok: true,
+        result: {
+          vault,
+          leftOut: 1,
+          unreadable: { count: 1, items: [{ path: "a.txt", reason: "damaged" }] },
+        },
+      }),
+    );
+    const { rpcVaultImportFilesZip } = await import("../rpc");
+    const input = {
+      password: "pw",
+      importPackage: { kind: "files_zip", archivePath: "/cache/a.zip", leaveOut: true },
+    } as unknown as CreateVaultInput;
+    const created = await rpcVaultImportFilesZip(input, "job-6");
+    const [method, params] = native.invoke.mock.calls[0];
+    expect(method).toBe("vault_import_files_zip");
+    expect(JSON.parse(params)).toEqual({
+      password: "pw",
+      archivePath: "/cache/a.zip",
+      leaveOut: true,
+      allowLarge: false,
+      job: "job-6",
+    });
+    expect(created).toMatchObject({
+      vault: { id: "notes" },
+      leftOut: 1,
+      unreadable: { count: 1, items: [{ path: "a.txt", reason: "damaged" }] },
+      partsDamaged: 0,
+      removed: false,
+    });
+  });
+
+  it("copies a vault from where it was picked, and reads what did not come whole", async () => {
+    native.invoke.mockResolvedValueOnce(
+      JSON.stringify({ ok: true, result: { vault, partsDamaged: 2, backupsLeftOut: 1 } }),
+    );
+    const { rpcVaultImportStore } = await import("../rpc");
+    const input = {
+      importPackage: {
+        kind: "store",
+        archivePath: "/upriv-saf-tree/3f2a",
+        name: "Notes",
+        keepBackups: true,
+      },
+    } as unknown as CreateVaultInput;
+    const created = await rpcVaultImportStore(input, "job-7");
+    const [method, params] = native.invoke.mock.calls[0];
+    expect(method).toBe("vault_import_store");
+    expect(JSON.parse(params)).toEqual({
+      archivePath: "/upriv-saf-tree/3f2a",
+      name: "Notes",
+      keepBackups: true,
+      job: "job-7",
+    });
+    expect(created).toMatchObject({ partsDamaged: 2, backupsLeftOut: 1 });
+  });
+
+  it("reads what a look found, and nothing for a wrong .7z password", async () => {
+    const { rpcVaultImportProbe } = await import("../rpc");
+    const probe = {
+      kind: "seven_zip",
+      archivePath: "/cache/a.7z",
+      archivePassword: "",
+      job: "job-8",
+    } as const;
+    native.invoke.mockResolvedValueOnce(
+      JSON.stringify({ ok: true, result: { ok: true, kind: "seven_zip", vaultName: "Notes" } }),
+    );
+    await expect(rpcVaultImportProbe(probe)).resolves.toMatchObject({
+      layout: "files",
+      vaultName: "Notes",
+    });
+    expect(native.invoke).toHaveBeenCalledWith("vault_import_probe", JSON.stringify(probe));
+    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { ok: false } }));
+    await expect(rpcVaultImportProbe(probe)).resolves.toBeNull();
   });
 });
 

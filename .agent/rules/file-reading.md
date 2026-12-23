@@ -41,6 +41,15 @@ Every settings file starts with its title line, then:
 # Upriv renames the file with .corrupt and starts over.
 ```
 
+The `config.toml` a copy of a vault carries (in a store `.zip`, a backup, or a `.upriv-meta/`) has its own warning:
+
+```
+# Written by Upriv. A copy of the vault's settings, read when a vault is made
+# from it. Lines that cannot be read are left out.
+```
+
+A comment inside a file sits right above the section it explains: the two folder lists of `settings.toml`, and `[storage]` of a vault's own `config.toml` (never a copy's). That section is written on its own, after its comment (`SettingsBody`); nothing looks for a section's title in finished text.
+
 Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv settings of this vault.` (`config.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them.
 
 ## `format_version`

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { parseCreateEnding } from "../../domain/vault-create/importBlocked";
 import { createLiveVaultService } from "./createLiveVaultService";
 import { parseImportedInto, type ImportedInto } from "./importInto";
 import { forgetVaultSettings, peekVaultSettings } from "./vaultSettingsMemory";
@@ -58,28 +59,47 @@ describe("createLiveVaultService", () => {
     expect(rename).toHaveBeenCalledWith("notes", "Work Docs");
   });
 
-  it("routes a files zip away from the store-zip import", async () => {
-    const importZip = vi.fn();
-    const importFilesZip = vi.fn(async () => ({ id: "photos" }) as never);
+  it("routes each kind of import to its own call", async () => {
+    const answers = {
+      store: vi.fn(),
+      seven_zip: vi.fn(),
+      files_zip: vi.fn(),
+      os_tree: vi.fn(),
+    };
     const createVault = vi.fn();
     const service = createLiveVaultService({
       listVaults: vi.fn(async () => []),
       createVault,
       getSettings: vi.fn(),
-      importZip,
-      importFilesZip,
+      importStore: answers.store,
+      import7z: answers.seven_zip,
+      importFilesZip: answers.files_zip,
+      importOsPath: answers.os_tree,
     });
-    await service.createVault(
-      {
+    for (const kind of ["store", "seven_zip", "files_zip", "os_tree"] as const) {
+      const input = {
         password: "secret",
         settings: { vault: { id: "photos" } } as never,
-        importPackage: { kind: "files_zip", archivePath: "/tmp/Photos.zip" },
-      },
-      "job-1",
-    );
-    expect(importFilesZip).toHaveBeenCalledWith(expect.anything(), "job-1");
-    expect(importZip).not.toHaveBeenCalled();
+        importPackage: { kind, archivePath: "/tmp/Photos" },
+      };
+      await service.createVault(input, `job-${kind}`);
+      expect(answers[kind]).toHaveBeenCalledExactlyOnceWith(input, `job-${kind}`);
+    }
     expect(createVault).not.toHaveBeenCalled();
+  });
+
+  it("answers a create from scratch as one that left nothing out", async () => {
+    const vault = { id: "notes" } as never;
+    const service = createLiveVaultService({
+      listVaults: vi.fn(async () => []),
+      createVault: vi.fn(async () => vault),
+      getSettings: vi.fn(),
+    });
+    const input = { password: "secret", settings: { vault: { id: "notes" } } as never };
+    await expect(service.createVault(input, "job-1")).resolves.toEqual({
+      vault,
+      ...parseCreateEnding({}),
+    });
   });
 
   it("imports into a vault, reporting how far its close's backup got", async () => {

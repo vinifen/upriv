@@ -1,9 +1,10 @@
 import { RpcError } from "../core-rpc/errors";
 import { parseDeleteMode } from "../delete-mode";
 import { parseDeviceRef } from "../device";
-import { parseFolderState, parseSwitches } from "../folder-lists";
+import { parseChoiceName, parseFolderState, parseSwitches } from "../folder-lists";
 import type {
   BackupDeleteOutcome,
+  BackupDestination,
   BackupNameRoom,
   BackupSectionKind,
   VaultBackupDeleting,
@@ -109,6 +110,27 @@ export function parseBackupListing(raw: unknown): VaultBackupListing {
     throw new RpcError(INVALID_RESPONSE, "backup_list: expected sections", raw);
   }
   return { sections: record.sections.map(parseSection) };
+}
+
+function parseBackupDestination(raw: unknown): BackupDestination {
+  const record = asRecord(raw, "backup destination");
+  const choice = parseChoiceName(record.choice);
+  if (typeof record.path !== "string" || !record.path || !choice) {
+    throw new RpcError(INVALID_RESPONSE, "backup destination: expected path and choice", raw);
+  }
+  return {
+    path: record.path,
+    choice,
+    folder: typeof record.folder === "string" ? record.folder : null,
+  };
+}
+
+/** `backup_destinations`. */
+export function parseBackupDestinations(raw: unknown): BackupDestination[] {
+  if (!Array.isArray(raw)) {
+    throw new RpcError(INVALID_RESPONSE, "backup_destinations: expected a list", raw);
+  }
+  return raw.map(parseBackupDestination);
 }
 
 /** `backup_delete`. */

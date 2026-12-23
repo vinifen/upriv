@@ -1,9 +1,6 @@
-import { useBackupMove, type BackupMoveProps } from "@upriv/shared/react";
-import { useJobService } from "@/platform/services";
-import { Select } from "@/components/ui";
-import { ListBadge } from "@/components/folder-list/parts";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { useBackupService } from "@/platform/services";
+import { useBackupService, useJobService } from "@/platform/services";
+import { ListBadge } from "@/components/folder-list";
 import { Icon } from "@/components/icons";
 import { CopyPathButton } from "@/components/CopyPathButton";
 import { RevealPathButton, useRevealFolder } from "@/components/RevealPathButton";
@@ -14,6 +11,8 @@ import {
   JobProgressBar,
   JobStopButton,
   Modal,
+  PathLine,
+  Select,
   Toast,
   type DropdownMenuItem,
 } from "@/components/ui";
@@ -61,8 +60,10 @@ import { VaultSettingsSection, settingsControlClass } from "@/components/setting
 import {
   useDeviceRegistry,
   useBackupExportStep,
+  useBackupMove,
   useVaultBackups,
   type BackupExportJob,
+  type BackupMoveProps,
   type DeleteQueueView,
   type PasswordChangeBackupStep,
   type VaultBackupJob,
@@ -904,12 +905,10 @@ function BackupSection({
     >
       {section.folder ? (
         <div className="flex min-w-0 items-center gap-0.5">
-          <p
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-on-surface-variant/80"
-            title={section.folder}
-          >
-            {section.folder}
-          </p>
+          <PathLine
+            path={section.folder}
+            className="min-w-0 flex-1 font-mono text-[11px] text-on-surface-variant/80"
+          />
           <CopyPathButton path={section.folder} row />
           {reachable ? <RevealPathButton path={section.folder} row /> : null}
         </div>
@@ -1283,6 +1282,7 @@ function BackupRow({
       label: t("action.delete"),
       icon: <Icon name="trash" size={16} />,
       danger: true,
+      more: true,
       disabled: held || !deleteAllowed,
       onSelect: onDelete,
     },
@@ -1503,7 +1503,7 @@ function BackupRenameEditor({
 
 function MovePanel(props: BackupMoveProps) {
   const { t } = useTranslation();
-  const m = useBackupMove(useBackupService(), useJobService(), props);
+  const m = useBackupMove(useBackupService(), useJobService(), props, t);
   const title = t("modal.backup.move_to", { count: String(m.count) });
   const status = m.loading
     ? t("modal.info.loading")
@@ -1516,13 +1516,19 @@ function MovePanel(props: BackupMoveProps) {
     <div className="grid gap-2 text-sm text-on-surface">
       <span role="status">{status}</span>
       {m.path ? (
-        <Select
-          aria-label={title}
-          options={m.options}
-          value={m.path}
-          onChange={m.choose}
-          disabled={!!m.job}
-        />
+        <div className="grid min-w-0 gap-1">
+          <Select
+            aria-label={title}
+            options={m.options}
+            value={m.path}
+            onChange={m.choose}
+            disabled={!!m.job}
+          />
+          <PathLine
+            path={m.path}
+            className="min-w-0 font-mono text-[11px] text-on-surface-variant"
+          />
+        </div>
       ) : null}
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={m.job ? m.stop : props.close}>

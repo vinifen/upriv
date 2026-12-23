@@ -34,8 +34,7 @@
 # rest of the lock needs a newer libc. crossbeam-utils is patched for the
 # whole workspace too: zip reaches it on 32-bit targets (armeabi-v7a) and
 # rayon on every target, and both share this one copy. So is crc32fast: zip,
-# its flate2, sevenz-rust2, and upriv-core (a backup export's rewritten
-# config.toml) share one copy. sevenz-rust2 is in [patch]
+# its flate2, and sevenz-rust2 share one copy. sevenz-rust2 is in [patch]
 # because upriv-core depends on it by version.
 #
 # Path-only (in this tree, NOT in [patch] — Cargo cannot [patch] one name

@@ -104,7 +104,7 @@ export interface FolderListProps<F extends string> {
   choiceBadge?: (choice: Selection<F>) => ReactNode;
   /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
   choiceFooter?: (choice: Selection<F>) => ReactNode;
-  /** Extra ⋯ menu items for this device's choices (shown after Delete from the list on rows, or in a ⋯ menu on fixed choices). */
+  /** Extra ⋯ menu items for this device's choices (shown after a row's own, or in a ⋯ menu on fixed choices). */
   choiceActions?: (choice: Selection<F>) => DropdownMenuItem[];
   /** Choice currently showing the caller's inline panel under its card (`null` when none). */
   openChoicePanel?: Selection<F> | null;
@@ -265,16 +265,6 @@ export function FolderList<F extends string>({
             },
           ]
         : []),
-      ...(paths.copyable(row.path)
-        ? [
-            {
-              id: "copy_path",
-              label: t("folder_list.action.copy_path"),
-              icon: <Icon name="copy" size={16} />,
-              onSelect: () => void paths.copy(row.path),
-            },
-          ]
-        : []),
       {
         id: "up",
         label: t("folder_list.action.move_up"),
@@ -291,11 +281,23 @@ export function FolderList<F extends string>({
         description: blockedReason ?? undefined,
         onSelect: () => move(row, 1),
       },
+      ...(paths.copyable(row.path)
+        ? [
+            {
+              id: "copy_path",
+              label: t("folder_list.action.copy_path"),
+              icon: <Icon name="copy" size={16} />,
+              more: true,
+              onSelect: () => void paths.copy(row.path),
+            },
+          ]
+        : []),
       {
         id: "delete",
         label: t("folder_list.action.delete"),
         icon: <Icon name="trash" size={16} />,
         danger: true,
+        more: true,
         disabled: locked || held || blockedReason !== null,
         description: blockedReason ?? (held ? t("folder_list.row.in_use") : undefined),
         onSelect: () => {

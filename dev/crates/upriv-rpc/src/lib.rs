@@ -200,7 +200,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_delete" => vault_ops::vault_delete(req.params),
         "vault_export" => vault_ops::vault_export(req.params),
         "vault_unfinished_sweep" => vault_ops::vault_unfinished_sweep(req.params),
-        "vault_import_zip" => vault_ops::vault_import_zip(req.params),
+        "vault_import_store" => vault_ops::vault_import_store(req.params),
         "vault_import_7z" => vault_ops::vault_import_7z(req.params),
         "vault_import_files_zip" => vault_ops::vault_import_files_zip(req.params),
         "vault_import_os_path" => vault_ops::vault_import_os_path(req.params),
@@ -1327,8 +1327,6 @@ fn vault_close(params: Value) -> RpcResponse {
     }
 }
 
-/// A close's outcome on the wire: `vault_close`'s answer, and the close in an
-/// import into a closed vault's.
 /// One line of an import's list: `path` and `reason`, and on a folder none of
 /// whose files got in, how many it held (`files`).
 pub(crate) fn import_line_json(item: &upriv_core::ImportBlockedItem) -> Value {
@@ -1348,6 +1346,8 @@ pub(crate) fn unreadable_json(unreadable: &upriv_core::ImportUnreadable) -> Valu
     })
 }
 
+/// A close's outcome on the wire: `vault_close`'s answer, and the close in an
+/// import into a closed vault's.
 pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Value {
     json!({
         "backupFailed": outcome.backup_failed,
@@ -1687,6 +1687,7 @@ fn rpc_error_log_level(code: &str) -> LogLevel {
         | "job_stopped"
         | "job_not_stoppable"
         | "import_blocked"
+        | "import_unpacks_large"
         | "import_archive_invalid"
         | "vault_path_not_found"
         | "vault_path_exists" => LogLevel::Warn,
@@ -1868,6 +1869,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         }
         upriv_core::UprivError::ImportBlocked { .. } => ("import_blocked", None),
         upriv_core::UprivError::ImportSpaceShort { .. } => ("import_space_short", None),
+        upriv_core::UprivError::ImportUnpacksLarge { .. } => ("import_unpacks_large", None),
         upriv_core::UprivError::ImportSourceGone => ("import_source_gone", None),
         upriv_core::UprivError::VaultMustBeClosed => ("vault_must_be_closed", None),
         upriv_core::UprivError::VaultBusy => ("vault_busy", None),
@@ -1960,6 +1962,11 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         | upriv_core::UprivError::ImportSpaceShort { needed, available } => {
             Some(json!({ "needed": needed, "available": available }))
         }
+        upriv_core::UprivError::ImportUnpacksLarge {
+            packed,
+            bytes,
+            files,
+        } => Some(json!({ "packed": packed, "bytes": bytes, "files": files })),
         // `available` is null when the system reports no free RAM.
         upriv_core::UprivError::InsufficientRam { needed, available }
         | upriv_core::UprivError::InsufficientRamImport { needed, available } => {
@@ -2181,6 +2188,24 @@ mod error_mapping_tests {
     }
 
     #[test]
+    fn an_archive_that_unpacks_large_says_what_it_holds() {
+        let response = super::map_core_err_response(
+            upriv_core::UprivError::ImportUnpacksLarge {
+                packed: 42_000,
+                bytes: 900_000_000_000,
+                files: 7,
+            },
+            false,
+        );
+        let error = response.error.unwrap();
+        assert_eq!(error.code, "import_unpacks_large");
+        assert_eq!(
+            error.details,
+            Some(json!({ "packed": 42_000, "bytes": 900_000_000_000_u64, "files": 7 }))
+        );
+    }
+
+    #[test]
     fn a_seven_zip_import_short_of_ram_says_how_much_it_needs() {
         for (available, shown) in [(Some(100), json!(100)), (None, Value::Null)] {
             let response = super::map_core_err_response(
@@ -2363,7 +2388,7 @@ mod contract_tests {
         "vault_delete",
         "vault_export",
         "vault_unfinished_sweep",
-        "vault_import_zip",
+        "vault_import_store",
         "vault_import_7z",
         "vault_import_files_zip",
         "vault_import_os_path",
@@ -2443,6 +2468,86 @@ mod contract_tests {
 
     fn error_code(response: &RpcResponse) -> Option<&str> {
         response.error.as_ref().map(|e| e.code.as_str())
+    }
+
+    fn vault_config(id: &str, display_name: &str) -> upriv_core::VaultConfig {
+        upriv_core::VaultConfig {
+            vault: upriv_core::config::VaultIdentitySection {
+                id: id.into(),
+                display_name: display_name.into(),
+                order: 1,
+                hidden: false,
+            },
+            storage: upriv_core::VaultStorage::default(),
+            unlocked_folder: Default::default(),
+            backup: Default::default(),
+            security: Default::default(),
+            auto_close: Default::default(),
+            clipboard: Default::default(),
+            file_manager: Default::default(),
+            seven_zip: Default::default(),
+            deleting: None,
+            importing: None,
+        }
+    }
+
+    /// Every import, and the probe before one, says so when nothing was
+    /// chosen, before it looks for a data folder.
+    #[test]
+    fn an_import_needs_what_was_chosen() {
+        let settings = json!(vault_config("notes", "Notes"));
+        let new_vault = json!({
+            "settings": settings,
+            "password": "pass-word-ok",
+            "kdf": upriv_core::KdfCost::new(32, 1).unwrap(),
+            "archivePath": "  ",
+            "job": "rpc-import",
+        });
+        for (method, params) in [
+            (
+                "vault_import_store",
+                json!({ "settings": settings, "archivePath": "  ", "job": "rpc-import" }),
+            ),
+            ("vault_import_7z", new_vault.clone()),
+            ("vault_import_files_zip", new_vault.clone()),
+            ("vault_import_os_path", new_vault),
+            (
+                "vault_import_into",
+                json!({
+                    "id": "notes",
+                    "password": "pass-word-ok",
+                    "source": "  ",
+                    "backup": false,
+                    "job": "rpc-import",
+                }),
+            ),
+            (
+                "vault_import_probe",
+                json!({ "kind": "zip", "archivePath": "  " }),
+            ),
+        ] {
+            let error = call(method, params).error.unwrap();
+            assert_eq!(
+                (error.code.as_str(), error.message.as_str()),
+                ("invalid_request", "source path is required"),
+                "{method}"
+            );
+        }
+    }
+
+    /// A probe names what was chosen, and one that can take long names its
+    /// job.
+    #[test]
+    fn a_probe_names_a_kind_it_knows_and_its_job() {
+        for params in [
+            json!({ "archivePath": "/media/usb/Notes" }),
+            json!({ "archivePath": "/media/usb/Notes", "kind": "store" }),
+            json!({ "archivePath": "/media/usb/Notes.7z", "kind": "seven_zip" }),
+            json!({ "archivePath": "/media/usb/Notes", "kind": "folder" }),
+        ] {
+            let response = call("vault_import_probe", params.clone());
+            assert_eq!(error_code(&response), Some("invalid_request"), "{params}");
+        }
     }
 
     /// Delete vault names a mode it knows; a backup delete names none, since
@@ -2798,27 +2903,9 @@ mod contract_tests {
         let dir = tempfile::tempdir().unwrap();
         upriv_core::initialize_data_folder(dir.path()).unwrap();
         let root = upriv_core::DataFolder::discover(dir.path()).unwrap();
-        let cfg = upriv_core::VaultConfig {
-            vault: upriv_core::config::VaultIdentitySection {
-                id: "busy-root".into(),
-                display_name: "Busy Root".into(),
-                order: 1,
-                hidden: false,
-            },
-            storage: upriv_core::VaultStorage::default(),
-            unlocked_folder: Default::default(),
-            backup: Default::default(),
-            security: Default::default(),
-            auto_close: Default::default(),
-            clipboard: Default::default(),
-            file_manager: Default::default(),
-            seven_zip: Default::default(),
-            deleting: None,
-            importing: None,
-        };
         upriv_core::create_vault(
             &root,
-            cfg,
+            vault_config("busy-root", "Busy Root"),
             b"pass-word-ok",
             upriv_core::KdfCost::new(32, 1).unwrap(),
         )

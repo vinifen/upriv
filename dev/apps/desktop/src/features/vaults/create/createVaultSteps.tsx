@@ -13,28 +13,36 @@ import { useOptionalPasswordSettings } from "@/features/system/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
-  createVaultChoosesStoreSettings,
   createVaultErrorMessage,
   createVaultErrorsForField,
   createVaultImportNeedsArchivePassword,
   createVaultImportSelectionPatch,
+  createVaultMakesNewStore,
+  createVaultPasswordIntro,
   createVaultSetsPassword,
   createVaultSettingsLocked,
+  createVaultSourcePatch,
   importExtractApplies,
-  importExtractEnabled,
   importKeepBackupsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
-  importZipWrapsDocuments,
+  importNoteLine,
+  importPending,
+  importSourceLines,
+  importsVaultCopy,
+  importVaultOnlyApplies,
   isHiddenGroup,
   validateCreateVaultStep,
   vaultPublicText,
   NO_VAULT_GROUPS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   type CreateVaultDraft,
+  type CreateVaultImportShape,
+  type CreateVaultSource,
   type CreateVaultStepId,
   type CreateVaultValidationCode,
   type ErrorMessage,
+  type ImportLine,
   type PasswordWeakness,
   type VaultGroup,
   type AppBackupFolders,
@@ -42,7 +50,7 @@ import {
   type DeviceGroups,
   type HereDevice,
 } from "@upriv/shared";
-import type { CreateVaultStepFocusProps } from "@upriv/shared/react";
+import { useOperationLimit, type CreateVaultStepFocusProps } from "@upriv/shared/react";
 import { useCreateVaultService } from "@/platform/services";
 import { useTranslation, type I18nKey } from "@/i18n";
 import {
@@ -173,52 +181,71 @@ function SettingsLockedFields({
   );
 }
 
+/** A line about the chosen file or folder. */
+function ImportLineText({ line }: { line: ImportLine }) {
+  const { t } = useTranslation();
+  return (
+    <p
+      role={line.warning ? "alert" : "status"}
+      className={
+        line.warning ? "text-xs text-on-error-container" : "text-xs text-on-surface-variant"
+      }
+    >
+      {t(line.key, line.params)}
+    </p>
+  );
+}
+
 function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
   const { t } = useTranslation();
   const createVaultService = useCreateVaultService();
   const sourceGroup = useId();
   /** Why the last pick failed; `null` once a pick answers. */
   const [pickError, setPickError] = useState<I18nKey | null>(null);
+  const { visible: checkingShows } = useOperationLimit(importPending(draft));
 
-  const applyPicked = (picked: { path: string; fileName: string; shape: "file" | "directory" }) => {
-    onChange(createVaultImportSelectionPatch(picked, draft.importFilePath));
+  const chooseSource = (source: CreateVaultSource) => {
+    if (draft.source === source) return;
+    invalidateImportPicks();
+    setPickError(null);
+    onChange(createVaultSourcePatch(source));
   };
 
-  const acceptPicked = (
-    generation: number,
-    picked: { path: string; fileName: string } | null,
-    shape: "file" | "directory",
+  /** Take what a picker answers, unless the window moved on meanwhile. */
+  const acceptPick = (
+    pick: Promise<{ path: string; fileName: string } | null> | undefined,
+    shape: CreateVaultImportShape,
   ) => {
-    if (!picked || generation !== importPickGeneration) return;
-    applyPicked({ ...picked, shape });
-  };
-
-  const pickFailed = (error: unknown) =>
-    setPickError(desktopErrorI18nKey(error, "error.unexpected"));
-
-  const handleImportFile = () => {
     const generation = importPickGeneration;
     setPickError(null);
-    void createVaultService
-      .selectImportPackageForProbe(t("vault.import.pick_file_title"))
-      .then((picked) => acceptPicked(generation, picked, "file"), pickFailed);
+    void pick?.then(
+      (picked) => {
+        if (!picked || generation !== importPickGeneration) return;
+        onChange(createVaultImportSelectionPatch({ ...picked, shape }));
+      },
+      (error: unknown) => {
+        if (generation !== importPickGeneration) return;
+        setPickError(desktopErrorI18nKey(error, "error.unexpected"));
+      },
+    );
   };
 
-  const handleImportFolder = () => {
-    const generation = importPickGeneration;
-    setPickError(null);
-    void createVaultService
-      .selectImportFolder?.(t("vault.import.pick_folder_title"))
-      .then((picked) => acceptPicked(generation, picked, "directory"), pickFailed);
-  };
+  const handleImportFile = () =>
+    acceptPick(
+      createVaultService.selectImportPackageForProbe(t("vault.import.pick_file_title")),
+      "file",
+    );
 
-  const showExtract = importExtractApplies(draft);
-  const extractOn = importExtractEnabled(draft);
-  const archiveName = draft.importFileName.trim().toLowerCase();
-  // Import chosen and still missing a usable file or folder (not while a zip is being read).
+  const handleImportFolder = () =>
+    acceptPick(
+      createVaultService.selectImportFolder?.(t("vault.import.pick_folder_title")),
+      "directory",
+    );
+
+  // Import chosen and still missing a usable file or folder (not while core looks into it).
   const importNeedsStep =
     draft.source === "import" &&
-    validateCreateVaultStep("source", draft, []).some((code) => code !== "import_zip_pending");
+    validateCreateVaultStep("source", draft, []).some((code) => code !== "import_pending");
 
   const importFilePicker = (
     <div className="space-y-2">
@@ -244,7 +271,27 @@ function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
           {t(pickError)}
         </p>
       ) : null}
-      {showExtract ? (
+      {checkingShows ? (
+        <p role="status" className="text-xs text-on-surface-variant">
+          {t("vault.create.error.import_pending")}
+        </p>
+      ) : null}
+      {importVaultOnlyApplies(draft) ? (
+        <SwitchRow
+          checked={draft.importVaultOnly}
+          label={t("vault.create.vault_only")}
+          hint={t(
+            draft.importOtherItems === 1
+              ? "vault.create.vault_only_hint_one"
+              : "vault.create.vault_only_hint",
+            { count: draft.importOtherItems },
+          )}
+          onChange={(importVaultOnly) =>
+            onChange({ importVaultOnly, password: "", passwordConfirm: "" })
+          }
+        />
+      ) : null}
+      {importExtractApplies(draft) ? (
         <SwitchRow
           checked={draft.importExtract}
           label={t("vault.create.extract")}
@@ -288,25 +335,9 @@ function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
           onChange={(importKeepBackups) => onChange({ importKeepBackups })}
         />
       ) : null}
-      {draft.source === "import" && draft.importShape === "directory" ? (
-        <p className="text-xs text-on-surface-variant">
-          {t("vault.create.option.import_folder_note")}
-        </p>
-      ) : null}
-      {extractOn && archiveName.endsWith(".7z") ? (
-        <p role="alert" className="text-xs text-on-error-container">
-          {t("vault.create.option.import_7z_warn")}
-        </p>
-      ) : null}
-      {extractOn && draft.zipLayout === "files" ? (
-        <p role="alert" className="text-xs text-on-error-container">
-          {t(
-            draft.importCarriesSettings && draft.importKeepSettings
-              ? "vault.create.option.import_plain_zip_note"
-              : "vault.create.option.import_files_zip_note",
-          )}
-        </p>
-      ) : null}
+      {importSourceLines(draft).map((line) => (
+        <ImportLineText key={line.key} line={line} />
+      ))}
     </div>
   );
 
@@ -321,23 +352,7 @@ function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
           title={t("vault.create.option.scratch")}
           description={t("vault.create.option.scratch_desc")}
           badge="default"
-          onSelect={() => {
-            invalidateImportPicks();
-            onChange({
-              source: "scratch",
-              importFileName: "",
-              importFilePath: "",
-              importKind: "file",
-              importShape: "file",
-              importExtract: true,
-              zipLayout: null,
-              importZipRejected: false,
-              importZipProbeFailed: false,
-              importZipTooNew: false,
-              importSettingsTooNew: false,
-              ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
-            });
-          }}
+          onSelect={() => chooseSource("scratch")}
         />
         <PolicyRadioOption
           groupName={sourceGroup}
@@ -347,26 +362,7 @@ function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
           title={t("vault.create.option.import")}
           description={t("vault.create.option.import_desc")}
           footer={importFilePicker}
-          onSelect={() => {
-            if (draft.source === "import") return;
-            invalidateImportPicks();
-            onChange({
-              source: "import",
-              importFileName: "",
-              importFilePath: "",
-              importKind: "file",
-              importShape: "file",
-              importExtract: true,
-              zipLayout: null,
-              importZipRejected: false,
-              importZipProbeFailed: false,
-              importZipTooNew: false,
-              importSettingsTooNew: false,
-              password: "",
-              passwordConfirm: "",
-              ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
-            });
-          }}
+          onSelect={() => chooseSource("import")}
         />
       </div>
       <FieldErrors errors={createVaultErrorsForField(errors, "source")} />
@@ -472,8 +468,8 @@ function CreateVaultPasswordStep({
       setPasswordRevealSignal((count) => count + 1);
     },
   });
-  const isImport = draft.source === "import";
-  const wrapsDocuments = importZipWrapsDocuments(draft);
+  const intro = createVaultPasswordIntro(draft);
+  const importNote = importNoteLine(draft);
   const setsVaultPassword = createVaultSetsPassword(draft);
   const needsArchivePassword = createVaultImportNeedsArchivePassword(draft);
   /** The vault takes the `.7z`'s password: the weakness line sits under that field. */
@@ -550,17 +546,7 @@ function CreateVaultPasswordStep({
 
   return (
     <SettingsFormGrid>
-      <p className="text-sm text-on-surface-variant">
-        {wrapsDocuments
-          ? t("vault.create.password_files_intro")
-          : needsArchivePassword
-            ? t("vault.create.password_import_intro")
-            : setsVaultPassword
-              ? isImport
-                ? t("vault.create.password_wrap_intro")
-                : t("vault.create.password_scratch_intro")
-              : t("vault.create.password_import_copy_intro")}
-      </p>
+      <p className="text-sm text-on-surface-variant">{t(intro.key, intro.params)}</p>
       <p className="text-sm font-medium text-on-error-container">
         {t("vault.create.password_loss_warning")}
       </p>
@@ -636,6 +622,7 @@ function CreateVaultPasswordStep({
               )}
             </p>
           ) : null}
+          {importNote ? <ImportLineText line={importNote} /> : null}
           <div className="min-w-0 space-y-1.5">
             <p id={choiceLabelId} className="text-sm font-medium text-on-surface">
               {t("vault.create.vault_password")}
@@ -690,7 +677,7 @@ function CreateVaultGeneralStep({
         <SettingsLockedFields draft={draft}>
           <VaultSettingsKdfSection
             value={draft.kdf}
-            choosesEffort={createVaultChoosesStoreSettings(draft)}
+            choosesEffort={createVaultMakesNewStore(draft)}
             archiveKdf={draft.archiveKdf}
             onChange={(kdf) => onChange({ kdf })}
           />
@@ -801,8 +788,6 @@ function CreateVaultAdvancedStep({
   const orderId = useId();
   const hiddenId = useId();
   const hiddenLocked = draft.groupMode === "existing" && isHiddenGroup(groups, draft.groupId);
-  /** A copied store keeps the storage value sealed in it. */
-  const choosesStoreSettings = createVaultChoosesStoreSettings(draft);
 
   return (
     <div className="space-y-1.5 sm:space-y-2">
@@ -848,8 +833,8 @@ function CreateVaultAdvancedStep({
         <SettingsLockedFields draft={draft}>
           <VaultSettingsStorageSection
             config={draft.storage}
-            disabled={!choosesStoreSettings}
-            disabledLine={choosesStoreSettings ? null : t("vault.create.storage_copied")}
+            disabled={!createVaultMakesNewStore(draft)}
+            disabledLine={importsVaultCopy(draft) ? t("vault.create.storage_copied") : null}
             onChange={(patch) => onChange({ storage: { ...draft.storage, ...patch } })}
           />
         </SettingsLockedFields>

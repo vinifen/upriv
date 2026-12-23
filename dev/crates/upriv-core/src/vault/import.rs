@@ -1,330 +1,65 @@
-//! Import a `.zip` of `store/` (ciphertext copy) or unpack a backup, named by
-//! its key (`super::backup`), into a new vault.
+//! Make a new vault that is a copy of one, without its password: the vault a
+//! chosen `.zip` or folder holds (`super::found_vault`), or a backup, named by
+//! its key (`super::backup`).
+//!
+//! What cannot become a vault is refused before the new vault's folder exists:
+//! no vault in what was chosen, a header a newer Upriv wrote, or no room for
+//! its files. After that, a problem costs only what it touches. A damaged part
+//! of the vault's files comes in as far as it reads, and the first unlock and
+//! the check after it mark the file it belongs to. A backup that does not come
+//! in is left out. The answer counts both. Only a failure of what was chosen
+//! as a whole, a failed write, and a stop end the copy.
 
-use crate::host_fs::File;
-use crate::host_fs::HostFsQuery;
-use std::io::{ErrorKind, Read, Seek};
-use std::path::Path;
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::io::{Read, Seek};
+use std::path::{Path, PathBuf};
+
+use zip::ZipArchive;
 
 use crate::config::{save_vault_config, taken_vault_ids, VaultConfig};
-use crate::error::{Result, UprivError};
+use crate::error::{ImportBlockReason, Result, UprivError};
+use crate::host_fs::{folder_identity, File, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{display_name_to_vault_id, DataFolder};
-use crate::session::{with_vault_dir_lock, Job, JobKind};
-use crate::store::{content_hash_hex, load_header, VaultStorage, INDEX_DIR_NAME};
+use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
+use crate::session::{with_vault_dir_lock, BackupReadGuard, Job, JobKind};
+use crate::store::{
+    blob_file_id, content_hash_hex, ensure_danger_notice, inspect_header_versions, vault_identity,
+    VaultStorage, DATA_DIR_NAME,
+};
 
-use super::backup::{copy_ciphertext_tree, hold_backup_zip, split_backup_locator};
+use super::archive_import::{archive_invalid, open_archive, zip_error, NotedSource, SizedEntry};
+use super::backup::{hold_backup_zip, split_backup_locator, sync_dir, SAVES_DIR};
 use super::carried_backups::{
-    clear_published_marker, publish_staged, remove_staged, stage_carried_backups, staging_dir,
+    clear_published_marker, prepare_external_saves, publish_staged, remove_staged,
+    stage_carried_backups, staging_dir,
 };
 use super::create::{claim_new_vault_dir, fresh_marks, NewVault};
-use super::embedded_settings::parse_embedded_settings;
-use super::meta_folder::{read_carried_settings, CarriedSettings};
-use super::package::imported_vault_name;
-use super::persistence::{save_vault_persistence, VaultPersistence};
-use super::unfinished::{forget_import, record_import};
-use super::zip_io::{
-    buffered_zip_reader, read_store_zip_config, unzip_store_bytes, unzip_store_path,
+use super::data_folder_export::vault_dirs;
+use super::embedded_settings::{parse_embedded_settings, ZIP_CONFIG_ENTRY};
+use super::export::{hold_closed_vault, with_held_vault, ClosedVaultUse};
+use super::folder_vault::{look_into, ChosenFolder};
+use super::found_vault::{in_zip, Found};
+use super::meta_folder::SETTINGS_MAX_BYTES;
+use super::os_import::{
+    drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem, ChosenName,
 };
+use super::persistence::{backup_file_key, save_vault_persistence, VaultPersistence, WrittenZip};
+use super::unfinished::{forget_import, record_import};
+use super::vault_source::{
+    header_effort, total_size, SourceFile, VaultFiles, VaultSource, ZipVault,
+};
+use super::wipe::{make_new_files_durable, BATCH_BYTES, BATCH_FILES};
+use super::zip_io::{buffered_zip_reader, copy_through, PacedFile, ZIP_COPY_BUFFER};
 
-pub(crate) fn map_archive_open_error(path: &Path, error: std::io::Error) -> UprivError {
-    match crate::paths::nofollow_reject(&error) {
-        Some(crate::paths::NofollowReject::Symlink) => UprivError::VaultStoreInvalid {
-            path: path.to_path_buf(),
-            detail: "refusing a symlink".into(),
-        },
-        Some(crate::paths::NofollowReject::NonFile) => UprivError::VaultStoreInvalid {
-            path: path.to_path_buf(),
-            detail: "refusing a non-file".into(),
-        },
-        None if archive_open_unreadable(&error) => {
-            UprivError::ImportArchiveNotFound(path.to_path_buf())
-        }
-        None => error.into(),
-    }
-}
-
-/// Missing, denied, or `O_NOFOLLOW` rejected by Android FUSE (Downloads).
-/// Those are the chosen archive, not the data folder (`io_error`).
-fn archive_open_unreadable(error: &std::io::Error) -> bool {
-    if matches!(
-        error.kind(),
-        ErrorKind::NotFound | ErrorKind::PermissionDenied
-    ) {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        matches!(
-            error.raw_os_error(),
-            Some(libc::ENOENT | libc::EACCES | libc::EPERM)
-        )
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = error;
-        false
-    }
-}
-
-fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<String> {
-    config.vault.display_name = crate::config::vault_config::normalize_and_validate_display_name(
-        &config.vault.display_name,
-    )?;
-    let mut existing: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
-    existing.sort();
-    if config.vault.id.trim().is_empty() {
-        config.vault.id = display_name_to_vault_id(&config.vault.display_name, &existing);
-    }
-    let id = config.vault.id.trim().to_string();
-    config.vault.id = id.clone();
-    Ok(id)
-}
-
-/// Make the new vault and fill its `store/` with `fill_store` while `job`
-/// runs. A failure or a stop removes the folder; a crash leaves it recorded as
-/// unfinished, and the next launch removes it.
-///
-/// The copied store keeps the storage value sealed in its index, which only
-/// its password could change, so the new `config.toml` holds `carried`, the
-/// copy the source carried beside it, whatever `config` says. A copy that
-/// disagrees with the sealed value meets a reset at the first open.
-///
-/// `stage_backups` puts the backups the source carries in a staging folder
-/// (its second argument) once the store is whole, while the job can still
-/// stop. Record the complete store before publishing any backups. The
-/// launch sweep can then finish publication after an interruption.
-fn materialize_imported_store<T>(
-    root: &DataFolder,
-    mut config: VaultConfig,
-    carried: VaultStorage,
-    keep_backups: bool,
-    job: &Job,
-    fill_store: impl FnOnce(&Path) -> Result<T>,
-    stage_backups: impl FnOnce(&Path, &Path, &str, T) -> Result<usize>,
-) -> Result<String> {
-    config.storage = carried;
-    // A copied store is whole once its copy lands; until then the record
-    // below covers it, and a cut-off copy is removed.
-    fresh_marks(&mut config, NewVault::Complete);
-    let id = prepare_imported_id(root, &mut config)?;
-    let dest = root.vault_dir(&id)?;
-    crate::host_fs::create_dir_all_private(root.vaults_dir())?;
-    let _preparing = claim_new_vault_dir(root, &dest)?;
-    let mut staging = staging_dir(root, &id)?;
-    let mut backups = root.backups_dir(&id)?;
-    with_vault_dir_lock(&dest, || {
-        let mut owner = None;
-        let mut published = false;
-        let created: Result<()> = (|| {
-            let token = record_import(root, &id, &dest)?;
-            save_vault_config(&dest, &config)?;
-            let store = dest.join(crate::paths::STORE_DIR_NAME);
-            let allowance = fill_store(&store)?;
-            crate::store::ensure_danger_notice(&store)?;
-            load_header(&store)?;
-            if !store.join(INDEX_DIR_NAME).host_is_dir() {
-                return Err(UprivError::VaultStoreInvalid {
-                    path: store.clone(),
-                    detail: "imported store is missing index/".into(),
-                });
-            }
-            let token = owner.insert(token);
-            let mut external = false;
-            if keep_backups {
-                // Resolve the wizard's selection directly. Automatic failover
-                // must never redirect an import to an unintended folder.
-                use crate::folder_list::{backup, Selection};
-                let device = crate::device::this_device();
-                let vault = &config.backup.devices;
-                let app = match vault.selection_here(device) {
-                    Selection::Fixed(backup::VaultBackupChoice::Inherit) | Selection::Nothing => {
-                        crate::config::load_app_settings_at(root.root())?
-                            .settings
-                            .backups
-                    }
-                    _ => Default::default(),
-                };
-                let place = backup::checked_selection(&app, vault, device).ok_or(
-                    UprivError::BackupUnavailable(crate::folder_probe::FolderState::Refused),
-                )?;
-                let active = super::backup_folder::BackupTarget::of(place, &dest, &id);
-                if !active.is_default_path() {
-                    let state = super::backup_folder::check_target(
-                        &dest,
-                        &active,
-                        None,
-                        crate::folder_probe::FOLDER_STATUS_CHECK_LIMIT,
-                    );
-                    if !state.is_ok() {
-                        return Err(UprivError::BackupUnavailable(state));
-                    }
-                    backups = active.dir;
-                    super::backup::check_backup_dirs(&backups)?;
-                    crate::host_fs::create_dir_all_private(&backups)?;
-                    super::backup::check_backup_dirs(&backups)?;
-                    if !crate::host_fs::symlink_metadata(&backups)?.is_dir() {
-                        return Err(UprivError::BackupUnavailable(
-                            crate::folder_probe::FolderState::Refused,
-                        ));
-                    }
-                    external = true;
-                    staging = backups.join(format!(".{id}.importing"));
-                }
-            }
-            let staged = stage_backups(&store, &staging, token, allowance)?;
-            job.final_step()?;
-            let hash = content_hash_hex(&store)?;
-            let mut record =
-                VaultPersistence::closed(id.clone(), config.vault.display_name.clone(), Some(hash));
-            if external && staged > 0 {
-                record.backup_folder_id = Some(id.clone());
-                let reference = record.folder_ref_for(&backups.to_string_lossy());
-                for name in super::carried_backups::prepare_external_saves(&staging, &backups)? {
-                    record.backups_written.push(super::persistence::WrittenZip {
-                        file_key: Some(super::persistence::backup_file_key(
-                            &staging.join(super::backup::SAVES_DIR).join(&name),
-                        )?),
-                        pending: None,
-                        name,
-                        folder: reference.clone(),
-                    });
-                }
-            }
-            save_vault_persistence(&dest, &record)?;
-            if staged > 0 {
-                publish_staged(&staging, &backups, token)?;
-                published = true;
-            }
-            Ok(())
-        })();
-        if let Some(token) = owner {
-            if published && clear_published_marker(&backups, &token).is_err() {
-                // Both the vault and backups are complete. Retry only marker cleanup.
-                return created;
-            }
-            if created.is_err() {
-                let _ = remove_staged(&staging, &token);
-            }
-        }
-        let folder_gone = created.is_ok() || crate::host_fs::remove_dir_all(&dest).is_ok();
-        if folder_gone {
-            forget_import(root, &id, &dest);
-        }
-        created
-    })?;
-    crate::config::app_settings::reconcile_devices(root);
-    log_event(LogLevel::Info, "vault_imported", &[("id", id.as_str())]);
-    Ok(id)
-}
-
-/// Create a new vault whose `store/` is a ciphertext copy of the zip payload,
-/// as the job `job_id`. With `keep_backups`, the backups the zip carries
-/// join saves/ in the new vault's selected backup folder.
-pub fn import_store_zip(
-    root: &DataFolder,
-    config: VaultConfig,
-    zip_bytes: &[u8],
-    keep_backups: bool,
-    job_id: &str,
-) -> Result<String> {
-    let vault_id = config.vault.id.clone();
-    let carried = carried_storage(std::io::Cursor::new(zip_bytes))?;
-    Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
-        materialize_imported_store(
-            root,
-            config,
-            carried,
-            keep_backups,
-            job,
-            |store| unzip_store_bytes(zip_bytes, store, job),
-            |store, staging, token, remaining| {
-                if keep_backups {
-                    let reader = std::io::Cursor::new(zip_bytes);
-                    return stage_carried_backups(reader, store, staging, token, remaining, job);
-                }
-                Ok(0)
-            },
-        )
-    })
-}
-
-/// Same as [`import_store_zip`], reading the archive from disk one entry at a time.
-fn import_store_zip_path(
-    root: &DataFolder,
-    config: VaultConfig,
-    zip_path: &Path,
-    keep_backups: bool,
-    job: &Job,
-) -> Result<String> {
-    if !zip_path.is_absolute() || !zip_path.host_is_file() {
-        return Err(UprivError::ImportArchiveNotFound(zip_path.to_path_buf()));
-    }
-    let file = File::open(zip_path).map_err(|error| map_archive_open_error(zip_path, error))?;
-    let carried = carried_storage(buffered_zip_reader(file)?)?;
-    materialize_imported_store(
-        root,
-        config,
-        carried,
-        keep_backups,
-        job,
-        |store| unzip_store_path(zip_path, store, job),
-        |store, staging, token, remaining| {
-            if keep_backups {
-                let file = File::open(zip_path)
-                    .map_err(|error| map_archive_open_error(zip_path, error))?;
-                return stage_carried_backups(
-                    buffered_zip_reader(file)?,
-                    store,
-                    staging,
-                    token,
-                    remaining,
-                    job,
-                );
-            }
-            Ok(0)
-        },
-    )
-}
-
-/// Create a new vault by copying an existing ciphertext `store/` (or backup)
-/// tree. A folder carries no settings Upriv reads, so its copy of the storage
-/// value is the default.
-fn import_store_tree(
-    root: &DataFolder,
-    config: VaultConfig,
-    src: &Path,
-    job: &Job,
-) -> Result<String> {
-    if !src.host_is_dir() {
-        return Err(UprivError::VaultPathNotFound(src.display().to_string()));
-    }
-    materialize_imported_store(
-        root,
-        config,
-        VaultStorage::default(),
-        false,
-        job,
-        |store| copy_ciphertext_tree(src, store, job),
-        |_, _, _, _| Ok(0),
-    )
-}
-
-/// The storage value the `config.toml` beside a store zip's `store/` holds.
-/// A zip with no settings, settings that do not read, or settings a newer
-/// Upriv wrote carries the default. `FileTooNew` when a header file of its
-/// store is a newer Upriv's: the import makes nothing.
-fn carried_storage<R: Read + Seek>(reader: R) -> Result<VaultStorage> {
-    let carried = match read_store_zip_config(reader) {
-        Ok(carried) => carried,
-        Err(error @ UprivError::FileTooNew { .. }) => return Err(error),
-        Err(_) => return Ok(VaultStorage::default()),
-    };
-    Ok(carried
-        .config
-        .and_then(|bytes| parse_embedded_settings(&bytes).ok())
-        .map(|settings| settings.config.storage)
-        .unwrap_or_default())
+/// A vault copied into this data folder, and what did not come in whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedStore {
+    pub id: String,
+    /// The encrypted parts of its files that are damaged in what was chosen.
+    pub parts_damaged: usize,
+    /// The backups it carries that did not come in.
+    pub backups_left_out: usize,
 }
 
 /// The locator `backup:<vault id>/<key>`: the backup a new vault is made
@@ -341,122 +76,531 @@ pub fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
 /// What starts a backup's locator ([`parse_backup_import_path`]).
 pub const BACKUP_LOCATOR_PREFIX: &str = "backup:";
 
-/// What a store zip carries for the vault made from it.
-#[derive(Debug, Clone)]
-pub struct StoreZipSettings {
-    /// The `config.toml` beside `store/`, with the unlock effort its header
-    /// names ([`read_carried_settings`]).
-    pub settings: CarriedSettings,
-    /// The name the new vault takes: the name its settings hold, as the
-    /// person typed it, or else the zip's vault folder, the id of the vault
-    /// it came from (`super::package::imported_vault_name`). `None` when the
-    /// zip holds no store.
-    pub vault_name: Option<String>,
-    /// How many backups of the vault it carries.
-    pub backups: usize,
+/// A chosen `.zip`, open. A backup is held while this lives, so no delete
+/// overwrites it while it is read.
+pub(super) struct ChosenZip {
+    pub(super) file: File,
+    pub(super) len: u64,
+    /// Its file name.
+    name: String,
+    _reading: Option<BackupReadGuard>,
 }
 
-fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
-    let carried = read_store_zip_config(reader)?;
-    let settings = match carried.config {
-        Some(bytes) => read_carried_settings(&mut bytes.as_slice())?,
-        None => CarriedSettings::None,
-    };
-    let settings = settings.with_effort(carried.kdf);
-    let backups = carried.backups;
-    let envelope = carried.envelope;
-    let carried = settings
-        .read()
-        .map(|settings| settings.config.vault.display_name.as_str());
-    let vault_name = envelope.map(|envelope| imported_vault_name(carried, envelope.package()));
-    Ok(StoreZipSettings {
-        settings,
-        vault_name,
-        backups,
-    })
+impl ChosenZip {
+    /// `source` is an absolute path, or a backup's locator
+    /// ([`parse_backup_import_path`]).
+    pub(super) fn open(root: &DataFolder, source: &str) -> Result<Self> {
+        let (reading, path) = match parse_backup_import_path(source) {
+            Some((id, key)) => {
+                let (reading, zip) = hold_backup_zip(root, &id, &key)?;
+                (Some(reading), zip)
+            }
+            None => (None, PathBuf::from(source)),
+        };
+        let (file, len) = open_archive(&path)?;
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        Ok(Self {
+            file,
+            len,
+            name: name.to_string_lossy().into_owned(),
+            _reading: reading,
+        })
+    }
 }
 
-/// Public settings and the vault's name inside a store zip or a backup
-/// locator. A missing `config.toml`, or one that does not read, is no
-/// settings. `FileTooNew` when a header file of its store is a newer
-/// Upriv's: no vault is made from it.
-pub fn read_import_zip_settings(root: &DataFolder, archive_path: &str) -> Result<StoreZipSettings> {
-    // A backup is held while its settings are read, as for a create from it.
-    let (_reading, zip_path) = if let Some((id, key)) = parse_backup_import_path(archive_path) {
-        let (reading, zip) = hold_backup_zip(root, &id, &key)?;
-        (Some(reading), zip)
-    } else {
-        let path = Path::new(archive_path);
-        if !path.is_absolute() || !path.host_is_file() {
-            return Err(UprivError::ImportArchiveNotFound(path.to_path_buf()));
-        }
-        (None, path.to_path_buf())
-    };
-    let file = File::open(&zip_path).map_err(|error| map_archive_open_error(&zip_path, error))?;
-    store_zip_settings(buffered_zip_reader(file)?)
-}
-
-/// [`read_import_zip_settings`] for a store zip already in memory.
-pub fn read_import_zip_bytes_settings(zip_bytes: &[u8]) -> Result<StoreZipSettings> {
-    store_zip_settings(std::io::Cursor::new(zip_bytes))
-}
-
-/// Unpack the backup `key` of `source_vault_id` into a new vault. The zip is
-/// held for the whole copy, so no delete overwrites it while it is read.
-fn import_from_backup(
-    root: &DataFolder,
-    source_vault_id: &str,
-    key: &str,
-    config: VaultConfig,
-    job: &Job,
-) -> Result<String> {
-    let (_reading, zip) = hold_backup_zip(root, source_vault_id, key)?;
-    import_store_zip_path(root, config, &zip, false, job)
-}
-
-/// Zip file, ciphertext directory, or backup locator (`backup:<id>/<key>`,
-/// [`parse_backup_import_path`]), as the job `job_id`. With `keep_backups`,
-/// the backups a zip file carries join the new vault's backups.
-pub fn import_store_from_archive_path(
+/// Make a new vault that is a copy of the one `source` names, a `.zip`, a
+/// folder, or a backup's locator ([`parse_backup_import_path`]), as the job
+/// `job_id`. `name` is a folder's, when its path does not end in it
+/// ([`ChosenItem::name`]). With `keep_backups`, the backups it carries join
+/// `saves/` in the new vault's selected backup folder.
+pub fn import_store(
     root: &DataFolder,
     config: VaultConfig,
-    archive_path: &str,
+    source: &str,
+    name: Option<&str>,
     keep_backups: bool,
     job_id: &str,
-) -> Result<String> {
+) -> Result<ImportedStore> {
     let vault_id = config.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
-        if let Some((source_id, key)) = parse_backup_import_path(archive_path) {
-            return import_from_backup(root, &source_id, &key, config, job);
-        }
-        let path = Path::new(archive_path);
+        let path = Path::new(source);
         if path.host_is_dir() {
-            return import_store_tree(root, config, path, job);
+            return copy_from_folder(root, config, ChosenItem { path, name }, keep_backups, job);
         }
-        import_store_zip_path(root, config, path, keep_backups, job)
+        let chosen = ChosenZip::open(root, source)?;
+        let reader = buffered_zip_reader(chosen.file)?;
+        copy_from_zip(
+            root,
+            config,
+            reader,
+            chosen.len,
+            &chosen.name,
+            keep_backups,
+            job,
+        )
     })
+}
+
+/// [`import_store`] of a `.zip` in memory.
+#[cfg(test)]
+pub(super) fn import_store_zip(
+    root: &DataFolder,
+    config: VaultConfig,
+    zip_bytes: &[u8],
+    keep_backups: bool,
+    job_id: &str,
+) -> Result<ImportedStore> {
+    let vault_id = config.vault.id.clone();
+    let len = zip_bytes.len() as u64;
+    let reader = std::io::Cursor::new(zip_bytes);
+    Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
+        copy_from_zip(root, config, reader, len, "Notes.zip", keep_backups, job)
+    })
+}
+
+/// Copy the vault in the `.zip` of `len` bytes that `reader` reads and the
+/// person knows as `chosen`.
+fn copy_from_zip<R: Read + Seek>(
+    root: &DataFolder,
+    config: VaultConfig,
+    reader: R,
+    len: u64,
+    chosen: &str,
+    keep_backups: bool,
+    job: &Job,
+) -> Result<ImportedStore> {
+    let source_failed = Cell::new(false);
+    let reader = job.progress_reader(NotedSource::new(reader, &source_failed));
+    let archive = ZipArchive::new(reader).map_err(|error| zip_error(error, &source_failed))?;
+    let Found::Vault(found) = in_zip(&archive) else {
+        return Err(archive_invalid("this .zip holds no vault"));
+    };
+    let mut vault = ZipVault::new(archive, &source_failed, found, len);
+    copy_vault(root, config, &mut vault, chosen, keep_backups, job)
+}
+
+/// Copy the vault in the folder `chosen`. One of this data folder's own is
+/// held closed while it is read, as an export holds it.
+fn copy_from_folder(
+    root: &DataFolder,
+    config: VaultConfig,
+    chosen: ChosenItem<'_>,
+    keep_backups: bool,
+    job: &Job,
+) -> Result<ImportedStore> {
+    let ChosenFolder::Vault(mut vault) = look_into(chosen, job)? else {
+        return Err(archive_invalid("this folder holds no vault"));
+    };
+    let hold = own_vault_at(root, vault.store())?
+        .map(|id| hold_closed_vault(root, &id, ClosedVaultUse::Store))
+        .transpose()?;
+    let (name, ..) = ChosenName::Kept(chosen.name).of(chosen.path);
+    let copy = || copy_vault(root, config, &mut vault, &name, keep_backups, job);
+    match &hold {
+        Some(hold) => with_held_vault(hold, copy),
+        None => copy(),
+    }
+}
+
+/// The vault of this data folder whose `store/` is the folder `store`,
+/// whichever way led there.
+fn own_vault_at(root: &DataFolder, store: &Path) -> Result<Option<String>> {
+    let chosen = folder_identity(store)?;
+    let is_chosen = |dir: &PathBuf| {
+        folder_identity(&dir.join(STORE_DIR_NAME)).is_ok_and(|identity| identity == chosen)
+    };
+    let dir = vault_dirs(&root.vaults_dir())?.into_iter().find(is_chosen);
+    let id = dir.and_then(|dir| Some(dir.file_name()?.to_str()?.to_string()));
+    Ok(id.filter(|id| slug_id_is_valid(id)))
+}
+
+/// Copy the vault `source` reads into a new one. What refuses it is asked
+/// here, before the new vault's folder exists.
+fn copy_vault<S: VaultSource>(
+    root: &DataFolder,
+    mut config: VaultConfig,
+    source: &mut S,
+    chosen: &str,
+    keep_backups: bool,
+    job: &Job,
+) -> Result<ImportedStore> {
+    header_effort(source)?;
+    // The copy keeps the storage value sealed in its index, which only its
+    // password could change, so the new `config.toml` holds the copy of it
+    // the source carries, whatever `config` says. One that disagrees with the
+    // sealed value meets a reset at the first open.
+    config.storage = carried_storage(source);
+    let mut files = source.files()?;
+    job.ensure_running()?;
+    ensure_vault_fits(root, &files.store, chosen)?;
+    if !keep_backups {
+        files.backups.clear();
+    }
+    job.set_total(source.bytes_to_read(&files));
+    make_vault(root, config, source, &files, job)
+}
+
+/// The storage value in the settings the vault carries. Settings that are not
+/// there, do not read, or are a newer Upriv's carry the default.
+fn carried_storage<S: VaultSource>(source: &mut S) -> VaultStorage {
+    source
+        .read_small(ZIP_CONFIG_ENTRY, SETTINGS_MAX_BYTES)
+        .and_then(|bytes| parse_embedded_settings(&bytes).ok())
+        .map(|settings| settings.config.storage)
+        .unwrap_or_default()
+}
+
+/// Refuse a vault whose files do not fit on the data folder's drive: one of
+/// them as one file, or all of them together. `chosen` is what the person
+/// knows it as.
+fn ensure_vault_fits<P>(root: &DataFolder, files: &[SourceFile<P>], chosen: &str) -> Result<()> {
+    let holds_each = |limit| files.iter().all(|file| file.size <= limit);
+    if !drive_file_limit(&root.vaults_dir()).is_none_or(holds_each) {
+        let mut blocked = Blocked::default();
+        blocked.add(chosen.to_string(), ImportBlockReason::TooLarge);
+        blocked.whole = true;
+        blocked.ask(BlockedItems::Refuse)?;
+    }
+    ensure_free_bytes(root, total_size(files))
+}
+
+fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<String> {
+    config.vault.display_name = crate::config::vault_config::normalize_and_validate_display_name(
+        &config.vault.display_name,
+    )?;
+    let mut existing: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
+    existing.sort();
+    if config.vault.id.trim().is_empty() {
+        config.vault.id = display_name_to_vault_id(&config.vault.display_name, &existing);
+    }
+    let id = config.vault.id.trim().to_string();
+    config.vault.id = id.clone();
+    Ok(id)
+}
+
+/// Make the new vault and copy `files` of `source` into it while `job` runs.
+/// A failure or a stop removes its folder; a crash leaves it recorded as
+/// unfinished, and the next launch removes it.
+///
+/// The backups wait in a staging folder, which a stop still takes back. The
+/// record that calls the vault whole is written before they are published, so
+/// the launch sweep can finish publishing them after an interruption.
+fn make_vault<S: VaultSource>(
+    root: &DataFolder,
+    mut config: VaultConfig,
+    source: &mut S,
+    files: &VaultFiles<S::Place>,
+    job: &Job,
+) -> Result<ImportedStore> {
+    // A copied store is whole once its copy lands; until then the record
+    // below covers it, and a cut-off copy is removed.
+    fresh_marks(&mut config, NewVault::Complete);
+    let id = prepare_imported_id(root, &mut config)?;
+    let dest = root.vault_dir(&id)?;
+    crate::host_fs::create_dir_all_private(root.vaults_dir())?;
+    let _preparing = claim_new_vault_dir(root, &dest)?;
+    let imported = with_vault_dir_lock(&dest, || {
+        // Where the backups wait, with the token of this import.
+        let mut waiting: Option<(BackupPlace, String)> = None;
+        let mut published = false;
+        let created: Result<ImportedStore> = (|| {
+            let token = record_import(root, &id, &dest)?;
+            save_vault_config(&dest, &config)?;
+            let store = dest.join(STORE_DIR_NAME);
+            let damaged = copy_store(source, &files.store, &store, job)?;
+            ensure_danger_notice(&store)?;
+            inspect_header_versions(&store)?;
+            if vault_identity(&store).is_none() {
+                return Err(archive_invalid("nothing in it tells which vault it is"));
+            }
+            let mut staged = 0;
+            if !files.backups.is_empty() {
+                // A folder that cannot take them leaves them all out.
+                if let Ok(place) = BackupPlace::chosen(root, &config, &id, &dest) {
+                    let (place, token) = waiting.insert((place, token));
+                    staged =
+                        stage_carried_backups(source, files, &store, &place.staging, token, job)?;
+                }
+            }
+            job.final_step()?;
+            let name = config.vault.display_name.clone();
+            let hash = content_hash_hex(&store).ok();
+            let mut record = VaultPersistence::closed(id.clone(), name, hash);
+            record.note_changed_blobs(damaged.changed);
+            let brought = waiting.as_ref().filter(|_| staged > 0);
+            if let Some((place, _)) = brought {
+                place.record_saves(&mut record, &id)?;
+            }
+            save_vault_persistence(&dest, &record)?;
+            if let Some((place, token)) = brought {
+                publish_staged(&place.staging, &place.backups, token)?;
+                published = true;
+            }
+            Ok(ImportedStore {
+                id: id.clone(),
+                parts_damaged: damaged.count,
+                backups_left_out: files.backups.len() - staged,
+            })
+        })();
+        if let Some((place, token)) = &waiting {
+            if published && clear_published_marker(&place.backups, token).is_err() {
+                // Both the vault and backups are complete. Retry only marker cleanup.
+                return created;
+            }
+            if created.is_err() {
+                let _ = remove_staged(&place.staging, token);
+            }
+        }
+        let folder_gone = created.is_ok() || crate::host_fs::remove_dir_all(&dest).is_ok();
+        if folder_gone {
+            forget_import(root, &id, &dest);
+        }
+        created
+    })?;
+    crate::config::app_settings::reconcile_devices(root);
+    log_event(LogLevel::Info, "vault_imported", &[("id", id.as_str())]);
+    log_count("import_parts_damaged", imported.parts_damaged);
+    log_count("import_backups_left_out", imported.backups_left_out);
+    Ok(imported)
+}
+
+fn log_count(event: &str, count: usize) {
+    if count > 0 {
+        let count = count.to_string();
+        log_event(LogLevel::Warn, event, &[("count", count.as_str())]);
+    }
+}
+
+/// The parts of `data/` that did not come in whole.
+#[derive(Default)]
+struct DamagedParts {
+    count: usize,
+    /// The ids of the files whose part came in as far as it reads, for the
+    /// check after the first unlock. That unlock finds a part that is missing
+    /// on its own.
+    changed: Vec<String>,
+}
+
+/// Copy `files` of `source` into the new `store`, and put them on the disk
+/// with the folders that name them. A part that is damaged comes in as far as
+/// it reads, whatever its checksum: the rest of its file may still open, and
+/// the part's own tags fail where it does not.
+fn copy_store<S: VaultSource>(
+    source: &mut S,
+    files: &[SourceFile<S::Place>],
+    store: &Path,
+    job: &Job,
+) -> Result<DamagedParts> {
+    let mut damaged = DamagedParts::default();
+    let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut unflushed: Vec<File> = Vec::new();
+    let mut unflushed_bytes = 0;
+    let mut buf = vec![0u8; ZIP_COPY_BUFFER];
+    for file in files {
+        job.ensure_running()?;
+        let inside: PathBuf = file.name.split('/').collect();
+        let path = store.join(&inside);
+        let folder = path.parent().expect("a file of store/ is in a folder");
+        if !folders.contains(folder) {
+            crate::host_fs::create_dir_all_private(folder)?;
+            let made = folder
+                .ancestors()
+                .take_while(|made| made.starts_with(store));
+            folders.extend(made.map(Path::to_path_buf));
+        }
+        let (copy, failure) = copy_part(source, file, &path, &mut buf)?;
+        if let Some(error) = failure {
+            // A stop fails the read it cuts short.
+            job.ensure_running()?;
+            source.only_this_file(error)?;
+            if inside.starts_with(DATA_DIR_NAME) {
+                damaged.count += 1;
+                let id = copy.as_ref().and_then(|_| blob_file_id(&path));
+                damaged.changed.extend(id.map(str::to_string));
+            }
+        }
+        if let Some(copy) = copy {
+            unflushed.push(copy);
+            unflushed_bytes += file.size;
+        }
+        if unflushed.len() >= BATCH_FILES || unflushed_bytes >= BATCH_BYTES {
+            make_new_files_durable(&unflushed)?;
+            unflushed.clear();
+            unflushed_bytes = 0;
+        }
+    }
+    make_new_files_durable(&unflushed)?;
+    folders.iter().try_for_each(|folder| sync_dir(folder))?;
+    Ok(damaged)
+}
+
+/// Copy `file` to `path`, a new file, as far as it reads. Answers the new
+/// file, or none when `file` does not open, and why the read failed. An error
+/// is the write's.
+fn copy_part<S: VaultSource>(
+    source: &mut S,
+    file: &SourceFile<S::Place>,
+    path: &Path,
+    buf: &mut [u8],
+) -> Result<(Option<File>, Option<std::io::Error>)> {
+    let mut reader = match source.open(file) {
+        Ok(reader) => SizedEntry::new(reader, file.size),
+        Err(error) => return Ok((None, Some(error))),
+    };
+    let created = crate::host_fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let mut out = PacedFile::new(created);
+    let failure = match copy_through(&mut reader, &mut out, buf) {
+        Ok(_) => None,
+        Err(error) if reader.failed() => Some(error),
+        Err(error) => return Err(error.into()),
+    };
+    Ok((Some(out.into_file()), failure))
+}
+
+/// Where the backups a new vault brings go.
+struct BackupPlace {
+    /// The vault's backup folder.
+    backups: PathBuf,
+    /// Where they wait until the vault is whole.
+    staging: PathBuf,
+    /// The folder is a row's, outside the data folder.
+    external: bool,
+}
+
+impl BackupPlace {
+    /// The folder the wizard chose for the vault `id` at `vault`. Automatic
+    /// failover must never redirect an import to a folder nobody chose.
+    fn chosen(root: &DataFolder, config: &VaultConfig, id: &str, vault: &Path) -> Result<Self> {
+        use super::backup::check_backup_dirs;
+        use super::backup_folder::{check_target, BackupTarget};
+        use crate::folder_list::{backup, Selection};
+        use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
+        let device = crate::device::this_device();
+        let list = &config.backup.devices;
+        let app = match list.selection_here(device) {
+            Selection::Fixed(backup::VaultBackupChoice::Inherit) | Selection::Nothing => {
+                crate::config::load_app_settings_at(root.root())?
+                    .settings
+                    .backups
+            }
+            _ => Default::default(),
+        };
+        let place = backup::checked_selection(&app, list, device)
+            .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
+        let target = BackupTarget::of(place, vault, id);
+        if target.is_default_path() {
+            return Ok(Self {
+                backups: root.backups_dir(id)?,
+                staging: staging_dir(root, id)?,
+                external: false,
+            });
+        }
+        let state = check_target(vault, &target, None, FOLDER_STATUS_CHECK_LIMIT);
+        if !state.is_ok() {
+            return Err(UprivError::BackupUnavailable(state));
+        }
+        let backups = target.dir;
+        check_backup_dirs(&backups)?;
+        crate::host_fs::create_dir_all_private(&backups)?;
+        check_backup_dirs(&backups)?;
+        Ok(Self {
+            staging: backups.join(format!(".{id}.importing")),
+            backups,
+            external: true,
+        })
+    }
+
+    /// Name each staged save in `record`, the new vault `id`'s, when the
+    /// folder is outside the data folder: only the record leads to it there.
+    fn record_saves(&self, record: &mut VaultPersistence, id: &str) -> Result<()> {
+        if !self.external {
+            return Ok(());
+        }
+        record.backup_folder_id = Some(id.to_string());
+        let folder = record.folder_ref_for(&self.backups.to_string_lossy());
+        for name in prepare_external_saves(&self.staging, &self.backups)? {
+            record.backups_written.push(WrittenZip {
+                file_key: Some(backup_file_key(&self.staging.join(SAVES_DIR).join(&name))?),
+                pending: None,
+                name,
+                folder: folder.clone(),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::host_fs::HostFsQuery;
-    use crate::test_support::FAST_KDF;
-    use crate::test_support::{data_folder_with, test_job_id};
-    use crate::vault::{close_vault, create_vault, list_backups, open_vault};
+    use std::io::Cursor;
 
-    fn sample_config(id: &str, name: &str) -> VaultConfig {
-        toml::from_str(&format!(
-            r#"
-[vault]
-id = "{id}"
-display_name = "{name}"
-order = 1
-[storage]
-mode = "encrypted"
-"#
-        ))
-        .expect("config")
+    use super::*;
+    use crate::config::load_vault_config;
+    use crate::store::{
+        VaultPlainFiles, VaultStorageMode, HEADER_COPY_FILE_NAME, HEADER_DIR_NAME,
+        HEADER_FILE_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
+    };
+    use crate::test_support::{
+        data_folder_with, quiet_config, test_job_id, vault_files, WatchedSource, ZipBytes, FAST_KDF,
+    };
+    use crate::vault::os_import::{with_file_limit, with_free_bytes};
+    use crate::vault::{
+        close_vault, create_vault, delete_backups, delete_vault, export_store_zip, fs_problems,
+        fs_write_file, list_backups, load_vault_persistence, open_vault, probe_import_folder,
+        rebuild_vault, save_backup_now, update_blobs, ImportProbeKind, StoreExportInclude,
+    };
+
+    const PW: &[u8] = b"pass-word-ok";
+
+    /// The closed vault `notes` with `files`, which writes no backup of its
+    /// own.
+    fn notes_with(root: &DataFolder, files: &[(&str, &[u8])]) {
+        create_vault(root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        open_vault(root, "notes", PW).unwrap();
+        for (path, body) in files {
+            fs_write_file(root, "notes", &format!("/{path}"), body).unwrap();
+        }
+        close_vault(root, "notes").unwrap();
+    }
+
+    /// The `.zip` an export of the vault `notes` writes.
+    fn exported(root: &DataFolder, include: StoreExportInclude) -> ZipBytes {
+        let out = tempfile::tempdir().unwrap();
+        let zip = export_store_zip(root, "notes", include, out.path(), &test_job_id()).unwrap();
+        ZipBytes(crate::host_fs::read(&zip.path).unwrap())
+    }
+
+    /// A backup of the vault `notes`, by its locator.
+    fn backed_up(root: &DataFolder) -> String {
+        let saved = save_backup_now(root, "notes", &test_job_id()).unwrap();
+        format!("{BACKUP_LOCATOR_PREFIX}notes/{}", saved.entry.key)
+    }
+
+    /// Make the vault `copy` from `zip`.
+    fn copy(root: &DataFolder, zip: &ZipBytes) -> Result<ImportedStore> {
+        let config = quiet_config("copy", "Copy");
+        import_store_zip(root, config, &zip.0, false, &test_job_id())
+    }
+
+    fn whole(id: &str) -> ImportedStore {
+        ImportedStore {
+            id: id.into(),
+            parts_damaged: 0,
+            backups_left_out: 0,
+        }
+    }
+
+    /// Nothing is left of the vault `copy`, nor of its record.
+    fn nothing_left(root: &DataFolder) -> bool {
+        let state = crate::runtime_state::load_runtime_state(root).unwrap();
+        let gone = |path: &Path| crate::host_fs::symlink_metadata(path).is_err();
+        state.unfinished_creates.is_empty()
+            && gone(&root.vault_dir("copy").unwrap())
+            && gone(&root.backups_dir("copy").unwrap())
+            && gone(&staging_dir(root, "copy").unwrap())
     }
 
     #[test]
@@ -498,23 +642,54 @@ mode = "encrypted"
         }
     }
 
+    /// A backup's copy is the vault, byte for byte, with a list of positions
+    /// that names its own index, so its first open in a mode that overwrites
+    /// notes no file rewritten. The vaults that are open meanwhile, its own
+    /// included, change nothing.
+    #[test]
+    fn a_copy_holds_the_vaults_own_files_byte_for_byte() {
+        let (_tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[("a.txt", b"listed")]);
+        let backup = backed_up(&root);
+        let zip = exported(&root, StoreExportInclude::default());
+        let store = crate::test_support::dir_bytes(&root.vault_store_dir("notes").unwrap());
+
+        create_vault(&root, quiet_config("other", "Other"), PW, FAST_KDF).unwrap();
+        open_vault(&root, "other", PW).unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        let config = quiet_config("restored", "Restored");
+        let restored = import_store(&root, config, &backup, None, false, &test_job_id()).unwrap();
+        assert_eq!(restored, whole("restored"));
+        assert_eq!(copy(&root, &zip).unwrap(), whole("copy"));
+        close_vault(&root, "notes").unwrap();
+        close_vault(&root, "other").unwrap();
+
+        for id in ["restored", "copy"] {
+            let copied = root.vault_store_dir(id).unwrap();
+            assert_eq!(crate::test_support::dir_bytes(&copied), store, "{id}");
+            assert!(super::super::positions::read_in(&copied).is_some(), "{id}");
+            open_vault(&root, id, PW).unwrap();
+            let rewritten = crate::session::with_open_session(&root.vault_dir(id).unwrap(), |s| {
+                Ok(s.index.rewritten.len())
+            });
+            assert_eq!(rewritten.unwrap(), 0, "{id}");
+            close_vault(&root, id).unwrap();
+            assert_eq!(
+                vault_files(&root, id, PW)["a.txt"].as_deref(),
+                Some(&b"listed"[..])
+            );
+        }
+    }
+
     #[test]
     fn a_backup_being_copied_into_a_new_vault_is_held_until_the_copy_ends() {
-        use crate::vault::{delete_backups, delete_vault};
         use std::cell::RefCell;
         use std::rc::Rc;
 
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        close_vault(&root, "notes").unwrap();
-        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
+        notes_with(&root, &[]);
+        let backup = backed_up(&root);
+        let (_, key) = parse_backup_import_path(&backup).unwrap();
 
         // Both deletes, asked while the copy writes its new vault.
         let refused = Rc::new(RefCell::new(None));
@@ -524,665 +699,651 @@ mode = "encrypted"
             if seen.borrow().is_some() {
                 return;
             }
-            let zip = delete_backups(
-                &during,
-                "notes",
-                std::slice::from_ref(&asked),
-                false,
-                &test_job_id(),
-            );
+            let keys = std::slice::from_ref(&asked);
+            let zip = delete_backups(&during, "notes", keys, false, &test_job_id());
             let vault = delete_vault(&during, "notes", Default::default(), false, &test_job_id());
             *seen.borrow_mut() = Some((
                 matches!(zip, Err(UprivError::BackupInUse)),
                 matches!(vault, Err(UprivError::VaultConfigBusy { .. })),
             ));
         })));
-        let copied = import_from_backup(
-            &root,
-            "notes",
-            &key,
-            sample_config("notes-backup", "Notes backup"),
-            &Job::untracked(),
-        );
+        let config = quiet_config("copy", "Copy");
+        let copied = import_store(&root, config, &backup, None, false, &test_job_id());
         crate::paths::observe_atomic_writes(None);
         copied.unwrap();
         assert_eq!(*refused.borrow(), Some((true, true)));
 
         // Once the copy ends, the backup and its vault are free again.
-        delete_backups(
-            &root,
-            "notes",
-            std::slice::from_ref(&key),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        delete_backups(&root, "notes", &[key], false, &test_job_id()).unwrap();
         delete_vault(&root, "notes", Default::default(), false, &test_job_id()).unwrap();
     }
 
-    /// A backup and the zip of an export carry the vault's positions list
-    /// with `store/`: a vault made from either keeps a list that names its
-    /// own index, so its first open in a mode that overwrites notes no file
-    /// rewritten.
+    /// What a person, a system, or a sync tool put beside the vault's own
+    /// files stays out, one the zip reader does not open included.
     #[test]
-    fn a_vault_made_from_a_store_copy_keeps_a_positions_list_for_its_index() {
-        const PW: &[u8] = b"pass-word-ok";
+    fn what_is_not_the_vaults_is_passed_over() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PW, FAST_KDF).unwrap();
-        open_vault(&root, "notes", PW).unwrap();
-        crate::vault::fs_write_file(&root, "notes", "/a.txt", b"listed").unwrap();
-        close_vault(&root, "notes").unwrap();
-        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
-        let from_backup = import_from_backup(
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        let zip = exported(&root, StoreExportInclude::default());
+        let left = zip.with(
+            |_| true,
+            &[
+                (".DS_Store", b"finder"),
+                ("Notes-upriv/desktop.ini", b"explorer"),
+                ("Notes-upriv/notes/to do.txt", b"a note"),
+                (
+                    "Notes-upriv/notes/store/header/vault.header.old.1.a",
+                    b"aside",
+                ),
+                ("Notes-upriv/notes/packed.bin", b"packed by another app"),
+            ],
+        );
+        let left = left.pack_unsupported("packed.bin");
+        assert_eq!(copy(&root, &left).unwrap(), whole("copy"));
+        let store = |id: &str| {
+            crate::test_support::dir_bytes(&root.vault_store_dir(id).unwrap())
+                .into_keys()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(store("copy"), store("notes"));
+    }
+
+    /// The path in `store/data/` of the blob of `path` in the vault `notes`.
+    fn blob_of(root: &DataFolder, path: &str) -> String {
+        let store = crate::store::open_store(root.vault_store_dir("notes").unwrap(), PW).unwrap();
+        let node = store.index.find(path).expect(path);
+        let (id, _, _) = node.as_file().expect(path);
+        format!("{}/{id}.blob", &id[..2])
+    }
+
+    /// A part that does not come in whole costs the file it holds and no
+    /// other: the copy counts it, and the check after the first unlock marks
+    /// that file.
+    #[test]
+    fn a_damaged_part_costs_the_file_it_holds() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let damaged = ["cut.txt", "empty.txt", "flipped.txt", "gone.txt"];
+        let bodies = damaged.map(|path| (path, path.as_bytes()));
+        notes_with(
             &root,
-            "notes",
-            &key,
-            sample_config("from-backup", "From backup"),
-            &Job::untracked(),
-        )
-        .unwrap();
+            &[&bodies[..], &[("whole.txt", b"it reads")]].concat(),
+        );
+        let [cut, empty, flipped, gone] = damaged.map(|path| blob_of(&root, path));
+        // Past the key copy and the nonce, in the one chunk of each.
+        let in_chunk = KEY_COPY_LEN as usize + 30;
+        let zip = exported(&root, StoreExportInclude::default())
+            .cut(&cut, in_chunk as u32)
+            .cut(&empty, 0)
+            .damage(&flipped, in_chunk)
+            .damage_header(&gone);
+        let copied = copy(&root, &zip).unwrap();
+        assert_eq!((copied.parts_damaged, copied.backups_left_out), (4, 0));
+
+        let vault = root.vault_dir("copy").unwrap();
+        let changed = |vault: &Path| {
+            let saved = load_vault_persistence(vault).unwrap().unwrap();
+            saved.changed_blobs.len()
+        };
+        // The one that is not there needs no check: the unlock misses it.
+        assert_eq!(changed(&vault), 3);
+        open_vault(&root, "copy", PW).unwrap();
+        update_blobs(&root, "copy", &test_job_id()).unwrap();
+        let marked = fs_problems(&root, "copy").unwrap().files;
+        let marked: Vec<String> = marked.into_iter().map(|file| file.path).collect();
+        assert_eq!(marked, damaged.map(|path| format!("/{path}")));
+        assert_eq!(changed(&vault), 0);
+        close_vault(&root, "copy").unwrap();
+        for (path, body) in vault_files(&root, "copy", PW) {
+            assert_eq!(body.is_some(), path == "whole.txt", "{path}");
+        }
+
+        // Its export keeps the rest.
         let out = tempfile::tempdir().unwrap();
-        let exported = crate::vault::export_store_zip(
+        let export = crate::vault::export_plain_zip(
             &root,
-            "notes",
+            "copy",
+            PW,
             Default::default(),
             out.path(),
             &test_job_id(),
         )
         .unwrap();
-        let zip = crate::host_fs::read(&exported.path).unwrap();
-        let from_zip = import_store_zip(
-            &root,
-            sample_config("from-zip", "From zip"),
-            &zip,
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
-
-        for id in [from_backup, from_zip] {
-            let store = root.vault_store_dir(&id).unwrap();
-            assert!(super::super::positions::read_in(&store).is_some(), "{id}");
-            open_vault(&root, &id, PW).unwrap();
-            let rewritten = crate::session::with_open_session(&root.vault_dir(&id).unwrap(), |s| {
-                Ok(s.index.rewritten.len())
-            })
-            .unwrap();
-            assert_eq!(rewritten, 0, "{id}");
-            close_vault(&root, &id).unwrap();
-        }
+        assert_eq!(export.unreadable, damaged);
     }
 
+    /// A header or an index that did not survive is what Rebuild is for, as in
+    /// a vault that lost it on the disk.
     #[test]
-    fn import_from_backup_copies_ciphertext_into_new_vault() {
+    fn a_vault_with_no_header_or_index_that_reads_comes_in_and_rebuilds() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        close_vault(&root, "notes").unwrap();
-        let backups = list_backups(&root, "notes").unwrap();
-        assert!(!backups.is_empty(), "close should freeze a backup");
-        let key = backups[0].key.clone();
-        let new_id = import_from_backup(
-            &root,
-            "notes",
-            &key,
-            sample_config("notes-backup", "Notes backup"),
-            &Job::untracked(),
-        )
-        .unwrap();
-        assert_eq!(new_id, "notes-backup");
-        assert!(root.vault_store_dir("notes-backup").unwrap().host_is_dir());
-        crate::store::load_header(root.vault_store_dir("notes-backup").unwrap())
-            .expect("imported header");
-        let notice = crate::store::STORE_DANGER_FILE_NAME;
-        assert_eq!(
-            crate::host_fs::read(root.vault_store_dir("notes").unwrap().join(notice)).unwrap(),
-            crate::host_fs::read(root.vault_store_dir("notes-backup").unwrap().join(notice))
-                .unwrap()
-        );
-    }
-
-    #[test]
-    fn a_damaged_blob_restores_the_rest_of_the_vault() {
-        let (tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        crate::vault::fs_write_file(&root, "notes", "/a.txt", b"first file").unwrap();
-        crate::vault::fs_write_file(&root, "notes", "/b.txt", b"second file").unwrap();
-        let a_blob =
-            crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
-                let (file_id, _, _) = session
-                    .index
-                    .find("a.txt")
-                    .and_then(|node| node.as_file())
-                    .expect("a.txt");
-                Ok(format!("{}/{file_id}.blob", &file_id[..2]))
-            })
-            .unwrap();
-        close_vault(&root, "notes").unwrap();
-        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
-        let mut bytes = crate::host_fs::read(
-            super::super::backup::locate_backup_zip(&root, "notes", &key).unwrap(),
-        )
-        .unwrap();
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
-        let blob = (0..archive.len())
-            .find(|&index| archive.by_index(index).unwrap().name().ends_with(&a_blob))
-            .expect("the blob of a.txt");
-        let entry = archive.by_index(blob).unwrap();
-        // Past the key copy and the nonce, inside the blob's one chunk: the
-        // zip checksum no longer matches either.
-        let in_chunk = (entry.data_start() + crate::store::KEY_COPY_LEN + 30) as usize;
-        drop(entry);
-        drop(archive);
-        bytes[in_chunk] ^= 0x01;
-        let damaged = tmp.path().join("damaged.zip");
-        crate::host_fs::write(&damaged, &bytes).unwrap();
-
-        let from_file = import_store_zip_path(
-            &root,
-            sample_config("copy", "Copy"),
-            &damaged,
-            false,
-            &Job::untracked(),
-        );
-        let from_bytes = import_store_zip(
-            &root,
-            sample_config("copy2", "Copy 2"),
-            &bytes,
-            false,
-            &test_job_id(),
-        );
-        for id in [from_file.unwrap(), from_bytes.unwrap()] {
-            open_vault(&root, &id, b"pass-word-ok").unwrap();
-            assert!(crate::vault::fs_read_file(&root, &id, "/a.txt").is_err());
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        let zip = exported(&root, StoreExportInclude::default());
+        let without = |folder: &str| {
+            let folder = format!("/{folder}/");
+            zip.with(|name| !name.contains(&folder), &[])
+        };
+        let all_damaged = [
+            HEADER_FILE_NAME,
+            HEADER_COPY_FILE_NAME,
+            INDEX_FILE_NAME,
+            INDEX_COPY_FILE_NAME,
+        ]
+        .into_iter()
+        .fold(zip.clone(), |zip, file| zip.damage(&format!("/{file}"), 0));
+        for (id, zip, unlock) in [
+            ("no-header", without(HEADER_DIR_NAME), "header"),
+            ("no-index", without(INDEX_DIR_NAME), "index"),
+            ("all-damaged", all_damaged, "header"),
+        ] {
+            let config = quiet_config(id, id);
+            let copied = import_store_zip(&root, config, &zip.0, false, &test_job_id()).unwrap();
+            // They are no part of a file.
+            assert_eq!(copied, whole(id));
+            let refused = open_vault(&root, id, PW).map(|_| ());
+            match unlock {
+                "header" => assert!(
+                    matches!(refused, Err(UprivError::VaultHeaderUnreadable)),
+                    "{id}: {refused:?}"
+                ),
+                _ => assert!(
+                    matches!(refused, Err(UprivError::VaultIndexUnreadable { .. })),
+                    "{id}: {refused:?}"
+                ),
+            }
+            rebuild_vault(&root, id, PW, &test_job_id()).unwrap();
             assert_eq!(
-                crate::vault::fs_read_file(&root, &id, "/b.txt").unwrap(),
-                b"second file"
+                vault_files(&root, id, PW)["a.txt"].as_deref(),
+                Some(&b"alpha"[..]),
+                "{id}"
             );
-            close_vault(&root, &id).unwrap();
         }
     }
 
     #[test]
-    fn import_zip_rejects_relative_filename() {
+    fn a_vault_nothing_names_is_refused_and_leaves_no_folder() {
         let (_tmp, root) = data_folder_with(&[]);
-        let err = import_store_from_archive_path(
-            &root,
-            sample_config("x", "X"),
-            "Notes.zip",
-            false,
-            &test_job_id(),
-        )
-        .unwrap_err();
-        assert!(matches!(err, UprivError::ImportArchiveNotFound(_)));
+        notes_with(&root, &[]);
+        // Its header is damaged, and it has no blob with a copy of it.
+        let zip = exported(&root, StoreExportInclude::default())
+            .with(|name| !name.contains("/data/"), &[])
+            .damage(&format!("/{HEADER_FILE_NAME}"), 0)
+            .damage(&format!("/{HEADER_COPY_FILE_NAME}"), 0);
+        let documents = ZipBytes::holding(&[("Notes/a.txt", b"alpha")]);
+        for zip in [zip, documents, ZipBytes(b"not a zip".to_vec())] {
+            let refused = copy(&root, &zip);
+            assert!(
+                matches!(refused, Err(UprivError::ImportArchiveInvalid { .. })),
+                "{refused:?}"
+            );
+            assert!(nothing_left(&root));
+        }
     }
 
     #[test]
-    fn import_zip_rejects_missing_absolute_file() {
+    fn a_source_that_is_no_file_is_not_found() {
         let (tmp, root) = data_folder_with(&[]);
         let missing = tmp.path().join("no-such.zip");
-        let err = import_store_from_archive_path(
-            &root,
-            sample_config("x", "X"),
-            missing.to_str().expect("utf8 path"),
-            false,
-            &test_job_id(),
-        )
-        .unwrap_err();
-        assert!(matches!(err, UprivError::ImportArchiveNotFound(_)));
+        for source in ["Notes.zip", missing.to_str().unwrap()] {
+            let config = quiet_config("copy", "Copy");
+            let refused = import_store(&root, config, source, None, false, &test_job_id());
+            assert!(
+                matches!(refused, Err(UprivError::ImportArchiveNotFound(_))),
+                "{refused:?}"
+            );
+        }
     }
 
+    /// The room for the vault's files is checked before its folder exists, and
+    /// one the drive cannot hold as one file names what was chosen.
     #[test]
-    fn import_zip_allows_while_another_vault_is_open() {
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        create_vault(
-            &root,
-            sample_config("other", "Other"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let exported = crate::vault::export_store_zip(
-            &root,
-            "notes",
-            Default::default(),
-            out.path(),
-            &test_job_id(),
-        )
-        .unwrap();
-        let zip = crate::host_fs::read(&exported.path).unwrap();
-        open_vault(&root, "other", b"pass-word-ok").unwrap();
-        let new_id = import_store_zip(
-            &root,
-            sample_config("copy", "Copy"),
-            &zip,
-            false,
-            &test_job_id(),
-        )
-        .expect("file import");
-        assert_eq!(new_id, "copy");
-        close_vault(&root, "other").unwrap();
-    }
-
-    #[test]
-    fn a_stopped_import_leaves_no_vault_and_no_record() {
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let exported = crate::vault::export_store_zip(
-            &root,
-            "notes",
-            Default::default(),
-            out.path(),
-            &test_job_id(),
-        )
-        .unwrap();
-        let zip = crate::host_fs::read(&exported.path).unwrap();
-        let id = test_job_id();
-        let job = Job::start(&id).unwrap();
-        crate::session::stop_job(&id).unwrap();
-        let err = materialize_imported_store(
-            &root,
-            sample_config("copy", "Copy"),
-            VaultStorage::default(),
-            false,
-            &job,
-            |store| unzip_store_bytes(&zip, store, &job),
-            |_, _, _, _| Ok(0),
-        )
-        .unwrap_err();
-        assert!(matches!(
-            job.settle::<()>(Err(err)),
-            Err(UprivError::JobStopped)
-        ));
-        assert!(!root.vault_dir("copy").unwrap().host_exists());
-        let state = crate::runtime_state::load_runtime_state(&root).unwrap();
-        assert!(state.unfinished_creates.is_empty());
-    }
-
-    /// A stop once the backups a store copy carries are staged takes them
-    /// back with the vault: nothing joins the data folder's backups.
-    #[test]
-    fn a_stop_after_the_backups_are_staged_takes_them_back() {
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let include = crate::vault::StoreExportInclude {
-            backups: crate::BackupScope::InUse,
+    fn a_vault_the_drive_cannot_hold_makes_no_folder() {
+        let (tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[("a.txt", &[7u8; 100_000])]);
+        let zip = exported(&root, StoreExportInclude::default());
+        let store = crate::test_support::dir_bytes(&root.vault_store_dir("notes").unwrap());
+        let notice = PathBuf::from(crate::store::STORE_DANGER_FILE_NAME);
+        let sizes = || {
+            let own = store.iter().filter(|(path, _)| **path != notice);
+            own.map(|(_, body)| body.len() as u64)
         };
-        let exported =
-            crate::vault::export_store_zip(&root, "notes", include, out.path(), &test_job_id())
-                .unwrap();
-        let zip = crate::host_fs::read(&exported.path).unwrap();
-        let id = test_job_id();
-        let job = Job::start(&id).unwrap();
-        let staged = std::cell::Cell::new(0);
-        let err = materialize_imported_store(
+        let needed: u64 = sizes().sum();
+        let short = with_free_bytes(needed - 1, || copy(&root, &zip));
+        assert!(
+            matches!(short, Err(UprivError::ImportSpaceShort { needed: asked, .. }) if asked == needed),
+            "{short:?}"
+        );
+        assert!(nothing_left(&root));
+
+        let path = tmp.path().join("My notes.zip");
+        crate::host_fs::write(&path, &zip.0).unwrap();
+        let folder = unzipped(&zip);
+        let limit = sizes().max().unwrap() - 1;
+        for (chosen, name) in [
+            (path, "My notes.zip"),
+            (folder.path().join("Notes-upriv"), "Notes-upriv"),
+        ] {
+            let blocked = with_file_limit(limit, || copy_folder(&root, "copy", &chosen));
+            assert!(
+                matches!(&blocked, Err(UprivError::ImportBlocked { count: 1, items, whole: true })
+                    if items[0].path == name && items[0].reason == ImportBlockReason::TooLarge),
+                "{blocked:?}"
+            );
+            assert!(nothing_left(&root));
+        }
+        with_free_bytes(needed, || with_file_limit(limit + 1, || copy(&root, &zip))).unwrap();
+    }
+
+    /// Make the vault `copy`, with its backups, from the `.zip` that `reader`
+    /// reads.
+    fn copy_watched(
+        root: &DataFolder,
+        reader: impl Read + Seek,
+        len: u64,
+        id: &str,
+    ) -> Result<ImportedStore> {
+        let config = quiet_config("copy", "Copy");
+        Job::run(id, JobKind::VaultImport, Some("copy"), |job| {
+            copy_from_zip(root, config, reader, len, "Notes.zip", true, job)
+        })
+    }
+
+    /// A stop while the vault is copied, and one once the backups it brings
+    /// wait beside the data folder's, take everything back.
+    #[test]
+    fn a_stopped_copy_leaves_no_vault_no_backup_and_no_record() {
+        let (_tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        backed_up(&root);
+        let zip = exported(
             &root,
-            sample_config("copy", "Copy"),
-            VaultStorage::default(),
-            true,
-            &job,
-            |store| unzip_store_bytes(&zip, store, &job),
-            |store, staging, token, remaining| {
-                staged.set(stage_carried_backups(
-                    std::io::Cursor::new(&zip),
-                    store,
-                    staging,
-                    token,
-                    remaining,
-                    &job,
-                )?);
-                crate::session::stop_job(&id).unwrap();
-                Ok(staged.get())
+            StoreExportInclude {
+                backups: crate::BackupScope::InUse,
             },
-        )
-        .unwrap_err();
-        assert_eq!(staged.get(), 1);
-        assert!(matches!(
-            job.settle::<()>(Err(err)),
-            Err(UprivError::JobStopped)
-        ));
-        assert!(!root.vault_dir("copy").unwrap().host_exists());
-        assert!(!root.backups_dir("copy").unwrap().host_exists());
-        assert!(!staging_dir(&root, "copy").unwrap().host_exists());
+        );
+        let len = zip.0.len() as u64;
+        let blob = zip.data(&blob_of(&root, "a.txt")) as u64;
+        // The last byte of the one backup it carries.
+        let mut archive = ZipArchive::new(Cursor::new(&zip.0)).unwrap();
+        let backup = archive
+            .file_names()
+            .find(|name| name.contains("/upriv-backups/") && name.ends_with(".zip"))
+            .unwrap()
+            .to_string();
+        let backup = archive.by_name(&backup).unwrap();
+        let last = backup.data_start() + backup.size() - 1;
+        for at in [blob, last] {
+            let id = test_job_id();
+            let stopping = WatchedSource::new(&zip, at..at + 1, || {
+                crate::session::stop_job(&id).unwrap();
+                Ok(())
+            });
+            let stopped = copy_watched(&root, stopping, len, &id);
+            assert!(
+                matches!(stopped, Err(UprivError::JobStopped)),
+                "{stopped:?}"
+            );
+            assert!(nothing_left(&root), "stopped at {at} of {len}");
+        }
+        let copied = copy_watched(&root, Cursor::new(&zip.0), len, &test_job_id());
+        assert_eq!(copied.unwrap(), whole("copy"));
     }
 
     #[test]
-    fn import_from_backup_copies_frozen_tree_while_source_is_open() {
+    fn a_failure_of_the_chosen_file_ends_the_copy() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        close_vault(&root, "notes").unwrap();
-        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
-        open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let new_id = import_from_backup(
-            &root,
-            "notes",
-            &key,
-            sample_config("notes-backup", "Notes backup"),
-            &Job::untracked(),
-        )
-        .unwrap();
-        assert_eq!(new_id, "notes-backup");
-        close_vault(&root, "notes").unwrap();
-    }
-
-    #[test]
-    fn import_from_backup_allows_while_another_vault_is_open() {
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        create_vault(
-            &root,
-            sample_config("other", "Other"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        close_vault(&root, "notes").unwrap();
-        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
-        open_vault(&root, "other", b"pass-word-ok").unwrap();
-        let new_id = import_from_backup(
-            &root,
-            "notes",
-            &key,
-            sample_config("notes-backup", "Notes backup"),
-            &Job::untracked(),
-        )
-        .unwrap();
-        assert_eq!(new_id, "notes-backup");
-        close_vault(&root, "other").unwrap();
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        let zip = exported(&root, StoreExportInclude::default());
+        let blob = zip.data(&blob_of(&root, "a.txt")) as u64;
+        let failing = WatchedSource::new(&zip, blob..blob + 1, || {
+            Err(std::io::Error::other("the drive is gone"))
+        });
+        let failed = copy_watched(&root, failing, zip.0.len() as u64, &test_job_id());
+        assert!(matches!(failed, Err(UprivError::Io(_))), "{failed:?}");
+        assert!(nothing_left(&root));
     }
 
     const PLAIN_WHOLE: VaultStorage = VaultStorage {
-        mode: crate::store::VaultStorageMode::PlainText,
-        plain_files: crate::store::VaultPlainFiles::Whole,
+        mode: VaultStorageMode::PlainText,
+        plain_files: VaultPlainFiles::Whole,
     };
 
-    /// A closed plain-text vault `notes` of every file, and the store zip of it.
-    fn plain_vault_zip(root: &DataFolder) -> Vec<u8> {
-        let mut config = sample_config("notes", "Notes");
+    /// The storage value of the vault `id`: the one sealed in its index, and
+    /// the copy in its settings.
+    fn storage_of(root: &DataFolder, id: &str) -> (VaultStorage, VaultStorage) {
+        let store = crate::store::open_store(root.vault_store_dir(id).unwrap(), PW).unwrap();
+        let config = load_vault_config(root.vault_dir(id).unwrap()).unwrap();
+        (store.index.storage, config.storage)
+    }
+
+    /// The copy keeps the storage value sealed in the vault, whatever the
+    /// wizard says, with the copy of it that came along. Settings that are
+    /// missing, damaged, or too large to be real carry the default, and what
+    /// else is in the `.zip` never hides them.
+    #[test]
+    fn a_copy_keeps_its_sealed_storage_and_takes_the_copy_it_carries() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let mut config = quiet_config("notes", "Notes");
         config.storage = PLAIN_WHOLE;
-        create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let exported = crate::vault::export_store_zip(
-            root,
-            "notes",
-            Default::default(),
-            out.path(),
-            &test_job_id(),
-        )
-        .unwrap();
-        crate::host_fs::read(&exported.path).unwrap()
-    }
-
-    fn sealed_storage(root: &DataFolder, vault_id: &str) -> VaultStorage {
-        crate::store::open_store(root.vault_store_dir(vault_id).unwrap(), b"pass-word-ok")
-            .unwrap()
-            .index
-            .storage
-    }
-
-    #[test]
-    fn a_store_zip_copy_keeps_its_sealed_value_and_takes_the_copy_it_carries() {
-        let (_tmp, root) = data_folder_with(&[]);
-        let zip = plain_vault_zip(&root);
-        let asked = sample_config("copy", "Copy");
-        assert_eq!(asked.storage, VaultStorage::default());
-        let id = import_store_zip(&root, asked, &zip, false, &test_job_id()).unwrap();
-        let config = crate::config::load_vault_config(root.vault_dir(&id).unwrap()).unwrap();
-        assert_eq!(config.storage, PLAIN_WHOLE);
-        assert_eq!(sealed_storage(&root, &id), PLAIN_WHOLE);
-    }
-
-    #[test]
-    fn a_backup_copy_takes_the_copy_its_zip_carries() {
-        let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.storage = PLAIN_WHOLE;
-        config.backup.enabled = true;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
-        let key = crate::vault::save_backup_now(&root, "notes", &test_job_id())
-            .unwrap()
-            .entry
-            .key;
-        let id = import_from_backup(
-            &root,
-            "notes",
-            &key,
-            sample_config("copy", "Copy"),
-            &Job::untracked(),
-        )
-        .unwrap();
-        let config = crate::config::load_vault_config(root.vault_dir(&id).unwrap()).unwrap();
-        assert_eq!(config.storage, PLAIN_WHOLE);
-        assert_eq!(sealed_storage(&root, &id), PLAIN_WHOLE);
-    }
-
-    #[test]
-    fn a_store_zip_with_no_settings_carries_the_default() {
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        zip.start_file("store/header/vault.header", Default::default())
-            .unwrap();
-        std::io::Write::write_all(&mut zip, b"header").unwrap();
-        let bytes = zip.finish().unwrap().into_inner();
-        assert_eq!(
-            carried_storage(std::io::Cursor::new(bytes)).unwrap(),
-            VaultStorage::default()
-        );
-        assert_eq!(
-            carried_storage(std::io::Cursor::new(b"not a zip".to_vec())).unwrap(),
-            VaultStorage::default()
-        );
-    }
-
-    /// `bytes`, a zip, with the entry of every name that ends in `/<leaf>`
-    /// holding `body` instead.
-    fn with_entries_replaced(bytes: &[u8], leaf: &str, body: &[u8]) -> Vec<u8> {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for i in 0..archive.len() {
-            let file = archive.by_index_raw(i).unwrap();
-            if !file.name().ends_with(&format!("/{leaf}")) {
-                out.raw_copy_file(file).unwrap();
-                continue;
-            }
-            let name = file.name().to_string();
-            drop(file);
-            let stored = zip::write::FileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            out.start_file(name, stored).unwrap();
-            std::io::Write::write_all(&mut out, body).unwrap();
-        }
-        out.finish().unwrap().into_inner()
-    }
-
-    /// Settings that do not read count as none, as a `.7z`'s or a plain-text
-    /// zip's do: the vault takes the name of the package's vault folder, and
-    /// the copy is made all the same.
-    #[test]
-    fn a_store_zip_whose_settings_do_not_read_carries_none() {
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let exported = crate::vault::export_store_zip(
-            &root,
-            "notes",
-            Default::default(),
-            out.path(),
-            &test_job_id(),
-        )
-        .unwrap();
-        let zip = crate::host_fs::read(&exported.path).unwrap();
-        assert_eq!(
-            read_import_zip_bytes_settings(&zip)
-                .unwrap()
-                .vault_name
-                .as_deref(),
-            Some("Notes")
-        );
-
-        let damaged = with_entries_replaced(&zip, "config.toml", b"not toml");
-        let carried = read_import_zip_bytes_settings(&damaged).unwrap();
-        assert_eq!(carried.settings, CarriedSettings::None);
-        assert_eq!(carried.vault_name.as_deref(), Some("notes"));
-        let id = import_store_zip(
-            &root,
-            sample_config("copy", "Copy"),
-            &damaged,
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
-        open_vault(&root, &id, b"pass-word-ok").unwrap();
-        close_vault(&root, &id).unwrap();
-    }
-
-    /// A store zip whose header a newer Upriv wrote is refused, by the probe
-    /// and by the import, before any vault is made. Settings a newer Upriv
-    /// wrote are not used, and the copy is made with the wizard's.
-    #[test]
-    fn a_store_zip_a_newer_upriv_wrote_makes_nothing_and_its_newer_settings_are_not_used() {
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let exported = crate::vault::export_store_zip(
-            &root,
-            "notes",
-            Default::default(),
-            out.path(),
-            &test_job_id(),
-        )
-        .unwrap();
-        let zip = crate::host_fs::read(&exported.path).unwrap();
-
-        let header_path = root
-            .vault_store_dir("notes")
-            .unwrap()
-            .join(crate::store::HEADER_DIR_NAME)
-            .join(crate::store::HEADER_FILE_NAME);
-        let mut header: serde_json::Value =
-            serde_json::from_slice(&crate::host_fs::read(header_path).unwrap()).unwrap();
-        header["format_version"] = serde_json::json!(2);
-        let newer = with_entries_replaced(
-            &zip,
-            crate::store::HEADER_FILE_NAME,
-            &serde_json::to_vec(&header).unwrap(),
-        );
-        assert!(matches!(
-            read_import_zip_bytes_settings(&newer),
-            Err(UprivError::FileTooNew {
-                file: crate::config::tolerant::FileKind::Header,
-                format_version: 2,
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let zip = exported(&root, StoreExportInclude::default());
+        let import = |id: &str, zip: &ZipBytes| {
+            let config = quiet_config(id, id);
+            assert_eq!(config.storage, VaultStorage::default());
+            import_store_zip(&root, config, &zip.0, false, &test_job_id()).unwrap();
+            storage_of(&root, id)
+        };
+        let carried = (PLAIN_WHOLE, PLAIN_WHOLE);
+        assert_eq!(import("copy", &zip), carried);
+        let backup = backed_up(&root);
+        let config = quiet_config("restored", "Restored");
+        import_store(&root, config, &backup, None, false, &test_job_id()).unwrap();
+        assert_eq!(storage_of(&root, "restored"), carried);
+        let first = ZipBytes::holding(&[("Notes-upriv/notes/packed.bin", b"x")]);
+        let mut archive = ZipArchive::new(Cursor::new(&zip.0)).unwrap();
+        let entries: Vec<(String, Vec<u8>)> = (0..archive.len())
+            .map(|index| {
+                let mut entry = archive.by_index(index).unwrap();
+                let mut body = Vec::new();
+                entry.read_to_end(&mut body).unwrap();
+                (entry.name().to_string(), body)
             })
-        ));
-        assert!(matches!(
-            import_store_zip(
-                &root,
-                sample_config("copy", "Copy"),
-                &newer,
-                false,
-                &test_job_id()
-            ),
-            Err(UprivError::FileTooNew { .. })
-        ));
-        assert!(!root.vault_dir("copy").unwrap().host_exists());
+            .filter(|(name, _)| !name.ends_with('/'))
+            .collect();
+        let entries: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(name, body)| (name.as_str(), body.as_slice()))
+            .collect();
+        let behind = first.with(|_| true, &entries).damage_header("packed.bin");
+        assert_eq!(import("behind", &behind), carried);
+
+        let default = (PLAIN_WHOLE, VaultStorage::default());
+        let missing = zip.with(|name| !name.ends_with("/config.toml"), &[]);
+        assert_eq!(import("missing", &missing), default);
+        let damaged = zip.clone().replace("/config.toml", b"not toml");
+        assert_eq!(import("damaged", &damaged), default);
+        let mut settings = toml::to_string(&{
+            let mut config = quiet_config("notes", "Notes");
+            config.storage = PLAIN_WHOLE;
+            config
+        })
+        .unwrap()
+        .into_bytes();
+        settings.resize(SETTINGS_MAX_BYTES as usize, b'\n');
+        let largest = zip.clone().replace("/config.toml", &settings);
+        assert_eq!(import("largest", &largest), carried);
+        settings.push(b'\n');
+        let too_large = zip.replace("/config.toml", &settings);
+        assert_eq!(import("too-large", &too_large), default);
+    }
+
+    /// A vault a newer Upriv wrote is refused before any folder is made.
+    /// Settings a newer Upriv wrote are not used, and the copy is made with
+    /// the wizard's.
+    #[test]
+    fn a_vault_a_newer_upriv_wrote_makes_nothing_and_newer_settings_are_not_used() {
+        let (_tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[]);
+        let zip = exported(&root, StoreExportInclude::default());
+        let header = crate::store::VaultHeader::path(root.vault_store_dir("notes").unwrap());
+        let mut header: serde_json::Value =
+            serde_json::from_slice(&crate::host_fs::read(header).unwrap()).unwrap();
+        header["format_version"] = serde_json::json!(2);
+        let header = serde_json::to_vec(&header).unwrap();
+        for file in [HEADER_FILE_NAME, HEADER_COPY_FILE_NAME] {
+            let file = format!("/{file}");
+            let newer = zip.clone().replace(&file, &header);
+            // One whose checksum fails is seen once it is copied.
+            for newer in [newer.clone(), newer.damage_checksum(&file)] {
+                let refused = copy(&root, &newer);
+                assert!(
+                    matches!(
+                        refused,
+                        Err(UprivError::FileTooNew {
+                            file: crate::config::tolerant::FileKind::Header,
+                            format_version: 2,
+                        })
+                    ),
+                    "{refused:?}"
+                );
+                assert!(nothing_left(&root));
+            }
+        }
 
         let settings = b"format_version = 2\n[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
-        let newer_settings = with_entries_replaced(&zip, "config.toml", settings);
-        let carried = read_import_zip_bytes_settings(&newer_settings).unwrap();
-        assert_eq!(carried.settings, CarriedSettings::TooNew);
-        assert_eq!(carried.vault_name.as_deref(), Some("notes"));
-        let id = import_store_zip(
-            &root,
-            sample_config("copy", "Copy"),
-            &newer_settings,
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
-        let config = crate::config::load_vault_config(root.vault_dir(&id).unwrap()).unwrap();
+        let newer_settings = zip.replace("/config.toml", settings);
+        assert_eq!(copy(&root, &newer_settings).unwrap(), whole("copy"));
+        let config = load_vault_config(root.vault_dir("copy").unwrap()).unwrap();
         assert_eq!(config.vault.display_name, "Copy");
-        open_vault(&root, &id, b"pass-word-ok").unwrap();
-        close_vault(&root, &id).unwrap();
+        assert!(vault_files(&root, "copy", PW).is_empty());
+    }
+
+    /// `zip`, unzipped in a folder of its own.
+    fn unzipped(zip: &ZipBytes) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(&zip.0)).unwrap();
+        archive.extract(dir.path()).unwrap();
+        dir
+    }
+
+    /// Make the vault `id`, with its backups, from the folder `chosen`.
+    fn copy_folder(root: &DataFolder, id: &str, chosen: &Path) -> Result<ImportedStore> {
+        let config = quiet_config(id, id);
+        let source = chosen.to_str().unwrap();
+        import_store(root, config, source, None, true, &test_job_id())
+    }
+
+    /// An unzipped export, and the folder a system adds around it, bring the
+    /// vault with its password and the backups beside it. Nothing above what
+    /// was chosen is read, and it stays as it was.
+    #[test]
+    fn a_vault_comes_in_from_each_folder_around_it() {
+        let (_tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        backed_up(&root);
+        let include = StoreExportInclude {
+            backups: crate::BackupScope::InUse,
+        };
+        let export = unzipped(&exported(&root, include));
+        let vault = export.path().join("Notes-upriv/notes");
+        let before = crate::test_support::dir_bytes(export.path());
+        let store = |id: &str| crate::test_support::dir_bytes(&root.vault_store_dir(id).unwrap());
+        for (id, chosen, name, backups) in [
+            ("outer", export.path(), Some("Notes"), 1),
+            ("export", vault.parent().unwrap(), Some("Notes"), 1),
+            ("vault", &vault, Some("Notes"), 0),
+            ("store", &vault.join(STORE_DIR_NAME), None, 0),
+        ] {
+            let item = ChosenItem {
+                path: chosen,
+                name: None,
+            };
+            let probed = probe_import_folder(item, &test_job_id()).unwrap();
+            assert_eq!(probed.kind, ImportProbeKind::Store, "{id}");
+            assert_eq!(probed.vault_name.as_deref(), name, "{id}");
+            assert_eq!((probed.backups, probed.other_items), (backups, 0), "{id}");
+            let effort = probed.settings.read().map(|settings| settings.kdf);
+            assert_eq!(effort, name.map(|_| Some(FAST_KDF)), "{id}");
+
+            assert_eq!(copy_folder(&root, id, chosen).unwrap(), whole(id));
+            assert_eq!(store(id), store("notes"), "{id}");
+            assert_eq!(list_backups(&root, id).unwrap().len(), backups, "{id}");
+            let files = vault_files(&root, id, PW);
+            assert_eq!(files["a.txt"].as_deref(), Some(&b"alpha"[..]), "{id}");
+        }
+        assert_eq!(crate::test_support::dir_bytes(export.path()), before);
+    }
+
+    /// A vault's folder on the disk holds what no copy of it takes: a header
+    /// that was replaced may still open with an earlier password.
+    #[test]
+    fn a_vaults_own_folder_brings_only_what_a_copy_takes() {
+        let (_other, other) = data_folder_with(&[]);
+        notes_with(&other, &[("a.txt", b"alpha")]);
+        let vault = other.vault_dir("notes").unwrap();
+        let expected = crate::test_support::dir_bytes(&vault.join(STORE_DIR_NAME));
+        for left in [
+            "unclaimed/ab00.blob",
+            "erasing/ab01.blob",
+            "store/photo.jpg",
+            "store/header/vault.header.old.41.7",
+            "store/index/root.idx.enc.tmp.41.7",
+            "store/photos/a.jpg",
+        ] {
+            let left = vault.join(left);
+            std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+            std::fs::write(left, b"stays").unwrap();
+        }
+        let (_tmp, root) = data_folder_with(&[]);
+        assert_eq!(copy_folder(&root, "copy", &vault).unwrap(), whole("copy"));
+        let copied = root.vault_dir("copy").unwrap();
+        let store = crate::test_support::dir_bytes(&copied.join(STORE_DIR_NAME));
+        assert_eq!(store, expected);
+        assert!(!copied.join("unclaimed").exists() && !copied.join("erasing").exists());
+    }
+
+    /// A vault of the data folder in use is copied only while it is closed,
+    /// and held until the copy ends.
+    #[test]
+    fn a_vault_of_this_data_folder_is_held_while_it_is_copied() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let (_tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        let vault = root.vault_dir("notes").unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        for chosen in [&vault, &vault.join(STORE_DIR_NAME)] {
+            let refused = copy_folder(&root, "copy", chosen);
+            assert!(
+                matches!(refused, Err(UprivError::VaultMustBeClosed)),
+                "{refused:?}"
+            );
+            assert!(nothing_left(&root));
+        }
+        close_vault(&root, "notes").unwrap();
+
+        // A delete, asked while the copy writes its new vault.
+        let refused = Rc::new(Cell::new(false));
+        let (seen, during) = (Rc::clone(&refused), root.clone());
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            let delete = delete_vault(&during, "notes", Default::default(), false, &test_job_id());
+            seen.set(matches!(delete, Err(UprivError::VaultConfigBusy { .. })));
+        })));
+        let copied = copy_folder(&root, "copy", &vault);
+        crate::paths::observe_atomic_writes(None);
+        assert_eq!(copied.unwrap(), whole("copy"));
+        assert!(refused.get());
+        for id in ["notes", "copy"] {
+            let files = vault_files(&root, id, PW);
+            assert_eq!(files["a.txt"].as_deref(), Some(&b"alpha"[..]), "{id}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_of_this_data_folder_is_known_whichever_way_leads_to_it() {
+        let (tmp, root) = data_folder_with(&[]);
+        let (_other, other) = data_folder_with(&[]);
+        for root in [&root, &other] {
+            notes_with(root, &[]);
+        }
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(root.vaults_dir(), &link).unwrap();
+        let id_at = |vaults: &Path| own_vault_at(&root, &vaults.join("notes/store")).unwrap();
+        for own in [&root.vaults_dir(), &link] {
+            assert_eq!(id_at(own).as_deref(), Some("notes"), "{own:?}");
+        }
+        assert_eq!(id_at(&other.vaults_dir()), None);
+    }
+
+    /// A part that cannot be read costs its file, as one damaged in a `.zip`
+    /// does, and so does a whole shard folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_part_of_a_folder_that_cannot_be_read_costs_the_file_it_holds() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if crate::test_support::running_as_root() {
+            return;
+        }
+        let (_other, other) = data_folder_with(&[]);
+        notes_with(
+            &other,
+            &[("a.txt", b"alpha"), ("b.txt", b"beta"), ("c.txt", b"it")],
+        );
+        let vault = other.vault_dir("notes").unwrap();
+        let data = vault.join(STORE_DIR_NAME).join(crate::store::DATA_DIR_NAME);
+        let (blob, shard) = (blob_of(&other, "a.txt"), blob_of(&other, "b.txt"));
+        let locked = [data.join(blob), data.join(&shard[..2])];
+        let mode = |mode: u32| {
+            for path in &locked {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        let (_tmp, root) = data_folder_with(&[]);
+        mode(0o000);
+        let copied = copy_folder(&root, "copy", &vault);
+        mode(0o700);
+        let copied = copied.unwrap();
+        assert_eq!((copied.parts_damaged, copied.backups_left_out), (2, 0));
+        let read: Vec<bool> = vault_files(&root, "copy", PW)
+            .into_values()
+            .map(|body| body.is_some())
+            .collect();
+        assert_eq!(read, [false, false, true]);
+    }
+
+    /// The folder is taken away, or the person stops, once the new vault is
+    /// begun: nothing is left of it.
+    #[test]
+    fn a_folder_that_stops_answering_and_a_stop_leave_no_vault() {
+        let (_other, other) = data_folder_with(&[]);
+        notes_with(&other, &[("a.txt", b"alpha")]);
+        let chosen = other.vault_dir("notes").unwrap();
+        let (_tmp, root) = data_folder_with(&[]);
+        let copied_while = |id: &str, during: Box<dyn FnMut()>| {
+            crate::paths::observe_atomic_writes(Some(during));
+            let config = quiet_config("copy", "Copy");
+            let copied = import_store(&root, config, chosen.to_str().unwrap(), None, true, id);
+            crate::paths::observe_atomic_writes(None);
+            assert!(nothing_left(&root), "{copied:?}");
+            copied
+        };
+        let id = test_job_id();
+        let stopping = id.clone();
+        let stopped = copied_while(
+            &id,
+            Box::new(move || {
+                let _ = crate::session::stop_job(&stopping);
+            }),
+        );
+        assert!(
+            matches!(stopped, Err(UprivError::JobStopped)),
+            "{stopped:?}"
+        );
+        let (from, aside) = (chosen.clone(), other.root().join("aside"));
+        let gone = copied_while(
+            &test_job_id(),
+            Box::new(move || {
+                let _ = std::fs::rename(&from, &aside);
+            }),
+        );
+        assert!(
+            matches!(gone, Err(UprivError::ImportSourceGone)),
+            "{gone:?}"
+        );
     }
 
     #[test]
-    fn a_ciphertext_folder_copy_holds_the_default_copy() {
-        let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.storage = PLAIN_WHOLE;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
-        let source = root.vault_store_dir("notes").unwrap();
-        let id = import_store_from_archive_path(
-            &root,
-            sample_config("copy", "Copy"),
-            &source.display().to_string(),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
-        let config = crate::config::load_vault_config(root.vault_dir(&id).unwrap()).unwrap();
-        assert_eq!(config.storage, VaultStorage::default());
-        assert_eq!(sealed_storage(&root, &id), PLAIN_WHOLE);
+    fn a_folder_that_holds_no_vault_makes_none() {
+        let (tmp, root) = data_folder_with(&[]);
+        let documents = tmp.path().join("documents");
+        std::fs::create_dir(&documents).unwrap();
+        let refused = copy_folder(&root, "copy", &documents);
+        assert!(
+            matches!(refused, Err(UprivError::ImportArchiveInvalid { .. })),
+            "{refused:?}"
+        );
+        assert!(nothing_left(&root));
     }
 }

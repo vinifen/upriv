@@ -1,8 +1,9 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ROW_ROLE_GUARD_MS } from "@upriv/shared";
 import { Icon, type IconName } from "@/components/icons";
 import { useTheme } from "@/theme";
 import { colorAlpha, spacing } from "@/theme/tokens";
-import { useDropdownPanelClose } from "./DropdownPanel";
+import { useDropdownPanel } from "./DropdownPanel";
 
 interface MenuActionItemProps {
   label: string;
@@ -13,6 +14,8 @@ interface MenuActionItemProps {
   danger?: boolean;
   /** Highlight as the current choice (sort/view menus) — desktop checkmark parity. */
   selected?: boolean;
+  /** The row only shows more of its menu, which stays open. */
+  expands?: boolean;
 }
 
 /** Icon + label row — desktop `menuItem` / `MenuPanelOption` parity (flat, not cards). */
@@ -24,14 +27,11 @@ export function MenuActionItem({
   disabled,
   danger,
   selected,
+  expands = false,
 }: MenuActionItemProps) {
   const { colors, typography } = useTheme();
-  const closeMenu = useDropdownPanelClose();
-  const labelColor = danger
-    ? colors.onErrorContainer
-    : selected
-      ? colors.onSurface
-      : colors.onSurface;
+  const { close, moreShownAt } = useDropdownPanel();
+  const labelColor = danger ? colors.onErrorContainer : colors.onSurface;
   const iconColor = danger
     ? colors.onErrorContainer
     : selected
@@ -41,12 +41,19 @@ export function MenuActionItem({
   return (
     <Pressable
       onPress={() => {
+        // Right after the entries of More options showed up, this is the
+        // second half of the press on that row, whose place they took.
+        if (moreShownAt !== null && Date.now() - moreShownAt < ROW_ROLE_GUARD_MS) return;
         onPress();
-        closeMenu();
+        if (!expands) close();
       }}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityState={{ selected: selected === true, disabled: disabled === true }}
+      accessibilityState={{
+        selected: selected === true,
+        disabled: disabled === true,
+        expanded: expands ? false : undefined,
+      }}
       accessibilityLabel={label}
       style={({ pressed }) => [
         styles.row,

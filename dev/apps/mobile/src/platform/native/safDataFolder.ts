@@ -82,9 +82,9 @@ export function safPersist(treeUri: string): void {
 }
 
 /**
- * Drop the grant of a one-shot folder pick (a file-manager import). Kotlin
- * keeps the grants still in use: the data folder, Default's Documents grant,
- * and a mounted tree.
+ * Drop the grant of a picked folder nothing holds (`nativePickedTrees`).
+ * Kotlin keeps the grants still in use: the data folder, Default's Documents
+ * grant, and a mounted tree.
  */
 export function safReleaseImportTree(treeUri: string): void {
   if (!isSafTreeUri(treeUri)) return;
@@ -194,10 +194,11 @@ export function checkTree(treeUri: string): void {
 /**
  * Drop a tree's mount. Its grant stays until it is released. `false` while a
  * removal of a stopped export's file still writes there: the mount stays.
+ * Without the native module nothing is mounted.
  */
 export function unmountTree(treeUri: string): boolean {
   const uri = treeUri.trim();
-  if (requireNative().unmountTree(uri) === false) return false;
+  if (getUprivCoreNative()?.unmountTree(uri) === false) return false;
   for (const [root, tree] of pickedRoots) {
     if (tree === uri) pickedRoots.delete(root);
   }

@@ -4,65 +4,67 @@ import { vaultRowControls, vaultSettingsMenuEntries, type VaultRowControls } fro
 import type { VaultPipelineListStatus } from "../../vault/types";
 
 describe("vaultSettingsMenuEntries", () => {
-  it("lists every settings screen, then Delete vault, for a closed vault of either mode", () => {
-    const areas = ["preferences", "password", "kdf", "storage", "group", "delete"] as const;
-    expect(vaultSettingsMenuEntries(vaultRowFixture())).toEqual(areas);
-    expect(vaultSettingsMenuEntries(vaultRowFixture({ storageMode: "plain_text" }))).toEqual(areas);
+  /** The ids the menu shows at once, then the ids under its More options row. */
+  function menu(
+    row: Parameters<typeof vaultRowFixture>[0] = {},
+    pipeline: VaultPipelineListStatus = {},
+  ) {
+    const entries = vaultSettingsMenuEntries(vaultRowFixture(row), pipeline);
+    const ids = (more: boolean) =>
+      entries.filter((entry) => entry.more === more).map(({ id }) => id);
+    return { first: ids(false), more: ids(true) };
+  }
+
+  it("shows Preferences on a closed vault of either mode, with Delete vault last", () => {
+    const closed = {
+      first: ["preferences"],
+      more: ["password", "kdf", "storage", "group", "delete"],
+    };
+    expect(menu()).toEqual(closed);
+    expect(menu({ storageMode: "plain_text" })).toEqual(closed);
   });
 
   it("offers the Delete vault window alone while a delete runs or did not finish", () => {
-    expect(vaultSettingsMenuEntries(vaultRowFixture({ session: "deleting" }))).toEqual(["delete"]);
-    expect(vaultSettingsMenuEntries(vaultRowFixture(), { deletingVaultIds: ["demo"] })).toEqual([
-      "delete",
-    ]);
+    const deleting = { first: ["delete"], more: [] };
+    expect(menu({ session: "deleting" })).toEqual(deleting);
+    expect(menu({}, { deletingVaultIds: ["demo"] })).toEqual(deleting);
   });
 
-  it("offers Preferences, Group, and Reset workspace while the vault is open", () => {
-    expect(vaultSettingsMenuEntries(vaultRowFixture({ session: "open" }))).toEqual([
-      "preferences",
-      "group",
-      "reset_workspace",
-    ]);
+  it("offers Group and Reset workspace under More options while the vault is open", () => {
+    expect(menu({ session: "open" })).toEqual({
+      first: ["preferences"],
+      more: ["group", "reset_workspace"],
+    });
   });
 
   it("offers Preferences and Group alone while the vault is closing or busy", () => {
-    const preferencesAndGroup = ["preferences", "group"];
-    expect(vaultSettingsMenuEntries(vaultRowFixture({ session: "closing" }))).toEqual(
-      preferencesAndGroup,
-    );
-    expect(vaultSettingsMenuEntries(vaultRowFixture(), { openingVaultIds: ["demo"] })).toEqual(
-      preferencesAndGroup,
-    );
-    expect(vaultSettingsMenuEntries(vaultRowFixture(), { exportingVaultIds: ["demo"] })).toEqual(
-      preferencesAndGroup,
-    );
+    const busy = { first: ["preferences"], more: ["group"] };
+    expect(menu({ session: "closing" })).toEqual(busy);
+    expect(menu({}, { openingVaultIds: ["demo"] })).toEqual(busy);
+    expect(menu({}, { exportingVaultIds: ["demo"] })).toEqual(busy);
   });
 
   it("keeps Delete vault for a vault in recovery, without the password screens", () => {
-    expect(vaultSettingsMenuEntries(vaultRowFixture({ session: "recovery" }))).toEqual([
-      "preferences",
-      "group",
-      "delete",
-    ]);
+    expect(menu({ session: "recovery" })).toEqual({
+      first: ["preferences"],
+      more: ["group", "delete"],
+    });
   });
 
-  it("keeps the change in progress in the menu so that screen can reopen", () => {
-    expect(
-      vaultSettingsMenuEntries(vaultRowFixture(), { storageChangeVaultIds: ["demo"] }),
-    ).toEqual(["preferences", "storage", "group"]);
-    expect(
-      vaultSettingsMenuEntries(vaultRowFixture(), { passwordChangeVaultIds: ["demo"] }),
-    ).toEqual(["preferences", "password", "group"]);
-    expect(vaultSettingsMenuEntries(vaultRowFixture(), { kdfChangeVaultIds: ["demo"] })).toEqual([
-      "preferences",
-      "kdf",
-      "group",
-    ]);
-    expect(
-      vaultSettingsMenuEntries(vaultRowFixture({ storageMode: "plain_text" }), {
-        passwordChangeVaultIds: ["demo"],
-      }),
-    ).toEqual(["preferences", "password", "group"]);
+  it("shows the change in progress at once so that screen can reopen", () => {
+    expect(menu({}, { storageChangeVaultIds: ["demo"] })).toEqual({
+      first: ["preferences", "storage"],
+      more: ["group"],
+    });
+    expect(menu({}, { kdfChangeVaultIds: ["demo"] })).toEqual({
+      first: ["preferences", "kdf"],
+      more: ["group"],
+    });
+    const password = { first: ["preferences", "password"], more: ["group"] };
+    expect(menu({}, { passwordChangeVaultIds: ["demo"] })).toEqual(password);
+    expect(menu({ storageMode: "plain_text" }, { passwordChangeVaultIds: ["demo"] })).toEqual(
+      password,
+    );
   });
 });
 

@@ -232,28 +232,8 @@ fn identity_of_file(file: &File) -> Result<FileIdentity> {
     })
 }
 
-#[cfg(unix)]
-fn identity_of_path(path: &Path) -> std::io::Result<FileIdentity> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = fs::symlink_metadata(path)?;
-    Ok(FileIdentity {
-        dev: meta.dev(),
-        ino: meta.ino(),
-    })
-}
-
 #[cfg(windows)]
 fn identity_of_file(file: &File) -> Result<FileIdentity> {
-    windows_file_identity(file).map_err(Into::into)
-}
-
-#[cfg(windows)]
-fn identity_of_path(path: &Path) -> std::io::Result<FileIdentity> {
-    windows_file_identity(&File::open(path)?)
-}
-
-#[cfg(windows)]
-fn windows_file_identity(file: &File) -> std::io::Result<FileIdentity> {
     let info = crate::host_fs::windows_file_info(file)?;
     Ok(FileIdentity {
         dev: u64::from(info.volume_serial),
@@ -267,16 +247,10 @@ fn identity_of_file(file: &File) -> Result<FileIdentity> {
     Ok(FileIdentity { dev: 0, ino: 0 })
 }
 
-#[cfg(not(any(unix, windows)))]
-fn identity_of_path(path: &Path) -> std::io::Result<FileIdentity> {
-    if path.host_is_file() {
-        Ok(FileIdentity { dev: 0, ino: 0 })
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "lock file missing",
-        ))
-    }
+/// The identity of the file at `path`, opened as the lock opens its own: a
+/// phone can show a file opened only to read under another one.
+fn identity_of_path(path: &Path) -> Result<FileIdentity> {
+    identity_of_file(&open_lock_file(path, false)?)
 }
 
 const LOCK_HOLDER_POLL: Duration = Duration::from_millis(100);
@@ -448,6 +422,21 @@ mod tests {
         }
         assert!(!path.host_exists());
         acquire_vault_lock(path).unwrap();
+    }
+
+    /// A phone can show the lock file under another identity once it is opened
+    /// only to read. The holder still knows its own file, and removes it.
+    #[test]
+    fn a_lock_in_a_storage_access_folder_knows_its_own_file() {
+        let tree = crate::host_fs::test_bridge::TreeMounted::new(
+            "content://com.android.externalstorage.documents/tree/primary%3ALocks",
+        );
+        let path = tree.root.join("notes.lock");
+        let lock = acquire_vault_lock(path.clone()).unwrap();
+        assert_eq!(tree.names(), ["notes.lock"]);
+        assert!(lock_held_elsewhere(&path));
+        drop(lock);
+        assert!(tree.names().is_empty());
     }
 
     fn written_body(path: &Path) -> LockBody {

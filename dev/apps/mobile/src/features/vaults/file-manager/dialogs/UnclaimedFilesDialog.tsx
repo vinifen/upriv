@@ -279,7 +279,7 @@ const UnclaimedRow = memo(function UnclaimedRow({
             {title}
           </Text>
           {file ? (
-            <Text style={typography.caption} numberOfLines={1} ellipsizeMode="middle">
+            <Text style={typography.caption} numberOfLines={1} ellipsizeMode="head">
               {getParentPath(file.path)}
             </Text>
           ) : null}

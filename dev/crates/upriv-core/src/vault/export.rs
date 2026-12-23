@@ -50,8 +50,8 @@ use super::zip_io::{zip_store_with_config_to_path, PacedFile, StoreEnvelope};
 /// What closed-vault work touches, which decides what it refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClosedVaultUse {
-    /// It reads the store (an export, Back up now), so a pending password
-    /// change refuses it.
+    /// It reads the store (an export, Back up now, a copy into a new vault), so
+    /// a pending password change refuses it.
     Store,
     /// It changes only the vault's backups (their delete): a vault in
     /// recovery may, as it may be deleted.
@@ -80,8 +80,8 @@ fn closed_vault_paths(
     Ok((vault_dir, store))
 }
 
-/// Closed vault plus the exclusive hold that refuses open until the export,
-/// save, or backup delete that took it returns.
+/// Closed vault plus the exclusive hold that refuses open until the work that
+/// took it ([`ClosedVaultUse`]) returns.
 pub(super) struct ClosedVaultHold {
     pub(super) vault_dir: PathBuf,
     pub(super) store: PathBuf,
@@ -459,8 +459,9 @@ mod tests {
     use crate::store::SEED_LOGICAL_PATH;
     use crate::test_support::{data_folder_with, test_job_id, write_with_folders, FAST_KDF};
     use crate::vault::create::create_vault;
-    use crate::vault::files_zip::{import_logical_files_zip, probe_import_zip_bytes};
+    use crate::vault::files_zip::import_logical_files_zip;
     use crate::vault::fs::{fs_full_tree, fs_mkdir, fs_write_file};
+    use crate::vault::import_probe::{probe_import_zip_bytes, ImportProbeKind};
     use crate::vault::meta_folder::ImportExtras;
     use crate::vault::open_close::{close_vault, open_vault};
     use crate::vault::seven_zip::{import_logical_seven_zip, probe_logical_seven_zip};
@@ -848,7 +849,7 @@ mode = "encrypted"
         let on_disk = store_zip(&root, "notes").unwrap();
         assert_same_store_payload(&bytes, &on_disk);
         // The export's vault folder names the vault.
-        let carried = crate::vault::read_import_zip_bytes_settings(&bytes).unwrap();
+        let carried = probe_import_zip_bytes(&bytes).unwrap();
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
         let parsed = carried.settings.read().expect("config.toml");
         assert_eq!(parsed.config.vault.display_name, "Notes");
@@ -1188,7 +1189,7 @@ mode = "encrypted"
             crate::vault::meta_folder::read_carried_effort(&mut effort.as_slice()).unwrap(),
             Some(FAST_KDF)
         );
-        let probed = crate::vault::probe_import_zip_bytes(&zip).unwrap();
+        let probed = probe_import_zip_bytes(&zip).unwrap();
         assert_eq!(
             probed.settings.read().and_then(|settings| settings.kdf),
             Some(FAST_KDF)
@@ -1246,8 +1247,8 @@ mode = "encrypted"
             )
             .unwrap();
             let bytes = crate::host_fs::read(&file.path).unwrap();
-            let carried = crate::vault::read_import_zip_bytes_settings(&bytes).unwrap();
-            carried
+            probe_import_zip_bytes(&bytes)
+                .unwrap()
                 .settings
                 .read()
                 .unwrap()
@@ -1872,6 +1873,13 @@ mode = "encrypted"
         ));
     }
 
+    /// Make the vault `id` a copy of the one `source` names.
+    fn copy_of(root: &DataFolder, id: &str, source: &str) -> String {
+        let config = sample_config(id, id);
+        let copied = crate::vault::import_store(root, config, source, None, false, &test_job_id());
+        copied.unwrap().id
+    }
+
     #[test]
     fn a_store_holding_a_file_of_its_own_beside_the_store_exports_and_imports() {
         let (_tmp, root) = vault_with_a_layout();
@@ -1890,14 +1898,7 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        let imported = crate::vault::import_store_from_archive_path(
-            &root,
-            sample_config("imp-store", "Imp store"),
-            exported.path.to_str().unwrap(),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        let imported = copy_of(&root, "imp-store", exported.path.to_str().unwrap());
         let store = root.vault_store_dir(&imported).unwrap();
         assert!(!store.join(stray).host_exists());
         assert!(store
@@ -1915,6 +1916,12 @@ mode = "encrypted"
     fn every_renamed_export_probes_and_imports_by_path() {
         let (_tmp, root) = vault_with_a_layout();
         let out = tempfile::tempdir().unwrap();
+        let probe = |path: &Path| {
+            let probed = crate::vault::probe_import_zip(&root, path.to_str().unwrap()).unwrap();
+            // Its settings name the vault, whatever the file is called.
+            assert_eq!(probed.vault_name.as_deref(), Some("My notes"));
+            probed
+        };
 
         // 1. Vault store zip export, renamed on disk.
         let store_exported = export_store_zip(
@@ -1927,19 +1934,8 @@ mode = "encrypted"
         .unwrap();
         let renamed_store = out.path().join("renamed-store.zip");
         crate::host_fs::rename(&store_exported.path, &renamed_store).unwrap();
-        let probed_store = crate::vault::probe_import_zip_path(&renamed_store).unwrap();
-        assert_eq!(probed_store.class, crate::vault::ZipImportClass::Store);
-        let store_settings =
-            crate::vault::read_import_zip_settings(&root, renamed_store.to_str().unwrap()).unwrap();
-        assert_eq!(store_settings.vault_name.as_deref(), Some("My notes"));
-        let imported_store = crate::vault::import_store_from_archive_path(
-            &root,
-            sample_config("imp-store", "Imp store"),
-            renamed_store.to_str().unwrap(),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        assert_eq!(probe(&renamed_store).kind, ImportProbeKind::Store);
+        let imported_store = copy_of(&root, "imp-store", renamed_store.to_str().unwrap());
         open_vault(&root, &imported_store, b"pass-word-ok").unwrap();
         assert_eq!(
             crate::vault::fs::fs_read_file(&root, &imported_store, "/docs/hi.txt").unwrap(),
@@ -1959,20 +1955,8 @@ mode = "encrypted"
         .unwrap();
         let renamed_backup = out.path().join("renamed-backup.zip");
         crate::host_fs::rename(&backup_exported.path, &renamed_backup).unwrap();
-        let probed_backup = crate::vault::probe_import_zip_path(&renamed_backup).unwrap();
-        assert_eq!(probed_backup.class, crate::vault::ZipImportClass::Store);
-        let backup_settings =
-            crate::vault::read_import_zip_settings(&root, renamed_backup.to_str().unwrap())
-                .unwrap();
-        assert_eq!(backup_settings.vault_name.as_deref(), Some("My notes"));
-        let imported_backup = crate::vault::import_store_from_archive_path(
-            &root,
-            sample_config("imp-backup", "Imp backup"),
-            renamed_backup.to_str().unwrap(),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        assert_eq!(probe(&renamed_backup).kind, ImportProbeKind::Store);
+        let imported_backup = copy_of(&root, "imp-backup", renamed_backup.to_str().unwrap());
         open_vault(&root, &imported_backup, b"pass-word-ok").unwrap();
         assert_eq!(
             crate::vault::fs::fs_read_file(&root, &imported_backup, "/docs/hi.txt").unwrap(),
@@ -1981,17 +1965,11 @@ mode = "encrypted"
         close_vault(&root, &imported_backup).unwrap();
 
         // The backup zip itself, with `.upriv-meta/` beside its vault folder,
-        // is a store zip too, and so is the create from that backup by its key.
-        let probed_zip = crate::vault::probe_import_zip_path(&backups[0].path).unwrap();
-        assert_eq!(probed_zip.class, crate::vault::ZipImportClass::Store);
-        let from_backup = crate::vault::import_store_from_archive_path(
-            &root,
-            sample_config("imp-key", "Imp key"),
-            &format!("backup:notes/{}", backups[0].key),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        // is a store zip too, by its path and by its key.
+        assert_eq!(probe(&backups[0].path).kind, ImportProbeKind::Store);
+        let locator = format!("backup:notes/{}", backups[0].key);
+        assert_eq!(probe(Path::new(&locator)).kind, ImportProbeKind::Store);
+        let from_backup = copy_of(&root, "imp-key", &locator);
         // A new vault never keeps `.upriv-meta/`.
         for imported in [&imported_backup, &from_backup] {
             let dir = root.vault_dir(imported).unwrap();
@@ -2017,9 +1995,8 @@ mode = "encrypted"
         .unwrap();
         let renamed_plain = out.path().join("renamed-plain.zip");
         crate::host_fs::rename(&plain_exported.path, &renamed_plain).unwrap();
-        let probed_plain = crate::vault::probe_import_zip_path(&renamed_plain).unwrap();
-        assert_eq!(probed_plain.class, crate::vault::ZipImportClass::Files);
-        assert_eq!(probed_plain.vault_name.as_deref(), Some("My notes"));
+        let probed_plain = probe(&renamed_plain);
+        assert_eq!(probed_plain.kind, ImportProbeKind::FilesZip);
         assert!(probed_plain.workspace);
         let imported_plain = crate::vault::import_logical_files_zip_path(
             &root,
@@ -2028,6 +2005,7 @@ mode = "encrypted"
             FAST_KDF,
             &renamed_plain,
             KEEP_LAYOUT,
+            Default::default(),
             &test_job_id(),
         )
         .unwrap()
@@ -2097,6 +2075,7 @@ mode = "encrypted"
             &renamed_seven,
             b"archive-pw-ok",
             KEEP_LAYOUT,
+            Default::default(),
             &test_job_id(),
         )
         .unwrap()
@@ -2584,29 +2563,14 @@ mode = "encrypted"
             &Job::untracked(),
         )
         .unwrap();
-        let probed_store = crate::vault::probe_import_zip_path(&single_store_path).unwrap();
-        assert_eq!(probed_store.class, crate::vault::ZipImportClass::Store);
-        let store_settings =
-            crate::vault::read_import_zip_settings(&root, single_store_path.to_str().unwrap())
-                .unwrap();
-        assert_eq!(store_settings.vault_name.as_deref(), Some("My notes"));
+        let single_store = single_store_path.to_str().unwrap();
+        let probed_store = crate::vault::probe_import_zip(&root, single_store).unwrap();
+        assert_eq!(probed_store.kind, ImportProbeKind::Store);
+        assert_eq!(probed_store.vault_name.as_deref(), Some("My notes"));
         // A store zip carries no effort of its own: its header names it.
-        assert!(!String::from_utf8_lossy(&settings_bytes).contains("upriv-export"));
-        assert_eq!(
-            store_settings
-                .settings
-                .read()
-                .and_then(|settings| settings.kdf),
-            Some(FAST_KDF)
-        );
-        let imported_store = crate::vault::import_store_from_archive_path(
-            &root,
-            sample_config("repacked-store", "Repacked store"),
-            single_store_path.to_str().unwrap(),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        let effort = probed_store.settings.read().and_then(|read| read.kdf);
+        assert_eq!(effort, Some(FAST_KDF));
+        let imported_store = copy_of(&root, "repacked-store", single_store);
         open_vault(&root, &imported_store, b"pass-word-ok").unwrap();
         assert_eq!(
             crate::vault::fs_read_file(&root, &imported_store, "/docs/hi.txt").unwrap(),
@@ -2631,7 +2595,7 @@ mode = "encrypted"
         }
         let repacked_plain = repacked_plain.into_inner();
         let probed_plain = probe_import_zip_bytes(&repacked_plain).unwrap();
-        assert_eq!(probed_plain.class, crate::vault::ZipImportClass::Files);
+        assert_eq!(probed_plain.kind, ImportProbeKind::FilesZip);
         assert_eq!(probed_plain.vault_name.as_deref(), Some("My notes"));
         assert!(probed_plain.workspace);
         let imported_plain = import_logical_files_zip(

@@ -16,8 +16,9 @@ const FIELD_CODES: Record<CreateVaultErrorField, readonly CreateVaultValidationC
   source: [
     "source_missing",
     "import_file_missing",
-    "import_zip_pending",
-    "import_zip_rejected",
+    "import_pending",
+    "import_rejected",
+    "import_unreadable",
     "import_file_too_new",
   ],
   displayName: ["empty", "invalid_chars", "trailing", "reserved", "too_long", "duplicate"],

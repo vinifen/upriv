@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findPasswordWeakness, vaultPublicText } from "../check";
+import { findPasswordWeakness, PASSWORD_WEAKNESS_I18N_KEYS, vaultPublicText } from "../check";
 
 function check(password: string, context: readonly string[] = []) {
   return findPasswordWeakness(password, context);
@@ -260,6 +260,33 @@ describe("findPasswordWeakness", () => {
     expect(check(password)).toBeNull();
   });
 
+  it.each([
+    " the quiet river behind us",
+    "the quiet river behind us ",
+    "\tthe quiet river behind us",
+    "the quiet river behind us\u00a0",
+  ])("says %j starts or ends with a space", (password) => {
+    expect(check(password)).toBe("edge_space");
+  });
+
+  it("sees a space at the end of a paste longer than what is read", () => {
+    const paste = random(2000, PRINTABLE, 7);
+    expect(check(paste)).toBeNull();
+    expect(check(`${paste} `)).toBe("edge_space");
+  });
+
+  it("says nothing of the spaces between words", () => {
+    expect(check("the quiet  river behind us")).toBeNull();
+  });
+
+  it("names what is weak before a space at the edge", () => {
+    expect(check(" abc ")).toBe("too_short");
+    expect(check("Goddess1974! ")).toBe("predictable");
+    expect(check(" password12345 ")).toBe("common");
+    expect(check("Lighthouse2024! ", ["Lighthouse Ledger"])).toBe("public");
+    expect(findPasswordWeakness("Kestrel!Falls2025 ", [], "Kestrel!Falls2024")).toBe("current");
+  });
+
   it("reads what comes after a key held down", () => {
     const held = `${"#".repeat(40)}s${"#".repeat(83)}434325634sret`;
     expect(check(held)).toBeNull();
@@ -285,7 +312,7 @@ describe("findPasswordWeakness", () => {
         return characters[(char.codePointAt(0) ?? 0) % characters.length];
       }).join("");
       const answer = findPasswordWeakness(password, [password.slice(0, 5)], password.slice(2, 9));
-      expect([null, "too_short", "predictable", "common", "public", "current"]).toContain(answer);
+      expect([null, ...Object.keys(PASSWORD_WEAKNESS_I18N_KEYS)]).toContain(answer);
     }
   });
 

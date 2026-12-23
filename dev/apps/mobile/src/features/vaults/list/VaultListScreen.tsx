@@ -103,6 +103,7 @@ import {
   IconButton,
   MenuActionItem,
   MenuGroupLabel,
+  MenuMoreOptions,
   Modal,
   ModalFooterActions,
   Toast,
@@ -250,9 +251,7 @@ export function VaultListScreen() {
     setExportVault,
     exportPasswordError,
     setExportPasswordError,
-    importReport,
-    retryRefusedImport,
-    closeImportReport,
+    importBlocked,
     importIntoWindow,
     openImportInto,
     backupsVault,
@@ -861,15 +860,17 @@ export function VaultListScreen() {
                   label={t("vault.group.settings.title")}
                   onPress={() => openGroupSettings(pack.group)}
                 />
-                <MenuActionItem
-                  icon="trash"
-                  label={t("vault.group.settings.delete_entry")}
-                  danger
-                  onPress={() => {
-                    setGroupFormError(null);
-                    setDeleteGroup(pack.group);
-                  }}
-                />
+                <MenuMoreOptions>
+                  <MenuActionItem
+                    icon="trash"
+                    label={t("vault.group.settings.delete_entry")}
+                    danger
+                    onPress={() => {
+                      setGroupFormError(null);
+                      setDeleteGroup(pack.group);
+                    }}
+                  />
+                </MenuMoreOptions>
               </DropdownPanel>
             </View>
           ) : null}
@@ -1775,11 +1776,7 @@ export function VaultListScreen() {
         onCreate={handleCreateVault}
       />
 
-      <ImportBlockedModal
-        report={importReport}
-        onLeaveOut={retryRefusedImport}
-        onClose={closeImportReport}
-      />
+      <ImportBlockedModal {...importBlocked} />
       <Toast toast={toast} onDismiss={dismiss} />
 
       {draggingId && dragPointer ? (

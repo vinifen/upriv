@@ -59,7 +59,9 @@ import {
   vaultBlocksColumnCount,
   buildVaultWelcomeFiles,
   createVaultImportPackage,
-  createVaultImportPackageKind,
+  importAnswer,
+  importBlockedCopy,
+  importQuestion,
   type CreateVaultDraft,
   type CreateVaultGroupAssignment,
   type CreateVaultPasswords,
@@ -74,6 +76,7 @@ import {
   type KdfCost,
   type StorageMode,
   type KeyCopies,
+  type ImportAnswers,
   type ImportBlockedReport,
   type ImportIntoChoice,
   type ImportIntoRetry,
@@ -134,29 +137,22 @@ import { useVaultExportFolders } from "./useVaultExportFolders";
 import { useVaultLifecycle } from "@/features/vaults/lifecycle";
 import { useFileManager } from "@/features/vaults/file-manager";
 import {
-  claimContentTreeForCreate,
+  claimPendingImport,
   contentImportsFilling,
-  contentTreeClaimedForCreate,
-  releaseContentJob,
-  releasePendingImport,
+  releaseClaimedImport,
   subscribeContentImportsFilling,
 } from "@/platform/native/contentTreeImport";
-import { releaseImportCache } from "@/platform/native/importCache";
 import { useVaultListModals } from "./useVaultListModals";
 import { useVaultListState } from "./useVaultListState";
 import { flattenHierarchyRows, packRowsForBlocks } from "../lib/hierarchyRows";
 
 const PAGE_PAD_H = spacing.md;
 
-/** A folder or one document is streamed. A zip or 7z stays on the archive path. */
-function claimsContentTree(result: CreateVaultResult): boolean {
-  if (result.source !== "import") return false;
-  if (result.importShape === "directory") return true;
-  try {
-    return createVaultImportPackageKind(result) === "os_tree";
-  } catch {
-    return false;
-  }
+/** A finished wizard's create, with what the person answered to its import so far. */
+interface AskedCreate {
+  result: CreateVaultResult;
+  passwords: CreateVaultPasswords;
+  answers: ImportAnswers;
 }
 
 export function useVaultListScreen() {
@@ -801,24 +797,23 @@ export function useVaultListScreen() {
     changeBackupSeenRef.current = changeBackupVaultId;
   }, [changeBackupVaultId]);
   /**
-   * A create refused for the items it names, until its window is closed. Its
-   * row stays, as creating, until the person answers.
+   * What the imports of new vaults asked, each until its window is closed: a
+   * create that was queued may ask while another's window is open. Its row
+   * stays, as creating, until the person answers, and its file or folder with
+   * it.
    */
-  const [refusedImport, setRefusedImport] = useState<
-    (ImportBlockedReport & { vaultId: string }) | null
-  >(null);
-  /** The files an import left out on its way into a vault, until their window is closed. */
-  const [leftOutImport, setLeftOutImport] = useState<ImportBlockedReport | null>(null);
+  const [askedImports, setAskedImports] = useState<(ImportBlockedReport & { vaultId: string })[]>(
+    [],
+  );
   /**
-   * What "Import without them" runs again while that window is open, with no
-   * passwords when nothing can be imported without them. Kept out of render
-   * state since it holds the new vault's password; dropped when the window
-   * closes, which also lets a picked folder's listing go.
+   * What the button of each of those windows runs again, by vault, with every
+   * answer so far. Kept out of render state since it holds the new vault's
+   * password; dropped when the window closes.
    */
-  const refusedRetryRef = useRef<{
-    result: CreateVaultResult;
-    passwords: CreateVaultPasswords | null;
-  } | null>(null);
+  const askedRetriesRef = useRef(new Map<string, AskedCreate>());
+  const askedImport: (ImportBlockedReport & { vaultId: string }) | null = askedImports[0] ?? null;
+  /** The files each import left out on its way into a vault, until their window is closed. */
+  const [leftOutImports, setLeftOutImports] = useState<ImportBlockedReport[]>([]);
   /** The vault whose Import into vault window is open. */
   const [importIntoVaultId, setImportIntoVaultId] = useState<string | null>(null);
   /** What that window opens with after core refused its password. */
@@ -846,7 +841,7 @@ export function useVaultListScreen() {
       if (result.storageReset) setVaultStorageMode(target.vaultId, "encrypted");
       show(importedIntoText(result, target.vaultName, t, vaultName), 8000);
       const leftOut = leftOutReport(target.vaultName, result);
-      if (leftOut) setLeftOutImport(leftOut);
+      if (leftOut) setLeftOutImports((waiting) => [...waiting, leftOut]);
       importIntoEnded();
     },
     onBlocked: (blocked, target, leaveOut) => {
@@ -973,17 +968,17 @@ export function useVaultListScreen() {
   const ownIngestVaultIds = useMemo(
     () => [
       ...lifecycle.creatingVaultIds,
-      ...(refusedImport ? [refusedImport.vaultId] : []),
+      ...askedImports.map((asked) => asked.vaultId),
       ...lifecycle.importingVaultIds,
       ...contentImportsFillingIds.filter((id) => lifecycle.creatingVaultIds.includes(id)),
       ...(importIntoJob ? [importIntoJob.vaultId] : []),
     ],
     [
+      askedImports,
       contentImportsFillingIds,
       importIntoJob,
       lifecycle.creatingVaultIds,
       lifecycle.importingVaultIds,
-      refusedImport,
     ],
   );
   const orphanedJobs = useOrphanedVaultJobs(vaults, ownIngestVaultIds, jobs, {
@@ -1061,10 +1056,11 @@ export function useVaultListScreen() {
       deletingBackupsVaultIds: deletePipeline.deletingBackupsVaultIds,
       overwritingDeleteVaultIds: deletePipeline.overwritingDeleteVaultIds,
       deleteNowVaultIds: deletePipeline.deleteNowVaultIds,
-      // A refused create waits for its window's answer, still creating.
-      creatingVaultIds: refusedImport
-        ? [...lifecycle.creatingVaultIds, refusedImport.vaultId]
-        : [...lifecycle.creatingVaultIds],
+      // A create that asked waits for its window's answer, still creating.
+      creatingVaultIds: [
+        ...lifecycle.creatingVaultIds,
+        ...askedImports.map((asked) => asked.vaultId),
+      ],
       // A create reads Importing… once its vault is made and files go in: a
       // core import says so by its job's step, a picked folder's import by
       // its mark. An import into a vault reads Importing… from its start.
@@ -1093,6 +1089,7 @@ export function useVaultListScreen() {
     lifecycle.plainLeftoverRemoveJob,
     lifecycle.rowWork,
     orphanedJobs.rowWork,
+    askedImports,
     backupExport.job,
     backupNowJob,
     changeBackup,
@@ -1109,7 +1106,6 @@ export function useVaultListScreen() {
     deletePipeline,
     passwordJob,
     rebuildJob,
-    refusedImport,
     storageJob,
     kdfJob,
   ]);
@@ -1849,66 +1845,45 @@ export function useVaultListScreen() {
    * The vault a create listed was not made: what it picked is let go, and its
    * row and the group it would join go.
    */
-  const dropCreatePlaceholder = (result: CreateVaultResult) => {
-    const claimed = contentTreeClaimedForCreate(result.vaultId);
-    if (claimed) releaseContentJob(claimed);
-    if (result.source === "import") {
-      void releaseImportCache(result.importFilePath ?? "").catch(() => undefined);
-    }
-    const pendingEffect = pendingCreateGroupsRef.current.get(result.vaultId);
-    pendingCreatesRef.current.delete(result.vaultId);
-    pendingCreateGroupsRef.current.delete(result.vaultId);
-    sessionWritesRef.current.delete(result.vaultId);
-    setVaults((current) => current.filter((vault) => vault.id !== result.vaultId));
+  const dropCreatePlaceholder = (vaultId: string) => {
+    releaseClaimedImport(vaultId);
+    const pendingEffect = pendingCreateGroupsRef.current.get(vaultId);
+    pendingCreatesRef.current.delete(vaultId);
+    pendingCreateGroupsRef.current.delete(vaultId);
+    sessionWritesRef.current.delete(vaultId);
+    setVaults((current) => current.filter((vault) => vault.id !== vaultId));
     if (pendingEffect) {
       setGroups((current) => rollbackPendingCreateGroupEffect(current, pendingEffect));
     }
   };
 
-  /**
-   * Run the create of a vault whose row is listed. `leaveOut`: the person
-   * chose to import without the items that cannot be imported.
-   */
-  const runCreate = (
-    result: CreateVaultResult,
-    passwords: CreateVaultPasswords,
-    leaveOut: boolean,
-  ) => {
-    // Take the picked folder now: the wizard lets go of it when it closes, and
-    // this create may wait behind another.
-    const claim = claimsContentTree(result)
-      ? claimContentTreeForCreate(result.vaultId, result.importFilePath ?? "")
-      : Promise.resolve();
-    claim.catch(() => undefined);
-
+  /** Run the create of a vault whose row is listed. */
+  const runCreate = ({ result, passwords, answers }: AskedCreate) => {
     const welcome = buildVaultWelcomeFiles(result, { t, locale });
     const importPackage = createVaultImportPackage(result, passwords.archive);
     lifecycle.startCreatePipeline(
       result.vaultId,
-      async (job) => {
-        await claim;
-        const created = await vaultService.createVault(
+      (job) =>
+        vaultService.createVault(
           {
             password: passwords.vault,
             kdf: result.kdf,
             settings: result.settings,
-            importPackage:
-              importPackage && leaveOut ? { ...importPackage, leaveOut } : importPackage,
+            importPackage: importPackage && { ...importPackage, ...answers },
             welcome,
           },
           job,
-        );
-        return created;
-      },
+        ),
       {
         onComplete: (ending) => {
+          releaseClaimedImport(result.vaultId);
           void reloadSettings().catch((error: unknown) =>
             show(t(mobileErrorI18nKey(error, "toast.refresh_failed"))),
           );
           const leftOut = leftOutReport(result.displayName, ending);
-          if (leftOut) setLeftOutImport(leftOut);
+          if (leftOut) setLeftOutImports((waiting) => [...waiting, leftOut]);
           if (ending.removed) {
-            dropCreatePlaceholder(result);
+            dropCreatePlaceholder(result.vaultId);
             reloadVaults();
             return;
           }
@@ -1937,20 +1912,34 @@ export function useVaultListScreen() {
         // Core keeps the files a failure got in (Import not finished), and a
         // stopped import it could not seal in recovery: its list says.
         onRemoved: () => {
-          dropCreatePlaceholder(result);
+          dropCreatePlaceholder(result.vaultId);
           reloadVaults();
         },
-        onBlocked: (blocked) => {
-          refusedRetryRef.current = { result, passwords: blocked.whole ? null : passwords };
-          setRefusedImport({
-            vaultId: result.vaultId,
-            vaultName: result.displayName,
-            blocked,
-            stage: "refused",
-          });
+        asks: (error) => {
+          const question = importQuestion(error, result.displayName, result.importFileName ?? "");
+          if (!question) return false;
+          // With nothing left to import, the window only closes: no password is kept.
+          if (importBlockedCopy(question).proceed) {
+            askedRetriesRef.current.set(result.vaultId, {
+              result,
+              passwords,
+              answers: { ...answers, ...importAnswer(question) },
+            });
+          }
+          setAskedImports((waiting) => [...waiting, { ...question, vaultId: result.vaultId }]);
+          return true;
         },
       },
     );
+  };
+
+  /** The person answered what a create's import asked: it runs again, or its row goes. */
+  const answerAskedImport = (vaultId: string, proceed: boolean) => {
+    const asked = askedRetriesRef.current.get(vaultId);
+    askedRetriesRef.current.delete(vaultId);
+    setAskedImports((waiting) => waiting.filter((item) => item.vaultId !== vaultId));
+    if (proceed && asked) runCreate(asked);
+    else dropCreatePlaceholder(vaultId);
   };
 
   const handleCreateVault = (result: CreateVaultResult, passwords: CreateVaultPasswords) => {
@@ -1980,7 +1969,9 @@ export function useVaultListScreen() {
       pendingCreateGroupsRef.current.set(result.vaultId, groupEffect);
       setGroups((current) => applyPendingCreateGroupEffect(current, groupEffect));
     }
-    runCreate(result, passwords, false);
+    // The window lets go of what it chose when it closes, and this create may wait behind another.
+    if (result.importFilePath) claimPendingImport(result.vaultId, result.importFilePath);
+    runCreate({ result, passwords, answers: {} });
   };
 
   return {
@@ -1991,44 +1982,35 @@ export function useVaultListScreen() {
     dismiss,
     toast,
     groupsUnavailable,
-    // A refused create or import asks first; the files an import left out wait their turn.
-    importReport: refusedImport ?? refusedImportInto ?? leftOutImport,
-    retryRefusedImport: () => {
-      if (refusedImport) {
-        const retry = refusedRetryRef.current;
-        refusedRetryRef.current = null;
-        setRefusedImport(null);
-        if (retry?.passwords != null) runCreate(retry.result, retry.passwords, true);
-        else if (retry) dropCreatePlaceholder(retry.result);
-        return;
-      }
-      const leaveOut = importIntoLeaveOutRef.current;
-      importIntoLeaveOutRef.current = null;
-      setRefusedImportInto(null);
-      if (leaveOut && !leaveOut()) {
-        show(t("toast.import_into_busy"));
-        importIntoSource.clear();
-      }
-    },
-    closeImportReport: () => {
-      if (refusedImport) {
-        const retry = refusedRetryRef.current;
-        refusedRetryRef.current = null;
-        setRefusedImport(null);
-        if (!retry) return;
-        if (claimsContentTree(retry.result)) {
-          void releasePendingImport(retry.result.importFilePath ?? "").catch(() => undefined);
+    importBlocked: {
+      // An import that asks goes first; the files an import left out wait their turn.
+      report: askedImport ?? refusedImportInto ?? leftOutImports[0] ?? null,
+      onProceed: () => {
+        if (askedImport) {
+          answerAskedImport(askedImport.vaultId, true);
+          return;
         }
-        dropCreatePlaceholder(retry.result);
-        return;
-      }
-      if (refusedImportInto) {
+        const leaveOut = importIntoLeaveOutRef.current;
         importIntoLeaveOutRef.current = null;
         setRefusedImportInto(null);
-        importIntoSource.clear();
-        return;
-      }
-      setLeftOutImport(null);
+        if (leaveOut && !leaveOut()) {
+          show(t("toast.import_into_busy"));
+          importIntoSource.clear();
+        }
+      },
+      onClose: () => {
+        if (askedImport) {
+          answerAskedImport(askedImport.vaultId, false);
+          return;
+        }
+        if (refusedImportInto) {
+          importIntoLeaveOutRef.current = null;
+          setRefusedImportInto(null);
+          importIntoSource.clear();
+          return;
+        }
+        setLeftOutImports((waiting) => waiting.slice(1));
+      },
     },
     importIntoWindow: {
       vault: vaults.find((vault) => vault.id === importIntoVaultId) ?? null,

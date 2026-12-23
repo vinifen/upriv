@@ -15,8 +15,15 @@ import {
   vaultSettingsMenuEntries,
   type VaultListItem,
   type VaultSettingsAreaId,
+  type VaultSettingsMenuEntry,
 } from "@upriv/shared";
-import { DropdownPanel, FloatingToast, IconButton, MenuActionItem } from "@/components/ui";
+import {
+  DropdownPanel,
+  FloatingToast,
+  IconButton,
+  MenuActionItem,
+  MenuMoreOptions,
+} from "@/components/ui";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
@@ -138,6 +145,23 @@ export function VaultRowActions({
 
   if (!showVaultMore && !showVaultSettings) return null;
 
+  const settingsItem = ({ id }: VaultSettingsMenuEntry) => (
+    <MenuActionItem
+      key={id}
+      icon={VAULT_SETTINGS_MENU_ICON[id]}
+      label={t(VAULT_SETTINGS_MENU_I18N[id])}
+      danger={id === "delete"}
+      disabled={controls.settingsGearBlocked}
+      onPress={() =>
+        id === "reset_workspace"
+          ? onOpenResetWorkspace(vault)
+          : id === "delete"
+            ? onOpenDelete(vault)
+            : onOpenSettings(vault, id)
+      }
+    />
+  );
+
   return (
     <View
       style={{
@@ -252,22 +276,10 @@ export function VaultRowActions({
             />
           }
         >
-          {settingsEntries.map((entry) => (
-            <MenuActionItem
-              key={entry}
-              icon={VAULT_SETTINGS_MENU_ICON[entry]}
-              label={t(VAULT_SETTINGS_MENU_I18N[entry])}
-              danger={entry === "delete"}
-              disabled={controls.settingsGearBlocked}
-              onPress={() =>
-                entry === "reset_workspace"
-                  ? onOpenResetWorkspace(vault)
-                  : entry === "delete"
-                    ? onOpenDelete(vault)
-                    : onOpenSettings(vault, entry)
-              }
-            />
-          ))}
+          {settingsEntries.filter((entry) => !entry.more).map(settingsItem)}
+          <MenuMoreOptions>
+            {settingsEntries.filter((entry) => entry.more).map(settingsItem)}
+          </MenuMoreOptions>
         </DropdownPanel>
       ) : null}
       <FloatingToast toast={toast} onDismiss={dismiss} />

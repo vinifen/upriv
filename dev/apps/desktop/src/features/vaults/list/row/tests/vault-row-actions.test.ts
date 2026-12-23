@@ -8,6 +8,7 @@ import {
   type VaultListItem,
   type VaultPipelineListStatus,
 } from "@upriv/shared";
+import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { VaultRowActions } from "../VaultRowActions";
 
 /** The vault has no unlocked folder unless a test says otherwise. */
@@ -216,14 +217,18 @@ describe("Import in More options", () => {
   });
 });
 
-describe("Delete vault in the Settings menu", () => {
-  it("comes after the settings screens and opens its own window", () => {
+describe("Settings menu", () => {
+  /** The menu's entries, top to bottom. */
+  function entries(): (string | null)[] {
+    return screen.getAllByRole("menuitem", { hidden: true }).map((item) => item.textContent);
+  }
+
+  it("shows Preferences, and the rest of a closed vault's entries under More options", () => {
     const { onOpenDelete, onOpenSettings } = show(CLOSED);
     fireEvent.click(settingsButton());
-    const labels = screen
-      .getAllByRole("menuitem", { hidden: true })
-      .map((item) => item.textContent);
-    expect(labels).toEqual([
+    expect(entries()).toEqual(["modal.settings.area.preferences", "app.menu.more"]);
+    pressMoreOptions();
+    expect(entries()).toEqual([
       "modal.settings.area.preferences",
       "modal.settings.area.password",
       "modal.settings.area.kdf",
@@ -231,37 +236,43 @@ describe("Delete vault in the Settings menu", () => {
       "modal.settings.area.group",
       "modal.delete_vault.title",
     ]);
+    // Delete vault is a window of its own, never a settings screen.
     fireEvent.click(menuItem("modal.delete_vault.title")!);
     expect(onOpenDelete).toHaveBeenCalledWith("notes");
     expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it("is not there while the vault is open, and Reset workspace is offered instead", () => {
+  it("offers Reset workspace on an open vault, and no delete", () => {
     const { onOpenResetWorkspace, onOpenSettings } = show(OPEN);
     fireEvent.click(settingsButton());
-    expect(menuItem("modal.settings.area.preferences")).not.toBeNull();
-    expect(menuItem("modal.delete_vault.title")).toBeNull();
-    const resetItem = menuItem("modal.reset_workspace.title");
-    expect(resetItem).not.toBeNull();
-    fireEvent.click(resetItem!);
+    pressMoreOptions();
+    expect(entries()).toEqual([
+      "modal.settings.area.preferences",
+      "modal.settings.area.group",
+      "modal.reset_workspace.title",
+    ]);
+    fireEvent.click(menuItem("modal.reset_workspace.title")!);
     expect(onOpenResetWorkspace).toHaveBeenCalledWith("notes");
     expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it("opens a settings screen from the other entries", () => {
+  it("opens the settings screen of an entry, above or under More options", () => {
     const { onOpenDelete, onOpenSettings } = show(CLOSED);
     fireEvent.click(settingsButton());
     fireEvent.click(menuItem("modal.settings.area.preferences")!);
     expect(onOpenSettings).toHaveBeenCalledWith("notes", "preferences");
+    fireEvent.click(settingsButton());
+    pressMoreOptions();
+    fireEvent.click(menuItem("modal.settings.area.storage")!);
+    expect(onOpenSettings).toHaveBeenLastCalledWith("notes", "storage");
     expect(onOpenDelete).not.toHaveBeenCalled();
   });
 
-  it("is the only entry while the vault is being deleted", () => {
+  it("shows Delete vault alone while the vault is being deleted", () => {
     show(CLOSED, { deletingVaultIds: ["notes"] });
     expect(settingsButton().disabled).toBe(false);
     fireEvent.click(settingsButton());
-    expect(menuItem("modal.delete_vault.title")).not.toBeNull();
-    expect(menuItem("modal.settings.area.preferences")).toBeNull();
+    expect(entries()).toEqual(["modal.delete_vault.title"]);
   });
 });
 

@@ -1,7 +1,3 @@
-import { useBackupMove, type BackupMoveProps } from "@upriv/shared/react";
-import { useJobService } from "@/platform/services";
-import { Select } from "@/components/ui";
-import { ListBadge } from "@/components/folder-list/parts";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
@@ -38,12 +34,12 @@ import {
   type VaultBackupEntry,
   type VaultListItem,
 } from "@upriv/shared";
-import { useBackupService } from "@/platform/services";
+import { useBackupService, useJobService } from "@/platform/services";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { RevealPathButton, useRevealFolder } from "@/components/RevealPathButton";
-import { shownPath } from "@/components/folder-list";
+import { ListBadge, shownPath } from "@/components/folder-list";
 import {
   Button,
   Checkbox,
@@ -52,8 +48,10 @@ import {
   JobProgressBar,
   JobStopButton,
   MenuActionItem,
+  MenuMoreOptions,
   Modal,
   ModalFooterActions,
+  Select,
   Toast,
 } from "@/components/ui";
 import { SettingsAccordionSection, ThemedInput } from "@/components/settings";
@@ -64,14 +62,16 @@ import { colorAlpha, radii, spacing } from "@/theme/tokens";
 import {
   useDeviceRegistry,
   useBackupExportStep,
+  useBackupMove,
   useToast,
+  useVaultBackups,
   type BackupExportJob,
+  type BackupMoveProps,
   type DeleteQueueView,
   type PasswordChangeBackupStep,
   type VaultBackupJob,
   type VaultCloseBackupWork,
 } from "@upriv/shared/react";
-import { useVaultBackups } from "@upriv/shared/react";
 import { BackupExportFolderStep } from "./BackupExportPanel";
 import { BackupJobProgress } from "./BackupJobProgress";
 
@@ -893,7 +893,7 @@ function BackupSection({
           <Text
             style={[typography.mono, styles.folderPath, { color: colors.onSurfaceVariant }]}
             numberOfLines={1}
-            ellipsizeMode="middle"
+            ellipsizeMode="head"
           >
             {shownPath(section.folder)}
           </Text>
@@ -1345,13 +1345,15 @@ function BackupRow({
                 onPress={() => reveal.open(folder)}
               />
             ) : null}
-            <MenuActionItem
-              icon="trash"
-              label={t("action.delete")}
-              danger
-              disabled={held || !deleteAllowed}
-              onPress={onDelete}
-            />
+            <MenuMoreOptions>
+              <MenuActionItem
+                icon="trash"
+                label={t("action.delete")}
+                danger
+                disabled={held || !deleteAllowed}
+                onPress={onDelete}
+              />
+            </MenuMoreOptions>
           </DropdownPanel>
           {onSave ? (
             <Button
@@ -1468,6 +1470,9 @@ const styles = StyleSheet.create({
   },
   folderRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   folderPath: { flex: 1, minWidth: 0, fontSize: 11 },
+  move: { gap: spacing.sm },
+  moveTarget: { gap: spacing.xs },
+  movePath: { fontSize: 11 },
   folderProblem: {
     borderWidth: 1,
     borderRadius: radii.md,
@@ -1565,7 +1570,8 @@ const styles = StyleSheet.create({
 
 function MovePanel(props: BackupMoveProps) {
   const { t } = useTranslation();
-  const m = useBackupMove(useBackupService(), useJobService(), props);
+  const { colors, typography } = useTheme();
+  const m = useBackupMove(useBackupService(), useJobService(), props, t);
   const title = t("modal.backup.move_to", { count: String(m.count) });
   const status = m.loading
     ? t("modal.info.loading")
@@ -1575,16 +1581,25 @@ function MovePanel(props: BackupMoveProps) {
         ? Math.floor((100 * m.progress.bytesDone) / m.progress.bytesTotal) + "%"
         : title;
   return (
-    <View style={{ gap: 8 }}>
-      <Text style={{ color: useTheme().colors.onSurface }}>{status}</Text>
+    <View style={styles.move}>
+      <Text style={{ color: colors.onSurface }}>{status}</Text>
       {m.path ? (
-        <Select
-          accessibilityLabel={title}
-          options={m.options}
-          value={m.path}
-          onChange={m.choose}
-          disabled={!!m.job}
-        />
+        <View style={styles.moveTarget}>
+          <Select
+            accessibilityLabel={title}
+            options={m.options}
+            value={m.path}
+            onChange={m.choose}
+            disabled={!!m.job}
+          />
+          <Text
+            style={[typography.mono, styles.movePath, { color: colors.onSurfaceVariant }]}
+            numberOfLines={1}
+            ellipsizeMode="head"
+          >
+            {shownPath(m.path)}
+          </Text>
+        </View>
       ) : null}
       <Button
         variant="secondary"

@@ -3,12 +3,7 @@ export { menuItemClass, menuPanelClass } from "./menuStyles";
 export { Button, type ButtonProps } from "./Button";
 export { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 export { DropdownMenu, type DropdownMenuItem } from "./DropdownMenu";
-export {
-  DropdownPanel,
-  MenuPanelGroup,
-  MenuPanelOption,
-  useDropdownPanelClose,
-} from "./DropdownPanel";
+export { DropdownPanel, MenuPanelGroup, MenuPanelOption } from "./DropdownPanel";
 export { MenuPanelHeader } from "./MenuPanelHeader";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export {
@@ -21,6 +16,7 @@ export {
 export { GeneratePasswordButton, type GeneratePasswordButtonProps } from "./GeneratePasswordButton";
 export { PasswordInput, type PasswordInputProps } from "./PasswordInput";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";
+export { PathLine } from "./PathLine";
 export { Switch, SwitchRow, type SwitchProps, type SwitchRowProps } from "./Switch";
 export { Toast, type ToastProps } from "./Toast";
 export { Select, type SelectOption, type SelectOptionTone } from "./Select";

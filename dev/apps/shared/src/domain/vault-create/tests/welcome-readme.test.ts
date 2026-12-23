@@ -32,19 +32,31 @@ describe("vaultGetsWelcomeReadme", () => {
   it("is on for scratch and for imports of ordinary files", () => {
     expect(vaultGetsWelcomeReadme({ source: "scratch" })).toBe(true);
     expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "docs.zip", zipLayout: "files" }),
+      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "docs.zip", importLayout: "files" }),
     ).toBe(true);
     expect(vaultGetsWelcomeReadme({ ...ordinary, importFileName: "export.7z" })).toBe(true);
     expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "Photos", importShape: "directory" }),
+      vaultGetsWelcomeReadme({
+        ...ordinary,
+        importFileName: "Photos",
+        importShape: "directory",
+        importLayout: "files",
+      }),
     ).toBe(true);
     expect(vaultGetsWelcomeReadme({ ...ordinary, importFileName: "note.pdf" })).toBe(true);
   });
 
   it("is off for a vault the user already had", () => {
-    expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "vault.zip", zipLayout: "store" }),
-    ).toBe(false);
+    for (const importShape of ["file", "directory"] as const) {
+      expect(
+        vaultGetsWelcomeReadme({
+          ...ordinary,
+          importFileName: "vault.zip",
+          importShape,
+          importLayout: "store",
+        }),
+      ).toBe(false);
+    }
     expect(
       vaultGetsWelcomeReadme({
         source: "import",
@@ -53,7 +65,7 @@ describe("vaultGetsWelcomeReadme", () => {
       }),
     ).toBe(false);
     expect(
-      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "x.zip", importZipProbeFailed: true }),
+      vaultGetsWelcomeReadme({ ...ordinary, importFileName: "x.zip", importProbeFailed: true }),
     ).toBe(false);
     expect(vaultGetsWelcomeReadme({ source: null })).toBe(false);
   });
@@ -75,7 +87,7 @@ describe("buildVaultWelcomeFiles", () => {
       ...scratch,
       source: "import" as const,
       importFileName: "vault.zip",
-      zipLayout: "store" as const,
+      importLayout: "store" as const,
     };
     expect(buildVaultWelcomeFiles(storeZip, ctx)).toBeUndefined();
     expect(buildVaultWelcomeFiles(scratch, ctx)).toBeDefined();

@@ -1,47 +1,19 @@
-import "react-native-gesture-handler";
 import { useState } from "react";
-import { StatusBar } from "expo-status-bar";
-import { NavigationContainer, DarkTheme, DefaultTheme } from "@react-navigation/native";
-import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppErrorBoundary } from "@/components/system/AppErrorBoundary";
 import { AppProviders } from "@/providers/AppProviders";
 import { VaultListScreen } from "@/features/vaults/list/VaultListScreen";
 import { useTheme } from "@/theme";
 
-export type RootStackParamList = {
-  VaultList: undefined;
-};
-
-const Stack = createNativeStackNavigator<RootStackParamList>();
-
-function ThemedNavigation() {
-  const { colors, theme, statusBarStyle } = useTheme();
-  const base = theme === "light" ? DefaultTheme : DarkTheme;
-  const navTheme = {
-    ...base,
-    colors: {
-      ...base.colors,
-      background: colors.background,
-      card: colors.surfaceContainer,
-      text: colors.onSurface,
-      border: colors.outlineVariant,
-      primary: colors.accent,
-    },
-  };
-
+/** The app's one screen, under the system's status bar. Everything else is a window over it. */
+function ThemedScreen() {
+  const { statusBarStyle } = useTheme();
   return (
-    <NavigationContainer theme={navTheme}>
-      <StatusBar style={statusBarStyle} translucent />
-      <Stack.Navigator
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Screen name="VaultList" component={VaultListScreen} />
-      </Stack.Navigator>
-    </NavigationContainer>
+    <>
+      <StatusBar translucent backgroundColor="transparent" barStyle={statusBarStyle} />
+      <VaultListScreen />
+    </>
   );
 }
 
@@ -51,7 +23,7 @@ export default function App() {
     <AppErrorBoundary key={resetKey} onReload={() => setResetKey((n) => n + 1)}>
       <SafeAreaProvider>
         <AppProviders>
-          <ThemedNavigation />
+          <ThemedScreen />
         </AppProviders>
       </SafeAreaProvider>
     </AppErrorBoundary>

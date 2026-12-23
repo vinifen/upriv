@@ -44,7 +44,7 @@ const README_TEXT: &str = include_str!("META-FOLDER-README.md");
 const EXPORT_META_FORMAT_VERSION: u32 = 1;
 
 /// Far above any real `config.toml`. Only this much of a carried one is read.
-const SETTINGS_MAX_BYTES: u64 = 1024 * 1024;
+pub(super) const SETTINGS_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Far above any real `export.json`.
 const EFFORT_MAX_BYTES: u64 = 4096;
@@ -223,6 +223,12 @@ impl CarriedSettings {
     /// True when a newer Upriv wrote them.
     pub fn too_new(&self) -> bool {
         matches!(self, Self::TooNew)
+    }
+
+    /// The vault's name they hold, as the person typed it.
+    pub(crate) fn vault_name(&self) -> Option<&str> {
+        self.read()
+            .map(|settings| settings.config.vault.display_name.as_str())
     }
 
     /// The settings with the effort read beside them. No settings carry no

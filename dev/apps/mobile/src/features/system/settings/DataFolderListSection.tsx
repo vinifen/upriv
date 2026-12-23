@@ -350,6 +350,7 @@ export function DataFolderListSection({
         ),
         icon: "trash",
         danger: true,
+        more: !resume,
         disabled: applyBusy || dataFolderExporting,
         selected: panelOpen("delete", choice),
         onPress: () => toggleDeleteChoice(choice),

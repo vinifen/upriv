@@ -7,7 +7,8 @@ interface ThemeContextValue {
   theme: UiTheme;
   colors: ThemeColors;
   typography: ReturnType<typeof typographyForColors>;
-  statusBarStyle: "light" | "dark";
+  /** `barStyle` of the system's status bar, whose text sits on `colors.background`. */
+  statusBarStyle: "light-content" | "dark-content";
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -18,7 +19,7 @@ function themeContextValue(theme: UiTheme): ThemeContextValue {
     theme,
     colors,
     typography: typographyForColors(colors),
-    statusBarStyle: theme === "light" ? "dark" : "light",
+    statusBarStyle: theme === "light" ? "dark-content" : "light-content",
   };
 }
 

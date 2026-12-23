@@ -71,7 +71,7 @@ export const ELECTRON_IPC_METHODS = [
   "vault_export",
   "vault_unfinished_sweep",
   "vault_export_capabilities",
-  "vault_import_zip",
+  "vault_import_store",
   "vault_import_7z",
   "vault_import_files_zip",
   "vault_import_os_path",

@@ -8,7 +8,7 @@ interface PasswordWeaknessNoticeProps {
   id?: string;
 }
 
-/** One line under a new password saying what is objectively wrong with it. It never blocks. */
+/** One line under a new password: what is wrong with it, or easy to get wrong. It never blocks. */
 export function PasswordWeaknessNotice({ weakness, id }: PasswordWeaknessNoticeProps) {
   const { t } = useTranslation();
   return (

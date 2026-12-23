@@ -410,6 +410,7 @@ export function DataFolderListSection({
           label: t("modal.data_folder_delete.action"),
           icon: <Icon name="trash" size={16} />,
           danger: true,
+          more: true,
           disabled: applyBusy || dataFolderExporting,
           checked: panelOpen("delete", choice),
           onSelect: () => toggleDeleteChoice(choice),

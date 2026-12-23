@@ -417,30 +417,18 @@ mod tests {
     /// removes it after a stop.
     #[test]
     fn an_export_into_a_picked_tree_knows_its_own_partial() {
-        use crate::host_fs::{mount_tree, test_bridge::TempBridge, unmount_tree};
+        use crate::host_fs::test_bridge::TreeMounted;
         use crate::session::stop_job;
         use crate::test_support::test_job_id;
 
-        const TREE: &str = "content://com.android.externalstorage.documents/tree/primary%3AExports";
-        struct Unmount;
-        impl Drop for Unmount {
-            fn drop(&mut self) {
-                unmount_tree(TREE);
-            }
-        }
-
         let (_tmp, root) = data_folder_with(&[]);
-        let dir = tempfile::tempdir().unwrap();
-        let bridge = TempBridge::new(dir.path());
-        bridge
-            .read_only_apart
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let tree = mount_tree(TREE, std::sync::Arc::new(bridge));
-        let _unmount = Unmount;
+        let tree = TreeMounted::new(
+            "content://com.android.externalstorage.documents/tree/primary%3AExports",
+        );
         let export = |stops: bool| {
             let id = test_job_id();
             let job = Job::start(&id).unwrap();
-            NumberedExportTarget::new(&tree, NumberedExportName::new("Notes-upriv", "zip"))
+            NumberedExportTarget::new(&tree.root, NumberedExportName::new("Notes-upriv", "zip"))
                 .unwrap()
                 .write(&root, &job, UnfinishedWork::VaultExport, |_, mut file| {
                     std::io::Write::write_all(&mut file, b"export")?;
@@ -451,14 +439,11 @@ mod tests {
                 })
         };
 
-        assert_eq!(export(false).unwrap().path, tree.join("Notes-upriv.zip"));
+        let written = export(false).unwrap().path;
+        assert_eq!(written, tree.root.join("Notes-upriv.zip"));
         assert!(matches!(export(true), Err(UprivError::JobStopped)));
         crate::vault::wait_for_partials();
-        let names: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(names, ["Notes-upriv.zip"]);
+        assert_eq!(tree.names(), ["Notes-upriv.zip"]);
         assert!(crate::runtime_state::load_runtime_state(&root)
             .unwrap()
             .unfinished_files

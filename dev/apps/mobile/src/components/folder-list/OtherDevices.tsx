@@ -27,7 +27,14 @@ import {
   type HereDevice,
 } from "@upriv/shared";
 import { useDeviceEditor, useDeviceRegistry, useToast } from "@upriv/shared/react";
-import { Button, Collapse, DisclosureChevron, MenuActionItem, Toast } from "@/components/ui";
+import {
+  Button,
+  Collapse,
+  DisclosureChevron,
+  MenuActionItem,
+  MenuMoreOptions,
+  Toast,
+} from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
@@ -254,12 +261,14 @@ function OtherDevice<F extends string>({
                 onPress={rename.start}
               />
             ) : null}
-            <MenuActionItem
-              icon="trash"
-              label={t("folder_list.action.remove_device")}
-              danger
-              onPress={remove}
-            />
+            <MenuMoreOptions alone={!rename.canEdit}>
+              <MenuActionItem
+                icon="trash"
+                label={t("folder_list.action.remove_device")}
+                danger
+                onPress={remove}
+              />
+            </MenuMoreOptions>
           </RowMenu>
         </View>
       )}
@@ -341,14 +350,6 @@ function OtherDevice<F extends string>({
                         ) : null}
                       </RowText>
                       <RowMenu name={rowName}>
-                        {/* A phone's folder is a storage-access address no app can use as text. */}
-                        {!phone && row.path.trim() ? (
-                          <MenuActionItem
-                            icon="copy"
-                            label={t("folder_list.action.copy_path")}
-                            onPress={() => onCopyPath(row.path)}
-                          />
-                        ) : null}
                         <MenuActionItem
                           icon="pencil"
                           label={t("folder_list.action.edit")}
@@ -367,15 +368,25 @@ function OtherDevice<F extends string>({
                           disabled={index === group.rows.length - 1}
                           onPress={() => onChange(moveRow(groups, id, row.number, 1, policy))}
                         />
-                        <MenuActionItem
-                          icon="trash"
-                          label={t("folder_list.action.delete")}
-                          danger
-                          onPress={() => {
-                            if (editing === row.number) setEditing(null);
-                            onChange(deleteRow(groups, id, row.number, policy));
-                          }}
-                        />
+                        <MenuMoreOptions>
+                          {/* A phone's folder is a storage-access address no app can use as text. */}
+                          {!phone && row.path.trim() ? (
+                            <MenuActionItem
+                              icon="copy"
+                              label={t("folder_list.action.copy_path")}
+                              onPress={() => onCopyPath(row.path)}
+                            />
+                          ) : null}
+                          <MenuActionItem
+                            icon="trash"
+                            label={t("folder_list.action.delete")}
+                            danger
+                            onPress={() => {
+                              if (editing === row.number) setEditing(null);
+                              onChange(deleteRow(groups, id, row.number, policy));
+                            }}
+                          />
+                        </MenuMoreOptions>
                       </RowMenu>
                     </View>
                     <Collapse open={editing === row.number}>

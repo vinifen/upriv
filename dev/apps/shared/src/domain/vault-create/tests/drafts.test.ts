@@ -8,12 +8,19 @@ import {
 import {
   createVaultImportNeedsArchivePassword,
   createVaultImportPackage,
+  createVaultMakesNewStore,
   createVaultSettingsLocked,
+  importCopiesFolder,
   importExtractApplies,
+  importIsLookedInto,
   importKeepBackupsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
+  importPending,
+  importSevenZipHasNoPassword,
+  importsVaultCopy,
   importUsesCarriedSettings,
+  importVaultOnlyApplies,
 } from "../importKind";
 import type { CreateVaultDraft, CreateVaultStepId } from "../types";
 import {
@@ -21,8 +28,7 @@ import {
   getCreateVaultStepStatus,
   validateCreateVaultStep,
 } from "../validate";
-import { importZipClassificationFromProbe } from "../zipClassification";
-import { createVaultDraftFixture, vaultSettingsFixture } from "./fixtures";
+import { createVaultDraftFixture } from "./fixtures";
 
 describe("createDraftFromBackup", () => {
   const backup = { key: "data/20260528120000-notes.zip", fileName: "20260528120000-notes.zip" };
@@ -140,12 +146,12 @@ describe("createVaultImportPackage", () => {
           importKind: "backup",
           importFileName: "20260528120000-notes.zip",
           importFilePath: "backup:notes/20260528120000-notes.zip",
-          zipLayout: null,
+          importLayout: null,
         },
         "secret",
       ),
     ).toEqual({
-      kind: "store_zip",
+      kind: "store",
       archivePath: "backup:notes/20260528120000-notes.zip",
       archivePassword: undefined,
     });
@@ -156,7 +162,7 @@ describe("createVaultImportPackage", () => {
           importKind: "file",
           importFileName: "notes.7z",
           importFilePath: "/tmp/notes.7z",
-          zipLayout: null,
+          importLayout: null,
         },
         "secret",
       ),
@@ -173,12 +179,12 @@ describe("createVaultImportPackage", () => {
           importKind: "file",
           importFileName: "Notes.zip",
           importFilePath: "Notes.zip",
-          zipLayout: "store",
+          importLayout: "store",
         },
         "",
       ),
     ).toEqual({
-      kind: "store_zip",
+      kind: "store",
       archivePath: undefined,
       archivePassword: undefined,
     });
@@ -189,7 +195,7 @@ describe("createVaultImportPackage", () => {
           importKind: "file",
           importFileName: "Photos.zip",
           importFilePath: "/tmp/Photos.zip",
-          zipLayout: "files",
+          importLayout: "files",
         },
         "secret",
       ),
@@ -213,7 +219,7 @@ describe("createVaultImportPackage", () => {
           importKind: "file",
           importFileName: "Photos.zip",
           importFilePath: "/tmp/Photos.zip",
-          zipLayout: "files",
+          importLayout: "files",
           importExtract: false,
         },
         "secret",
@@ -231,7 +237,7 @@ describe("createVaultImportPackage", () => {
           importShape: "directory",
           importFileName: "Photos",
           importFilePath: "/tmp/Photos",
-          zipLayout: null,
+          importLayout: "files",
         },
         "secret",
       ),
@@ -248,7 +254,7 @@ describe("createVaultImportPackage", () => {
           importShape: "directory",
           importFileName: "Photos",
           importFilePath: "content://tree/photos",
-          zipLayout: null,
+          importLayout: "files",
         },
         "secret",
       ),
@@ -265,7 +271,7 @@ describe("createVaultImportPackage", () => {
           importShape: "file",
           importFileName: "notes.pdf",
           importFilePath: "content://doc/notes.pdf",
-          zipLayout: null,
+          importLayout: null,
         },
         "secret",
       ),
@@ -284,106 +290,141 @@ describe("createVaultImportPackage", () => {
     ).toBe(false);
   });
 
-  it("does not package a zip whose probe never returned a layout", () => {
-    const draft = {
+  it("sends a vault folder with the name its picker gave, which a phone's address does not hold", () => {
+    expect(
+      createVaultImportPackage(
+        {
+          source: "import",
+          importKind: "file",
+          importShape: "directory",
+          importFileName: "notes",
+          importFilePath: "content://tree/notes",
+          importLayout: "store",
+        },
+        undefined,
+      ),
+    ).toEqual({ kind: "store", archivePath: "content://tree/notes", name: "notes" });
+  });
+
+  it("opens a .7z that has no password with none", () => {
+    const open = {
       source: "import" as const,
-      importKind: "file" as const,
-      importFileName: "Notes.zip",
-      importFilePath: "/tmp/Notes.zip",
-      importExtract: false,
-      importZipProbeFailed: true,
+      importFileName: "notes.7z",
+      importFilePath: "/tmp/notes.7z",
+      archivePassword: "",
+      archivePasswordValidated: true,
     };
-    expect(importExtractApplies(draft)).toBe(false);
-    expect(() => createVaultImportPackage(draft, "secret")).toThrow(/not classified/);
+    expect(importSevenZipHasNoPassword(open)).toBe(true);
+    expect(createVaultImportNeedsArchivePassword(open)).toBe(false);
+    expect(createVaultImportPackage(open, undefined)).toEqual({
+      kind: "seven_zip",
+      archivePath: "/tmp/notes.7z",
+      keepWorkspace: false,
+    });
+    expect(importSevenZipHasNoPassword({ ...open, archivePasswordValidated: false })).toBe(false);
+    expect(importSevenZipHasNoPassword({ ...open, importExtract: false })).toBe(false);
   });
 });
 
-describe("importZipClassificationFromProbe", () => {
-  const probed = (
-    ok: boolean,
-    kind: string,
-    vaultName: string | null = null,
-    settingsTooNew = false,
-    backupCount = 0,
-  ) => ({
-    ok,
-    kind,
-    embedded: null,
-    carriesWorkspace: false,
-    vaultName,
-    settingsTooNew,
-    backupCount,
+describe("what a chosen file or folder will be", () => {
+  const zip = createVaultDraftFixture([], {
+    source: "import",
+    importFileName: "Notes.zip",
+    importFilePath: "/tmp/Notes.zip",
+  });
+  const folder = createVaultDraftFixture([], {
+    source: "import",
+    importShape: "directory",
+    importFileName: "Notes",
+    importFilePath: "/tmp/Notes",
+  });
+  const backup = createVaultDraftFixture([], {
+    source: "import",
+    importKind: "backup",
+    importFileName: "20260528120000-notes.zip",
+    importFilePath: "backup:notes/20260528120000-notes.zip",
+  });
+  const sevenZip = createVaultDraftFixture([], {
+    source: "import",
+    importFileName: "Notes.7z",
+    importFilePath: "/tmp/Notes.7z",
+  });
+  const document = createVaultDraftFixture([], {
+    source: "import",
+    importFileName: "notes.pdf",
+    importFilePath: "/tmp/notes.pdf",
   });
 
-  it("treats a files zip as documents and a store zip as a copy", () => {
-    expect(importZipClassificationFromProbe(probed(true, "files_zip"))).toEqual({
-      embedded: null,
-      zipLayout: "files",
-      carriesWorkspace: false,
-      vaultName: null,
-      settingsTooNew: false,
-      backupCount: 0,
-    });
-    expect(importZipClassificationFromProbe(probed(true, "store_zip", "Notes"))).toEqual({
-      embedded: null,
-      zipLayout: "store",
-      carriesWorkspace: false,
-      vaultName: "Notes",
-      settingsTooNew: false,
-      backupCount: 0,
-    });
-    expect(importZipClassificationFromProbe(probed(false, "store_zip", "Notes"))).toEqual({
-      embedded: null,
-      zipLayout: "store",
-      carriesWorkspace: false,
-      vaultName: null,
-      settingsTooNew: false,
-      backupCount: 0,
-    });
-    expect(importZipClassificationFromProbe(probed(false, "files_zip"))).toBe(null);
+  it("has core look into a .zip, a folder, and a backup as soon as they are chosen", () => {
+    expect([zip, folder, backup].map(importIsLookedInto)).toEqual([true, true, true]);
+    expect([sevenZip, document].map(importIsLookedInto)).toEqual([false, false]);
+    expect(importIsLookedInto({ ...zip, source: "scratch" })).toBe(false);
   });
 
-  it("says when the settings a zip carries are a newer Upriv's", () => {
-    expect(
-      importZipClassificationFromProbe(probed(true, "files_zip", "notes", true))?.settingsTooNew,
-    ).toBe(true);
-    expect(
-      importZipClassificationFromProbe(probed(true, "store_zip", "notes", true))?.settingsTooNew,
-    ).toBe(true);
+  it("waits until core answers or cannot, and never for a backup, which is a vault", () => {
+    expect([zip, folder].map(importPending)).toEqual([true, true]);
+    expect(importPending(backup)).toBe(false);
+    expect(importPending({ ...folder, importLayout: "files" })).toBe(false);
+    expect(importPending({ ...zip, importRejected: true })).toBe(false);
+    expect(importPending({ ...zip, importProbeFailed: true })).toBe(false);
   });
 
-  it("counts the backups only a store copy carries", () => {
-    expect(
-      importZipClassificationFromProbe(probed(true, "store_zip", "Notes", false, 3))?.backupCount,
-    ).toBe(3);
-    expect(
-      importZipClassificationFromProbe(probed(false, "store_zip", null, false, 3))?.backupCount,
-    ).toBe(0);
-    expect(
-      importZipClassificationFromProbe(probed(true, "files_zip", null, false, 3))?.backupCount,
-    ).toBe(0);
+  it("copies the vault a .zip or a folder holds, unless its switch is off", () => {
+    for (const chosen of [zip, folder]) {
+      const vault = { ...chosen, importLayout: "store" as const, importOtherItems: 2 };
+      expect(importsVaultCopy(vault)).toBe(true);
+      expect(importVaultOnlyApplies(vault)).toBe(true);
+      expect(importsVaultCopy({ ...vault, importVaultOnly: false })).toBe(false);
+      expect(importVaultOnlyApplies({ ...vault, importVaultOnly: false })).toBe(true);
+      expect(importVaultOnlyApplies({ ...vault, importOtherItems: 0 })).toBe(false);
+      expect(importsVaultCopy({ ...chosen, importLayout: "files" })).toBe(false);
+    }
+    expect(importsVaultCopy(backup)).toBe(true);
+    expect(importVaultOnlyApplies({ ...backup, importOtherItems: 2 })).toBe(false);
   });
 
-  it("keeps what a plain-text zip carries and the name of its vault folder", () => {
-    const embedded = { settings: vaultSettingsFixture(), kdf: null };
+  it("offers Extract on a .7z, and on a .zip that goes in as files or that core cannot open", () => {
+    expect(importExtractApplies(sevenZip)).toBe(true);
+    expect(importExtractApplies(zip)).toBe(false);
+    expect(importExtractApplies({ ...zip, importLayout: "files" })).toBe(true);
+    expect(importExtractApplies({ ...zip, importRejected: true })).toBe(true);
+    expect(importExtractApplies({ ...zip, importProbeFailed: true })).toBe(false);
+    expect(importExtractApplies({ ...zip, importLayout: "store" })).toBe(false);
     expect(
-      importZipClassificationFromProbe({
-        ok: true,
-        kind: "files_zip",
-        embedded,
-        carriesWorkspace: true,
-        vaultName: "test",
-        settingsTooNew: false,
-        backupCount: 0,
+      importExtractApplies({
+        ...zip,
+        importLayout: "store",
+        importOtherItems: 2,
+        importVaultOnly: false,
       }),
-    ).toEqual({
-      embedded,
-      zipLayout: "files",
-      carriesWorkspace: true,
-      vaultName: "test",
-      settingsTooNew: false,
-      backupCount: 0,
-    });
+    ).toBe(true);
+    expect([folder, document].map(importExtractApplies)).toEqual([false, false]);
+  });
+
+  it("makes a new store of everything but a vault copy", () => {
+    expect(createVaultMakesNewStore({ source: "scratch" })).toBe(true);
+    expect([sevenZip, document].map(createVaultMakesNewStore)).toEqual([true, true]);
+    expect(createVaultMakesNewStore({ ...zip, importLayout: "files" })).toBe(true);
+    expect(createVaultMakesNewStore({ ...zip, importRejected: true })).toBe(true);
+    expect(createVaultMakesNewStore({ ...folder, importLayout: "files" })).toBe(true);
+    expect(createVaultMakesNewStore({ ...folder, importLayout: "store" })).toBe(false);
+    expect(
+      createVaultMakesNewStore({ ...folder, importLayout: "store", importVaultOnly: false }),
+    ).toBe(true);
+    // Nobody knows yet, or core could not tell.
+    expect([zip, folder, backup].map(createVaultMakesNewStore)).toEqual([false, false, false]);
+    expect(createVaultMakesNewStore({ ...zip, importProbeFailed: true })).toBe(false);
+  });
+
+  it("copies a folder's files when it holds no vault, or its switch is off", () => {
+    expect(importCopiesFolder({ ...folder, importLayout: "files" })).toBe(true);
+    const vault = { ...folder, importLayout: "store" as const, importOtherItems: 2 };
+    expect(importCopiesFolder({ ...vault, importVaultOnly: false })).toBe(true);
+    // Not before core answers, nor when it cannot.
+    const unknown = { ...folder, importProbeFailed: true };
+    for (const draft of [folder, unknown, vault, document, sevenZip, zip]) {
+      expect(importCopiesFolder(draft)).toBe(false);
+    }
   });
 });
 
@@ -397,7 +438,7 @@ describe("the .upriv-meta switches", () => {
     source: "import",
     importFileName: "Notes plain text.zip",
     importFilePath: "/tmp/Notes plain text.zip",
-    zipLayout: "files",
+    importLayout: "files",
     importCarriesWorkspace: true,
     importCarriesSettings: true,
   });
@@ -417,10 +458,15 @@ describe("the .upriv-meta switches", () => {
     expect(importKeepSettingsApplies(ordinary)).toBe(false);
   });
 
-  it("does not show on an encrypted vault zip", () => {
-    const store = { ...plainZip, zipLayout: "store" as const };
+  it("does not show on an encrypted vault, copied or taken in as files", () => {
+    const store = { ...plainZip, importLayout: "store" as const, importCarriesWorkspace: false };
     expect(importKeepWorkspaceApplies(store)).toBe(false);
     expect(importKeepSettingsApplies(store)).toBe(false);
+    // As files, the vault's settings are not the new vault's.
+    const asFiles = { ...store, importOtherItems: 1, importVaultOnly: false };
+    expect(importExtractApplies(asFiles)).toBe(true);
+    expect(importKeepSettingsApplies(asFiles)).toBe(false);
+    expect(importUsesCarriedSettings(asFiles)).toBe(false);
   });
 
   it("sends the layout choice with a .7z and a .zip of files only", () => {
@@ -431,21 +477,22 @@ describe("the .upriv-meta switches", () => {
         ?.keepWorkspace,
     ).toBe(false);
     expect(
-      createVaultImportPackage({ ...plainZip, zipLayout: "store" }, "secret")?.keepWorkspace,
+      createVaultImportPackage({ ...plainZip, importLayout: "store" }, "secret")?.keepWorkspace,
     ).toBeUndefined();
   });
 
   it("offers the carried backups only on a store copy that carries some", () => {
-    const store = { ...plainZip, zipLayout: "store" as const, importBackupCount: 2 };
+    const store = { ...plainZip, importLayout: "store" as const, importBackupCount: 2 };
     expect(importKeepBackupsApplies(store)).toBe(true);
     expect(importKeepBackupsApplies({ ...store, importBackupCount: 0 })).toBe(false);
+    expect(importKeepBackupsApplies({ ...store, importVaultOnly: false })).toBe(false);
     expect(importKeepBackupsApplies({ ...plainZip, importBackupCount: 2 })).toBe(false);
     expect(importKeepBackupsApplies({ ...sevenZip, importBackupCount: 2 })).toBe(false);
     expect(importKeepBackupsApplies({ ...store, importKind: "backup" })).toBe(false);
   });
 
   it("sends the backups choice only with a store copy that carries some, on by default", () => {
-    const store = { ...plainZip, zipLayout: "store" as const, importBackupCount: 2 };
+    const store = { ...plainZip, importLayout: "store" as const, importBackupCount: 2 };
     expect(createVaultImportPackage(store, undefined)?.keepBackups).toBe(true);
     expect(
       createVaultImportPackage({ ...store, importKeepBackups: false }, undefined)?.keepBackups,
@@ -457,7 +504,7 @@ describe("the .upriv-meta switches", () => {
   });
 
   it("keeps a store copy on its settings with no switch to turn off", () => {
-    expect(importUsesCarriedSettings({ ...plainZip, zipLayout: "store" })).toBe(true);
+    expect(importUsesCarriedSettings({ ...plainZip, importLayout: "store" })).toBe(true);
     expect(
       importUsesCarriedSettings({
         source: "import",
@@ -495,7 +542,7 @@ describe("createVaultSettingsLocked", () => {
           source: "import",
           importFileName: "Notes.zip",
           importFilePath: "/tmp/Notes.zip",
-          zipLayout: "files",
+          importLayout: "files",
         }),
       ),
     ).toBe(false);

@@ -3,21 +3,19 @@
 //! publish them as saves, outside automatic rotation.
 
 use std::collections::BTreeSet;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use zip::ZipArchive;
-
-use super::package::Package;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
-use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::Job;
 
-use super::backup::{holds_backup_of, is_zip_file_name, SAVES_DIR};
+use super::archive_import::SizedEntry;
+use super::backup::{holds_backup_of, SAVES_DIR};
 use super::unfinished::creating_marker_path;
-use super::zip_io::StoreEnvelope;
+use super::vault_source::{SourceFile, VaultFiles, VaultSource};
+use super::zip_io::{copy_through, PacedFile, ZIP_COPY_BUFFER};
 
 pub(crate) use crate::folder_list::SHARED_BACKUPS_CONTAINER as CARRIED_BACKUPS_DIR;
 
@@ -96,24 +94,6 @@ pub(super) fn prepare_external_saves(staging: &Path, target: &Path) -> Result<Ve
         files.push(free);
     }
     Ok(files)
-}
-
-fn carried_backup_name<'a>(package: &Package, name: &'a str) -> Option<&'a str> {
-    let file = package.under(name, CARRIED_BACKUPS_DIR)?;
-    (!file.contains('/') && is_zip_file_name(file)).then_some(file)
-}
-
-/// How many backups the store zip whose entries are `names` carries, in the
-/// package `envelope` names.
-pub(crate) fn count_carried_backups<'a>(
-    envelope: &StoreEnvelope,
-    names: impl IntoIterator<Item = &'a str>,
-) -> usize {
-    names
-        .into_iter()
-        .filter(|name| !name.ends_with('/'))
-        .filter_map(|name| carried_backup_name(envelope.package(), name))
-        .count()
 }
 
 /// Where an import stages the backups it brings for the vault `vault_id`
@@ -273,133 +253,89 @@ pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result
     }
 }
 
-/// Copy each backup the store zip `reader` carries into `staging` (`saves/`
-/// for a save), as the next part of `job`. A zip stays only when it holds a
-/// backup of the vault whose store is `store`; another is removed and logged
-/// by count. Returns how many stayed.
-pub(crate) fn stage_carried_backups<R: Read + Seek>(
-    reader: R,
+/// Copy the backups in `files`, which the vault `source` reads carries, into
+/// `staging` (`saves/`), as the next part of `job`. One that does not copy
+/// whole, or holds no backup of the vault whose store is `store`, is removed
+/// and left out: by now that vault is whole, and no backup costs it. Only a
+/// stop ends the copy. Returns how many stayed.
+pub(super) fn stage_carried_backups<S: VaultSource>(
+    source: &mut S,
+    files: &VaultFiles<S::Place>,
     store: &Path,
     staging: &Path,
     token: &str,
-    mut remaining: u64,
     job: &Job,
 ) -> Result<usize> {
-    let mut archive = ZipArchive::new(reader).map_err(|error| zip_failed(staging, error))?;
-    let Some(envelope) = StoreEnvelope::find(&archive) else {
+    if make_staging(staging, token).is_err() {
         return Ok(0);
-    };
-    let mut started = false;
+    }
+    let saves = staging.join(SAVES_DIR);
+    let mut left = files.backups_max;
     let mut staged = 0usize;
-    let mut left_out = 0usize;
-    let mut buf = vec![0u8; 1024 * 1024];
-    for index in 0..archive.len() {
+    for backup in &files.backups {
         job.ensure_running()?;
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| zip_failed(staging, error))?;
-        if !entry.is_file() {
-            continue;
-        }
-        let name = entry.name().replace('\\', "/");
-        let Some(file) = carried_backup_name(envelope.package(), &name) else {
+        let Some(rest) = left.checked_sub(backup.size) else {
             continue;
         };
-        let dir = staging.join(SAVES_DIR);
-        if !started {
-            ensure_directory(staging.parent().expect("backup container"))?;
-            crate::host_fs::create_dir_private(staging)?;
-            let marker = creating_marker_path(staging);
-            let mut file =
-                match crate::paths::open_nofollow(&marker, crate::paths::NofollowMode::CreateNew) {
-                    Ok(file) => file,
-                    Err(error) => {
-                        let _ = crate::host_fs::remove_dir(staging);
-                        return Err(error.into());
-                    }
-                };
-            if let Err(error) = file
-                .write_all(token.as_bytes())
-                .and_then(|_| file.sync_all())
-            {
-                drop(file);
-                let _ = crate::host_fs::remove_file(&marker);
-                let _ = crate::host_fs::remove_dir(staging);
-                return Err(error.into());
-            }
-            started = true;
-        }
-        ensure_directory(&dir)?;
-        let out = dir.join(file);
-        let mut created = match crate::host_fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&out)
-        {
-            Ok(created) => created,
-            // The archive names the same zip twice.
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                left_out += 1;
-                continue;
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let copied = (|| -> Result<()> {
-            // Discarded entries also cost disk writes. Charge them even when
-            // their inner ZIP does not belong to this vault.
-            let mut left = entry.size();
-            if left > remaining {
-                return Err(zip_failed(&out, "zip expands beyond the archive"));
-            }
-            let room = crate::folder_probe::room_for(&dir, left);
-            if !room.is_ok() {
-                return Err(UprivError::BackupUnavailable(room));
-            }
-            let mut source = job.progress_reader(&mut entry);
-            loop {
-                let read = source
-                    .read(&mut buf)
-                    .map_err(|error| zip_failed(&out, error))?;
-                if read == 0 {
-                    break;
-                }
-                left = left
-                    .checked_sub(read as u64)
-                    .ok_or_else(|| zip_failed(&out, "backup exceeds declared size"))?;
-                remaining -= read as u64;
-                created.write_all(&buf[..read])?;
-            }
-            if left != 0 {
-                return Err(zip_failed(&out, "incomplete backup entry"));
-            }
-            created.flush()?;
-            created.sync_all()?;
-            Ok(())
-        })();
-        drop(created);
-        if let Err(error) = copied {
-            let _ = crate::host_fs::remove_file(&out);
-            return Err(error);
-        }
-        if holds_backup_of(&out, store) {
+        // One that is left out cost its writes too.
+        left = rest;
+        let fits = crate::folder_probe::room_for(&saves, backup.size).is_ok();
+        let path = saves.join(&backup.name);
+        if fits && copy_backup(source, backup, &path, store).unwrap_or(false) {
             staged += 1;
-        } else {
-            crate::host_fs::remove_file(&out)?;
-            left_out += 1;
         }
     }
-    if left_out > 0 {
-        let count = left_out.to_string();
-        log_event(
-            LogLevel::Warn,
-            "import_backups_left_out",
-            &[("count", count.as_str())],
-        );
-    }
-    if started && staged == 0 {
-        remove_staged(staging, token)?;
+    // A stop fails the read it cuts short.
+    job.ensure_running()?;
+    if staged == 0 {
+        let _ = remove_staged(staging, token);
     }
     Ok(staged)
+}
+
+/// Make `staging` and its `saves/`, with the marker that says which import
+/// owns it. What a failure made goes.
+fn make_staging(staging: &Path, token: &str) -> Result<()> {
+    ensure_directory(staging.parent().expect("backup container"))?;
+    crate::host_fs::create_dir_private(staging)?;
+    let marker = creating_marker_path(staging);
+    let made = (|| -> Result<()> {
+        let mut file = crate::paths::open_nofollow(&marker, crate::paths::NofollowMode::CreateNew)?;
+        file.write_all(token.as_bytes())?;
+        file.sync_all()?;
+        crate::host_fs::create_dir_private(staging.join(SAVES_DIR))?;
+        Ok(())
+    })();
+    if made.is_err() {
+        let _ = crate::host_fs::remove_file(&marker);
+        let _ = crate::host_fs::remove_dir(staging);
+    }
+    made
+}
+
+/// Copy `backup` to `path`, a new file, whole and on the disk. Whether it
+/// holds a backup of the vault whose store is `store`; the file goes when it
+/// does not, or when its copy fails.
+fn copy_backup<S: VaultSource>(
+    source: &mut S,
+    backup: &SourceFile<S::Place>,
+    path: &Path,
+    store: &Path,
+) -> std::io::Result<bool> {
+    let mut reader = SizedEntry::new(source.open(backup)?, backup.size);
+    let created = crate::host_fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let mut out = PacedFile::new(created);
+    let mut buf = vec![0u8; ZIP_COPY_BUFFER];
+    let copied =
+        copy_through(&mut reader, &mut out, &mut buf).and_then(|_| out.into_file().sync_all());
+    let holds = copied.is_ok() && holds_backup_of(path, store);
+    if !holds {
+        crate::host_fs::remove_file(path)?;
+    }
+    copied.map(|()| holds)
 }
 
 /// Move what `staging` holds into the vault's backup folder `target`: the
@@ -497,21 +433,16 @@ fn move_free(from: &Path, dir: &Path, file: &str) -> Result<PathBuf> {
     unreachable!("a free name is found before the numbers run out")
 }
 
-fn zip_failed(path: &Path, error: impl std::fmt::Display) -> UprivError {
-    UprivError::VaultStoreInvalid {
-        path: path.to_path_buf(),
-        detail: format!("zip: {error}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use zip::ZipArchive;
+
     use super::*;
     use crate::config::VaultConfig;
-    use crate::test_support::{data_folder_with, test_job_id, FAST_KDF};
+    use crate::test_support::{data_folder_with, dir_bytes, test_job_id, ZipBytes, FAST_KDF};
     use crate::vault::{
-        close_vault, create_vault, export_store_zip, import_store_from_archive_path, list_backups,
-        open_vault, read_import_zip_settings, save_backup_now, StoreExportInclude,
+        close_vault, create_vault, export_store_zip, import_store, list_backups, open_vault,
+        probe_import_zip, save_backup_now, ImportedStore, StoreExportInclude,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -521,6 +452,13 @@ mod tests {
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n"
         ))
         .unwrap()
+    }
+
+    /// Make the vault `id` from the `.zip` at `path`.
+    fn import(root: &DataFolder, id: &str, path: &Path, keep_backups: bool) -> ImportedStore {
+        let config = sample_config(id, id);
+        let source = path.to_str().unwrap();
+        import_store(root, config, source, None, keep_backups, &test_job_id()).unwrap()
     }
 
     /// A vault `notes` with a backup its close wrote and a save, exported
@@ -556,8 +494,8 @@ mod tests {
             assert!(names.contains(&member), "{member} in {names:?}");
         }
         // Still a store copy, and its probe counts what it carries.
-        let read = read_import_zip_settings(&root, zip.to_str().unwrap()).unwrap();
-        assert_eq!(read.backups, 2);
+        let read = probe_import_zip(&root, zip.to_str().unwrap()).unwrap();
+        assert_eq!((read.backups, read.other_items), (2, 0));
         assert_eq!(read.vault_name.as_deref(), Some("Notes"));
 
         let plain = export_store_zip(
@@ -572,70 +510,105 @@ mod tests {
         assert!(!entry_names(&plain)
             .iter()
             .any(|name| name.contains(".upriv-meta")));
-        let read = read_import_zip_settings(&root, plain.to_str().unwrap()).unwrap();
+        let read = probe_import_zip(&root, plain.to_str().unwrap()).unwrap();
         assert_eq!(read.backups, 0);
     }
 
+    /// Import `zip` with its backups as the vault `id`. How many were left
+    /// out, and the file names of those that came in.
+    fn brought(root: &DataFolder, id: &str, zip: &ZipBytes) -> (usize, Vec<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("Notes-upriv.zip");
+        crate::host_fs::write(&path, &zip.0).unwrap();
+        let imported = import(root, id, &path, true);
+        assert_eq!(imported.parts_damaged, 0, "{id}");
+        assert!(!staging_dir(root, id).unwrap().host_exists(), "{id}");
+        open_vault(root, id, PW).unwrap();
+        close_vault(root, id).unwrap();
+        let mut names: Vec<String> = list_backups(root, id)
+            .unwrap()
+            .into_iter()
+            .filter(|backup| backup.saved)
+            .map(|backup| backup.file_name)
+            .collect();
+        names.sort();
+        (imported.backups_left_out, names)
+    }
+
+    /// Whatever is wrong with a backup leaves out that backup, counted, and
+    /// nothing else: the vault and its other backups come in.
     #[test]
-    fn carried_backups_share_the_package_expansion_limit_and_roll_back() {
+    fn a_backup_never_costs_the_vault_or_another_backup() {
         let (_tmp, root) = data_folder_with(&[]);
         let out = tempfile::tempdir().unwrap();
         let zip = exported_with_backups(&root, out.path());
-        let bytes = std::fs::read(&zip).unwrap();
-        let body = vec![0; bytes.len() * 5];
-        let mut writer = zip::ZipWriter::new_append(std::io::Cursor::new(bytes)).unwrap();
-        for name in ["one.zip", "two.zip"] {
-            writer
-                .start_file(
-                    format!("Notes-upriv/upriv-backups/{name}"),
-                    zip::write::FileOptions::default()
-                        .compression_method(zip::CompressionMethod::Deflated),
-                )
-                .unwrap();
-            writer.write_all(&body).unwrap();
-        }
-        let package = writer.finish().unwrap().into_inner();
-        assert!(body.len() < package.len() * 8);
-        assert!(body.len() * 2 > package.len() * 8);
-        std::fs::write(&zip, &package).unwrap();
-        for (id, result) in [
-            (
-                "disk",
-                import_store_from_archive_path(
-                    &root,
-                    sample_config("disk", "Disk"),
-                    zip.to_str().unwrap(),
-                    true,
-                    &test_job_id(),
-                ),
-            ),
-            (
-                "memory",
-                super::super::import::import_store_zip(
-                    &root,
-                    sample_config("memory", "Memory"),
-                    &package,
-                    true,
-                    &test_job_id(),
-                ),
-            ),
+        let zip = ZipBytes(crate::host_fs::read(zip).unwrap());
+        let mut listed = list_backups(&root, "notes").unwrap();
+        listed.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+        let [first, second] = &listed[..] else {
+            panic!("two backups")
+        };
+        let both = [first.file_name.clone(), second.file_name.clone()];
+        let member = |name: &str| format!("Notes-upriv/{CARRIED_BACKUPS_DIR}/{name}");
+        assert_eq!(brought(&root, "whole", &zip), (0, both.to_vec()));
+        for (id, damaged) in [
+            ("flipped", zip.clone().damage(&first.file_name, 200)),
+            ("gone", zip.clone().damage_header(&first.file_name)),
+            ("cut", zip.clone().cut(&first.file_name, 100)),
         ] {
-            assert!(
-                matches!(result, Err(UprivError::VaultStoreInvalid { ref detail, .. }) if detail.contains("zip expands")),
-                "{result:?}"
+            assert_eq!(
+                brought(&root, id, &damaged),
+                (1, vec![both[1].clone()]),
+                "{id}"
             );
-            assert!(!root.vault_dir(id).unwrap().host_exists());
-            assert!(!root.backups_dir(id).unwrap().host_exists());
-            assert!(!staging_dir(&root, id).unwrap().host_exists());
         }
-        import_store_from_archive_path(
-            &root,
-            sample_config("only", "Only"),
-            zip.to_str().unwrap(),
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        // A zip that is no backup, and a backup of another vault.
+        create_vault(&root, sample_config("other", "Other"), PW, FAST_KDF).unwrap();
+        save_backup_now(&root, "other", &test_job_id()).unwrap();
+        let of_another = list_backups(&root, "other").unwrap().remove(0).path;
+        let of_another = crate::host_fs::read(of_another).unwrap();
+        let more = zip.with(
+            |_| true,
+            &[
+                (&member("junk.zip"), b"not a zip"),
+                (&member("other.zip"), &of_another),
+            ],
+        );
+        assert_eq!(brought(&root, "more", &more), (2, both.to_vec()));
+
+        // What the vault leaves of the most its `.zip` may unpack to is the
+        // backups', and one past it stays out. A first one that is no backup
+        // takes its share too.
+        let bodies = listed.iter().map(|backup| {
+            let body = crate::host_fs::read(&backup.path).unwrap();
+            (member(&backup.file_name), body)
+        });
+        let bodies: Vec<(String, Vec<u8>)> = bodies.collect();
+        let junk = member("junk.zip");
+        let padded = zip.with(
+            |name| !name.contains(CARRIED_BACKUPS_DIR),
+            &[
+                (&junk, b"not a zip"),
+                (&bodies[0].0, &bodies[0].1),
+                (&bodies[1].0, &bodies[1].1),
+            ],
+        );
+        let store = dir_bytes(&root.vault_store_dir("notes").unwrap());
+        let notice = Path::new(crate::store::STORE_DANGER_FILE_NAME);
+        let store: usize = store
+            .iter()
+            .filter(|(path, _)| *path != notice)
+            .map(|(_, body)| body.len())
+            .sum();
+        let most = 8 * padded.0.len() - store;
+        let one = most - bodies[0].1.len();
+        let two = one - bodies[1].1.len();
+        for (id, declared, came_in) in [("two", two, 2), ("one", two + 1, 1), ("none", one + 1, 0)]
+        {
+            let zip = padded.clone().declare("junk.zip", declared as u32);
+            let (left_out, names) = brought(&root, id, &zip);
+            assert_eq!((left_out, names.len()), (3 - came_in, came_in), "{id}");
+        }
     }
 
     #[test]
@@ -643,7 +616,6 @@ mod tests {
         let (_tmp, root) = data_folder_with(&[]);
         let out = tempfile::tempdir().unwrap();
         let zip = exported_with_backups(&root, out.path());
-        let path = zip.to_str().unwrap();
 
         let target = root.backups_dir("copy").unwrap();
         let persistence =
@@ -651,14 +623,7 @@ mod tests {
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             assert!(!target.exists() || persistence.is_file());
         })));
-        import_store_from_archive_path(
-            &root,
-            sample_config("copy", "Copy"),
-            path,
-            true,
-            &test_job_id(),
-        )
-        .unwrap();
+        import(&root, "copy", &zip, true);
         crate::paths::observe_atomic_writes(None);
         assert!(!creating_marker_path(&root.backups_dir("copy").unwrap()).exists());
         let brought = list_backups(&root, "copy").unwrap();
@@ -672,14 +637,8 @@ mod tests {
             .unwrap();
         assert!(saved.backups_written.is_empty());
 
-        import_store_from_archive_path(
-            &root,
-            sample_config("bare", "Bare"),
-            path,
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
+        // One the person turned off is not one left out.
+        assert_eq!(import(&root, "bare", &zip, false).backups_left_out, 0);
         assert!(list_backups(&root, "bare").unwrap().is_empty());
         assert!(!root.backups_dir("bare").unwrap().host_exists());
     }
@@ -693,17 +652,10 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let staging = staging_dir(&root, "copy").unwrap();
         std::os::unix::fs::symlink(outside.path(), &staging).unwrap();
-        assert!(import_store_from_archive_path(
-            &root,
-            sample_config("copy", "Copy"),
-            zip.to_str().unwrap(),
-            true,
-            &test_job_id()
-        )
-        .is_err());
+        assert_eq!(import(&root, "copy", &zip, true).backups_left_out, 2);
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
         assert!(staging.is_symlink());
-        assert!(!root.vault_dir("copy").unwrap().host_exists());
+        assert!(!root.backups_dir("copy").unwrap().host_exists());
     }
 
     #[test]
@@ -715,28 +667,12 @@ mod tests {
         std::fs::create_dir(&staging).unwrap();
         let sentinel = staging.join("unrelated");
         std::fs::write(&sentinel, b"keep").unwrap();
-        assert!(crate::vault::import_store_zip(
-            &root,
-            sample_config("copy", "Copy"),
-            b"invalid",
-            false,
-            &test_job_id()
-        )
-        .is_err());
+        let config = sample_config("copy", "Copy");
+        let refused =
+            super::super::import::import_store_zip(&root, config, b"invalid", true, &test_job_id());
+        assert!(refused.is_err());
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
-        let import = |keep| {
-            import_store_from_archive_path(
-                &root,
-                sample_config("copy", "Copy"),
-                zip.to_str().unwrap(),
-                keep,
-                &test_job_id(),
-            )
-        };
-        assert!(import(true).is_err());
-        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
-        assert!(!root.vault_dir("copy").unwrap().host_exists());
-        import(false).unwrap();
+        assert_eq!(import(&root, "copy", &zip, true).backups_left_out, 2);
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
         assert!(!root.backups_dir("copy").unwrap().host_exists());
     }
@@ -805,43 +741,6 @@ mod tests {
     }
 
     #[test]
-    fn a_zip_that_holds_no_backup_of_the_vault_is_left_out() {
-        let (_tmp, root) = data_folder_with(&[]);
-        let out = tempfile::tempdir().unwrap();
-        let zip = exported_with_backups(&root, out.path());
-        // The same export with one more zip, which holds no backup.
-        let tampered = out.path().join("tampered.zip");
-        {
-            let mut source = ZipArchive::new(crate::host_fs::File::open(&zip).unwrap()).unwrap();
-            let mut writer = zip::ZipWriter::new(std::fs::File::create(&tampered).unwrap());
-            for index in 0..source.len() {
-                writer
-                    .raw_copy_file(source.by_index(index).unwrap())
-                    .unwrap();
-            }
-            writer
-                .start_file(
-                    "Notes-upriv/upriv-backups/junk.zip",
-                    zip::write::FileOptions::default(),
-                )
-                .unwrap();
-            writer.write_all(b"not a zip").unwrap();
-            writer.finish().unwrap();
-        }
-        import_store_from_archive_path(
-            &root,
-            sample_config("copy", "Copy"),
-            tampered.to_str().unwrap(),
-            true,
-            &test_job_id(),
-        )
-        .unwrap();
-        let folder = root.backups_dir("copy").unwrap();
-        assert!(!folder.join("saves/junk.zip").host_exists());
-        assert_eq!(list_backups(&root, "copy").unwrap().len(), 2);
-    }
-
-    #[test]
     fn a_stopped_import_leaves_no_vault_and_no_backup_behind() {
         let (_tmp, root) = data_folder_with(&[]);
         let out = tempfile::tempdir().unwrap();
@@ -851,13 +750,8 @@ mod tests {
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             let _ = crate::session::stop_job(&stopping);
         })));
-        let imported = import_store_from_archive_path(
-            &root,
-            sample_config("copy", "Copy"),
-            zip.to_str().unwrap(),
-            true,
-            &id,
-        );
+        let config = sample_config("copy", "Copy");
+        let imported = import_store(&root, config, zip.to_str().unwrap(), None, true, &id);
         crate::paths::observe_atomic_writes(None);
         assert!(
             matches!(imported, Err(UprivError::JobStopped)),
@@ -866,29 +760,6 @@ mod tests {
         assert!(!root.vault_dir("copy").unwrap().host_exists());
         assert!(!root.backups_dir("copy").unwrap().host_exists());
         assert!(!staging_dir(&root, "copy").unwrap().host_exists());
-    }
-
-    #[test]
-    fn carried_backups_are_flat_portable_zip_names() {
-        let package = Package::new("Notes", "notes");
-        let carried_backup_name = |name: &str| {
-            super::carried_backup_name(&package, &format!("Notes/{name}")).map(str::to_owned)
-        };
-        assert_eq!(
-            carried_backup_name("upriv-backups/Trip.zip").as_deref(),
-            Some("Trip.zip")
-        );
-        for refused in [
-            "upriv-backups/",
-            "upriv-backups/notes.txt",
-            "upriv-backups/deeper/notes.zip",
-            "upriv-backups/saves/deeper/notes.zip",
-            "upriv-backups/CON.zip",
-            "config.toml",
-            "upriv-backup.json",
-        ] {
-            assert_eq!(carried_backup_name(refused), None, "{refused}");
-        }
     }
 
     #[test]

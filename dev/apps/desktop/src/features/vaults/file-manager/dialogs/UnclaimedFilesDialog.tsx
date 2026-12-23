@@ -1,6 +1,6 @@
 import { type ReactNode, memo, useId } from "react";
 import { Icon, type IconName } from "@/components/icons";
-import { Button, IconButton, Modal } from "@/components/ui";
+import { Button, IconButton, Modal, PathLine } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useRevealWhen } from "@/hooks/useRevealWhen";
 import {
@@ -296,12 +296,10 @@ const UnclaimedRow = memo(function UnclaimedRow({
             {file ? fileBaseName(file.path) : t("modal.file_manager.unclaimed.piece")}
           </p>
           {file ? (
-            <p
-              className="mt-0.5 truncate text-xs text-on-surface-variant"
-              title={getParentPath(file.path)}
-            >
-              {getParentPath(file.path)}
-            </p>
+            <PathLine
+              path={getParentPath(file.path)}
+              className="mt-0.5 text-xs text-on-surface-variant"
+            />
           ) : null}
           <p className="mt-0.5 text-xs text-on-surface-variant">
             {file

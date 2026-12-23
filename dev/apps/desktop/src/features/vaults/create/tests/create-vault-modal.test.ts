@@ -75,13 +75,21 @@ afterEach(() => {
 });
 
 describe("CreateVaultModal footer", () => {
-  it("shows a weak password's notice on the first press and creates on the next", async () => {
+  it.each([
+    ["a weak password", "password1", NOTICE],
+    [
+      "a password that ends with a space",
+      "the quiet river behind us ",
+      "password_weakness.edge_space",
+    ],
+  ])("shows the notice of %s on the first press and creates on the next", async (...row) => {
+    const [, password, notice] = row;
     const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
-    const onCreate = await openWizard("password1");
-    expect(screen.queryByText(NOTICE)).toBeNull();
+    const onCreate = await openWizard(password);
+    expect(screen.queryByText(notice)).toBeNull();
 
     fireEvent.click(screen.getByText(CREATE));
-    expect(screen.getByText(NOTICE)).toBeTruthy();
+    expect(screen.getByText(notice)).toBeTruthy();
     expect(onCreate).not.toHaveBeenCalled();
 
     now.mockReturnValue(10_000 + ROW_ROLE_GUARD_MS);

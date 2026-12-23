@@ -1,46 +1,40 @@
-import type { EmbeddedVaultSettings } from "../../domain/vault-create/applyEmbeddedVaultSettings";
-import type { ImportZipClassification } from "../../domain/vault-create/zipClassification";
+import type { ImportClassification } from "../../domain/vault-create/importClassification";
+import type {
+  CreateVaultImportKind,
+  CreateVaultImportShape,
+} from "../../domain/vault-create/types";
 
-export interface ImportPackageProbe {
-  ok: boolean;
-  embedded: EmbeddedVaultSettings | null;
-  /**
-   * The name the new vault takes: the name the `.7z`'s settings hold, as the
-   * person typed it, or else its package's vault folder, the id of the vault
-   * it came from.
-   */
-  vaultName: string | null;
-  /** The settings the `.7z` carries are a newer Upriv's, so `embedded` is `null`. */
-  settingsTooNew: boolean;
+/** What the person chose to import, on its way to the look inside it. */
+export interface ImportPackageFile {
+  path: string;
+  fileName: string;
+  kind: CreateVaultImportKind;
+  shape: CreateVaultImportShape;
 }
 
-/** A probe that read nothing from the file: a zip, whose settings come with its own read. */
-export const NO_IMPORT_PACKAGE_PROBE: Omit<ImportPackageProbe, "ok"> = {
-  embedded: null,
-  vaultName: null,
-  settingsTooNew: false,
-};
-
-/** Create-vault wizard platform hooks (import package probe). */
+/** Create-vault wizard platform hooks: the pickers, and the look into what was chosen. */
 export interface CreateVaultService {
   /**
-   * `ok: false` is a wrong password — probing is not an error path. A `.7z`
-   * test runs as the job `job`: a stop rejects with `job_stopped`.
+   * Whether `password` opens the `.7z` at `path`, and what the file holds. An
+   * empty one opens a `.7z` that has none. `null` is a wrong password:
+   * testing one is not an error path. Runs as the job `job`, with no time
+   * limit: a stop rejects with `job_stopped`.
    */
   testImportPackagePassword(
     password: string,
-    importFile: { path: string; fileName: string; kind?: "file" | "backup" } | undefined,
+    path: string,
     job: string,
-  ): Promise<ImportPackageProbe>;
+  ): Promise<ImportClassification | null>;
   /**
-   * Classify a `.zip` (store copy vs documents) and read store settings.
-   * `null` means the archive could not be classified.
+   * Look into a chosen `.zip`, backup, or folder: a vault or ordinary files,
+   * and the settings it carries. A folder is looked into as the job `job`,
+   * with no time limit. Rejects when core cannot say (`import_archive_invalid`
+   * for a `.zip` it cannot open).
    */
-  readImportPackageSettings(importFile: {
-    path: string;
-    fileName: string;
-    kind?: "file" | "backup";
-  }): Promise<ImportZipClassification | null>;
+  readImportPackageSettings(
+    importFile: ImportPackageFile,
+    job: string,
+  ): Promise<ImportClassification>;
   /**
    * File picker, titled `title` where the system shows a title (desktop).
    * Resolves `null` when the user cancels.

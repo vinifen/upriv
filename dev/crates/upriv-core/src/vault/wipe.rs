@@ -215,16 +215,9 @@ fn erase_replaced(store_dir: &Path, replaced: Vec<(crate::paths::Replaced, CopyP
             Err(_) => kept += 1,
         }
     }
-    let local: Vec<&std::fs::File> = written
-        .iter()
-        .filter_map(|(file, _)| file.as_local())
-        .collect();
-    let durable = make_durable(&local).is_ok()
-        && written
-            .iter()
-            .filter(|(file, _)| file.as_local().is_none())
-            .all(|(file, _)| file.sync_all().is_ok());
-    if durable {
+    let durable =
+        flush_remote(written.iter().map(|(file, _)| file)).and_then(|local| make_durable(&local));
+    if durable.is_ok() {
         for (file, aside) in written {
             drop(file);
             if let Some(aside) = aside {
@@ -391,6 +384,36 @@ fn overwrite_ranges(
         file.flush_to_disk()?;
     }
     Ok(())
+}
+
+/// The local files of `files`. One a storage-access folder holds is flushed
+/// here, on its own.
+pub(crate) fn flush_remote<'f>(
+    files: impl IntoIterator<Item = &'f fs::File>,
+) -> io::Result<Vec<&'f std::fs::File>> {
+    let mut local = Vec::new();
+    for file in files {
+        match file.as_local() {
+            Some(file) => local.push(file),
+            None => file.sync_all()?,
+        }
+    }
+    Ok(local)
+}
+
+/// Files just made, whole on the disk. [`make_durable`] is for bytes written
+/// over others: on Linux it may leave where a new file keeps its bytes to a
+/// flush of that file. Every file's bytes go to the drive first, so each of
+/// those flushes has little left to wait for.
+pub(crate) fn make_new_files_durable(files: &[fs::File]) -> io::Result<()> {
+    let local = flush_remote(files)?;
+    #[cfg(target_os = "linux")]
+    {
+        local.iter().try_for_each(|file| write_out(file))?;
+        local.iter().try_for_each(|file| file.sync_all())
+    }
+    #[cfg(not(target_os = "linux"))]
+    make_durable(&local)
 }
 
 /// Every file's overwrite on the disk, with one flush of the drive's cache

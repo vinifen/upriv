@@ -8,7 +8,7 @@
 - Until `1.0.0`, the `.upriv/` on-disk layout and store format are not frozen and no migration code is kept; people move their vaults across a breaking change with a portable `.7z` or a plain-text `.zip`.
 - Android releases: keep `versionName` synced with `VERSION`, and always bump the integer `expo.android.versionCode` in `dev/apps/mobile/app.json` monotonically for every published APK (`expo prebuild` writes it into the generated `android/`).
 
-**Last reviewed:** 2026-12-18 (Electron 45.8.2, electron-builder 26.18.0, `@electron/fuses` 1.8.0; Vite 6.4.6, `@vitejs/plugin-react` 4.7.0, PostCSS 8.5.34, `fflate` 0.8.3; every npm package pinned exact; the Linux packages built with zig and `cargo-zigbuild` on a glibc 2.28 floor.)
+**Last reviewed:** 2026-12-22 (Electron 45.8.2, electron-builder 26.18.0, `@electron/fuses` 1.8.0; Vite 6.4.6, `@vitejs/plugin-react` 4.7.0, PostCSS 8.5.34, `fflate` 0.8.3; every npm package pinned exact; the Linux packages built with zig and `cargo-zigbuild` on a glibc 2.28 floor.)
 
 ## System
 
@@ -33,7 +33,6 @@
 | `tailwindcss` | **3.4.17** | Styling (v3 = long-term docs/tooling) |
 | `postcss` | **8.5.34** | CSS pipeline |
 | `fflate` | **0.8.3** | The zip of log files the Logs window downloads (`zipSync` only); the phone pins the same for its share |
-| `autoprefixer` | **10.4.21** | CSS pipeline |
 | `electron` | **45.8.2** | Desktop shell (Chromium 156, embedded Node 24.24.0) |
 | `electron-builder` | **26.18.0** | AppImage / `.deb` / NSIS / DMG packaging; the AppImage toolset pinned to `0.0.0` (`build.toolsets.appimage`) |
 | `@electron/fuses` | **1.8.0** | Flips Electron's fuses in `scripts/afterPack.cjs` (`RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments` off) |
@@ -66,10 +65,8 @@
 | `react-native` | **0.76.9** | Default RN for Expo SDK 52 |
 | `expo-dev-client` | **5.0.20** | Custom native module / `libupriv_ffi.so` (not Expo Go) |
 | `upriv-core` (local Expo module) | `file:./modules/upriv-core` | UniFFI Kotlin → `invoke` / `appVersion` |
-| `expo-status-bar` | **2.0.1** | Status bar API |
 | `expo-keep-awake` | **14.0.3** | Keeps the phone awake while a job runs or a vault closes (`useKeepAwakeWhile`); the version Expo 52 ships |
 | `react-native-safe-area-context` | **4.12.0** | Safe areas |
-| `react-native-screens` | **4.4.0** | Native screen primitives |
 | `typescript` | **5.7.3** | Same as desktop |
 | `@types/react` | **18.3.18** | Types for React 18 |
 | `babel-preset-expo` | **12.0.12** | Matches SDK 52 |

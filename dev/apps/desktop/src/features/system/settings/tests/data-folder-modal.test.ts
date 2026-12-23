@@ -13,6 +13,7 @@ import {
 } from "@upriv/shared";
 import { DataFolderDeleteProvider, type DataFolderExportJob } from "@upriv/shared/react";
 import type { DataFolderExportControls } from "@/features/system/data-folder-export";
+import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { pressStop } from "@/lib/tests/pressStop";
 import { DataFolderModal } from "../DataFolderModal";
 
@@ -212,11 +213,15 @@ const IN_USE: DataFolderExportTarget = { row: null, inUse: true };
 const OTHER: DataFolderExportTarget = { row: 1, inUse: false };
 const ALL: DataFolderExportInclude = { backups: "none" as const, logs: false };
 
-/** Opens a choice's ⋯ menu (Default first, then the rows) and picks Export. */
-async function openExport(index: 0 | 1) {
+/** Opens a choice's ⋯ menu (Default first, then the rows). */
+async function openChoiceMenu(index: 0 | 1) {
   await screen.findByText(ROW_TITLE);
   await waitFor(() => expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2));
   fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[index]);
+}
+
+async function openExport(index: 0 | 1) {
+  await openChoiceMenu(index);
   fireEvent.click(menuItem(EXPORT));
 }
 
@@ -228,6 +233,41 @@ function menuItem(label: string): HTMLButtonElement {
 function exportButton(): HTMLButtonElement {
   return screen.getByRole("button", { name: "modal.data_folder_export.confirm" });
 }
+
+describe("the ⋯ menu of a data folder", () => {
+  /** The open menu's entries, top to bottom. */
+  function entries(): (string | null)[] {
+    return [...document.querySelectorAll("[role^=menuitem]")].map((entry) => entry.textContent);
+  }
+
+  it("keeps what takes a row away, and Copy path, under More options", async () => {
+    show(controls());
+    await openChoiceMenu(1);
+    const first = [
+      "folder_list.action.edit",
+      "action.open_folder",
+      "folder_list.action.move_up",
+      "folder_list.action.move_down",
+      EXPORT,
+    ];
+    expect(entries()).toEqual([...first, "app.menu.more"]);
+    pressMoreOptions();
+    expect(entries()).toEqual([
+      ...first,
+      "folder_list.action.copy_path",
+      "folder_list.action.delete",
+      "modal.data_folder_delete.action",
+    ]);
+  });
+
+  it("shows Export copy on Default, and its delete under More options", async () => {
+    show(controls());
+    await openChoiceMenu(0);
+    expect(entries()).toEqual([EXPORT, "app.menu.more"]);
+    pressMoreOptions();
+    expect(entries()).toEqual([EXPORT, "modal.data_folder_delete.action"]);
+  });
+});
 
 describe("DataFolderModal export", () => {
   it("gives the nested export its own action without Apply", async () => {

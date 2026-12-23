@@ -1,53 +1,29 @@
-import {
-  importZipClassificationFromProbe,
-  NO_IMPORT_PACKAGE_PROBE,
-  type CreateVaultService,
-} from "@upriv/shared";
+import { fileNameOfPath, type CreateVaultService } from "@upriv/shared";
+import { BRIDGE_ERROR_CODES, RpcError } from "@/lib/errors";
 import { rpcPickDirectory, rpcPickFile, rpcVaultImportProbe } from "@/lib/rpc";
 
-/** Desktop create-vault import picker + archive probe. */
+/** What a picker chose, with its name; a drive chosen whole is named by its letter. */
+function chosen(path: string | null): { path: string; fileName: string } | null {
+  return path ? { path, fileName: fileNameOfPath(path) } : null;
+}
+
+/** Desktop create-vault pickers, and the look into what they chose. */
 export const desktopCreateVaultService: CreateVaultService = {
-  async selectImportPackageForProbe(title) {
-    const path = await rpcPickFile({ title });
-    if (!path) return null;
-    const fileName = path.split(/[/\\]/).pop() ?? path;
-    return { path, fileName };
-  },
+  selectImportPackageForProbe: async (title) => chosen(await rpcPickFile({ title })),
 
-  async selectImportFolder(title) {
-    const path = await rpcPickDirectory(null, title);
-    if (!path) return null;
-    const fileName = path.split(/[/\\]/).pop() ?? path;
-    return { path, fileName };
-  },
+  selectImportFolder: async (title) => chosen(await rpcPickDirectory(null, title)),
 
-  async testImportPackagePassword(password, importFile, job) {
-    if (!importFile?.path) return { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
-    if (importFile.kind === "backup" || importFile.fileName.toLowerCase().endsWith(".zip")) {
-      return { ...NO_IMPORT_PACKAGE_PROBE, ok: true };
-    }
-    const probed = await rpcVaultImportProbe({
-      archivePath: importFile.path,
-      archivePassword: password,
-      kind: "seven_zip",
-      job,
-    });
-    return probed.ok
-      ? {
-          ok: true,
-          embedded: probed.embedded,
-          vaultName: probed.vaultName,
-          settingsTooNew: probed.settingsTooNew,
-        }
-      : { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
-  },
+  testImportPackagePassword: (password, path, job) =>
+    rpcVaultImportProbe({ kind: "seven_zip", archivePath: path, archivePassword: password, job }),
 
-  async readImportPackageSettings(importFile) {
-    if (!importFile.path.trim()) return null;
-    const probed = await rpcVaultImportProbe({
-      archivePath: importFile.path,
-      kind: "store_zip",
-    });
-    return importZipClassificationFromProbe(probed);
+  async readImportPackageSettings({ path, fileName, shape }, job) {
+    const found = await rpcVaultImportProbe(
+      shape === "directory"
+        ? { kind: "folder", archivePath: path, name: fileName, job }
+        : { kind: "zip", archivePath: path },
+    );
+    // Only a `.7z` has a password to get wrong.
+    if (!found) throw new RpcError(BRIDGE_ERROR_CODES.INVALID_RESPONSE, "vault_import_probe");
+    return found;
   },
 };

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import {
   parseBackupDeleteOutcome,
+  parseBackupDestinations,
   parseBackupEntry,
   parseBackupListing,
   parseBackupWritten,
@@ -115,6 +116,35 @@ describe("parseBackupListing", () => {
     expect(room({ units: -1, bytes: 227 })).toBeNull();
     expect(room({ units: 1.5, bytes: 227 })).toBeNull();
     expect(room({ units: 12 })).toBeNull();
+  });
+});
+
+describe("parseBackupDestinations", () => {
+  const ROW = {
+    path: "/mnt/usb/upriv-notes-backups",
+    choice: { kind: "row", number: 2, name: "USB" },
+    folder: "/mnt/usb",
+  };
+
+  it("keeps each folder with the choice that names it", () => {
+    const fixed = {
+      path: "/home/ana/Upriv/upriv-backups/notes",
+      choice: { kind: "fixed", choice: "default_path" },
+    };
+    expect(parseBackupDestinations([ROW, { ...fixed, folder: null }])).toEqual([
+      ROW,
+      { ...fixed, folder: null },
+    ]);
+    expect(parseBackupDestinations([])).toEqual([]);
+  });
+
+  it("refuses an answer that is no list, or a folder without a path or a choice", () => {
+    for (const raw of [null, { path: ROW.path }, [ROW.path], [{ ...ROW, path: "" }]]) {
+      expect(() => parseBackupDestinations(raw)).toThrow(RpcError);
+    }
+    expect(() => parseBackupDestinations([{ ...ROW, choice: { kind: "sideways" } }])).toThrow(
+      RpcError,
+    );
   });
 });
 

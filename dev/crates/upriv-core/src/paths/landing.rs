@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::host_fs::HostFsQuery;
 
-use super::UPRIV_DIR_REL;
+use super::UPRIV_DIR_NAME;
 
 /// The folder Upriv makes for a data folder.
 pub const UPRIV_FOLDER: &str = "Upriv";
@@ -202,7 +202,7 @@ pub fn folder_name(path: &Path) -> Option<&str> {
 /// stays [`super::content_of`]'s question. A `dir` that is gone, or is no
 /// folder, holds none.
 fn holds_upriv(dir: &Path) -> io::Result<bool> {
-    match crate::host_fs::entry_kind(&dir.join(UPRIV_DIR_REL)) {
+    match crate::host_fs::entry_kind(&dir.join(UPRIV_DIR_NAME)) {
         Ok(_) => Ok(true),
         Err(error) if is_gone(&error) => Ok(false),
         Err(error) => Err(error),

@@ -77,6 +77,7 @@ import {
   useVaultUnclaimed,
   useExplorerSearchResults,
 } from "@upriv/shared/react";
+import { nativePickedTrees } from "@/platform/native/pickedTrees";
 import { useJobService, useVaultFileSystemService, useVaultService } from "@/platform/services";
 import { rpcImportContentUri } from "@/lib/rpc";
 import { useTranslation } from "@/i18n";
@@ -873,6 +874,8 @@ export function useVaultFileManager({
         throw error;
       }
       if (!grant) return;
+      // Let go by `finishMobileImportSession`, whichever way the import ends.
+      nativePickedTrees.hold(grant.directoryUri);
       const sessionId = beginImportSession();
       const signal = importAbortRef.current.signal;
       setPendingImports((prev) =>

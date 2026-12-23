@@ -5,7 +5,6 @@ import type { I18nKey } from "../../../i18n/catalog";
 import { interpolate } from "../../../i18n/interpolate";
 import type { I18nParams } from "../../../i18n/types";
 import {
-  createVaultChoosesStoreSettings,
   DEFAULT_KDF_COST,
   formatKdfMemory,
   KDF_MEMORY_OTHER_START,
@@ -143,68 +142,5 @@ describe("the Memory to unlock radios", () => {
       expect(KDF_MEMORY_RADIO_META[mib].descKey).toBe(range.text.key);
       expect(KDF_MEMORY_RADIO_META[mib].badge).toBe(range.badge);
     }
-  });
-});
-
-describe("createVaultChoosesStoreSettings", () => {
-  it("lets scratch, a documents .zip, and .7z import choose what a new store is sealed with", () => {
-    expect(createVaultChoosesStoreSettings({ source: "scratch", importFileName: "" })).toBe(true);
-    expect(
-      createVaultChoosesStoreSettings({
-        source: "import",
-        importFileName: "Notes.zip",
-        zipLayout: "files",
-      }),
-    ).toBe(true);
-    expect(createVaultChoosesStoreSettings({ source: "import", importFileName: "Notes.7z" })).toBe(
-      true,
-    );
-    expect(createVaultChoosesStoreSettings({ source: "import", importFileName: "" })).toBe(true);
-  });
-
-  it("keeps what a Upriv .zip's store already holds, and waits while a .zip is read", () => {
-    expect(
-      createVaultChoosesStoreSettings({
-        source: "import",
-        importFileName: "Notes.upriv.zip",
-        zipLayout: "store",
-      }),
-    ).toBe(false);
-    expect(createVaultChoosesStoreSettings({ source: "import", importFileName: "Notes.zip" })).toBe(
-      false,
-    );
-  });
-
-  it("keeps a backup's store as it is, not a file that merely lives under backups/", () => {
-    expect(
-      createVaultChoosesStoreSettings({
-        source: "import",
-        importKind: "backup",
-        importFileName: "20260528120000-cold-storage.zip",
-        importFilePath: "backup:cold-storage/20260528120000-cold-storage.zip",
-      }),
-    ).toBe(false);
-    expect(
-      createVaultChoosesStoreSettings({
-        source: "import",
-        importFileName: "Notes.7z",
-        importFilePath: "backup:cold-storage/Notes.7z",
-      }),
-    ).toBe(true);
-    expect(
-      createVaultChoosesStoreSettings({
-        source: "import",
-        importFileName: "Notes.7z",
-        importFilePath: "backup:notes/Notes.7z",
-      }),
-    ).toBe(true);
-    expect(
-      createVaultChoosesStoreSettings({
-        source: "import",
-        importFileName: "Notes.zip",
-        importFilePath: "backup:notes/Notes.zip",
-        zipLayout: "files",
-      }),
-    ).toBe(true);
   });
 });

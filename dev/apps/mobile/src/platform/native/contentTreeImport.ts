@@ -1,32 +1,34 @@
-import { safReleaseImportTree } from "@/platform/native/safDataFolder";
+import { isSafContentUri } from "@upriv/shared";
+import { listGrantedImportFolder } from "@/features/vaults/file-manager/lib/osFileImport";
 import {
   contentTreeFromFolderPick,
   contentTreeFromPickedFile,
-  createContentTreeRegistry,
   importContentTree,
   type ContentImportTree,
   type ContentTreeImportIo,
 } from "./contentTreePlan";
-import { releaseImportCache, retainsImportCache } from "./importCache";
+import { releaseImportCache } from "./importCache";
+import { nativePickedTrees } from "./pickedTrees";
 
 export {
-  contentTreeFromFolderPick,
   contentTreeFromPickedFile,
   importContentTree,
   type ContentImportTree,
   type ContentTreeImportIo,
 };
 
-const registry = createContentTreeRegistry();
-const claimedByVault = new Map<string, ContentImportTree>();
-const pendingListings = new Map<string, Promise<ContentImportTree>>();
-const cancelledListings = new Set<string>();
-const listingErrors = new Map<string, unknown>();
+/** The documents of what the create window chose. */
+interface Listing {
+  tree: Promise<ContentImportTree>;
+  failed: boolean;
+}
+
+/** What the create window chose, by its path, until a create takes it or the window drops it. */
+const listings = new Map<string, Listing>();
 const listingListeners = new Set<() => void>();
 
-function notifyListingListeners(): void {
-  for (const listener of listingListeners) listener();
-}
+/** What each create took from the window, by its vault's id, until that create ends. */
+const claims = new Map<string, { path: string; tree?: Promise<ContentImportTree> }>();
 
 /** The new vaults a picked folder's import fills: made, with their files going in. */
 let fillingVaults: readonly string[] = [];
@@ -54,9 +56,30 @@ export function setContentImportFilling(vaultId: string, on: boolean): void {
   for (const listener of [...fillingListeners]) listener();
 }
 
-/** Error from a folder listing that already finished, keyed by the grant URI. */
-export function importFolderListingError(path: string): unknown | undefined {
-  return listingErrors.get(path.trim());
+/** The chosen file is one document, with nothing to list. */
+export function rememberContentTree(tree: ContentImportTree): void {
+  listings.set(tree.directoryUri, { tree: Promise.resolve(tree), failed: false });
+}
+
+/**
+ * List the chosen folder at `path`, once, while the window is still open: the
+ * create that copies its files waits for it, and a folder that cannot be
+ * listed is told there.
+ */
+export function startContentTreeListing(path: string, folderName: string): void {
+  if (!isSafContentUri(path) || listings.has(path)) return;
+  const tree = listGrantedImportFolder(path, folderName, true).then(contentTreeFromFolderPick);
+  const listing: Listing = { tree, failed: false };
+  listings.set(path, listing);
+  tree.catch(() => {
+    listing.failed = true;
+    for (const listener of [...listingListeners]) listener();
+  });
+}
+
+/** The chosen folder at `path` could not be listed. */
+export function importFolderListingFailed(path: string): boolean {
+  return listings.get(path)?.failed === true;
 }
 
 export function subscribeImportFolderListing(listener: () => void): () => void {
@@ -66,115 +89,36 @@ export function subscribeImportFolderListing(listener: () => void): () => void {
   };
 }
 
-export function rememberContentTree(tree: ContentImportTree): void {
-  registry.remember(tree);
+/** The create of `vaultId` takes what the window chose at `path`, and lets it go when it ends. */
+export function claimPendingImport(vaultId: string, path: string): void {
+  claims.set(vaultId, { path, tree: listings.get(path)?.tree });
+  listings.delete(path);
 }
 
-/**
- * Index a picked folder after the wizard already shows its path.
- * Create waits on this promise. Cancel drops the result.
- */
-export function startContentTreeListing(
-  directoryUri: string,
-  load: () => Promise<ContentImportTree>,
-): void {
-  const key = directoryUri.trim();
-  if (!key) return;
-  cancelledListings.delete(key);
-  listingErrors.delete(key);
-  notifyListingListeners();
-  const current: { job?: Promise<ContentImportTree> } = {};
-  const job = load().then((tree) => {
-    if (cancelledListings.has(key)) {
-      safReleaseImportTree(key);
-      return tree;
-    }
-    // A newer pick replaced this job. Do not publish its tree or its error.
-    if (pendingListings.get(key) !== current.job) return tree;
-    registry.remember(tree);
-    listingErrors.delete(key);
-    notifyListingListeners();
-    return tree;
-  });
-  current.job = job;
-  pendingListings.set(key, job);
-  void job.then(
-    () => undefined,
-    (error: unknown) => {
-      if (cancelledListings.has(key)) return;
-      if (pendingListings.get(key) !== current.job) return;
-      listingErrors.set(key, error);
-      notifyListingListeners();
-    },
-  );
-  void job.finally(() => {
-    if (pendingListings.get(key) === job) pendingListings.delete(key);
-  });
+/** The documents the create of `vaultId` copies in, once they are listed. */
+export function contentTreeClaimedForCreate(
+  vaultId: string,
+): Promise<ContentImportTree> | undefined {
+  return claims.get(vaultId)?.tree;
 }
 
-export function cancelContentTreeListing(path: string): void {
-  const key = path.trim();
-  if (!key) return;
-  cancelledListings.add(key);
-  pendingListings.delete(key);
-  listingErrors.delete(key);
-  notifyListingListeners();
+/** The create of `vaultId` ended, or never ran. Later calls for it do nothing. */
+export function releaseClaimedImport(vaultId: string): void {
+  const claim = claims.get(vaultId);
+  if (!claim) return;
+  claims.delete(vaultId);
+  letGo(claim.path);
 }
 
-function hasContentTree(path: string): boolean {
-  return registry.has(path);
+/** The window dropped its choice at `path`: something else was chosen, or it closed with no create. */
+export function releasePendingImport(path: string): void {
+  listings.delete(path);
+  letGo(path);
 }
 
-export async function claimContentTreeForCreate(vaultId: string, path: string): Promise<void> {
-  const key = path.trim();
-  const pending = key ? pendingListings.get(key) : undefined;
-  if (pending) await pending;
-  const failed = key ? listingErrors.get(key) : undefined;
-  if (failed) throw failed;
-  if (key && cancelledListings.has(key)) return;
-  const id = vaultId.trim();
-  if (!id) return;
-  const tree = registry.takeForJob(path);
-  if (!tree) return;
-  const previous = claimedByVault.get(id);
-  claimedByVault.set(id, tree);
-  if (previous && previous !== tree) releaseContentJob(previous);
-}
-
-export function contentTreeClaimedForCreate(vaultId: string): ContentImportTree | undefined {
-  return claimedByVault.get(vaultId.trim());
-}
-
-/**
- * Cancel the wizard's pick. A job that already took the listing keeps the permission.
- * `true` when this call dropped the wizard's listing.
- */
-export function releaseContentTree(path: string): boolean {
-  if (!registry.releaseWizard(path)) return false;
-  safReleaseImportTree(path.trim());
-  return true;
-}
-
-/** The creating job finished reading this listing. */
-export function releaseContentJob(tree: ContentImportTree): void {
-  for (const [id, claimed] of claimedByVault) {
-    if (claimed === tree) claimedByVault.delete(id);
-  }
-  if (!registry.releaseJob(tree)) return;
-  safReleaseImportTree(tree.directoryUri);
-}
-
-/**
- * True while create still needs this listing (one still running included,
- * which the create's claim waits for) or its cache copy.
- */
-export function retainsPendingImport(path: string): boolean {
-  return pendingListings.has(path.trim()) || hasContentTree(path) || retainsImportCache(path);
-}
-
-/** Release a cancelled pick: listing permission, then one cache copy. */
-export function releasePendingImport(path: string): Promise<void> {
-  cancelContentTreeListing(path);
-  releaseContentTree(path);
-  return releaseImportCache(path);
+/** Let one pick go: its hold on the picked folder, or its copy in the app's cache. */
+function letGo(path: string): void {
+  nativePickedTrees.release(path);
+  // A copy that cannot be deleted goes when the system clears the app's cache.
+  void releaseImportCache(path).catch(() => undefined);
 }

@@ -2,12 +2,8 @@ export { Button } from "./Button";
 export { Checkbox } from "./Checkbox";
 export { IconButton } from "./IconButton";
 export { MenuActionItem } from "./MenuActionItem";
-export {
-  DropdownPanel,
-  MenuGroupLabel,
-  useDropdownPanelClose,
-  type DropdownPanelHandle,
-} from "./DropdownPanel";
+export { MenuMoreOptions } from "./MenuMoreOptions";
+export { DropdownPanel, MenuGroupLabel, type DropdownPanelHandle } from "./DropdownPanel";
 export { DropdownOverlayProvider } from "./DropdownOverlayHost";
 export { Modal, useModalPanelMaxHeight, type ModalProps, type ModalPanelClassName } from "./Modal";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";

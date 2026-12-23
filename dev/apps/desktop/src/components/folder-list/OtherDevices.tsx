@@ -184,6 +184,7 @@ function OtherDevice<F extends string>({
       label: t("folder_list.action.remove_device"),
       icon: <Icon name="trash" size={16} />,
       danger: true,
+      more: true,
       onSelect: () => {
         setEditing(null);
         onChange(removeGroup(groups, id));
@@ -192,17 +193,6 @@ function OtherDevice<F extends string>({
   ];
 
   const rowItems = (row: FolderRow, index: number): DropdownMenuItem[] => [
-    // A phone's folder is a storage-access address no app can use as text.
-    ...(!phone && copyPath(row.path)
-      ? [
-          {
-            id: "copy_path",
-            label: t("folder_list.action.copy_path"),
-            icon: <Icon name="copy" size={16} />,
-            onSelect: () => onCopyPath(row.path),
-          },
-        ]
-      : []),
     {
       id: "edit",
       label: t("folder_list.action.edit"),
@@ -224,11 +214,24 @@ function OtherDevice<F extends string>({
       disabled: index === group.rows.length - 1,
       onSelect: () => onChange(moveRow(groups, id, row.number, 1, policy)),
     },
+    // A phone's folder is a storage-access address no app can use as text.
+    ...(!phone && copyPath(row.path)
+      ? [
+          {
+            id: "copy_path",
+            label: t("folder_list.action.copy_path"),
+            icon: <Icon name="copy" size={16} />,
+            more: true,
+            onSelect: () => onCopyPath(row.path),
+          },
+        ]
+      : []),
     {
       id: "delete",
       label: t("folder_list.action.delete"),
       icon: <Icon name="trash" size={16} />,
       danger: true,
+      more: true,
       onSelect: () => {
         if (editing === row.number) setEditing(null);
         onChange(deleteRow(groups, id, row.number, policy));

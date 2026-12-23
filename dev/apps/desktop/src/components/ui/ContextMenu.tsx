@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "@/components/icons";
 import { placeAnchoredMenu } from "@upriv/shared";
 import { MenuPanelHeader } from "./MenuPanelHeader";
 import { menuItemClass, menuPanelClass } from "./menuStyles";
+import { MoreOptionsRow, useMoreOptions } from "./MoreOptions";
 
 export interface ContextMenuItem {
   id: string;
@@ -11,6 +12,8 @@ export interface ContextMenuItem {
   icon: IconName;
   onSelect: () => void;
   danger?: boolean;
+  /** Waits under the menu's last row, More options. */
+  more?: boolean;
 }
 
 interface ContextMenuProps {
@@ -22,10 +25,14 @@ interface ContextMenuProps {
   onClose: () => void;
 }
 
-/** Right-click menu at the pointer. Selecting an item closes the menu first. */
+/**
+ * Right-click menu at the pointer. Selecting an item closes the menu first;
+ * its More options row only shows the items that wait under it.
+ */
 export function ContextMenu({ x, y, title, items, onClose }: ContextMenuProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<{ left: number; top: number } | null>(null);
+  const more = useMoreOptions(items);
 
   useLayoutEffect(() => {
     const el = panelRef.current;
@@ -43,7 +50,18 @@ export function ContextMenu({ x, y, title, items, onClose }: ContextMenuProps) {
       align: spaceRight < rect.width ? "right" : "left",
     });
     setPlaced({ left: next.left, top: next.top });
-  }, [x, y, items.length, title]);
+  }, [x, y, more.rows.length, more.waiting, title]);
+
+  // Escape closes the menu alone: the row and the window under it never see it.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
 
   return createPortal(
     <>
@@ -69,17 +87,20 @@ export function ContextMenu({ x, y, title, items, onClose }: ContextMenuProps) {
         aria-label={title}
       >
         <MenuPanelHeader title={title} onClose={onClose} />
-        {items.map((item) => (
+        {more.rows.map((item) => (
           <button
             key={item.id}
             type="button"
             role="menuitem"
+            autoFocus={item.id === more.focusId}
             className={[menuItemClass, item.danger ? "!text-on-error-container" : ""].join(" ")}
             style={item.danger ? { color: "var(--on-error-container)" } : undefined}
-            onClick={() => {
-              onClose();
-              item.onSelect();
-            }}
+            onClick={() =>
+              more.press(() => {
+                onClose();
+                item.onSelect();
+              })
+            }
           >
             <Icon
               name={item.icon}
@@ -94,6 +115,7 @@ export function ContextMenu({ x, y, title, items, onClose }: ContextMenuProps) {
             <span className="min-w-0 truncate">{item.label}</span>
           </button>
         ))}
+        {more.waiting ? <MoreOptionsRow iconSize={16} onShow={more.show} /> : null}
       </div>
     </>,
     document.body,

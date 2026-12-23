@@ -9,7 +9,7 @@ vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, loc
 afterEach(cleanup);
 
 describe("PasswordWeaknessNotice", () => {
-  it.each(["too_short", "predictable", "common", "public", "current"] as const)(
+  it.each(["too_short", "predictable", "common", "public", "current", "edge_space"] as const)(
     "says what %s means",
     (weakness) => {
       render(createElement(PasswordWeaknessNotice, { weakness }));

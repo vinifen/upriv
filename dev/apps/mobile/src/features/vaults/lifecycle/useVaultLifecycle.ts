@@ -13,8 +13,8 @@ import {
   isVaultCredentialChallengeI18nKey,
   offersVaultRebuild,
   importSpaceShortText,
-  parseImportBlocked,
   createdVaultText,
+  createdVaultToastMs,
   pipelineCompleteText,
   plainPlaceChanges,
   resolveVaultDisplayStatus,
@@ -30,9 +30,8 @@ import {
   touchVaultLastAccessed,
   isVaultOpenJobPending,
   newJobId,
+  type CreateEnding,
   type FolderSwitch,
-  type ImportBlocked,
-  type ImportEnding,
   type PlainCloseSummary,
   type PlainFolderClass,
   type DeviceGroups,
@@ -462,9 +461,9 @@ export function useVaultLifecycle({
    * told: ready, what it left out, or the person's stop with what got in.
    */
   const notifyCreated = useCallback(
-    (vaultId: string, ending: ImportEnding) => {
+    (vaultId: string, ending: CreateEnding) => {
       dismissToast();
-      showToast(createdVaultText(vaultName(vaultId), ending, t), ending.stopped ? 8000 : undefined);
+      showToast(createdVaultText(vaultName(vaultId), ending, t), createdVaultToastMs(ending));
     },
     [dismissToast, showToast, t, vaultName],
   );
@@ -636,19 +635,19 @@ export function useVaultLifecycle({
     (
       vaultId: string,
       /** Answers how its import ended: what it left out, or the person's stop. */
-      runCreate: (job: string) => Promise<ImportEnding>,
+      runCreate: (job: string) => Promise<CreateEnding>,
       hooks: {
         /** The vault is made; `ending` says what its import left out. */
-        onComplete: (ending: ImportEnding) => void;
+        onComplete: (ending: CreateEnding) => void;
         onRemoved: () => void;
         /**
-         * The import was refused for items it names: a window lists them, not
-         * a toast, and the row stays until the person answers it.
+         * Whether `error` is a question of the import, which a window asks in
+         * place of a toast. The row stays until the person answers it.
          */
-        onBlocked: (blocked: ImportBlocked) => void;
+        asks: (error: unknown) => boolean;
       },
     ) => {
-      let ending: ImportEnding | null = null;
+      let ending: CreateEnding | null = null;
       pipeline.start({
         vaultId,
         kind: "create",
@@ -665,18 +664,14 @@ export function useVaultLifecycle({
         },
         onError: (errorI18nKey, error) => {
           dismissToast();
-          const blocked = parseImportBlocked(error);
-          if (blocked) {
-            hooks.onBlocked(blocked);
-          } else {
-            hooks.onRemoved();
-            showToast(
-              importSpaceShortText(error, t) ??
-                insufficientRamText(error, t, { lower: true }) ??
-                t(errorI18nKey),
-              8000,
-            );
-          }
+          if (hooks.asks(error)) return;
+          hooks.onRemoved();
+          showToast(
+            importSpaceShortText(error, t) ??
+              insufficientRamText(error, t, { lower: true }) ??
+              t(errorI18nKey),
+            8000,
+          );
         },
         onStopped: () => {
           hooks.onRemoved();

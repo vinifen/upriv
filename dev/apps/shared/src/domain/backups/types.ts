@@ -1,6 +1,6 @@
 import type { DeleteMode } from "../delete-mode";
 import type { DeviceRef } from "../device";
-import type { FolderState, FolderSwitch } from "../folder-lists";
+import type { ChoiceName, FolderState, FolderSwitch } from "../folder-lists";
 
 /** One zip in the Backups window: the `backup_list` entry. */
 export interface VaultBackupEntry {
@@ -113,6 +113,15 @@ export interface BackupDeleteOutcome {
 /** `backup_list`: one section per folder, the default path first, then the folder in use. */
 export interface VaultBackupListing {
   sections: VaultBackupSection[];
+}
+
+/** One folder Move offers (`backup_destinations`). */
+export interface BackupDestination {
+  /** The folder that holds the vault's zips there: what `backup_move` takes. */
+  path: string;
+  choice: ChoiceName;
+  /** The folder the person added to the list; `null` for the default path. */
+  folder: string | null;
 }
 
 /** A finished Back up now, and the switches its folder needed. */

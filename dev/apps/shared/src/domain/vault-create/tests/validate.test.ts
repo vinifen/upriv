@@ -5,6 +5,7 @@ import {
   isMockLifecyclePasswordValid,
   validateCreateVaultStep,
   validateAllCreateVaultSteps,
+  type CreateVaultDraft,
   type CreateVaultLists,
 } from "..";
 import type { AppUnlockedFolders, DeviceGroups, HereDevice } from "../../folder-lists";
@@ -42,70 +43,45 @@ describe("validateCreateVaultStep", () => {
     ).toEqual(["source_missing"]);
   });
 
-  it("waits for a .zip to be classified, then accepts store or files", () => {
-    expect(
-      validateCreateVaultStep(
-        "source",
-        createVaultDraftFixture([], {
-          source: "import",
-          importFileName: "Photos.zip",
-          importFilePath: "/tmp/Photos.zip",
-        }),
-        [],
-      ),
-    ).toEqual(["import_zip_pending"]);
-    expect(
-      validateCreateVaultStep(
-        "source",
-        createVaultDraftFixture([], {
-          source: "import",
-          importFileName: "Photos.zip",
-          importFilePath: "/tmp/Photos.zip",
-          importZipRejected: true,
-        }),
-        [],
-      ),
-    ).toEqual(["import_zip_rejected"]);
-    expect(
-      validateCreateVaultStep(
-        "source",
-        createVaultDraftFixture([], {
-          source: "import",
-          importFileName: "Photos.zip",
-          importFilePath: "/tmp/Photos.zip",
-          importZipProbeFailed: true,
-          importExtract: false,
-        }),
-        [],
-      ),
-    ).toEqual(["import_zip_rejected"]);
-    expect(
-      validateCreateVaultStep(
-        "source",
-        createVaultDraftFixture([], {
-          source: "import",
-          importFileName: "Photos.zip",
-          importFilePath: "/tmp/Photos.zip",
-          zipLayout: "files",
-        }),
-        [],
-      ),
-    ).toEqual([]);
-    expect(
-      validateCreateVaultStep(
-        "source",
-        createVaultDraftFixture([], {
-          source: "import",
-          importFileName: "Notes.zip",
-          importFilePath: "/tmp/Notes.zip",
-          zipLayout: "store",
-        }),
-        [],
-      ),
-    ).toEqual([]);
+  it("waits until core has looked into a .zip or a folder, then accepts a vault or files", () => {
+    const zip = { importFileName: "Photos.zip", importFilePath: "/tmp/Photos.zip" };
+    const folder = {
+      importShape: "directory" as const,
+      importFileName: "Photos",
+      importFilePath: "/tmp/Photos",
+    };
+    for (const chosen of [zip, folder]) {
+      const problems = (found: Partial<CreateVaultDraft> = {}) =>
+        validateCreateVaultStep(
+          "source",
+          createVaultDraftFixture([], { source: "import", ...chosen, ...found }),
+          [],
+        );
+      expect(problems()).toEqual(["import_pending"]);
+      expect(problems({ importLayout: "files" })).toEqual([]);
+      expect(problems({ importLayout: "store" })).toEqual([]);
+      expect(problems({ importProbeFailed: true })).toEqual(["import_unreadable"]);
+      expect(problems({ importProbeFailed: true, importTooNew: true })).toEqual([
+        "import_file_too_new",
+      ]);
+    }
   });
 
-  it("accepts a normal file, a folder, and a rejected zip stored whole", () => {
+  it("says at the Source step when a backup could not be looked into", () => {
+    const backup = createVaultDraftFixture([], {
+      source: "import",
+      importKind: "backup",
+      importFileName: "20260528120000-notes.zip",
+      importFilePath: "backup:notes/20260528120000-notes.zip",
+      importProbeFailed: true,
+    });
+    expect(validateCreateVaultStep("source", backup, [])).toEqual(["import_unreadable"]);
+    expect(validateCreateVaultStep("source", { ...backup, importTooNew: true }, [])).toEqual([
+      "import_file_too_new",
+    ]);
+  });
+
+  it("accepts a normal file, and a .zip that does not open only while it stays one file", () => {
     expect(
       validateCreateVaultStep(
         "source",
@@ -117,31 +93,16 @@ describe("validateCreateVaultStep", () => {
         [],
       ),
     ).toEqual([]);
-    expect(
-      validateCreateVaultStep(
-        "source",
-        createVaultDraftFixture([], {
-          source: "import",
-          importShape: "directory",
-          importFileName: "Photos",
-          importFilePath: "/tmp/Photos",
-        }),
-        [],
-      ),
-    ).toEqual([]);
-    expect(
-      validateCreateVaultStep(
-        "source",
-        createVaultDraftFixture([], {
-          source: "import",
-          importFileName: "Photos.zip",
-          importFilePath: "/tmp/Photos.zip",
-          importZipRejected: true,
-          importExtract: false,
-        }),
-        [],
-      ),
-    ).toEqual([]);
+    const rejected = createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "Photos.zip",
+      importFilePath: "/tmp/Photos.zip",
+      importRejected: true,
+    });
+    expect(validateCreateVaultStep("source", rejected, [])).toEqual(["import_rejected"]);
+    expect(validateCreateVaultStep("source", { ...rejected, importExtract: false }, [])).toEqual(
+      [],
+    );
     expect(
       validateCreateVaultStep(
         "password",
@@ -179,7 +140,7 @@ describe("validateCreateVaultStep", () => {
           source: "import",
           importFileName: "backup.zip",
           importFilePath: "/tmp/backup.zip",
-          zipLayout: "store",
+          importLayout: "store",
         }),
         [],
       ),
@@ -333,6 +294,22 @@ describe("validateCreateVaultStep", () => {
     ).toEqual(["archive_password_wrong"]);
   });
 
+  it("asks only for the vault's own password when the .7z has none", () => {
+    const open = createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "backup.7z",
+      importFilePath: "/tmp/backup.7z",
+      archivePassword: "",
+      archivePasswordValidated: true,
+      password: "",
+      passwordConfirm: "",
+    });
+    expect(validateCreateVaultStep("password", open, [])).toEqual(["password_empty"]);
+    const typed = { ...open, password: "vault-pass", passwordConfirm: "vault-pass" };
+    expect(validateCreateVaultStep("password", typed, [])).toEqual([]);
+    expect(canSubmitCreateVault(typed, [])).toBe(true);
+  });
+
   /** The vault opens with the .7z's password, or with one of its own, typed twice. */
   it("asks a vault made from a .7z for a password of its own only when it takes one", () => {
     const tested = {
@@ -391,7 +368,7 @@ describe("validateCreateVaultStep", () => {
           source: "import",
           importKind: "file",
           importFileName: "notes.zip",
-          zipLayout: "store",
+          importLayout: "store",
           password: "",
           archivePasswordValidated: false,
         }),
@@ -405,7 +382,7 @@ describe("validateCreateVaultStep", () => {
           source: "import",
           importKind: "file",
           importFileName: "Photos.zip",
-          zipLayout: "files",
+          importLayout: "files",
           password: "",
           passwordConfirm: "",
         }),

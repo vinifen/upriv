@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   createEmptyCreateVaultDraft,
+  createVaultImportNeedsArchivePassword,
   createVaultWizardInitialState,
   createVaultWizardReducer,
   importKeepSettingsApplies,
+  ORDINARY_FILES,
   resolveCreateVaultCloseIntent,
   selectCreateVaultWizardView,
   validateCreateVaultStep,
@@ -12,10 +14,32 @@ import {
   type CreateVaultWizardContext,
   type CreateVaultWizardState,
   type EmbeddedVaultSettings,
+  type ImportClassification,
 } from "..";
 import { createVaultDraftFixture, vaultSettingsFixture } from "./fixtures";
 
 const EMPTY_CONTEXT: CreateVaultWizardContext = { existingDisplayNames: [], knownGroupIds: [] };
+
+/** Core looked into the chosen file or folder, and this is what it found. */
+const classified = (
+  found: Partial<ImportClassification> = {},
+  existingDisplayNames: readonly string[] = [],
+): CreateVaultWizardAction => ({
+  type: "importClassified",
+  found: { ...ORDINARY_FILES, ...found },
+  existingDisplayNames,
+});
+
+/** `password` opens the `.7z`, and this is what it holds. */
+const passed = (
+  found: Partial<ImportClassification> = {},
+  password = "file-pass",
+): CreateVaultWizardAction => ({
+  type: "importPasswordTestPassed",
+  password,
+  found: { ...ORDINARY_FILES, ...found },
+  existingDisplayNames: [],
+});
 
 function reduce(
   state: CreateVaultWizardState,
@@ -92,12 +116,13 @@ describe("createVaultWizardReducer / draft edits", () => {
 });
 
 describe("createVaultWizardReducer / import password test", () => {
-  it("records a passing check", () => {
+  it("records a passing check, with the password that opened the file", () => {
     const state = reduce(openedAt("password"), { type: "importPasswordTestStarted" });
     expect(state.testingPassword).toBe(true);
 
-    const done = reduce(state, { type: "importPasswordTestFinished", ok: true });
+    const done = reduce(state, passed());
     expect(done.testingPassword).toBe(false);
+    expect(done.draft.archivePassword).toBe("file-pass");
     expect(done.draft.archivePasswordValidated).toBe(true);
     expect(done.draft.archivePasswordTestFailed).toBe(false);
   });
@@ -106,8 +131,9 @@ describe("createVaultWizardReducer / import password test", () => {
     const done = reduce(
       openedAt("password"),
       { type: "importPasswordTestStarted" },
-      { type: "importPasswordTestFinished", ok: false },
+      { type: "importPasswordTestFailed", error: null },
     );
+    expect(done.testingPassword).toBe(false);
     expect(done.draft.archivePasswordValidated).toBe(false);
     expect(done.draft.archivePasswordTestFailed).toBe(true);
     expect(done.draft.archivePasswordTestError).toBeNull();
@@ -118,14 +144,26 @@ describe("createVaultWizardReducer / import password test", () => {
     const done = reduce(
       openedAt("password"),
       { type: "importPasswordTestStarted" },
-      { type: "importPasswordTestFinished", ok: false, error },
+      { type: "importPasswordTestFailed", error },
     );
     expect(done.draft.archivePasswordValidated).toBe(false);
     expect(done.draft.archivePasswordTestFailed).toBe(false);
     expect(done.draft.archivePasswordTestError).toEqual(error);
 
-    const passed = reduce(done, { type: "importPasswordTestFinished", ok: true });
-    expect(passed.draft.archivePasswordTestError).toBeNull();
+    expect(reduce(done, passed()).draft.archivePasswordTestError).toBeNull();
+  });
+
+  it("needs no password for a .7z that opens with none, and says it is no edit", () => {
+    const chosen = createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "Notes.7z",
+      importFilePath: "/tmp/Notes.7z",
+      archivePassword: "",
+    });
+    const state = reduce(openedAt("source", chosen), passed({ note: "vault_in_7z" }, ""));
+    expect(createVaultImportNeedsArchivePassword(state.draft)).toBe(false);
+    expect(state.draft.importNote).toBe("vault_in_7z");
+    expect(resolveCreateVaultCloseIntent(state)).toBe("close");
   });
 
   it("leaves the step as it was when the test is stopped", () => {
@@ -144,7 +182,7 @@ describe("createVaultWizardReducer / import password test", () => {
       openedAt("password"),
       { type: "importPasswordTestStarted" },
       { type: "discardConfirmRequested" },
-      { type: "importPasswordTestFinished", ok: true },
+      passed(),
     );
     expect(done.discardConfirmOpen).toBe(true);
   });
@@ -175,9 +213,10 @@ describe("createVaultWizardReducer / submit and close", () => {
         },
       },
       { type: "importPasswordTestStarted" },
-      { type: "importPasswordTestFinished", ok: true },
+      passed(),
       { type: "closed" },
     );
+    expect(state.open).toBe(false);
     expect(state.draft.archivePassword).toBe("");
     expect(state.draft.password).toBe("");
     expect(state.draft.passwordConfirm).toBe("");
@@ -196,8 +235,12 @@ describe("createVaultWizardReducer / submit and close", () => {
     const draft = createEmptyCreateVaultDraft([]);
     const reopened = reduce(dirty, { type: "opened", draft, step: "source" });
     expect(reopened).toEqual({
+      open: true,
       baseline: draft,
       draft,
+      // Another choice: the last window's look never answers this one.
+      choice: dirty.choice + 1,
+      chosen: draft,
       carried: null,
       currentStep: "source",
       attemptedSteps: new Set(),
@@ -253,24 +296,10 @@ describe("createVaultWizardReducer / settings a file carries", () => {
       displayName: "Notes",
       ...overrides,
     });
+  const pickedZip = (overrides: Partial<CreateVaultDraft> = {}) =>
+    picked({ importFileName: "Notes.zip", importFilePath: "/tmp/Notes.zip", ...overrides });
   const withSettings = (draft = picked()) =>
-    reduce(openedAt("password", draft), {
-      type: "embeddedSettings",
-      embedded: embedded(),
-      snapshot: draft,
-    });
-  /** The file names its vault (`vaultName` of the probe), as an export's settings do. */
-  const named = (
-    vaultName: string,
-    draft = picked({ importFileName: "Notes-sevenzip_2.7z", displayName: "Notes-sevenzip_2" }),
-    existingDisplayNames: readonly string[] = [],
-  ) =>
-    reduce(openedAt("password", draft), {
-      type: "vaultNamed",
-      vaultName,
-      snapshot: draft,
-      existingDisplayNames,
-    });
+    reduce(openedAt("password", draft), passed({ embedded: embedded() }));
 
   it("fills the draft and says the file carries settings, leaving the name", () => {
     const { draft } = withSettings();
@@ -284,37 +313,36 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   });
 
   it("names the vault after the vault the file holds, not the file", () => {
-    const state = named("Notes");
+    const file = pickedZip({ importFileName: "Notes-upriv_2.zip", displayName: "" });
+    const state = reduce(openedAt("source", file), classified({ vaultName: "Notes" }));
     expect(state.draft.displayName).toBe("Notes");
     // Filling the name is not an edit to discard.
     expect(resolveCreateVaultCloseIntent(state)).toBe("close");
   });
 
   it("gives a re-import a free name beside the vault it came from", () => {
-    expect(named("Carried", picked(), ["Carried"]).draft.displayName).toBe("Carried 2");
+    const state = reduce(
+      openedAt("source", pickedZip()),
+      classified({ vaultName: "Carried" }, ["Carried"]),
+    );
+    expect(state.draft.displayName).toBe("Carried 2");
   });
 
   it("keeps a name typed before the file named its vault", () => {
-    const file = picked({ importFileName: "Notes-sevenzip.7z", displayName: "Notes-sevenzip" });
-    const typed = reduce(openedAt("password", file), {
-      type: "draftPatched",
-      patch: { displayName: "Mine" },
-    });
-    const next = reduce(typed, {
-      type: "vaultNamed",
-      vaultName: "Notes",
-      snapshot: file,
-      existingDisplayNames: [],
-    });
-    expect(next).toBe(typed);
+    const state = reduce(
+      openedAt("identity", pickedZip({ displayName: "" })),
+      { type: "draftPatched", patch: { displayName: "Mine" } },
+      classified({ vaultName: "Notes" }),
+    );
+    expect(state.draft.displayName).toBe("Mine");
+    expect(resolveCreateVaultCloseIntent(state)).toBe("ask-confirm");
   });
 
   it("takes the settings out when the switch goes off and back in when it goes on", () => {
-    const filled = reduce(named("Carried"), {
-      type: "embeddedSettings",
-      embedded: embedded(),
-      snapshot: picked({ importFileName: "Notes-sevenzip_2.7z", displayName: "Notes-sevenzip_2" }),
-    });
+    const filled = reduce(
+      openedAt("password", picked()),
+      passed({ embedded: embedded(), vaultName: "Carried" }),
+    );
     const off = reduce(filled, { type: "draftPatched", patch: { importKeepSettings: false } });
     // The name is the file's vault folder, not one of the settings.
     expect(off.draft.displayName).toBe("Carried");
@@ -351,12 +379,8 @@ describe("createVaultWizardReducer / settings a file carries", () => {
       type: "draftPatched",
       patch: { order: 99 },
     });
-    const tested = reduce(edited, {
-      type: "embeddedSettings",
-      embedded: embedded(),
-      snapshot: picked(),
-    });
-    expect(tested).toBe(edited);
+    const tested = reduce(edited, passed({ embedded: embedded() }));
+    expect(tested.draft).toEqual(edited.draft);
   });
 
   it("drops a file's settings and switches when another file is chosen", () => {
@@ -380,6 +404,25 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     expect(next.draft.importKeepWorkspace).toBe(true);
   });
 
+  it("looks again when the same file is chosen again, since it may have changed", () => {
+    const found = reduce(
+      openedAt("source", pickedZip()),
+      classified({ layout: "store", vaultName: "Carried", otherItems: 2, note: null }),
+    );
+    const { importFileName, importFilePath } = found.draft;
+    const again = reduce(found, {
+      type: "draftPatched",
+      patch: { importFileName, importFilePath, displayName: "" },
+    });
+    expect(again.choice).toBe(found.choice + 1);
+    expect(again.draft).toMatchObject({
+      importLayout: null,
+      importVaultName: null,
+      importOtherItems: 0,
+      displayName: "",
+    });
+  });
+
   it("does not apply settings to a file whose switch is already off", () => {
     const draft = picked({ importKeepSettings: false });
     const { draft: next, carried } = withSettings(draft);
@@ -388,36 +431,72 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     expect(carried?.applied).toBeNull();
   });
 
-  it("keeps the layout a zip carries in the baseline, so reading it is not an edit", () => {
-    const state = reduce(openedAt("source", picked({ importFileName: "Notes.zip" })), {
-      type: "zipClassified",
-      zipLayout: "files",
-      rejected: false,
-      carriesWorkspace: true,
+  it("takes what core found into the baseline, so reading it is not an edit", () => {
+    const state = reduce(
+      openedAt("source", pickedZip()),
+      classified({ carriesWorkspace: true, embedded: embedded() }),
+    );
+    expect(state.draft).toMatchObject({
+      importLayout: "files",
+      importCarriesWorkspace: true,
+      importCarriesSettings: true,
+      order: 7,
     });
-    expect(state.draft.importCarriesWorkspace).toBe(true);
     expect(resolveCreateVaultCloseIntent(state)).toBe("close");
   });
 
   it("turns the settings switch off for good when a newer Upriv wrote them", () => {
-    const zip = picked({ importFileName: "Notes.zip", zipLayout: "files" });
-    const state = reduce(openedAt("source", zip), { type: "settingsTooNew" });
+    const state = reduce(
+      openedAt("source", pickedZip()),
+      classified({ settingsTooNew: true, vaultName: "Notes" }),
+    );
     expect(state.draft.importSettingsTooNew).toBe(true);
     expect(state.draft.importKeepSettings).toBe(false);
     expect(importKeepSettingsApplies(state.draft)).toBe(true);
     expect(resolveCreateVaultCloseIntent(state)).toBe("close");
   });
 
-  it("marks a zip whose store a newer Upriv wrote", () => {
-    const state = reduce(openedAt("source", picked({ importFileName: "Notes.zip" })), {
-      type: "zipClassified",
-      zipLayout: null,
-      rejected: false,
-      probeFailed: true,
-      tooNew: true,
+  it("marks a vault a newer Upriv wrote, and a .zip that does not open", () => {
+    const failed = (reason: "rejected" | "too_new" | "failed") =>
+      reduce(openedAt("source", pickedZip()), { type: "importLookFailed", reason }).draft;
+    expect(validateCreateVaultStep("source", failed("too_new"), [])).toEqual([
+      "import_file_too_new",
+    ]);
+    expect(validateCreateVaultStep("source", failed("rejected"), [])).toEqual(["import_rejected"]);
+    expect(validateCreateVaultStep("source", failed("failed"), [])).toEqual(["import_unreadable"]);
+  });
+
+  it("goes back to the Source step only when it has something to say there", () => {
+    const from = (found: Partial<ImportClassification>) =>
+      reduce(openedAt("identity", pickedZip()), classified(found)).currentStep;
+    expect(from({ layout: "store", otherItems: 2 })).toBe("source");
+    expect(from({ note: "several_vaults" })).toBe("source");
+    expect(from({ layout: "store" })).toBe("identity");
+    expect(from({})).toBe("identity");
+
+    const sevenZip = createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "Notes.7z",
+      importFilePath: "/tmp/Notes.7z",
     });
-    expect(state.draft.importZipTooNew).toBe(true);
-    expect(validateCreateVaultStep("source", state.draft, [])).toContain("import_file_too_new");
+    const tested = (found: Partial<ImportClassification>, password: string) =>
+      reduce(openedAt("password", sevenZip), passed(found, password)).currentStep;
+    expect(tested({ note: "vault_in_7z" }, "")).toBe("source");
+    expect(tested({}, "")).toBe("password");
+    // Tested with a password, on the step that says the same itself.
+    expect(tested({ note: "vault_in_7z" }, "file-pass")).toBe("password");
+  });
+
+  it("puts the vault's settings in only while the vault is copied", () => {
+    const found = reduce(
+      openedAt("source", pickedZip()),
+      classified({ layout: "store", otherItems: 1, embedded: embedded() }),
+    );
+    expect(found.draft.order).toBe(7);
+    const asFiles = reduce(found, { type: "draftPatched", patch: { importVaultOnly: false } });
+    expect(asFiles.draft.order).toBe(1);
+    const back = reduce(asFiles, { type: "draftPatched", patch: { importVaultOnly: true } });
+    expect(back.draft.order).toBe(7);
   });
 });
 
@@ -426,7 +505,7 @@ describe("resolveCreateVaultCloseIntent", () => {
     expect(resolveCreateVaultCloseIntent(openedAt("identity"))).toBe("close");
   });
 
-  it("keeps a failed zip probe when the user discards later edits", () => {
+  it("keeps a look that failed when the user discards later edits", () => {
     const opened = openedAt(
       "source",
       createVaultDraftFixture([], {
@@ -436,18 +515,15 @@ describe("resolveCreateVaultCloseIntent", () => {
         displayName: "Photos",
       }),
     );
-    const edited = reduce(opened, { type: "draftPatched", patch: { displayName: "Renamed" } });
-    const classified = reduce(edited, {
-      type: "zipClassified",
-      zipLayout: null,
-      rejected: false,
-      probeFailed: true,
-    });
-    expect(classified.draft.importZipProbeFailed).toBe(true);
-    expect(classified.baseline.importZipProbeFailed).toBe(true);
-    const discarded = reduce(classified, { type: "draftDiscarded" });
+    const failed = reduce(
+      opened,
+      { type: "draftPatched", patch: { displayName: "Renamed" } },
+      { type: "importLookFailed", reason: "failed" },
+    );
+    expect(failed.draft.importProbeFailed).toBe(true);
+    const discarded = reduce(failed, { type: "draftDiscarded" });
     expect(discarded.draft.displayName).toBe("Photos");
-    expect(discarded.draft.importZipProbeFailed).toBe(true);
+    expect(discarded.draft.importProbeFailed).toBe(true);
     expect(resolveCreateVaultCloseIntent(discarded)).toBe("close");
   });
 

@@ -97,7 +97,8 @@ impl Drop for EnvGuard {
 /// The data folder's settings file, from the folder that holds `.upriv`.
 pub const DATA_FOLDER_SETTINGS_REL: &str = ".upriv/settings.toml";
 
-const UPRIV_DIR_REL: &str = ".upriv";
+/// The folder that makes the folder holding it a data folder.
+pub(crate) const UPRIV_DIR_NAME: &str = ".upriv";
 const SETTINGS_REL: &str = DATA_FOLDER_SETTINGS_REL;
 const VAULTS_DIR_REL: &str = ".upriv/vaults";
 const VAULTS_DIR_NAME: &str = "vaults";
@@ -903,7 +904,7 @@ impl DataFolder {
 
     /// The data folder's `.upriv`: everything Upriv keeps there.
     pub fn upriv_dir(&self) -> PathBuf {
-        self.root.join(UPRIV_DIR_REL)
+        self.root.join(UPRIV_DIR_NAME)
     }
 
     pub fn settings_path(&self) -> PathBuf {
@@ -965,7 +966,7 @@ pub fn default_backup_path(vault_dir: &Path) -> PathBuf {
     let upriv = vaults
         .filter(|vaults| vaults.file_name() == Some(std::ffi::OsStr::new(VAULTS_DIR_NAME)))
         .and_then(Path::parent)
-        .filter(|upriv| upriv.file_name() == Some(std::ffi::OsStr::new(UPRIV_DIR_REL)));
+        .filter(|upriv| upriv.file_name() == Some(std::ffi::OsStr::new(UPRIV_DIR_NAME)));
     let root = match upriv.and_then(Path::parent) {
         Some(root) => root,
         None => vaults.unwrap_or(vault_dir),
@@ -1110,7 +1111,7 @@ pub(crate) fn slug_id_is_valid(id: &str) -> bool {
 
 /// What a quarantined file's name adds to the name it had:
 /// `<name>.corrupt.<stamp>`.
-const QUARANTINE_MARK: &str = ".corrupt.";
+pub(crate) const QUARANTINE_MARK: &str = ".corrupt.";
 
 /// The names of the regular files in `dir` that [`quarantine_corrupt_file`]
 /// renamed aside: `<name>.corrupt.<stamp>`, with `<name>` equal to `file`

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::registry::DeviceRegistry;
 use crate::config::tolerant::{
     read_toml_or_quarantine, read_toml_readonly, settings_file_text, FileKind, FileRead, FileShape,
-    Fixes,
+    Fixes, SettingsBody, SETTINGS_FILE_WARNING,
 };
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::AppBackupFolders;
@@ -21,7 +21,7 @@ use super::types::{
     AppSectionSettings, AppSettings, LoggingSettings, PasswordSettings, UiSettings,
 };
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct SettingsToml {
     pub(super) ui: UiToml,
@@ -30,7 +30,6 @@ pub(super) struct SettingsToml {
     pub(super) app: AppToml,
     pub(super) unlocked_folders: AppUnlockedFolders,
     pub(super) backups: AppBackupFolders,
-    #[serde(skip_serializing_if = "DeviceRegistry::is_empty")]
     pub(super) devices: DeviceRegistry,
 }
 
@@ -93,6 +92,30 @@ impl FileShape for SettingsToml {
 }
 
 impl SettingsToml {
+    /// The file below its `format_version`.
+    fn body(&self) -> std::result::Result<String, toml::ser::Error> {
+        let Self {
+            ui,
+            passwords,
+            logging,
+            app,
+            unlocked_folders,
+            backups,
+            devices,
+        } = self;
+        let mut body = SettingsBody::default();
+        body.section("ui", None, ui)?;
+        body.section("passwords", None, passwords)?;
+        body.section("logging", None, logging)?;
+        body.section("app", None, app)?;
+        body.section("unlocked_folders", Some(UNLOCKED_COMMENT), unlocked_folders)?;
+        body.section("backups", Some(BACKUPS_COMMENT), backups)?;
+        if !devices.is_empty() {
+            body.section("devices", None, devices)?;
+        }
+        Ok(body.into_text())
+    }
+
     pub(super) fn into_settings(self) -> AppSettings {
         AppSettings {
             ui: ui_settings_from_toml(&self.ui),
@@ -386,6 +409,14 @@ pub(super) struct AppToml {
 /// The first line of `settings.toml`.
 const SETTINGS_TITLE: &str = "# Upriv settings of this data folder.";
 
+const UNLOCKED_COMMENT: &str = "\
+# Unlocked folders: where an open vault's files appear to other apps, one list per device.
+# `when_encrypted` is one switch for every device: encrypted vaults get a folder too.";
+
+const BACKUPS_COMMENT: &str = "\
+# Backups: folders for new backups, one list per device.
+# A device with no list uses upriv-backups/ beside .upriv.";
+
 /// [`AppSettings`] as `settings.toml` text (no disk access).
 /// `[app].last_opened_vault` is taken from the wire value (trimmed); empty
 /// clears the pointer.
@@ -407,33 +438,17 @@ pub(crate) fn serialize_settings_toml_str(settings: &AppSettings) -> Result<Stri
     };
     file.unlocked_folders.devices.store_paths()?;
     file.backups.devices.store_paths()?;
-    let body = toml::to_string_pretty(&file).map_err(|error| {
+    let body = file.body().map_err(|error| {
         UprivError::Io(std::io::Error::other(format!(
             "serialize settings.toml: {error}"
         )))
     })?;
-    let body = inject_unlocked_section_comments(&body);
     Ok(settings_file_text(
         SETTINGS_TITLE,
+        SETTINGS_FILE_WARNING,
         SETTINGS_FORMAT_VERSION,
         &body,
     ))
-}
-
-const UNLOCKED_SECTION_COMMENTS: &str = "\
-# Unlocked folders: where an open vault's files appear to other apps, one list per device.
-# `when_encrypted` is one switch for every device: encrypted vaults get a folder too.";
-
-/// Insert the unlocked folders comment before their table.
-fn inject_unlocked_section_comments(body: &str) -> String {
-    let Some(index) = body.find("[unlocked_folders]") else {
-        return body.to_string();
-    };
-    format!(
-        "{}{UNLOCKED_SECTION_COMMENTS}\n{}",
-        &body[..index],
-        &body[index..]
-    )
 }
 
 /// Write the whole `settings.toml` from `settings`.
@@ -590,10 +605,30 @@ vault_list_show_vault_settings_button = false
         let out = serialize_settings_toml_str(&settings).unwrap();
         assert!(out.contains("locale = \"es\""));
         assert!(out.contains("last_opened_vault = \"from-wire\""));
-        assert!(
-            out.contains("Unlocked folders: where an open vault's files appear"),
-            "unlocked folders comment missing: {out}"
-        );
+    }
+
+    #[test]
+    fn each_folder_list_is_explained_once_right_above_it_whatever_the_search_holds() {
+        for search in [
+            "",
+            "[unlocked_folders]",
+            "[backups]",
+            "one\n[unlocked_folders]\nthree",
+            "one\n[backups]\n\"\"\"\nthree",
+        ] {
+            let mut settings = AppSettings::default();
+            settings.ui.vault_list_search = search.into();
+            let out = serialize_settings_toml_str(&settings).unwrap();
+            for above in [
+                format!("\n\n{UNLOCKED_COMMENT}\n[unlocked_folders]\nwhen_encrypted = false\n"),
+                format!("\n\n{BACKUPS_COMMENT}\n[backups]\n"),
+            ] {
+                assert_eq!(out.matches(&above).count(), 1, "{out}");
+            }
+            assert_eq!(out.matches(UNLOCKED_COMMENT).count(), 1, "{out}");
+            assert_eq!(out.matches(BACKUPS_COMMENT).count(), 1, "{out}");
+            assert_eq!(parse(&out), settings, "{out}");
+        }
     }
 
     #[test]
@@ -612,8 +647,7 @@ vault_list_show_vault_settings_button = false
         let out = serialize_settings_toml_str(&AppSettings::default()).unwrap();
         assert!(
             out.starts_with(&format!(
-                "{SETTINGS_TITLE}\n{}\nformat_version = 1\n\n[ui]",
-                crate::config::tolerant::SETTINGS_FILE_WARNING
+                "{SETTINGS_TITLE}\n{SETTINGS_FILE_WARNING}\nformat_version = 1\n\n[ui]"
             )),
             "{out}"
         );
@@ -678,7 +712,10 @@ next_number = 1
         assert_eq!(settings.backups.devices.0.len(), 1);
         let written = serialize_settings_toml_str(&settings).unwrap();
         assert!(written.contains("path = \"/mnt/ssd\""), "{written}");
-        assert!(written.contains("[backups.devices"), "{written}");
+        assert!(
+            written.contains(&format!("\n\n{BACKUPS_COMMENT}\n[backups.devices")),
+            "{written}"
+        );
         let read_again = parse(&written);
         assert_eq!(read_again.unlocked_folders, settings.unlocked_folders);
         assert_eq!(read_again.backups, settings.backups);

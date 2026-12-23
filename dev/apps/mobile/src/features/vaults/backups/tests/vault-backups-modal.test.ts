@@ -1,0 +1,235 @@
+import { createElement, type ReactNode } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BackupDestination, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
+import { VaultBackupsModal } from "../VaultBackupsModal";
+
+const DRIVE = "/upriv-saf-tree/k1/upriv-notes-backups";
+const DATA = "/upriv-saf-root/upriv-backups/notes";
+
+const services = vi.hoisted(() => ({
+  backups: { listBackups: vi.fn(), destinations: vi.fn(), move: vi.fn() },
+  jobs: { status: async () => null },
+}));
+
+vi.mock("react-native", () => ({
+  Pressable: "pressable",
+  StyleSheet: { create: (styles: unknown) => styles },
+  Text: "text",
+  View: "view",
+}));
+vi.mock("@/components/icons", () => ({ Icon: "icon" }));
+vi.mock("@/components/RevealPathButton", () => ({
+  RevealPathButton: "reveal",
+  useRevealFolder: () => ({ locate: () => null, open: () => undefined, toast: null }),
+}));
+vi.mock("@/components/DeleteNowModal", () => ({ DeleteNowModal: "delete-now" }));
+vi.mock("@/components/folder-list", () => ({
+  ListBadge: "badge",
+  shownPath: (path: string) => `shown ${path}`,
+}));
+vi.mock("@/components/settings", () => ({
+  SettingsAccordionSection: ({ children }: { children: ReactNode }) =>
+    createElement("section", null, children),
+  ThemedInput: "input",
+}));
+vi.mock("@/components/ui", () => ({
+  Button: "button",
+  Checkbox: "checkbox",
+  DropdownPanel: "menu",
+  IconButton: "icon-button",
+  JobProgressBar: "progress",
+  JobStopButton: "stop",
+  MenuActionItem: "item",
+  MenuMoreOptions: "more-options",
+  Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) =>
+    createElement("section", null, children, footer),
+  ModalFooterActions: "footer",
+  Select: "select",
+  Toast: "toast",
+}));
+vi.mock("../BackupExportPanel", () => ({ BackupExportFolderStep: "export-step" }));
+vi.mock("../BackupJobProgress", () => ({ BackupJobProgress: "job-progress" }));
+vi.mock("@/lib/errorMessages", () => ({
+  mobileErrorI18nKey: (_error: unknown, key: string) => key,
+}));
+vi.mock("@/theme", () => ({
+  useTheme: () => ({
+    colors: { accent: "#112233", vaultStatusRecovery: "#112233", surfaceContainerHigh: "#112233" },
+    typography: {},
+  }),
+}));
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({ t: (key: string) => key, locale: "en" }),
+}));
+vi.mock("@/platform/services", () => ({
+  useBackupService: () => services.backups,
+  useJobService: () => services.jobs,
+}));
+
+function entry(key: string, path: string): VaultBackupEntry {
+  return {
+    key,
+    stamp: "20260101000000",
+    fileName: key.slice(key.lastIndexOf("/") + 1),
+    name: "",
+    vaultId: "notes",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    sizeBytes: 1,
+    saved: false,
+    path: `${path}/${key}`,
+    weakerUnlock: false,
+    strongerUnlock: false,
+    differentPassword: false,
+    nameRoom: null,
+  };
+}
+
+const IN_DATA = entry("data/20260101000000-notes.zip", DATA);
+const ON_DRIVE = entry("f2/20260102000000-notes.zip", DRIVE);
+
+const LISTING: VaultBackupListing = {
+  sections: [
+    { folder: "data", kind: "default_path" as const, path: DATA, device: null, entry: IN_DATA },
+    {
+      folder: "f2",
+      kind: "in_use" as const,
+      path: DRIVE,
+      device: { id: "b".repeat(32), system: "android" as const },
+      entry: ON_DRIVE,
+    },
+  ].map(({ entry: listed, ...section }) => ({
+    ...section,
+    status: "ok",
+    entries: [listed],
+    deleting: [],
+    tooNewCount: 0,
+    unreadableCount: 0,
+  })),
+};
+
+const DESTINATIONS: BackupDestination[] = [
+  {
+    path: DRIVE,
+    choice: { kind: "row", number: 1, name: "Memory card" },
+    folder: "content://com.android.externalstorage.documents/tree/1234-5678%3A",
+  },
+  { path: DATA, choice: { kind: "fixed", choice: "default_path" }, folder: null },
+];
+
+let tree: ReactTestRenderer;
+afterEach(() => {
+  act(() => tree.unmount());
+  vi.clearAllMocks();
+});
+
+async function show() {
+  services.backups.listBackups.mockResolvedValue(LISTING);
+  services.backups.destinations.mockResolvedValue(DESTINATIONS);
+  services.backups.move.mockResolvedValue(undefined);
+  await act(async () => {
+    tree = create(
+      createElement(VaultBackupsModal, {
+        vault: {
+          id: "notes",
+          displayName: "Notes",
+          session: null,
+          storageMode: "encrypted",
+          lastAccessedWhen: "",
+          lastAccessedAt: "",
+        },
+        open: true,
+        canSaveNow: true,
+        saveJob: null,
+        closeBackup: null,
+        onSaveNow: vi.fn(),
+        onStopSave: vi.fn(),
+        onStopCloseBackup: vi.fn(),
+        changeBackup: null,
+        onStopChangeBackup: vi.fn(),
+        listRefreshToken: 0,
+        onClose: vi.fn(),
+        exportFolder: { path: "", picking: false } as never,
+        exportJob: null,
+        onExport: vi.fn(),
+        onExportBusy: vi.fn(),
+        onStopExport: vi.fn(),
+        deleteAllowed: true,
+        deleteQueue: { running: null, waiting: [], deleteNowOffered: false },
+        onDelete: () => true,
+        onCancelDelete: vi.fn(),
+        onDeleteNow: vi.fn(),
+      }),
+    );
+  });
+}
+
+/** The props of every `type` on the screen, in order. */
+function all(type: string) {
+  return tree.root.findAll((node) => (node.type as unknown) === type).map(({ props }) => props);
+}
+
+/** How each line that shows `path` is cut. */
+function cutOf(path: string) {
+  return all("text")
+    .filter(({ children }) => children === `shown ${path}`)
+    .map(({ numberOfLines, ellipsizeMode }) => [numberOfLines, ellipsizeMode]);
+}
+
+async function press(type: string, label: string) {
+  const [button] = all(type).filter((props) => props.label === label);
+  await act(async () => button.onPress());
+}
+
+describe("Backups on Android", () => {
+  it("keeps the end of each folder's path in sight", async () => {
+    await show();
+    expect(cutOf(DATA)).toEqual([[1, "head"]]);
+    expect(cutOf(DRIVE)).toEqual([[1, "head"]]);
+  });
+
+  it("names the folders Move offers and shows where the chosen one is", async () => {
+    await show();
+    for (const { fileName } of [IN_DATA, ON_DRIVE]) {
+      const [box] = all("checkbox").filter(({ label }) => label === fileName);
+      act(() => {
+        box.onChange();
+      });
+    }
+    await press("icon-button", "modal.backup.move_selected");
+
+    const select = () => all("select")[0];
+    expect(select().options).toEqual([
+      { value: DRIVE, label: "Memory card" },
+      { value: DATA, label: "folder_list.choice.default_path" },
+    ]);
+    // Once in its section, once under the select.
+    expect(cutOf(DRIVE)).toEqual([
+      [1, "head"],
+      [1, "head"],
+    ]);
+
+    act(() => {
+      select().onChange(DATA);
+    });
+    expect(cutOf(DATA)).toHaveLength(2);
+    await press("button", "modal.backup.move");
+    expect(services.backups.move).toHaveBeenCalledWith(
+      "notes",
+      [ON_DRIVE.key],
+      DATA,
+      expect.any(String),
+    );
+  });
+
+  it("keeps Delete alone under More options of a backup's menu", async () => {
+    await show();
+    const waiting = tree.root
+      .findAll((node) => (node.type as unknown) === "more-options")
+      .map((more) => more.findAll((node) => (node.type as unknown) === "item"));
+    expect(waiting.map((items) => items.map(({ props }) => props.label))).toEqual([
+      ["action.delete"],
+      ["action.delete"],
+    ]);
+  });
+});

@@ -22,7 +22,7 @@
 //!
 //! On data folder entry a separate pass saves corrected TOML files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Mutex;
@@ -687,18 +687,50 @@ pub(crate) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// TOML text of a settings file: its title line, the warning every settings
-/// file carries, its `format_version`, then `body`.
-pub fn settings_file_text(title: &str, format_version: u32, body: &str) -> String {
-    format!("{title}\n{SETTINGS_FILE_WARNING}\n{FORMAT_VERSION_KEY} = {format_version}\n\n{body}")
+/// TOML text of a settings file: its title line, its warning, its
+/// `format_version`, then `body`.
+pub fn settings_file_text(title: &str, warning: &str, format_version: u32, body: &str) -> String {
+    format!("{title}\n{warning}\n{FORMAT_VERSION_KEY} = {format_version}\n\n{body}")
 }
 
-/// The warning at the top of every settings file.
+/// The warning of a settings file that Upriv reads and saves in its place.
 pub const SETTINGS_FILE_WARNING: &str = "\
 # Written by Upriv. Edit only while Upriv is closed. At startup, on data
 # folder selection or on save, Upriv removes unknown keys and broken lines.
 # A broken section title removes its whole section. If nothing can be read,
 # Upriv renames the file with .corrupt and starts over.";
+
+/// The body of a settings file whose sections carry comments, written one
+/// section at a time. A comment lands right above its section, and nothing
+/// looks for a title in finished text, where a value can hold a line equal
+/// to it.
+#[derive(Default)]
+pub struct SettingsBody(String);
+
+impl SettingsBody {
+    /// `section` as `[name]`, under `comment` when it has one.
+    pub fn section<T: Serialize>(
+        &mut self,
+        name: &str,
+        comment: Option<&str>,
+        section: &T,
+    ) -> std::result::Result<(), toml::ser::Error> {
+        let text = toml::to_string_pretty(&BTreeMap::from([(name, section)]))?;
+        if !self.0.is_empty() {
+            self.0.push('\n');
+        }
+        if let Some(comment) = comment {
+            self.0.push_str(comment);
+            self.0.push('\n');
+        }
+        self.0.push_str(&text);
+        Ok(())
+    }
+
+    pub fn into_text(self) -> String {
+        self.0
+    }
+}
 
 /// JSON text of a record file: its `format_version` first, then `record`'s
 /// fields.
@@ -1564,11 +1596,42 @@ mod tests {
 
     #[test]
     fn a_settings_file_starts_with_its_title_and_the_warning() {
-        let text = settings_file_text("# Title.", 1, "[ui]\nflag = true\n");
-        assert!(text.starts_with("# Title.\n# Written by Upriv."), "{text}");
-        assert!(text.contains("\nformat_version = 1\n\n[ui]\n"), "{text}");
+        let text = settings_file_text("# Title.", "# Warning.", 1, "[ui]\nflag = true\n");
+        assert_eq!(
+            text,
+            "# Title.\n# Warning.\nformat_version = 1\n\n[ui]\nflag = true\n"
+        );
         let parsed: toml::Table = toml::from_str(&text).unwrap();
         assert_eq!(parsed["format_version"].as_integer(), Some(1));
+    }
+
+    #[test]
+    fn a_comment_lands_above_its_section_whatever_the_values_above_hold() {
+        #[derive(Serialize)]
+        struct Above {
+            text: &'static str,
+        }
+        #[derive(Serialize)]
+        struct Below {
+            rows: BTreeMap<&'static str, u32>,
+        }
+        let above = Above {
+            text: "one\n[below]\nthree",
+        };
+        let below = Below {
+            rows: BTreeMap::from([("a", 1)]),
+        };
+        let mut body = SettingsBody::default();
+        body.section("above", None, &above).unwrap();
+        body.section("below", Some("# Why."), &below).unwrap();
+        let text = body.into_text();
+        assert_eq!(
+            text,
+            "[above]\ntext = \"\"\"\none\n[below]\nthree\"\"\"\n\n# Why.\n[below.rows]\na = 1\n"
+        );
+        let parsed: toml::Table = toml::from_str(&text).unwrap();
+        assert_eq!(parsed["above"]["text"].as_str(), Some(above.text));
+        assert_eq!(parsed["below"]["rows"]["a"].as_integer(), Some(1));
     }
 
     #[test]

@@ -38,7 +38,8 @@ pub(crate) enum JobKind {
     VaultCreate,
     /// A new vault from a zip, a `.7z`, files, or a backup.
     VaultImport,
-    /// The password test and settings read of a `.7z` before an import.
+    /// What was chosen, read before an import: the password test of a `.7z`,
+    /// or the look into a folder.
     ImportProbe,
     /// One file streamed into an open vault.
     FileImport,

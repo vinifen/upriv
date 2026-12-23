@@ -2498,7 +2498,7 @@ pub(super) fn with_backups_settled<T>(
 }
 
 mod movement;
-pub use movement::{backup_destinations, move_backups};
+pub use movement::{backup_destinations, move_backups, BackupDestination};
 
 /// Pin a backup: it moves into `saves/` of its folder, where retention never
 /// rotates it. A name already taken there takes the next number (when named)
@@ -3859,36 +3859,6 @@ fn unused_backup_stamp(
     })
 }
 
-pub(crate) fn copy_ciphertext_tree(src: &Path, dst: &Path, job: &Job) -> Result<()> {
-    crate::host_fs::create_dir_all_private(dst)?;
-    for entry in crate::host_fs::read_dir(src)? {
-        job.ensure_running()?;
-        let entry = entry?;
-        let to = dst.join(entry.file_name());
-        let ft = entry.file_type()?;
-        if ft.is_symlink() {
-            return Err(UprivError::VaultStoreInvalid {
-                path: entry.path(),
-                detail: "refusing to copy a symlink into a backup".into(),
-            });
-        }
-        if ft.host_is_dir() {
-            copy_ciphertext_tree(&entry.path(), &to, job)?;
-        } else if ft.host_is_file() {
-            copy_regular_nofollow(&entry.path(), &to)?;
-        } else {
-            return Err(UprivError::VaultStoreInvalid {
-                path: entry.path(),
-                detail: "refusing to copy a special file into a backup".into(),
-            });
-        }
-    }
-    // Children are already durable (each file is synced before this). Syncing
-    // the directory publishes their names. Same helper import uses.
-    sync_dir(dst)?;
-    Ok(())
-}
-
 /// `FlushFileBuffers` needs write access. A read-only open syncs on Unix and
 /// fails on Windows, which would discard the close backup.
 fn sync_closed_file(path: &Path) -> Result<()> {
@@ -3926,40 +3896,13 @@ pub(super) fn sync_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_regular_nofollow(src: &Path, dst: &Path) -> Result<()> {
-    #[cfg(unix)]
-    let mut input = {
-        use std::os::unix::fs::OpenOptionsExt;
-        crate::host_fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(src)
-            .map_err(|_| UprivError::VaultStoreInvalid {
-                path: src.to_path_buf(),
-                detail: "refusing to copy a symlink into a backup".into(),
-            })?
-    };
-    #[cfg(not(unix))]
-    let mut input = crate::host_fs::File::open(src)?;
-    let meta = input.metadata()?;
-    if !meta.host_is_file() {
-        return Err(UprivError::VaultStoreInvalid {
-            path: src.to_path_buf(),
-            detail: "refusing to copy a non-regular file into a backup".into(),
-        });
-    }
-    let mut output = crate::host_fs::File::create(dst)?;
-    std::io::copy(&mut input, &mut output)?;
-    output.sync_all()?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::{backup_rows, data_folder_with, test_job_id, FAST_KDF, OTHER_KDF};
     use crate::vault::create_vault;
+    use crate::vault::import_probe::probe_import_zip_bytes;
 
     /// Delete the vault `notes` in `keys` mode, with the zips it wrote outside
     /// the data folder when `outside`.
@@ -4164,26 +4107,6 @@ mode = "encrypted"
     }
 
     #[test]
-    fn copy_ciphertext_tree_preserves_bytes() {
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("store");
-        crate::host_fs::create_dir_all(src.join("header")).unwrap();
-        crate::host_fs::create_dir_all(src.join("data")).unwrap();
-        crate::host_fs::write(src.join("header").join("vault.header"), b"header-bytes").unwrap();
-        crate::host_fs::write(src.join("data").join("a.blob"), b"cipher-bytes").unwrap();
-        let dst = tmp.path().join("frozen");
-        copy_ciphertext_tree(&src, &dst, &Job::untracked()).unwrap();
-        assert_eq!(
-            crate::host_fs::read(dst.join("header").join("vault.header")).unwrap(),
-            b"header-bytes"
-        );
-        assert_eq!(
-            crate::host_fs::read(dst.join("data").join("a.blob")).unwrap(),
-            b"cipher-bytes"
-        );
-    }
-
-    #[test]
     fn close_backup_is_one_stored_zip() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
@@ -4220,12 +4143,12 @@ mode = "encrypted"
         let listed = list_backups(&root, "notes").unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].file_name, format!("{stamp}-notes.zip"));
-        let out = tempfile::tempdir().unwrap();
-        let extracted = out.path().join("store");
-        super::super::zip_io::unzip_store_path(&zip, &extracted, &Job::untracked()).unwrap();
-        assert!(extracted.join("header").join("vault.header").host_is_file());
-        let notice_name = crate::store::STORE_DANGER_FILE_NAME;
-        let packed = format!("notes/{}/{notice_name}", crate::paths::STORE_DIR_NAME);
+        let entry = |path: &str| {
+            let zip = crate::host_fs::File::open(&zip).unwrap();
+            let entry = super::super::zip_io::read_store_zip_entry(zip, path);
+            entry.unwrap().unwrap_or_else(|| panic!("{path}"))
+        };
+        assert!(!entry("store/header/vault.header").is_empty());
         let mut archive = zip::ZipArchive::new(crate::host_fs::File::open(&zip).unwrap()).unwrap();
         // Everything sits in one folder named after the vault's id, but when
         // the zip was written, which sits beside it.
@@ -4245,47 +4168,12 @@ mode = "encrypted"
                 .as_deref(),
             Some(stamp.as_str())
         );
-        let mut found = false;
-        for index in 0..archive.len() {
-            let mut entry = archive.by_index(index).unwrap();
-            if entry.name() == packed {
-                let mut body = Vec::new();
-                std::io::Read::read_to_end(&mut entry, &mut body).unwrap();
-                let on_disk = crate::host_fs::read(
-                    root.vault_dir("notes")
-                        .unwrap()
-                        .join(crate::paths::STORE_DIR_NAME)
-                        .join(notice_name),
-                )
-                .unwrap();
-                assert_eq!(body, on_disk);
-                found = true;
-            }
-        }
-        assert!(found, "backup zip keeps the store danger notice");
-        let index = crate::host_fs::read(
-            extracted
-                .join(crate::store::INDEX_DIR_NAME)
-                .join(crate::store::INDEX_FILE_NAME),
-        )
-        .unwrap();
+        let notice_name = crate::store::STORE_DANGER_FILE_NAME;
+        assert_eq!(entry(&format!("store/{notice_name}")), notice_bytes);
         assert_eq!(
-            crate::host_fs::read(
-                extracted
-                    .join(crate::store::INDEX_DIR_NAME)
-                    .join(crate::store::INDEX_COPY_FILE_NAME),
-            )
-            .unwrap(),
-            index
+            entry("store/index/root.idx.enc"),
+            entry("store/index/root.idx.enc.copy")
         );
-        assert!(!extracted.join("config.toml").host_exists());
-        assert!(!extracted.join("README.md").host_exists());
-        let readme = super::super::zip_io::read_store_zip_entry(
-            crate::host_fs::File::open(&zip).unwrap(),
-            super::super::embedded_settings::ZIP_README_ENTRY,
-        )
-        .unwrap()
-        .expect("README.md");
         let store_bytes = super::super::sum_regular_file_bytes(
             &root
                 .vault_dir("notes")
@@ -4295,11 +4183,9 @@ mode = "encrypted"
         .unwrap();
         let expected =
             super::super::embedded_settings::store_zip_readme(&stamp, store_bytes).unwrap();
-        assert_eq!(readme, expected.into_bytes());
-        // A backup holds its envelope at the zip root; its settings name the vault.
-        let carried =
-            crate::vault::read_import_zip_bytes_settings(&crate::host_fs::read(&zip).unwrap())
-                .unwrap();
+        assert_eq!(entry("README.md"), expected.into_bytes());
+        // Its settings name the vault.
+        let carried = probe_import_zip_bytes(&crate::host_fs::read(&zip).unwrap()).unwrap();
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
         let parsed = carried.settings.read().expect("config.toml");
         assert_eq!(parsed.config.vault.display_name, "Notes");
@@ -4953,18 +4839,14 @@ mode = "encrypted"
         );
 
         // Imports cleanly and preserves settings and store contents.
-        let carried = crate::vault::read_import_zip_bytes_settings(&bytes).unwrap();
+        let carried = probe_import_zip_bytes(&bytes).unwrap();
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
-        let imported = crate::vault::import_store_zip(
-            &root,
-            sample_config("from-export", "From export"),
-            &bytes,
-            false,
-            &test_job_id(),
-        )
-        .unwrap();
-        crate::vault::open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        crate::vault::close_vault(&root, &imported).unwrap();
+        let config = sample_config("from-export", "From export");
+        let source = written.path.to_str().unwrap();
+        let imported =
+            crate::vault::import_store(&root, config, source, None, false, &test_job_id()).unwrap();
+        crate::vault::open_vault(&root, &imported.id, b"pass-word-ok").unwrap();
+        crate::vault::close_vault(&root, &imported.id).unwrap();
     }
 
     #[test]
@@ -5028,7 +4910,7 @@ mode = "encrypted"
             assert!(inner_names.contains(&format!("{inner_stem}/notes/")));
             assert!(inner_names.contains(&format!("{inner_stem}/notes/store/header/vault.header")));
             assert!(inner_names.contains(&format!("{inner_stem}/.upriv-meta/upriv-backup.json")));
-            let carried = crate::vault::read_import_zip_bytes_settings(&body).unwrap();
+            let carried = probe_import_zip_bytes(&body).unwrap();
             assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
             names.push(entry_name);
         }
@@ -5520,24 +5402,67 @@ mode = "encrypted"
         let target = container.join("notes");
         assert!(backup_destinations(&root, "notes")
             .unwrap()
-            .contains(&target));
+            .iter()
+            .any(|destination| destination.path == target));
         assert!(matches!(
             move_backups(&root, "notes", &[key], &target, &test_job_id()),
             Err(UprivError::BackupUnavailable(FolderState::Refused))
         ));
         assert_eq!(std::fs::read(&written.path).unwrap(), original);
-        assert!(matches!(
-            crate::vault::import_store_from_archive_path(
-                &root,
-                sample_config("copy", "Copy"),
-                zip.path.to_str().unwrap(),
-                true,
-                &test_job_id()
-            ),
-            Err(UprivError::BackupUnavailable(FolderState::Refused))
-        ));
-        assert!(!root.vault_dir("copy").unwrap().host_exists());
+        // Nor does an import: its vault comes in, and its backup stays out.
+        let config = sample_config("copy", "Copy");
+        let source = zip.path.to_str().unwrap();
+        let copied = crate::vault::import_store(&root, config, source, None, true, &test_job_id());
+        assert_eq!(copied.unwrap().backups_left_out, 1);
         assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn move_offers_this_devices_folders_as_their_lists_name_them() {
+        let own = tempfile::tempdir().unwrap();
+        let named = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[own.path(), named.path()], 1);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        let device = this_device().id.clone().unwrap();
+        let rows = &mut config.backup.devices.0.get_mut(&device).unwrap().rows;
+        rows[1].name = "USB disk".into();
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        select_app_backup_row(&root, shared.path());
+
+        let row = |number, name: &str| crate::folder_list::ChoiceName::Row {
+            number,
+            name: name.into(),
+        };
+        let folder = |dir: &Path| Some(dir.display().to_string());
+        assert_eq!(
+            backup_destinations(&root, "notes").unwrap(),
+            [
+                BackupDestination {
+                    path: own.path().join("upriv-notes-backups"),
+                    choice: row(1, ""),
+                    folder: folder(own.path()),
+                },
+                BackupDestination {
+                    path: named.path().join("upriv-notes-backups"),
+                    choice: row(2, "USB disk"),
+                    folder: folder(named.path()),
+                },
+                BackupDestination {
+                    path: shared.path().join("upriv-backups").join("notes"),
+                    choice: row(1, ""),
+                    folder: folder(shared.path()),
+                },
+                BackupDestination {
+                    path: data_folder(&root),
+                    choice: crate::folder_list::ChoiceName::Fixed {
+                        choice: "default_path",
+                    },
+                    folder: None,
+                },
+            ]
+        );
     }
 
     #[test]
@@ -6927,14 +6852,8 @@ mode = "encrypted"
         crate::host_fs::create_dir_all(&saves).unwrap();
         let taken = saves.join(written.path.file_name().unwrap());
         crate::host_fs::write(&taken, b"keep").unwrap();
-        crate::vault::import_store_from_archive_path(
-            &root,
-            config,
-            zip.path.to_str().unwrap(),
-            true,
-            &test_job_id(),
-        )
-        .unwrap();
+        let source = zip.path.to_str().unwrap();
+        crate::vault::import_store(&root, config, source, None, true, &test_job_id()).unwrap();
         let entries = list_backups(&root, "copy").unwrap();
         assert_eq!(crate::host_fs::read(taken).unwrap(), b"keep");
         assert!(entries[0].file_name.ends_with("_2.zip"));
@@ -6961,14 +6880,8 @@ mode = "encrypted"
         let drive = tempfile::tempdir().unwrap();
         let mut config = sample_config("copy", "Copy");
         backup_rows(&mut config, &[drive.path()]);
-        crate::vault::import_store_from_archive_path(
-            &root,
-            config,
-            zip.path.to_str().unwrap(),
-            true,
-            &test_job_id(),
-        )
-        .unwrap();
+        let source = zip.path.to_str().unwrap();
+        crate::vault::import_store(&root, config, source, None, true, &test_job_id()).unwrap();
         let vault = root.vault_dir("copy").unwrap();
         let backup = list_backups(&root, "copy").unwrap().remove(0).path;
         let sweep = || {
@@ -7011,19 +6924,15 @@ mode = "encrypted"
         )
         .unwrap();
         let mut config = sample_config("copy", "Copy");
-        backup_rows(&mut config, &[&out.path().join("offline")]);
-        assert!(matches!(
-            crate::vault::import_store_from_archive_path(
-                &root,
-                config,
-                zip.path.to_str().unwrap(),
-                true,
-                &test_job_id()
-            ),
-            Err(UprivError::BackupUnavailable(_))
-        ));
+        let offline = out.path().join("offline");
+        backup_rows(&mut config, &[&offline]);
+        let source = zip.path.to_str().unwrap();
+        let copied = crate::vault::import_store(&root, config, source, None, true, &test_job_id());
+        assert_eq!(copied.unwrap().backups_left_out, 1);
+        assert!(!offline.exists());
         assert!(!root.backups_dir("copy").unwrap().host_exists());
-        assert!(!root.vault_dir("copy").unwrap().host_exists());
+        crate::vault::open_vault(&root, "copy", PASSWORD).unwrap();
+        crate::vault::close_vault(&root, "copy").unwrap();
     }
 
     #[test]

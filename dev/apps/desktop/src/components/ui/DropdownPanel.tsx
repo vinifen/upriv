@@ -34,7 +34,7 @@ interface DropdownPanelProps {
 const PanelCloseContext = createContext<(() => void) | null>(null);
 
 /** Closes the parent dropdown panel after selection (same pattern as ⋮ menus). */
-export function useDropdownPanelClose(): () => void {
+function useDropdownPanelClose(): () => void {
   const close = useContext(PanelCloseContext);
   return close ?? (() => undefined);
 }

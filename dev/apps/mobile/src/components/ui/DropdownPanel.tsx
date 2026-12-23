@@ -9,6 +9,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -75,12 +76,24 @@ export interface DropdownPanelHandle {
   open: (touch?: { pageX: number; pageY: number }) => void;
 }
 
-const PanelCloseContext = createContext<(() => void) | null>(null);
+/** What an open menu gives its rows. */
+interface PanelApi {
+  close: () => void;
+  /** When the entries under More options showed up; `null` while they wait. */
+  moreShownAt: number | null;
+  showMore: () => void;
+}
 
-/** Closes the parent dropdown after selection — desktop `useDropdownPanelClose` parity. */
-export function useDropdownPanelClose(): () => void {
-  const close = useContext(PanelCloseContext);
-  return close ?? (() => undefined);
+/** The defaults are for a row drawn outside a menu: it has none to close. */
+const PanelContext = createContext<PanelApi>({
+  close: () => undefined,
+  moreShownAt: null,
+  showMore: () => undefined,
+});
+
+/** The menu a row sits in. */
+export function useDropdownPanel(): PanelApi {
+  return useContext(PanelContext);
 }
 
 /** Desktop `menuGroupLabelClass` — small uppercase section title inside a menu. */
@@ -95,7 +108,7 @@ export function MenuGroupLabel({
   withClose?: boolean;
 }) {
   const { colors, typography } = useTheme();
-  const close = useDropdownPanelClose();
+  const { close } = useDropdownPanel();
   if (withClose) {
     return <MenuPanelHeader title={children} onClose={close} />;
   }
@@ -200,7 +213,7 @@ interface MenuSurfaceProps {
   maxPanelW: number;
   maxPanelH: number;
   backgroundColor: string;
-  close: () => void;
+  panel: PanelApi;
   opacity: Animated.Value;
   scale: Animated.Value;
   onHeight: (height: number) => void;
@@ -209,7 +222,8 @@ interface MenuSurfaceProps {
 
 /**
  * Short menus use a plain View (ScrollView + overflow:hidden clipped the last
- * row on Android). Long menus fall back to a capped ScrollView.
+ * row on Android). Long menus fall back to a capped ScrollView, which mounts
+ * the rows again: whether More options is open lives in the panel, not in them.
  */
 function DropdownMenuSurface({
   label,
@@ -220,7 +234,7 @@ function DropdownMenuSurface({
   maxPanelW,
   maxPanelH,
   backgroundColor,
-  close,
+  panel,
   opacity,
   scale,
   onHeight,
@@ -252,10 +266,10 @@ function DropdownMenuSurface({
   };
 
   const body = (
-    <PanelCloseContext.Provider value={close}>
-      {title ? <MenuPanelHeader title={title} onClose={close} /> : null}
+    <PanelContext.Provider value={panel}>
+      {title ? <MenuPanelHeader title={title} onClose={panel.close} /> : null}
       {children}
-    </PanelCloseContext.Provider>
+    </PanelContext.Provider>
   );
 
   return (
@@ -310,6 +324,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
     const [exiting, setExiting] = useState(false);
     const [anchor, setAnchor] = useState<AnchorRect | null>(null);
     const [contentH, setContentH] = useState(0);
+    const [moreShownAt, setMoreShownAt] = useState<number | null>(null);
     const openRef = useRef(false);
     openRef.current = open;
     const exitingRef = useRef(false);
@@ -325,6 +340,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
       setExiting(false);
       setAnchor(null);
       setContentH(0);
+      setMoreShownAt(null);
       enteredRef.current = false;
       menuOpacity.setValue(0);
       menuScale.setValue(MODAL_SCALE_FROM);
@@ -362,6 +378,11 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
         }),
       ]).start(done);
     }, [finishClose, menuOpacity, menuScale]);
+
+    const panel = useMemo<PanelApi>(
+      () => ({ close, moreShownAt, showMore: () => setMoreShownAt(Date.now()) }),
+      [close, moreShownAt],
+    );
 
     // Enter as soon as the menu mounts — do not wait on content measure (that felt like a snap).
     useEffect(() => {
@@ -541,7 +562,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
 
       setOverlay(
         <View key={panelId} style={styles.overlay}>
-          <ScrimDismiss onDismiss={close} accessibilityLabel={t("action.dismiss")} />
+          <ScrimDismiss onDismiss={panel.close} accessibilityLabel={t("action.dismiss")} />
           <DropdownMenuSurface
             label={label}
             title={heading ?? null}
@@ -551,7 +572,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
             maxPanelW={maxPanelW}
             maxPanelH={placed.maxHeight}
             backgroundColor={colors.surfaceContainerHigh}
-            close={close}
+            panel={panel}
             opacity={menuOpacity}
             scale={menuScale}
             onHeight={setContentH}
@@ -568,7 +589,6 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
       align,
       anchor,
       children,
-      close,
       colors.surfaceContainerHigh,
       contentH,
       exiting,
@@ -581,6 +601,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
       menuOpacity,
       menuScale,
       open,
+      panel,
       panelId,
       panelMinW,
       setOverlay,

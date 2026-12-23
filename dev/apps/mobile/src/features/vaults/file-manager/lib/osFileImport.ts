@@ -9,7 +9,8 @@ import {
   StorageAccessFramework,
 } from "expo-file-system";
 import { VAULT_FS_INLINE_CHUNK_BYTES, type VaultBinaryByteSource } from "@upriv/shared";
-import { checkTree, safReleaseImportTree } from "@/platform/native/safDataFolder";
+import { nativePickedTrees } from "@/platform/native/pickedTrees";
+import { checkTree } from "@/platform/native/safDataFolder";
 import { safDocumentName } from "./safDocumentName";
 
 export interface MobileImportFile {
@@ -114,7 +115,7 @@ export async function finishMobileImportSession(
     if (file.cacheUri) await wipePickerCacheCopy(file.cacheUri);
   }
   await retryPendingPickerCacheWipes();
-  if (releaseSafTree) safReleaseImportTree(releaseSafTree);
+  if (releaseSafTree) nativePickedTrees.release(releaseSafTree);
 }
 
 /**
@@ -309,8 +310,7 @@ async function collectSafTree(
 /**
  * System folder picker. Does not walk the tree.
  * Returns `null` when the user cancels. iOS has no directory picker here.
- * The caller drops the persistable grant when the read finishes, unless this
- * tree is the active data folder.
+ * The caller holds the folder (`nativePickedTrees`) until it needs it no more.
  */
 export async function pickImportFolderGrant(): Promise<{
   directoryUri: string;
@@ -343,12 +343,7 @@ export async function listGrantedImportFolder(
 ): Promise<MobileImportPick> {
   const out: MobileImportFile[] = [];
   const directories: string[] = [];
-  try {
-    await collectSafTree(directoryUri, folderName, out, directories, failClosed, options);
-  } catch (error) {
-    safReleaseImportTree(directoryUri);
-    throw error;
-  }
+  await collectSafTree(directoryUri, folderName, out, directories, failClosed, options);
   if (!options?.shouldStop?.()) {
     options?.onSnapshot?.({ files: [...out], directories: [...directories] });
   }

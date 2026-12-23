@@ -3,16 +3,20 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createEmptyCreateVaultDraft,
+  createVaultImportNeedsArchivePassword,
+  createVaultImportSelectionPatch,
+  createVaultSourcePatch,
   formatBytes,
   formatMemoryBytes,
-  NO_IMPORT_PACKAGE_PROBE,
+  ORDINARY_FILES,
   ROW_ROLE_GUARD_MS,
   RpcError,
   VAULT_ERROR_CODES,
   type CreateVaultDraft,
-  type ImportPackageProbe,
+  type ImportClassification,
+  type ImportPackageFile,
 } from "@upriv/shared";
-import { useCreateVaultWizard } from "@upriv/shared/react";
+import { useCreateVaultWizard, type UseCreateVaultWizardOptions } from "@upriv/shared/react";
 import type { I18nKey } from "@/i18n";
 import { BRIDGE_ERROR_CODES } from "@/lib/errors";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
@@ -32,24 +36,26 @@ function scratchDraft(password: string, overrides: Partial<CreateVaultDraft> = {
   };
 }
 
+/** An open wizard's options: no vault listed, and nothing chosen holds a vault. */
+function options(overrides: Partial<UseCreateVaultWizardOptions> = {}) {
+  return {
+    open: true,
+    existingVaultIds: [],
+    existingOrders: [],
+    onCreate: vi.fn(),
+    onClose: vi.fn(),
+    testImportPassword: vi.fn(async () => null),
+    readImportPackageSettings: vi.fn(async () => ORDINARY_FILES),
+    errorKey: (): I18nKey => "error.unexpected",
+    stopJob: vi.fn(async () => undefined),
+    ...overrides,
+  } satisfies UseCreateVaultWizardOptions;
+}
+
 function wizard(initialDraft: CreateVaultDraft) {
-  const onCreate = vi.fn();
-  const onClose = vi.fn();
-  const rendered = renderHook(() =>
-    useCreateVaultWizard({
-      open: true,
-      existingVaultIds: [],
-      existingOrders: [],
-      initialDraft,
-      initialStep: "advanced",
-      onCreate,
-      onClose,
-      testImportPassword: vi.fn(),
-      errorKey: () => "error.unexpected",
-      stopJob: vi.fn(async () => undefined),
-    }),
-  );
-  return { ...rendered, onCreate, onClose };
+  const given = options({ initialDraft, initialStep: "advanced" });
+  const rendered = renderHook(() => useCreateVaultWizard(given));
+  return { ...rendered, onCreate: given.onCreate, onClose: given.onClose };
 }
 
 describe("useCreateVaultWizard / password weakness", () => {
@@ -168,33 +174,165 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
   });
 
   it("drops a test's answer when the .7z's password changed while it ran", async () => {
-    let answer: (probe: ImportPackageProbe) => void = () => {};
+    let answer: (found: ImportClassification) => void = () => {};
     const testImportPassword = vi.fn(
       () =>
-        new Promise<ImportPackageProbe>((resolve) => {
+        new Promise<ImportClassification>((resolve) => {
           answer = resolve;
         }),
     );
-    const { result } = renderHook(() =>
-      useCreateVaultWizard({
-        open: true,
-        existingVaultIds: [],
-        existingOrders: [],
-        initialDraft: sevenZipDraft({ archivePassword: "first", archivePasswordValidated: false }),
-        initialStep: "password",
-        onCreate: vi.fn(),
-        onClose: vi.fn(),
-        testImportPassword,
-        errorKey: () => "error.unexpected",
-        stopJob: vi.fn(async () => undefined),
-      }),
-    );
+    const given = options({
+      initialDraft: sevenZipDraft({ archivePassword: "first", archivePasswordValidated: false }),
+      initialStep: "password",
+      testImportPassword,
+    });
+    const { result } = renderHook(() => useCreateVaultWizard(given));
     act(() => result.current.handleTestImportPassword());
-    expect(testImportPassword).toHaveBeenCalledWith("first", expect.anything(), expect.anything());
+    expect(testImportPassword).toHaveBeenLastCalledWith(
+      "first",
+      "/home/me/Ledger-sevenzip.7z",
+      expect.any(String),
+    );
     act(() => result.current.patchDraft({ archivePassword: "second" }));
-    await act(async () => answer({ ok: true, ...NO_IMPORT_PACKAGE_PROBE }));
+    await act(async () => answer(ORDINARY_FILES));
     expect(result.current.testingPassword).toBe(false);
     expect(result.current.draft.archivePasswordValidated).toBe(false);
+  });
+});
+
+describe("useCreateVaultWizard / what was chosen", () => {
+  const FOLDER = createVaultImportSelectionPatch({
+    path: "/home/me/Work-upriv",
+    fileName: "Work-upriv",
+    shape: "directory",
+  });
+  const SEVEN_ZIP = createVaultImportSelectionPatch({
+    path: "/home/me/Ledger.7z",
+    fileName: "Ledger.7z",
+    shape: "file",
+  });
+  const VAULT: ImportClassification = { ...ORDINARY_FILES, layout: "store", vaultName: "Work" };
+  const never = () => new Promise<never>(() => {});
+
+  function opened(overrides: Partial<UseCreateVaultWizardOptions>) {
+    const given = options(overrides);
+    const rendered = renderHook(({ open }) => useCreateVaultWizard({ ...given, open }), {
+      initialProps: { open: true },
+    });
+    return { ...rendered, stopJob: given.stopJob };
+  }
+
+  it("looks into a chosen folder, and takes the vault it holds", async () => {
+    const readImportPackageSettings = vi.fn(async () => VAULT);
+    const { result, stopJob } = opened({ readImportPackageSettings });
+    await act(async () => result.current.patchDraft(FOLDER));
+    expect(readImportPackageSettings).toHaveBeenCalledExactlyOnceWith(
+      { path: "/home/me/Work-upriv", fileName: "Work-upriv", kind: "file", shape: "directory" },
+      expect.any(String),
+    );
+    expect(result.current.draft).toMatchObject({ importLayout: "store", displayName: "Work" });
+    act(() => result.current.patchDraft(createVaultSourcePatch("scratch")));
+    expect(stopJob).not.toHaveBeenCalled();
+  });
+
+  it("stops the look into a folder on another choice, and when the window closes", () => {
+    const jobs: string[] = [];
+    const readImportPackageSettings = vi.fn((_file: ImportPackageFile, job: string) => {
+      jobs.push(job);
+      return never();
+    });
+    const { result, rerender, stopJob } = opened({ readImportPackageSettings });
+    act(() => result.current.patchDraft(FOLDER));
+    act(() => result.current.patchDraft(FOLDER));
+    expect(stopJob).toHaveBeenCalledExactlyOnceWith(jobs[0]);
+    rerender({ open: false });
+    expect(stopJob).toHaveBeenLastCalledWith(jobs[1]);
+    expect(stopJob).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes a folder core cannot look into as ordinary files", async () => {
+    const readImportPackageSettings = vi.fn(async () => {
+      throw new RpcError("io_error", "read");
+    });
+    const { result } = opened({ readImportPackageSettings });
+    await act(async () => result.current.patchDraft(FOLDER));
+    expect(result.current.draft).toMatchObject({ importLayout: "files", importProbeFailed: false });
+  });
+
+  it("tries a .7z with no password as soon as it is chosen, and asks for none when it opens", async () => {
+    const testImportPassword = vi.fn(async () => ORDINARY_FILES);
+    const { result } = opened({ testImportPassword });
+    await act(async () => result.current.patchDraft(SEVEN_ZIP));
+    expect(testImportPassword).toHaveBeenCalledExactlyOnceWith(
+      "",
+      "/home/me/Ledger.7z",
+      expect.any(String),
+    );
+    expect(createVaultImportNeedsArchivePassword(result.current.draft)).toBe(false);
+  });
+
+  it("says nothing about that try when the .7z asks for a password", async () => {
+    const { result } = opened({});
+    act(() => result.current.patchDraft(SEVEN_ZIP));
+    expect(result.current.testingPassword).toBe(false);
+    await act(async () => undefined);
+    expect(createVaultImportNeedsArchivePassword(result.current.draft)).toBe(true);
+    expect(result.current.draft).toMatchObject({
+      archivePasswordValidated: false,
+      archivePasswordTestFailed: false,
+      archivePasswordTestError: null,
+    });
+  });
+
+  /** A `.7z` was chosen, and each test of its password waits for `answer`. */
+  function choseSevenZip() {
+    const tests: {
+      password: string;
+      job: string;
+      answer: (found: ImportClassification | null) => void;
+    }[] = [];
+    const testImportPassword = (password: string, _path: string, job: string) =>
+      new Promise<ImportClassification | null>((answer) => {
+        tests.push({ password, job, answer });
+      });
+    const rendered = opened({ testImportPassword });
+    act(() => rendered.result.current.patchDraft(SEVEN_ZIP));
+    return { ...rendered, tests };
+  }
+
+  it("stops that try on another choice, with Extract off, and when the window closes", () => {
+    const { result, rerender, stopJob, tests } = choseSevenZip();
+    act(() => result.current.patchDraft(SEVEN_ZIP));
+    expect(stopJob).toHaveBeenLastCalledWith(tests[0]!.job);
+    act(() => result.current.patchDraft({ importExtract: false }));
+    expect(stopJob).toHaveBeenLastCalledWith(tests[1]!.job);
+    act(() => result.current.patchDraft({ importExtract: true }));
+    rerender({ open: false });
+    expect(stopJob).toHaveBeenLastCalledWith(tests[2]!.job);
+    expect(stopJob).toHaveBeenCalledTimes(3);
+    expect(tests).toHaveLength(3);
+  });
+
+  it("stops that try for the person's own test, and drops its answer", async () => {
+    const password = "the quiet river behind us";
+    const { result, stopJob, tests } = choseSevenZip();
+    act(() => result.current.patchDraft({ archivePassword: password }));
+    act(() => result.current.handleTestImportPassword());
+    expect(tests.map((test) => test.password)).toEqual(["", password]);
+    expect(stopJob).toHaveBeenCalledExactlyOnceWith(tests[0]!.job);
+
+    await act(async () => tests[0]!.answer(ORDINARY_FILES));
+    expect(result.current.testingPassword).toBe(true);
+    expect(result.current.draft).toMatchObject({
+      archivePassword: password,
+      archivePasswordValidated: false,
+    });
+    await act(async () => tests[1]!.answer(ORDINARY_FILES));
+    expect(result.current.testingPassword).toBe(false);
+    expect(result.current.draft).toMatchObject({
+      archivePassword: password,
+      archivePasswordValidated: true,
+    });
   });
 });
 
@@ -202,28 +340,23 @@ describe("useCreateVaultWizard / a .7z test that cannot tell", () => {
   /** The wizard on the Password step of a `.7z` whose test throws `error`. */
   async function testThrowing(error: unknown, errorKey: (error: unknown) => I18nKey) {
     const onDataFolderFailure = vi.fn();
-    const rendered = renderHook(() =>
-      useCreateVaultWizard({
-        open: true,
-        existingVaultIds: [],
-        existingOrders: [],
-        initialDraft: scratchDraft("", {
-          source: "import",
-          importFileName: "Ledger-sevenzip.7z",
-          importFilePath: "/home/me/Ledger-sevenzip.7z",
-          archivePassword: "the quiet river behind us",
-        }),
-        initialStep: "password",
-        onCreate: vi.fn(),
-        onClose: vi.fn(),
-        testImportPassword: vi.fn(async () => {
-          throw error;
-        }),
-        errorKey,
-        stopJob: vi.fn(async () => undefined),
-        onDataFolderFailure,
+    const given = options({
+      initialDraft: scratchDraft("", {
+        source: "import",
+        importFileName: "Ledger-sevenzip.7z",
+        importFilePath: "/home/me/Ledger-sevenzip.7z",
+        archivePassword: "the quiet river behind us",
       }),
-    );
+      initialStep: "password",
+      testImportPassword: vi.fn(async (password: string) => {
+        // With no password, the file only answers that it has one.
+        if (!password) return null;
+        throw error;
+      }),
+      errorKey,
+      onDataFolderFailure,
+    });
+    const rendered = renderHook(() => useCreateVaultWizard(given));
     act(() => rendered.result.current.handleTestImportPassword());
     await waitFor(() => expect(rendered.result.current.testingPassword).toBe(false));
     return { ...rendered, onDataFolderFailure };

@@ -114,13 +114,14 @@ pub fn is_blobs_update_io_method(method: &str) -> bool {
     method == "vault_blobs_update"
 }
 
-/// Zip and `.7z` import, portable export, the wipes of what a crashed plain-text
-/// export or session left, a save of the closed `store/`, and a backup export.
-/// File imports use [`is_import_io_method`] so they can run beside each other.
+/// The import that makes a vault or fills a closed one, portable export, the
+/// wipes of what a crashed plain-text export or session left, a save of the
+/// closed `store/`, and a backup export. The file manager's imports use
+/// [`is_import_io_method`] so they can run beside each other.
 pub fn is_pack_io_method(method: &str) -> bool {
     matches!(
         method,
-        "vault_import_zip"
+        "vault_import_store"
             | "vault_import_7z"
             | "vault_import_files_zip"
             | "vault_import_os_path"
@@ -195,10 +196,11 @@ pub fn is_read_method(method: &str) -> bool {
     )
 }
 
-/// One vault file copied in from the operating system, the password test of
-/// a `.7z` before an import, and the file manager's deletes, whose overwrite
-/// of what they let go of can take long. Several slots, so none waits behind
-/// a long export, and a stop for any still reaches stdin.
+/// One vault file copied in from the operating system, the look at what was
+/// chosen before an import (a `.7z`'s password test, a folder's walk), and the
+/// file manager's deletes, whose overwrite of what they let go of can take
+/// long. Several slots, so none waits behind a long export, and a stop for any
+/// still reaches stdin.
 pub fn is_import_io_method(method: &str) -> bool {
     matches!(
         method,
@@ -311,7 +313,7 @@ mod tests {
         assert!(is_argon2_bound_method("vault_create", &empty));
         assert!(!is_argon2_bound_method("vault_export", &empty));
         assert!(!is_argon2_bound_method("vault_import_7z", &empty));
-        assert!(!is_argon2_bound_method("vault_import_zip", &empty));
+        assert!(!is_argon2_bound_method("vault_import_store", &empty));
         assert!(!is_argon2_bound_method("vault_close", &empty));
         assert!(!is_argon2_bound_method("app_settings_save", &empty));
         assert!(!is_argon2_bound_method("vault_list", &empty));
@@ -325,7 +327,7 @@ mod tests {
         assert!(is_import_io_method("vault_fs_import_os_file"));
         assert!(!is_pack_io_method("vault_fs_import_os_file"));
         assert!(is_heavy_method("vault_fs_import_os_file", &empty));
-        assert!(is_heavy_method("vault_import_zip", &empty));
+        assert!(is_heavy_method("vault_import_store", &empty));
         assert!(is_heavy_method("vault_import_7z", &empty));
         assert!(is_lifecycle_io_method("vault_close"));
         for method in [
@@ -378,7 +380,7 @@ mod tests {
             Some(HeavyLane::Pack)
         );
         assert_eq!(
-            heavy_lane("vault_import_zip", &empty),
+            heavy_lane("vault_import_store", &empty),
             Some(HeavyLane::Pack)
         );
         assert_eq!(heavy_lane("backup_write", &empty), Some(HeavyLane::Pack));

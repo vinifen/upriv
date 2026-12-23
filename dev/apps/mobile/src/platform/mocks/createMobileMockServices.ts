@@ -10,11 +10,11 @@ import {
   createDefaultAppSettings,
   createFileNoticeFeed,
   createTooNewStore,
-  emptyImportList,
   isMockLifecyclePasswordValid,
   isRpcError,
   isVaultPipelineError,
   NO_LISTS_SAVED,
+  ORDINARY_FILES,
   runTimedPipeline,
   DATA_FOLDER_LIST,
   DEFAULT_KDF_COST,
@@ -22,6 +22,7 @@ import {
   displayNameToVaultId,
   normalizeStoredName,
   parseCloseVaultOutcome,
+  parseCreateEnding,
   UPRIV_WORKSPACE_PATH,
   VAULT_WELCOME_README_PATH,
   vaultExportFilename,
@@ -381,15 +382,7 @@ export function createMobileMockServices(): AppServices {
           importVaultFile(id, "/", VAULT_WELCOME_README_PATH.slice(1), input.welcome.readme);
           setVaultFileContent(id, UPRIV_WORKSPACE_PATH, input.welcome.workspace);
         }
-        return {
-          vault: item,
-          leftOut: 0,
-          renamed: 0,
-          unreadable: emptyImportList(),
-          notReached: 0,
-          stopped: false,
-          removed: false,
-        };
+        return { vault: item, ...parseCreateEnding({}) };
       },
       async importInto() {
         throw new RpcError("not_implemented", "mock: import into a vault is not implemented");
@@ -843,34 +836,17 @@ export function createMobileMockServices(): AppServices {
     createVault: {
       async testImportPackagePassword(password) {
         await new Promise((resolve) => setTimeout(resolve, MOCK_IMPORT_PASSWORD_TEST_MS));
-        return {
-          ok: password.length > 0,
-          embedded: null,
-          vaultName: null,
-          settingsTooNew: false,
-        };
+        return password ? ORDINARY_FILES : null;
       },
-      async readImportPackageSettings() {
-        return {
-          embedded: null,
-          zipLayout: "store" as const,
-          carriesWorkspace: false,
-          vaultName: null,
-          settingsTooNew: false,
-          backupCount: 0,
-        };
+      // The mock `.zip` holds a vault, and the mock folder ordinary files.
+      async readImportPackageSettings({ shape }) {
+        return shape === "directory" ? ORDINARY_FILES : { ...ORDINARY_FILES, layout: "store" };
       },
       async selectImportPackageForProbe() {
-        return {
-          path: "content://upriv.mock/import/demo.zip",
-          fileName: "demo.zip",
-        };
+        return { path: "/mock/import/demo.zip", fileName: "demo.zip" };
       },
       async selectImportFolder() {
-        return {
-          path: "content://upriv.mock/import/Photos",
-          fileName: "Photos",
-        };
+        return { path: "/mock/import/Photos", fileName: "Photos" };
       },
     },
   };

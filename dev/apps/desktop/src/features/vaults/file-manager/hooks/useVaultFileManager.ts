@@ -1482,7 +1482,7 @@ export function useVaultFileManager({
     /** The window of items an import could not take, for `ImportBlockedModal`. */
     importBlocked: {
       report: shownImportReport as ImportBlockedReport | null,
-      onLeaveOut: () => answerImportReport(true),
+      onProceed: () => answerImportReport(true),
       onClose: () => answerImportReport(false),
     },
     editorImportStartedAt,

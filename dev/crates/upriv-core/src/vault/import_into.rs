@@ -54,7 +54,7 @@ use super::import_job::leave_for_recovery;
 use super::import_slots::import_slots;
 use super::open_close::{close_vault, open_vault_for_ingest, CloseVaultOutcome, StorageReset};
 use super::os_import::{
-    blocked_count, ingest_planned, plan_os_path, ready_to_copy, BlockedItems, ChosenName,
+    ingest_planned, plan_os_path, ready_to_copy, BlockedItems, ChosenItem, ChosenName,
     ImportUnreadable, Ingested, PlannedOs,
 };
 
@@ -83,18 +83,6 @@ pub struct ImportedInto {
     pub storage_reset: Option<StorageReset>,
     /// The vault's close, with its backup.
     pub closed: CloseVaultOutcome,
-}
-
-/// The file or folder chosen for an import into a closed vault.
-#[derive(Debug, Clone, Copy)]
-pub struct ChosenItem<'a> {
-    /// Where it is read from.
-    pub path: &'a Path,
-    /// The name it lands under, when its path does not end in it: a phone's
-    /// picked folder is reached at `/upriv-saf-tree/<key>`, so its picker's
-    /// name is given. `None` takes the path's own name. Either is made
-    /// portable as any name of the import.
-    pub name: Option<&'a str>,
 }
 
 /// Import `chosen` into the closed vault `vault_id`, as the job `job_id`:
@@ -130,7 +118,7 @@ pub fn import_into_vault(
             });
         }
         ready_to_copy(root, &mut planned, blocked_items)?;
-        let left_out = blocked_count(&planned);
+        let left_out = planned.blocked.count();
         let renamed = planned.renamed();
         job.ensure_running()?;
         let opened = open_vault_for_ingest(root, vault_id, password)?;
@@ -154,6 +142,7 @@ pub fn import_into_vault(
             job.ensure_running()?;
             ingest_planned(root, vault_id, &planned, import_slots(), job)
         })();
+        planned.blocked.log_left_out();
         let landed = Landed {
             name: name.unwrap_or_default(),
             left_out,

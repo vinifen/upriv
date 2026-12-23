@@ -34,7 +34,7 @@ function unclaimedWith(summary: UnclaimedSummary | null, open = false): VaultUnc
 const NO_UNCLAIMED = unclaimedWith(null);
 
 function importBlockedWith(report: ImportBlockedReport | null): FileManagerApi["importBlocked"] {
-  return { report, onLeaveOut: vi.fn(), onClose: vi.fn() };
+  return { report, onProceed: vi.fn(), onClose: vi.fn() };
 }
 
 const NO_IMPORT_REPORT = importBlockedWith(null);
@@ -191,7 +191,7 @@ describe("FileManagerDialogs import window", () => {
     const importBlocked = renderImportBlocked(REFUSED);
     expect(await screen.findByText("Photos/db")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Import without them" }));
-    expect(importBlocked.onLeaveOut).toHaveBeenCalledOnce();
+    expect(importBlocked.onProceed).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(importBlocked.onClose).toHaveBeenCalledOnce();
   });
