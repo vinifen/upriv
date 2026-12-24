@@ -472,10 +472,10 @@ Left dot uses **same color semantics** as row outline.
 
 Opened by **`action.backups`** on vault row.
 
-- Lists each file in `backup/<id>/` (name, date, optional size).
-- Each row: **name**, **date**, **`action.delete`** button.
-- **Delete backup:** confirmation with text field — user must **type vault name** (`id`) to enable delete button.
-- Future actions in same list: open with 7-Zip. **No in-place restore** — user creates a **new vault** via import wizard seeded from the backup `.7z`.
+- Lists the vault's backups, one collapsible section per folder that holds them (`upriv-backups/<id>/` beside `.upriv/`, and the folders of its backup lists), its Saves first.
+- Each row: **name**, **date**, size, **`action.delete`** button.
+- **Delete backup:** confirmation with text field — user must **type the vault ID and the number of backups** (`<id>_<count>`) to enable delete button.
+- **No in-place restore** — user creates a **new vault** from a backup, in the create wizard.
 
 ### 3.7.3 Modal — vault settings
 
@@ -496,7 +496,7 @@ Opened by **`action.settings`** on vault row.
 | RF-UI-02 | Initial screen = centered vault list (no separate welcome) | P0 |
 | RF-UI-03 | Row: name + status dot; row color by `open`/`closed`/`recovery` | P0 |
 | RF-UI-04 | Per-vault settings modal (TOML); delete vault in its own window, with a delete mode and the vault ID to confirm | P0 |
-| RF-UI-05 | Backups modal; delete backup only after typing vault `id` | P0 |
+| RF-UI-05 | Backups modal; delete backups only after typing `<vault id>_<count>` | P0 |
 | RF-UI-06 | Prominent Lock/Unlock button (larger visual weight than others) | P0 |
 | RF-UI-07 | Row click (outside buttons) shows the password window again while the vault opens, and opens the in-app file manager when `open` (it never locks). Otherwise it does what the row's button does when that is Unlock or Stop, and nothing else | P0 |
 | RF-UI-08 | **Export** (`action.export_vault`) from the overflow menu. User chooses `.zip` of `store/` (Recommended) or `.7z` | P0 |
