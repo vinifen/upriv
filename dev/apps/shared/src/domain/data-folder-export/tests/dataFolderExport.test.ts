@@ -7,6 +7,7 @@ import {
   dataFolderCanExport,
   dataFolderExportPending,
 } from "../canExport";
+import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import { DATA_FOLDER_EXPORT_ERROR_CODES } from "../errors";
 
 function row(id: string, session: VaultRow["session"] = null): VaultRow {
@@ -103,9 +104,12 @@ describe("data-folder export errors", () => {
     expect(
       errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.EXPORTING, "busy")),
     ).toBe("error.data_folder_exporting");
+    expect(errorDisplayI18nKey(new RpcError(VAULT_ERROR_CODES.EXPORT_SPACE_SHORT, "space"))).toBe(
+      "error.export_space_short",
+    );
     expect(
-      errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT, "space")),
-    ).toBe("error.data_folder_export_space_short");
+      errorDisplayI18nKey(new RpcError(VAULT_ERROR_CODES.EXPORT_FILE_TOO_LARGE, "large")),
+    ).toBe("error.export_file_too_large");
     expect(
       errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.NAME_TAKEN, "taken")),
     ).toBe("error.data_folder_export_name_taken");

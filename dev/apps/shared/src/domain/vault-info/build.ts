@@ -2,7 +2,7 @@ import type { VaultBackupEntry, VaultBackupSection } from "../backups";
 import { DELETE_MODE_I18N } from "../delete-mode";
 import { deviceName, type DeviceRegistry } from "../device";
 import { choiceNameLabel, fixedChoiceLabel } from "../folder-lists";
-import { formatBytes, formatMemoryBytes } from "../format/bytes";
+import { formatBytes } from "../format/bytes";
 import { formatIsoDate } from "../format/datetime";
 import { vaultLastAccessedLabel } from "../vault-list/lastAccessed";
 import {
@@ -89,18 +89,22 @@ function sizeField(id: string, label: string, value: number | null | "measuring"
 /** A folder holding zips, with the device that wrote there. */
 function sectionValue(
   section: VaultBackupSection,
+  shownPath: (path: string) => string,
   deviceRegistry: DeviceRegistry,
   t: InfoTranslate,
 ): string {
+  const path = shownPath(section.path);
   return section.device
-    ? `${section.path} · ${deviceName(section.device.id, section.device.system, deviceRegistry, t)}`
-    : section.path;
+    ? `${path} · ${deviceName(section.device.id, section.device.system, deviceRegistry, t)}`
+    : path;
 }
 
+/** `shownPath` names a path core answered: a phone names a folder by where it is. */
 export function buildVaultInfoSections(
   snapshot: VaultInfoSnapshot,
   t: InfoTranslate,
   pipeline: VaultPipelineListStatus = {},
+  shownPath: (path: string) => string = (path) => path,
 ): InfoSection[] {
   const {
     vault,
@@ -109,7 +113,7 @@ export function buildVaultInfoSections(
     groupName,
     groupHidden,
     backupSections,
-    runtime,
+    sizes,
     unlockedFolder,
     keyStatus,
     paths,
@@ -191,34 +195,6 @@ export function buildVaultInfoSections(
     },
   ];
 
-  const runtimeFields = [
-    {
-      id: "open_count",
-      label: t("modal.info.field.open_count"),
-      value: countOrDash(runtime.openCount),
-    },
-    {
-      id: "last_opened_at",
-      label: t("modal.info.field.last_opened_at"),
-      value: runtime.lastOpenedAt ? formatIsoDate(runtime.lastOpenedAt, locale) : "—",
-    },
-    {
-      id: "session_ram",
-      label: t("modal.info.field.session_ram"),
-      value: formatMemoryBytes(runtime.sessionRamBytes ?? undefined),
-    },
-    {
-      id: "unlock_memory",
-      label: t("modal.info.field.kdf_memory"),
-      value: kdf ? formatKdfMemory(kdf.memoryMib, locale, t) : "—",
-    },
-    {
-      id: "logical_file_count",
-      label: t("modal.info.field.file_count"),
-      value: countOrDash(runtime.logicalFileCount),
-    },
-  ];
-
   const storageFields = [
     paths
       ? withOpenPath(
@@ -236,27 +212,27 @@ export function buildVaultInfoSections(
           paths.backupsOpenPath,
         )
       : loadingField("backups_path", t("modal.info.field.backups_path")),
-    sizeField("store_size", t("modal.info.field.store_size"), runtime.storeBytes),
-    sizeField("files_size", t("modal.info.field.files_size"), runtime.filesBytes),
+    sizeField("store_size", t("modal.info.field.store_size"), sizes.storeBytes),
+    sizeField("files_size", t("modal.info.field.files_size"), sizes.filesBytes),
     // Only a vault that keeps unclaimed data shows the row.
-    ...(typeof runtime.unclaimedBytes === "number" && runtime.unclaimedBytes > 0
+    ...(typeof sizes.unclaimedBytes === "number" && sizes.unclaimedBytes > 0
       ? [
           {
             id: "unclaimed_size",
             label: t("modal.info.field.unclaimed_size"),
-            value: formatBytes(runtime.unclaimedBytes),
+            value: formatBytes(sizes.unclaimedBytes),
           },
         ]
       : []),
     // Only while something waits for its overwrite.
-    ...(runtime.erasing !== null && runtime.erasing !== "measuring" && runtime.erasing.items > 0
+    ...(sizes.erasing !== null && sizes.erasing !== "measuring" && sizes.erasing.items > 0
       ? [
           {
             id: "erasing",
             label: t("modal.info.field.erasing"),
             value: t("modal.info.value.erasing", {
-              count: runtime.erasing.items,
-              size: formatBytes(runtime.erasing.bytes),
+              count: sizes.erasing.items,
+              size: formatBytes(sizes.erasing.bytes),
             }),
           },
         ]
@@ -337,7 +313,7 @@ export function buildVaultInfoSections(
           {
             id: "unlocked_folder_path",
             label: t("modal.info.field.unlocked_folder_path"),
-            value: emptyDash(unlockedPath),
+            value: emptyDash(shownPath(unlockedPath)),
           },
           unlockedPath,
         )
@@ -496,7 +472,7 @@ export function buildVaultInfoSections(
           id: "backup_folder_in_use",
           label: t("modal.info.field.backup_folder_in_use"),
           value: inUse
-            ? sectionValue(inUse, deviceRegistry, t)
+            ? sectionValue(inUse, shownPath, deviceRegistry, t)
             : fixedChoiceLabel("default_path", t),
           ...(inUse ? { openPath: inUse.path } : {}),
         }
@@ -507,10 +483,11 @@ export function buildVaultInfoSections(
         withOpenPath(
           {
             id: `backup_folder_${section.folder}`,
-            label: t("modal.info.field.backup_folder_holding", {
-              count: section.entries.length,
-            }),
-            value: sectionValue(section, deviceRegistry, t),
+            label:
+              section.entries.length === 1
+                ? t("modal.info.field.backup_folder_holding_one")
+                : t("modal.info.field.backup_folder_holding", { count: section.entries.length }),
+            value: sectionValue(section, shownPath, deviceRegistry, t),
           },
           section.path,
         ),
@@ -525,7 +502,6 @@ export function buildVaultInfoSections(
   return [
     { id: "identity", title: t("modal.info.section.identity"), fields: identityFields },
     { id: "status", title: t("modal.info.section.status"), fields: statusFields },
-    { id: "runtime", title: t("modal.info.section.runtime"), fields: runtimeFields },
     { id: "storage", title: t("modal.info.section.storage"), fields: storageFields },
     {
       id: "unlocked_folder",

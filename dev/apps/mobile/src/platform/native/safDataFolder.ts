@@ -1,5 +1,5 @@
 import { RpcError, DATA_FOLDER_ERROR_CODES } from "@upriv/shared";
-import { getUprivCoreNative, type UprivCoreNativeModule } from "upriv-core";
+import { getUprivCoreNative, type SafDocument, type UprivCoreNativeModule } from "upriv-core";
 
 /**
  * SAF (Android Storage Access Framework) surface used by mobile services.
@@ -189,6 +189,14 @@ export function checkTree(treeUri: string): void {
   } catch (error) {
     throw toSafRpcError(error, treeUri);
   }
+}
+
+/**
+ * The documents in `folderUri` of a picked tree (empty: its top folder).
+ * Rejects when it cannot be listed.
+ */
+export async function listTreeFolder(treeUri: string, folderUri: string): Promise<SafDocument[]> {
+  return requireNative().safListFolder(treeUri.trim(), folderUri);
 }
 
 /**

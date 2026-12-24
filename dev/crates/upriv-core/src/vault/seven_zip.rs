@@ -244,7 +244,7 @@ fn normalize_member_name(name: &str, is_dir: bool) -> String {
 /// How the archive's paths map into the new vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SevenZipLayout {
-    /// A Upriv package: two folders (`<outer>/<vault>/` + optional
+    /// An Upriv package: two folders (`<outer>/<vault>/` + optional
     /// `<outer>/.upriv-meta/`) or one folder (`<vault>/` + optional
     /// `.upriv-meta/`).
     Package(Package),

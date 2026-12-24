@@ -1,3 +1,4 @@
+import { formatIsoDate } from "../format/datetime";
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
 import { parseDeviceRef } from "../device";
@@ -103,10 +104,11 @@ export function parsePlainLeftover(raw: unknown): PlainLeftover | null {
 export function plainLeftoverHint(
   name: string,
   leftover: PlainLeftover | null | undefined,
+  locale: string,
 ): { key: I18nKey; params: I18nParams } {
   const createdAt = leftover?.createdAt ?? "";
   if (!createdAt) return { key: "recovery.hint_plain_undated", params: { name } };
-  return { key: "recovery.hint_plain", params: { name, since: createdAt } };
+  return { key: "recovery.hint_plain", params: { name, since: formatIsoDate(createdAt, locale) } };
 }
 
 export function parsePlainWipe(raw: unknown): PlainWipe {

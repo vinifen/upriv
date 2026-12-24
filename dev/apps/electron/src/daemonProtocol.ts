@@ -20,8 +20,6 @@ export const SHUTDOWN_NOW_TIMEOUT_MS = 30_000;
  */
 export const QUIT_PROBE_TIMEOUT_MS = 3_000;
 export const SHUTDOWN_METHOD = "app_shutdown";
-/** Soft cap on an incomplete NDJSON line (comfortably above `log_get` 2 MiB). */
-export const MAX_STDOUT_BUFFER_CHARS = 8 * 1024 * 1024;
 
 /** Keep in sync with `DAEMON_ERROR_MESSAGE_RE` in `apps/desktop/src/lib/invoke.ts`. */
 export function formatRpcError(error: RpcErrorBody | undefined, fallback: string): string {
@@ -38,8 +36,24 @@ export function rpcTimeoutErrorMessage(method: string): string {
   return `rpc_timeout: daemon RPC timeout: ${method}`;
 }
 
-export function stdoutBufferExceeded(length: number, max = MAX_STDOUT_BUFFER_CHARS): boolean {
-  return length > max;
+/**
+ * Splits the daemon's output into lines and hands each one over whole. A line
+ * has no size limit: the list of a folder with 100,000 files is one line of
+ * several megabytes, and each chunk of it is looked at once.
+ */
+export function createLineReader(onLine: (line: string) => void): (chunk: string) => void {
+  let parts: string[] = [];
+  return (chunk) => {
+    let from = 0;
+    for (let end = chunk.indexOf("\n"); end >= 0; end = chunk.indexOf("\n", from)) {
+      parts.push(chunk.slice(from, end));
+      const line = parts.join("");
+      parts = [];
+      from = end + 1;
+      onLine(line);
+    }
+    if (from < chunk.length) parts.push(chunk.slice(from));
+  };
 }
 
 export function parseDaemonStdoutLine(line: string): unknown | null {

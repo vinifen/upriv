@@ -119,6 +119,7 @@ export {
   parsePasswordChangeResult,
   parseVaultKeyStatus,
   passwordChangeSpaceShort,
+  passwordChangeUnreadFile,
   passwordChangeToast,
   type BackupSkip,
   type BlobsUpdate,

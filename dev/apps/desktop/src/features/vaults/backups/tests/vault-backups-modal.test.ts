@@ -13,6 +13,7 @@ import type {
 } from "@upriv/shared";
 import type {
   BackupExportJob,
+  BackupMoveJob,
   DeleteQueueView,
   PasswordChangeBackupStep,
   VaultCloseBackupWork,
@@ -82,7 +83,6 @@ const services = vi.hoisted(() => ({
   dataFolder: {} as { pickFolder?: unknown },
   backups: {
     destinations: async (): Promise<unknown> => [],
-    move: vi.fn().mockResolvedValue(undefined),
     listBackups: async (): Promise<unknown> => ({ sections: [] }),
     renameBackup: async (..._args: unknown[]): Promise<unknown> => null,
     forgetFolder: async (..._args: unknown[]): Promise<void> => undefined,
@@ -118,7 +118,6 @@ vi.mock("@/i18n", () => ({
 }));
 vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast }));
 vi.mock("@/platform/services", () => ({
-  useJobService: () => ({ status: async () => null }),
   useBackupService: () => services.backups,
   useDataFolderService: () => services.dataFolder,
 }));
@@ -147,6 +146,10 @@ interface HarnessProps {
   onExport: (keys: readonly string[], destDir: string) => void;
   onExportBusy?: () => void;
   onStopExport?: () => void;
+  moveJob?: BackupMoveJob | null;
+  onMove?: (keys: readonly string[], destDir: string) => void;
+  onStopMove?: () => void;
+  onClose?: () => void;
   deleteAllowed?: boolean;
   deleteQueue?: DeleteQueueView;
   onDelete?: (keys: readonly string[], mode: DeleteMode, now: boolean) => boolean;
@@ -168,6 +171,10 @@ function Harness({
   onExport,
   onExportBusy = () => {},
   onStopExport = () => {},
+  moveJob = null,
+  onMove = () => {},
+  onStopMove = () => {},
+  onClose = () => {},
   deleteAllowed = true,
   deleteQueue = EMPTY_QUEUE,
   onDelete = () => true,
@@ -187,13 +194,16 @@ function Harness({
     changeBackup,
     onStopChangeBackup,
     listRefreshToken,
-    onClose: () => {},
+    onClose,
     onCreateVaultFromBackup,
     exportFolder,
     exportJob,
     onExport,
     onExportBusy,
     onStopExport,
+    moveJob,
+    onMove,
+    onStopMove,
     deleteAllowed,
     deleteQueue,
     onDelete,
@@ -326,26 +336,55 @@ afterEach(() => {
 });
 
 describe("Move backups", () => {
-  it("moves a single backup from the nested panel", async () => {
-    services.backups.move.mockClear();
-    await show();
+  it("moves a single backup from the panel under its row", async () => {
+    const onMove = vi.fn();
+    await show({ onMove });
     fireEvent.click(rowAction(PLAIN, "modal.backup.move"));
     await within(row(PLAIN)).findByText("Travel drive");
     fireEvent.click(rowButton(PLAIN, "modal.backup.move"));
-    await waitFor(() =>
-      expect(services.backups.move).toHaveBeenCalledWith(
-        expect.any(String),
-        [PLAIN_KEY],
-        "/mnt/drive/upriv-notes-backups",
-        expect.any(String),
-      ),
-    );
+    expect(onMove).toHaveBeenCalledWith([PLAIN_KEY], "/mnt/drive/upriv-notes-backups");
+    expect(screen.queryByText("modal.backup.move_to")).toBeNull();
+  });
+
+  it("shows the running move under its row, with Stop, when the window opens again", async () => {
+    const onStopMove = vi.fn();
+    const onClose = vi.fn();
+    await show({
+      moveJob: job([PLAIN_KEY]),
+      onStopMove,
+      onClose,
+      onCreateVaultFromBackup: () => {},
+    });
+    const bar = within(row(PLAIN)).getByRole("progressbar", { name: "modal.backup.move" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+    expect(within(row(PLAIN)).getByText("modal.backup.move_background_note")).toBeTruthy();
+    pressStop(rowButton(PLAIN, "action.stop"));
+    expect(onStopMove).toHaveBeenCalledOnce();
+    // Nothing else touches it, and the window closes over the move.
+    const menu = within(rowMenu(PLAIN));
+    for (const name of ["action.create_vault_from_backup", "modal.backup.export", "action.delete"])
+      expect(menu.getByText(name).closest("button")?.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "action.close" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("shows a running move of several in the footer, and of another vault nowhere", async () => {
+    await show({ moveJob: job([PIN_KEY, PLAIN_KEY]) });
+    expect(screen.getByText("modal.backup.move_count").closest("li")).toBeNull();
+    fireEvent.click(rowBox(PLAIN));
+    const exportSelected = screen.getByRole<HTMLButtonElement>("button", {
+      name: "modal.backup.export_selected",
+    });
+    expect(exportSelected.disabled).toBe(true);
+    cleanup();
+    await show({ moveJob: job([PLAIN_KEY], { vaultId: "other" }) });
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
   it("names each folder as the lists do, and shows where the chosen one is", async () => {
-    services.backups.move.mockClear();
+    const onMove = vi.fn();
     listing(dataSection([PLAIN]), folderSection("in_use", [ON_DRIVE]));
-    await show();
+    await show({ onMove });
     for (const entry of [PLAIN, ON_DRIVE]) fireEvent.click(rowBox(entry));
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move_selected" }));
     const select = await screen.findByRole("combobox");
@@ -360,32 +399,18 @@ describe("Move backups", () => {
     expect(select.textContent).toBe("folder_list.choice.default_path");
     expect(chosenPath()).toBe(defaultPath);
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move" }));
-    await waitFor(() =>
-      expect(services.backups.move).toHaveBeenCalledWith(
-        "notes",
-        [ON_DRIVE.key],
-        defaultPath,
-        expect.any(String),
-      ),
-    );
+    expect(onMove).toHaveBeenCalledWith([ON_DRIVE.key], defaultPath);
   });
 
   it("moves both tiers and skips items already at the destination", async () => {
-    services.backups.move.mockClear();
+    const onMove = vi.fn();
     listing(dataSection([PIN, PLAIN]), folderSection("in_use", [ON_DRIVE]));
-    await show();
+    await show({ onMove });
     for (const entry of [PIN, PLAIN, ON_DRIVE]) fireEvent.click(rowBox(entry));
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move_selected" }));
     await screen.findByText("modal.backup.move_to");
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move" }));
-    await waitFor(() =>
-      expect(services.backups.move).toHaveBeenCalledWith(
-        expect.any(String),
-        [PIN_KEY, PLAIN_KEY],
-        "/mnt/drive/upriv-notes-backups",
-        expect.any(String),
-      ),
-    );
+    expect(onMove).toHaveBeenCalledWith([PIN_KEY, PLAIN_KEY], "/mnt/drive/upriv-notes-backups");
   });
 
   /** Move of what is selected, in the bar under the list. */

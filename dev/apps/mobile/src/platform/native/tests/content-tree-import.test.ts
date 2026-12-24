@@ -13,6 +13,7 @@ import {
   contentTreeFromPickedFile,
   importContentTree,
   relativeUnderPickedFolder,
+  type ContentImportTree,
   type ContentTreeImportIo,
 } from "../contentTreePlan";
 
@@ -29,11 +30,23 @@ describe("relativeUnderPickedFolder", () => {
   });
 });
 
+type Walk = Parameters<typeof contentTreeFromFolderPick>[0];
+
+/** The tree of a picked folder whose walk found `walk`. */
+function fromPick(walk: Partial<Walk> & Pick<Walk, "folderName">): ContentImportTree {
+  return contentTreeFromFolderPick({
+    directoryUri: "content://tree/photos",
+    files: [],
+    directories: [],
+    unreadable: [],
+    ...walk,
+  });
+}
+
 describe("contentTreeFromFolderPick", () => {
   it("places the folder's children in the vault's top folder", () => {
-    const tree = contentTreeFromFolderPick({
+    const tree = fromPick({
       folderName: "Photos",
-      releaseSafTree: "content://tree/photos",
       directories: ["Photos/empty", "Photos/trip"],
       files: [
         { relativePath: "Photos/trip/a.txt", uri: "content://doc/a", size: 5 },
@@ -49,9 +62,8 @@ describe("contentTreeFromFolderPick", () => {
   });
 
   it("skips what every import leaves out, at any depth", () => {
-    const tree = contentTreeFromFolderPick({
+    const tree = fromPick({
       folderName: "Notes",
-      releaseSafTree: "content://tree/notes",
       directories: ["Notes/.upriv-meta", "Notes/docs"],
       files: [
         { relativePath: "Notes/.upriv-meta/config.toml", uri: "content://doc/config", size: 0 },
@@ -69,9 +81,8 @@ describe("contentTreeFromFolderPick", () => {
   });
 
   it("keeps every name as the picker gave it, for core to make portable", () => {
-    const tree = contentTreeFromFolderPick({
+    const tree = fromPick({
       folderName: "Photos ",
-      releaseSafTree: "content://tree/photos",
       directories: ["Photos /a:b"],
       files: [
         { relativePath: "Photos /a:b/c?.txt", uri: "content://doc/c", size: 0 },
@@ -84,9 +95,8 @@ describe("contentTreeFromFolderPick", () => {
 
   it("rejects an entry outside the picked folder", () => {
     expect(() =>
-      contentTreeFromFolderPick({
+      fromPick({
         folderName: "Photos",
-        releaseSafTree: "content://tree/photos",
         files: [{ relativePath: "Other/a.txt", uri: "content://doc/a", size: 0 }],
       }),
     ).toThrow(/outside the chosen folder/);
@@ -141,9 +151,8 @@ describe("importContentTree", () => {
     kdf: { memoryMib: 256, passes: 8 },
     settings: { vault: { id: "notes" } },
   } as unknown as CreateVaultInput;
-  const tree = contentTreeFromFolderPick({
+  const tree = fromPick({
     folderName: "Photos",
-    releaseSafTree: "content://tree/photos",
     directories: ["Photos/empty"],
     files: [{ relativePath: "Photos/a.txt", uri: "content://doc/a", size: 5 }],
   });
@@ -231,9 +240,8 @@ describe("importContentTree", () => {
 
   it("makes each folder in core once, files under the path it answers, and counts names made portable", async () => {
     const steps: string[] = [];
-    const named = contentTreeFromFolderPick({
+    const named = fromPick({
       folderName: "Photos",
-      releaseSafTree: "content://tree/photos",
       directories: ["Photos/x:y"],
       files: [
         { relativePath: "Photos/x:y/a?.txt", uri: "content://doc/a", size: 1 },
@@ -256,9 +264,8 @@ describe("importContentTree", () => {
     expect(created.renamed).toBe(2);
   });
 
-  const twoFiles = contentTreeFromFolderPick({
+  const twoFiles = fromPick({
     folderName: "Photos",
-    releaseSafTree: "content://tree/photos",
     files: [
       { relativePath: "Photos/a.txt", uri: "content://doc/a", size: 1 },
       { relativePath: "Photos/b.txt", uri: "content://doc/b", size: 1 },
@@ -389,15 +396,13 @@ describe("importContentTree", () => {
       },
     });
     await importContentTree({ ...input, welcome }, tree, capture(io([])), JOB);
-    const withReadme = contentTreeFromFolderPick({
+    const withReadme = fromPick({
       folderName: "Photos",
-      releaseSafTree: "content://tree/photos",
       files: [{ relativePath: "Photos/Readme.md", uri: "content://doc/r", size: 0 }],
     });
     await importContentTree({ ...input, welcome }, withReadme, capture(io([])), JOB);
-    const withReadmeDir = contentTreeFromFolderPick({
+    const withReadmeDir = fromPick({
       folderName: "Photos",
-      releaseSafTree: "content://tree/photos",
       directories: ["Photos/README.md"],
       files: [{ relativePath: "Photos/note.txt", uri: "content://doc/n", size: 0 }],
     });
@@ -490,11 +495,26 @@ describe("importContentTree", () => {
     expect(steps).toEqual([]);
   });
 
+  it("names a folder the walk could not list, beside the files that failed", async () => {
+    const steps: string[] = [];
+    const locked = fromPick({
+      folderName: "Photos",
+      directories: ["Photos/locked", "Photos/open"],
+      unreadable: ["Photos/locked"],
+      files: [{ relativePath: "Photos/open/a.txt", uri: "content://doc/a", size: 1 }],
+    });
+    const created = await importContentTree(input, locked, io(steps), JOB);
+    expect(created.unreadable).toEqual({
+      count: 1,
+      items: [{ path: "Photos/locked", reason: "unreadable" }],
+      whole: false,
+    });
+  });
+
   it("leaves out and names a document larger than the drive holds", async () => {
     const steps: string[] = [];
-    const big = contentTreeFromFolderPick({
+    const big = fromPick({
       folderName: "Photos",
-      releaseSafTree: "content://tree/photos",
       files: [
         { relativePath: "Photos/a.txt", uri: "content://doc/a", size: 1 },
         { relativePath: "Photos/movie.mkv", uri: "content://doc/m", size: 5_000 },

@@ -103,7 +103,7 @@ export const CORE_RPC_COMMANDS = {
   /** A job: the header from the blobs' key copies, the tree from their records and the backups. */
   VAULT_REBUILD: "vault_rebuild",
   /**
-   * Phase of an in-flight `vault_close` (`flush` | `erase` | `backup` | null).
+   * Phase of an in-flight `vault_close` (`flush` | `erase` | `backup` | `rotate` | null).
    * Light; polled while closing.
    */
   VAULT_CLOSE_PHASE: "vault_close_phase",

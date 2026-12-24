@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CLIPBOARD_UNAVAILABLE,
+  FileNotTextError,
+  FilePreviewTooLargeError,
   RpcError,
   VAULT_ERROR_CODES,
   type OsFolderAnswer,
 } from "../../../domain";
 import {
   createLiveVaultFileSystemService,
-  FilePreviewTooLargeError,
   VAULT_FS_INLINE_CHUNK_BYTES,
   VAULT_FS_PREVIEW_MAX_BYTES,
   type LiveVaultFileSystemRpc,
@@ -142,7 +143,8 @@ describe("createLiveVaultFileSystemService", () => {
         },
       }),
     );
-    await expect(fs.importFile("v", "/", "photo.jpg", "data")).rejects.toMatchObject({
+    const source = { size: 4, slice: async () => new Uint8Array(4) };
+    await expect(fs.importFileFromBytes("v", "/", "photo.jpg", source)).rejects.toMatchObject({
       code: VAULT_ERROR_CODES.FILE_TOO_LARGE,
     });
     // A discard sends no job: nothing can stop it.
@@ -346,10 +348,22 @@ describe("createLiveVaultFileSystemService", () => {
     );
   });
 
-  it("refuses to decode text that is not UTF-8", async () => {
-    const readRange = vi.fn(async () => ({ contentB64: bytesToB64(new Uint8Array([0xff])) }));
+  it.each([
+    ["Latin-1", [0x63, 0x61, 0x66, 0xe9]],
+    ["UTF-16", [0xff, 0xfe, 0x61, 0x00]],
+    ["UTF-16 without a mark", [0x61, 0x00, 0x62, 0x00]],
+  ])("does not read %s as text", async (_name, bytes) => {
+    const readRange = vi.fn(async () => ({ contentB64: bytesToB64(new Uint8Array(bytes)) }));
     const fs = createLiveVaultFileSystemService(rpcStub({ readRange }));
-    await expect(fs.getFileContent("v", "/note.txt")).rejects.toThrow(TypeError);
+    await expect(fs.getFileContent("v", "/note.txt")).rejects.toThrow(FileNotTextError);
+  });
+
+  it("writes a text that is a data address as that text", async () => {
+    const write = vi.fn(async () => 1);
+    const fs = createLiveVaultFileSystemService(rpcStub({ write }));
+    const text = "data:text/plain;base64,aGVsbG8=";
+    await fs.setFileContent("v", "/note.txt", text);
+    expect(write).toHaveBeenCalledWith("v", "/note.txt", btoa(text));
   });
 
   it("sends paths to the folder and reports the files on their way", async () => {
@@ -603,7 +617,7 @@ describe("temporary file bytes", () => {
       try {
         const result = fs.getFileContent("v", "/note.txt");
         if (binary === "hello") await expect(result).resolves.toMatchObject({ content: binary });
-        else await expect(result).rejects.toThrow(TypeError);
+        else await expect(result).rejects.toThrow(FileNotTextError);
         expect(decode.mock.calls[0][0]).toEqual(new Uint8Array(binary.length));
       } finally {
         decode.mockRestore();

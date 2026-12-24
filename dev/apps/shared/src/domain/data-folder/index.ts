@@ -19,10 +19,8 @@ export {
   isSafContentUri,
   SAF_DATA_FOLDER,
   dataFolderPathOf,
-  dataFolderLogsDisplayPath,
   dataFolderOpenPath,
-  dataFolderUprivOpenPath,
-  vaultStoreDisplayPaths,
+  dataFolderShownPath,
 } from "./paths";
 export {
   DATA_FOLDER_ERROR_CODES,

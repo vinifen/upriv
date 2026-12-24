@@ -373,6 +373,49 @@ fn stdio_losing_the_app_closes_open_vaults() {
     );
 }
 
+#[cfg(unix)]
+fn signal(child: &std::process::Child, name: &str) {
+    let sent = Command::new("kill")
+        .args([name, &child.id().to_string()])
+        .status()
+        .expect("send signal");
+    assert!(sent.success());
+}
+
+/// A shutdown or a log-off signals the daemon and the app together, and the
+/// app may be gone before it says anything: the vaults close with no backup.
+#[cfg(unix)]
+#[test]
+fn stdio_a_system_shutdown_closes_the_vaults_once_the_app_is_gone() {
+    for name in ["-TERM", "-HUP"] {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (mut child, stdin, stdout, stderr) = daemon_with_open_vault(root.path());
+        signal(&child, name);
+
+        let mut call = caller(stdin, stdout);
+        let read = call(
+            "vault_fs_read",
+            serde_json::json!({ "id": "left-open", "path": "/note.txt" }),
+        );
+        assert_eq!(read["ok"], true, "{read}");
+        drop((call, stderr));
+        wait_for_exit(&mut child);
+        assert_eq!(closed_vault_backups(root.path()), 0, "{name}");
+    }
+}
+
+/// Ctrl+C in the terminal the app was started from is a quit, not a shutdown.
+#[cfg(unix)]
+#[test]
+fn stdio_a_terminal_interrupt_leaves_the_close_to_the_app() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (mut child, stdin, stdout, stderr) = daemon_with_open_vault(root.path());
+    signal(&child, "-INT");
+    drop((stdin, stdout, stderr));
+    wait_for_exit(&mut child);
+    assert_eq!(closed_vault_backups(root.path()), 1);
+}
+
 #[test]
 fn stdio_close_now_quit_closes_open_vaults_with_no_backup() {
     let root = tempfile::tempdir().expect("tempdir");

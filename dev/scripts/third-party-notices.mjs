@@ -21,7 +21,7 @@
  *     modules/upriv-core, which the APK carries. `npm run build:notices` in
  *     apps/mobile runs it, and so does `npm run android`.
  *
- * Each mode also writes the stamp of its notices (`notices/stamp.mjs`), which
+ * Each mode also writes the stamp of its notices (`stamp.mjs`), which
  * the packaging checks before it carries them.
  */
 import { execFileSync } from "node:child_process";
@@ -45,7 +45,7 @@ import {
   POM_LICENSE_NAMES,
   WINFSP,
 } from "./notices/components.mjs";
-import { writeStamp } from "./notices/stamp.mjs";
+import { STAMPS, writeStamp } from "./stamp.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const devRoot = path.resolve(scriptsDir, "..");
@@ -165,7 +165,8 @@ function writeNotices(mode, file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
   const notices = path.relative(devRoot, file).split(path.sep).join("/");
-  writeStamp(devRoot, mode, [notices, ...PINS[mode]]);
+  const stamp = mode === "desktop" ? STAMPS.desktopNotices : STAMPS.androidNotices;
+  writeStamp(devRoot, stamp, [notices, ...PINS[mode]]);
   console.log(`Wrote ${notices}`);
 }
 

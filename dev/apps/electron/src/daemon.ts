@@ -12,7 +12,7 @@ import {
   parseDaemonStdoutLine,
   rpcTimeoutErrorMessage,
   shouldArmRpcTimeout,
-  stdoutBufferExceeded,
+  createLineReader,
   type RpcErrorBody,
 } from "./daemonProtocol";
 import { packagedVaultHome, relocateInstallDirVault } from "./installVaultHome";
@@ -230,7 +230,9 @@ function daemonEnv(): NodeJS.ProcessEnv {
     // data-control where the compositor has it, X11 (or XWayland) otherwise.
     // A WAYLAND_DISPLAY that is a name, as it usually is, is a socket in
     // XDG_RUNTIME_DIR.
-    for (const key of ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"] as const) {
+    // XDG_CACHE_HOME is where the file manager keeps the previews that core
+    // wipes once a vault's folder is gone.
+    for (const key of ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_CACHE_HOME"] as const) {
       const value = process.env[key];
       if (value !== undefined) env[key] = value;
     }
@@ -289,8 +291,8 @@ function daemonEnv(): NodeJS.ProcessEnv {
         cleanupWriteProbes(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
       } else {
         // NSIS, .deb, and any other packaged install. A writable per-user
-        // install directory is still an install: uninstall deletes it, so the
-        // data folder is the OS user-data directory.
+        // install directory is still an install: the data folder is the OS
+        // user-data directory.
         const userData = resolveUserDataAppHome();
         const relocated =
           process.platform === "win32"
@@ -382,6 +384,7 @@ export async function startDaemon(): Promise<DaemonConnection> {
     cwd: path.dirname(binary),
     stdio: ["pipe", "pipe", "pipe"],
     env: daemonEnv(),
+    windowsHide: true,
   });
 
   const connection: DaemonConnection = {
@@ -393,7 +396,6 @@ export async function startDaemon(): Promise<DaemonConnection> {
     writeChain: Promise.resolve(),
   };
 
-  let buffer = "";
   let startupTimeout: ReturnType<typeof setTimeout> | undefined;
 
   return new Promise<DaemonConnection>((resolve, reject) => {
@@ -405,7 +407,7 @@ export async function startDaemon(): Promise<DaemonConnection> {
       if (startupTimeout) clearTimeout(startupTimeout);
       connection.alive = false;
       rejectAllPending(connection, error);
-      child.kill();
+      child.kill("SIGKILL");
       reject(error);
     };
 
@@ -432,21 +434,11 @@ export async function startDaemon(): Promise<DaemonConnection> {
     // `setEncoding("utf8")` keeps a StringDecoder across chunks so a multibyte
     // UTF-8 sequence split on a 64 KiB pipe boundary is not replaced with U+FFFD.
     child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => {
-      buffer += chunk;
-      if (stdoutBufferExceeded(buffer.length)) {
-        console.error("[upriv-daemon] stdout line exceeded max buffer; discarding");
-        buffer = "";
-        return;
-      }
-      let newlineIndex = buffer.indexOf("\n");
-      while (newlineIndex >= 0) {
-        const line = buffer.slice(0, newlineIndex).trim();
-        buffer = buffer.slice(newlineIndex + 1);
-        newlineIndex = buffer.indexOf("\n");
-        handleLine(line);
-      }
-    });
+    child.stdout?.on("data", createLineReader(handleLine));
+
+    // A write to a daemon that just died fails its own request, and `exit`
+    // ends the rest. With no listener here Electron would show its own error window.
+    child.stdin?.on("error", () => undefined);
 
     child.stderr?.on("data", (chunk: Buffer) => {
       console.error("[upriv-daemon]", chunk.toString().trimEnd());
@@ -471,6 +463,9 @@ export async function startDaemon(): Promise<DaemonConnection> {
 
 /** How long a daemon that answered `app_shutdown` gets to leave once stdin ends. */
 const DAEMON_EXIT_GRACE_MS = 5_000;
+
+/** How long a killed daemon gets to be gone before the app leaves anyway. */
+const DAEMON_KILL_WAIT_MS = 2_000;
 
 /**
  * Quit the daemon. `app_shutdown` closes every vault, the Close now way with
@@ -519,32 +514,24 @@ async function endDaemon(connection: DaemonConnection, graceMs: number): Promise
 
   const hasExited = () =>
     connection.process.exitCode !== null || connection.process.signalCode !== null;
-  const exited = () =>
+  const exited = (withinMs: number) =>
     new Promise<boolean>((resolve) => {
       if (hasExited()) {
         resolve(true);
         return;
       }
-      const timer = setTimeout(() => resolve(hasExited()), graceMs);
+      const timer = setTimeout(() => resolve(hasExited()), withinMs);
       connection.process.once("exit", () => {
         clearTimeout(timer);
         resolve(true);
       });
     });
 
-  if (graceMs > 0 && (await exited())) return;
-  if (hasExited()) return;
-  connection.process.kill("SIGTERM");
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
-      if (!hasExited()) connection.process.kill("SIGKILL");
-      resolve();
-    }, 2_000);
-    connection.process.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
+  if (await exited(graceMs)) return;
+  // The daemon outlives the signals that ask a process to end: a system
+  // shutdown sends them to it too.
+  connection.process.kill("SIGKILL");
+  await exited(DAEMON_KILL_WAIT_MS);
 }
 
 export async function daemonRpc<T>(

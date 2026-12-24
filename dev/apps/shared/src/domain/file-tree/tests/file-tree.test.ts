@@ -241,18 +241,18 @@ describe("resolveImportDestination", () => {
     expect(created).toEqual(["Viagem  2026", "fotos  raw"]);
   });
 
-  it("treats Windows backslashes as folder separators", async () => {
+  it("keeps a backslash in the name it is part of", async () => {
     const created: string[] = [];
     const result = await resolveImportDestination(
       "v",
       "/",
-      "docs\\Notes: 2026\\a.md",
+      "docs/Notes: 2026/a\\b.md",
       (_id, parent, name) => {
         created.push(name);
         return asCore(parent, name);
       },
     );
-    expect(result).toEqual({ parentPath: "/docs/Notes_ 2026", fileName: "a.md" });
+    expect(result).toEqual({ parentPath: "/docs/Notes_ 2026", fileName: "a\\b.md" });
     expect(created).toEqual(["docs", "Notes: 2026"]);
   });
 });
@@ -286,8 +286,8 @@ describe("foldersToExpandOnImport", () => {
 
   it("uses portable folder segments so the UI expands the stored path", () => {
     expect(foldersToExpandOnImport("/", "Notes: 2026/a.md")).toEqual(["/", "/Notes_ 2026"]);
-    expect(importPathSegments("docs\\a.md")).toEqual(["docs", "a.md"]);
-    expect(foldersToExpandOnImport("/", "docs\\sub\\a.md")).toEqual(["/", "/docs", "/docs/sub"]);
+    expect(importPathSegments("docs/a\\b.md")).toEqual(["docs", "a\\b.md"]);
+    expect(foldersToExpandOnImport("/", "docs/a\\b/c.md")).toEqual(["/", "/docs", "/docs/a_b"]);
   });
 });
 

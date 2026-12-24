@@ -299,4 +299,27 @@ describe("useVaultChangeScreens", () => {
       'error.insufficient_ram_unread_lower{"needed":"4.06 GiB"}',
     );
   });
+
+  it("names the file the disk could not read, away from the password field", () => {
+    const opts = options({ t: (key, params) => `${key}${JSON.stringify(params)}` });
+    const { result, rerender } = render(opts);
+    rerender({
+      ...opts,
+      passwordChange: {
+        ...opts.passwordChange,
+        outcome: {
+          vaultId: "notes",
+          kind: "change",
+          seq: 1,
+          error: new RpcError(VAULT_ERROR_CODES.PASSWORD_CHANGE_FILE_UNREAD, "unread", {
+            path: "docs/a.txt",
+          }),
+        },
+      },
+    });
+    expect(result.current.password.formError).toBe(
+      'vault.change_password.file_unread{"name":"docs/a.txt"}',
+    );
+    expect(result.current.password.passwordFieldError).toBeNull();
+  });
 });

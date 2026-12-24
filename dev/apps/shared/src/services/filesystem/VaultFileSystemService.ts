@@ -77,12 +77,6 @@ export interface VaultFileSystemService {
   readsByRange(vaultId: string, path: string): boolean;
   setFileContent(vaultId: string, path: string, content: string): Promise<number>;
   createFile(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
-  importFile(
-    vaultId: string,
-    parentPath: string,
-    fileName: string,
-    content: string,
-  ): Promise<string | null>;
   importFileFromBytes(
     vaultId: string,
     parentPath: string,

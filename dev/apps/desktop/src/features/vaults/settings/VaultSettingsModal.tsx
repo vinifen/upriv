@@ -91,6 +91,7 @@ import {
   jobStepCopy,
 } from "@upriv/shared";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
+import { onEnterPress } from "@/lib/enterPress";
 
 /** A Save still in flight, or one that failed, which the window shows again on reopen. */
 type PendingSave = {
@@ -346,7 +347,6 @@ export function VaultSettingsModal({
       }
     }
     openedForVaultRef.current = vaultId;
-    draftTouchedRef.current = false;
     setSelectedGroupId(groupsRef.current.find((group) => group.vaults.includes(vaultId))?.id ?? "");
     setNewGroupName("");
   }, [open, vaultId]);
@@ -784,6 +784,13 @@ export function VaultSettingsModal({
     (activeArea === "preferences" && !vaultService.canPersistSettings) ||
     (changeScreen !== null && !changeScreen.canSubmit);
 
+  /** The footer's main button, and Enter in a change screen's last field. */
+  const primaryAction = () => {
+    if (saveDisabled) return;
+    if (saveConfirmOpen) handleConfirmSave();
+    else handleSaveClick();
+  };
+
   const confirmCopy = changeScreen
     ? t(changeScreen.confirmKey)
     : activeArea === "group"
@@ -870,7 +877,7 @@ export function VaultSettingsModal({
                   variant={changeScreen && saveConfirmOpen ? "danger" : "primary"}
                   size="md"
                   disabled={saveDisabled}
-                  onClick={saveConfirmOpen ? handleConfirmSave : handleSaveClick}
+                  onClick={primaryAction}
                 >
                   {saveLabel}
                 </Button>
@@ -1013,9 +1020,11 @@ export function VaultSettingsModal({
                       <PasswordInput
                         id={finishPasswordId}
                         value={passwordScreen.finishPassword}
+                        autoFocus
                         disabled={finishBlocked}
                         aria-invalid={passwordScreen.passwordFieldError ? true : undefined}
                         onChange={(event) => passwordScreen.editFinishPassword(event.target.value)}
+                        onKeyDown={onEnterPress(primaryAction)}
                         autoComplete="current-password"
                       />
                       {passwordScreen.passwordFieldError ? (
@@ -1053,6 +1062,7 @@ export function VaultSettingsModal({
                       passwordFieldError={passwordScreen.passwordFieldError}
                       onChange={passwordScreen.edit}
                       error={passwordScreen.formError}
+                      onEnter={primaryAction}
                     />
                   </>
                 )}
@@ -1066,6 +1076,7 @@ export function VaultSettingsModal({
                   passwordFieldError={kdfScreen.passwordFieldError}
                   onChange={kdfScreen.edit}
                   error={kdfScreen.formError}
+                  onEnter={primaryAction}
                 />
               ) : (
                 // The list row has not read the header's cost yet.
@@ -1080,6 +1091,7 @@ export function VaultSettingsModal({
                 passwordFieldError={storageScreen.passwordFieldError}
                 onChange={storageScreen.edit}
                 error={storageScreen.formError}
+                onEnter={primaryAction}
               />
             ) : null}
           </>

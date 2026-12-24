@@ -95,21 +95,28 @@ pub(super) fn remove_backup_folder_if_empty(dir: &Path) {
     }
 }
 
-pub(super) fn backup_file_key(path: &Path) -> std::io::Result<[u64; 3]> {
-    let file = paths::open_nofollow(
-        path,
-        crate::runtime_state::PartialIdentity::identity_mode(path),
-    )?;
-    Ok(crate::runtime_state::PartialIdentity::capture(path, &file)?.file_key())
+/// When the backup zip at `path` says it was written, as a record keeps it.
+/// `Ok(None)` when the file reads and holds no backup.
+pub(super) fn backup_written_at(path: &Path) -> Result<Option<String>> {
+    Ok(super::zip_io::backup_written(path)?
+        .and_then(|stamp| crate::time::filename_stamp_to_iso_millis(&stamp)))
+}
+
+/// Another file took the name of the zip written at `written_at`: the one at
+/// `path` reads, and says another time or holds no backup. A copy of that zip
+/// on another drive is that zip. A read that failed says nothing.
+pub(super) fn holds_another(path: &Path, written_at: &str) -> bool {
+    backup_written_at(path).is_ok_and(|found| found.as_deref() != Some(written_at))
 }
 
 /// A zip Upriv wrote, and the folder it is in.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WrittenZip {
-    /// Used only to protect a replacement file against deletion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_key: Option<[u64; 3]>,
+    /// When it was written, as the zip itself says ([`backup_written_at`]): a
+    /// file that takes its name later is never rotated or deleted for it.
+    pub written_at: String,
+    /// The `<name>.partial` it is written as, until that file has its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<crate::runtime_state::PartialIdentity>,
     pub name: String,
@@ -123,9 +130,10 @@ pub struct WrittenZip {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeletingZip {
-    /// Used only to protect a replacement file against deletion.
+    /// When it was written, as the zip itself said ([`WrittenZip::written_at`]).
+    /// `None` for a set-aside zip found with no record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_key: Option<[u64; 3]>,
+    pub written_at: Option<String>,
     /// The zip's file name: `<stamp>-<id>.zip`, or `<name>.zip` once named.
     pub name: String,
     /// [`DEFAULT_PATH_REF`] or a [`BackupFolderRef::reference`].
@@ -492,13 +500,6 @@ pub fn persistence_path(vault_dir: impl AsRef<Path>) -> PathBuf {
     vault_dir.as_ref().join(PERSISTENCE_FILE_NAME)
 }
 
-/// Read the vault's record: `None` when there is none, or when it did not
-/// parse and was quarantined, with its notice. What does not read is left
-/// out ([`VaultPersistence`]'s module), and so is a backup record that could
-/// reach a file outside the vault's backup folders, so no reader ever sees
-/// one; the read logs what it left out (`file_read_corrected`), and the next
-/// write drops it from the disk. A file a newer Upriv wrote is
-/// [`crate::error::UprivError::FileTooNew`], and stays as it is.
 /// Strictly read-only read of `persistence.json`. Never quarantines, logs, or
 /// updates `too_new`. Returns `Err(FileTooNew)` when a newer Upriv wrote it.
 pub(crate) fn load_vault_persistence_readonly(
@@ -512,6 +513,13 @@ pub(crate) fn load_vault_persistence_readonly(
     }
 }
 
+/// Read the vault's record: `None` when there is none, or when it did not
+/// parse and was quarantined, with its notice. What does not read is left
+/// out ([`VaultPersistence`]'s module), and so is a backup record that could
+/// reach a file outside the vault's backup folders, so no reader ever sees
+/// one; the read logs what it left out (`file_read_corrected`), and the next
+/// write drops it from the disk. A file a newer Upriv wrote is
+/// [`crate::error::UprivError::FileTooNew`], and stays as it is.
 pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<VaultPersistence>> {
     let vault_dir = vault_dir.as_ref();
     let path = persistence_path(vault_dir);
@@ -586,6 +594,10 @@ pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(persistence_text(&saved)?.into_bytes()))
 }
 
+/// Held from the read of a record to its write, so a close's records and
+/// those of a move of the vault's backups never undo one another.
+static UPDATE_GATE: Mutex<()> = Mutex::new(());
+
 /// Read this vault's record, change it, and write it back. A vault with no
 /// record yet, or one whose record did not parse, gets a closed one.
 pub(super) fn update_vault_persistence(
@@ -593,6 +605,7 @@ pub(super) fn update_vault_persistence(
     vault_id: &str,
     change: impl FnOnce(&mut VaultPersistence),
 ) -> Result<()> {
+    let _held = crate::session::lock_table(&UPDATE_GATE);
     let mut persistence =
         load_vault_persistence(vault_dir)?.unwrap_or_else(|| fresh_record(vault_dir, vault_id));
     change(&mut persistence);
@@ -765,7 +778,7 @@ mod tests {
 
     fn written(name: &str, folder: &str) -> WrittenZip {
         WrittenZip {
-            file_key: None,
+            written_at: "2026-01-01T00:00:00.000Z".into(),
             pending: None,
             name: name.into(),
             folder: folder.into(),
@@ -868,6 +881,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = notes_dir(&tmp);
         let laptop = DeviceId::from_machine_id(b"laptop");
+        let at = "2026-01-01T00:00:00.000Z";
         let body = serde_json::json!({
             "format_version": 1,
             "future_field": 1,
@@ -876,9 +890,10 @@ mod tests {
             "content_hash": 7,
             "files_bytes": "many",
             "backups_written": [
-                { "name": "20260101000000-notes.zip", "folder": "data", "future_field": 1 },
-                { "name": "20260102000000-notes.zip" },
-                { "name": "20260103000000-notes.zip", "folder": "data" },
+                { "written_at": at, "name": "20260101000000-notes.zip", "folder": "data", "future_field": 1 },
+                { "written_at": at, "name": "20260102000000-notes.zip" },
+                { "name": "20260102000000-notes.zip", "folder": "data" },
+                { "written_at": at, "name": "20260103000000-notes.zip", "folder": "data" },
             ],
             "backups_deleting": [
                 { "name": "20260104000000-notes.zip", "folder": "data", "saved": "yes" },
@@ -1039,7 +1054,7 @@ mod tests {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         let reference = saved.folder_ref_for("/mnt/b/upriv-notes-backups");
         saved.backups_deleting = vec![DeletingZip {
-            file_key: None,
+            written_at: None,
             name: "20260101000000-notes.zip".into(),
             folder: reference.clone(),
             saved: false,
@@ -1056,7 +1071,7 @@ mod tests {
         let pending =
             crate::runtime_state::PartialIdentity::capture(&partial_path, &partial_file).unwrap();
         saved.backups_written = vec![WrittenZip {
-            file_key: None,
+            written_at: "2026-01-01T00:00:00.000Z".into(),
             pending: Some(pending),
             name: "20260102000000-notes.zip".into(),
             folder: reference.clone(),
@@ -1073,7 +1088,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backups_deleting = vec![DeletingZip {
-            file_key: None,
+            written_at: None,
             name: "20260101000000-notes.zip".into(),
             folder: DEFAULT_PATH_REF.into(),
             saved: true,
@@ -1116,7 +1131,7 @@ mod tests {
             recreate_folder: false,
         };
         let deleting = |name: &str, folder: &str| DeletingZip {
-            file_key: None,
+            written_at: None,
             name: name.into(),
             folder: folder.into(),
             saved: false,

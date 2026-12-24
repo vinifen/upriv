@@ -37,6 +37,20 @@ describe("revealOsPathInFileManager", () => {
     expect(showItemInFolder).not.toHaveBeenCalled();
   });
 
+  it("keeps the space a name ends in", async () => {
+    const showItemInFolder = vi.fn();
+    await revealOsPathInFileManager(
+      "/workspace/Notes/draft ",
+      {
+        existsSync: (target) => target === "/workspace/Notes/draft ",
+        statSync: () => ({ isDirectory: () => false }),
+      },
+      { openPath: vi.fn(async () => ""), showItemInFolder },
+      "linux",
+    );
+    expect(showItemInFolder).toHaveBeenCalledWith("/workspace/Notes/draft ");
+  });
+
   it("reveals an existing file in the file manager", async () => {
     const openPath = vi.fn(async () => "");
     const showItemInFolder = vi.fn();

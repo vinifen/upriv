@@ -56,35 +56,35 @@ describe("the overwriting settings", () => {
   });
 });
 
-describe("a backup export of the vault's backups", () => {
+describe("an export or a move of the vault's backups", () => {
   const row = vaultRowFixture({ id: "notes" });
-  const exporting = { backupExportVaultIds: ["notes"] };
+  const copying = { backupCopyVaultIds: ["notes"] };
 
-  it("locks the rename core refuses until the export ends", () => {
-    for (const target of contract.backupExportLocked) {
-      expect(vaultConfigEditAllowed(target as VaultConfigEditTarget, row, exporting)).toBe(false);
+  it("locks the rename core refuses until it ends", () => {
+    for (const target of contract.backupCopyLocked) {
+      expect(vaultConfigEditAllowed(target as VaultConfigEditTarget, row, copying)).toBe(false);
     }
     expect(vaultConfigEditAllowed("vault.display_name", row)).toBe(true);
   });
 
   it("leaves the folder, the changes, and the rest editable", () => {
-    expect(vaultConfigEditAllowed("unlocked_folder", row, exporting)).toBe(true);
-    expect(vaultConfigEditAllowed("action.change_password", row, exporting)).toBe(true);
-    expect(vaultConfigEditAllowed("action.change_storage", row, exporting)).toBe(true);
+    expect(vaultConfigEditAllowed("unlocked_folder", row, copying)).toBe(true);
+    expect(vaultConfigEditAllowed("action.change_password", row, copying)).toBe(true);
+    expect(vaultConfigEditAllowed("action.change_storage", row, copying)).toBe(true);
   });
 
-  it("names the export in the locked hint", () => {
-    const hold = vaultConfigEditHold(row, exporting);
-    expect(hold).toEqual({ plainLeftover: false, backupExport: true });
+  it("says why in the locked hint", () => {
+    const hold = vaultConfigEditHold(row, copying);
+    expect(hold).toEqual({ plainLeftover: false, backupCopy: true });
     expect(requireVaultConfigEditLockedI18nKey("vault.display_name", hold)).toBe(
-      contract.backupExportLockedI18n,
+      contract.backupCopyLockedI18n,
     );
-    expect(en).toHaveProperty([contract.backupExportLockedI18n]);
+    expect(en).toHaveProperty([contract.backupCopyLockedI18n]);
   });
 
   it("does not hold another vault", () => {
     const other = vaultRowFixture({ id: "journal" });
-    expect(vaultConfigEditAllowed("vault.display_name", other, exporting)).toBe(true);
+    expect(vaultConfigEditAllowed("vault.display_name", other, copying)).toBe(true);
   });
 });
 

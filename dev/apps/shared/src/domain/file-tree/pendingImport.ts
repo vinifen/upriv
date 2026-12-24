@@ -1,6 +1,6 @@
 import { importPathSegments } from "./importPaths";
 import { firstFreeName, isSkippedOnImport, isUprivName, portableName } from "./portableName";
-import { addChild, isDescendantPath } from "./treeOps";
+import { getParentPath, isDescendantPath } from "./treeOps";
 import type { FileTreeNode } from "./types";
 import { fileBaseName, findNode, joinPath } from "./treeUtils";
 
@@ -14,13 +14,13 @@ export type PendingImportEntry = {
 /** Synthetic explorer rows while an OS folder drop is still listing files. */
 export const IMPORT_WALK_SLOT_COUNT = 3;
 /**
- * File rows drawn as soon as their names are known, before any write starts.
- * A larger drop still imports every file. Past this many, one queue row per
- * folder stands in for the names that are not on screen yet.
+ * File rows, and folder rows, drawn as soon as their names are known, before
+ * any write starts. A larger drop still imports everything. Past this many,
+ * one queue row per folder stands in for the names that are not on screen yet.
  */
-export const IMPORT_EXPLORER_SKELETON_FILES = 200;
+export const IMPORT_EXPLORER_SKELETON_ROWS = 200;
 export const IMPORT_WALK_SLOT_PREFIX = ".upriv-import-walk-";
-/** One explorer row per folder whose queued files are not drawn individually. */
+/** One explorer row per folder with queued items that have no row of their own. */
 export const IMPORT_QUEUE_SLOT_NAME = ".upriv-import-queue";
 
 export function isImportWalkPlaceholderName(name: string): boolean {
@@ -33,12 +33,6 @@ export function isImportWalkPlaceholderPath(path: string): boolean {
 
 export function isImportQueueSlotPath(path: string): boolean {
   return fileBaseName(path) === IMPORT_QUEUE_SLOT_NAME;
-}
-
-function parentFolderOf(path: string): string {
-  const slash = path.lastIndexOf("/");
-  if (slash <= 0) return "/";
-  return path.slice(0, slash);
 }
 
 export function walkPlaceholderEntries(
@@ -138,28 +132,29 @@ export function pendingEntriesForExplorer(
   pending: readonly PendingImportEntry[],
   activePaths: ReadonlySet<string>,
 ): PendingImportEntry[] {
-  let files = 0;
-  for (const entry of pending) {
-    if (entry.type === "file" && !isImportWalkPlaceholderPath(entry.path)) files += 1;
-  }
-  if (files <= IMPORT_EXPLORER_SKELETON_FILES) return [...pending];
   const visible: PendingImportEntry[] = [];
-  let drawnFiles = 0;
-  const parents = new Set<string>();
+  const drawn = { file: 0, folder: 0 };
+  /** Folders with no row, and the folders on screen that hold more than they show. */
+  const undrawn = new Set<string>();
+  const holdingMore = new Set<string>();
   for (const entry of pending) {
-    if (entry.type === "folder" || isImportWalkPlaceholderPath(entry.path)) {
+    if (isImportWalkPlaceholderPath(entry.path)) {
       visible.push(entry);
       continue;
     }
-    const started = activePaths.has(entry.path) || entry.landed;
-    if (started || drawnFiles < IMPORT_EXPLORER_SKELETON_FILES) {
+    let parent = getParentPath(entry.path);
+    // A file being written, or written, shows with the folders above it.
+    const started = entry.landed || activePaths.has(entry.path);
+    if (started || (drawn[entry.type] < IMPORT_EXPLORER_SKELETON_ROWS && !undrawn.has(parent))) {
       visible.push(entry);
-      drawnFiles += 1;
+      drawn[entry.type] += 1;
       continue;
     }
-    parents.add(parentFolderOf(entry.path));
+    if (entry.type === "folder") undrawn.add(entry.path);
+    while (undrawn.has(parent)) parent = getParentPath(parent);
+    holdingMore.add(parent);
   }
-  const slots: PendingImportEntry[] = [...parents].sort().map((parent) => ({
+  const slots: PendingImportEntry[] = [...holdingMore].sort().map((parent) => ({
     path: joinPath(parent, IMPORT_QUEUE_SLOT_NAME),
     type: "file",
     sessionId: 0,
@@ -219,45 +214,70 @@ export function dropPendingUnder(
 }
 
 /**
- * `root` with `path` and the folders above it. Nothing is added under a folder
- * core has not listed: its listing holds what is really there.
+ * `tree` with each entry's path and the folders above it, in one copy however
+ * many there are. Nothing is added under a folder core has not listed: its
+ * listing holds what is really there.
  */
+export function mergePendingIntoTree(
+  tree: FileTreeNode,
+  pending: readonly Pick<PendingImportEntry, "path" | "type">[],
+): FileTreeNode {
+  type Copy = { node: FileTreeNode; children: Map<string, FileTreeNode> };
+  const root = { ...tree };
+  const copies = new Map<string, Copy | null>();
+  let added = false;
+
+  const copyOf = (node: FileTreeNode): Copy | null =>
+    node.type === "folder" && node.children
+      ? { node, children: new Map(node.children.map((child) => [child.name, child])) }
+      : null;
+  const folderAt = (path: string): Copy | null => {
+    const held = copies.get(path);
+    if (held !== undefined) return held;
+    let copy: Copy | null = null;
+    if (path === "/") {
+      copy = copyOf(root);
+    } else {
+      const parent = folderAt(getParentPath(path));
+      if (parent) {
+        const name = fileBaseName(path);
+        const there = parent.children.get(name);
+        if (!there) added = true;
+        const node: FileTreeNode = there ? { ...there } : { name, type: "folder", children: [] };
+        parent.children.set(name, node);
+        copy = copyOf(node);
+      }
+    }
+    copies.set(path, copy);
+    return copy;
+  };
+
+  for (const { path, type } of pending) {
+    if (path === "/") continue;
+    if (type === "folder") {
+      folderAt(path);
+      continue;
+    }
+    const parent = folderAt(getParentPath(path));
+    const name = fileBaseName(path);
+    if (!parent || parent.children.has(name)) continue;
+    parent.children.set(name, { name, type });
+    added = true;
+  }
+  if (!added) return tree;
+  for (const copy of copies.values()) {
+    if (copy) copy.node.children = [...copy.children.values()];
+  }
+  return root;
+}
+
+/** `root` with `path` and the folders above it, as {@link mergePendingIntoTree} adds them. */
 export function ensureNodeAtPath(
   root: FileTreeNode,
   path: string,
   type: "file" | "folder",
 ): FileTreeNode {
-  if (path === "/" || findNode(root, path)) return root;
-  const segments = path.split("/").filter(Boolean);
-  let current = "/";
-  let next = root;
-  for (let index = 0; index < segments.length; index += 1) {
-    const name = segments[index];
-    if (!name) continue;
-    const childPath = joinPath(current, name);
-    const isLeaf = index === segments.length - 1;
-    const childType = isLeaf ? type : "folder";
-    if (!findNode(next, childPath)) {
-      next = addChild(next, current, {
-        name,
-        type: childType,
-        ...(childType === "folder" ? { children: [] } : {}),
-      });
-    }
-    current = childPath;
-  }
-  return next;
-}
-
-export function mergePendingIntoTree(
-  tree: FileTreeNode,
-  pending: readonly PendingImportEntry[],
-): FileTreeNode {
-  let next = tree;
-  for (const entry of pending) {
-    next = ensureNodeAtPath(next, entry.path, entry.type);
-  }
-  return next;
+  return mergePendingIntoTree(root, [{ path, type }]);
 }
 
 export function attachImportedPath(tree: FileTreeNode, path: string): FileTreeNode {
@@ -394,7 +414,7 @@ export function applyImportFrame(
         }
       } else {
         changed = true;
-        if (parentFolderOf(entry.path) !== parentFolderOf(landedPath)) {
+        if (getParentPath(entry.path) !== getParentPath(landedPath)) {
           needsPrune = true;
         }
         if (!sessionFilePaths.has(landedPath)) {
@@ -445,10 +465,10 @@ function pruneEmptySessionFolders(
   const needed = new Set<string>();
   for (const entry of entries) {
     if (entry.sessionId !== sessionId || entry.type !== "file") continue;
-    let parent = parentFolderOf(entry.path);
+    let parent = getParentPath(entry.path);
     while (parent !== "/" && !needed.has(parent)) {
       needed.add(parent);
-      parent = parentFolderOf(parent);
+      parent = getParentPath(parent);
     }
   }
   return entries.filter(

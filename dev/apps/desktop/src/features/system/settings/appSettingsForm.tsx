@@ -400,11 +400,7 @@ export function AppSettingsGroupsSection({
         {t("modal.app_settings.section.groups_intro")}
       </p>
 
-      <SettingsField
-        label={t("modal.app_settings.field.new_group_name")}
-        htmlFor={nameId}
-        hint={t("modal.app_settings.field.new_group_name_help")}
-      >
+      <SettingsField label={t("modal.app_settings.field.new_group_name")} htmlFor={nameId}>
         <input
           id={nameId}
           type="text"

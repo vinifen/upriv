@@ -946,6 +946,11 @@ pub(crate) struct PutBackUnclaimed {
 }
 
 impl PutBackUnclaimed {
+    /// Where the blob is in `data/`.
+    pub(crate) fn blob(&self) -> &Path {
+        &self.blob
+    }
+
     /// Move the blob back into `unclaimed/` after the seal that would name it in
     /// `data/` failed. The record is back with the index the caller restores.
     pub(crate) fn undo(&self) {

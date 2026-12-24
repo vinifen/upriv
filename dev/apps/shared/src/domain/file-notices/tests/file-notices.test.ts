@@ -9,6 +9,7 @@ describe("parseFileNotices", () => {
         { kind: "quarantined", file: "settings", renamedTo: "settings.toml.corrupt.x" },
         { kind: "missing", file: "config", vaultId: "notes", vaultName: "Notes" },
         { kind: "record_unreadable", file: "state" },
+        { kind: "disk_error", file: "blob", vaultId: "notes" },
         { kind: "rewritten", file: "settings" },
         { kind: "missing", file: "header" },
         "notes",
@@ -17,6 +18,7 @@ describe("parseFileNotices", () => {
       { kind: "quarantined", file: "settings", renamedTo: "settings.toml.corrupt.x" },
       { kind: "missing", file: "config", vaultId: "notes", vaultName: "Notes" },
       { kind: "record_unreadable", file: "state" },
+      { kind: "disk_error", file: "blob", vaultId: "notes" },
     ]);
   });
 
@@ -62,6 +64,13 @@ describe("fileNoticeToast", () => {
       params: { vault: "notes" },
     });
     expect(fileNoticeToast({ kind: "missing", file: "state" })).toBeNull();
+  });
+
+  it("names the vault whose encrypted files the disk could not read", () => {
+    expect(
+      fileNoticeToast({ kind: "disk_error", file: "blob", vaultId: "notes", vaultName: "Notes" }),
+    ).toEqual({ key: "toast.vault_disk_error", params: { vault: "Notes" } });
+    expect(fileNoticeToast({ kind: "quarantined", file: "blob" })).toBeNull();
   });
 
   it("says a record of unfinished work is left as it is", () => {

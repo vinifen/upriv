@@ -1,4 +1,5 @@
 import {
+  ensureImportFolders,
   importPathSegments,
   resolveImportDestination,
   type EnsureFolderFn,
@@ -30,7 +31,6 @@ export interface ImportLogicalResult {
    * each counted once, as core counts an import's.
    */
   renamed: number;
-  skippedUnsupported: number;
   /**
    * Files that could not be read on their way in, even when tried once more
    * after the rest, as the end window lists them. Each is dropped, and the
@@ -51,8 +51,11 @@ export interface ImportLogicalResult {
 export interface ImportLogicalOptions<T extends ImportLogicalFile> {
   vaultId: string;
   parentPath: string;
-  skippedUnsupported?: number;
-  readContent: (file: T) => Promise<string>;
+  /**
+   * The folders of the batch, by path as a file's, each after its parent. One
+   * that holds no file is made too, once the files are in.
+   */
+  folders?: readonly string[];
   /**
    * The folder and the file calls answer `null` where a file's folder is
    * gone, as core refuses one (`PATH_NOT_FOUND`): that file is dropped.
@@ -62,11 +65,12 @@ export interface ImportLogicalOptions<T extends ImportLogicalFile> {
     parentPath: string,
     name: string,
   ) => string | null | Promise<string | null>;
+  /** Stream one file's bytes in, answering the path it took. */
   importFile: (
     vaultId: string,
     parentPath: string,
     fileName: string,
-    content: string,
+    file: T,
   ) => string | null | Promise<string | null>;
   /** Called after each successful store, before the next file. */
   onImported?: (path: string, relativePath: string, index: number) => void | Promise<void>;
@@ -74,19 +78,11 @@ export interface ImportLogicalOptions<T extends ImportLogicalFile> {
   onImportStart?: (path: string, relativePath: string, index: number) => void;
   /** A started file that is dropped: left out, or its folder deleted meanwhile. */
   onImportDropped?: (path: string, relativePath: string, index: number) => void;
-  /** Preferred: stream bytes (any type). Skips `readContent`. */
-  importBinaryFile?: (
-    vaultId: string,
-    parentPath: string,
-    fileName: string,
-    file: T,
-  ) => string | null | Promise<string | null>;
   /** Stop before starting the next file. The write already in flight still finishes. */
   signal?: AbortSignal;
   /**
    * How many files to send to core at once (`desktopImportsAtOnce`,
-   * `phoneImportsAtOnce`). `1` keeps the batch serial. Only byte imports use
-   * more than one. Text imports stay one file at a time.
+   * `phoneImportsAtOnce`). `1`, the default, keeps the batch serial.
    */
   importsAtOnce?: number;
   /**
@@ -96,10 +92,6 @@ export interface ImportLogicalOptions<T extends ImportLogicalFile> {
    * `import_source_gone` itself for a file it reads by its OS path.
    */
   sourceAnswers?: () => Promise<boolean>;
-}
-
-function isUnsupportedRead(error: unknown): boolean {
-  return error instanceof Error && error.message === "unsupported";
 }
 
 /**
@@ -125,7 +117,6 @@ type FileOutcome =
   | { kind: "not-reached" }
   | { kind: "folder-gone" }
   | { kind: "skipped" }
-  | { kind: "skip-unsupported" }
   | { kind: "imported"; path: string }
   | { kind: "left-out"; reason: ImportBlockReason }
   | { kind: "write-fail" }
@@ -138,20 +129,19 @@ function endsBatch(outcome: FileOutcome): boolean {
 
 /**
  * Read + write one OS/picker batch. Does not toast or dispatch workspace
- * actions. Byte imports overlap up to `importsAtOnce` files, with folders made
- * in order; text imports run one at a time. A file that cannot be read is
- * left out and the batch goes on; once the rest is in, each such file is
- * tried once more, one at a time. A stop names the files already left out
- * and does not try them again, and counts the files it kept out, naming none
- * (`notReached`). A vault that refuses a write, or what the batch came from
- * no longer answering, ends the batch.
+ * actions. Up to `importsAtOnce` files overlap, with folders made in order. A
+ * file that cannot be read is left out and the batch goes on; once the rest is
+ * in, each such file is tried once more, one at a time. A stop names the files
+ * already left out and does not try them again, and counts the files it kept
+ * out, naming none (`notReached`). A vault that refuses a write, or what the
+ * batch came from no longer answering, ends the batch.
  */
 export async function importLogicalFiles<T extends ImportLogicalFile>(
   files: readonly T[],
   options: ImportLogicalOptions<T>,
 ): Promise<ImportLogicalResult> {
   const batch = { ...options, ensureFolder: ensureEachFolderOnce(options.ensureFolder) };
-  const atOnce = options.importBinaryFile === undefined ? 1 : (options.importsAtOnce ?? 1);
+  const atOnce = options.importsAtOnce ?? 1;
   // Folder creation stays in order while writes overlap.
   let folderGate: Promise<void> = Promise.resolve();
   const resolve = (file: T) => {
@@ -198,7 +188,25 @@ export async function importLogicalFiles<T extends ImportLogicalFile>(
     outcomes[index] = again;
     if (endsBatch(again)) stop = true;
   }
-  return summarize(files, outcomes, options);
+
+  const folders: string[] = [];
+  let folderFailure: string | null = null;
+  for (const folder of options.folders ?? []) {
+    if (halted()) break;
+    const segments = importPathSegments(folder);
+    if (isSkippedOnImport(segments.join("/"))) continue;
+    try {
+      if (await ensureImportFolders(batch.vaultId, batch.parentPath, segments, batch.ensureFolder))
+        folders.push(folder);
+    } catch (error) {
+      // One whose parent was deleted meanwhile is dropped, as a file is.
+      if (folderWasDeleted(error)) continue;
+      folderFailure = segments[segments.length - 1] ?? folder;
+      stop = true;
+    }
+  }
+  const result = summarize(files, outcomes, folders, options);
+  return { ...result, writeFailureName: result.writeFailureName ?? folderFailure };
 }
 
 /**
@@ -231,28 +239,12 @@ async function importOne<T extends ImportLogicalFile>(
   };
   let path: string | null;
   try {
-    if (options.importBinaryFile) {
-      path = await options.importBinaryFile(
-        options.vaultId,
-        destination.parentPath,
-        destination.fileName,
-        file,
-      );
-    } else {
-      let content: string;
-      try {
-        content = await options.readContent(file);
-      } catch (error) {
-        if (isUnsupportedRead(error)) return dropped({ kind: "skip-unsupported" });
-        return dropped(await leftOut("unreadable", options));
-      }
-      path = await options.importFile(
-        options.vaultId,
-        destination.parentPath,
-        destination.fileName,
-        content,
-      );
-    }
+    path = await options.importFile(
+      options.vaultId,
+      destination.parentPath,
+      destination.fileName,
+      file,
+    );
   } catch (error) {
     if (folderWasDeleted(error)) return dropped({ kind: "folder-gone" });
     if (sourceWasGone(error)) return dropped({ kind: "source-gone" });
@@ -284,14 +276,22 @@ async function leftOut<T extends ImportLogicalFile>(
 function summarize<T extends ImportLogicalFile>(
   files: readonly T[],
   outcomes: readonly FileOutcome[],
+  folders: readonly string[],
   options: ImportLogicalOptions<T>,
 ): ImportLogicalResult {
   const importedPaths: string[] = [];
   const foldersToExpand = new Set<string>();
   const renamedFolders = new Set<string>();
+  const noteFolders = (segments: readonly string[]) => {
+    segments.forEach((segment, depth) => {
+      if (portableName(segment) !== segment) {
+        renamedFolders.add(segments.slice(0, depth + 1).join("/"));
+      }
+    });
+  };
+  for (const folder of folders) noteFolders(importPathSegments(folder));
   const failed: ImportBlockedItem[] = [];
   let renamedFiles = 0;
-  let skippedUnsupported = options.skippedUnsupported ?? 0;
   let writeFailureName: string | null = null;
   let sourceGone = false;
   let notReached = 0;
@@ -300,9 +300,6 @@ function summarize<T extends ImportLogicalFile>(
     switch (outcome?.kind) {
       case "not-reached":
         notReached += 1;
-        return;
-      case "skip-unsupported":
-        skippedUnsupported += 1;
         return;
       case "left-out":
         failed.push({ path: file.relativePath, reason: outcome.reason });
@@ -319,11 +316,9 @@ function summarize<T extends ImportLogicalFile>(
           foldersToExpand.add(folderPath);
         }
         const segments = importPathSegments(file.relativePath);
-        segments.forEach((segment, depth) => {
-          if (portableName(segment) === segment) return;
-          if (depth === segments.length - 1) renamedFiles += 1;
-          else renamedFolders.add(segments.slice(0, depth + 1).join("/"));
-        });
+        const name = segments.pop() ?? "";
+        if (portableName(name) !== name) renamedFiles += 1;
+        noteFolders(segments);
         return;
       }
       default:
@@ -334,7 +329,6 @@ function summarize<T extends ImportLogicalFile>(
     importedPaths,
     foldersToExpand: [...foldersToExpand],
     renamed: renamedFiles + renamedFolders.size,
-    skippedUnsupported,
     leftOut: importLeftOutList(
       files.map((file) => file.relativePath),
       failed,

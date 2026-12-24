@@ -117,7 +117,11 @@ describe("withSavedDrafts", () => {
     const contents: TabContents = { "/old.md": loaded("old"), "/dirty.md": loaded("disk") };
     const next = withSavedDrafts(contents, {
       dirtyPaths: ["/dirty.md"],
-      editorDrafts: { "/old.md": "saved", "/dirty.md": "typing", "/unread.md": "saved" },
+      editorDrafts: {
+        "/old.md": { text: "saved", base: "saved" },
+        "/dirty.md": { text: "typing", base: "" },
+        "/unread.md": { text: "saved", base: "saved" },
+      },
     });
 
     expect(next).toEqual({ "/old.md": loaded("saved"), "/dirty.md": loaded("disk") });
@@ -126,7 +130,10 @@ describe("withSavedDrafts", () => {
   it("returns the same contents when nothing clean changed", () => {
     const contents: TabContents = { "/a.md": loaded("a") };
     expect(
-      withSavedDrafts(contents, { dirtyPaths: ["/a.md"], editorDrafts: { "/a.md": "typing" } }),
+      withSavedDrafts(contents, {
+        dirtyPaths: ["/a.md"],
+        editorDrafts: { "/a.md": { text: "typing", base: "" } },
+      }),
     ).toBe(contents);
   });
 });

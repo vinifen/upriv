@@ -47,7 +47,8 @@ use crate::paths::DataFolder;
 use crate::session::{is_vault_closing_at, with_open_session, Job, JobKind, JobStep, OpenSession};
 use crate::store::{
     append_record, blob_path, drop_filler, pack_blob_waste, pass_one, pass_targets, BlobPackMode,
-    PassStep, PassTarget, Records, ReleasedBlob, StagedBlobs, VaultIndex, CHUNK_SIZE, KEY_COPY_LEN,
+    PassStep, PassTarget, PutBackUnclaimed, Records, ReleasedBlob, StagedBlobs, VaultIndex,
+    CHUNK_SIZE, KEY_COPY_LEN,
 };
 
 use super::closed_store::ClosedStore;
@@ -267,28 +268,24 @@ pub fn update_blobs(root: &DataFolder, vault_id: &str, job_id: &str) -> Result<B
     })
 }
 
-/// The key copies of `targets`, then the seal that says none is behind.
+/// The key copies of `targets`, then the seal that says none is behind. Only
+/// a walk that reached every blob seals that: a password that no longer opens
+/// the vault may still open a blob left behind.
 fn run_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Result<KeyCopies> {
     job.begin(
         JobStep::UpdatingKeyCopies,
         targets.len() as u64 * KEY_COPY_LEN,
     );
-    let walked = walk_key_copies(vault_dir, targets, job);
-    let ended = with_open_session(vault_dir, |session| {
-        let Ok(unclaimed_failed) = walked else {
-            return Ok(KeyCopies::Waiting);
-        };
-        if job.is_stopped() || unclaimed_failed || !session.index.key_copies_due {
+    let ended = walk_key_copies(vault_dir, targets, job).and_then(|all_updated| {
+        if !all_updated {
             return Ok(KeyCopies::Waiting);
         }
-        session.index.key_copies_due = false;
-        match super::fs::commit(session) {
-            Ok(_) => Ok(KeyCopies::Done),
-            Err(error) => {
-                session.index.key_copies_due = true;
-                Err(error)
-            }
-        }
+        with_open_session(vault_dir, |session| {
+            session.index.key_copies_due = false;
+            super::fs::commit(session)
+                .map(|_| KeyCopies::Done)
+                .inspect_err(|_| session.index.key_copies_due = true)
+        })
     });
     match ended {
         Err(UprivError::VaultNotOpen(_)) => Ok(KeyCopies::Waiting),
@@ -296,32 +293,56 @@ fn run_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Result
     }
 }
 
-/// Visit `targets` one blob at a time under the session's lock, until the
-/// end, a stop, or a close. Returns whether an unclaimed blob's key copy did not
-/// reach the disk; a blob of the tree whose flush fails is marked failed in
-/// the session, and its next seal copies it.
+/// Visit `targets` one blob at a time under the session's lock. True once
+/// every one has the header's key copy, or gets it at the next seal: a stop
+/// or a close ends the walk early, and an unclaimed blob may keep its own.
 fn walk_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Result<bool> {
-    let mut unclaimed_failed = false;
+    let mut all_updated = true;
     for target in targets {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
-            return Ok(unclaimed_failed);
+            return Ok(false);
         }
-        let flushed = with_open_session(vault_dir, |session| {
+        all_updated &= with_open_session(vault_dir, |session| {
             if let Some(file_id) = crate::store::blob_file_id(&target.path) {
                 let _ = super::fs::flush_pending_file(session, file_id);
             }
-            Ok(match pass_one(target, &session.keys) {
-                Ok(PassStep::Wrote) => session.staged_blobs.flush_now(&target.path).is_ok(),
-                Ok(PassStep::Good | PassStep::Skipped) => true,
-                Err(_) => false,
-            })
+            Ok(update_key_copy(session, target))
         })?;
-        if !flushed && target.unclaimed {
-            unclaimed_failed = true;
-        }
         job.advance(KEY_COPY_LEN);
     }
-    Ok(unclaimed_failed)
+    Ok(all_updated)
+}
+
+/// Give the blob of `target` the header's key copy, on the disk. A blob of
+/// the tree it cannot reach is marked failed in the session, and its next
+/// seal copies it. False when that is left undone: an unclaimed blob is never
+/// copied.
+fn update_key_copy(session: &mut OpenSession, target: &PassTarget) -> bool {
+    let updated = match pass_one(target, &session.keys) {
+        Ok(PassStep::Wrote) => session.staged_blobs.flush_now(&target.path).is_ok(),
+        Ok(PassStep::Good | PassStep::Skipped) => true,
+        Err(_) => {
+            if !target.unclaimed {
+                session.staged_blobs.note_failed(&target.path);
+            }
+            false
+        }
+    };
+    updated || !target.unclaimed
+}
+
+/// The blobs `put_back` moved into the tree take the header's key copy while
+/// a pass is due: one that runs now looks for them in `unclaimed/`, and finds
+/// nothing there to update.
+pub(crate) fn update_put_back(session: &mut OpenSession, put_back: &[PutBackUnclaimed]) {
+    if !session.index.key_copies_due {
+        return;
+    }
+    for one in put_back {
+        if let Some(target) = PassTarget::of_blob(one.blob()) {
+            update_key_copy(session, &target);
+        }
+    }
 }
 
 /// A file of the tree whose blob's filler disagrees with the vault's Hide
@@ -586,8 +607,8 @@ mod tests {
         data_folder_with, patterned, quiet_config, test_job_id, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::{
-        change_vault_password, close_vault, create_vault, fs_read_file, fs_unclaimed_list,
-        fs_write_file, open_vault,
+        change_vault_password, close_vault, create_vault, fs_delete, fs_read_file,
+        fs_unclaimed_list, fs_unclaimed_put_back, fs_write_file, open_vault,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -721,6 +742,130 @@ mod tests {
                 header.top.generation
             );
         }
+    }
+
+    fn generations(root: &DataFolder) -> Vec<u32> {
+        blobs(root)
+            .iter()
+            .map(|blob| read_prefix(blob).unwrap().unwrap().generation)
+            .collect()
+    }
+
+    /// The close begins between two blobs: the pass ends there, and the next
+    /// open finishes it.
+    #[test]
+    fn a_pass_a_close_cut_short_stays_due() {
+        let (_tmp, root) = notes();
+        behind(&root);
+        open_vault(&root, "notes", PW).unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        let targets = with_open_session(&dir, |session| {
+            Ok(pass_targets(&store(&root), &session.index))
+        })
+        .unwrap();
+        let closing = crate::session::ClosingGuard::enter(&dir);
+        assert_eq!(
+            run_key_copies(&dir, &targets, &Job::untracked()).unwrap(),
+            KeyCopies::Waiting
+        );
+        drop(closing);
+        close_vault(&root, "notes").unwrap();
+        let header = open_store(store(&root), PW).unwrap().header;
+        assert!(generations(&root)
+            .iter()
+            .any(|generation| *generation < header.top.generation));
+
+        open_vault(&root, "notes", PW).unwrap();
+        assert_eq!(
+            update_blobs(&root, "notes", &test_job_id())
+                .unwrap()
+                .key_copies,
+            KeyCopies::Done
+        );
+        close_vault(&root, "notes").unwrap();
+        assert!(generations(&root)
+            .iter()
+            .all(|generation| *generation == header.top.generation));
+    }
+
+    /// A blob whose key copy cannot be written where it is: the seal that
+    /// ends the pass copies its file, so no blob keeps the earlier one.
+    #[cfg(unix)]
+    #[test]
+    fn a_blob_the_pass_cannot_write_is_copied_at_its_seal() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, root) = notes();
+        behind(&root);
+        let before = blobs(&root);
+        for blob in &before {
+            std::fs::set_permissions(blob, std::fs::Permissions::from_mode(0o400)).unwrap();
+        }
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&before[0])
+            .is_ok()
+        {
+            return; // Root writes to any file.
+        }
+        open_vault(&root, "notes", PW).unwrap();
+        let done = update_blobs(&root, "notes", &test_job_id()).unwrap();
+        assert_eq!(done.key_copies, KeyCopies::Done);
+        assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), b"first");
+        // Writable again, the blobs its files left go with the close.
+        for blob in before.iter().filter(|blob| blob.exists()) {
+            std::fs::set_permissions(blob, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        close_vault(&root, "notes").unwrap();
+        let header = open_store(store(&root), PW).unwrap().header;
+        assert!(generations(&root)
+            .iter()
+            .all(|generation| *generation == header.top.generation));
+    }
+
+    /// A file put back while the pass runs leaves `unclaimed/`, where the pass
+    /// looks for its blob: it takes the header's key copy as it goes back.
+    #[test]
+    fn a_blob_put_back_during_the_pass_gets_the_headers_key_copy() {
+        let (_tmp, root) = notes();
+        let earlier = blobs(&root);
+        let earlier_bytes: Vec<Vec<u8>> = earlier
+            .iter()
+            .map(|blob| crate::host_fs::read(blob).unwrap())
+            .collect();
+        open_vault(&root, "notes", PW).unwrap();
+        fs_delete(&root, "notes", &["/a.txt".to_string()], None).unwrap();
+        close_vault(&root, "notes").unwrap();
+        crate::vault::change_vault_kdf(&root, "notes", PW, OTHER_KDF, &test_job_id()).unwrap();
+        for (blob, bytes) in earlier.iter().zip(&earlier_bytes) {
+            if !blob.exists() {
+                crate::host_fs::create_dir_all(blob.parent().unwrap()).unwrap();
+                crate::host_fs::write(blob, bytes).unwrap();
+            }
+        }
+        open_vault(&root, "notes", PW).unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        let targets = with_open_session(&dir, |session| {
+            assert!(session.index.key_copies_due);
+            Ok(pass_targets(&store(&root), &session.index))
+        })
+        .unwrap();
+        let names: Vec<String> = fs_unclaimed_list(&root, "notes")
+            .unwrap()
+            .into_iter()
+            .map(|one| one.name)
+            .collect();
+        assert_eq!(names.len(), 1);
+        fs_unclaimed_put_back(&root, "notes", &names).unwrap();
+        assert_eq!(
+            run_key_copies(&dir, &targets, &Job::untracked()).unwrap(),
+            KeyCopies::Done
+        );
+        assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), b"first");
+        close_vault(&root, "notes").unwrap();
+        let header = open_store(store(&root), PW).unwrap().header;
+        assert!(generations(&root)
+            .iter()
+            .all(|generation| *generation == header.top.generation));
     }
 
     /// A blob put back from an older copy of the vault is unclaimed at the

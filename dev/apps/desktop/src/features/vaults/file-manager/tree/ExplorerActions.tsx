@@ -107,13 +107,12 @@ export function ExplorerActions({
 }) {
   const { t } = useTranslation();
   const filesInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
 
   const importPicked = (event: ChangeEvent<HTMLInputElement>) => {
     const files = filesFromFileInput(event.target.files);
     event.target.value = "";
     if (files.length === 0) return;
-    void fm.importFiles(explorerTargetPath(fm), files, { openFirstViewable: true });
+    void fm.importFiles(explorerTargetPath(fm), files);
   };
 
   const newFile = t("modal.file_manager.context.new_file");
@@ -144,7 +143,7 @@ export function ExplorerActions({
         icon: "archive",
         label: t("modal.file_manager.explorer.import_folder"),
         name: t("modal.file_manager.viewer.empty_import_folder"),
-        run: () => folderInputRef.current?.click(),
+        run: () => void fm.importPickedFolder(explorerTargetPath(fm)),
       },
     ],
   ];
@@ -158,18 +157,6 @@ export function ExplorerActions({
         className="sr-only"
         aria-hidden
         tabIndex={-1}
-        onChange={importPicked}
-      />
-      <input
-        ref={folderInputRef}
-        type="file"
-        multiple
-        className="sr-only"
-        aria-hidden
-        tabIndex={-1}
-        // @ts-expect-error — non-standard directory picker attribute (Chromium, Firefox, Safari)
-        webkitdirectory=""
-        directory=""
         onChange={importPicked}
       />
       {pairs.map((pair, index) =>

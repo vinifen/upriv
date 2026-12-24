@@ -26,6 +26,7 @@ export interface UprivDesktopApi {
   /** `droppedImport.ts` `DroppedImportStatResult`. */
   statDroppedPaths(paths: string[]): Promise<{
     files: { relativePath: string; osPath: string; size: number }[];
+    folders: string[];
     unreadable: { osPath: string; reason: string }[];
     blocked: { path: string; reason: string }[];
     blockedCount: number;

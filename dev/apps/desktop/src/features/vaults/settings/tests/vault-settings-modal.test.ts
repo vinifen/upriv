@@ -103,6 +103,7 @@ async function saveNewName() {
   return {
     ...props,
     hide: () => view.rerender(createElement(VaultSettingsModal, { ...props, open: false })),
+    show: () => view.rerender(createElement(VaultSettingsModal, props)),
     resolve: () => act(async () => resolve()),
     reject: () => act(async () => reject(new Error("no"))),
   };
@@ -147,6 +148,17 @@ describe("VaultSettingsModal", () => {
     await reject();
     expect(onNotice).toHaveBeenCalledExactlyOnceWith("error.settings_save_failed");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("shows a failed save again, with what was typed, once it opens again", async () => {
+    const { hide, show, reject } = await saveNewName();
+    hide();
+    await reject();
+    show();
+    expect((await screen.findByRole("alert")).textContent).toBe("error.settings_save_failed");
+    press("modal.settings.section.vault");
+    await act(async () => undefined);
+    expect(nameInput().value).toBe("Work");
   });
 
   it("asks for a second press to change the password, on a button that says so", async () => {
@@ -196,5 +208,40 @@ describe("VaultSettingsModal", () => {
       backUpFirst: true,
     });
     now.mockRestore();
+  });
+
+  it("goes from field to field with Enter, then to the change", async () => {
+    render(
+      createElement(VaultSettingsModal, {
+        vault: NOTES,
+        area: "password" as const,
+        open: true,
+        onClose: vi.fn(),
+        onNotice: vi.fn(),
+        onChangePassword: vi.fn(() => true),
+      }),
+    );
+    const current = await screen.findByLabelText("vault.change_password.current");
+    const next = screen.getByLabelText("vault.change_password.new");
+    const confirm = screen.getByLabelText("vault.change_password.confirm");
+    const enter = (field: HTMLElement) => fireEvent.keyDown(field, { key: "Enter" });
+    const type = (field: HTMLElement, value: string) =>
+      fireEvent.change(field, { target: { value } });
+
+    expect(document.activeElement).toBe(current);
+    enter(current);
+    expect(document.activeElement).toBe(current);
+    type(current, "a lantern on the far shore");
+    enter(current);
+    expect(document.activeElement).toBe(next);
+    type(next, "quiet river stones");
+    enter(next);
+    expect(document.activeElement).toBe(confirm);
+    // Nothing to confirm while the two differ.
+    enter(confirm);
+    expect(screen.queryByText("modal.settings.change_confirm_action")).toBeNull();
+    type(confirm, "quiet river stones");
+    enter(confirm);
+    expect(screen.getByText("modal.settings.change_confirm_action")).toBeDefined();
   });
 });

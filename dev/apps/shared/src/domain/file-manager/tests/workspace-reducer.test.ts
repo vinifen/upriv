@@ -9,6 +9,7 @@ import {
   hasUnsavedWorkspaceChanges,
   isPathDirty,
   sessionPathKind,
+  type VaultWorkspaceState,
 } from "../workspaceTypes";
 
 describe("createDefaultWorkspaceState", () => {
@@ -62,6 +63,40 @@ describe("vaultWorkspaceReducer", () => {
     expect(fileMarkdownOutlineOpen(state, "/README.md")).toBe(true);
   });
 
+  it("keeps what was typed during a save unsaved, on top of what the save wrote", () => {
+    const type = (state: VaultWorkspaceState, content: string, base: string) =>
+      vaultWorkspaceReducer(state, { type: "set_editor_draft", path: "/a.md", content, base });
+    let state = type(createDefaultWorkspaceState(), "one", "zero");
+    state = type(state, "one two", "one");
+    expect(state.editorDrafts["/a.md"]).toEqual({ text: "one two", base: "zero" });
+
+    state = vaultWorkspaceReducer(state, { type: "mark_saved", path: "/a.md", content: "one" });
+    expect(state.dirtyPaths).toEqual(["/a.md"]);
+    expect(state.editorDrafts["/a.md"]).toEqual({ text: "one two", base: "one" });
+
+    state = vaultWorkspaceReducer(state, { type: "mark_saved", path: "/a.md", content: "one two" });
+    expect(state.dirtyPaths).toEqual([]);
+    expect(type(state, "three", "one two").editorDrafts["/a.md"]).toEqual({
+      text: "three",
+      base: "one two",
+    });
+  });
+
+  it("drops one file's draft and leaves the others", () => {
+    let state = createDefaultWorkspaceState();
+    for (const path of ["/a.md", "/b.md"]) {
+      state = vaultWorkspaceReducer(state, {
+        type: "set_editor_draft",
+        path,
+        content: "typed",
+        base: "",
+      });
+    }
+    state = vaultWorkspaceReducer(state, { type: "discard_draft", path: "/a.md" });
+    expect(state.dirtyPaths).toEqual(["/b.md"]);
+    expect(Object.keys(state.editorDrafts)).toEqual(["/b.md"]);
+  });
+
   it("marks editor drafts dirty and clears on mark_saved as modified", () => {
     let state = vaultWorkspaceReducer(createDefaultWorkspaceState(), {
       type: "open_file",
@@ -71,6 +106,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/a.md",
       content: "hello",
+      base: "",
     });
     expect(isPathDirty(state, "/a.md")).toBe(true);
     expect(sessionPathKind(state, "/a.md")).toBe("modified");
@@ -97,6 +133,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/notes/old.md",
       content: "x",
+      base: "",
     });
     expect(sessionPathKind(state, "/notes/new.md")).toBe("created");
     expect(sessionPathKind(state, "/notes/old.md")).toBe("modified");
@@ -113,6 +150,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/new.md",
       content: "x",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, {
       type: "mark_saved",
@@ -132,6 +170,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/a.md",
       content: "x",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, { type: "request_close_tab", path: "/a.md" });
     expect(state.unsavedPrompt).toEqual({ type: "close_tab", path: "/a.md" });
@@ -179,6 +218,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/b.md",
       content: "dirty",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, { type: "request_active_tab", path: "/a.md" });
     expect(state.unsavedPrompt).toBeNull();
@@ -225,6 +265,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/old.md",
       content: "x",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, {
       type: "mark_saved",
@@ -239,7 +280,7 @@ describe("vaultWorkspaceReducer", () => {
     expect(state.activeTabPath).toBe("/new.md");
     expect(state.dirtyPaths).toEqual([]);
     expect(state.sessionModifiedPaths).toEqual(["/new.md"]);
-    expect(state.editorDrafts["/new.md"]).toBe("x");
+    expect(state.editorDrafts["/new.md"]?.text).toBe("x");
   });
 
   it("remaps descendant tabs, drafts, dirty, and expanded paths when a folder moves", () => {
@@ -252,6 +293,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/notes/a.md",
       content: "draft",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, {
       type: "remap_paths",
@@ -263,7 +305,7 @@ describe("vaultWorkspaceReducer", () => {
     expect(state.expandedPaths).toEqual(expect.arrayContaining(["/", "/docs", "/docs/sub"]));
     expect(state.expandedPaths).not.toContain("/notes");
     expect(state.expandedPaths).not.toContain("/notes/sub");
-    expect(state.editorDrafts["/docs/a.md"]).toBe("draft");
+    expect(state.editorDrafts["/docs/a.md"]?.text).toBe("draft");
     expect(state.editorDrafts["/notes/a.md"]).toBeUndefined();
     expect(state.dirtyPaths).toEqual(["/docs/a.md"]);
     expect(state.sessionModifiedPaths).toEqual(expect.arrayContaining(["/docs"]));
@@ -278,6 +320,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/a.md",
       content: "x",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, { type: "request_close_tab", path: "/a.md" });
     state = vaultWorkspaceReducer(state, {
@@ -297,6 +340,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/a.md",
       content: "x",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, {
       type: "mark_saved",
@@ -319,6 +363,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/docs/sub/b.md",
       content: "unsaved",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, { type: "expand_folder", path: "/docs/sub" });
     state = vaultWorkspaceReducer(state, { type: "remove_paths", paths: ["/docs"] });
@@ -365,6 +410,7 @@ describe("vaultWorkspaceReducer", () => {
       type: "set_editor_draft",
       path: "/tmp.md",
       content: "x",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, {
       type: "hydrate_persisted",
@@ -488,7 +534,12 @@ describe("vaultWorkspaceReducer", () => {
     for (const path of ["/a.md", "/b.md", "/c.md"]) {
       state = vaultWorkspaceReducer(state, { type: "open_file", path });
     }
-    state = vaultWorkspaceReducer(state, { type: "set_editor_draft", path: "/a.md", content: "x" });
+    state = vaultWorkspaceReducer(state, {
+      type: "set_editor_draft",
+      path: "/a.md",
+      content: "x",
+      base: "",
+    });
     state = vaultWorkspaceReducer(state, {
       type: "request_close_tabs",
       paths: ["/a.md", "/b.md", "/c.md", "/gone.md"],
@@ -738,6 +789,7 @@ describe("discard_all_dirty", () => {
       type: "set_editor_draft",
       path: "/a.md",
       content: "x",
+      base: "",
     });
     state = vaultWorkspaceReducer(state, {
       type: "set_unsaved_prompt",
@@ -853,14 +905,16 @@ describe("vaultWorkspaceReducer no-ops", () => {
       type: "set_editor_draft",
       path: "/a.md",
       content: "a",
+      base: "",
     });
     const more = vaultWorkspaceReducer(typed, {
       type: "set_editor_draft",
       path: "/a.md",
       content: "ab",
+      base: "",
     });
     expect(more.dirtyPaths).toBe(typed.dirtyPaths);
-    expect(more.editorDrafts["/a.md"]).toBe("ab");
+    expect(more.editorDrafts["/a.md"]?.text).toBe("ab");
   });
 
   it("drops clean saved drafts on tree_mutated and clear_clean_drafts while preserving dirty ones", () => {
@@ -868,6 +922,7 @@ describe("vaultWorkspaceReducer no-ops", () => {
       type: "set_editor_draft",
       path: "/a.md",
       content: "saved-v1",
+      base: "",
     });
     next = vaultWorkspaceReducer(next, {
       type: "mark_saved",
@@ -878,16 +933,17 @@ describe("vaultWorkspaceReducer no-ops", () => {
       type: "set_editor_draft",
       path: "/dirty.md",
       content: "unsaved",
+      base: "",
     });
 
     const cleared = vaultWorkspaceReducer(next, { type: "clear_clean_drafts" });
     expect(cleared.editorDrafts["/a.md"]).toBeUndefined();
-    expect(cleared.editorDrafts["/dirty.md"]).toBe("unsaved");
+    expect(cleared.editorDrafts["/dirty.md"]?.text).toBe("unsaved");
 
     const mutated = vaultWorkspaceReducer(next, { type: "tree_mutated", revision: 5 });
     expect(mutated.treeRevision).toBe(5);
     expect(mutated.editorDrafts["/a.md"]).toBeUndefined();
-    expect(mutated.editorDrafts["/dirty.md"]).toBe("unsaved");
+    expect(mutated.editorDrafts["/dirty.md"]?.text).toBe("unsaved");
   });
 });
 

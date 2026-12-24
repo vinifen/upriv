@@ -13,6 +13,7 @@ export type FileProblemMark = FileProblem | "inside";
 export const FILE_PROBLEM_MARK_I18N_KEYS = {
   missing: "modal.file_manager.explorer.problem_missing",
   damaged: "modal.file_manager.explorer.problem_damaged",
+  disk_error: "modal.file_manager.explorer.problem_disk_error",
   inside: "modal.file_manager.explorer.problem_inside",
 } as const satisfies Record<FileProblemMark, I18nKey>;
 
@@ -20,10 +21,11 @@ export const FILE_PROBLEM_MARK_I18N_KEYS = {
 export const FILE_PROBLEM_BODY_I18N_KEYS = {
   missing: "modal.file_manager.viewer.problem_missing_body",
   damaged: "modal.file_manager.viewer.problem_damaged_body",
+  disk_error: "modal.file_manager.viewer.problem_disk_error_body",
 } as const satisfies Record<FileProblem, I18nKey>;
 
 /**
- * Why a read failed when core found the file's data missing or damaged
+ * Why a read failed when core could not read the file's data
  * (`vault_file_unreadable`); null for any other failure.
  */
 export function fileProblemOfError(error: unknown): FileProblem | null {

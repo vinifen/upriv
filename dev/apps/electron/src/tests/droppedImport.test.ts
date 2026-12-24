@@ -59,6 +59,7 @@ describe("statDroppedImportPaths", () => {
       await fs.writeFile(file, "hi");
       const result = await statDroppedImportPaths([empty, file, missing]);
       expect(result.files.map((row) => row.relativePath)).toEqual(["note.txt"]);
+      expect(result.folders).toEqual(["empty"]);
       expect(result.unreadable).toEqual([{ osPath: missing, reason: "missing" }]);
       expect(result.blocked).toEqual([]);
       expect(result.truncated).toBe(false);
@@ -67,25 +68,47 @@ describe("statDroppedImportPaths", () => {
     }
   });
 
-  it("lists every file under the depth cap and reports a deeper file as truncated", async () => {
+  it("lists every file however deep its folder is", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upriv-drop-"));
     try {
-      await fs.writeFile(path.join(dir, "keep.txt"), "ok");
-      let nested = dir;
-      for (let depth = 0; depth < 13; depth += 1) {
-        nested = path.join(nested, "z");
-        await fs.mkdir(nested);
-      }
-      await fs.writeFile(path.join(nested, "hidden.txt"), "no");
+      const deep = Array.from({ length: 40 }, () => "z");
+      await fs.mkdir(path.join(dir, ...deep), { recursive: true });
+      await fs.writeFile(path.join(dir, "top.txt"), "ok");
+      await fs.writeFile(path.join(dir, ...deep, "deep.txt"), "ok");
       const result = await statDroppedImportPaths([dir]);
-      expect(result.files.map((row) => row.relativePath)).toEqual([
-        `${path.basename(dir)}/keep.txt`,
+      const root = path.basename(dir);
+      expect(result.files.map((row) => row.relativePath).sort()).toEqual([
+        `${root}/top.txt`,
+        `${root}/${deep.join("/")}/deep.txt`,
       ]);
-      expect(result.truncated).toBe(true);
+      // Each folder after its parent, with the dropped one first.
+      expect(result.folders).toEqual(
+        [root, ...deep].map((_, depth, all) => all.slice(0, depth + 1).join("/")),
+      );
+      expect(result.truncated).toBe(false);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  // Windows holds neither a space at the end of a name nor a backslash in one.
+  it.runIf(process.platform !== "win32")(
+    "takes each name as it is on the disk, its spaces and backslashes too",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upriv-drop-"));
+      try {
+        const names = ["note.txt", "note.txt ", "a\\b.txt"];
+        for (const name of names) await fs.writeFile(path.join(dir, name), name);
+        const result = await statDroppedImportPaths(names.map((name) => path.join(dir, name)));
+        expect(result.files.map((row) => [row.relativePath, row.size])).toEqual(
+          names.map((name) => [name, name.length]),
+        );
+        expect(await classifyDroppedPath(path.join(dir, "note.txt "))).toBe("file");
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("skips a link inside a dropped folder, and names a dropped link", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upriv-drop-"));

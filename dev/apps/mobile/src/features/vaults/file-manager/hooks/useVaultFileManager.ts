@@ -16,6 +16,7 @@ import {
   importLogicalFiles,
   phoneImportsAtOnce,
   filesTooLarge,
+  importBlockedList,
   importSpaceShortText,
   sourceFolderOf,
   withTooLarge,
@@ -34,8 +35,9 @@ import {
   applyImportFrame,
   unresolvedPathsForImports,
   hasUnsavedWorkspaceChanges,
-  MAX_DIRTY_DRAFT_SAVE_PASSES,
-  IMPORT_EXPLORER_SKELETON_FILES,
+  saveDraft,
+  type DraftSaver,
+  IMPORT_EXPLORER_SKELETON_ROWS,
   isImportQueueSlotPath,
   isImportWalkPlaceholderPath,
   mergePendingIntoTree,
@@ -48,7 +50,7 @@ import {
   dropActiveImportWritesForSession,
   dropActiveImportWritesUnder,
   dropPendingUnder,
-  removeNode,
+  removeNodes,
   activeImportWriteForPath,
   topMostPaths,
   type ActiveImportWrite,
@@ -64,6 +66,7 @@ import {
   type VaultWorkspaceAction,
 } from "@upriv/shared";
 import {
+  useChangedFileQuestion,
   useExplorerProblems,
   useExplorerSearch,
   useFileDeleteJobs,
@@ -89,6 +92,7 @@ import {
   finishMobileImportSession,
   FolderPickerUnavailableError,
   listGrantedImportFolder,
+  type ListedImportFolder,
   nativeOsPathFromImportUri,
   pickedFolderAnswers,
   pickImportFolderGrant,
@@ -98,11 +102,10 @@ import {
 import { copyFromVault } from "../lib/vaultClipboard";
 
 type MobileImportOptions = {
-  openFirstViewable?: boolean;
-  skippedUnsupported?: number;
-  releaseSafTree?: string;
+  /** The picked folder the files came from, let go once the import ends. */
+  folder: ListedImportFolder;
   /** Rows are already on screen for this session. This call finishes it. */
-  sessionId?: number;
+  sessionId: number;
 };
 
 interface UseVaultFileManagerOptions {
@@ -126,7 +129,7 @@ export function useVaultFileManager({
   const fs = useVaultFileSystemService();
   const vaultService = useVaultService();
   const jobs = useJobService();
-  const { setImportInFlight, handleImportCancel, handleRefresh, handleLayoutFlush } =
+  const { getEntry, setImportInFlight, handleImportCancel, handleRefresh, handleLayoutFlush } =
     useFileManager();
   const vaultId = entry.vaultId;
   const workspace = entry.workspace;
@@ -307,7 +310,6 @@ export function useVaultFileManager({
   );
   const {
     contents,
-    contentOf,
     storeSavedText,
     reload: reloadOpenTabs,
   } = useOpenTabContents({
@@ -458,43 +460,53 @@ export function useVaultFileManager({
 
   const getEditorContent = useCallback(
     (path: string): string => {
-      if (path in workspace.editorDrafts) return workspace.editorDrafts[path];
+      const draft = workspace.editorDrafts[path];
+      if (draft) return draft.text;
       const content = contents[path];
       return content?.state === "loaded" ? content.text : "";
     },
     [contents, workspace.editorDrafts],
   );
 
+  const {
+    path: changedPath,
+    ask: askChangedFile,
+    answer: answerChangedFile,
+  } = useChangedFileQuestion();
   const writeDirtyFile = useCallback(
     async (path: string): Promise<boolean> => {
-      for (let pass = 0; pass < MAX_DIRTY_DRAFT_SAVE_PASSES; pass++) {
-        const current = workspaceRef.current;
-        if (!current.dirtyPaths.includes(path)) return true;
-        const read = contentOf(path);
-        if (read?.state !== "loaded") {
-          showToast(t("modal.file_manager.toast.read_failed"));
-          return false;
+      const saver: DraftSaver = {
+        readFile: fs.getFileContent,
+        writeFile: fs.setFileContent,
+        workspaceOf: (id) => getEntry(id)?.workspace ?? null,
+        markSaved: (_id, saved, text) => {
+          storeSavedText(saved, text);
+          dispatch({ type: "mark_saved", path: saved, content: text });
+        },
+        isCancelled: () => false,
+      };
+      let status = await saveDraft(saver, vaultId, path);
+      if (status === "changed") {
+        const answer = await askChangedFile(path);
+        if (answer === "cancel") return false;
+        if (answer === "use_file") {
+          await reloadOpenTabs();
+          dispatch({ type: "discard_draft", path });
+          return true;
         }
-        const content = path in current.editorDrafts ? current.editorDrafts[path] : read.text;
-        try {
-          await fs.setFileContent(vaultId, path, content);
-        } catch {
-          showToast(t("modal.file_manager.toast.save_failed"));
-          return false;
-        }
-        const fresh = workspaceRef.current;
-        if (!fresh.dirtyPaths.includes(path)) return true;
-        const freshContent = fresh.editorDrafts[path];
-        if (freshContent !== undefined && freshContent !== content) continue;
-        const stored = freshContent ?? content;
-        storeSavedText(path, stored);
-        dispatch({ type: "mark_saved", path, content: stored });
-        return true;
+        status = await saveDraft(saver, vaultId, path, true);
       }
-      showToast(t("modal.file_manager.toast.save_failed"));
+      if (status === "saved") return true;
+      showToast(
+        t(
+          status === "unread"
+            ? "modal.file_manager.toast.read_failed"
+            : "modal.file_manager.toast.save_failed",
+        ),
+      );
       return false;
     },
-    [contentOf, dispatch, fs, showToast, storeSavedText, t, vaultId],
+    [askChangedFile, dispatch, fs, getEntry, reloadOpenTabs, showToast, storeSavedText, t, vaultId],
   );
 
   /**
@@ -521,25 +533,16 @@ export function useVaultFileManager({
 
   const saveFiles = useCallback(
     async (paths: readonly string[]): Promise<boolean> => {
-      let blocked = false;
       for (const path of paths) {
         if (!workspaceRef.current.dirtyPaths.includes(path) || !fs.isFileEditable(vaultId, path)) {
-          continue;
-        }
-        if (contentOf(path)?.state !== "loaded") {
-          blocked = true;
           continue;
         }
         const ok = await saveFile(path);
         if (!ok) return false;
       }
-      if (blocked) {
-        showToast(t("modal.file_manager.toast.read_failed"));
-        return false;
-      }
       return true;
     },
-    [contentOf, fs, saveFile, showToast, t, vaultId],
+    [fs, saveFile, vaultId],
   );
 
   const saveAllFiles = useCallback(() => saveFiles(workspaceRef.current.dirtyPaths), [saveFiles]);
@@ -608,7 +611,10 @@ export function useVaultFileManager({
       void fs
         .createFile(vaultId, parentPath, t("modal.file_manager.default.new_file"))
         .then(async (path) => {
-          if (!path) return;
+          if (!path) {
+            showToast(t("modal.file_manager.toast.create_failed"));
+            return;
+          }
           await syncTree();
           dispatch({ type: "expand_folder", path: parentPath, force: true });
           dispatch({ type: "mark_session_created", paths: [path] });
@@ -616,7 +622,7 @@ export function useVaultFileManager({
           dispatch({ type: "start_rename", path });
         });
     },
-    [dispatch, fs, syncTree, t, vaultId],
+    [dispatch, fs, showToast, syncTree, t, vaultId],
   );
 
   const createFolder = useCallback(
@@ -624,14 +630,17 @@ export function useVaultFileManager({
       void fs
         .createFolder(vaultId, parentPath, t("modal.file_manager.default.new_folder"))
         .then(async (path) => {
-          if (!path) return;
+          if (!path) {
+            showToast(t("modal.file_manager.toast.create_failed"));
+            return;
+          }
           await syncTree();
           dispatch({ type: "expand_folder", path: parentPath, force: true });
           dispatch({ type: "mark_session_created", paths: [path] });
           dispatch({ type: "start_rename", path });
         });
     },
-    [dispatch, fs, syncTree, t, vaultId],
+    [dispatch, fs, showToast, syncTree, t, vaultId],
   );
 
   const beginImportSession = useCallback(() => {
@@ -690,9 +699,8 @@ export function useVaultFileManager({
       files: readonly MobileImportFile[],
       options?: MobileImportOptions,
     ) => {
-      const preparedSession = options?.sessionId;
-      const prepared = preparedSession != null;
-      const sessionId = preparedSession ?? beginImportSession();
+      const folder = options?.folder;
+      const sessionId = options?.sessionId ?? beginImportSession();
       const signal = importAbortRef.current.signal;
       importPeekRef.current = null;
       try {
@@ -712,7 +720,7 @@ export function useVaultFileManager({
         }
         const fitted = files.filter((file) => !tooLarge.includes(file));
         const relativePaths = fitted.map((file) => file.relativePath);
-        if (!prepared && fitted.length > IMPORT_EXPLORER_SKELETON_FILES) {
+        if (!folder && fitted.length > IMPORT_EXPLORER_SKELETON_ROWS) {
           setPendingImports((prev) =>
             replaceSessionPending(prev, sessionId, walkPlaceholderEntries(parentPath, sessionId)),
           );
@@ -722,7 +730,6 @@ export function useVaultFileManager({
         const planTree = await importPlanTree(parentPath, relativePaths);
         const filePaths = revealImportNames(sessionId, parentPath, relativePaths, planTree);
         await yieldToPaint();
-        const pickedFolder = options?.releaseSafTree;
         const progress = createImportProgress(filePaths, sessionId, {
           updateWrites: setActiveImportWrites,
           resolve: (planned, stored) => {
@@ -739,14 +746,12 @@ export function useVaultFileManager({
         const result = await importLogicalFiles(fitted, {
           vaultId,
           parentPath,
-          skippedUnsupported: options?.skippedUnsupported,
-          readContent: async () => "",
+          folders: folder?.directories,
           ensureFolder: fs.ensureFolder,
-          importFile: fs.importFile,
           signal,
           importsAtOnce: phoneImportsAtOnce(nativeProcessorCount()),
-          sourceAnswers: pickedFolder ? () => pickedFolderAnswers(pickedFolder) : undefined,
-          importBinaryFile: async (id, parent, name, file) => {
+          sourceAnswers: folder ? () => pickedFolderAnswers(folder.directoryUri) : undefined,
+          importFile: async (id, parent, name, file) => {
             if (Platform.OS === "android" && file.uri.startsWith("content:")) {
               return withImportJob((job) => rpcImportContentUri(id, parent, name, file.uri, job));
             }
@@ -770,8 +775,17 @@ export function useVaultFileManager({
         }).finally(progress.flush);
 
         const stopped = signal.aborted;
+        const walked = (folder?.unreadable ?? []).map((path) => ({
+          path,
+          reason: "unreadable" as const,
+        }));
+        const lost = importBlockedList(
+          [...result.leftOut.items, ...walked],
+          result.leftOut.count + walked.length,
+          false,
+        );
         const leftOut = withTooLarge(
-          result.leftOut.count > 0 ? result.leftOut : null,
+          lost.count > 0 ? lost : null,
           tooLarge.map((file) => file.relativePath),
           fitted.length,
         );
@@ -791,7 +805,7 @@ export function useVaultFileManager({
           return;
         }
 
-        if (!stopped && options?.openFirstViewable && !importPeekRef.current) {
+        if (!stopped && !importPeekRef.current) {
           const toOpen = result.importedPaths.find((path) => fs.isFileViewable(vaultId, path));
           if (toOpen) dispatch({ type: "open_file", path: toOpen });
         }
@@ -802,11 +816,8 @@ export function useVaultFileManager({
               result.renamed,
               (key, vars) => t(key, vars),
             )
-          : formatImportOutcomeToast(
-              result.importedPaths.length,
-              result.renamed,
-              result.skippedUnsupported,
-              (key, vars) => t(key, vars),
+          : formatImportOutcomeToast(result.importedPaths.length, result.renamed, (key, vars) =>
+              t(key, vars),
             );
         if (result.writeFailureName) {
           showToast(
@@ -814,7 +825,7 @@ export function useVaultFileManager({
           );
         } else if (result.sourceGone) {
           showToast(t("error.import_source_gone"));
-        } else if (options?.releaseSafTree) {
+        } else if (folder) {
           const note = t("vault.create.option.import_folder_dot_note");
           showToast(message ? `${message} ${note}` : note);
         } else if (message) {
@@ -843,7 +854,7 @@ export function useVaultFileManager({
         }
       } finally {
         endImportSession(sessionId);
-        await finishMobileImportSession(files, options?.releaseSafTree);
+        await finishMobileImportSession(files, folder?.directoryUri);
       }
     },
     [
@@ -889,13 +900,13 @@ export function useVaultFileManager({
       await yieldToPaint();
       let handedOff = false;
       try {
-        const listed = await listGrantedImportFolder(grant.directoryUri, grant.folderName, false, {
-          onSnapshot: (snapshot) => {
+        const listed = await listGrantedImportFolder(grant.directoryUri, grant.folderName, {
+          onSnapshot: (files) => {
             if (signal.aborted || !importInFlightRef.current.has(sessionId)) return;
             revealImportNames(
               sessionId,
               parentPath,
-              snapshot.files.map((file) => file.relativePath),
+              files.map((file) => file.relativePath),
             );
           },
           shouldStop: () => signal.aborted || !importInFlightRef.current.has(sessionId),
@@ -904,15 +915,14 @@ export function useVaultFileManager({
           clearImportSession(sessionId);
           return;
         }
-        if (listed.files.length === 0) {
+        if (listed.files.length === 0 && listed.directories.length === 0) {
           clearImportSession(sessionId);
           showToast(t("modal.file_manager.toast.import_folder_empty"));
           return;
         }
         handedOff = true;
         await importFiles(parentPath, listed.files, {
-          openFirstViewable: true,
-          releaseSafTree: listed.releaseSafTree,
+          folder: listed,
           sessionId,
         });
       } catch {
@@ -1057,7 +1067,7 @@ export function useVaultFileManager({
   const deleteNow = useCallback(
     (targets: readonly FileDeleteTarget[]) => {
       const paths = targets.map((target) => target.path);
-      setTree((prev) => paths.reduce(removeNode, prev));
+      setTree((prev) => removeNodes(prev, paths));
       setPendingImports((prev) =>
         paths.reduce<PendingImportEntry[]>((left, path) => dropPendingUnder(left, path), prev),
       );
@@ -1272,7 +1282,10 @@ export function useVaultFileManager({
     [contents, fs, unresolvedImportPaths, vaultId],
   );
   const isFileViewable = useCallback(
-    (path: string) => fs.isFileViewable(vaultId, path) && contents[path]?.state !== "too_large",
+    (path: string) =>
+      fs.isFileViewable(vaultId, path) &&
+      contents[path]?.state !== "too_large" &&
+      contents[path]?.state !== "not_text",
     [contents, fs, vaultId],
   );
   const isFileImage = useCallback((path: string) => fs.isFileImage(vaultId, path), [fs, vaultId]);
@@ -1348,6 +1361,8 @@ export function useVaultFileManager({
     /** Same sets as the two checks above, for the explorer's rows. */
     pendingImportPaths: unresolvedImportPaths,
     processingImportPaths: processingPathSet,
+    /** The window about a file another app wrote while its draft was open. */
+    changedFile: { path: changedPath, answer: answerChangedFile },
     saveFile,
     saveFiles,
     saveAllFiles,

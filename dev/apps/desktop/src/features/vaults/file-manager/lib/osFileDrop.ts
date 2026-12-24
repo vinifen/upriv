@@ -133,8 +133,13 @@ function entryFromDataTransferItem(item: DataTransferItem): FileSystemEntryLike 
   return webkitEntry ?? null;
 }
 
+/**
+ * `osPath` with forward slashes and none at its end. A backslash is a separator
+ * only on Windows.
+ */
 function normalizeOsPath(osPath: string): string {
-  const normalized = osPath.trim().replace(/\\/g, "/").replace(/\/+$/u, "");
+  const windows = /^(?:[A-Za-z]:|\\\\)/u.test(osPath);
+  const normalized = (windows ? osPath.replace(/\\/g, "/") : osPath).replace(/\/+$/u, "");
   // `C:\` would otherwise become `C:`, which Node treats as a relative cwd.
   if (/^[A-Za-z]:$/u.test(normalized)) return `${normalized}/`;
   return normalized;
@@ -199,15 +204,14 @@ function absolutePathFromFile(file: File): string | undefined {
   const api = window.upriv;
   if (!api || typeof api.getPathForFile !== "function") return undefined;
   try {
-    return api.getPathForFile(file)?.trim() || undefined;
+    return api.getPathForFile(file) || undefined;
   } catch {
     return undefined;
   }
 }
 
 function droppedFileName(file: File): string {
-  const named = file.name.trim();
-  if (named) return named;
+  if (file.name) return file.name;
   const osPath = absolutePathFromFile(file);
   return osPath ? basenameFromOsPath(osPath) : "";
 }
@@ -292,6 +296,8 @@ type UnreadableRoot = { osPath: string; reason: ImportBlockReason };
 
 type OsPathWalk = {
   files: DroppedImportFile[];
+  /** Every folder walked, as a file's `relativePath`, each after its parent. */
+  folders: string[];
   unreadable: UnreadableRoot[];
   blocked: ImportBlockedItem[];
   blockedCount: number;
@@ -300,7 +306,9 @@ type OsPathWalk = {
 
 export type ListedOsDrop = {
   files: DroppedImportFile[];
-  /** The OS walk stopped before every file was listed. */
+  /** Every folder of the drop, empty ones too, as a file's `relativePath`. */
+  folders: string[];
+  /** Free memory ran short before every file was listed: `files` holds a part. */
   truncated: boolean;
   /** Items of the drop that cannot be imported; `null` when every one can. */
   blocked: ImportBlocked | null;
@@ -333,7 +341,7 @@ function blockedItems(
     if (!item || typeof item !== "object") return [];
     const record = item as Record<string, unknown>;
     const path = record[key];
-    if (typeof path !== "string" || !path.trim()) return [];
+    if (typeof path !== "string" || !path) return [];
     return [{ path, reason: blockReason(record.reason) }];
   });
 }
@@ -343,6 +351,9 @@ function statRowsFromApi(stats: unknown): Omit<OsPathWalk, "files"> & { rows: Dr
   const blocked = blockedItems(record.blocked, "path");
   return {
     rows: Array.isArray(record.files) ? record.files.filter(isStatRow) : [],
+    folders: Array.isArray(record.folders)
+      ? record.folders.filter((folder): folder is string => typeof folder === "string")
+      : [],
     unreadable: blockedItems(record.unreadable, "osPath").map(({ path, reason }) => ({
       osPath: path,
       reason,
@@ -507,6 +518,11 @@ export function snapshotOsFileDrop(
   };
 }
 
+/** The folder at `osPath`, chosen in the folder picker, walked as a dropped one is. */
+export function pickedFolderSnapshot(osPath: string): OsDropSnapshot {
+  return { files: [], pending: Promise.resolve([]), osPaths: [osPath], hasDirectory: true };
+}
+
 /** Absolute dropped paths. A file inside a dropped folder is not a separate root. */
 export async function droppedOsRootPaths(snapshot: OsDropSnapshot): Promise<string[]> {
   const osPaths = [...snapshot.osPaths];
@@ -516,7 +532,7 @@ export async function droppedOsRootPaths(snapshot: OsDropSnapshot): Promise<stri
       try {
         const portalPaths = await api.retrievePortalDrop(snapshot.portalKey);
         for (const portalPath of portalPaths) {
-          if (portalPath.trim()) osPaths.push(portalPath.trim());
+          if (portalPath) osPaths.push(portalPath);
         }
       } catch {
         /* portal retrieve is best-effort */
@@ -562,9 +578,10 @@ export async function listFilesFromOsDropSnapshot(snapshot: OsDropSnapshot): Pro
   // A root the main process could not stat keeps its browser `File` bytes.
   if (roots.length > 0) {
     const fromDisk = await filesFromOsPaths(roots);
-    if (!fromDisk) return { files: collected, truncated: false, blocked: null };
+    if (!fromDisk) return { files: collected, folders: [], truncated: false, blocked: null };
     const listed = (files: DroppedImportFile[]): ListedOsDrop => ({
       files,
+      folders: fromDisk.folders,
       truncated: fromDisk.truncated,
       blocked: dropBlocked(fromDisk, collected, files),
     });
@@ -589,25 +606,20 @@ export async function listFilesFromOsDropSnapshot(snapshot: OsDropSnapshot): Pro
     });
     return listed([...fromDisk.files, ...kept]);
   }
-  return { files: collected, truncated: false, blocked: null };
+  return { files: collected, folders: [], truncated: false, blocked: null };
 }
 
 export function beginOsFileImport(
   event: FileDropEvent,
   parentPath: string,
-  importSnapshot: (
-    parentPath: string,
-    snapshot: OsDropSnapshot,
-    options?: { openFirstViewable?: boolean },
-  ) => void | Promise<void>,
+  importSnapshot: (parentPath: string, snapshot: OsDropSnapshot) => void | Promise<void>,
   onError: (error: unknown) => void,
-  options?: { openFirstViewable?: boolean },
 ): boolean {
   const snapshot = snapshotOsFileDrop(event);
   if (!snapshotLooksLikeOsImport(snapshot)) return false;
   event.preventDefault();
   event.stopPropagation();
-  void Promise.resolve(importSnapshot(parentPath, snapshot, options)).catch(onError);
+  void Promise.resolve(importSnapshot(parentPath, snapshot)).catch(onError);
   return true;
 }
 

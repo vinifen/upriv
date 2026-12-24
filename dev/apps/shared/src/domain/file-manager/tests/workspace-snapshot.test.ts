@@ -218,7 +218,7 @@ describe("workspaceSnapshot", () => {
       explorerCollapsed: true,
       fileStates: { "/a.md": { markdownView: "source" } },
       dirtyPaths: ["/a.md"],
-      editorDrafts: { "/a.md": "draft" },
+      editorDrafts: { "/a.md": { text: "draft", base: "" } },
       selectedPaths: ["/a.md", "/notes"],
       selectionAnchor: "/notes",
     };

@@ -49,6 +49,8 @@ export function backupServiceStub(overrides: Partial<BackupService> = {}): Backu
   return {
     listBackups: async () => dataFolderListing([]),
     deleteBackups: async () => ({ removed: 0, keptFolders: [] }),
+    destinations: async () => [],
+    move: async () => undefined,
     save: async () => undefined,
     renameBackup: async (_vaultId, key) => backupEntry(key),
     forgetFolder: async () => undefined,

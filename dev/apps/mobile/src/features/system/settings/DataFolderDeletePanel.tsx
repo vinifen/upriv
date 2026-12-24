@@ -5,6 +5,7 @@ import {
   type DataFolderDeleteFormTarget,
   type StagedDataFolderDelete,
 } from "@upriv/shared/react";
+import { shownPath } from "@/components/folder-list";
 import { Icon } from "@/components/icons";
 import { DeleteModeChoice, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
 import { Button } from "@/components/ui";
@@ -64,6 +65,7 @@ export function DataFolderDeletePanel({
     submit,
     formatPlainKept,
   } = useDataFolderDeleteForm({
+    shownPath,
     target,
     initial,
     dataFolder,

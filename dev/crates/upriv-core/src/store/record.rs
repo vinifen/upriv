@@ -68,6 +68,7 @@ use super::key_copy::KEY_COPY_LEN;
 use super::keys::Keyring;
 use super::padme::{padded_len, padme};
 use crate::error::{Result, UprivError};
+use crate::failure::io_is_disk_read;
 use crate::logging::{log_event, LogLevel};
 
 /// Bytes of the footer after each record.
@@ -793,8 +794,18 @@ pub(crate) fn drop_filler(
     file.seek(SeekFrom::Start(newest.start))?;
     file.read_exact(&mut sealed)?;
     let link = link_at_or_before(&mut file, newest, filler_at);
-    file.seek(SeekFrom::Start(end))?;
-    file.write_all(&with_footer(sealed.clone(), newest.seq, end))?;
+    let copied = (|| {
+        file.seek(SeekFrom::Start(end))?;
+        #[cfg(test)]
+        failed_record_write(&mut file)?;
+        file.write_all(&with_footer(sealed.clone(), newest.seq, end))
+    })();
+    if let Err(error) = copied {
+        // A drive with no room left stops the write part way: the blob is
+        // cut back, so it still ends with its record.
+        let _ = file.set_len(end);
+        return Err(error.into());
+    }
     flush()?;
     file.seek(SeekFrom::Start(filler_at))?;
     file.write_all(&with_footer(sealed, newest.seq, link))?;
@@ -1190,7 +1201,9 @@ fn place(index: &mut VaultIndex, node: VaultNode) -> bool {
 }
 
 /// Every blob in the `data/` of `store_dir`, with its file id: a file named
-/// `<id>.blob` in a shard folder of two hex digits. Anything else is skipped.
+/// `<id>.blob` in a shard folder of two hex digits. Anything else is skipped,
+/// and so is what the disk cannot list of a shard folder: its blobs stay where
+/// they are, for a later unlock to find.
 pub(crate) fn list_blobs(store_dir: &Path) -> Result<Vec<(PathBuf, String)>> {
     let data = store_dir.join(super::index::DATA_DIR_NAME);
     let shards = match crate::host_fs::read_dir(&data) {
@@ -1207,8 +1220,17 @@ pub(crate) fn list_blobs(store_dir: &Path) -> Result<Vec<(PathBuf, String)>> {
         if !is_shard || !shard.file_type()?.host_is_dir() {
             continue;
         }
-        for entry in crate::host_fs::read_dir(shard.path())? {
-            let path = entry?.path();
+        let entries = match crate::host_fs::read_dir(shard.path()) {
+            Ok(entries) => entries,
+            Err(error) if io_is_disk_read(&error) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(error) if io_is_disk_read(&error) => break,
+                Err(error) => return Err(error.into()),
+            };
             if let Some(file_id) = blob_file_id(&path) {
                 let file_id = file_id.to_string();
                 blobs.push((path, file_id));
@@ -1241,13 +1263,13 @@ thread_local! {
     /// How many steps of a swap run on this thread ([`swap_records`]).
     static SWAP_STEPS: std::cell::Cell<u8> = const { std::cell::Cell::new(3) };
     /// Record writes still to fail part way on this thread: an append's, or
-    /// a swap's first.
+    /// the first of a swap or of a filler's removal.
     static FAILED_RECORD_WRITES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Make the next `count` record writes on this thread (an append's, or a
-/// swap's first) fail part way, as a drive with no room left stops them.
-/// Returns how many were left from the call before.
+/// Make the next `count` record writes on this thread (an append's, or the
+/// first of a swap or of a filler's removal) fail part way, as a drive with no
+/// room left stops them. Returns how many were left from the call before.
 #[cfg(test)]
 pub(crate) fn fail_record_writes(count: u32) -> u32 {
     FAILED_RECORD_WRITES.with(|left| left.replace(count))
@@ -1843,6 +1865,18 @@ mod tests {
             .unwrap();
             assert_eq!(body, vec![3u8; 70_000]);
         }
+    }
+
+    #[test]
+    fn a_filler_that_cannot_be_taken_out_leaves_the_blob_as_it_was() {
+        let mut store = Store::padded();
+        let (blob, _) = store.write("a.txt", &vec![3u8; 70_000]);
+        let filler_at = store.node("a.txt").filler_at.unwrap();
+        let before = crate::host_fs::read(&blob).unwrap();
+        fail_record_writes(1);
+        assert!(drop_filler(&blob, filler_at, &mut || Ok(())).is_err());
+        assert_eq!(fail_record_writes(0), 0, "the first write failed");
+        assert!(crate::host_fs::read(&blob).unwrap() == before);
     }
 
     #[test]

@@ -26,7 +26,10 @@ use crate::logging::{log_event, LogLevel};
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const THUMB_URI_KEYWORD: &str = "Thumb::URI";
-const THUMB_SIZE_DIRS: &[&str] = &["normal", "large", "x-large", "xx-large", "fail"];
+const THUMB_SIZE_DIRS: &[&str] = &["normal", "large", "x-large", "xx-large"];
+/// Notes of the previews that failed, in a folder for each program that made
+/// one. Each note is a PNG that names its file.
+const THUMB_FAIL_DIR: &str = "fail";
 /// A thumbnail text chunk is a URI. Refuse anything larger so a hostile cache
 /// file cannot force a huge allocation.
 const MAX_TEXT_CHUNK: u64 = 64 * 1024;
@@ -366,8 +369,8 @@ fn purge_thumbnail_caches(
     let mut fault = None;
     let mut seen = 0u32;
     for cache in caches {
-        for dir_name in THUMB_SIZE_DIRS {
-            let scan = purge_thumbnail_dir(&cache.join(dir_name), mount_point, limit, &mut seen);
+        for dir in thumbnail_dirs(cache) {
+            let scan = purge_thumbnail_dir(&dir, mount_point, limit, &mut seen);
             removed = removed.saturating_add(scan.removed);
             if fault.is_none() {
                 fault = scan.fault;
@@ -378,6 +381,20 @@ fn purge_thumbnail_caches(
         }
     }
     ThumbnailScan { removed, fault }
+}
+
+/// The folders of `cache` that hold previews.
+fn thumbnail_dirs(cache: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = THUMB_SIZE_DIRS.iter().map(|dir| cache.join(dir)).collect();
+    if let Ok(programs) = std::fs::read_dir(cache.join(THUMB_FAIL_DIR)) {
+        dirs.extend(
+            programs
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path()),
+        );
+    }
+    dirs
 }
 
 /// Overwrite the preview, sync it, then unlink. If the overwrite fails, the
@@ -738,7 +755,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("thumbnails");
         let mount = Path::new("/mnt/vault");
-        for dir in ["normal", "large", "fail", "other"] {
+        for dir in ["normal", "large", "fail/gnome-thumbnail-factory", "other"] {
             std::fs::create_dir_all(cache.join(dir)).unwrap();
         }
         std::fs::write(
@@ -752,7 +769,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
-            cache.join("fail/localhost.png"),
+            cache.join("fail/gnome-thumbnail-factory/localhost.png"),
             thumb_png("file://localhost/mnt/vault/nested/file.png"),
         )
         .unwrap();
@@ -794,7 +811,9 @@ mod tests {
         assert_eq!(removed, 3);
         assert!(!cache.join("large/under.png").exists());
         assert!(!cache.join("normal/root.png").exists());
-        assert!(!cache.join("fail/localhost.png").exists());
+        assert!(!cache
+            .join("fail/gnome-thumbnail-factory/localhost.png")
+            .exists());
         assert!(cache.join("large/sibling.png").exists());
         assert!(cache.join("large/escape.png").exists());
         assert!(cache.join("normal/mtp.png").exists());

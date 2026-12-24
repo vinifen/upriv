@@ -22,6 +22,7 @@ use super::import_probe::ImportNote;
 use super::os_import::{
     join_logical, list_folder, read_reason, source_gone, ChosenItem, ChosenName,
 };
+use super::unread::GapReader;
 use super::vault_source::{is_store_file, total_size, SourceFile, VaultFiles, VaultSource};
 
 /// The most folders the look goes into.
@@ -166,6 +167,21 @@ fn is_store_folder(name: &str) -> bool {
     }
 }
 
+/// A file of the vault. Its end fails when the disk could not read a part of
+/// it, as a `.zip` entry's does by its checksum.
+struct PartReader(GapReader);
+
+impl Read for PartReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(buf)? {
+            0 if self.0.has_gaps() && !buf.is_empty() => {
+                Err(std::io::Error::other("the disk could not read all of it"))
+            }
+            read => Ok(read),
+        }
+    }
+}
+
 impl VaultSource for FolderVault<'_> {
     type Place = PathBuf;
 
@@ -234,7 +250,8 @@ impl VaultSource for FolderVault<'_> {
 
     fn open(&mut self, file: &SourceFile<PathBuf>) -> std::io::Result<Box<dyn Read + '_>> {
         let opened = open_nofollow(&file.place, NofollowMode::Read)?;
-        Ok(Box::new(self.job.progress_reader(opened)))
+        let part = GapReader::of_chosen(opened, file.size, &self.store);
+        Ok(Box::new(self.job.progress_reader(PartReader(part))))
     }
 
     fn only_this_file(&self, error: std::io::Error) -> Result<()> {

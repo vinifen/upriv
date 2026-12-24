@@ -213,7 +213,11 @@ describe("the phone's data folder", () => {
 
     state.removing = true;
     state.list = { ...state.list, groups: phoneGroups(1) };
-    await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({ status: "found" });
+    // Default's grant is Documents, and the data folder is the Upriv folder in it.
+    await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({
+      status: "found",
+      rootPath: `${DOCUMENTS}/document/primary%3ADocuments%2FUpriv`,
+    });
     expect(state.root).toBe(DOCUMENTS);
 
     rpc.rpcDataFolderApply.mockRejectedValueOnce(

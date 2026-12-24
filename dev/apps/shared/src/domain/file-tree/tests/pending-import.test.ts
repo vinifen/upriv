@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { findNode } from "../treeUtils";
 import type { FileTreeNode } from "../types";
 import {
-  IMPORT_EXPLORER_SKELETON_FILES,
+  IMPORT_EXPLORER_SKELETON_ROWS,
   IMPORT_WALK_SLOT_COUNT,
   attachImportedPath,
   dropResolvedPending,
@@ -126,6 +127,35 @@ describe("mergePendingIntoTree", () => {
     expect(merged.children?.[1]?.children?.map((child) => child.name)).toEqual(["doc.pdf"]);
   });
 
+  it("gives back the same tree when every entry is there, or sits in a folder not listed yet", () => {
+    const tree: FileTreeNode = {
+      name: "",
+      type: "folder",
+      children: [
+        { name: "docs", type: "folder" },
+        { name: "a.txt", type: "file" },
+      ],
+    };
+    expect(
+      mergePendingIntoTree(tree, [
+        { path: "/a.txt", type: "file" },
+        { path: "/docs/b.txt", type: "file" },
+        { path: "/a.txt/c.txt", type: "file" },
+      ]),
+    ).toBe(tree);
+    expect(tree.children).toHaveLength(2);
+  });
+
+  it("adds thousands of folders in one copy", () => {
+    const relative = Array.from({ length: 5_000 }, (_, index) => `lib/p${index}/a.txt`);
+    const pending = pendingEntriesFromRelativePaths("/", relative, 1);
+    const started = Date.now();
+    const tree = mergePendingIntoTree(emptyRoot, pending);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(findNode(tree, "/lib")?.children).toHaveLength(5_000);
+    expect(emptyRoot.children).toEqual([]);
+  });
+
   it("attaches an imported file so the skeleton can drop away", () => {
     const withFile = attachImportedPath(emptyRoot, "/readme.txt");
     expect(withFile.children).toEqual([{ name: "readme.txt", type: "file" }]);
@@ -244,10 +274,10 @@ describe("active import writes", () => {
       "/photos",
     ]);
     const idleFiles = idle.filter((entry) => entry.type === "file").map((entry) => entry.path);
-    expect(idleFiles).toHaveLength(IMPORT_EXPLORER_SKELETON_FILES + 1);
+    expect(idleFiles).toHaveLength(IMPORT_EXPLORER_SKELETON_ROWS + 1);
     expect(idleFiles[0]).toBe("/photos/f0.txt");
-    expect(idleFiles[IMPORT_EXPLORER_SKELETON_FILES - 1]).toBe(
-      `/photos/f${IMPORT_EXPLORER_SKELETON_FILES - 1}.txt`,
+    expect(idleFiles[IMPORT_EXPLORER_SKELETON_ROWS - 1]).toBe(
+      `/photos/f${IMPORT_EXPLORER_SKELETON_ROWS - 1}.txt`,
     );
     expect(idleFiles[idleFiles.length - 1]).toBe("/photos/.upriv-import-queue");
     expect(idleFiles).not.toContain("/photos/f200.txt");
@@ -257,6 +287,22 @@ describe("active import writes", () => {
     expect(shownFiles).toContain("/photos/f0.txt");
     expect(shownFiles).toContain("/photos/f200.txt");
     expect(shownFiles).not.toContain("/photos/.upriv-import-queue");
+  });
+
+  it("draws folders up to the limit, and stands one row in for the rest", () => {
+    const relative = Array.from({ length: 250 }, (_, index) => `lib/p${index}/src/a.txt`);
+    const pending = pendingEntriesFromRelativePaths("/", relative, 1);
+    const shown = pendingEntriesForExplorer(pending, new Set(["/lib/p240/src/a.txt"]));
+    const folders = shown.filter((entry) => entry.type === "folder");
+    expect(folders).toHaveLength(IMPORT_EXPLORER_SKELETON_ROWS);
+    const paths = shown.map((entry) => entry.path);
+    expect(paths).toContain("/lib/.upriv-import-queue");
+    expect(paths).toContain("/lib/p240/src/a.txt");
+    expect(paths).not.toContain("/lib/p249");
+
+    const tree = mergePendingIntoTree(emptyRoot, shown);
+    expect(findNode(tree, "/lib/p240/src/a.txt")?.type).toBe("file");
+    expect(findNode(tree, "/lib/p240/src")?.type).toBe("folder");
   });
 });
 

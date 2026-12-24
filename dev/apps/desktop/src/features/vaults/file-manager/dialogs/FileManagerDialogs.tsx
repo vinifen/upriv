@@ -5,6 +5,7 @@ import { useTranslation } from "@/i18n";
 import {
   DELETE_MODE_I18N,
   deleteTargetsBody,
+  fileBaseName,
   unsavedPromptBodyKey,
   unsavedPromptConfirmsAllFiles,
   unsavedPromptIsImport,
@@ -193,6 +194,34 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
       >
         <p className="text-sm leading-relaxed text-on-surface-variant">
           {unsavedPrompt ? t(unsavedPromptBodyKey(unsavedPrompt)) : null}
+        </p>
+      </Modal>
+
+      <Modal
+        open={promptsOpen && fm.changedFile.path !== null}
+        title={t("modal.file_manager.changed.title")}
+        titleIcon="file"
+        onClose={() => fm.changedFile.answer("cancel")}
+        panelClassName="max-w-md"
+        rootClassName="z-[125]"
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => fm.changedFile.answer("cancel")}>
+              {t("action.cancel")}
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => fm.changedFile.answer("use_file")}>
+              {t("modal.file_manager.changed.use_file")}
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => fm.changedFile.answer("save_draft")}>
+              {t("modal.file_manager.changed.save_draft")}
+            </Button>
+          </div>
+        }
+      >
+        <p className="break-words text-sm leading-relaxed text-on-surface-variant">
+          {fm.changedFile.path
+            ? t("modal.file_manager.changed.body", { name: fileBaseName(fm.changedFile.path) })
+            : null}
         </p>
       </Modal>
 

@@ -7,8 +7,6 @@ export const DATA_FOLDER_EXPORT_ERROR_CODES = {
   INVALID_RECORD: "data_folder_export_invalid_record",
   /** An export is running. A new vault, an import, and a backup delete or pin wait for it. */
   EXPORTING: "data_folder_exporting",
-  /** The chosen drive is short of space. `details` carries `needed` and `available`. */
-  SPACE_SHORT: "data_folder_export_space_short",
   /** The zip name is not a file name every system takes (`dataFolderZipNameIssue`). */
   NAME_INVALID: "data_folder_export_name_invalid",
   /** The chosen folder already has `<name>.zip`, or one still being written. Nothing was replaced. */
@@ -22,7 +20,6 @@ const DATA_FOLDER_EXPORT_ERROR_I18N_KEYS = {
   [DATA_FOLDER_EXPORT_ERROR_CODES.INVALID_RECORD]: "error.data_folder_export_invalid_record",
   [DATA_FOLDER_EXPORT_ERROR_CODES.BUSY]: "error.data_folder_export_busy",
   [DATA_FOLDER_EXPORT_ERROR_CODES.EXPORTING]: "error.data_folder_exporting",
-  [DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT]: "error.data_folder_export_space_short",
   [DATA_FOLDER_EXPORT_ERROR_CODES.NAME_INVALID]: "error.data_folder_export_name_invalid",
   [DATA_FOLDER_EXPORT_ERROR_CODES.NAME_TAKEN]: "error.data_folder_export_name_taken",
 } as const satisfies Record<DataFolderExportErrorCode, I18nKey>;

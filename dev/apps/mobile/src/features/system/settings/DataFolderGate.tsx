@@ -279,6 +279,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
               variant="primary"
               onPress={() => {
                 setResolveError(null);
+                setApplying(true);
                 void runResolveRef.current();
               }}
             />

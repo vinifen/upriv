@@ -38,6 +38,7 @@ import { useTranslation } from "@/i18n";
 import { MODAL_CLOSE_MS, MODAL_OPEN_MS, MODAL_SCALE_FROM, placeAnchoredMenu } from "@upriv/shared";
 import { useDropdownOverlay } from "./DropdownOverlayHost";
 import { ScrimDismiss } from "./ScrimDismiss";
+import { settledHeight } from "./settledHeight";
 
 type TriggerProps = {
   onPress?: ((event?: GestureResponderEvent) => void) | null;
@@ -250,7 +251,7 @@ function DropdownMenuSurface({
   const onContentLayout = (event: LayoutChangeEvent) => {
     const next = Math.round(event.nativeEvent.layout.height);
     if (next <= 0) return;
-    setContentH(next);
+    setContentH((current) => settledHeight(current, next));
     onHeight(next);
   };
 
@@ -561,7 +562,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
             onClose={close}
             opacity={menuOpacity}
             scale={menuScale}
-            onHeight={setContentH}
+            onHeight={(next) => setContentH((current) => settledHeight(current, next))}
           >
             {children}
           </DropdownMenuSurface>

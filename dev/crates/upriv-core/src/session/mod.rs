@@ -215,7 +215,15 @@ struct UnlockThrottle {
     blocked_until: Option<Instant>,
 }
 
-static SESSIONS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<OpenSession>>>>> =
+/// One open session, with what names it beside it: a list of the open vaults
+/// never waits for the work that holds one of them.
+struct SessionEntry {
+    vault_id: String,
+    display_name: String,
+    session: Arc<Mutex<OpenSession>>,
+}
+
+static SESSIONS: LazyLock<Mutex<HashMap<PathBuf, SessionEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static THROTTLE: LazyLock<Mutex<HashMap<PathBuf, UnlockThrottle>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -230,9 +238,9 @@ static CLOSING: LazyLock<Mutex<HashMap<PathBuf, Closing>>> =
 /// `rename_vault` honors this without waiting on Argon2 or using `UNLOCK_GATE`.
 static PREPARING: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-/// Backup zips a copy is reading (a backup export, a create from a backup),
-/// by vault dir. Each copy adds its own entries, so two copies of one zip
-/// each hold it.
+/// Backup zips a copy works on (a backup export, a create from a backup, a
+/// move of a backup, with the file it writes), by vault dir. Each copy adds
+/// its own entries, so two copies of one zip each hold it.
 static BACKUP_READS: LazyLock<Mutex<HashMap<PathBuf, Vec<PathBuf>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes create (and other dir-scoped writes) per `vaults/<id>/`.
@@ -264,15 +272,6 @@ static DATA_FOLDER_JOB: LazyLock<Mutex<Option<RunningDataFolderJob>>> =
 /// open and export of a vault refused until Upriv restarts.
 pub(crate) fn lock_table<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// An open session whose own lock is poisoned: work on it panicked, and its
-/// index may be half changed, so it is not used again.
-fn open_session_poisoned() -> UprivError {
-    UprivError::VaultStoreInvalid {
-        path: PathBuf::from("session"),
-        detail: "open session poisoned".into(),
-    }
 }
 
 /// True for an answer of a failed unlock that counts once for the unlock
@@ -343,7 +342,7 @@ pub fn with_vault_dir_locks<T>(
     with_vault_dir_lock(a, || with_vault_dir_lock(b, f))
 }
 
-fn lock_sessions() -> MutexGuard<'static, HashMap<PathBuf, Arc<Mutex<OpenSession>>>> {
+fn lock_sessions() -> MutexGuard<'static, HashMap<PathBuf, SessionEntry>> {
     lock_table(&SESSIONS)
 }
 
@@ -407,7 +406,7 @@ pub(crate) fn open_session_ids_under(vaults_dir: &Path) -> Vec<String> {
     lock_sessions()
         .iter()
         .filter(|(dir, _)| dir.starts_with(vaults_dir))
-        .filter_map(|(_, session)| session.lock().ok().map(|inner| inner.vault_id.clone()))
+        .map(|(_, open)| open.vault_id.clone())
         .collect()
 }
 
@@ -422,12 +421,10 @@ pub(crate) struct OpenSessionName {
 pub(crate) fn open_session_names() -> Vec<OpenSessionName> {
     lock_sessions()
         .iter()
-        .filter_map(|(dir, session)| {
-            session.lock().ok().map(|inner| OpenSessionName {
-                vault_dir: dir.clone(),
-                vault_id: inner.vault_id.clone(),
-                display_name: inner.display_name.clone(),
-            })
+        .map(|(dir, open)| OpenSessionName {
+            vault_dir: dir.clone(),
+            vault_id: open.vault_id.clone(),
+            display_name: open.display_name.clone(),
         })
         .collect()
 }
@@ -441,15 +438,21 @@ pub(crate) fn abandon_session(vault_dir: &Path) -> bool {
     taken.is_some()
 }
 
+/// [`abandon_session`] when work on this session panicked while it held it:
+/// its index may be half changed, so nothing of it is saved. True when it was
+/// such a session.
+pub(crate) fn abandon_broken_session(vault_dir: &Path) -> bool {
+    let broken = lock_sessions()
+        .get(vault_dir)
+        .is_some_and(|open| open.session.is_poisoned());
+    broken && abandon_session(vault_dir)
+}
+
 pub fn open_session_ids() -> Vec<String> {
-    let guard = lock_sessions();
-    let mut ids = Vec::new();
-    for session in guard.values() {
-        if let Ok(inner) = session.lock() {
-            ids.push(inner.vault_id.clone());
-        }
-    }
-    ids
+    lock_sessions()
+        .values()
+        .map(|open| open.vault_id.clone())
+        .collect()
 }
 
 /// Refuse export and the password and Unlock effort changes while this vault is
@@ -466,7 +469,8 @@ pub fn ensure_vault_session_closed(vault_dir: &Path) -> Result<()> {
 
 /// Refuse data folder switch while any vault is open, mid-close, held for
 /// export / a password or Unlock effort change / open / create, Argon2 is in
-/// flight, or a data folder export or delete is running.
+/// flight, a backup is being copied or moved, or a data folder export or
+/// delete is running.
 ///
 /// UI also blocks queued opening/creating rows before core work starts. This is
 /// the process-side backstop so setup RPCs cannot race unlock, flush, export,
@@ -481,7 +485,7 @@ pub fn vault_activity_blocks_root_switch() -> bool {
     if any_closing() {
         return true;
     }
-    if any_preparing() {
+    if any_preparing() || any_backup_read() {
         return true;
     }
     is_unlock_in_flight()
@@ -745,7 +749,7 @@ pub(crate) fn is_vault_backup_read_at(vault_dir: &Path) -> bool {
 }
 
 /// True while any backup copy reads a backup anywhere in this process.
-pub(crate) fn any_backup_read() -> bool {
+fn any_backup_read() -> bool {
     lock_backup_reads().values().any(|zips| !zips.is_empty())
 }
 
@@ -769,11 +773,11 @@ pub(crate) fn ensure_backups_not_read(vault_dir: &Path, zips: &[PathBuf]) -> Res
     Ok(())
 }
 
-/// Holds the backup zips a copy reads: a backup export, or a create from a
-/// backup. Until it is dropped, delete and rename of the vault refuse, delete
-/// and pin of those zips refuse, and retention leaves them. A backup is a
-/// frozen file while it is held, so open, close, and every other copy stay
-/// free.
+/// Holds the backup zips a copy reads: a backup export, a create from a
+/// backup, or a move of one, with the file it writes. Until it is dropped,
+/// delete and rename of the vault refuse, delete and pin of those zips refuse,
+/// and retention leaves them. A backup is a frozen file while it is held, so
+/// open, close, and every other copy stay free.
 pub(crate) struct BackupReadGuard {
     vault_dir: PathBuf,
     zips: Vec<PathBuf>,
@@ -970,16 +974,25 @@ pub fn insert_session(session: OpenSession) -> Result<()> {
     if guard.contains_key(&session.vault_dir) {
         return Err(UprivError::VaultAlreadyOpen(session.vault_id.clone()));
     }
-    guard.insert(session.vault_dir.clone(), Arc::new(Mutex::new(session)));
+    guard.insert(
+        session.vault_dir.clone(),
+        SessionEntry {
+            vault_id: session.vault_id.clone(),
+            display_name: session.display_name.clone(),
+            session: Arc::new(Mutex::new(session)),
+        },
+    );
     Ok(())
 }
 
 pub fn take_session(vault_dir: &Path) -> Result<OpenSession> {
-    let arc = lock_sessions()
+    let open = lock_sessions()
         .remove(vault_dir)
         .ok_or_else(|| UprivError::VaultNotOpen(vault_dir.display().to_string()))?;
-    let mutex = wait_unique_session(arc)?;
-    mutex.into_inner().map_err(|_| open_session_poisoned())
+    let mutex = wait_unique_session(open.session)?;
+    mutex
+        .into_inner()
+        .map_err(|_| UprivError::VaultSessionBroken)
 }
 
 fn wait_unique_session(mut arc: Arc<Mutex<OpenSession>>) -> Result<Mutex<OpenSession>> {
@@ -987,7 +1000,11 @@ fn wait_unique_session(mut arc: Arc<Mutex<OpenSession>>) -> Result<Mutex<OpenSes
         match Arc::try_unwrap(arc) {
             Ok(mutex) => return Ok(mutex),
             Err(remaining) => {
-                drop(remaining.lock().map_err(|_| open_session_poisoned())?);
+                drop(
+                    remaining
+                        .lock()
+                        .map_err(|_| UprivError::VaultSessionBroken)?,
+                );
                 arc = remaining;
                 std::thread::yield_now();
             }
@@ -1002,9 +1019,9 @@ pub fn with_open_session<T>(
 ) -> Result<T> {
     let arc = lock_sessions()
         .get(vault_dir)
-        .cloned()
+        .map(|open| Arc::clone(&open.session))
         .ok_or_else(|| UprivError::VaultNotOpen(vault_dir.display().to_string()))?;
-    let mut session = arc.lock().map_err(|_| open_session_poisoned())?;
+    let mut session = arc.lock().map_err(|_| UprivError::VaultSessionBroken)?;
     f(&mut session)
 }
 

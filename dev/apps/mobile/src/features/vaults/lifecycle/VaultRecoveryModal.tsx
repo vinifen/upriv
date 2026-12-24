@@ -7,6 +7,7 @@ import {
   type PlainRecoveryAction,
   type VaultListItem,
 } from "@upriv/shared";
+import { shownPath } from "@/components/folder-list";
 import { Button, Modal, ModalFooterActions } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -45,13 +46,13 @@ export function VaultRecoveryModal({
   onFinishPasswordChange,
   onDelete,
 }: VaultRecoveryModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { typography } = useTheme();
 
   if (!open || !vault) return null;
 
   const recovery = vaultRecoveryCase(vault, leftover);
-  const leftoverHint = plainLeftoverHint(vault.displayName, leftover);
+  const leftoverHint = plainLeftoverHint(vault.displayName, leftover, locale);
   const resume = () => onAction({ kind: "resume_store" });
   const text = (body: string) => <Text style={typography.bodyMuted}>{body}</Text>;
 
@@ -81,6 +82,7 @@ export function VaultRecoveryModal({
       body = (
         <View style={styles.stack}>
           {text(t(leftoverHint.key, leftoverHint.params))}
+          {leftover ? <Text style={typography.mono}>{shownPath(leftover.path)}</Text> : null}
           {text(t("recovery.delete_folder_desc"))}
         </View>
       );

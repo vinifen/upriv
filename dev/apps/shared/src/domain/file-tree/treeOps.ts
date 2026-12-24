@@ -1,6 +1,6 @@
 import { firstFreeName, isUprivName } from "./portableName";
 import type { FileTreeNode } from "./types";
-import { fileBaseName, findNode, joinPath } from "./treeUtils";
+import { findNode, joinPath } from "./treeUtils";
 
 export { findNode } from "./treeUtils";
 
@@ -34,6 +34,21 @@ export function siblingNames(root: FileTreeNode, parentPath: string): string[] {
 export function isDescendantPath(ancestor: string, candidate: string): boolean {
   if (ancestor === "/") return candidate !== "/";
   return candidate === ancestor || candidate.startsWith(`${ancestor}/`);
+}
+
+/** Whether `path` is one of `paths`, or under one of them. */
+export function isAtOrUnder(paths: ReadonlySet<string>, path: string): boolean {
+  return paths.has(path) || isUnder(paths, path);
+}
+
+/** Whether a folder above `path` is one of `paths`. */
+export function isUnder(paths: ReadonlySet<string>, path: string): boolean {
+  let at = path;
+  while (at !== "/") {
+    at = getParentPath(at);
+    if (paths.has(at)) return true;
+  }
+  return false;
 }
 
 /**
@@ -78,15 +93,19 @@ export function addChild(
   return next;
 }
 
-export function removeNode(root: FileTreeNode, path: string): FileTreeNode {
-  if (path === "/") return root;
-  const next = cloneFileTreeNode(root);
-  const parentPath = getParentPath(path);
-  const parent = findNode(next, parentPath);
-  const name = fileBaseName(path);
-  if (!parent?.children) return root;
-  parent.children = parent.children.filter((child) => child.name !== name);
-  return next;
+/** `root` without the nodes at `paths`, in one copy however many there are. */
+export function removeNodes(root: FileTreeNode, paths: readonly string[]): FileTreeNode {
+  const gone = new Set(paths);
+  const without = (node: FileTreeNode, path: string): FileTreeNode => {
+    if (!node.children) return node;
+    const children: FileTreeNode[] = [];
+    for (const child of node.children) {
+      const childPath = joinPath(path, child.name);
+      if (!gone.has(childPath)) children.push(without(child, childPath));
+    }
+    return { ...node, children };
+  };
+  return without(root, "/");
 }
 
 export function renameNode(root: FileTreeNode, path: string, newName: string): FileTreeNode {
@@ -111,7 +130,7 @@ export function moveNode(root: FileTreeNode, fromPath: string, toFolderPath: str
   const targetNames = targetParent.children?.map((c) => c.name) ?? [];
   if (targetNames.includes(node.name) && getParentPath(fromPath) !== toFolderPath) return root;
 
-  let next = removeNode(root, fromPath);
+  let next = removeNodes(root, [fromPath]);
   next = addChild(next, toFolderPath, cloneFileTreeNode(node));
   return next;
 }

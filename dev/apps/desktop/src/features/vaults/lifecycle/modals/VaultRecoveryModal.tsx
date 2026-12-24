@@ -41,12 +41,12 @@ export function VaultRecoveryModal({
   onFinishPasswordChange,
   onDelete,
 }: VaultRecoveryModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
 
   if (!open || !vault) return null;
 
   const recovery = vaultRecoveryCase(vault, leftover);
-  const leftoverHint = plainLeftoverHint(vault.displayName, leftover);
+  const leftoverHint = plainLeftoverHint(vault.displayName, leftover, locale);
   const resume = () => onAction({ kind: "resume_store" });
   const text = (body: string) => (
     <p className="text-sm leading-relaxed text-on-surface-variant">{body}</p>
@@ -71,6 +71,9 @@ export function VaultRecoveryModal({
       body = (
         <div className="space-y-3">
           {text(t(leftoverHint.key, leftoverHint.params))}
+          {leftover ? (
+            <p className="break-all font-mono text-sm text-on-surface">{leftover.path}</p>
+          ) : null}
           {text(t("recovery.delete_folder_desc"))}
         </div>
       );

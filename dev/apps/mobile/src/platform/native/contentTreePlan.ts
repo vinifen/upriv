@@ -2,6 +2,7 @@ import {
   RpcError,
   VAULT_ERROR_CODES,
   filesTooLarge,
+  importBlockedList,
   importLeftOutList,
   importSourceReason,
   isJobStopped,
@@ -38,11 +39,17 @@ export interface ContentImportTree {
   /** From inside the picked folder, the names as the picker gave them, parents first. */
   directories: string[];
   files: ContentImportFile[];
+  /** The folders of `directories` that could not be listed, which the end list names. */
+  unreadable: string[];
 }
 
-/** A document as the person finds it: from the picked item, its name first. */
+/** A document or a folder as the person finds it: from the picked item, its name first. */
+function shownPath(tree: ContentImportTree, relativePath: string): string {
+  return tree.picked === "file" ? relativePath : `${tree.folderName}/${relativePath}`;
+}
+
 function pickedPath(tree: ContentImportTree, file: ContentImportFile): string {
-  return tree.picked === "file" ? file.relativePath : `${tree.folderName}/${file.relativePath}`;
+  return shownPath(tree, file.relativePath);
 }
 
 /**
@@ -126,21 +133,23 @@ function byDirectoryDepth(a: string, b: string): number {
  * import skips (`isSkippedOnImport`) is left out.
  */
 export function contentTreeFromFolderPick(picked: {
+  directoryUri: string;
+  folderName: string;
   files: { relativePath: string; uri: string; size: number }[];
-  directories?: string[];
-  folderName?: string;
-  releaseSafTree?: string;
+  directories: string[];
+  unreadable: string[];
 }): ContentImportTree {
-  const directoryUri = picked.releaseSafTree?.trim() ?? "";
-  if (!directoryUri) throw new Error("import folder is unavailable");
-  const folderName = picked.folderName || "folder";
-  const directories: string[] = [];
-  for (const directory of picked.directories ?? []) {
-    const relative = relativeUnderPickedFolder(directory, folderName);
-    if (!relative) throw new Error("import folder entry is outside the chosen folder");
-    if (!isSkippedOnImport(relative)) directories.push(relative);
-  }
-  directories.sort(byDirectoryDepth);
+  const { directoryUri, folderName } = picked;
+  const inside = (folders: readonly string[]): string[] => {
+    const found: string[] = [];
+    for (const folder of folders) {
+      const relative = relativeUnderPickedFolder(folder, folderName);
+      if (!relative) throw new Error("import folder entry is outside the chosen folder");
+      if (!isSkippedOnImport(relative)) found.push(relative);
+    }
+    return found;
+  };
+  const directories = inside(picked.directories).sort(byDirectoryDepth);
   const files: ContentImportFile[] = [];
   for (const file of picked.files) {
     const relative = relativeUnderPickedFolder(file.relativePath, folderName);
@@ -150,7 +159,8 @@ export function contentTreeFromFolderPick(picked: {
       files.push({ relativePath: relative, uri: file.uri, size: file.size });
     }
   }
-  return { directoryUri, picked: "folder", folderName, directories, files };
+  const unreadable = inside(picked.unreadable);
+  return { directoryUri, picked: "folder", folderName, directories, files, unreadable };
 }
 
 /** One document. `path` is the wizard key; `uri` is what Android can open. */
@@ -165,7 +175,14 @@ export function contentTreeFromPickedFile(picked: {
   const name = picked.fileName;
   if (!directoryUri || !uri || !name.trim()) throw new Error("import file is unavailable");
   const files = [{ relativePath: name, uri, size: picked.size }];
-  return { directoryUri, picked: "file", folderName: name, directories: [], files };
+  return {
+    directoryUri,
+    picked: "file",
+    folderName: name,
+    directories: [],
+    files,
+    unreadable: [],
+  };
 }
 
 /**
@@ -174,8 +191,8 @@ export function contentTreeFromPickedFile(picked: {
  *
  * - The room on the data folder's drive is asked before the vault is made: a
  *   document larger than it can hold is left out, and files that do not fit
- *   refuse the import (`import_space_short`). The walk reads no size of a
- *   picked folder's documents, so its check counts what it knows.
+ *   refuse the import (`import_space_short`). A document whose provider tells
+ *   no size counts as none.
  * - A document that cannot be read is left out and the import goes on. Once
  *   the rest is in, each is tried once more, then named in the end list.
  *   Nothing is opened ahead, since opening a cloud document may download it.
@@ -219,8 +236,8 @@ export async function importContentTree(
   io.filling(created.id, true);
   try {
     const progress: StreamProgress = { filesIn: 0, renamed: 0 };
-    const names = (lost: readonly ImportBlockedItem[]) =>
-      importLeftOutList(
+    const names = (lost: readonly ImportBlockedItem[]) => {
+      const files = importLeftOutList(
         tree.files.map((file) => pickedPath(tree, file)),
         [
           ...lost,
@@ -230,6 +247,12 @@ export async function importContentTree(
           })),
         ],
       );
+      const folders = tree.unreadable.map((folder) => ({
+        path: shownPath(tree, folder),
+        reason: "unreadable" as const,
+      }));
+      return importBlockedList([...files.items, ...folders], files.count + folders.length, false);
+    };
     let streamed: Streamed;
     try {
       await io.openSession(created.id, input.password);

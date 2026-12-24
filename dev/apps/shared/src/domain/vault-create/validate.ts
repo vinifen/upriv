@@ -121,7 +121,7 @@ export function isLifecyclePasswordPresent(password: string): boolean {
 }
 
 function importSourcePathAccepted(draft: CreateVaultDraft): boolean {
-  if (draft.importKind === "backup") return draft.importFilePath.trim() !== "";
+  if (draft.importKind === "backup") return draft.importFilePath !== "";
   if (!draft.importFileName.trim()) return false;
   if (draft.importShape === "directory") {
     return isAbsoluteOsFilesystemPath(draft.importFilePath) || isContentUri(draft.importFilePath);

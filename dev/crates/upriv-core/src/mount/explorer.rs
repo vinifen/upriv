@@ -13,6 +13,8 @@
 //! this module never opens them. `Thumbs.db` (written inside the folder by
 //! older Windows) is refused and is not stored in the vault.
 
+use crate::store::VaultIndex;
+
 /// Device name passed to `FspFileSystemCreate` for a directory mount.
 pub fn disk_device_name() -> &'static str {
     "WinFsp.Disk"
@@ -77,14 +79,37 @@ pub fn rejected_file_name(name: &str) -> Option<RejectedName> {
     None
 }
 
-/// Stored logical path whose ASCII case matches `logical`, if one exists.
-pub fn resolve_stored_case<'a>(
-    stored: impl IntoIterator<Item = &'a str>,
-    logical: &str,
-) -> Option<&'a str> {
-    stored
-        .into_iter()
-        .find(|path| path.eq_ignore_ascii_case(logical))
+/// The stored path that `logical` names on Windows, where names match without
+/// their ASCII case. A vault can hold `Notes.txt` beside `notes.txt`, so in
+/// each folder the name as it was asked for comes first.
+pub fn resolve_stored_case(index: &VaultIndex, logical: &str) -> Option<String> {
+    if index.find(logical).is_some() {
+        return Some(logical.to_string());
+    }
+    let mut stored = String::new();
+    for name in logical.split('/') {
+        let asked = child_logical(&stored, name);
+        stored = if index.find(&asked).is_some() {
+            asked
+        } else {
+            index
+                .nodes()
+                .iter()
+                .map(|node| node.path.as_str())
+                .find(|path| path.eq_ignore_ascii_case(&asked) && path.starts_with(&stored))?
+                .to_string()
+        };
+    }
+    Some(stored)
+}
+
+/// `name` in the logical folder `folder`, empty for the root.
+pub fn child_logical(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_string()
+    } else {
+        format!("{folder}/{name}")
+    }
 }
 
 /// NT path (`\Docs\A.txt`, or `\` for the root) to a vault logical path.
@@ -142,6 +167,21 @@ pub fn filetime_from_unix_millis(ms: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::VaultNode;
+
+    /// A vault that holds the empty files `paths`, with the folders above them.
+    fn index_of(paths: &[&str]) -> VaultIndex {
+        let mut index = VaultIndex::empty();
+        for path in paths {
+            if let Some((folder, _)) = path.rsplit_once('/') {
+                if index.find(folder).is_none() {
+                    index.push(VaultNode::dir(folder));
+                }
+            }
+            index.push(VaultNode::file(path, "f".into(), 0, Default::default()));
+        }
+        index
+    }
 
     /// Logical path (`Docs/A.txt`, or empty for the root) to the NT path
     /// Windows sends back into [`nt_to_logical`].
@@ -242,12 +282,36 @@ mod tests {
 
     #[test]
     fn stored_case_wins_over_the_name_windows_sent() {
-        let stored = ["Docs/A.txt", "other.bin"];
+        let index = index_of(&["other.bin", "Docs/A.txt"]);
+        let resolve = |asked: &str| resolve_stored_case(&index, asked);
+        assert_eq!(resolve("docs/a.txt").as_deref(), Some("Docs/A.txt"));
+        assert_eq!(resolve("OTHER.BIN").as_deref(), Some("other.bin"));
+        assert_eq!(resolve("missing"), None);
+        assert_eq!(resolve("docs/missing"), None);
+    }
+
+    #[test]
+    fn a_name_as_it_was_asked_for_comes_before_one_of_another_case() {
+        let index = index_of(&[
+            "Notes.txt",
+            "notes.txt",
+            "Docs/a.txt",
+            "Docs/B.txt",
+            "docs/A.txt",
+            "docs/b.txt",
+        ]);
+        for asked in ["Notes.txt", "notes.txt", "Docs", "docs", "docs/A.txt"] {
+            assert_eq!(resolve_stored_case(&index, asked).as_deref(), Some(asked));
+        }
+        // The folder asked for holds the file, whatever the other one holds.
         assert_eq!(
-            resolve_stored_case(stored, "docs/a.txt"),
-            Some("Docs/A.txt")
+            resolve_stored_case(&index, "docs/B.TXT").as_deref(),
+            Some("docs/b.txt")
         );
-        assert_eq!(resolve_stored_case(stored, "missing"), None);
+        assert_eq!(
+            resolve_stored_case(&index, "Docs/A.txt").as_deref(),
+            Some("Docs/a.txt")
+        );
     }
 
     #[test]

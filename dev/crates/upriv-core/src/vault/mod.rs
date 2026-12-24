@@ -60,6 +60,7 @@ mod unfinished;
 mod unlocked_destination;
 mod unlocked_folder;
 mod unlocked_trust;
+mod unread;
 mod vault_source;
 mod welcome;
 pub(crate) mod wipe;
@@ -1496,7 +1497,7 @@ mode = "encrypted"
                 recreate_folder: false,
             });
             saved.backups_written.push(persistence::WrittenZip {
-                file_key: None,
+                written_at: "2026-01-01T00:00:00.000Z".into(),
                 pending: None,
                 name: "20261201101500-notes.zip".into(),
                 folder: "row".into(),

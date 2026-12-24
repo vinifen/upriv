@@ -108,6 +108,7 @@ Guide: [`dev/docs/WINDOWS-BUILD.md`](dev/docs/WINDOWS-BUILD.md).
 ```bash
 cd dev/apps/mobile
 npx expo prebuild --platform android   # applies app.json and plugins/ to android/
+npm run build:ffi                      # libupriv_ffi.so, the core, for each Android ABI
 npm run build:pdf-viewer               # the PDF viewer page, in the module's assets
 npm run build:notices                  # the third-party notices, in the module's assets
 cd android
@@ -115,7 +116,7 @@ cd android
 # → app/build/outputs/apk/release/app-release.apk
 ```
 
-Needs a linked native FFI build for real vault I/O (dev-client / release), not Expo Go alone.
+`build:ffi` needs the Android NDK and `cargo-ndk` ([`dev/docs/VERSIONS.md`](dev/docs/VERSIONS.md)). The Gradle build stops when the library, the page, or the notices are missing or no longer match their sources. Expo Go loads no native library and runs on mocks.
 
 A release is signed with the Upriv release key, never with the debug key every React Native project shares. The key lives outside the repository, in `~/.upriv-signing/`: `upriv-release.p12`, with its password in `upriv-release.properties`. The first release build that finds neither makes the key with a random password and prints its SHA-256, and every later build prints the SHA-256 of the key it signs with. The SHA-256 can be published; the folder cannot. Back up the folder and keep it private: every later version must be signed with the same key to install over the one people already have. To build on another machine, copy the folder to the same place.
 

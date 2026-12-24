@@ -8,7 +8,7 @@ import {
 import { DEFAULT_PASSWORD_SETTINGS, normalizePasswordSettings } from "./passwords";
 import { DEFAULT_UI_THEME, type AppSettingsConfig } from "./types";
 
-/** Max characters for `[ui].vault_list_search` (matches vault display-name cap). */
+/** Max characters for `[ui].vault_list_search`: twice a vault name's cap. */
 export const VAULT_LIST_SEARCH_MAX_LENGTH = 128;
 
 /** Debounce before writing the list search query to `settings.toml`. */

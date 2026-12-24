@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::error::{Result, UprivError};
+use crate::host_fs::{drive_space, DriveSpace};
 use crate::paths::DataFolder;
 use crate::session::with_open_session;
 use crate::store::{
@@ -39,8 +40,8 @@ use crate::vault::fs as vfs;
 use crate::windows_security::{descriptor_from_sddl, ProcessUser};
 
 use super::explorer::{
-    disk_device_name, nt_to_logical, rejected_file_name, renamed_open_path, reported_attributes,
-    resolve_stored_case, RejectedName,
+    child_logical, disk_device_name, nt_to_logical, rejected_file_name, renamed_open_path,
+    reported_attributes, resolve_stored_case, RejectedName,
 };
 use super::MountedVault;
 
@@ -649,26 +650,7 @@ impl EncryptedFs {
             return Ok(NodeSnap::root());
         }
         let dir = self.vault_dir()?;
-        let found = with_open_session(&dir, |session| {
-            let stored = session.index.nodes().iter().map(|node| node.path.as_str());
-            let Some(canon) = resolve_stored_case(stored, requested) else {
-                return Err(UprivError::VaultPathNotFound(requested.to_string()));
-            };
-            let canon = canon.to_string();
-            let node = session
-                .index
-                .find(&canon)
-                .ok_or_else(|| UprivError::VaultPathNotFound(canon.clone()))?;
-            let (size, modified_at) = session.file_size_and_mtime(node);
-            Ok(NodeSnap {
-                logical: canon,
-                is_dir: node.is_dir(),
-                size,
-                created_at: node.created_at,
-                modified_at,
-            })
-        })
-        .map_err(map_err);
+        let found = with_open_session(&dir, |session| snap_in(session, requested)).map_err(map_err);
         match found {
             Ok(snap) => Ok(snap),
             Err(status) if status == nt(STATUS_OBJECT_NAME_NOT_FOUND) => {
@@ -741,9 +723,7 @@ impl EncryptedFs {
         })
         .map_err(map_err)?;
         children.sort_by(|left, right| {
-            file_name(&left.logical)
-                .to_ascii_lowercase()
-                .cmp(&file_name(&right.logical).to_ascii_lowercase())
+            dir_key(file_name(&left.logical)).cmp(&dir_key(file_name(&right.logical)))
         });
         let mut entries = Vec::with_capacity(children.len() + 2);
         entries.push((".".to_string(), self.file_info_of(&self_snap)));
@@ -845,11 +825,7 @@ impl EncryptedFs {
         if !parent_snap.is_dir {
             return Err(nt(STATUS_NOT_A_DIRECTORY));
         }
-        let full = if parent_snap.logical.is_empty() {
-            name.clone()
-        } else {
-            format!("{}/{}", parent_snap.logical, name)
-        };
+        let full = child_logical(&parent_snap.logical, &name);
         if self.find_node(&full).is_ok() {
             return Err(nt(STATUS_OBJECT_NAME_COLLISION));
         }
@@ -917,6 +893,12 @@ impl EncryptedFs {
         if !parent_snap.is_dir {
             return Err(nt(STATUS_NOT_A_DIRECTORY));
         }
+        // A file already there under this name in another case is the one
+        // this rename meets. Its own new case is only a rename.
+        let name = match self.find_node(&child_logical(&parent_snap.logical, &name)) {
+            Ok(there) if there.logical != from => file_name(&there.logical).to_string(),
+            _ => name,
+        };
         let (stored, _) = vfs::fs_relocate(
             &self.root,
             &self.vault_id,
@@ -942,15 +924,10 @@ fn snap_in(
     if logical.is_empty() {
         return Ok(NodeSnap::root());
     }
-    let stored = session.index.nodes().iter().map(|node| node.path.as_str());
-    let Some(canon) = resolve_stored_case(stored, logical) else {
-        return Err(UprivError::VaultPathNotFound(logical.to_string()));
-    };
-    let node = session
-        .index
-        .find(canon)
-        .ok_or_else(|| UprivError::VaultPathNotFound(canon.to_string()))?;
-    Ok(snap_from(node, session))
+    resolve_stored_case(&session.index, logical)
+        .and_then(|stored| session.index.find(&stored))
+        .map(|node| snap_from(node, session))
+        .ok_or_else(|| UprivError::VaultPathNotFound(logical.to_string()))
 }
 
 fn snap_from(node: &crate::store::VaultNode, session: &crate::session::OpenSession) -> NodeSnap {
@@ -1062,11 +1039,13 @@ fn marker_allows(marker: Option<&str>, name: &str) -> bool {
     dir_key(name) > dir_key(marker)
 }
 
-fn dir_key(name: &str) -> (u8, std::borrow::Cow<'_, str>) {
+/// Where a name stands in a listing: without its case first, then by its
+/// case, so a listing that goes on after `Notes.txt` still gives `notes.txt`.
+fn dir_key(name: &str) -> (u8, String, &str) {
     match name {
-        "." => (0, std::borrow::Cow::Borrowed("")),
-        ".." => (1, std::borrow::Cow::Borrowed("")),
-        other => (2, std::borrow::Cow::Owned(other.to_ascii_lowercase())),
+        "." => (0, String::new(), ""),
+        ".." => (1, String::new(), ""),
+        other => (2, other.to_ascii_lowercase(), other),
     }
 }
 
@@ -1076,14 +1055,15 @@ fn fill_dir(entry: &mut DirEntry, name: &str, info: FileInfo) -> std::result::Re
     entry.name = [0; 255];
     let mut units = 0usize;
     for unit in name.encode_utf16() {
-        if units + 1 >= entry.name.len() {
+        let Some(slot) = entry.name.get_mut(units) else {
             return Err(nt(STATUS_OBJECT_NAME_INVALID));
-        }
-        entry.name[units] = unit;
+        };
+        *slot = unit;
         units += 1;
     }
+    // The driver takes the name's length from the size, so nothing ends it.
     let header = std::mem::offset_of!(DirEntry, name);
-    entry.size = (header + (units + 1) * 2) as u16;
+    entry.size = (header + units * 2) as u16;
     Ok(())
 }
 
@@ -1100,11 +1080,14 @@ fn set_volume_label_text(info: &mut VolumeInfo, label: &str) {
     info.volume_label_length = (units * 2) as u16;
 }
 
-fn volume_info() -> VolumeInfo {
+/// The volume as large and as free as the drive that holds the vault, so a
+/// copy that does not fit is refused before it starts. 1 TiB when the drive
+/// does not say.
+fn volume_info(drive: Option<DriveSpace>) -> VolumeInfo {
     const TIB: u64 = 1024 * 1024 * 1024 * 1024;
     let mut info = VolumeInfo {
-        total_size: TIB,
-        free_size: TIB,
+        total_size: drive.map_or(TIB, |drive| drive.total),
+        free_size: drive.map_or(TIB, |drive| drive.free),
         volume_label_length: 0,
         volume_label: [0; 32],
     };
@@ -1194,12 +1177,13 @@ fn publish_open(
     Ok(())
 }
 
-unsafe extern "C" fn get_volume_info(_fs: *mut c_void, out: *mut VolumeInfo) -> i32 {
+unsafe extern "C" fn get_volume_info(fs: *mut c_void, out: *mut VolumeInfo) -> i32 {
     catch_status(|| {
         if out.is_null() {
             return Err(nt(STATUS_UNEXPECTED_IO_ERROR));
         }
-        unsafe { *out = volume_info() };
+        let drive = drive_space(&vault(fs)?.vault_dir()?);
+        unsafe { *out = volume_info(drive) };
         Ok(())
     })
 }
@@ -1746,15 +1730,48 @@ mod tests {
     }
 
     #[test]
-    fn directory_marker_is_exclusive_and_case_insensitive() {
+    fn a_listing_goes_on_after_its_marker_without_repeating_or_losing_a_name() {
         assert!(marker_allows(None, "."));
         assert!(marker_allows(Some("."), ".."));
         assert!(!marker_allows(Some("."), "."));
         assert!(marker_allows(Some(".."), "notes.txt"));
         assert!(!marker_allows(Some(".."), ".."));
         assert!(!marker_allows(Some("B"), "a"));
-        assert!(!marker_allows(Some("B"), "b"));
+        assert!(!marker_allows(Some("B"), "B"));
+        assert!(marker_allows(Some("B"), "b"));
+        assert!(!marker_allows(Some("b"), "B"));
         assert!(marker_allows(Some("B"), "c"));
+    }
+
+    #[test]
+    fn an_entry_is_as_long_as_its_name() {
+        let header = std::mem::offset_of!(DirEntry, name);
+        // SAFETY: every field of `FileInfo` is a number.
+        let info: FileInfo = unsafe { std::mem::zeroed() };
+        let mut entry = DirEntry {
+            size: 0,
+            _pad: [0; 6],
+            file_info: info,
+            padding: [0; 24],
+            name: [0; 255],
+        };
+        let longest = "n".repeat(255);
+        for (name, units) in [("a.txt", 5), ("ação", 4), (longest.as_str(), 255)] {
+            assert_eq!(fill_dir(&mut entry, name, info), Ok(()));
+            assert_eq!(usize::from(entry.size), header + units * 2);
+        }
+        assert!(fill_dir(&mut entry, &"n".repeat(256), info).is_err());
+    }
+
+    #[test]
+    fn the_volume_is_as_free_as_the_drive_of_its_vault() {
+        let info = volume_info(Some(DriveSpace {
+            free: 10,
+            total: 40,
+        }));
+        assert_eq!((info.free_size, info.total_size), (10, 40));
+        assert_eq!(volume_info(None).free_size, 1 << 40);
+        assert!(drive_space(&std::env::temp_dir()).is_some_and(|drive| drive.free <= drive.total));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 export type {
+  EditorDraft,
   FileContextMenuState,
   FileDeleteTarget,
   MarkdownViewMode,
@@ -53,7 +54,16 @@ export { activeOutlineIndex } from "./outlineScroll";
 export type { SessionPathKind } from "./workspaceTypes";
 export type { VaultWorkspaceAction } from "./workspaceReducer";
 export { vaultWorkspaceReducer, resolveUnsavedPrompt, reorderOpenTabs } from "./workspaceReducer";
-export { MAX_DIRTY_DRAFT_SAVE_PASSES, saveDirtyVaultDrafts } from "./saveDirtyDrafts";
+export {
+  draftSaveErrorText,
+  saveDirtyVaultDrafts,
+  saveDraft,
+  type DirtyDraftsSaved,
+  type DraftSaver,
+  type DraftSaveStatus,
+} from "./saveDirtyDrafts";
+export { editorText } from "./lineEndings";
+export { FileNotTextError, FilePreviewTooLargeError } from "./previewErrors";
 export {
   TAB_CONTENT_CACHE_CHARS,
   markTabRecent,

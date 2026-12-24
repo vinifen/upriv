@@ -174,9 +174,9 @@ impl HeaderKdf {
         B64.decode(self.salt_b64.as_bytes()).ok()?.try_into().ok()
     }
 
-    /// The KEK `password` derives under these settings. Password bytes are
-    /// used exactly as given. Settings whose cost Upriv does not open with
-    /// derive nothing.
+    /// The KEK `password` derives under these settings. The password is
+    /// normalized to Unicode NFC first, never trimmed. Settings whose cost
+    /// Upriv does not open with derive nothing.
     pub(crate) fn derive_kek(&self, password: &[u8]) -> Result<Kek> {
         let salt = self.salt().ok_or(UprivError::WrongPassword)?;
         let cost = self.cost().ok_or_else(|| UprivError::VaultStoreInvalid {

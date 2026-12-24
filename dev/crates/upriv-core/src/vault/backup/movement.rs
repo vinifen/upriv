@@ -1,5 +1,10 @@
 //! Move only to a destination resolved from this device's configured chain.
-//! Each item commits independently. Stop before publication keeps the original.
+//! Each item commits independently. Stop before publication keeps the original;
+//! after it, the original goes as a delete of that backup would, by the
+//! vault's Overwriting mode, and what a stop or a crash leaves of it is an
+//! unfinished delete the Backups window continues. The copy holds the two zips
+//! ([`BackupReadGuard`]) and not the vault, which opens and closes meanwhile.
+use super::super::release::overwrite_mode;
 use super::*;
 use crate::folder_list::ChoiceName;
 use crate::host_fs as fs;
@@ -65,142 +70,257 @@ pub(super) fn move_with_sync(
                 sources.push((key, path));
             }
         }
-        job.set_total(bytes.saturating_mul(2));
+        let mode = overwrite_mode(&root.vault_dir(id)?);
+        // Every byte is copied, then compared; `all` then overwrites it.
+        let passes = if mode == DeleteMode::All { 3 } else { 2 };
+        job.set_total(bytes.saturating_mul(passes));
         for (key, src) in sources {
             job.ensure_running()?;
-            with_backups_settled(root, id, |vault| {
-                let target = targets(root, id, vault)
-                    .chain
-                    .into_iter()
-                    .find(|t| t.dir == destination)
-                    .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
-                let parsed = parse_backup_key(key)?;
-                let source_parent = src.parent().expect("located backup");
-                let source_dir = if parsed.saved {
-                    source_parent.parent().expect("saves folder")
-                } else {
-                    source_parent
-                };
-                check_backup_dirs(source_dir)?;
-                let out = if parsed.saved {
-                    destination.join(SAVES_DIR)
-                } else {
-                    destination.to_owned()
-                };
-                if src.parent() == Some(&out) {
-                    return Ok(());
-                }
-                if locate_backup_zip(root, id, key)? != src
-                    || !holds_backup_of(&src, &vault.join(STORE_DIR_NAME))
-                {
-                    return Err(UprivError::VaultPathNotFound(key.clone()));
-                }
-                ensure_backups_not_read(vault, std::slice::from_ref(&src))?;
-                let (input, metadata) = crate::paths::open_nofollow_with_metadata(
-                    &src,
-                    PartialIdentity::identity_mode(&src),
-                )?;
-                let status = check_target(
-                    vault,
-                    &target,
-                    Some(metadata.len()),
-                    FOLDER_STATUS_CHECK_LIMIT,
-                );
-                if !status.is_ok() {
-                    return Err(UprivError::BackupUnavailable(status));
-                }
-                check_backup_dirs(destination)?;
-                let row = target.place.row_folder();
-                let base = row.as_deref().unwrap_or(root.root());
-                if !out.starts_with(base) {
-                    return Err(UprivError::BackupUnavailable(FolderState::Refused));
-                }
-                fs::create_dir_all_private(&out)?;
-                check_backup_dirs(destination)?;
-                let source_id = PartialIdentity::capture(&src, &input)?;
-                let name = free_name(vault, id, destination, parsed.file)?;
-                let partial = out.join(format!("{name}.partial"));
-                let dest = out.join(&name);
-                let mut file =
-                    crate::paths::open_nofollow(&partial, crate::paths::NofollowMode::CreateNew)?;
-                let proof = PartialIdentity::capture(&partial, &file)?;
-                let mut recorded = false;
-                let result = (|| {
-                    list_written_zip(vault, id, destination, &name, &proof)?;
-                    recorded = true;
-                    let mut input = input;
-                    let mut buf = vec![0; 1024 * 1024];
-                    loop {
-                        job.ensure_running()?;
-                        let n = input.read(&mut buf)?;
-                        if n == 0 {
-                            break;
-                        }
-                        file.write_all(&buf[..n])?;
-                        job.advance(n as u64);
-                    }
-                    file.sync_all()?;
-                    drop(file);
-                    drop(input);
-                    verify_copy(&src, &partial, metadata.len(), job)?;
-                    job.ensure_running()?;
-                    if !proof.matches(&partial) || !source_id.matches(&src) {
-                        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
-                    }
-                    check_backup_dirs(destination)?;
-                    fs::rename_no_replace(&partial, &dest)?;
-                    // Each parent holds the name of its child. Include the
-                    // configured base even on retry: an earlier attempt may
-                    // have created directories without flushing their names.
-                    for dir in out.ancestors() {
-                        sync(dir)?;
-                        if dir == base {
-                            break;
-                        }
-                    }
-                    update_vault_persistence(vault, id, |saved| {
-                        for zip in &mut saved.backups_written {
-                            if zip.pending.as_ref() == Some(&proof) {
-                                zip.pending = None;
-                            }
-                        }
-                    })?;
-                    if !proof.matches(&dest) || !source_id.matches(&src) {
-                        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
-                    }
-                    check_backup_dirs(destination)?;
-                    check_backup_dirs(source_dir)?;
-                    fs::remove_file(&src)?;
-                    sync(source_parent)?;
-                    update_vault_persistence(vault, id, |saved| {
-                        saved
-                            .backups_written
-                            .retain(|w| w.folder != parsed.folder || w.name != parsed.file);
-                        saved.last_backups.retain(|_, w| {
-                            w.folder.as_deref() != Some(parsed.folder)
-                                || w.name.as_deref() != Some(parsed.file)
-                        });
-                        saved.drop_empty_folders();
-                    })
-                })();
-                if result.is_err() && proof.matches(&partial) {
-                    clear_backup_partial(
-                        vault,
-                        &partial,
-                        if parsed.saved {
-                            PartialWork::BackupWrite
-                        } else {
-                            PartialWork::Backup
-                        },
-                        &proof,
-                        recorded,
-                    );
-                }
-                result
+            let copy = with_backups_settled(root, id, |vault| {
+                begin_copy(root, id, vault, key, &src, destination)
             })?;
+            let Some(mut copy) = copy else {
+                continue;
+            };
+            let moved = copy.fill(&src, job).and_then(|()| {
+                with_backups_settled(root, id, |vault| copy.publish(vault, &mut sync, mode))
+            });
+            let original = match moved {
+                Ok(original) => original,
+                Err(error) => {
+                    let vault = root.vault_dir(id)?;
+                    let _ = with_vault_dir_lock(&vault, || {
+                        copy.clear(&vault);
+                        Ok(())
+                    });
+                    return Err(error);
+                }
+            };
+            // A job of its own, so the move's bar stays as it is.
+            let erase = Job::stopped_by(job.stop_flag());
+            let erased = erase.settle(erase_targets(&original, &erase));
+            with_backups_settled(root, id, |vault| drop_records(vault, id, &original))?;
+            erased?;
+            if mode == DeleteMode::All {
+                job.advance(copy.len);
+            }
         }
         Ok(())
     })
+}
+
+/// One backup on its way to another folder.
+pub(super) struct Copy<'a> {
+    id: &'a str,
+    key: BackupKey<'a>,
+    /// The folder that holds the original, without its `saves/`.
+    source_dir: PathBuf,
+    src: PathBuf,
+    source_id: PartialIdentity,
+    /// The vault's folder in the destination, and the folder of the list
+    /// that holds it.
+    destination: &'a Path,
+    base: PathBuf,
+    partial: PathBuf,
+    dest: PathBuf,
+    proof: PartialIdentity,
+    written_at: String,
+    len: u64,
+    /// The original and the copy, open until the copy is whole.
+    files: Option<(fs::File, fs::File)>,
+    reading: Option<BackupReadGuard>,
+}
+
+/// Check both ends, record the copy, and hold its two files. `None` when the
+/// backup is in that folder already.
+pub(super) fn begin_copy<'a>(
+    root: &DataFolder,
+    id: &'a str,
+    vault: &Path,
+    key: &'a str,
+    src: &Path,
+    destination: &'a Path,
+) -> Result<Option<Copy<'a>>> {
+    let target = targets(root, id, vault)
+        .chain
+        .into_iter()
+        .find(|t| t.dir == destination)
+        .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
+    let parsed = parse_backup_key(key)?;
+    let source_parent = src.parent().expect("located backup");
+    let source_dir = if parsed.saved {
+        source_parent.parent().expect("saves folder")
+    } else {
+        source_parent
+    };
+    check_backup_dirs(source_dir)?;
+    let out = if parsed.saved {
+        destination.join(SAVES_DIR)
+    } else {
+        destination.to_owned()
+    };
+    if source_parent == out {
+        return Ok(None);
+    }
+    if locate_backup_zip(root, id, key)? != src
+        || !holds_backup_of(src, &vault.join(STORE_DIR_NAME))
+    {
+        return Err(UprivError::VaultPathNotFound(key.to_owned()));
+    }
+    ensure_backups_not_read(vault, &[src.to_owned()])?;
+    let (input, metadata) =
+        crate::paths::open_nofollow_with_metadata(src, PartialIdentity::identity_mode(src))?;
+    let status = check_target(
+        vault,
+        &target,
+        Some(metadata.len()),
+        FOLDER_STATUS_CHECK_LIMIT,
+    );
+    if !status.is_ok() {
+        return Err(UprivError::BackupUnavailable(status));
+    }
+    check_backup_dirs(destination)?;
+    let base = target
+        .place
+        .row_folder()
+        .unwrap_or_else(|| root.root().to_owned());
+    if !out.starts_with(&base) {
+        return Err(UprivError::BackupUnavailable(FolderState::Refused));
+    }
+    fs::create_dir_all_private(&out)?;
+    check_backup_dirs(destination)?;
+    let source_id = PartialIdentity::capture(src, &input)?;
+    let written_at =
+        backup_written_at(src)?.ok_or_else(|| UprivError::VaultPathNotFound(key.to_owned()))?;
+    let name = free_name(vault, id, destination, parsed.file)?;
+    let partial = out.join(format!("{name}.partial"));
+    let file = crate::paths::open_nofollow(&partial, crate::paths::NofollowMode::CreateNew)?;
+    let proof = PartialIdentity::capture(&partial, &file)?;
+    let mut copy = Copy {
+        id,
+        key: parsed,
+        source_dir: source_dir.to_owned(),
+        src: src.to_owned(),
+        source_id,
+        destination,
+        base,
+        dest: out.join(&name),
+        proof,
+        written_at,
+        len: metadata.len(),
+        files: Some((input, file)),
+        reading: None,
+        partial,
+    };
+    let written_at = copy.written_at.clone();
+    let held = list_written_zip(vault, id, destination, &name, written_at, &copy.proof)
+        .and_then(|()| BackupReadGuard::enter(vault, vec![src.to_owned(), copy.partial.clone()]));
+    match held {
+        Ok(reading) => {
+            copy.reading = Some(reading);
+            Ok(Some(copy))
+        }
+        Err(error) => {
+            copy.clear(vault);
+            Err(error)
+        }
+    }
+}
+
+impl Copy<'_> {
+    /// Copy every byte, put it on the disk, and compare it with the original.
+    pub(super) fn fill(&mut self, src: &Path, job: &Job) -> Result<()> {
+        let (mut input, mut file) = self.files.take().expect("a copy is filled once");
+        let mut buf = vec![0; 1024 * 1024];
+        loop {
+            job.ensure_running()?;
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            job.advance(n as u64);
+        }
+        file.sync_all()?;
+        drop(file);
+        verify_copy(src, &self.partial, self.len, job)?;
+        job.ensure_running()
+    }
+
+    /// Give the copy its name, then set the original aside as a delete of it
+    /// would, recorded first. Returns the original for its erase.
+    pub(super) fn publish(
+        &mut self,
+        vault: &Path,
+        sync: &mut impl FnMut(&Path) -> Result<()>,
+        mode: DeleteMode,
+    ) -> Result<[Target; 1]> {
+        // Nothing else takes a hold of the original while the lock is held.
+        self.reading = None;
+        ensure_backups_not_read(vault, std::slice::from_ref(&self.src))?;
+        self.unchanged(&self.partial)?;
+        fs::rename_no_replace(&self.partial, &self.dest)?;
+        // Each parent holds the name of its child. Include the configured
+        // base even on retry: an earlier attempt may have created directories
+        // without flushing their names.
+        for dir in self.dest.ancestors().skip(1) {
+            sync(dir)?;
+            if dir == self.base {
+                break;
+            }
+        }
+        update_vault_persistence(vault, self.id, |saved| {
+            for zip in &mut saved.backups_written {
+                if zip.pending.as_ref() == Some(&self.proof) {
+                    zip.pending = None;
+                }
+            }
+        })?;
+        self.unchanged(&self.dest)?;
+        let mut original = [Target {
+            base: self.source_dir.clone(),
+            record: DeletingZip {
+                written_at: Some(self.written_at.clone()),
+                name: self.key.file.to_owned(),
+                folder: self.key.folder.to_owned(),
+                saved: self.key.saved,
+                overwrite: mode,
+            },
+            new: true,
+        }];
+        update_vault_persistence(vault, self.id, |saved| {
+            record_targets(saved, &mut original);
+            saved.last_backups.retain(|_, w| {
+                w.folder.as_deref() != Some(self.key.folder)
+                    || w.name.as_deref() != Some(self.key.file)
+            });
+        })?;
+        set_targets_aside(&original)?;
+        Ok(original)
+    }
+
+    /// Both files are the ones the copy began with, in folders of Upriv's.
+    fn unchanged(&self, copy: &Path) -> Result<()> {
+        if !self.proof.matches(copy) || !self.source_id.matches(&self.src) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+        }
+        check_backup_dirs(self.destination)?;
+        check_backup_dirs(&self.source_dir)
+    }
+
+    /// Remove a copy that got no name, and its record.
+    fn clear(&mut self, vault: &Path) {
+        self.files = None;
+        self.reading = None;
+        if self.proof.matches(&self.partial) {
+            let work = if self.key.saved {
+                PartialWork::BackupWrite
+            } else {
+                PartialWork::Backup
+            };
+            clear_backup_partial(vault, &self.partial, work, &self.proof, true);
+        }
+    }
 }
 
 fn verify_copy(src: &Path, partial: &Path, len: u64, job: &Job) -> Result<()> {

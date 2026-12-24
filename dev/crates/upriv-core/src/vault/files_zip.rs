@@ -927,6 +927,40 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_bad_sector_under_the_zip_costs_the_file_on_it() {
+        let (tmp, root) = data_folder_with(&[]);
+        let zip = ZipBytes::holding(&[
+            ("Notes/a.txt", &[1; 5000]),
+            ("Notes/b.txt", &[2; 10_000]),
+            ("Notes/c.txt", &[3; 5000]),
+        ]);
+        let path = tmp.path().join("Notes.zip");
+        std::fs::write(&path, &zip.0).unwrap();
+        let middle = zip.data("b.txt") as u64 + 5000;
+        let _bad = crate::host_fs::test_bad_sectors::bad_sector(&path, middle);
+        let imported = import_logical_files_zip_path(
+            &root,
+            quiet_config("notes", "Notes"),
+            PW,
+            FAST_KDF,
+            &path,
+            ImportExtras::default(),
+            ArchiveAnswers::default(),
+            &test_job_id(),
+        )
+        .unwrap();
+        assert_eq!(
+            imported.unreadable.items,
+            [line("b.txt", ImportBlockReason::Damaged)]
+        );
+        assert_eq!(
+            held(&root),
+            files(&[("a.txt", &[1; 5000]), ("c.txt", &[3; 5000])])
+        );
+    }
+
     #[test]
     fn a_zip_whose_every_file_is_damaged_leaves_no_vault() {
         let (_tmp, root) = data_folder_with(&[]);

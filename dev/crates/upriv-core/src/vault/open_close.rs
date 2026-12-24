@@ -21,10 +21,11 @@ use crate::runtime_state::{
     mark_session_closed, mark_session_open, release_recorded_mount, vault_held_elsewhere,
 };
 use crate::session::{
-    any_close_under, check_unlock_allowed, hurry_close_at, hurry_closes_under, insert_session,
-    is_vault_closing_at, is_vault_ingest_at, is_vault_open_at, open_session_ids_under,
-    take_session, vault_close_step_at, with_unlock_lock, with_vault_dir_lock, CloseBackup,
-    ClosePhase, CloseStep, ClosingGuard, IngestMark, Job, JobKind, OpenSession, PreparingGuard,
+    abandon_broken_session, any_close_under, check_unlock_allowed, hurry_close_at,
+    hurry_closes_under, insert_session, is_vault_closing_at, is_vault_ingest_at, is_vault_open_at,
+    open_session_ids_under, take_session, vault_close_step_at, with_unlock_lock,
+    with_vault_dir_lock, CloseBackup, ClosePhase, CloseStep, ClosingGuard, IngestMark, Job,
+    JobKind, OpenSession, PreparingGuard,
 };
 use crate::store::{
     blob_path, content_hash_hex, content_hash_with_index, dead_spans, erasing_items,
@@ -196,7 +197,7 @@ fn reset_storage(
 /// Unlock into a RAM session. A plaintext vault fills its unlocked folder on
 /// this device; an encrypted vault's unlocked folder is attached afterwards
 /// ([`crate::vault::attach_unlocked_folder`]), so the open never waits for a
-/// folder. Password bytes are used exactly as given. Refused with
+/// folder. The password is never trimmed. Refused with
 /// [`UprivError::VaultOpenElsewhere`] while the core of an app that went away still
 /// holds the vault: only a job, which can be stopped, waits for it
 /// ([`open_vault_as_job`]).
@@ -970,6 +971,14 @@ fn close_vault_inner(
     }
     let hurried = || hurry.load(Ordering::Relaxed);
     let plain_pass = super::plain::before_close(&vault_dir, &hurry);
+    if abandon_broken_session(&vault_dir) {
+        // Its index may be half changed, so nothing of it is saved. The keys
+        // and the mount go, and what is on the disk, `state.json`'s record
+        // and a plain-text folder included, waits for the next open.
+        super::plain::stop_sync(&vault_dir);
+        log_event(LogLevel::Warn, "vault_session_broken", &[("id", vault_id)]);
+        return Err(UprivError::VaultSessionBroken);
+    }
     // Detach the OS mount while the session is still open so in-flight reads,
     // writes, and deletes complete cleanly and file managers receive a clean
     // unmount signal before the session leaves RAM.
@@ -1387,7 +1396,8 @@ fn close_every_vault(root: &DataFolder, kind: CloseKind) -> Result<Vec<String>> 
             kind
         };
         match close_vault_inner(root, &id, kind) {
-            Ok(_) => closed.push(id),
+            // One whose session broke is closed too, and recovers at its next open.
+            Ok(_) | Err(UprivError::VaultSessionBroken) => closed.push(id),
             Err(error) => {
                 if first_err.is_none() {
                     first_err = Some(error);
@@ -1477,6 +1487,44 @@ mode = "encrypted"
 "#
         ))
         .expect("config")
+    }
+
+    /// Work that panics while it holds the session leaves it unusable. A close
+    /// still lets go of it, saving nothing more, and the vault recovers at its
+    /// next open with every file saved before.
+    #[test]
+    fn a_close_lets_go_of_a_session_that_work_broke() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let password = b"pass-word-ok";
+        create_vault(&root, sample_config("notes", "Notes"), password, FAST_KDF).unwrap();
+        for kind in [CloseKind::User, CloseKind::Now] {
+            open_vault(&root, "notes", password).unwrap();
+            crate::vault::fs_write_file(&root, "notes", "/kept.txt", b"kept").unwrap();
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let broke = std::panic::catch_unwind(|| {
+                crate::session::with_open_session(&vault_dir, |_| -> Result<()> {
+                    panic!("test: work on the open vault failed")
+                })
+            });
+            assert!(broke.is_err());
+            assert!(matches!(
+                crate::vault::fs_read_file(&root, "notes", "/kept.txt"),
+                Err(UprivError::VaultSessionBroken)
+            ));
+
+            assert!(matches!(
+                close_vault_inner(&root, "notes", kind),
+                Err(UprivError::VaultSessionBroken)
+            ));
+            assert_eq!(close_state(&root, "notes").unwrap(), CloseState::Closed);
+            let rows = crate::vault::list_vaults(&root).unwrap();
+            assert_eq!(rows[0].session, Some("recovery"));
+
+            open_vault(&root, "notes", password).unwrap();
+            let kept = crate::vault::fs_read_file(&root, "notes", "/kept.txt").unwrap();
+            assert_eq!(&kept[..], b"kept");
+            close_vault(&root, "notes").unwrap();
+        }
     }
 
     /// The core of an app that went away still holds the vault. The open job

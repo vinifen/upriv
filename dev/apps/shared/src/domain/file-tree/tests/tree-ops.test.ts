@@ -9,7 +9,7 @@ import {
   remapContentPaths,
   remapLogicalPath,
   removeContentPaths,
-  removeNode,
+  removeNodes,
   renameNode,
   uniqueFolderName,
   uniqueName,
@@ -148,7 +148,7 @@ describe("tree mutations", () => {
     const root = rootWithNotes();
     const renamed = renameNode(root, "/readme.md", "intro.md");
     expect(findNode(renamed, "/intro.md")?.type).toBe("file");
-    const removed = removeNode(renamed, "/notes/a.md");
+    const removed = removeNodes(renamed, ["/notes/a.md"]);
     expect(collectFilePaths(removed)).toEqual(["/intro.md"]);
   });
 

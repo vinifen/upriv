@@ -52,6 +52,16 @@ export interface PerFileWorkspaceState {
   mediaPosition?: number;
 }
 
+/** What the editor holds for a file that is not saved yet, or was just saved. */
+export interface EditorDraft {
+  text: string;
+  /**
+   * The file's text when the draft began, or as last saved. A file that holds
+   * anything else by the next save was written by another app.
+   */
+  base: string;
+}
+
 export interface VaultWorkspaceState {
   expandedPaths: string[];
   /**
@@ -74,7 +84,7 @@ export interface VaultWorkspaceState {
   /** Where a Shift range starts: the last row clicked alone or toggled. */
   selectionAnchor: string | null;
   treeRevision: number;
-  editorDrafts: Record<string, string>;
+  editorDrafts: Record<string, EditorDraft>;
   dirtyPaths: string[];
   /**
    * Paths created this file-manager session (create / import).

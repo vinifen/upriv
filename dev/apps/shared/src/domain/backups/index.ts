@@ -33,5 +33,9 @@ export {
   formatBackupDate,
 } from "./format";
 export { backupDeleteConfirmPhrase, matchesBackupDeleteConfirmation } from "./deleteConfirm";
-export { BACKUP_EXPORT_PROGRESS_COPY, BACKUP_WRITE_PROGRESS_COPY } from "./progress";
+export {
+  BACKUP_EXPORT_PROGRESS_COPY,
+  BACKUP_MOVE_PROGRESS_COPY,
+  BACKUP_WRITE_PROGRESS_COPY,
+} from "./progress";
 export { vaultCanSaveBackupNow } from "./saveNow";

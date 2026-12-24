@@ -8,6 +8,7 @@ import {
 import { useUnlockedDestination } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { PasswordInput } from "@/components/ui";
+import { onEnterPress } from "@/lib/enterPress";
 import { rpcVaultUnlockedDestination } from "@/lib/rpc";
 import { UnlockedFolderLineView } from "./UnlockedFolderLineView";
 import { SettingsField, VaultSettingsStorageSection } from "./vaultSettingsForm";
@@ -23,6 +24,8 @@ interface VaultChangeStorageFieldsProps {
   /** Wrong password — ring and message on that field. */
   passwordFieldError?: string | null;
   error?: string | null;
+  /** Enter in the password: the window's primary action. */
+  onEnter: () => void;
 }
 
 /**
@@ -38,6 +41,7 @@ export function VaultChangeStorageFields({
   onChange,
   passwordFieldError,
   error,
+  onEnter,
 }: VaultChangeStorageFieldsProps) {
   const { t } = useTranslation();
   const passwordId = useId();
@@ -71,10 +75,12 @@ export function VaultChangeStorageFields({
             <PasswordInput
               id={passwordId}
               value={fields.password}
+              autoFocus
               disabled={blocked}
               aria-invalid={passwordFieldError ? true : undefined}
               aria-errormessage={passwordFieldError ? `${passwordId}-error` : undefined}
               onChange={(e) => onChange({ password: e.target.value })}
+              onKeyDown={onEnterPress(onEnter)}
               autoComplete="current-password"
             />
             {passwordFieldError ? (

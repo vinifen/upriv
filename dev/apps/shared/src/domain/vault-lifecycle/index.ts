@@ -63,3 +63,4 @@ export {
   type ClosePhaseEvents,
   type VaultCloseState,
 } from "./closePhase";
+export { withFolderConfirm, withoutFolderConfirm, type FolderConfirm } from "./folderConfirms";

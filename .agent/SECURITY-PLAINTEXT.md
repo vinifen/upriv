@@ -38,7 +38,7 @@ In **`encrypted`** (default):
 5. If `7zz` absolutely requires a directory: **only** tmpfs (or equivalent) with **noswap** where available, RAII delete + secure wipe, **never** use an unlocked folder as staging (SDD §2.6).
 6. Insufficient RAM → **fail open/edit/close** with a user-visible error — **never** silently spill plaintext to disk (`warning.encrypted_ram`).
 
-`dev/` today has **no** vault crypto yet — the invariant is **specified but not enforceable**. That is not permission to ship tempfile staging later.
+`dev/` holds this today, and the RF-45 and RF-49 tests keep it: every new path that reads or writes vault files comes with one.
 
 ---
 

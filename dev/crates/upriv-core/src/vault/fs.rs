@@ -13,6 +13,7 @@ use crate::host_fs::File;
 use crate::host_fs::HostFsQuery;
 use std::collections::HashSet;
 use std::io::Read;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
@@ -1245,7 +1246,12 @@ fn run_deferred_timers() {
         drop(timers);
         let mut retries = Vec::new();
         for mut due in ready {
-            if seal_deferred_batch(&due.dir, due.batch, !due.failed) == DeferredTimer::Retry {
+            // A panic breaks that session, not the one thread every vault's
+            // timer runs on.
+            let step = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                seal_deferred_batch(&due.dir, due.batch, !due.failed)
+            }));
+            if matches!(step, Ok(DeferredTimer::Retry)) {
                 due.failed = true;
                 due.retry = (due.retry * 2).min(DEFERRED_RETRY_MAX);
                 due.at = Instant::now() + due.retry;
@@ -2613,27 +2619,11 @@ pub(super) fn seal_staged_sync(
     Ok(())
 }
 
-/// Plaintext of `len` bytes of one store file, for the folder copy.
+/// Plaintext of `len` bytes of one store file, for the plaintext folder, which
+/// keeps every file: missing or damaged parts read as zeros, so the copy keeps
+/// its size and the person still finds it there, and the file is marked in the
+/// vault.
 pub(super) fn read_store_range(
-    session: &OpenSession,
-    path: &str,
-    offset: u64,
-    len: u64,
-) -> Result<Vec<u8>> {
-    read_logical_range(
-        store_dir(session),
-        &session.keys,
-        &session.index,
-        path,
-        offset,
-        len,
-    )
-}
-
-/// [`read_store_range`] for the plaintext folder, which keeps every file:
-/// missing or damaged parts read as zeros, so the copy keeps its size and the
-/// person still finds it there, and the file is marked in the vault.
-pub(super) fn read_store_range_keeping(
     session: &mut OpenSession,
     path: &str,
     offset: u64,
@@ -2756,6 +2746,7 @@ pub fn fs_unclaimed_put_back(
                 return Err(error);
             }
         };
+        super::key_pass::update_put_back(session, &put_back);
         if let Err(error) = commit(session) {
             for one in &put_back {
                 one.undo();

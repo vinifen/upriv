@@ -1,14 +1,15 @@
 export type FileTreeNodeType = "file" | "folder";
 
 /**
- * What keeps a file from being read in full: its data is gone (`missing`) or
- * fails its integrity check (`damaged`). The file stays in the vault, marked,
- * until it is deleted or written again.
+ * What keeps a file from being read in full: its data is gone (`missing`),
+ * fails its integrity check (`damaged`), or sits on a part of the disk that
+ * does not read (`disk_error`). The file stays in the vault, marked, until it
+ * reads in full, is deleted, or is written again.
  */
-export type FileProblem = "missing" | "damaged";
+export type FileProblem = "missing" | "damaged" | "disk_error";
 
 export function isFileProblem(value: unknown): value is FileProblem {
-  return value === "missing" || value === "damaged";
+  return value === "missing" || value === "damaged" || value === "disk_error";
 }
 
 /** How much of an entry a vault of chosen files holds in its plain-text folder. */

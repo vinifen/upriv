@@ -92,6 +92,8 @@ describe("fileProblemOfError", () => {
     const damaged = new RpcError("vault_file_unreadable", "x", { problem: "damaged" });
     expect(fileProblemOfError(missing)).toBe("missing");
     expect(fileProblemOfError(damaged)).toBe("damaged");
+    const disk = new RpcError("vault_file_unreadable", "x", { problem: "disk_error" });
+    expect(fileProblemOfError(disk)).toBe("disk_error");
   });
 
   it("treats an unreadable file without details as damaged", () => {

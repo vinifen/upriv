@@ -45,8 +45,9 @@ use super::new_files::{flush_folders, NewFiles};
 use super::os_import::{
     drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem, ChosenName,
 };
-use super::persistence::{backup_file_key, save_vault_persistence, VaultPersistence, WrittenZip};
+use super::persistence::{backup_written_at, save_vault_persistence, VaultPersistence, WrittenZip};
 use super::unfinished::{forget_import, record_import};
+use super::unread::GapReader;
 use super::vault_source::{
     header_effort, total_size, SourceFile, VaultFiles, VaultSource, ZipVault,
 };
@@ -79,7 +80,7 @@ const BACKUP_LOCATOR_PREFIX: &str = "backup:";
 /// A chosen `.zip`, open. A backup is held while this lives, so no delete
 /// overwrites it while it is read.
 pub(super) struct ChosenZip {
-    pub(super) file: File,
+    pub(super) file: GapReader,
     pub(super) len: u64,
     /// Its file name.
     name: String,
@@ -517,8 +518,10 @@ impl BackupPlace {
         record.backup_folder_id = Some(id.to_string());
         let folder = record.folder_ref_for(&self.backups.to_string_lossy());
         for name in prepare_external_saves(&self.staging, &self.backups)? {
+            let staged = self.staging.join(SAVES_DIR).join(&name);
             record.backups_written.push(WrittenZip {
-                file_key: Some(backup_file_key(&self.staging.join(SAVES_DIR).join(&name))?),
+                written_at: backup_written_at(&staged)?
+                    .ok_or_else(|| UprivError::VaultPathNotFound(name.clone()))?,
                 pending: None,
                 name,
                 folder: folder.clone(),

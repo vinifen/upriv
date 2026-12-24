@@ -45,7 +45,7 @@ export function useVaultBackups(
       const [listing, offered] = await Promise.all([
         backupService.listBackups(vaultId),
         // Only Move needs them: when they cannot be read, it stays disabled.
-        backupService.destinations?.(vaultId).catch(() => []),
+        backupService.destinations(vaultId).catch(() => []),
       ]);
       if (requestId !== requestIdRef.current) return;
       setSections(listing.sections);

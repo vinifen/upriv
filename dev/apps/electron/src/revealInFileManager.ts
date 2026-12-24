@@ -26,15 +26,14 @@ export function isAbsoluteOsPath(
   target: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  const trimmed = target.trim();
-  if (!trimmed || hasControlChar(trimmed) || /^content:/i.test(trimmed)) return false;
+  if (!target || hasControlChar(target) || /^content:/i.test(target)) return false;
   if (platform === "win32") {
     // A single leading slash is relative to the process drive on Windows.
-    return path.win32.isAbsolute(trimmed) && path.win32.parse(trimmed).root.length > 1;
+    return path.win32.isAbsolute(target) && path.win32.parse(target).root.length > 1;
   }
-  if (platform === "linux" && /^\/(?:run\/)?media\/~(?:\/|$)/.test(path.posix.normalize(trimmed)))
+  if (platform === "linux" && /^\/(?:run\/)?media\/~(?:\/|$)/.test(path.posix.normalize(target)))
     return false;
-  return path.posix.isAbsolute(trimmed);
+  return path.posix.isAbsolute(target);
 }
 
 function osPath(platform: NodeJS.Platform): path.PlatformPath {
@@ -47,12 +46,11 @@ export function resolveExistingOsPath(
   fs: RevealFs,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const trimmed = target.trim();
-  if (!trimmed || !isAbsoluteOsPath(trimmed, platform)) {
+  if (!isAbsoluteOsPath(target, platform)) {
     throw new Error("open_path_failed: path must be absolute");
   }
   const os = osPath(platform);
-  let current = os.resolve(trimmed);
+  let current = os.resolve(target);
   while (!fs.existsSync(current)) {
     const parent = os.dirname(current);
     if (parent === current) {

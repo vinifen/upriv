@@ -51,7 +51,6 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     readRange: async () => new Uint8Array(),
     setFileContent: async () => 1,
     createFile: async () => null,
-    importFile: async () => null,
     importFileFromBytes: async () => null,
     importFileFromOsPath: async () => null,
     importRoom: async () => null,

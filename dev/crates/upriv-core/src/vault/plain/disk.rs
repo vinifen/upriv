@@ -26,7 +26,8 @@ const TEMP_PREFIX: &str = ".upriv-plain-tmp-";
 pub(super) struct DiskStamp {
     pub len: u64,
     /// Last content write, in nanoseconds since the Unix epoch. A
-    /// storage-access folder only keeps milliseconds.
+    /// storage-access folder only keeps milliseconds, and zero when its
+    /// provider tells no date ([`Self::undated`]).
     pub modified: i128,
     /// Last change to the file's content or attributes, which no app can set
     /// back (Unix `ctime`, Windows ChangeTime), in the same unit. Zero on a
@@ -35,6 +36,14 @@ pub(super) struct DiskStamp {
     /// `(device, file number)`. A rename keeps it. A storage-access folder has
     /// none, so a rename there is a removal and a new file.
     pub inode: Option<(u64, u64)>,
+}
+
+impl DiskStamp {
+    /// The storage tells no date, so an edit that keeps the size shows only in
+    /// the bytes.
+    pub fn undated(&self) -> bool {
+        self.modified == 0
+    }
 }
 
 /// One scanned entry.

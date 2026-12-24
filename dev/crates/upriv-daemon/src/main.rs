@@ -44,9 +44,15 @@
 //! lane: as the first call (the quit dialog's Close now), or as a second one
 //! sent while a normal quit runs, which then answers at once. Electron ends
 //! stdin once the first one answers.
+//!
+//! **System shutdown or log-off:** the system asks every process to end, this
+//! one and the app, and may take the app down first. This one lives until the
+//! app ends its stdin, and closes what is left as Close now
+//! ([`session_end`]).
 
 mod clipboard;
 mod plain_watch;
+mod session_end;
 mod wire;
 mod worker_pool;
 
@@ -198,6 +204,7 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
+    session_end::outlive_the_app();
     // Disable core dumps and same-user process tracing before any vault keys
     // enter memory.
     upriv_core::harden_process_memory();
@@ -370,8 +377,14 @@ fn run() -> io::Result<()> {
     // The app left without `app_shutdown`: a crash, a kill, or a quit that did
     // not wait. Do what that call does, so the next launch finds the vaults
     // closed. A quit already on the close lane finishes before the join below.
+    // A system on its way down does not wait for backups: Close now, also for
+    // a quit already running.
+    let now = session_end::began();
+    if now {
+        upriv_rpc::hurry_shutdown();
+    }
     if !shutting_down {
-        let _ = run_request_caught(0, SHUTDOWN_METHOD.to_string(), json!({}));
+        let _ = run_request_caught(0, SHUTDOWN_METHOD.to_string(), json!({ "now": now }));
     }
 
     // Finish in-flight work before flushing logs / exiting.

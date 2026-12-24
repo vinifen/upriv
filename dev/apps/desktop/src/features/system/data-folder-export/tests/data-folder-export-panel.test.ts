@@ -140,8 +140,31 @@ describe("DataFolderExportPanel", () => {
   it("does not offer partial consent for a failed preview", async () => {
     service.preview = vi.fn().mockRejectedValue(new Error("offline"));
     show({ panelDestination: destination({ includeBackups: "in_use" }) });
-    await screen.findByRole("button", { name: "action.retry" });
+    const retries = await screen.findAllByRole<HTMLButtonElement>("button", {
+      name: "action.retry",
+    });
+    // Each option shows its own step; only the chosen one's answers.
+    expect(retries.map((retry) => retry.closest("fieldset")?.disabled)).toEqual([false, true]);
     expect(screen.queryByLabelText("backup.scope.partial")).toBeNull();
+  });
+
+  it("shows what an option holds before it is chosen", async () => {
+    service.preview = vi.fn().mockResolvedValue([
+      {
+        vault: "photos",
+        path: "/drive",
+        active: false,
+        availability: "skippable",
+        count: 1,
+        bytes: 5,
+      },
+    ]);
+    const { panelDestination } = show({ target: OTHER });
+    const consent = await screen.findByLabelText("backup.scope.partial");
+    expect(consent.closest("fieldset")?.disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "backup.scope.details" })).toBeTruthy();
+    fireEvent.click(screen.getByText("backup.scope.all"));
+    expect(panelDestination.setIncludeBackups).toHaveBeenLastCalledWith("all");
   });
 
   it("starts with backups out and logs out, and asks for each change", () => {

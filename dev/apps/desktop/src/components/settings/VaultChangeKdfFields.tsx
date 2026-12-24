@@ -9,6 +9,7 @@ import {
 } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { PasswordInput } from "@/components/ui";
+import { onEnterPress } from "@/lib/enterPress";
 import { KdfCostFields } from "./KdfCostFields";
 import { SettingsField } from "./vaultSettingsForm";
 
@@ -22,6 +23,8 @@ interface VaultChangeKdfFieldsProps {
   /** Wrong current password — ring and message on that field. */
   passwordFieldError?: string | null;
   error?: string | null;
+  /** Enter in the password: the window's primary action. */
+  onEnter: () => void;
 }
 
 /**
@@ -36,6 +39,7 @@ export function VaultChangeKdfFields({
   onChange,
   passwordFieldError,
   error,
+  onEnter,
 }: VaultChangeKdfFieldsProps) {
   const { t } = useTranslation();
   const passwordId = useId();
@@ -63,10 +67,12 @@ export function VaultChangeKdfFields({
         <PasswordInput
           id={passwordId}
           value={fields.password}
+          autoFocus
           disabled={blocked}
           aria-invalid={passwordFieldError ? true : undefined}
           aria-errormessage={passwordFieldError ? `${passwordId}-error` : undefined}
           onChange={(e) => onChange({ password: e.target.value })}
+          onKeyDown={onEnterPress(onEnter)}
           autoComplete="current-password"
         />
         {passwordFieldError ? (

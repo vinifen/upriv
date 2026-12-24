@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { folderShownName } from "@upriv/shared";
 import {
+  dataFolderAddress,
   isAndroidDocumentsDefaultGrant,
   isAndroidDocumentsUprivFolder,
   isAndroidSharedDocumentsRoot,
@@ -21,5 +23,12 @@ describe("Default's Documents grant", () => {
   it("is no other folder", () => {
     expect(isAndroidDocumentsDefaultGrant(USB)).toBe(false);
     expect(isAndroidSharedDocumentsRoot(DOCUMENTS_UPRIV)).toBe(false);
+  });
+
+  it("holds the data folder in Upriv, and any other grant is the data folder itself", () => {
+    expect(dataFolderAddress(DOCUMENTS)).toBe(`${DOCUMENTS}/document/primary%3ADocuments%2FUpriv`);
+    expect(folderShownName(dataFolderAddress(DOCUMENTS))).toBe("Documents/Upriv");
+    expect(dataFolderAddress(DOCUMENTS_UPRIV)).toBe(DOCUMENTS_UPRIV);
+    expect(dataFolderAddress(USB)).toBe(USB);
   });
 });

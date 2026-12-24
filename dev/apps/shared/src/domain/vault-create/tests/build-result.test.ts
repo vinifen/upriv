@@ -52,7 +52,7 @@ describe("buildCreateVaultResult", () => {
     expect(result.kdf).toEqual({ memoryMib: 1536, passes: 64 });
   });
 
-  it("writes no unlock effort for a Upriv `.zip` (vault.header owns the cost)", () => {
+  it("writes no unlock effort for an Upriv `.zip` (vault.header owns the cost)", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         source: "import",

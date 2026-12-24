@@ -222,7 +222,7 @@ export function useCreateVaultWizard<
   // the look: a folder's is a job to stop, while a `.zip` answers at once.
   useEffect(() => {
     const draft = draftRef.current;
-    const path = draft.importFilePath.trim();
+    const path = draft.importFilePath;
     if (!state.open || !path || !importIsLookedInto(draft)) return;
     const folder = draft.importShape === "directory";
     const job = newJobId();

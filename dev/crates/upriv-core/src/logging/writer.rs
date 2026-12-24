@@ -1,6 +1,6 @@
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{self as fs, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -38,8 +38,13 @@ impl Logger {
         &self.config
     }
 
+    /// Whether the settings this logger was opened with keep a line of `level`.
+    pub fn keeps(&self, level: LogLevel) -> bool {
+        self.config.enabled && level.enabled_at(self.config.min_level)
+    }
+
     pub fn log(&self, level: LogLevel, event: &str, fields: &[(&str, &str)]) {
-        if !self.config.enabled || !level.enabled_at(self.config.min_level) {
+        if !self.keeps(level) {
             return;
         }
         let mut guard = self.lock_inner();
@@ -231,7 +236,7 @@ fn try_resume_current(config: &LogConfig) -> io::Result<Option<ActiveFile>> {
         fs::rename(&stale, &archived)?;
     }
 
-    let line_index = count_lines(&path)?;
+    let line_index = super::store::count_lines(&path)?;
     let file = OpenOptions::new().append(true).open(&path)?;
     Ok(Some(ActiveFile {
         path,
@@ -289,7 +294,8 @@ fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Resu
             match OpenOptions::new().append(true).open(&active.path) {
                 Ok(file) => {
                     // Re-count lines — do not invent threshold-1 (desync + lost lines).
-                    let line_index = count_lines(&active.path).unwrap_or(active.line_index);
+                    let line_index =
+                        super::store::count_lines(&active.path).unwrap_or(active.line_index);
                     *guard = Some(ActiveFile {
                         path: active.path,
                         seq: active.seq,
@@ -346,17 +352,6 @@ fn next_sequence_number(logs_dir: &Path) -> io::Result<u32> {
         }
     }
     Ok(max_seq + 1)
-}
-
-fn count_lines(path: &Path) -> io::Result<u32> {
-    // Stream lines so a large/corrupt file does not get fully buffered in RAM.
-    let reader = BufReader::new(File::open(path)?);
-    let mut count = 0_u32;
-    for line in reader.lines() {
-        line?;
-        count = count.saturating_add(1);
-    }
-    Ok(count)
 }
 
 fn prune_old_files(config: &LogConfig) -> io::Result<()> {
@@ -440,6 +435,33 @@ mod tests {
             .iter()
             .any(|name| { !name.starts_with("current-") && name.ends_with(".log") }));
         assert!(names.iter().any(|name| name.starts_with("current-000002-")));
+    }
+
+    /// Bytes that are no text, left by a disk problem, neither stop the log
+    /// nor count as more lines than they end.
+    #[test]
+    fn a_current_file_with_damaged_bytes_goes_on() {
+        let dir = temp_logs_dir();
+        let config = LogConfig {
+            enabled: true,
+            min_level: LogLevel::Debug,
+            entries_per_file: 100,
+            keep_last_entries: 0,
+            logs_dir: dir.path().to_path_buf(),
+        };
+        let current = dir.path().join("current-000001-20260101000000.log");
+        fs::write(&current, b"first\n\xff\xfe\x00\nthird\n").unwrap();
+        assert_eq!(super::super::store::count_lines(&current).unwrap(), 3);
+
+        Logger::open(config).expect("open").info("fourth", &[]);
+
+        let bytes = fs::read(&current).unwrap();
+        assert!(bytes.starts_with(b"first\n\xff\xfe\x00\nthird\n"));
+        assert_eq!(super::super::store::count_lines(&current).unwrap(), 4);
+        fs::write(&current, b"cut sh").unwrap();
+        assert_eq!(super::super::store::count_lines(&current).unwrap(), 1);
+        fs::write(&current, b"").unwrap();
+        assert_eq!(super::super::store::count_lines(&current).unwrap(), 0);
     }
 
     #[test]
@@ -553,7 +575,7 @@ mod tests {
             .iter()
             .map(|name| {
                 let path = dir.path().join(name);
-                count_lines(&path).expect("count") as usize
+                crate::logging::store::count_lines(&path).expect("count") as usize
             })
             .sum();
         assert!(total <= 2, "archived retained {total} lines, expected <= 2");
@@ -584,7 +606,7 @@ mod tests {
             .iter()
             .map(|name| {
                 let path = dir.path().join(name);
-                count_lines(&path).expect("count") as usize
+                crate::logging::store::count_lines(&path).expect("count") as usize
             })
             .sum();
         assert!(total <= 2, "archived retained {total} lines, expected <= 2");

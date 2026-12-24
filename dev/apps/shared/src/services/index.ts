@@ -52,13 +52,13 @@ export {
 export { createLiveVaultService } from "./vault/createLiveVaultService";
 export {
   forgetVaultSettings,
+  keepVaultSettingsOf,
   peekVaultSettings,
   rememberVaultSettings,
 } from "./vault/vaultSettingsMemory";
 export type { LiveVaultRpc } from "./vault/createLiveVaultService";
 export {
   createLiveVaultFileSystemService,
-  FilePreviewTooLargeError,
   VAULT_FS_INLINE_CHUNK_BYTES,
   VAULT_FS_PREVIEW_MAX_BYTES,
 } from "./filesystem/createLiveVaultFileSystemService";

@@ -35,7 +35,6 @@ export function dataFolderCanExport(
 
 /** Extra process-wide work that blocks deleting the data folder in use (or any folder on a phone). */
 export interface DataFolderDeleteBusyState {
-  backupExporting?: boolean;
   dataFolderExporting?: boolean;
   dataFolderDeleting?: boolean;
   fileManagerImporting?: boolean;
@@ -53,7 +52,6 @@ export function dataFolderCanDeleteInUse(
   busy: DataFolderDeleteBusyState = {},
 ): boolean {
   if (
-    busy.backupExporting ||
     busy.dataFolderExporting ||
     busy.dataFolderDeleting ||
     busy.fileManagerImporting ||
@@ -65,7 +63,6 @@ export function dataFolderCanDeleteInUse(
     pipeline.exportingVaultIds,
     pipeline.backingUpVaultIds,
     pipeline.backupJobVaultIds,
-    pipeline.backupExportVaultIds,
     pipeline.importIntoVaultIds,
     pipeline.recoveringVaultIds,
     pipeline.passwordChangeVaultIds,

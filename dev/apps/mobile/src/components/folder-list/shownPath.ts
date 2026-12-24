@@ -1,5 +1,5 @@
 import { folderShownName, isContentUri } from "@upriv/shared";
-import { isAndroidSharedDocumentsRoot } from "@/platform/native/documentsGrant";
+import { dataFolderAddress } from "@/platform/native/documentsGrant";
 import { treeOfPath } from "@/platform/native/safDataFolder";
 
 /**
@@ -13,10 +13,6 @@ export function shownPath(path: string): string {
   if (isContentUri(trimmed)) return folderShownName(trimmed);
   const inside = treeOfPath(trimmed);
   if (!inside) return trimmed;
-  // Default's grant is Documents; the data folder is its `Upriv` child.
-  const name =
-    inside.dataFolder && isAndroidSharedDocumentsRoot(inside.tree)
-      ? `${folderShownName(inside.tree)}/Upriv`
-      : folderShownName(inside.tree);
+  const name = folderShownName(inside.dataFolder ? dataFolderAddress(inside.tree) : inside.tree);
   return inside.rest ? `${name}/${inside.rest}` : name;
 }

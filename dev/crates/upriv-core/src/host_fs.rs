@@ -567,12 +567,6 @@ enum NodeKind {
     Dir,
 }
 
-struct NodeStat {
-    kind: NodeKind,
-    len: Option<u64>,
-    modified_ms: Option<i64>,
-}
-
 fn bridge_call(
     bridge: &Bridged,
     op: &str,
@@ -721,26 +715,22 @@ pub(crate) fn rebind_data_folder(address: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn stat_bridge(bridge: &Bridged, rel: &str) -> io::Result<NodeStat> {
-    let value = bridge_call(bridge, "stat", serde_json::json!({ "rel": rel }))?;
-    let kind = match value
-        .get("kind")
-        .and_then(|item| item.as_str())
-        .unwrap_or("missing")
-    {
-        "file" => NodeKind::File,
-        "dir" => NodeKind::Dir,
-        _ => NodeKind::Missing,
-    };
-    Ok(NodeStat {
-        kind,
-        len: value.get("len").and_then(|item| item.as_u64()),
-        modified_ms: value.get("mtime").and_then(|item| item.as_i64()),
-    })
+/// What is at `rel`. The bridge may answer from an earlier lookup, so this
+/// costs no question to the provider for a path seen before.
+fn kind_of(bridge: &Bridged, rel: &str) -> io::Result<NodeKind> {
+    bridge_call(bridge, "stat", serde_json::json!({ "rel": rel })).map(|value| node_kind(&value))
 }
 
-/// Kind, length, and last change the storage-access provider reports for one
-/// entry, without opening it. `None` fields were not reported.
+fn node_kind(value: &serde_json::Value) -> NodeKind {
+    match value.get("kind").and_then(|item| item.as_str()) {
+        Some("file") => NodeKind::File,
+        Some("dir") => NodeKind::Dir,
+        _ => NodeKind::Missing,
+    }
+}
+
+/// Kind, length, and last change the storage-access provider reports now for
+/// one entry, without opening it. `None` fields were not reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListedStat {
     pub dir: bool,
@@ -757,16 +747,15 @@ pub fn bridge_stat(path: &Path) -> Option<io::Result<Option<ListedStat>>> {
         Ok(Route::Bridge { rel, bridge, .. }) => (rel, bridge),
         Err(error) => return Some(Err(error)),
     };
-    Some(
-        stat_bridge(bridge.as_ref(), &rel).map(|stat| match stat.kind {
-            NodeKind::Missing => None,
-            NodeKind::File | NodeKind::Dir => Some(ListedStat {
-                dir: stat.kind == NodeKind::Dir,
-                len: stat.len,
-                modified_ms: stat.modified_ms,
-            }),
-        }),
-    )
+    let payload = serde_json::json!({ "rel": rel, "details": true });
+    Some(bridge_call(bridge.as_ref(), "stat", payload).map(|value| {
+        let kind = node_kind(&value);
+        (kind != NodeKind::Missing).then(|| ListedStat {
+            dir: kind == NodeKind::Dir,
+            len: value.get("len").and_then(|item| item.as_u64()),
+            modified_ms: value.get("mtime").and_then(|item| item.as_i64()),
+        })
+    }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -791,7 +780,7 @@ pub fn entry_kind(path: &Path) -> io::Result<EntryKind> {
                 Ok(EntryKind::Dir)
             }
         }
-        Route::Bridge { rel, bridge, .. } => match stat_bridge(bridge.as_ref(), &rel)?.kind {
+        Route::Bridge { rel, bridge, .. } => match kind_of(bridge.as_ref(), &rel)? {
             NodeKind::Missing => Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "no such file or directory",
@@ -811,20 +800,17 @@ fn metadata_of(path: &Path, follow: bool) -> io::Result<Metadata> {
                 std::fs::symlink_metadata(path)
             }
         }
-        Route::Bridge { rel, bridge, .. } => {
-            let stat = stat_bridge(bridge.as_ref(), &rel)?;
-            match stat.kind {
-                NodeKind::Missing => Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "no such file or directory",
-                )),
-                NodeKind::Dir => dir_template_metadata(),
-                NodeKind::File => {
-                    let file = open_bridge_file(bridge.as_ref(), &rel, &OpenFlags::read_only())?;
-                    file.metadata()
-                }
+        Route::Bridge { rel, bridge, .. } => match kind_of(bridge.as_ref(), &rel)? {
+            NodeKind::Missing => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no such file or directory",
+            )),
+            NodeKind::Dir => dir_template_metadata(),
+            NodeKind::File => {
+                let file = open_bridge_file(bridge.as_ref(), &rel, &OpenFlags::read_only())?;
+                file.metadata()
             }
-        }
+        },
     }
 }
 
@@ -883,9 +869,7 @@ pub fn is_file(path: &Path) -> bool {
 fn bridge_kind(path: &Path) -> Option<io::Result<NodeKind>> {
     match route(path) {
         Ok(Route::Local) => None,
-        Ok(Route::Bridge { rel, bridge, .. }) => {
-            Some(stat_bridge(bridge.as_ref(), &rel).map(|stat| stat.kind))
-        }
+        Ok(Route::Bridge { rel, bridge, .. }) => Some(kind_of(bridge.as_ref(), &rel)),
         Err(error) => Some(Err(error)),
     }
 }
@@ -935,7 +919,7 @@ pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
         Route::Local => std::fs::create_dir_all(path),
         Route::Bridge { rel, bridge, .. } => {
             if rel.is_empty() {
-                return match stat_bridge(bridge.as_ref(), "")?.kind {
+                return match kind_of(bridge.as_ref(), "")? {
                     NodeKind::Dir => Ok(()),
                     NodeKind::Missing => Err(io::Error::new(
                         io::ErrorKind::NotFound,
@@ -953,7 +937,7 @@ pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
                     acc.push('/');
                 }
                 acc.push_str(part);
-                match stat_bridge(bridge.as_ref(), &acc)?.kind {
+                match kind_of(bridge.as_ref(), &acc)? {
                     NodeKind::Dir => {}
                     NodeKind::Missing => {
                         // Several import workers make folders at once: one
@@ -964,7 +948,7 @@ pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
                             serde_json::json!({ "rel": acc }),
                         );
                         if let Err(error) = made {
-                            if stat_bridge(bridge.as_ref(), &acc)?.kind != NodeKind::Dir {
+                            if kind_of(bridge.as_ref(), &acc)? != NodeKind::Dir {
                                 return Err(error);
                             }
                         }
@@ -1106,7 +1090,7 @@ pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::
                 ..
             },
         ) if from_root == to_root => {
-            if stat_bridge(bridge.as_ref(), &to_rel)?.kind != NodeKind::Missing {
+            if kind_of(bridge.as_ref(), &to_rel)? != NodeKind::Missing {
                 return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             }
             bridge_call(
@@ -1262,6 +1246,20 @@ fn free_bytes_local(path: &Path) -> Option<u64> {
 
 #[cfg(windows)]
 fn free_bytes_local(path: &Path) -> Option<u64> {
+    drive_space(path).map(|drive| drive.free)
+}
+
+/// What the drive that holds a path says of its space, in bytes.
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+pub(crate) struct DriveSpace {
+    /// Free to the current user.
+    pub(crate) free: u64,
+    pub(crate) total: u64,
+}
+
+#[cfg(windows)]
+pub(crate) fn drive_space(path: &Path) -> Option<DriveSpace> {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetDiskFreeSpaceExW(
@@ -1272,16 +1270,16 @@ fn free_bytes_local(path: &Path) -> Option<u64> {
         ) -> i32;
     }
     let wide = windows_verbatim_wide(path);
-    let mut available = 0u64;
+    let mut drive = DriveSpace { free: 0, total: 0 };
     let ok = unsafe {
         GetDiskFreeSpaceExW(
             wide.as_ptr(),
-            &mut available,
-            std::ptr::null_mut(),
+            &mut drive.free,
+            &mut drive.total,
             std::ptr::null_mut(),
         )
     };
-    (ok != 0).then_some(available)
+    (ok != 0).then_some(drive)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -1441,7 +1439,7 @@ pub fn canonicalize<P: AsRef<Path>>(path: P) -> io::Result<PathBuf> {
             bridge,
             rel,
             ..
-        } => match stat_bridge(bridge.as_ref(), &rel)?.kind {
+        } => match kind_of(bridge.as_ref(), &rel)? {
             NodeKind::Missing => Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "no such file or directory",
@@ -1750,7 +1748,7 @@ fn open_routed(
         }
         Route::Bridge { rel, bridge, .. } => {
             if !flags.wants_write() {
-                if let NodeKind::Dir = stat_bridge(bridge.as_ref(), &rel)?.kind {
+                if let NodeKind::Dir = kind_of(bridge.as_ref(), &rel)? {
                     return std::fs::File::open(dir_template_path()?).map(File::local);
                 }
             }
@@ -1909,6 +1907,11 @@ impl File {
 
 impl Read for File {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(all(test, unix))]
+        let buf = {
+            let readable = test_bad_sectors::readable(&self.inner, buf.len())?;
+            &mut buf[..readable]
+        };
         self.inner.read(buf)
     }
 }
@@ -2066,12 +2069,68 @@ impl std::os::unix::fs::OpenOptionsExt for OpenOptions {
     }
 }
 
+/// Sectors the disk does not read, for a test: a read that reaches one fails
+/// as the system's does, and one before it stops at its start.
+#[cfg(all(test, unix))]
+pub(crate) mod test_bad_sectors {
+    use std::io::{self, Seek};
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    const SECTOR: u64 = 4096;
+
+    /// `(device, inode, where the sector starts)`.
+    type Sector = (u64, u64, u64);
+
+    static BAD: Mutex<Vec<Sector>> = Mutex::new(Vec::new());
+
+    /// The sector reads again once this goes.
+    pub(crate) struct BadSector(Sector);
+
+    impl Drop for BadSector {
+        fn drop(&mut self) {
+            crate::session::lock_table(&BAD).retain(|bad| *bad != self.0);
+        }
+    }
+
+    /// The sector of the file at `path` that holds the byte `at` goes bad.
+    pub(crate) fn bad_sector(path: &Path, at: u64) -> BadSector {
+        let meta = std::fs::metadata(path).unwrap();
+        let sector = (meta.dev(), meta.ino(), at / SECTOR * SECTOR);
+        crate::session::lock_table(&BAD).push(sector);
+        BadSector(sector)
+    }
+
+    pub(super) fn readable(mut file: &std::fs::File, len: usize) -> io::Result<usize> {
+        let bad = crate::session::lock_table(&BAD).clone();
+        if bad.is_empty() || len == 0 {
+            return Ok(len);
+        }
+        let meta = file.metadata()?;
+        let at = file.stream_position()?;
+        let mut end = at + len as u64;
+        for (_, _, start) in bad
+            .into_iter()
+            .filter(|(device, inode, _)| (*device, *inode) == (meta.dev(), meta.ino()))
+        {
+            if (start..start + SECTOR).contains(&at) && at < meta.len() {
+                return Err(io::Error::from_raw_os_error(libc::EIO));
+            }
+            if start > at {
+                end = end.min(start);
+            }
+        }
+        Ok((end - at) as usize)
+    }
+}
+
 /// A stand-in for the phone's storage-access bridge, over a folder of the
 /// disk, for tests here and in the modules that reach a phone's trees.
 #[cfg(test)]
 pub(crate) mod test_bridge {
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
 
     use super::SafBridge;
@@ -2093,6 +2152,10 @@ pub(crate) mod test_bridge {
         /// A read-only open shows the same bytes under another file identity
         /// than a read-write one, as a phone's provider can.
         pub(crate) read_only_apart: AtomicBool,
+        /// The provider reports no date, as some may.
+        pub(crate) undated: AtomicBool,
+        /// At most this many bytes are free on its drive.
+        pub(crate) free_at_most: AtomicU64,
         pub(crate) stats: AtomicU32,
         pub(crate) opens: AtomicU32,
         /// Truncating opens of a file that already existed.
@@ -2111,6 +2174,8 @@ pub(crate) mod test_bridge {
                 root: Mutex::new(address_path(base, rel)),
                 unreachable: AtomicBool::new(false),
                 read_only_apart: AtomicBool::new(false),
+                undated: AtomicBool::new(false),
+                free_at_most: AtomicU64::new(u64::MAX),
                 stats: AtomicU32::new(0),
                 opens: AtomicU32::new(0),
                 truncated_in_place: AtomicU32::new(0),
@@ -2126,6 +2191,17 @@ pub(crate) mod test_bridge {
             }
         }
 
+        /// A file's size and last change, as a provider answers them.
+        fn add_details(&self, entry: &mut serde_json::Value, meta: &std::fs::Metadata) {
+            entry["len"] = serde_json::json!(meta.len());
+            if self.undated.load(Ordering::Relaxed) {
+                return;
+            }
+            let modified = meta.modified().unwrap();
+            let since = modified.duration_since(std::time::UNIX_EPOCH).unwrap();
+            entry["mtime"] = serde_json::json!(since.as_millis() as u64);
+        }
+
         /// The address of what `path` names.
         fn address(&self, path: &Path) -> String {
             let rel = path.strip_prefix(&self.base).unwrap_or(path);
@@ -2137,6 +2213,7 @@ pub(crate) mod test_bridge {
     /// read-only opens show another file identity, as a phone's can.
     pub(crate) struct TreeMounted {
         pub(crate) dir: tempfile::TempDir,
+        pub(crate) bridge: Arc<TempBridge>,
         uri: String,
         pub(crate) root: PathBuf,
     }
@@ -2144,11 +2221,12 @@ pub(crate) mod test_bridge {
     impl TreeMounted {
         pub(crate) fn new(tree_uri: &str) -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let bridge = TempBridge::new(dir.path());
+            let bridge = Arc::new(TempBridge::new(dir.path()));
             bridge.read_only_apart.store(true, Ordering::Relaxed);
-            let root = super::mount_tree(tree_uri, Arc::new(bridge));
+            let root = super::mount_tree(tree_uri, bridge.clone());
             Self {
                 dir,
+                bridge,
                 uri: tree_uri.to_string(),
                 root,
             }
@@ -2212,25 +2290,24 @@ pub(crate) mod test_bridge {
             match op {
                 "stat" => {
                     self.stats.fetch_add(1, Ordering::Relaxed);
-                    // As the phone's bridge: the document's URI, only when asked.
-                    let with_identity = |mut body: serde_json::Value| {
-                        if value["identity"] == true {
-                            body["identity"] = serde_json::json!(self.address(&path));
-                        }
-                        ok(body)
-                    };
-                    match std::fs::symlink_metadata(&path) {
-                        Ok(meta) if meta.is_dir() => {
-                            with_identity(serde_json::json!({ "kind": "dir", "len": 0 }))
-                        }
-                        Ok(meta) => {
-                            with_identity(serde_json::json!({ "kind": "file", "len": meta.len() }))
-                        }
+                    let meta = match std::fs::symlink_metadata(&path) {
+                        Ok(meta) => meta,
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            ok(serde_json::json!({ "kind": "missing", "len": 0 }))
+                            return ok(serde_json::json!({ "kind": "missing" }))
                         }
-                        Err(error) => Err(error),
+                        Err(error) => return Err(error),
+                    };
+                    let kind = if meta.is_dir() { "dir" } else { "file" };
+                    let mut body = serde_json::json!({ "kind": kind });
+                    // As the phone's bridge: a file's size and date, and the
+                    // document's URI, only when asked.
+                    if value["details"] == true && meta.is_file() {
+                        self.add_details(&mut body, &meta);
                     }
+                    if value["identity"] == true {
+                        body["identity"] = serde_json::json!(self.address(&path));
+                    }
+                    ok(body)
                 }
                 "mkdir" => match std::fs::create_dir(&path) {
                     Ok(()) => ok(serde_json::json!({})),
@@ -2275,7 +2352,11 @@ pub(crate) mod test_bridge {
                         Err(error) => Err(error),
                     }
                 }
-                "space" => ok(serde_json::json!({ "free": super::free_bytes(&self.base) })),
+                "space" => {
+                    let most = self.free_at_most.load(Ordering::Relaxed);
+                    let free = super::free_bytes(&self.base).map(|free| free.min(most));
+                    ok(serde_json::json!({ "free": free }))
+                }
                 "rebind" => {
                     let uri = value["uri"].as_str().unwrap_or("");
                     let Some(rel) = uri.strip_prefix("content://test/") else {
@@ -2301,8 +2382,8 @@ pub(crate) mod test_bridge {
                             "file"
                         };
                         let mut listed = serde_json::json!({ "name": name, "kind": node });
-                        if let Ok(meta) = entry.metadata() {
-                            listed["len"] = serde_json::json!(meta.len());
+                        if node == "file" {
+                            self.add_details(&mut listed, &entry.metadata()?);
                         }
                         entries.push(listed);
                     }
@@ -2704,8 +2785,8 @@ mod tests {
         );
     }
 
-    /// Like the phone's bridge: a stat answers what an earlier stat found,
-    /// until an operation misses, which makes every later stat ask again.
+    /// Like the phone's bridge: a stat of a kind answers what an earlier one
+    /// found, until an operation misses, which makes every later one ask again.
     struct RemembersFound {
         inner: TempBridge,
         found: Mutex<std::collections::HashMap<String, String>>,
@@ -2715,7 +2796,8 @@ mod tests {
         fn dispatch(&self, op: &str, payload: &str) -> std::io::Result<String> {
             let value: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
             let rel = value["rel"].as_str().unwrap_or("").to_string();
-            if op == "stat" {
+            let kind_only = op == "stat" && value["details"] != true;
+            if kind_only {
                 if let Some(answer) = self.found.lock().unwrap().get(&rel) {
                     return Ok(answer.clone());
                 }
@@ -2724,7 +2806,7 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
             if parsed["err"] == "not_found" {
                 self.found.lock().unwrap().clear();
-            } else if op == "stat" && parsed["kind"] != "missing" {
+            } else if kind_only && parsed["kind"] != "missing" {
                 self.found.lock().unwrap().insert(rel, answer.clone());
             }
             Ok(answer)

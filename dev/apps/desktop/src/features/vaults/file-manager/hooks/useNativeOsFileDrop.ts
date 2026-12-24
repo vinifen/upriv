@@ -10,11 +10,7 @@ export function useNativeOsFileDrop(options: {
   enabled?: boolean;
   getParentPath: () => string;
   isInternalDrag: () => boolean;
-  importOsDrop: (
-    parentPath: string,
-    snapshot: OsDropSnapshot,
-    opts?: { openFirstViewable?: boolean },
-  ) => void | Promise<void>;
+  importOsDrop: (parentPath: string, snapshot: OsDropSnapshot) => void | Promise<void>;
   onImported: () => void;
   onError: (error: unknown) => void;
 }): void {
@@ -36,7 +32,6 @@ export function useNativeOsFileDrop(options: {
         optionsRef.current.getParentPath(),
         optionsRef.current.importOsDrop,
         optionsRef.current.onError,
-        { openFirstViewable: true },
       );
       if (started) optionsRef.current.onImported();
     };

@@ -194,14 +194,24 @@ fn mtime_iso(meta: &fs::Metadata) -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string())
 }
 
-fn count_lines(path: &Path) -> io::Result<u32> {
-    let reader = BufReader::new(File::open(path)?);
+/// The lines `path` holds, counted by their ends: bytes a disk problem left
+/// that are no text never stop the log. A last line cut short counts too.
+pub(super) fn count_lines(path: &Path) -> io::Result<u32> {
+    let mut reader = BufReader::new(File::open(path)?);
     let mut count = 0_u32;
-    for line in reader.lines() {
-        line?;
-        count = count.saturating_add(1);
+    let mut last = b'\n';
+    loop {
+        let bytes = reader.fill_buf()?;
+        let Some(end) = bytes.last() else {
+            break;
+        };
+        last = *end;
+        let ends = bytes.iter().filter(|byte| **byte == b'\n').count();
+        count = count.saturating_add(u32::try_from(ends).unwrap_or(u32::MAX));
+        let read = bytes.len();
+        reader.consume(read);
     }
-    Ok(count)
+    Ok(count.saturating_add(u32::from(last != b'\n')))
 }
 
 fn cache_mtime(meta: &fs::Metadata) -> SystemTime {

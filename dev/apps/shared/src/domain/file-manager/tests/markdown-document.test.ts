@@ -392,6 +392,26 @@ describe("parseMarkdownNote document", () => {
     expect(toggleMarkdownTask(source, 1.5, false)).toBeNull();
   });
 
+  it.each([
+    ["marks", `${"*".repeat(1_000)}a${"*".repeat(1_000)}`],
+    ["quotes", `${"> ".repeat(300)}a`],
+    ["quotes past what the parser takes", `${">".repeat(20_000)}a`],
+  ])("shows a note with %s nested too deep as plain text", (_name, source) => {
+    expect(parseMarkdownNote(source)).toEqual({
+      document: {
+        status: "ok",
+        blocks: [{ type: "code", text: source, lang: null, secret: false }],
+        footnotes: [],
+      },
+      outline: { status: "unparsed", entries: [] },
+    });
+  });
+
+  it("draws the nesting of a note a person writes", () => {
+    const list = Array.from({ length: 20 }, (_, depth) => `${"  ".repeat(depth)}- item`).join("\n");
+    expect(parseMarkdownNote(list).outline.status).toBe("ok");
+  });
+
   it("refuses to parse an oversized note", () => {
     const model = parseMarkdownDocument("a".repeat(MARKDOWN_PREVIEW_MAX_CHARS + 1));
     expect(model).toEqual({ status: "too_large" });

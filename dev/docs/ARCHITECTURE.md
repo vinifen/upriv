@@ -83,7 +83,7 @@ The bridge is **code inside the same package** (same `.exe` or same APK) — not
 | Other children (Windows) | Electron starts PowerShell, reg, cmd, and Windows Terminal by full paths (`%SystemRoot%\System32`, Windows Terminal's app alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`), never by name, so a file in the launch folder or the vault's folder never runs in their place. Windows Terminal starts in System32 and gets the folder through `-d`, because Windows looks in a program's starting folder for the programs it starts by name; a folder whose path holds `;`, which Windows Terminal reads as the start of another command, opens in cmd. The daemon loads the WinFsp DLL by its full path (`bin\` of WinFsp's `InstallDir`, the folder Electron checks before it offers the installer) and loads any other DLL only from its own folder and System32 (`SetDefaultDllDirectories`). It links the C runtime statically |
 | Linux shell | `.deb` keeps `chrome-sandbox`; AppImage keeps Chromium's user-namespace sandbox when the kernel allows it and falls back to `--no-sandbox` only when restricted (e.g. Ubuntu 23.10+ AppArmor). Under `--no-sandbox`, Chromium's OS renderer sandbox is off and `webPreferences.sandbox: true` keeps only the sandboxed preload. The launcher wrapper (`scripts/afterPack.cjs`) sets the core file limit to 0 before it starts Electron, so a crash of Electron or the daemon leaves no core file |
 
-Vault crypto and disk I/O never run in the renderer. When vault RPCs ship, passwords pass main → daemon → `upriv-core` only.
+Vault crypto and disk I/O never run in the renderer. Passwords pass from the renderer through main and the daemon to `upriv-core`, in RAM only.
 
 #### Desktop bridge glossary
 
@@ -95,7 +95,7 @@ Vault crypto and disk I/O never run in the renderer. When vault RPCs ship, passw
 | `CORE_RPC_COMMANDS` | `@upriv/shared` | Rust ops the desktop renderer and mobile both call |
 | `MOBILE_ONLY_RPC_COMMANDS` | `@upriv/shared` | Rust ops only mobile calls (storage-access settings parse, import ingest) |
 | `SHELL_ONLY_RPC_COMMANDS` | `@upriv/shared` | Electron main only (`app_exit`, dialogs, reveal, terminal, WinFsp, FUSE, the third-party notices) |
-| `app_shutdown` | Electron main → daemon | Close open vaults and exit the daemon before SIGTERM. `now` runs Close now on each one. Absent from the renderer allowlist |
+| `app_shutdown` | Electron main → daemon | Close open vaults before the daemon exits. `now` runs Close now on each one. Absent from the renderer allowlist |
 | `RpcErrorBody` / `RpcError` | `@upriv/shared` (`core-rpc/errors.ts`) | Wire envelope + protocol codes |
 | `VAULT_ERROR_CODES` | `@upriv/shared` (`vault/errors/codes.ts`) | upriv-core domain wire codes (`snake_case`) |
 | `VAULT_ERROR_I18N_KEYS` / `vaultErrorI18nKey()` | `@upriv/shared` (`vault/errors/messages.ts`) | User UI: vault wire code → i18n |
@@ -124,7 +124,7 @@ Errors are **not** centralized. Each origin owns its map:
 | Form validation | `vault-create/validate.ts` | `vault-create/errorMessages.ts` |
 | Lifecycle pipeline (client) | `vault-lifecycle/errors/codes.ts` | `vault-lifecycle/errors/messages.ts` |
 
-**Lifecycle pipeline timeouts:** IPC/daemon RPC use ~30s defaults (`invoke.ts`, `daemon.ts`) — enough for `app_version`, not for open/close flush or **export `.7z`**. Those timeouts and subprocess kill **must** live in `upriv-core` when vault RPC lands; see SDD §8.2.2 (*Pipeline — erros e anti-travamento*).
+**Timeouts:** `CORE_RPC_TIMEOUT_MS` (`@upriv/shared`) holds the limit of every core method, `OPERATION_LIMIT_MS` (10 min) unless it names another; desktop `METHOD_TIMEOUT_MS` adds the shell-only ones. Work the person can stop and every close have none (`NO_DEADLINE_MS`): a job ends by itself or by Stop. See SDD §8.2.2.
 
 | App settings (client) | — | `app-settings/errorMessages.ts` |
 | File rename (client) | `file-tree/fileNameValidation.ts` | `file-tree/errorMessages.ts` |

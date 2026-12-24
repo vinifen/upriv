@@ -8,6 +8,7 @@ import {
   parsePasswordChangeResult,
   parseVaultKeyStatus,
   passwordChangeSpaceShort,
+  passwordChangeUnreadFile,
   passwordChangeToast,
   type PasswordChangeResult,
 } from "..";
@@ -137,6 +138,12 @@ describe("key change results", () => {
         keyCopiesUpdating: false,
       }),
     ).toEqual({ filesWaiting: 4, keyCopiesDue: true, keyCopiesUpdating: false });
+  });
+
+  it("reads the file the disk could not read, and nothing from other errors", () => {
+    const unread = new RpcError("password_change_file_unread", "unread", { path: "docs/a.txt" });
+    expect(passwordChangeUnreadFile(unread)).toBe("docs/a.txt");
+    expect(passwordChangeUnreadFile(new RpcError("wrong_password", "no"))).toBeNull();
   });
 
   it("reads the sizes of a refusal for lack of room, and nothing from other errors", () => {

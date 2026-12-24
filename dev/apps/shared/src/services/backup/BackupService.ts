@@ -34,9 +34,13 @@ export interface BackupService {
   deleteBackups(vaultId: string, input: BackupDeleteInput): Promise<BackupDeleteOutcome>;
   preview?(target: { id: string } | { row: number | null }): Promise<unknown>;
   /** The folders of this device's lists that Move offers, in the order a failover tries them. */
-  destinations?(id: string): Promise<BackupDestination[]>;
-  /** Move the backups named by `keys` into `destDir`, the `path` of one of `destinations`. */
-  move?(id: string, keys: string[], destDir: string, job: string): Promise<void>;
+  destinations(id: string): Promise<BackupDestination[]>;
+  /**
+   * Move the backups named by `keys` into `destDir`, the `path` of one of
+   * `destinations`, as the job `job`. Each goes on its own: one that fails or a
+   * stop (`job_stopped`) leaves the ones before it moved.
+   */
+  move(id: string, keys: readonly string[], destDir: string, job: string): Promise<void>;
   /** Pin a standard backup: it moves into Saves (`backup_save`). */
   save(vaultId: string, key: string): Promise<void>;
   /** Name a backup, which pins it, or take its name away (`""`). Returns it as it is now. */

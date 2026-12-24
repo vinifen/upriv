@@ -10,6 +10,12 @@ import { parseFenceInfo } from "./secretFence";
  */
 export const MARKDOWN_PREVIEW_MAX_CHARS = 256_000;
 
+/**
+ * Blocks and marks inside one another. No note a person writes comes near
+ * this; one made to does not reach the screen, which draws them one in another.
+ */
+const MARKDOWN_MAX_NESTING = 100;
+
 /** A fence language: letters, marks, and digits of any script, and `_+#.-`. */
 const FENCE_LANG = /^[\p{L}\p{M}\p{N}_+#.-]{1,32}$/u;
 
@@ -97,22 +103,19 @@ interface ParseCtx {
  * resource by being opened. Links survive only when {@link markdownLinkHref}
  * accepts them. Unknown node types are omitted.
  */
-type MarkdownTree = { tree: MdNode } | "too_large" | "unparsed";
-
-function readMarkdownTree(source: string): MarkdownTree {
-  if (source.length > MARKDOWN_PREVIEW_MAX_CHARS) return "too_large";
-  try {
-    return {
-      tree: asTree(
-        fromMarkdown(source, {
-          extensions: [gfm({ singleTilde: true })],
-          mdastExtensions: [gfmFromMarkdown()],
-        }),
-      ),
-    };
-  } catch {
-    return "unparsed";
+function readMarkdownTree(source: string): MdNode {
+  const tree = asTree(
+    fromMarkdown(source, {
+      extensions: [gfm({ singleTilde: true })],
+      mdastExtensions: [gfmFromMarkdown()],
+    }),
+  );
+  let level: MdNode[] = [tree];
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth > MARKDOWN_MAX_NESTING) throw new RangeError("markdown nested too deep");
+    level = level.flatMap((node) => node.children ?? []);
   }
+  return tree;
 }
 
 /** A note as Read view and the outline show it. */
@@ -123,11 +126,21 @@ export interface MarkdownNote {
 
 /** One parse for both, so a failure cannot disagree between them. */
 export function parseMarkdownNote(source: string): MarkdownNote {
-  const read = readMarkdownTree(source);
-  if (read === "too_large") {
+  if (source.length > MARKDOWN_PREVIEW_MAX_CHARS) {
     return { document: { status: "too_large" }, outline: { status: "ok", entries: [] } };
   }
-  if (read === "unparsed") {
+  try {
+    const tree = readMarkdownTree(source);
+    const ctx = collect(tree, source);
+    return {
+      document: {
+        status: "ok",
+        blocks: blocksFrom(tree.children, ctx),
+        footnotes: footnotesFrom(ctx),
+      },
+      outline: { status: "ok", entries: headingsFrom(tree, ctx) },
+    };
+  } catch {
     return {
       document: {
         status: "ok",
@@ -137,15 +150,6 @@ export function parseMarkdownNote(source: string): MarkdownNote {
       outline: { status: "unparsed", entries: [] },
     };
   }
-  const ctx = collect(read.tree, source);
-  return {
-    document: {
-      status: "ok",
-      blocks: blocksFrom(read.tree.children, ctx),
-      footnotes: footnotesFrom(ctx),
-    },
-    outline: { status: "ok", entries: headingsFrom(read.tree, ctx) },
-  };
 }
 
 /** Text of the notes a {@link MarkdownParser} keeps; always room for the latest one. */

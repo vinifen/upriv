@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { shownPath } from "@/components/folder-list";
 import { SettingsAccordionSection } from "@/components/settings";
 import { InfoFieldList } from "@/features/system/info/InfoFieldList";
 import { Button, ContentSkeleton, Modal } from "@/components/ui";
@@ -69,7 +70,7 @@ export function VaultInfoModal({
 
   const sections = useMemo(() => {
     if (!snapshot) return [];
-    return buildVaultInfoSections(snapshot, t, pipelineListStatus);
+    return buildVaultInfoSections(snapshot, t, pipelineListStatus, shownPath);
   }, [pipelineListStatus, snapshot, t]);
 
   if (!open || !vault) return null;

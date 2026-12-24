@@ -18,7 +18,6 @@ export function createDraftFromImportPackage(
 ): CreateVaultDraft {
   const draft = createEmptyCreateVaultDraft(existingOrders);
   const trimmedName = fileName.trim();
-  const path = options?.filePath?.trim() ?? "";
 
   return {
     ...draft,
@@ -26,7 +25,7 @@ export function createDraftFromImportPackage(
     importKind: "file",
     importShape: options?.shape ?? "file",
     importFileName: trimmedName,
-    importFilePath: path,
+    importFilePath: options?.filePath ?? "",
     displayName: "",
   };
 }

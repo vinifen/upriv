@@ -1,5 +1,5 @@
 import type { AppSettingsLoadResult, AppSettingsService } from "@upriv/shared";
-import { normalizeAppSettings } from "@upriv/shared";
+import { keepVaultSettingsOf, normalizeAppSettings } from "@upriv/shared";
 import {
   rpcDeviceRename,
   rpcFolderPathPreview,
@@ -21,6 +21,7 @@ export const desktopAppSettingsService: AppSettingsService = {
   previewPath: rpcFolderPathPreview,
   async load(): Promise<AppSettingsLoadResult> {
     const result = await rpcAppSettingsGet();
+    keepVaultSettingsOf(result.activation);
     return {
       settings: normalizeAppSettings(result.settings),
       onDisk: result.onDisk,

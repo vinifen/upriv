@@ -32,6 +32,7 @@ export function VaultChangeStorageFields({
   onChange,
   passwordFieldError,
   error,
+  onEnter,
 }: {
   vaultId: string;
   /** The copy in `config.toml`, which the screen starts from. */
@@ -43,6 +44,8 @@ export function VaultChangeStorageFields({
   /** Wrong password: shown under that field. */
   passwordFieldError?: string | null;
   error?: string | null;
+  /** Return in the password: the window's primary action. */
+  onEnter: () => void;
 }) {
   const { t } = useTranslation();
   const passwordRef = useOpeningFocus(fields.password);
@@ -73,6 +76,8 @@ export function VaultChangeStorageFields({
               disabled={blocked}
               invalid={Boolean(passwordFieldError)}
               onChangeText={(password) => onChange({ password })}
+              onSubmitEditing={onEnter}
+              returnKeyType="done"
               autoCapitalize="none"
               autoCorrect={false}
             />

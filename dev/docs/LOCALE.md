@@ -39,6 +39,10 @@ Upriv is a name: no locale translates it, and every text writes it Upriv (capita
 
 **Delete** erases data (`Excluir` or `Apagar`; `Eliminar` or `Borrar`). **Remove** takes something off a list or out of a place, and its files stay (`Remover` or `Tirar`; `Quitar`). No text uses one for the other.
 
+### Plain text
+
+A **plain-text** vault, folder, or export (adjective), **plain text** (noun). `texto puro` in Portuguese and `texto plano` in Spanish, never another word for it.
+
 ### Key naming
 
 - Dot-separated, lowercase: `vault.status.unlocked`, `action.lock`, `modal.backup.title`

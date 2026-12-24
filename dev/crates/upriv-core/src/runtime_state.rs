@@ -151,8 +151,10 @@ pub enum UnfinishedWork {
     DataFolderExport,
 }
 
-/// Identity captured from the open export and the directory containing it.
-/// Only local paths can use filesystem object numbers across a restart.
+/// What the file system says of an open file and of the folder it is in, as
+/// `[device, index, created]` each, kept to tell that file later from another
+/// at the same path ([`same_object`]). A file in a storage-access folder has
+/// no folder numbers.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PartialIdentity {
@@ -161,12 +163,6 @@ pub struct PartialIdentity {
 }
 
 impl PartialIdentity {
-    /// File evidence survives a rename. A backup's directory is never part
-    /// of its permanent identity.
-    pub(crate) fn file_key(&self) -> [u64; 3] {
-        self.file
-    }
-
     fn created(meta: &std::fs::Metadata) -> u64 {
         meta.created()
             .ok()
@@ -229,12 +225,15 @@ impl PartialIdentity {
         })
     }
 
+    /// The file is gone: its folder is the one it was written in, and holds
+    /// nothing at `path`.
     pub(crate) fn absent(&self, path: &Path) -> bool {
-        self.recoverable()
-            && Self::parent_of(path).ok() == Some(self.parent)
+        let same_folder =
+            || Self::parent_of(path).is_ok_and(|parent| same_object(parent, self.parent));
+        same_folder()
             && std::fs::symlink_metadata(path)
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            && Self::parent_of(path).ok() == Some(self.parent)
+            && same_folder()
     }
 
     // Android SAF can expose different device IDs for read-only and read-write
@@ -247,14 +246,29 @@ impl PartialIdentity {
         }
     }
 
+    /// The file at `path` is still this one.
     pub(crate) fn matches(&self, path: &Path) -> bool {
         paths::open_nofollow(path, Self::identity_mode(path))
-            .and_then(|file| Self::capture(path, &file))
-            .is_ok_and(|proof| proof == *self)
+            .is_ok_and(|file| self.is_of(path, &file))
     }
 
-    pub(crate) fn recoverable(&self) -> bool {
-        self.file[1] != 0 && self.file[2] != 0 && self.parent[1] != 0 && self.parent[2] != 0
+    /// `file`, open at `path`, is this one.
+    fn is_of(&self, path: &Path, file: &crate::host_fs::File) -> bool {
+        Self::capture(path, file).is_ok_and(|found| same_object(found.file, self.file))
+    }
+}
+
+/// Two readings of `[device, index, created]` at one path name the same file
+/// or folder. When it was created decides: a drive connected again gets
+/// another device number, and FAT and exFAT number a file anew whenever the
+/// system reads it from the drive again. Where the file system keeps no
+/// creation time, the index does, which such a file system keeps for good.
+fn same_object(a: [u64; 3], b: [u64; 3]) -> bool {
+    let ([_, a_index, a_created], [_, b_index, b_created]) = (a, b);
+    if a_created != 0 && b_created != 0 {
+        a_created == b_created
+    } else {
+        a_index == b_index && a_index != 0
     }
 }
 
@@ -515,7 +529,7 @@ impl UnfinishedFileRecord {
     pub(crate) fn matches_file(&self, path: &Path, file: &crate::host_fs::File) -> bool {
         self.identity
             .as_ref()
-            .is_some_and(|id| PartialIdentity::capture(path, file).as_ref().ok() == Some(id))
+            .is_some_and(|id| id.is_of(path, file))
     }
     pub(crate) fn owns(&self, path: &Path) -> bool {
         self.identity.as_ref().is_some_and(|id| id.matches(path))
@@ -1146,6 +1160,18 @@ mode = "encrypted"
 "#
         ))
         .expect("config")
+    }
+
+    /// A drive connected again gets another device number, and exFAT numbers
+    /// its files anew; a file system with no creation time keeps its index.
+    #[test]
+    fn a_file_is_known_by_its_creation_time_or_else_by_its_index() {
+        assert!(same_object([1, 10, 500], [2, 77, 500]));
+        assert!(!same_object([1, 10, 500], [1, 10, 501]));
+        assert!(same_object([1, 10, 0], [2, 10, 0]));
+        assert!(same_object([1, 10, 0], [2, 10, 500]));
+        assert!(!same_object([1, 10, 0], [1, 11, 0]));
+        assert!(!same_object([1, 0, 0], [1, 0, 0]));
     }
 
     #[test]

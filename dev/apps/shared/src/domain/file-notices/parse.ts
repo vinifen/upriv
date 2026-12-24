@@ -1,6 +1,11 @@
 import type { FileNotice, FileNoticeKind, NoticeFile } from "./types";
 
-const KINDS = new Set<FileNoticeKind>(["quarantined", "missing", "record_unreadable"]);
+const KINDS = new Set<FileNoticeKind>([
+  "quarantined",
+  "missing",
+  "record_unreadable",
+  "disk_error",
+]);
 const FILES = new Set<NoticeFile>([
   "settings",
   "config",
@@ -8,6 +13,7 @@ const FILES = new Set<NoticeFile>([
   "data_folder_list",
   "state",
   "persistence",
+  "blob",
 ]);
 
 function text(value: unknown): string | undefined {

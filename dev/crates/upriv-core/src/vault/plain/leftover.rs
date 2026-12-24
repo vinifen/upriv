@@ -1011,6 +1011,8 @@ mod tests {
     use crate::folder_list::unlocked::ensure_container;
     use crate::test_support::{data_folder_with, test_job_id, unlocked_rows, VaultSpec, FAST_KDF};
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
 
     fn plain_root() -> (tempfile::TempDir, DataFolder) {
         data_folder_with(&[VaultSpec::plain_text("notes", "Notes", 1)])
@@ -1455,6 +1457,58 @@ mod tests {
         crate::vault::fs_write_file(root, "notes", "/hello.txt", b"secret").unwrap();
         crate::plain_sync(root, "notes").unwrap();
         folder
+    }
+
+    /// Everything another app does to a file in a phone's folder reaches the
+    /// vault, an edit that keeps its size included, also where the storage
+    /// tells no date, and the folder goes with the close.
+    #[test]
+    fn a_phone_folder_saves_an_edit_that_keeps_the_size() {
+        let _mounted = crate::host_fs::test_bridge::MOUNT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for undated in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let bridge = crate::host_fs::test_bridge::TempBridge::new(tmp.path());
+            bridge.undated.store(undated, Ordering::Relaxed);
+            crate::host_fs::mount_bridge(Arc::new(bridge));
+            struct Unmount;
+            impl Drop for Unmount {
+                fn drop(&mut self) {
+                    crate::host_fs::unmount();
+                }
+            }
+            let _unmount = Unmount;
+            let logical = Path::new(crate::host_fs::SAF_DATA_FOLDER);
+            let root = crate::paths::initialize_data_folder(logical).unwrap();
+            let places = logical.join("places");
+            crate::host_fs::create_dir_all(&places).unwrap();
+            let config = own_folder_config("notes", "Notes", &places, true);
+            crate::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+            crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+            for name in ["list.txt", "kept.txt"] {
+                crate::vault::fs_write_file(&root, "notes", &format!("/{name}"), b"[ ] buy milk")
+                    .unwrap();
+            }
+            crate::plain_sync(&root, "notes").unwrap();
+
+            // Another app writes the file long enough after to have another date.
+            let edited = vault_folder(&tmp.path().join("places")).join("list.txt");
+            let file = std::fs::File::options().write(true).open(&edited).unwrap();
+            std::io::Write::write_all(&mut &file, b"[x] buy milk").unwrap();
+            file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(9))
+                .unwrap();
+            drop(file);
+
+            let closed = crate::close_vault(&root, "notes").unwrap();
+            assert_eq!(closed.plain.unwrap().kept, 0, "undated: {undated}");
+            assert!(!edited.exists());
+            crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+            let read = |name: &str| crate::vault::fs_read_file(&root, "notes", name).unwrap();
+            assert_eq!(read("/list.txt"), b"[x] buy milk", "undated: {undated}");
+            assert_eq!(read("/kept.txt"), b"[ ] buy milk");
+            crate::close_vault(&root, "notes").unwrap();
+        }
     }
 
     /// A plaintext vault of chosen files, open, with two files in `docs/` and

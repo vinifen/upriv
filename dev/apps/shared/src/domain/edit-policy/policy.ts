@@ -50,17 +50,20 @@ export const VAULT_CONFIG_EDIT_LOCKED_I18N = contract.lockedI18n as Partial<
 
 /** Targets core refuses (`plain_leftover`) until a leftover plaintext folder is removed. */
 const PLAIN_LEFTOVER_LOCKED: ReadonlySet<string> = new Set(contract.plainLeftoverLocked);
-/** Targets core refuses (`vault_config_busy`) while a backup export reads the vault's backups. */
-const BACKUP_EXPORT_LOCKED: ReadonlySet<string> = new Set(contract.backupExportLocked);
+/**
+ * Targets core refuses (`vault_config_busy`) while a backup export or a move
+ * works on the vault's backups.
+ */
+const BACKUP_COPY_LOCKED: ReadonlySet<string> = new Set(contract.backupCopyLocked);
 
 /**
  * Work beside the vault's status that holds some of its fields: a leftover
- * plaintext folder (`plainLeftoverLocked`) and a backup export of its backups
- * (`backupExportLocked`).
+ * plaintext folder (`plainLeftoverLocked`) and an export or a move of its
+ * backups (`backupCopyLocked`).
  */
 export interface VaultConfigEditHold {
   plainLeftover?: boolean;
-  backupExport?: boolean;
+  backupCopy?: boolean;
 }
 
 export function vaultConfigEditHold(
@@ -69,7 +72,7 @@ export function vaultConfigEditHold(
 ): VaultConfigEditHold {
   return {
     plainLeftover: row.plainLeftover === true,
-    backupExport: pipeline.backupExportVaultIds?.includes(row.id) === true,
+    backupCopy: pipeline.backupCopyVaultIds?.includes(row.id) === true,
   };
 }
 
@@ -78,8 +81,8 @@ function heldLockedI18nKey(target: string, hold: VaultConfigEditHold): I18nKey |
   if (hold.plainLeftover && PLAIN_LEFTOVER_LOCKED.has(target)) {
     return contract.plainLeftoverLockedI18n as I18nKey;
   }
-  if (hold.backupExport && BACKUP_EXPORT_LOCKED.has(target)) {
-    return contract.backupExportLockedI18n as I18nKey;
+  if (hold.backupCopy && BACKUP_COPY_LOCKED.has(target)) {
+    return contract.backupCopyLockedI18n as I18nKey;
   }
   return undefined;
 }

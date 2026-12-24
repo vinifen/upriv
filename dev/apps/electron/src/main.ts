@@ -272,7 +272,7 @@ async function resolveVaultMountOsPath(
     typeof resolved === "object" && resolved !== null
       ? (resolved as { osPath?: unknown; state?: unknown })
       : {};
-  const osPath = typeof record.osPath === "string" ? record.osPath.trim() : "";
+  const osPath = typeof record.osPath === "string" ? record.osPath : "";
   if (record.state !== "ready" || !osPath) {
     throw new Error("vault_mount_failed: the vault has no unlocked folder now");
   }
@@ -286,6 +286,16 @@ async function teardownDaemon(now: boolean): Promise<void> {
   setDaemonExitHandler(null);
   await stopDaemon(daemon, { now });
   daemon = null;
+}
+
+/**
+ * The system shuts down, restarts, or logs off: Close now. `preventDefault`
+ * asks it to wait for the vaults to close, and this app to leave, for as long
+ * as it allows.
+ */
+function quitForSystemShutdown(event: Electron.Event): void {
+  event.preventDefault();
+  void gracefulShutdown(0, true);
 }
 
 /**
@@ -555,10 +565,10 @@ async function createWindow(): Promise<void> {
     askToQuit();
   });
 
-  // Windows log-off or shutdown: the OS will not wait for a full close.
-  mainWindow.on("session-end", () => {
-    void gracefulShutdown(0, true);
-  });
+  // Windows asks first, and waits while the answer is no; a shutdown that
+  // someone forces only says it ends.
+  mainWindow.on("query-session-end", quitForSystemShutdown);
+  mainWindow.on("session-end", quitForSystemShutdown);
 
   // A renderer that is gone reports nothing more: its work would hold a quit
   // and keep the computer awake for good. `app_shutdown` stops what core still runs.
@@ -703,7 +713,7 @@ async function handleInvoke(
   }
 
   if (method === "reveal_os_path") {
-    const target = typeof params?.path === "string" ? params.path.trim() : "";
+    const target = typeof params?.path === "string" ? params.path : "";
     if (!isAbsoluteOsPath(target)) {
       throw new Error("open_path_failed: path must be absolute");
     }
@@ -907,10 +917,8 @@ app.whenReady().then(() => {
       );
     }
   });
-  // Linux and macOS shutdown: the OS will not wait for a full close.
-  powerMonitor.on("shutdown", () => {
-    void gracefulShutdown(0, true);
-  });
+  // Linux and macOS. Electron's types leave out the event it passes.
+  powerMonitor.on("shutdown", quitForSystemShutdown as () => void);
   if (process.platform === "win32") {
     app.setAppUserModelId("com.upriv.desktop");
   }
@@ -923,7 +931,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(isDev ? null : buildApplicationMenu());
   void createWindow().catch((error) => {
     console.error("failed to start Upriv", error);
-    app.exit(1);
+    void gracefulShutdown(1);
   });
 });
 
@@ -941,10 +949,11 @@ app.on("before-quit", (event) => {
   });
 });
 
-// The OS or a service manager ending the process will not wait: Close now.
-process.on("SIGTERM", () => {
-  void gracefulShutdown(0, true);
-});
+// The system or a service manager ends the process: Close now. A Linux
+// log-off sends both, one right after the other.
+for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => void gracefulShutdown(0, true));
+}
 
 if (isDev) {
   // Ctrl+C in the dev terminal quits the normal way.

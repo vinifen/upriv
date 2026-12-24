@@ -1,5 +1,5 @@
 import { isImportQueueSlotPath, isImportWalkPlaceholderPath } from "./pendingImport";
-import { isDescendantPath } from "./treeOps";
+import { isUnder } from "./treeOps";
 import { isTreeStatusRow, type ExplorerRow } from "./treeUtils";
 
 /**
@@ -24,13 +24,8 @@ export function rangeBetween(
  * under another one of them, which go with that folder.
  */
 export function topMostPaths(paths: readonly string[]): string[] {
-  const top: string[] = [];
-  for (const path of paths) {
-    if (top.includes(path)) continue;
-    if (paths.some((other) => other !== path && isDescendantPath(other, path))) continue;
-    top.push(path);
-  }
-  return top;
+  const all = new Set(paths);
+  return [...all].filter((path) => !isUnder(all, path));
 }
 
 /**

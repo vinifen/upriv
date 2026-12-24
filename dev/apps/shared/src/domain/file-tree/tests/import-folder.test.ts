@@ -145,12 +145,12 @@ describe("folder import name policy", () => {
     ]);
   });
 
-  it("rebuilds a Windows backslash tree instead of flattening it into one name", async () => {
+  it("imports a name with a backslash as one file, not as folders", async () => {
     const { paths, skipped } = await importRelativeTree([
-      { relativePath: "Viagem  2026\\fotos\\praia.jpg", content: "img" },
+      { relativePath: "Viagem  2026/fotos\\praia.jpg", content: "img" },
     ]);
     expect(skipped).toBe(0);
-    expect(paths).toEqual(["/Viagem  2026/fotos/praia.jpg"]);
+    expect(paths).toEqual(["/Viagem  2026/fotos_praia.jpg"]);
   });
 
   it("refuses a name a person types that a system cannot hold", () => {
@@ -182,6 +182,7 @@ describe("sourceFolderOf", () => {
   it("is the folder a file chosen alone sits in", () => {
     expect(sourceFolderOf("/home/a/x.jpg", "x.jpg")).toBe("/home/a");
     expect(sourceFolderOf("C:\\Users\\a\\x.jpg", "x.jpg")).toBe("C:\\Users\\a");
+    expect(sourceFolderOf("/home/a/x\\y.jpg", "x\\y.jpg")).toBe("/home/a");
   });
 
   it("keeps a drive's or the system's root", () => {

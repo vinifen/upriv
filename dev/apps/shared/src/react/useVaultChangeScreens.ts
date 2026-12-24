@@ -21,6 +21,7 @@ import {
   PASSWORD_CHANGE_PROGRESS_STAGES,
   PASSWORD_FINISH_PROGRESS_STAGES,
   passwordChangeSpaceShort,
+  passwordChangeUnreadFile,
   STORAGE_CHANGE_PROGRESS_STAGES,
   type ChangeKdfFieldsState,
   type ChangePasswordFieldsState,
@@ -262,6 +263,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
       const current = latest.current;
       if (error !== null) {
         const space = passwordChangeSpaceShort(error);
+        const unread = passwordChangeUnreadFile(error);
         // The new effort of an Unlock effort change is the person's to lower.
         const ram = insufficientRamText(error, current.t, { lower: changeArea === "kdf" });
         setFailure({
@@ -272,7 +274,9 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
                 needed: formatBytes(space.needed),
                 available: formatBytes(space.available),
               })
-            : (ram ?? current.t(current.errorKey(error))),
+            : unread
+              ? current.t("vault.change_password.file_unread", { name: unread })
+              : (ram ?? current.t(current.errorKey(error))),
           onPasswordField: errorOnPasswordField(errorDisplayI18nKey(error)),
         });
         return;

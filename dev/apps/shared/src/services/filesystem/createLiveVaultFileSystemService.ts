@@ -1,4 +1,6 @@
 import {
+  FileNotTextError,
+  FilePreviewTooLargeError,
   isJobStopped,
   isRpcError,
   imageDataUrlFromBase64,
@@ -35,13 +37,6 @@ export const VAULT_FS_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
 /** A whole number of 3-byte groups, so the base64 of consecutive reads joins into one. */
 const VAULT_FS_JOINABLE_CHUNK_BYTES =
   VAULT_FS_INLINE_CHUNK_BYTES - (VAULT_FS_INLINE_CHUNK_BYTES % 3);
-
-export class FilePreviewTooLargeError extends Error {
-  constructor() {
-    super("preview_too_large");
-    this.name = "FilePreviewTooLargeError";
-  }
-}
 
 export interface LiveVaultFileSystemRpc {
   list(id: string, paths: readonly string[]): Promise<unknown>;
@@ -129,21 +124,16 @@ function b64ByteLength(b64: string): number {
   return (b64.length / 4) * 3 - padding;
 }
 
-function dataUrlPayload(content: string): string | null {
-  const match = /^data:[^;]+;base64,(.+)$/s.exec(content.trim());
-  return match?.[1] ?? null;
-}
-
-function bytesForWrite(path: string, content: string): Uint8Array {
-  const fromDataUrl = dataUrlPayload(content);
-  if (fromDataUrl) return b64ToBytes(fromDataUrl);
-  if (vaultFileLanguageFromPath(path) === "image") return b64ToBytes(content);
-  return new TextEncoder().encode(content);
-}
-
 function textFromBytes(path: string, bytes: Uint8Array): VaultFileContent {
-  // Keep a leading BOM. fatal refuses bytes that are not UTF-8 instead of writing U+FFFD later.
-  const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  // A zero byte is in no text: UTF-16, and the files of most programs, hold some.
+  if (bytes.includes(0)) throw new FileNotTextError();
+  let content: string;
+  try {
+    // Keep a leading BOM. fatal refuses bytes that are not UTF-8 instead of writing U+FFFD later.
+    content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new FileNotTextError();
+  }
   return { language: vaultFileLanguageFromPath(path), content };
 }
 
@@ -237,7 +227,7 @@ async function writeAllBytes(
   path: string,
   bytes: Uint8Array,
 ): Promise<number> {
-  // Only bytesForWrite transfers ownership. Imported sources may lend views.
+  // Only setFileContent transfers ownership. Imported sources may lend views.
   try {
     return await writeAllBytesFromSource(rpc, id, path, {
       size: bytes.byteLength,
@@ -360,7 +350,7 @@ export function createLiveVaultFileSystemService(
     },
 
     async setFileContent(vaultId, path, content) {
-      return writeAllBytes(rpc, vaultId, path, bytesForWrite(path, content));
+      return writeAllBytes(rpc, vaultId, path, new TextEncoder().encode(content));
     },
 
     async createFile(vaultId, parentPath, baseName) {
@@ -369,17 +359,6 @@ export function createLiveVaultFileSystemService(
         return created.path;
       } catch {
         return null;
-      }
-    },
-
-    async importFile(vaultId, parentPath, fileName, content) {
-      const created = await rpc.createFile(vaultId, parentPath, fileName);
-      try {
-        await writeAllBytes(rpc, vaultId, created.path, bytesForWrite(created.path, content));
-        return created.path;
-      } catch (error) {
-        await rpc.delete(vaultId, [created.path]).catch(() => undefined);
-        throw error;
       }
     },
 

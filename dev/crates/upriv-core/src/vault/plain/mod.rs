@@ -214,8 +214,8 @@ pub struct PlainTotals {
     pub removed: u32,
 }
 
-/// `vault_plain_status`.
-#[derive(Debug, Clone, Serialize)]
+/// `vault_plain_status`. Empty while the open vault has no folder yet.
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlainStatus {
     pub folder: String,
@@ -923,20 +923,24 @@ fn plain_vault_dir(root: &DataFolder, vault_id: &str) -> Result<PathBuf> {
 }
 
 /// `vault_plain_sync`: one immediate two-way pass now, for an explicit
-/// explorer refresh or a phone app returning to the foreground.
+/// explorer refresh or a phone app returning to the foreground. An open vault
+/// with no folder, such as one whose folder waits for the person's yes, has
+/// nothing to pass over.
 pub fn plain_sync(root: &DataFolder, vault_id: &str) -> Result<PlainSyncReport> {
-    let vault_dir = plain_vault_dir(root, vault_id)?;
+    let vault_dir = root.vault_dir(vault_id)?;
+    if !with_open_session(&vault_dir, |session| Ok(session.plain.is_some()))? {
+        return Ok(PlainSyncReport::default());
+    }
     worker::run_now(&vault_dir, vault_id, sync::PassMode::Immediate)
 }
 
 /// `vault_plain_status`: the open folder and how syncing went.
 pub fn plain_status(root: &DataFolder, vault_id: &str) -> Result<PlainStatus> {
-    let vault_dir = plain_vault_dir(root, vault_id)?;
+    let vault_dir = root.vault_dir(vault_id)?;
     with_open_session(&vault_dir, |session| {
-        let plain = session
-            .plain
-            .as_ref()
-            .ok_or_else(|| UprivError::VaultNotOpen(vault_id.to_string()))?;
+        let Some(plain) = session.plain.as_ref() else {
+            return Ok(PlainStatus::default());
+        };
         Ok(PlainStatus {
             folder: plain.folder.display().to_string(),
             since: plain.since.clone(),

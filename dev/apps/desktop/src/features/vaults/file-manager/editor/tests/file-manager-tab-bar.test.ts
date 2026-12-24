@@ -25,7 +25,7 @@ function workspaceWith(tabs: string[], dirty: string[] = []): VaultWorkspaceStat
     openTabs: tabs,
     activeTabPath: tabs[0] ?? null,
     dirtyPaths: dirty,
-    editorDrafts: Object.fromEntries(dirty.map((path) => [path, "draft"])),
+    editorDrafts: Object.fromEntries(dirty.map((path) => [path, { text: "draft", base: "" }])),
   };
 }
 

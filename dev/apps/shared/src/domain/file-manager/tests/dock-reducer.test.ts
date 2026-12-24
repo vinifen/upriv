@@ -167,7 +167,7 @@ describe("fileManagerReducer", () => {
     state = fileManagerReducer(state, {
       type: "workspace",
       vaultId: "notes",
-      action: { type: "set_editor_draft", path: "/a.md", content: "edited" },
+      action: { type: "set_editor_draft", path: "/a.md", content: "edited", base: "" },
     });
     state = fileManagerReducer(state, {
       type: "workspace",

@@ -721,6 +721,10 @@ export function createMobileMockServices(): AppServices {
         if (!renamed) throw new RpcError("backup_not_found", "mock: no such backup");
         return renamed;
       },
+      async destinations() {
+        return [];
+      },
+      async move() {},
       async forgetFolder() {},
       async saveNow(vaultId) {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, "");

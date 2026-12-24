@@ -532,7 +532,6 @@ function ViewerDropZone({ fm, children }: { fm: FileManagerApi; children: ReactN
       osFileImportParentPath(fm.nodeAt, fm.workspace),
       fm.importOsDrop,
       fm.showError,
-      { openFirstViewable: true },
     );
     fm.dispatch({ type: "set_drag", source: null, target: null });
   };
@@ -997,7 +996,12 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
               copyText={fm.copyText}
               onCopyFailed={() => fm.showToast(t("modal.file_manager.markdown.copy_failed"))}
               onChange={(next) =>
-                dispatch({ type: "set_editor_draft", path: activeTabPath, content: next })
+                dispatch({
+                  type: "set_editor_draft",
+                  path: activeTabPath,
+                  content: next,
+                  base: content,
+                })
               }
             />
           ) : (
@@ -1015,7 +1019,12 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
               onScroll={updateCodeActiveHeading}
               onSelect={handleCodeCaretChange}
               onChange={(next) =>
-                dispatch({ type: "set_editor_draft", path: activeTabPath, content: next })
+                dispatch({
+                  type: "set_editor_draft",
+                  path: activeTabPath,
+                  content: next,
+                  base: content,
+                })
               }
             />
           )}

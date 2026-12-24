@@ -187,6 +187,18 @@ export function kdfChangeToast(
   return lines.join(" ");
 }
 
+/**
+ * The name of the file a `password_change_file_unread` refusal stopped at; null
+ * for any other error.
+ */
+export function passwordChangeUnreadFile(error: unknown): string | null {
+  if (!isRpcError(error) || error.code !== VAULT_ERROR_CODES.PASSWORD_CHANGE_FILE_UNREAD) {
+    return null;
+  }
+  const { path } = body(error.details);
+  return typeof path === "string" && path !== "" ? path : null;
+}
+
 /** The sizes of a `password_change_space_short` refusal; null for any other error. */
 export function passwordChangeSpaceShort(error: unknown): PasswordChangeSpace | null {
   if (!isRpcError(error) || error.code !== VAULT_ERROR_CODES.PASSWORD_CHANGE_SPACE_SHORT) {

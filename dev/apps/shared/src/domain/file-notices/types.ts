@@ -11,16 +11,23 @@ export type NoticeFile =
   /** `.upriv/state.json`. */
   | "state"
   /** A vault's `persistence.json`. */
-  | "persistence";
+  | "persistence"
+  /** An encrypted file of a vault's `store/data/`. */
+  | "blob";
 
-/** What core did on its own to a file it could not read. */
+/** What core found in a file it could not read, and what it did on its own. */
 export type FileNoticeKind =
   /** The file did not parse and was renamed aside (`renamedTo`). */
   | "quarantined"
   /** The file was missing and was written again with its defaults. */
   | "missing"
   /** A record of unfinished work in `state.json` did not read; it stays as it is. */
-  | "record_unreadable";
+  | "record_unreadable"
+  /**
+   * The disk could not read part of a vault's encrypted files; a copy or a
+   * backup kept the rest.
+   */
+  | "disk_error";
 
 /**
  * One notice, carried once by `data_folder_resolve` or `vault_list`

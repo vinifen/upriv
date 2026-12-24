@@ -65,7 +65,7 @@ const vaultStatusI18nKey = {
 /** Why Delete waits (`vaultDeleteHold`): the Delete vault window's line and its toast. */
 export const VAULT_DELETE_HOLD_I18N_KEY = {
   busy: "modal.delete_vault.hold.busy",
-  backup_export: "modal.delete_vault.hold.backup_export",
+  backup_copy: "modal.delete_vault.hold.backup_copy",
 } as const satisfies Record<VaultDeleteHold, I18nKey>;
 
 /** What the row itself says beside its status. */

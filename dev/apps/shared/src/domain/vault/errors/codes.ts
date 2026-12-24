@@ -39,6 +39,12 @@ export const VAULT_ERROR_CODES = {
    */
   INSUFFICIENT_RAM_IMPORT: "insufficient_ram_import",
   VAULT_STORE_INVALID: "vault_store_invalid",
+  /**
+   * Work on this open vault panicked in core, so its session is not used
+   * again. The close that answers this ended it with nothing saved: the vault
+   * is in recovery.
+   */
+  VAULT_SESSION_BROKEN: "vault_session_broken",
   /** A group change core refuses as it is: the window reads the groups again. */
   GROUPS_INVALID: "vault_groups_invalid",
   GROUP_NOT_FOUND: "vault_group_not_found",
@@ -85,6 +91,11 @@ export const VAULT_ERROR_CODES = {
    * margin (`details.needed`, `details.available`).
    */
   PASSWORD_CHANGE_SPACE_SHORT: "password_change_space_short",
+  /**
+   * The disk could not read a file (`details.path`), so a password change or
+   * Finish stopped before it rewrote it.
+   */
+  PASSWORD_CHANGE_FILE_UNREAD: "password_change_file_unread",
   /** The vault is being deleted, or a delete of it did not finish. */
   VAULT_DELETING: "vault_deleting",
   /** An import has not finished the vault: still filling it, or the launch sweep removes it. */
@@ -143,6 +154,10 @@ export const VAULT_ERROR_CODES = {
   ACCOUNT_FOLDER_UNKNOWN: "account_folder_unknown",
   /** A vault export or the data-folder export chose a folder inside a `.upriv`. */
   EXPORT_DESTINATION_RESERVED: "export_destination_reserved",
+  /** The drive of the folder an export goes to has no room for its file. */
+  EXPORT_SPACE_SHORT: "export_space_short",
+  /** That drive's file system holds no file as large as the export (FAT32 stops at 4 GiB). */
+  EXPORT_FILE_TOO_LARGE: "export_file_too_large",
   /** Delete or pin of a backup a copy is reading (a backup export, a create from a backup). */
   BACKUP_IN_USE: "backup_in_use",
   /** A folder list change core cannot apply as it is (a row number or a selection it does not know). */
