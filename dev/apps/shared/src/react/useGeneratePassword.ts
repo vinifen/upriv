@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { findPasswordWeaknesses } from "../domain";
+import { findPasswordWeakness } from "../domain";
 import type { VaultSecurityService } from "../services/vault-security/VaultSecurityService";
 
 const MAX_ATTEMPTS = 4;
@@ -8,7 +8,7 @@ export interface UseGeneratePasswordOptions {
   /** Backing service (`password_generate`); `null` hides/disables generation. */
   vaultSecurity: Pick<VaultSecurityService, "generatePassword"> | null;
   length: number;
-  /** Public text checked by `findPasswordWeaknesses` (e.g. vault display name). */
+  /** Public text checked by `findPasswordWeakness` (e.g. vault display name). */
   vaultText?: readonly string[];
   /** Existing password to stay distinct from (current password or vault password). */
   avoidPassword?: string;
@@ -17,7 +17,7 @@ export interface UseGeneratePasswordOptions {
 
 /**
  * Generates a random password via `upriv-core` (`password_generate`), making
- * up to 4 attempts if a rare random draw trips `findPasswordWeaknesses`
+ * up to 4 attempts if a rare random draw trips `findPasswordWeakness`
  * against the vault's public text or current password.
  */
 export function useGeneratePassword({
@@ -72,7 +72,7 @@ export function useGeneratePassword({
           chosen = candidate;
           if (
             candidate !== avoid &&
-            findPasswordWeaknesses(candidate, checkedVaultText, avoid).length === 0
+            findPasswordWeakness(candidate, checkedVaultText, avoid) === null
           ) {
             break;
           }

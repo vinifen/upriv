@@ -208,6 +208,67 @@ function renderSection(
   }
 }
 
+type VaultListConfig = Pick<VaultSettingsConfig["vault"], "order" | "hidden">;
+
+/** The vault's place in the list: vault settings and the create wizard. */
+export function VaultListFields({
+  config,
+  onChange,
+  hiddenLockedHint = null,
+}: {
+  config: VaultListConfig;
+  onChange: (patch: Partial<VaultListConfig>) => void;
+  /** Why Hide this vault cannot change now; `null` when it can. */
+  hiddenLockedHint?: string | null;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <View style={styles.fields}>
+      <FieldLabel>{t("modal.settings.field.vault.order")}</FieldLabel>
+      <FieldHint>{t("modal.settings.field.vault.order_help")}</FieldHint>
+      <IntegerInput min={0} value={config.order} onChange={(order) => onChange({ order })} />
+      <SwitchRow
+        label={t("modal.settings.field.vault.hidden")}
+        hint={hiddenLockedHint ?? t("modal.settings.field.vault.hidden_help")}
+        value={config.hidden}
+        disabled={hiddenLockedHint !== null}
+        onValueChange={(hidden) => onChange({ hidden })}
+      />
+    </View>
+  );
+}
+
+/** What the vault's file manager asks before: vault settings and the create wizard. */
+export function VaultFileManagerFields({
+  fileManager,
+  onFileManagerChange,
+}: {
+  fileManager: VaultSettingsConfig["file_manager"];
+  onFileManagerChange: (patch: Partial<VaultSettingsConfig["file_manager"]>) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <View style={styles.fields}>
+      <SwitchRow
+        label={t("modal.settings.field.file_manager.confirm_delete")}
+        hint={t("modal.settings.field.file_manager.confirm_delete_help")}
+        value={fileManager.confirm_delete}
+        onValueChange={(confirm_delete) => onFileManagerChange({ confirm_delete })}
+      />
+      <SwitchRow
+        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
+        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
+        value={fileManager.confirm_suspicious_links}
+        onValueChange={(confirm_suspicious_links) =>
+          onFileManagerChange({ confirm_suspicious_links })
+        }
+      />
+    </View>
+  );
+}
+
 function VaultSection({
   config,
   onChange,
@@ -275,34 +336,14 @@ function VaultSection({
           </View>
         </View>
       ) : null}
-      <FieldLabel>{t("modal.settings.field.vault.order")}</FieldLabel>
-      <FieldHint>{t("modal.settings.field.vault.order_help")}</FieldHint>
-      <IntegerInput min={0} value={config.order} onChange={(order) => onChange({ order })} />
-      <SwitchRow
-        label={t("modal.settings.field.vault.hidden")}
-        hint={
-          hiddenLocked
-            ? t("modal.settings.field.vault.hidden_locked_by_group")
-            : t("modal.settings.field.vault.hidden_help")
-        }
-        value={config.hidden || hiddenLocked}
-        disabled={hiddenLocked}
-        onValueChange={(hidden) => onChange({ hidden })}
-      />
-      <SwitchRow
-        label={t("modal.settings.field.file_manager.confirm_delete")}
-        hint={t("modal.settings.field.file_manager.confirm_delete_help")}
-        value={fileManager.confirm_delete}
-        onValueChange={(confirm_delete) => onFileManagerChange({ confirm_delete })}
-      />
-      <SwitchRow
-        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
-        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
-        value={fileManager.confirm_suspicious_links}
-        onValueChange={(confirm_suspicious_links) =>
-          onFileManagerChange({ confirm_suspicious_links })
+      <VaultListFields
+        config={{ order: config.order, hidden: config.hidden || hiddenLocked }}
+        onChange={onChange}
+        hiddenLockedHint={
+          hiddenLocked ? t("modal.settings.field.vault.hidden_locked_by_group") : null
         }
       />
+      <VaultFileManagerFields fileManager={fileManager} onFileManagerChange={onFileManagerChange} />
     </View>
   );
 }
@@ -612,7 +653,6 @@ export function VaultSettingsGroupSection({
   ];
   return (
     <View style={styles.fields}>
-      <FieldHint>{t("modal.settings.field.group.new_name_help")}</FieldHint>
       <Select
         label={t("vault.group.assignment.section")}
         value={creating ? "" : selectedGroupId}
@@ -630,7 +670,7 @@ export function VaultSettingsGroupSection({
         placeholder={t("vault.group.create.name_label")}
       />
       <DisplayNameFieldError name={newGroupName} allowEmpty />
-      <FieldHint>{t("vault.create.group_create_help")}</FieldHint>
+      <FieldHint>{t("modal.settings.field.group.new_name_help")}</FieldHint>
     </View>
   );
 }

@@ -8,6 +8,7 @@ import type { JobProgress, JobProgressCopy } from "../jobs/progress";
 import { isLifecyclePasswordPresent } from "../vault-create/validate";
 import { isContentUri } from "../folder-lists";
 import { exportFolderIssue, type ExportFolderIssue } from "../export-folder";
+import { PASSWORD_WEAKNESS_I18N_KEYS, type PasswordWeakness } from "../password-weakness";
 
 export type VaultExportFormat = "store_zip" | "seven_zip" | "plain_zip";
 
@@ -128,6 +129,46 @@ export function sevenZipProtection(
 ): Pick<VaultExportRequest, "archivePassword" | "archiveUnencrypted"> {
   if (fields.choice === "none") return { archiveUnencrypted: true };
   return { archivePassword: fields.choice === "own" ? fields.password : vaultPassword };
+}
+
+/**
+ * Why the export the person set up is insecure, so Export asks for a second
+ * press: a file with no encryption, or a `.7z` whose password is weak. `null`
+ * when it is not; a store zip says nothing of the vault's own password.
+ */
+export function vaultExportRiskKey(
+  format: VaultExportFormat,
+  archiveChoice: SevenZipPasswordFields["choice"],
+  /** Of the password the `.7z` takes. */
+  archiveWeakness: PasswordWeakness | null,
+): I18nKey | null {
+  if (format === "store_zip") return null;
+  if (format === "plain_zip" || archiveChoice === "none") {
+    return "vault.export.dialog.unencrypted_confirm";
+  }
+  return archiveWeakness ? PASSWORD_WEAKNESS_I18N_KEYS[archiveWeakness] : null;
+}
+
+/**
+ * What an export option's More options says on its header, so a choice worth
+ * knowing shows while the section is closed: the backups a store zip takes, or
+ * that a `.7z` with a password leaves its file names readable.
+ */
+export function vaultExportOptionsSummaryKey(
+  format: VaultExportFormat,
+  backups: VaultExportInclude["backups"],
+  archiveChoice: SevenZipPasswordFields["choice"],
+  encryptFileNames: boolean,
+): I18nKey | null {
+  if (format === "store_zip") {
+    if (backups === "none") return "backup.scope.none";
+    return backups === "all" || backups === "available_all"
+      ? "backup.scope.all"
+      : "backup.scope.active";
+  }
+  return format === "seven_zip" && archiveChoice !== "none" && !encryptFileNames
+    ? "vault.export.dialog.names_readable"
+    : null;
 }
 
 /**

@@ -9,8 +9,7 @@ export type CreateVaultErrorField =
   | "group"
   | "groupName"
   | "unlockedFolder"
-  | "backupFolder"
-  | "storage";
+  | "backupFolder";
 
 const FIELD_CODES: Record<CreateVaultErrorField, readonly CreateVaultValidationCode[]> = {
   source: [
@@ -32,7 +31,6 @@ const FIELD_CODES: Record<CreateVaultErrorField, readonly CreateVaultValidationC
   passwordConfirm: ["password_mismatch"],
   group: ["group_missing"],
   groupName: ["group_name_empty", "group_name_too_long", "group_name_invalid"],
-  storage: [],
   unlockedFolder: ["unlocked_folder_row_invalid", "unlocked_folder_unchosen"],
   backupFolder: ["backup_folder_row_invalid"],
 };

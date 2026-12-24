@@ -1,8 +1,10 @@
+import { NO_VAULT_GROUPS, type VaultGroup } from "../vault-groups";
 import { kdfCostFromChoice, normalizeVaultSettingsConfig } from "../vault-settings";
 import { normalizeStoredName } from "../format/storedName";
 import { displayNameToVaultId } from "../vault/displayName";
 import { createVaultMakesNewStore } from "./importKind";
 import type { CreateVaultDraft, CreateVaultGroupAssignment, CreateVaultResult } from "./types";
+import { createVaultVisibility } from "./visibility";
 
 export function resolveCreateVaultGroupAssignment(
   draft: CreateVaultDraft,
@@ -19,6 +21,7 @@ export function resolveCreateVaultGroupAssignment(
 export function buildCreateVaultResult(
   draft: CreateVaultDraft,
   existingIds: readonly string[],
+  groups: readonly VaultGroup[] = NO_VAULT_GROUPS,
 ): CreateVaultResult {
   const vaultId = displayNameToVaultId(draft.displayName, existingIds);
   const displayName = normalizeStoredName(draft.displayName);
@@ -28,7 +31,7 @@ export function buildCreateVaultResult(
       id: vaultId,
       display_name: displayName,
       order: draft.order,
-      hidden: draft.hidden,
+      hidden: createVaultVisibility(draft, groups).hidden,
     },
     storage: { ...draft.storage },
     unlocked_folder: { ...draft.unlocked_folder },

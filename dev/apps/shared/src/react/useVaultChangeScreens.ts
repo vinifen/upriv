@@ -59,6 +59,8 @@ export interface VaultChangeScreen {
   progressStages: readonly JobProgressStage[];
   /** The footer action's label. */
   labelKey: I18nKey;
+  /** Its label while it waits for the second press. */
+  confirmLabelKey: I18nKey;
   /** The footer's line while the action waits for its confirmation. */
   confirmKey: I18nKey;
   /** Starts the change; a change of this kind running elsewhere is a toast. */
@@ -356,6 +358,9 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
       : passwordJob
         ? "vault.change_password.submitting"
         : "vault.change_password.submit",
+    confirmLabelKey: finishing
+      ? "modal.settings.finish_confirm_action"
+      : "modal.settings.change_confirm_action",
     confirmKey: finishing
       ? "modal.settings.area.password_finish_confirm"
       : "modal.settings.area.password_save_confirm",
@@ -419,6 +424,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     job: kdfJob,
     progressStages: KDF_CHANGE_PROGRESS_STAGES,
     labelKey: kdfJob ? "vault.change_kdf.submitting" : "vault.change_kdf.submit",
+    confirmLabelKey: "modal.settings.change_confirm_action",
     confirmKey: "modal.settings.area.kdf_save_confirm",
     submit: () => {
       const current = latest.current;
@@ -466,6 +472,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     job: storageJob,
     progressStages: STORAGE_CHANGE_PROGRESS_STAGES,
     labelKey: storageJob ? "vault.change_storage.submitting" : "vault.change_storage.submit",
+    confirmLabelKey: "modal.settings.change_confirm_action",
     confirmKey: "modal.settings.area.storage_save_confirm",
     submit: () => {
       const current = latest.current;

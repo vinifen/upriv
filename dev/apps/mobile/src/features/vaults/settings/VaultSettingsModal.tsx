@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import {
+  PASSWORD_WEAKNESS_I18N_KEYS,
+  ROW_ARM_CONFIRM_AFTER_MS,
   type ChangeVaultPasswordInput,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   vaultPublicText,
@@ -54,7 +56,7 @@ import {
 } from "@/components/ui";
 import {
   useOperationLimit,
-  usePasswordWeaknesses,
+  usePasswordWeakness,
   useVaultChangeScreens,
   type KdfChangeJob,
   type KdfChangeOutcome,
@@ -201,6 +203,7 @@ export function VaultSettingsModal({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
+  const saveConfirmAtRef = useRef(0);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [selectedGroupId, setSelectedGroupId] = useState("");
@@ -345,7 +348,7 @@ export function VaultSettingsModal({
     () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
     [vault?.displayName],
   );
-  const passwordWeaknesses = usePasswordWeaknesses(
+  const passwordWeakness = usePasswordWeakness(
     passwordScreen.fields.newPassword,
     vaultText,
     passwordScreen.fields.currentPassword,
@@ -738,6 +741,7 @@ export function VaultSettingsModal({
       if (validation) return;
     }
     dismissFooterConfirm();
+    saveConfirmAtRef.current = Date.now();
     setSaveConfirmOpen(true);
   };
 
@@ -754,6 +758,8 @@ export function VaultSettingsModal({
       void persistGroupAssignment();
       return;
     }
+    // The second half of a double press is no confirmation.
+    if (Date.now() - saveConfirmAtRef.current < ROW_ARM_CONFIRM_AFTER_MS) return;
     changes.active?.submit();
   };
 
@@ -770,7 +776,7 @@ export function VaultSettingsModal({
   const saveFailure = pendingHere ? (pendingSave?.failure ?? null) : null;
 
   const saveLabel = changeScreen
-    ? t(changeScreen.labelKey)
+    ? t(saveConfirmOpen ? changeScreen.confirmLabelKey : changeScreen.labelKey)
     : saveConfirmOpen
       ? t("modal.settings.save_confirm_action")
       : t("modal.settings.save");
@@ -803,6 +809,8 @@ export function VaultSettingsModal({
     : activeArea === "group"
       ? t("modal.settings.area.group_save_confirm")
       : t("modal.settings.save_confirm");
+  /** What the confirmation says of the new password; the password screen's only. */
+  const confirmWeakness = activeArea === "password" ? passwordWeakness : null;
 
   const footer = (
     <View style={styles.footerCol}>
@@ -810,7 +818,14 @@ export function VaultSettingsModal({
         {discardConfirmOpen ? (
           <Text style={typography.bodyMuted}>{t("modal.settings.discard_confirm")}</Text>
         ) : saveConfirmOpen ? (
-          <Text style={typography.bodyMuted}>{confirmCopy}</Text>
+          <>
+            <Text style={typography.bodyMuted}>{confirmCopy}</Text>
+            {confirmWeakness ? (
+              <Text style={[typography.caption, { color: colors.onErrorContainer }]}>
+                {t(PASSWORD_WEAKNESS_I18N_KEYS[confirmWeakness])}
+              </Text>
+            ) : null}
+          </>
         ) : busy && submitLimit.visible ? (
           <Text style={typography.bodyMuted} accessibilityLiveRegion="polite">
             {savingHere ? t("modal.settings.saving") : t("modal.settings.saving_other")}
@@ -853,7 +868,8 @@ export function VaultSettingsModal({
         <ModalFooterActions layout="confirm">
           <Button
             size="md"
-            variant="primary"
+            // As an armed Stop: red, and it says what the next press does.
+            variant={changeScreen && saveConfirmOpen ? "danger" : "primary"}
             label={saveLabel}
             onPress={() => {
               if (saveConfirmOpen) handleConfirmSave();
@@ -1017,6 +1033,9 @@ export function VaultSettingsModal({
               ) : (
                 <>
                   <FieldHint>{t("modal.settings.change_password_help")}</FieldHint>
+                  <Text style={[typography.bodyMuted, { color: colors.onErrorContainer }]}>
+                    {t("warning.password_loss")}
+                  </Text>
                   <FieldHint>{t("vault.change_password.stop_note")}</FieldHint>
                   <FieldHint>{t("vault.change_password.crash_note")}</FieldHint>
                   <FieldHint>{t("vault.change_password.unreadable_note")}</FieldHint>
@@ -1024,7 +1043,7 @@ export function VaultSettingsModal({
                   <VaultChangePasswordFields
                     key={vaultId}
                     fields={passwordScreen.fields}
-                    weaknesses={passwordWeaknesses}
+                    weakness={passwordWeakness}
                     vaultText={vaultText}
                     backUpFirst={passwordScreen.backUpFirst}
                     onBackUpFirstChange={passwordScreen.setBackUpFirst}

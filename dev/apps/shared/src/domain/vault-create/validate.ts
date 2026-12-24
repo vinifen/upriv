@@ -16,6 +16,7 @@ import {
   type HereDevice,
 } from "../folder-lists";
 import { storageModeIsPlaintext } from "../vault/types";
+import { CREATE_VAULT_STEPS } from "./types";
 import type { CreateVaultDraft, CreateVaultStepId, CreateVaultStepStatus } from "./types";
 import {
   createVaultImportNeedsArchivePassword,
@@ -151,7 +152,7 @@ export function validateCreateVaultStep(
       const problem = draft.source === "import" ? importProblem(draft) : null;
       return problem ? [problem] : [];
     }
-    case "identity": {
+    case "name": {
       // The name may still come from the file, and this step's fields are locked.
       if (createVaultSettingsLocked(draft)) return [];
       const errors: CreateVaultValidationCode[] = [];
@@ -181,7 +182,7 @@ export function validateCreateVaultStep(
       }
       return errors;
     }
-    case "general": {
+    case "settings": {
       const errors: CreateVaultValidationCode[] = [];
       if (draft.groupMode === "existing") {
         const groupId = draft.groupId.trim();
@@ -198,10 +199,6 @@ export function validateCreateVaultStep(
       if (rowsInvalid(draft.backup.devices, VAULT_BACKUP_LIST)) {
         errors.push("backup_folder_row_invalid");
       }
-      return errors;
-    }
-    case "advanced": {
-      const errors: CreateVaultValidationCode[] = [];
       if (rowsInvalid(draft.unlocked_folder.devices, VAULT_UNLOCKED_LIST)) {
         errors.push("unlocked_folder_row_invalid");
       }
@@ -220,7 +217,7 @@ export function validateAllCreateVaultSteps(
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
 ): Partial<Record<CreateVaultStepId, CreateVaultValidationCode[]>> {
   const result: Partial<Record<CreateVaultStepId, CreateVaultValidationCode[]>> = {};
-  for (const stepId of ["source", "identity", "password", "general", "advanced"] as const) {
+  for (const stepId of CREATE_VAULT_STEPS) {
     const errors = validateCreateVaultStep(
       stepId,
       draft,
@@ -244,7 +241,7 @@ export function getCreateVaultStepStatus(
 ): CreateVaultStepStatus {
   const errors = validateCreateVaultStep(stepId, draft, existingDisplayNames, knownGroupIds, lists);
   if (errors.length === 0) {
-    const locks = stepId === "identity" || stepId === "general" || stepId === "advanced";
+    const locks = stepId === "name" || stepId === "settings";
     return locks && createVaultSettingsLocked(draft) ? "waiting" : "ready";
   }
   if (submitAttempted || attemptedSteps.has(stepId)) return "error";
@@ -260,5 +257,18 @@ export function canSubmitCreateVault(
   return (
     Object.keys(validateAllCreateVaultSteps(draft, existingDisplayNames, knownGroupIds, lists))
       .length === 0
+  );
+}
+
+/** The steps a vault cannot be made without; every setting starts on a default. */
+const ESSENTIAL_STEPS = ["source", "name", "password"] as const satisfies CreateVaultStepId[];
+
+/** Source, Name, and Password miss nothing: Create can be pressed from any step. */
+export function createVaultEssentialsReady(
+  draft: CreateVaultDraft,
+  existingDisplayNames: readonly string[],
+): boolean {
+  return ESSENTIAL_STEPS.every(
+    (stepId) => validateCreateVaultStep(stepId, draft, existingDisplayNames).length === 0,
   );
 }

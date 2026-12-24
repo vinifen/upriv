@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Button, Modal } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, FooterNotice, Modal } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
@@ -14,13 +14,14 @@ import {
   type CreateVaultStepId,
   type VaultGroup,
 } from "@upriv/shared";
-import { hereDevice, useCreateVaultWizard, useDeviceInfo } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useCreateVaultWizard,
+  useDeviceInfo,
+  useOnRefusedCreate,
+} from "@upriv/shared/react";
 import { CreateVaultStepNav } from "./CreateVaultStepNav";
 import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps";
-
-/** Above the buttons and out of the flow, so they stay exactly where they are. */
-const FOOTER_NOTICE_CLASS =
-  "absolute inset-x-0 bottom-full bg-surface-container-high pb-1.5 text-on-error-container";
 
 interface CreateVaultModalProps {
   open: boolean;
@@ -98,12 +99,15 @@ export function CreateVaultModal({
     draft,
     currentStep,
     stepStatuses,
+    problems,
     inlineErrors,
+    refusedCreates,
     isFirstStep,
     isLastStep,
     canCreate,
     discardConfirmOpen,
-    passwordWeaknesses,
+    passwordWeakness,
+    archivePasswordWeakness,
     footerWeaknessOpen,
     testingPassword,
     passwordTestStartedAt,
@@ -125,6 +129,22 @@ export function CreateVaultModal({
     invalidateImportPicks();
   }, [open]);
 
+  const problemRef = useRef<HTMLDivElement>(null);
+  useOnRefusedCreate(refusedCreates, () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Its end meets the end of the pane, so the controls above it show too.
+    problemRef.current?.scrollIntoView({ block: "end", behavior: reduce ? "auto" : "smooth" });
+  });
+
+  const createVault = () => {
+    setCreateError(null);
+    try {
+      handleCreate();
+    } catch (error) {
+      setCreateError(t(desktopErrorI18nKey(error)));
+    }
+  };
+
   const footer = (
     <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="sm:min-w-0 sm:flex-1">
@@ -133,17 +153,13 @@ export function CreateVaultModal({
             <p className="text-on-surface-variant">{t("modal.settings.discard_confirm")}</p>
           ) : createError ? (
             <p className="text-on-error-container">{createError}</p>
-          ) : footerWeaknessOpen ? (
-            <div className={FOOTER_NOTICE_CLASS}>
-              {passwordWeaknesses.map((weakness) => (
-                <p key={weakness}>{t(PASSWORD_WEAKNESS_I18N_KEYS[weakness])}</p>
-              ))}
-            </div>
+          ) : footerWeaknessOpen && passwordWeakness ? (
+            <FooterNotice>{t(PASSWORD_WEAKNESS_I18N_KEYS[passwordWeakness])}</FooterNotice>
           ) : null}
         </div>
-        {!discardConfirmOpen ? (
+        {!discardConfirmOpen && !isFirstStep ? (
           <div className="flex min-h-10 items-center">
-            <Button variant="ghost" size="md" disabled={isFirstStep} onClick={handleBack}>
+            <Button variant="ghost" size="md" onClick={handleBack}>
               {t("vault.create.action.back")}
             </Button>
           </div>
@@ -161,25 +177,22 @@ export function CreateVaultModal({
           </>
         ) : (
           <>
-            {isLastStep ? (
-              <Button
-                variant="primary"
-                size="md"
-                disabled={!canCreate}
-                onClick={() => {
-                  setCreateError(null);
-                  try {
-                    void handleCreate();
-                  } catch (error) {
-                    setCreateError(t(desktopErrorI18nKey(error)));
-                  }
-                }}
-              >
-                {t("vault.create.action.create")}
-              </Button>
-            ) : (
+            <Button
+              // As an armed Stop: red, and it says what the next press does.
+              variant={footerWeaknessOpen ? "danger" : isLastStep ? "primary" : "secondary"}
+              size="md"
+              disabled={!canCreate}
+              onClick={createVault}
+            >
+              {t(footerWeaknessOpen ? "vault.create.action.confirm" : "vault.create.action.create")}
+            </Button>
+            {isLastStep ? null : (
               <Button variant="primary" size="md" onClick={handleNext}>
-                {t("vault.create.action.next")}
+                {t(
+                  currentStep === "password"
+                    ? "vault.create.step.settings"
+                    : "vault.create.action.next",
+                )}
               </Button>
             )}
           </>
@@ -205,6 +218,8 @@ export function CreateVaultModal({
           onSelectStep={goToStep}
         />
         <div
+          // Each step starts at its top.
+          key={currentStep}
           className="min-h-0 flex-1 overflow-y-auto p-1"
           onPointerDown={() => {
             if (discardConfirmOpen || footerWeaknessOpen) dismissFooterConfirm();
@@ -212,7 +227,10 @@ export function CreateVaultModal({
         >
           {renderCreateVaultStep(currentStep, {
             draft,
+            problems,
             errors: inlineErrors,
+            refusedCreates,
+            problemRef,
             onChange: patchDraft,
             groups,
             groupsUnavailable,
@@ -224,7 +242,8 @@ export function CreateVaultModal({
             onStopTestImportPassword: stopTestImportPassword,
             testingPassword,
             passwordTestStartedAt,
-            passwordWeaknesses,
+            passwordWeakness,
+            archivePasswordWeakness,
             ...stepFocus,
           })}
         </div>

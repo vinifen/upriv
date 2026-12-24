@@ -20,13 +20,7 @@ export type CreateVaultImportKind = "file" | "backup";
 /** What the Import option picked. A directory's children land in the vault's top folder. */
 export type CreateVaultImportShape = "file" | "directory";
 
-export const CREATE_VAULT_STEPS = [
-  "source",
-  "identity",
-  "password",
-  "general",
-  "advanced",
-] as const;
+export const CREATE_VAULT_STEPS = ["source", "name", "password", "settings"] as const;
 
 export type CreateVaultStepId = (typeof CREATE_VAULT_STEPS)[number];
 
@@ -153,9 +147,9 @@ export interface CreateVaultDraft {
   security: Omit<VaultSettingsConfig["security"], "password_changed_at">;
   /** Carried from an import so create does not reset compression the form does not show. */
   seven_zip: VaultSettingsConfig["seven_zip"];
-  /** Carried from an import like `seven_zip`; the form does not show it. */
   file_manager: VaultSettingsConfig["file_manager"];
   order: number;
+  /** The vault's own switch. A group it joins decides over it (`createVaultVisibility`). */
   hidden: boolean;
   /** Deferred group membership — applied when the vault is created. */
   groupMode: CreateVaultGroupMode;

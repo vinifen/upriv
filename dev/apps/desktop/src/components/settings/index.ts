@@ -22,6 +22,8 @@ export {
   VaultSettingsUnlockedFolderSection,
   VaultSettingsSevenZipSection,
   VaultSettingsStorageSection,
+  VaultFileManagerFields,
+  VaultListFields,
   VaultSettingsVaultSection,
   VaultSettingsGroupSection,
 } from "./vaultSettingsForm";

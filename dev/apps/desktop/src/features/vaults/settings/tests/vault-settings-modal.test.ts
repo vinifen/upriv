@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ROW_ARM_CONFIRM_AFTER_MS,
   createDefaultAppSettings,
   type VaultListItem,
   type VaultSettingsConfig,
@@ -23,7 +24,10 @@ vi.mock("@/i18n", () => ({
     locale: "en",
   }),
 }));
-vi.mock("@/features/system/settings", () => ({ useAppSettingsContext: () => context }));
+vi.mock("@/features/system/settings", () => ({
+  useAppSettingsContext: () => context,
+  useOptionalPasswordSettings: () => context.settings.passwords,
+}));
 vi.mock("@/platform/services", () => {
   const vault = {
     canPersistSettings: true,
@@ -38,6 +42,7 @@ vi.mock("@/platform/services", () => {
     useDeviceService: () => device,
     useDataFolderService: () => none,
     useOptionalClipboardService: () => null,
+    useOptionalVaultSecurityService: () => null,
   };
 });
 
@@ -142,5 +147,54 @@ describe("VaultSettingsModal", () => {
     await reject();
     expect(onNotice).toHaveBeenCalledExactlyOnceWith("error.settings_save_failed");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("asks for a second press to change the password, on a button that says so", async () => {
+    const onChangePassword = vi.fn(() => true);
+    render(
+      createElement(VaultSettingsModal, {
+        vault: NOTES,
+        area: "password" as const,
+        open: true,
+        onClose: vi.fn(),
+        onNotice: vi.fn(),
+        onChangePassword,
+      }),
+    );
+    await screen.findByLabelText("vault.change_password.current");
+    expect(screen.getByText("warning.password_loss")).toBeDefined();
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const type = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    type("vault.change_password.current", "a lantern on the far shore");
+    type("vault.change_password.new", "password1");
+    type("vault.change_password.confirm", "password1");
+    // The current password's field says its spaces.
+    expect(screen.getAllByText("password_space.inner")).toHaveLength(1);
+    type("vault.change_password.new", "quiet river");
+    type("vault.change_password.confirm", "quiet river");
+    expect(screen.getAllByText("password_space.inner")).toHaveLength(2);
+    type("vault.change_password.new", "password1");
+    type("vault.change_password.confirm", "password1");
+    const weak = "password_weakness.common";
+    expect(screen.getAllByText(weak)).toHaveLength(1);
+
+    press("vault.change_password.submit");
+    expect(screen.queryByRole("button", { name: "vault.change_password.submit" })).toBeNull();
+    expect(screen.getAllByText(weak)).toHaveLength(2);
+
+    // The second half of a double press confirms nothing.
+    now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS - 1);
+    press("modal.settings.change_confirm_action");
+    expect(onChangePassword).not.toHaveBeenCalled();
+
+    now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS);
+    press("modal.settings.change_confirm_action");
+    expect(onChangePassword).toHaveBeenCalledExactlyOnceWith("notes", {
+      currentPassword: "a lantern on the far shore",
+      newPassword: "password1",
+      backUpFirst: true,
+    });
+    now.mockRestore();
   });
 });

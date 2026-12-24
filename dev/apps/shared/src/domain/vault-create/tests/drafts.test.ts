@@ -550,9 +550,9 @@ describe("createVaultSettingsLocked", () => {
   });
 
   it("lets the person walk past the locked name, then asks for it once it can be typed", () => {
-    expect(validateCreateVaultStep("identity", sevenZip, [])).toEqual([]);
+    expect(validateCreateVaultStep("name", sevenZip, [])).toEqual([]);
     expect(
-      validateCreateVaultStep("identity", { ...sevenZip, archivePasswordValidated: true }, []),
+      validateCreateVaultStep("name", { ...sevenZip, archivePasswordValidated: true }, []),
     ).toEqual(["empty"]);
     expect(canSubmitCreateVault(sevenZip, [])).toBe(false);
   });
@@ -560,10 +560,9 @@ describe("createVaultSettingsLocked", () => {
   it("shows the locked steps as waiting, not ready, until the test passes", () => {
     const status = (step: CreateVaultStepId, draft: CreateVaultDraft) =>
       getCreateVaultStepStatus(step, draft, [], new Set(), false);
-    expect(status("identity", sevenZip)).toBe("waiting");
-    expect(status("general", sevenZip)).toBe("waiting");
-    expect(status("advanced", sevenZip)).toBe("waiting");
+    expect(status("name", sevenZip)).toBe("waiting");
+    expect(status("settings", sevenZip)).toBe("waiting");
     expect(status("password", sevenZip)).toBe("incomplete");
-    expect(status("general", { ...sevenZip, archivePasswordValidated: true })).toBe("ready");
+    expect(status("settings", { ...sevenZip, archivePasswordValidated: true })).toBe("ready");
   });
 });

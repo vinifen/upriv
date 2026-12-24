@@ -86,6 +86,7 @@ export { filesTooLarge, type ImportRoomCheck, type ImportRoomRequest } from "./i
 export {
   NO_CREATE_VAULT_LISTS,
   canSubmitCreateVault,
+  createVaultEssentialsReady,
   getCreateVaultStepStatus,
   validateAllCreateVaultSteps,
   validateCreateVaultStep,
@@ -128,6 +129,14 @@ export {
   type VaultWelcomeContext,
   type VaultWelcomeFiles,
 } from "./welcomeReadme";
+export {
+  createVaultFirstSectionWith,
+  createVaultSectionHas,
+  createVaultSectionSummary,
+  type CreateVaultSectionId,
+  type CreateVaultSectionSummary,
+} from "./sectionSummary";
+export { createVaultVisibility, type CreateVaultVisibility } from "./visibility";
 export { createVaultErrorsForField, type CreateVaultErrorField } from "./fieldErrors";
 export {
   CREATE_VAULT_STEPS,

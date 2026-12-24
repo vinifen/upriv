@@ -14,7 +14,7 @@ function createVaultDefaultFocus(
   draft: CreateVaultDraft,
 ): CreateVaultFocusField | null {
   switch (stepId) {
-    case "identity":
+    case "name":
       return "displayName";
     case "password":
       return createVaultImportNeedsArchivePassword(draft) ? "archivePassword" : "password";
@@ -28,7 +28,7 @@ export function resolveCreateVaultOpenStep(
   initialStep: CreateVaultStepId | null | undefined,
 ): CreateVaultStepId {
   if (initialStep) return initialStep;
-  if (initialDraft) return "identity";
+  if (initialDraft) return "name";
   return "source";
 }
 
@@ -87,7 +87,7 @@ export function shouldSelectCreateVaultFocusText(field: CreateVaultFocusField): 
 const CREATE_VAULT_STEP_FIELDS: Partial<
   Record<CreateVaultStepId, readonly CreateVaultFocusField[]>
 > = {
-  identity: ["displayName"],
+  name: ["displayName"],
   password: ["archivePassword", "password", "passwordConfirm"],
 };
 

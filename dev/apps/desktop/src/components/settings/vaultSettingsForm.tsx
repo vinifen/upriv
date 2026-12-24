@@ -135,6 +135,79 @@ export function DisplayNameFieldError({
   );
 }
 
+type VaultListConfig = Pick<VaultSettingsConfig["vault"], "order" | "hidden">;
+
+/** The vault's place in the list: vault settings and the create wizard. */
+export function VaultListFields({
+  config,
+  onChange,
+  hiddenLockedHint = null,
+}: {
+  config: VaultListConfig;
+  onChange: (patch: Partial<VaultListConfig>) => void;
+  /** Why Hide this vault cannot change now; `null` when it can. */
+  hiddenLockedHint?: string | null;
+}) {
+  const { t } = useTranslation();
+  const orderId = useId();
+  const hiddenId = useId();
+  return (
+    <SettingsFormGrid>
+      <SettingsField
+        label={t("modal.settings.field.vault.order")}
+        hint={t("modal.settings.field.vault.order_help")}
+        htmlFor={orderId}
+      >
+        <IntegerInput
+          id={orderId}
+          min={0}
+          value={config.order}
+          onChange={(order) => onChange({ order })}
+          className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
+        />
+      </SettingsField>
+      <SwitchRow
+        id={hiddenId}
+        checked={config.hidden}
+        onChange={(hidden) => onChange({ hidden })}
+        disabled={hiddenLockedHint !== null}
+        label={t("modal.settings.field.vault.hidden")}
+        hint={hiddenLockedHint ?? t("modal.settings.field.vault.hidden_help")}
+      />
+    </SettingsFormGrid>
+  );
+}
+
+/** What the vault's file manager asks before: vault settings and the create wizard. */
+export function VaultFileManagerFields({
+  fileManager,
+  onFileManagerChange,
+}: {
+  fileManager: VaultSettingsConfig["file_manager"];
+  onFileManagerChange: (patch: Partial<VaultSettingsConfig["file_manager"]>) => void;
+}) {
+  const { t } = useTranslation();
+  const confirmDeleteId = useId();
+  return (
+    <SettingsFormGrid>
+      <SwitchRow
+        id={confirmDeleteId}
+        checked={fileManager.confirm_delete}
+        onChange={(confirm_delete) => onFileManagerChange({ confirm_delete })}
+        label={t("modal.settings.field.file_manager.confirm_delete")}
+        hint={t("modal.settings.field.file_manager.confirm_delete_help")}
+      />
+      <SwitchRow
+        id={confirmDeleteId + "-links"}
+        checked={fileManager.confirm_suspicious_links}
+        onChange={(confirm_suspicious_links) => onFileManagerChange({ confirm_suspicious_links })}
+        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
+        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
+      />
+    </SettingsFormGrid>
+  );
+}
+
 interface VaultSettingsVaultSectionProps {
   config: VaultSettingsConfig["vault"];
   onChange: (patch: Partial<VaultSettingsConfig["vault"]>) => void;
@@ -161,9 +234,6 @@ export function VaultSettingsVaultSection({
 }: VaultSettingsVaultSectionProps) {
   const { t } = useTranslation();
   const displayNameId = useId();
-  const orderId = useId();
-  const hiddenId = useId();
-  const confirmDeleteId = useId();
 
   return (
     <SettingsFormGrid>
@@ -210,45 +280,14 @@ export function VaultSettingsVaultSection({
           </p>
         </SettingsField>
       ) : null}
-      <SettingsField
-        label={t("modal.settings.field.vault.order")}
-        hint={t("modal.settings.field.vault.order_help")}
-        htmlFor={orderId}
-      >
-        <IntegerInput
-          id={orderId}
-          min={0}
-          value={config.order}
-          onChange={(order) => onChange({ order })}
-          className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
-        />
-      </SettingsField>
-      <SwitchRow
-        id={hiddenId}
-        checked={config.hidden || hiddenLocked}
-        onChange={(hidden) => onChange({ hidden })}
-        disabled={hiddenLocked}
-        label={t("modal.settings.field.vault.hidden")}
-        hint={
-          hiddenLocked
-            ? t("modal.settings.field.vault.hidden_locked_by_group")
-            : t("modal.settings.field.vault.hidden_help")
+      <VaultListFields
+        config={{ order: config.order, hidden: config.hidden || hiddenLocked }}
+        onChange={onChange}
+        hiddenLockedHint={
+          hiddenLocked ? t("modal.settings.field.vault.hidden_locked_by_group") : null
         }
       />
-      <SwitchRow
-        id={confirmDeleteId}
-        checked={fileManager.confirm_delete}
-        onChange={(confirm_delete) => onFileManagerChange({ confirm_delete })}
-        label={t("modal.settings.field.file_manager.confirm_delete")}
-        hint={t("modal.settings.field.file_manager.confirm_delete_help")}
-      />
-      <SwitchRow
-        id={confirmDeleteId + "-links"}
-        checked={fileManager.confirm_suspicious_links}
-        onChange={(confirm_suspicious_links) => onFileManagerChange({ confirm_suspicious_links })}
-        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
-        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
-      />
+      <VaultFileManagerFields fileManager={fileManager} onFileManagerChange={onFileManagerChange} />
     </SettingsFormGrid>
   );
 }
@@ -907,6 +946,8 @@ interface VaultSettingsGroupSectionProps {
   includeHidden?: boolean;
   /** The groups did not load: both fields stay off. */
   disabled?: boolean;
+  /** Under the new group's name: when that group is made. */
+  newNameHint: string;
   onSelectedGroupIdChange: (groupId: string) => void;
   onNewGroupNameChange: (name: string) => void;
 }
@@ -917,6 +958,7 @@ export function VaultSettingsGroupSection({
   newGroupName,
   includeHidden = false,
   disabled = false,
+  newNameHint,
   onSelectedGroupIdChange,
   onNewGroupNameChange,
 }: VaultSettingsGroupSectionProps) {
@@ -932,9 +974,6 @@ export function VaultSettingsGroupSection({
 
   return (
     <SettingsFormGrid>
-      <p className="text-xs leading-relaxed text-on-surface-variant">
-        {t("modal.settings.field.group.new_name_help")}
-      </p>
       <SettingsField label={t("vault.group.assignment.section")} disabled={pickerOff}>
         <Select
           value={creating ? "" : selectedGroupId}
@@ -947,7 +986,7 @@ export function VaultSettingsGroupSection({
       <SettingsField
         label={t("modal.settings.field.group.new_name")}
         htmlFor={nameId}
-        hint={t("vault.create.group_create_help")}
+        hint={newNameHint}
         disabled={disabled}
       >
         <input

@@ -6,7 +6,10 @@ import {
   useState,
   type ClipboardEvent,
   type InputHTMLAttributes,
+  type KeyboardEvent,
+  type SyntheticEvent,
 } from "react";
+import { findPasswordSpace, PASSWORD_SPACE_I18N_KEYS } from "@upriv/shared";
 import { Icon } from "@/components/icons/Icon";
 import { useTranslation } from "@/i18n";
 import { copySensitivePassword } from "@/lib/passwordClipboard";
@@ -15,24 +18,47 @@ import { IconButton } from "./IconButton";
 
 const COPIED_FEEDBACK_MS = 1600;
 
-export interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
-  /** Increment to reveal the password (e.g. after generating a new password). */
-  revealSignal?: number;
+export type PasswordInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
+  /** It repeats the password typed above it, whose field already says where its spaces are. */
+  confirmation?: boolean;
+};
+
+/** The copy or cut `event` asks for. A layout with other letters answers by the key's place. */
+function clipboardShortcut(event: KeyboardEvent): "copy" | "cut" | null {
+  const { key, code, altKey, shiftKey } = event;
+  const mod = event.ctrlKey || event.metaKey;
+  if (altKey) return null;
+  if (shiftKey) return key === "Delete" && !mod ? "cut" : null;
+  if (!mod) return null;
+  if (key === "Insert") return "copy";
+  const letter = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : code;
+  if (letter === "KeyC") return "copy";
+  return letter === "KeyX" ? "cut" : null;
 }
 
+/** A password field. It says where what it holds has a space, since nobody sees it. */
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
   function PasswordInput(
-    { className, disabled, readOnly, value, revealSignal, onCopy, onCut, ...props },
+    {
+      className,
+      disabled,
+      readOnly,
+      value,
+      confirmation = false,
+      onCopy,
+      onCut,
+      onKeyDown,
+      ...props
+    },
     ref,
   ) {
     const { t } = useTranslation();
     const clipboard = useOptionalClipboardService();
-    const [visible, setVisible] = useState(Boolean(revealSignal && revealSignal > 0));
+    const [visible, setVisible] = useState(false);
     const [copied, setCopied] = useState(false);
     const [copyFailed, setCopyFailed] = useState(false);
     const innerRef = useRef<HTMLInputElement | null>(null);
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const lastRevealRef = useRef(revealSignal ?? 0);
     const mountedRef = useRef(true);
     const copyReqRef = useRef(0);
     /** Next controlled `textValue` produced by an intercepted Cut; skip one edit-reset for it. */
@@ -49,13 +75,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
 
     const textValue = typeof value === "string" ? value : "";
     const hasValue = textValue.length > 0;
-
-    useEffect(() => {
-      if (revealSignal !== undefined && revealSignal !== lastRevealRef.current) {
-        lastRevealRef.current = revealSignal;
-        setVisible(revealSignal > 0);
-      }
-    }, [revealSignal]);
+    const space = confirmation ? null : findPasswordSpace(textValue);
 
     useEffect(() => {
       if (skipResetForValueRef.current === textValue) {
@@ -115,10 +135,8 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
       copyText(current);
     };
 
-    const handleClipboardEvent = (event: ClipboardEvent<HTMLInputElement>, cut: boolean) => {
-      if (cut) onCut?.(event);
-      else onCopy?.(event);
-      if (event.defaultPrevented || !visible) return;
+    /** Copy or cut what is selected in the field, in place of what `event` does by itself. */
+    const takeSelection = (event: SyntheticEvent<HTMLInputElement>, cut: boolean) => {
       const input = event.currentTarget;
       const { selectionStart: start, selectionEnd: end } = input;
       if (start === null || end === null || start === end) return;
@@ -134,6 +152,20 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
         : null;
       copyText(selected);
       if (cut) document.execCommand("delete");
+    };
+
+    const handleClipboardEvent = (event: ClipboardEvent<HTMLInputElement>, cut: boolean) => {
+      if (cut) onCut?.(event);
+      else onCopy?.(event);
+      if (!event.defaultPrevented) takeSelection(event, cut);
+    };
+
+    // A hidden field gets no copy or cut event from the browser, so its keys copy here.
+    const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+      onKeyDown?.(event);
+      if (visible || event.defaultPrevented) return;
+      const shortcut = clipboardShortcut(event);
+      if (shortcut) takeSelection(event, shortcut === "cut");
     };
 
     const invalid = props["aria-invalid"] === true || props["aria-invalid"] === "true";
@@ -159,6 +191,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
             readOnly={readOnly}
             spellCheck={props.spellCheck ?? false}
             type={visible ? "text" : "password"}
+            onKeyDown={handleKeyDown}
             onCopy={(event) => handleClipboardEvent(event, false)}
             onCut={(event) => handleClipboardEvent(event, true)}
             className={[
@@ -202,6 +235,9 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
             </IconButton>
           </div>
         </div>
+        <p aria-live="polite" className="text-xs text-on-surface-variant empty:hidden">
+          {space ? t(PASSWORD_SPACE_I18N_KEYS[space]) : null}
+        </p>
         {copyFailed ? (
           <p role="alert" className="text-xs text-on-error-container">
             {t("action.copy_password_failed")}

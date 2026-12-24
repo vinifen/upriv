@@ -199,32 +199,24 @@ describe("validateCreateVaultStep", () => {
 
   it("rejects a display name another vault already slugs to", () => {
     expect(
-      validateCreateVaultStep(
-        "identity",
-        createVaultDraftFixture([], { displayName: "my  VAULT" }),
-        ["My Vault"],
-      ),
+      validateCreateVaultStep("name", createVaultDraftFixture([], { displayName: "my  VAULT" }), [
+        "My Vault",
+      ]),
     ).toContain("duplicate");
     expect(
-      validateCreateVaultStep(
-        "identity",
-        createVaultDraftFixture([], { displayName: "My-Vault" }),
-        ["My Vault"],
-      ),
+      validateCreateVaultStep("name", createVaultDraftFixture([], { displayName: "My-Vault" }), [
+        "My Vault",
+      ]),
     ).toContain("duplicate");
   });
 
   it("rejects a display name longer than the id", () => {
     const name = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH);
     expect(
-      validateCreateVaultStep("identity", createVaultDraftFixture([], { displayName: name }), []),
+      validateCreateVaultStep("name", createVaultDraftFixture([], { displayName: name }), []),
     ).toEqual([]);
     expect(
-      validateCreateVaultStep(
-        "identity",
-        createVaultDraftFixture([], { displayName: `${name}b` }),
-        [],
-      ),
+      validateCreateVaultStep("name", createVaultDraftFixture([], { displayName: `${name}b` }), []),
     ).toContain("too_long");
   });
 
@@ -424,7 +416,7 @@ describe("validateCreateVaultStep", () => {
   it("requires a group id when assigning to an existing group", () => {
     expect(
       validateCreateVaultStep(
-        "general",
+        "settings",
         createVaultDraftFixture([], { groupMode: "existing", groupId: "" }),
         [],
       ),
@@ -434,7 +426,7 @@ describe("validateCreateVaultStep", () => {
   it("rejects a stale existing group id", () => {
     expect(
       validateCreateVaultStep(
-        "general",
+        "settings",
         createVaultDraftFixture([], { groupMode: "existing", groupId: "gone" }),
         [],
         ["work"],
@@ -445,7 +437,7 @@ describe("validateCreateVaultStep", () => {
   it("requires a group name when creating a group on finalize", () => {
     expect(
       validateCreateVaultStep(
-        "general",
+        "settings",
         createVaultDraftFixture([], { groupMode: "create", groupName: "" }),
         [],
       ),
@@ -461,23 +453,26 @@ describe("validateCreateVaultStep", () => {
       };
     };
     for (const path of ["", "usb", "/data/.upriv/x", "/mnt/upriv-unlocked/x"]) {
-      expect(validateCreateVaultStep("general", withFolder(path), [], [], lists()), path).toContain(
-        "backup_folder_row_invalid",
-      );
+      expect(
+        validateCreateVaultStep("settings", withFolder(path), [], [], lists()),
+        path,
+      ).toContain("backup_folder_row_invalid");
     }
-    expect(validateCreateVaultStep("general", withFolder("/mnt/usb"), [], [], lists())).toEqual([]);
+    expect(validateCreateVaultStep("settings", withFolder("/mnt/usb"), [], [], lists())).toEqual(
+      [],
+    );
     // Core writes a new vault's lists as they are: another device's rows are
     // checked too, against that device's system.
     const laptop = lists(APP_UNLOCKED_OFF, { ...DESK, id: "b".repeat(32) });
-    expect(validateCreateVaultStep("general", withFolder("usb"), [], [], laptop)).toEqual([
+    expect(validateCreateVaultStep("settings", withFolder("usb"), [], [], laptop)).toEqual([
       "backup_folder_row_invalid",
     ]);
-    expect(validateCreateVaultStep("general", withFolder("/mnt/usb"), [], [], laptop)).toEqual([]);
+    expect(validateCreateVaultStep("settings", withFolder("/mnt/usb"), [], [], laptop)).toEqual([]);
   });
 
   it("has nothing to check while backups follow the app default", () => {
     const draft = createVaultDraftFixture();
-    expect(validateCreateVaultStep("general", draft, [])).toEqual([]);
+    expect(validateCreateVaultStep("settings", draft, [])).toEqual([]);
   });
 });
 
@@ -504,18 +499,18 @@ describe("canSubmitCreateVault", () => {
           devices: rowsHere<"inherit">(path),
         },
       });
-    expect(validateCreateVaultStep("advanced", withFolder("relative"), [], [], lists())).toEqual([
+    expect(validateCreateVaultStep("settings", withFolder("relative"), [], [], lists())).toEqual([
       "unlocked_folder_row_invalid",
     ]);
     expect(canSubmitCreateVault(withFolder("relative"), [], [], lists())).toBe(false);
-    expect(validateCreateVaultStep("advanced", withFolder("/mnt/ssd"), [], [], lists())).toEqual(
+    expect(validateCreateVaultStep("settings", withFolder("/mnt/ssd"), [], [], lists())).toEqual(
       [],
     );
   });
 
   it("accepts a vault that uses the app's unlocked folder", () => {
     const draft = createVaultDraftFixture();
-    expect(validateCreateVaultStep("advanced", draft, [], [], lists())).toEqual([]);
+    expect(validateCreateVaultStep("settings", draft, [], [], lists())).toEqual([]);
     expect(canSubmitCreateVault(draft, [], [], lists())).toBe(true);
   });
 
@@ -523,7 +518,7 @@ describe("canSubmitCreateVault", () => {
     const on = createVaultDraftFixture([], {
       unlocked_folder: { when_encrypted: "on", confirm_changes: true, devices: {} },
     });
-    expect(validateCreateVaultStep("advanced", on, [], [], lists())).toEqual([
+    expect(validateCreateVaultStep("settings", on, [], [], lists())).toEqual([
       "unlocked_folder_unchosen",
     ]);
     expect(canSubmitCreateVault(on, [], [], lists())).toBe(false);
@@ -536,36 +531,36 @@ describe("canSubmitCreateVault", () => {
         devices: rowsHere<"inherit">("/mnt/ssd"),
       },
     });
-    expect(validateCreateVaultStep("advanced", withRow, [], [], lists())).toEqual([]);
+    expect(validateCreateVaultStep("settings", withRow, [], [], lists())).toEqual([]);
     const beside: AppUnlockedFolders = {
       when_encrypted: false,
       devices: {
         [HERE]: { system: "linux", selected: "beside_data_folder", next_number: 1, rows: [] },
       },
     };
-    expect(validateCreateVaultStep("advanced", on, [], [], lists(beside))).toEqual([]);
+    expect(validateCreateVaultStep("settings", on, [], [], lists(beside))).toEqual([]);
 
     // A phone mounts no encrypted vault's folder; a plain-text vault asks where at its open.
     const phone = lists(APP_UNLOCKED_OFF, { ...DESK, system: "android" });
-    expect(validateCreateVaultStep("advanced", on, [], [], phone)).toEqual([]);
+    expect(validateCreateVaultStep("settings", on, [], [], phone)).toEqual([]);
     const plain = {
       ...on,
       storage: { mode: "plain_text" as const, plain_files: "chosen" as const },
     };
-    expect(validateCreateVaultStep("advanced", plain, [], [], lists())).toEqual([]);
+    expect(validateCreateVaultStep("settings", plain, [], [], lists())).toEqual([]);
   });
 
   it("leaves a vault that follows the app's switch to the app's own settings", () => {
     const appOn: AppUnlockedFolders = { when_encrypted: true, devices: {} };
     const draft = createVaultDraftFixture();
-    expect(validateCreateVaultStep("advanced", draft, [], [], lists(appOn))).toEqual([]);
+    expect(validateCreateVaultStep("settings", draft, [], [], lists(appOn))).toEqual([]);
   });
 
-  it("allows plain_text on the advanced step", () => {
+  it("allows plain_text on the settings step", () => {
     const draft = createVaultDraftFixture([], {
       storage: { mode: "plain_text", plain_files: "chosen" },
     });
-    expect(validateCreateVaultStep("advanced", draft, [])).toEqual([]);
+    expect(validateCreateVaultStep("settings", draft, [])).toEqual([]);
     expect(canSubmitCreateVault(draft, [])).toBe(true);
   });
 });

@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Animated,
   Easing,
@@ -51,19 +43,6 @@ const PANEL_MAX_WIDTH: Record<ModalPanelClassName, number> = {
 
 /** Desktop Modal CSS `cubic-bezier(0.22, 1, 0.36, 1)`. */
 const enterEase = Easing.bezier(0.22, 1, 0.36, 1);
-
-const ModalPanelMaxHeightContext = createContext<number | null>(null);
-
-/**
- * How tall the dialog's panel may be. It follows the room the dialog's window
- * has, which shrinks while the keyboard is open. For a body the caller
- * scrolls itself (`bodyScroll={false}`), so its pane fits above the keyboard.
- */
-export function useModalPanelMaxHeight(): number {
-  const height = useContext(ModalPanelMaxHeightContext);
-  if (height === null) throw new Error("useModalPanelMaxHeight is for the body of a Modal");
-  return height;
-}
 
 export interface ModalProps {
   open: boolean;
@@ -372,9 +351,7 @@ export function Modal({
                   </View>
                 </View>
 
-                <ModalPanelMaxHeightContext.Provider value={panelMaxH}>
-                  {body}
-                </ModalPanelMaxHeightContext.Provider>
+                {body}
 
                 {footer ? (
                   <View

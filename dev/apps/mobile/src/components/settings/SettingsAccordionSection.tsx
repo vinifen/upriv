@@ -8,6 +8,8 @@ import { radii, settingsSectionBoxShadow, spacing } from "@/theme/tokens";
 interface SettingsAccordionSectionProps {
   title: string;
   titleBadge?: ReactNode;
+  /** The section's choice in a few words, under the title, so it shows while the section is closed. */
+  summary?: { text: string; tone: "neutral" | "error" } | null;
   defaultOpen?: boolean;
   /** When set, expansion is controlled by the parent (desktop `VaultSettingsSection` parity). */
   open?: boolean;
@@ -16,6 +18,8 @@ interface SettingsAccordionSectionProps {
   aside?: ReactNode;
   /** The section opens and shows its values, and none of them changes. */
   readOnly?: boolean;
+  /** Inside a radio card: an outline on the card's own color. */
+  nested?: boolean;
   children: ReactNode;
 }
 
@@ -23,11 +27,13 @@ interface SettingsAccordionSectionProps {
 export function SettingsAccordionSection({
   title,
   titleBadge,
+  summary = null,
   defaultOpen = false,
   open: openProp,
   onOpenChange,
   aside,
   readOnly = false,
+  nested = false,
   children,
 }: SettingsAccordionSectionProps) {
   const { colors, typography, theme } = useTheme();
@@ -45,11 +51,13 @@ export function SettingsAccordionSection({
     <View
       style={[
         styles.card,
-        {
-          backgroundColor: colors.surfaceContainer,
-          // Soft desktop-shaped shadow; opacity bumped for mobile only (see tokens).
-          boxShadow: settingsSectionBoxShadow(theme),
-        },
+        nested
+          ? { borderWidth: 1, borderColor: colors.outlineVariant }
+          : {
+              backgroundColor: colors.surfaceContainer,
+              // Soft desktop-shaped shadow; opacity bumped for mobile only (see tokens).
+              boxShadow: settingsSectionBoxShadow(theme),
+            },
       ]}
     >
       <View style={styles.headerRow}>
@@ -60,9 +68,25 @@ export function SettingsAccordionSection({
           accessibilityState={{ expanded: open }}
         >
           <DisclosureChevron open={open} color={colors.onSurfaceVariant} />
-          <Text style={[typography.caption, styles.title, { color: colors.onSurface }]}>
-            {title}
-          </Text>
+          <View style={styles.titles}>
+            <Text style={[typography.caption, styles.title, { color: colors.onSurface }]}>
+              {title}
+            </Text>
+            {summary ? (
+              <Text
+                numberOfLines={1}
+                style={[
+                  typography.caption,
+                  {
+                    color:
+                      summary.tone === "error" ? colors.onErrorContainer : colors.onSurfaceVariant,
+                  },
+                ]}
+              >
+                {summary.text}
+              </Text>
+            ) : null}
+          </View>
           {titleBadge}
         </Pressable>
         {aside ? <View style={styles.aside}>{aside}</View> : null}
@@ -99,8 +123,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
   },
+  titles: { flexShrink: 1, minWidth: 0, gap: 2 },
   title: {
-    flexShrink: 1,
     textTransform: "uppercase",
     letterSpacing: 0.6,
     fontWeight: "600",

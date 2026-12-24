@@ -2,6 +2,7 @@ import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Button,
+  FooterNotice,
   GeneratePasswordButton,
   JobProgressBar,
   JobStopButton,
@@ -16,6 +17,7 @@ import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import {
   PolicyRadioOption,
   SettingsField,
+  VaultSettingsSection,
   VaultSettingsSevenZipSection,
 } from "@/components/settings";
 import { ExportFolderField } from "@/components/ExportFolderField";
@@ -33,7 +35,9 @@ import {
   sevenZipNewPasswordPending,
   sevenZipProtection,
   vaultExportFilename,
+  vaultExportOptionsSummaryKey,
   vaultExportPending,
+  vaultExportRiskKey,
   vaultPublicText,
   type VaultExportFormat,
   type VaultExportInclude,
@@ -43,7 +47,7 @@ import {
   type VaultListItem,
   type VaultSettingsConfig,
 } from "@upriv/shared";
-import { usePasswordWeaknesses } from "@upriv/shared/react";
+import { usePasswordWeakness, useSecondPress } from "@upriv/shared/react";
 import type { VaultExportFolders } from "../hooks/useVaultExportFolders";
 
 const NO_PASSWORDS: Record<VaultExportPasswordFormat, string> = { seven_zip: "", plain_zip: "" };
@@ -58,9 +62,10 @@ interface ExportPasswordFieldProps {
   label?: string;
   labelAction?: ReactNode;
   autoComplete?: "current-password" | "new-password";
+  /** It repeats the password typed above it. */
+  confirmation?: boolean;
   hint?: string;
   value: string;
-  revealSignal?: number;
   error: string | null;
   disabled: boolean;
   /** The line under the input that it points at (`aria-describedby`). */
@@ -77,9 +82,9 @@ function ExportPasswordField({
   label,
   labelAction,
   autoComplete = "current-password",
+  confirmation,
   hint,
   value,
-  revealSignal,
   error,
   disabled,
   describedBy,
@@ -100,8 +105,8 @@ function ExportPasswordField({
         ref={inputRef}
         id={id}
         value={value}
-        revealSignal={revealSignal}
         autoComplete={autoComplete}
+        confirmation={confirmation}
         disabled={disabled}
         aria-describedby={describedBy}
         aria-invalid={error ? true : undefined}
@@ -109,7 +114,8 @@ function ExportPasswordField({
         onKeyDown={(event) => {
           if (event.key !== "Enter") return;
           event.preventDefault();
-          onEnter();
+          // Enter held down is one press, never the second one.
+          if (!event.repeat) onEnter();
         }}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -123,16 +129,37 @@ function ExportPasswordField({
   );
 }
 
+interface ExportMoreOptionsProps {
+  summary: string | null;
+  /** Something inside must stay in sight, so the section stays open. */
+  held?: boolean;
+  children: ReactNode;
+}
+
+/** What an export option can leave as it is, closed until the person opens it. */
+function ExportMoreOptions({ summary, held = false, children }: ExportMoreOptionsProps) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <VaultSettingsSection
+      nested
+      title={t("app.menu.more")}
+      summary={summary === null ? null : { text: summary, tone: "neutral" }}
+      open={open || held}
+      onOpenChange={setOpen}
+    >
+      <div className="space-y-3">{children}</div>
+    </VaultSettingsSection>
+  );
+}
+
 interface ExportIncludeSwitchesProps {
   include: VaultExportInclude;
   disabled: boolean;
   onChange: (include: VaultExportInclude) => void;
 }
 
-/**
- * What `.upriv-meta/` carries beside the vault folder. The folder lists live in
- * the settings file, so their switch waits for the settings one.
- */
+/** What `.upriv-meta/` carries beside the vault folder. */
 function ExportIncludeSwitches({ include, disabled, onChange }: ExportIncludeSwitchesProps) {
   const { t } = useTranslation();
   return (
@@ -193,6 +220,7 @@ export function ExportVaultModal({
   const formatGroup = useId();
   const archiveChoiceGroup = useId();
   const archiveChoiceLabelId = useId();
+  const archiveNoneLabelId = useId();
   const archiveWeaknessId = useId();
   const sevenZipPasswordRef = useRef<HTMLInputElement>(null);
   const archivePasswordRef = useRef<HTMLInputElement>(null);
@@ -203,7 +231,6 @@ export function ExportVaultModal({
   const [sevenZip, setSevenZip] = useState<VaultSettingsConfig["seven_zip"]>(DEFAULT_SEVEN_ZIP);
   const [passwords, setPasswords] = useState(NO_PASSWORDS);
   const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
-  const [archiveRevealSignal, setArchiveRevealSignal] = useState(0);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
   const [backupsBlocked, setBackupsBlocked] = useState(false);
   const [storeBackups, setStoreBackups] = useState<VaultExportInclude["backups"]>("none");
@@ -219,14 +246,40 @@ export function ExportVaultModal({
     () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
     [vault?.displayName],
   );
+  /** The vault's password as the `.7z`'s: what its Same as the vault's option warns about. */
+  const sameWeakness = usePasswordWeakness(passwords.seven_zip, vaultText);
+  const samePasswordWeak = sameWeakness !== null;
   /**
-   * Only a new password is judged, and against the vault's as well: a `.7z`
-   * password close to it is not a password of its own.
+   * A new password is judged against the vault's as well: a `.7z` password
+   * close to it is not a password of its own.
    */
-  const archiveWeaknesses = usePasswordWeaknesses(
+  const archiveWeakness = usePasswordWeakness(
     archiveFields.choice === "own" ? archiveFields.password : "",
     vaultText,
     passwords.seven_zip,
+  );
+  /** Why this export is insecure: Export says it and asks for a second press. */
+  const riskKey = vaultExportRiskKey(
+    chosenFormat,
+    archiveFields.choice,
+    archiveFields.choice === "own" ? archiveWeakness : sameWeakness,
+  );
+  const secondPress = useSecondPress(riskKey !== null);
+  const { disarm } = secondPress;
+  const chosenFolderPath = folders[chosenFormat].path;
+  useEffect(
+    () => disarm(),
+    [
+      disarm,
+      open,
+      vaultId,
+      chosenFormat,
+      passwords,
+      archiveFields,
+      sevenZip,
+      includes,
+      chosenFolderPath,
+    ],
   );
   const passwordSettings = useOptionalPasswordSettings();
   const archivePasswordGen = useGeneratePassword({
@@ -235,7 +288,6 @@ export function ExportVaultModal({
     avoidPassword: passwords.seven_zip,
     onGenerated: (password) => {
       setArchiveFields((current) => ({ ...current, password, confirm: "" }));
-      setArchiveRevealSignal((count) => count + 1);
     },
   });
   const cancelArchiveGen = archivePasswordGen.cancel;
@@ -250,7 +302,6 @@ export function ExportVaultModal({
       setSevenZip(DEFAULT_SEVEN_ZIP);
       setPasswords(NO_PASSWORDS);
       setArchiveFields(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
-      setArchiveRevealSignal(0);
       cancelArchiveGen();
       setIncludes(DEFAULT_INCLUDES);
       setStoreBackups("none");
@@ -290,9 +341,9 @@ export function ExportVaultModal({
   // The folders stay for the next export; a pick still open when the window closed is dropped.
   useEffect(() => {
     if (open) return;
+    setBackupsBlocked(false);
     setPasswords(NO_PASSWORDS);
     setArchiveFields(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
-    setArchiveRevealSignal(0);
     cancelArchiveGen();
     cancelZipPick();
     cancelSevenZipPick();
@@ -329,22 +380,23 @@ export function ExportVaultModal({
 
   const confirm = () => {
     if (!ready) return;
-    onConfirm(
-      {
-        format,
-        sevenZip,
-        password: format === "store_zip" ? undefined : passwords[format],
-        ...(format === "seven_zip" ? sevenZipProtection(passwords.seven_zip, archiveFields) : {}),
-        include:
-          format === "store_zip"
-            ? {
-                ...DEFAULT_VAULT_EXPORT_INCLUDE,
-
-                backups: storeBackups,
-              }
-            : includes[format],
-      },
-      folder.path.trim(),
+    secondPress.press(() =>
+      onConfirm(
+        {
+          format,
+          sevenZip,
+          password: format === "store_zip" ? undefined : passwords[format],
+          ...(format === "seven_zip" ? sevenZipProtection(passwords.seven_zip, archiveFields) : {}),
+          include:
+            format === "store_zip"
+              ? {
+                  ...DEFAULT_VAULT_EXPORT_INCLUDE,
+                  backups: storeBackups,
+                }
+              : includes[format],
+        },
+        folder.path.trim(),
+      ),
     );
   };
 
@@ -443,7 +495,6 @@ export function ExportVaultModal({
         }
         autoComplete="new-password"
         value={archiveFields.password}
-        revealSignal={archiveRevealSignal}
         error={null}
         disabled={exporting}
         describedBy={archiveWeaknessId}
@@ -458,13 +509,14 @@ export function ExportVaultModal({
             {t("action.generate_password_failed")}
           </p>
         ) : null}
-        <PasswordWeaknessNotice id={archiveWeaknessId} weaknesses={archiveWeaknesses} />
+        <PasswordWeaknessNotice id={archiveWeaknessId} weakness={archiveWeakness} />
       </ExportPasswordField>
       <ExportPasswordField
         inputRef={archiveConfirmRef}
         label={t("vault.export.dialog.seven_zip_new_password_confirm")}
         autoComplete="new-password"
         value={archiveFields.confirm}
+        confirmation
         error={archiveMismatch ? t(createVaultErrorI18nKey("password_mismatch")) : null}
         disabled={exporting}
         onEnter={() => archiveFieldEntered("archive_confirm")}
@@ -480,6 +532,16 @@ export function ExportVaultModal({
       onChange={(include) => setIncludes((current) => ({ ...current, [option]: include }))}
     />
   );
+
+  const moreSummary = (option: VaultExportFormat) => {
+    const key = vaultExportOptionsSummaryKey(
+      option,
+      storeBackups,
+      archiveFields.choice,
+      sevenZip.encrypt_file_names,
+    );
+    return key === null ? null : t(key);
+  };
 
   /** The option being written: how far it got, and how long it has run. */
   const runningPanel = running ? (
@@ -503,9 +565,12 @@ export function ExportVaultModal({
       titleIcon="download"
       contextTitle={vault.displayName}
       onClose={onClose}
-      panelClassName="max-w-2xl"
+      panelClassName="max-w-3xl"
       footer={
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="relative flex flex-wrap justify-end gap-2">
+          <div aria-live="polite">
+            {secondPress.armed && riskKey ? <FooterNotice>{t(riskKey)}</FooterNotice> : null}
+          </div>
           {running ? (
             <JobStopButton
               size="sm"
@@ -516,14 +581,24 @@ export function ExportVaultModal({
               stoppingLabel={t("vault.export.dialog.stopping")}
             />
           ) : (
-            <Button variant="primary" size="sm" disabled={!ready} onClick={confirm}>
-              {t("vault.export.dialog.confirm")}
+            <Button
+              // As an armed Stop: red, and it says what the next press does.
+              variant={secondPress.armed ? "danger" : "primary"}
+              size="sm"
+              disabled={!ready}
+              onClick={confirm}
+            >
+              {t(
+                secondPress.armed
+                  ? "vault.export.dialog.confirm_again"
+                  : "vault.export.dialog.confirm",
+              )}
             </Button>
           )}
         </div>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4" onPointerDown={disarm}>
         <p className="text-sm leading-relaxed text-on-surface-variant">
           {t("vault.export.dialog.format_help")}
         </p>
@@ -560,16 +635,18 @@ export function ExportVaultModal({
                     hint={folderHint("store_zip")}
                     disabled={exporting}
                   />
-                  <p className="text-xs leading-relaxed text-on-surface-variant">
-                    {t("vault.export.dialog.zip_no_compression")}
-                  </p>
-                  <BackupScopeOptions
-                    onBlocked={setBackupsBlocked}
-                    target={vaultId}
-                    scope={storeBackups}
-                    disabled={exporting}
-                    onChange={setStoreBackups}
-                  />
+                  <ExportMoreOptions summary={moreSummary("store_zip")} held={backupsBlocked}>
+                    <p className="text-xs leading-relaxed text-on-surface-variant">
+                      {t("vault.export.dialog.zip_no_compression")}
+                    </p>
+                    <BackupScopeOptions
+                      onBlocked={setBackupsBlocked}
+                      target={vaultId}
+                      scope={storeBackups}
+                      disabled={exporting}
+                      onChange={setStoreBackups}
+                    />
+                  </ExportMoreOptions>
                 </div>
               )
             }
@@ -610,10 +687,16 @@ export function ExportVaultModal({
                         checked={archiveFields.choice === "vault"}
                         title={t("vault.export.dialog.seven_zip_archive_same")}
                         description={t("vault.export.dialog.seven_zip_archive_same_desc")}
-                        badge="default"
+                        badge={samePasswordWeak ? ["default", "insecure"] : "default"}
+                        tone={samePasswordWeak ? "insecure" : "default"}
                         disabled={exporting}
                         onSelect={() =>
                           setArchiveFields((current) => ({ ...current, choice: "vault" }))
+                        }
+                        footer={
+                          samePasswordWeak ? (
+                            <PasswordWeaknessNotice weakness={sameWeakness} />
+                          ) : undefined
                         }
                       />
                       <PolicyRadioOption
@@ -627,19 +710,6 @@ export function ExportVaultModal({
                         onSelect={chooseArchiveOwn}
                         footer={archiveOwnFields}
                       />
-                      <PolicyRadioOption
-                        groupName={archiveChoiceGroup}
-                        value="none"
-                        checked={archiveFields.choice === "none"}
-                        title={t("vault.export.dialog.seven_zip_archive_none")}
-                        description={t("vault.export.dialog.seven_zip_archive_none_desc")}
-                        badge="insecure"
-                        tone="insecure"
-                        disabled={exporting}
-                        onSelect={() =>
-                          setArchiveFields((current) => ({ ...current, choice: "none" }))
-                        }
-                      />
                     </div>
                   </div>
                   <ExportFolderField
@@ -647,13 +717,39 @@ export function ExportVaultModal({
                     hint={folderHint("seven_zip")}
                     disabled={exporting}
                   />
-                  <VaultSettingsSevenZipSection
-                    config={sevenZip}
-                    disabled={exporting}
-                    unencrypted={sevenZipUnencrypted}
-                    onChange={(patch) => setSevenZip((current) => ({ ...current, ...patch }))}
-                  />
-                  {includeSwitches("seven_zip")}
+                  <ExportMoreOptions
+                    summary={moreSummary("seven_zip")}
+                    held={archiveFields.choice === "none"}
+                  >
+                    <VaultSettingsSevenZipSection
+                      config={sevenZip}
+                      disabled={exporting}
+                      unencrypted={sevenZipUnencrypted}
+                      onChange={(patch) => setSevenZip((current) => ({ ...current, ...patch }))}
+                    />
+                    {includeSwitches("seven_zip")}
+                    {/* Out of the way of the other two passwords, and in sight while chosen. */}
+                    <div className="min-w-0 space-y-1.5">
+                      <p id={archiveNoneLabelId} className="text-sm font-medium text-on-surface">
+                        {t("vault.export.dialog.seven_zip_archive_password")}
+                      </p>
+                      <div role="radiogroup" aria-labelledby={archiveNoneLabelId}>
+                        <PolicyRadioOption
+                          groupName={archiveChoiceGroup}
+                          value="none"
+                          checked={archiveFields.choice === "none"}
+                          title={t("vault.export.dialog.seven_zip_archive_none")}
+                          description={t("vault.export.dialog.seven_zip_archive_none_desc")}
+                          badge="insecure"
+                          tone="insecure"
+                          disabled={exporting}
+                          onSelect={() =>
+                            setArchiveFields((current) => ({ ...current, choice: "none" }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  </ExportMoreOptions>
                 </div>
               )
             }
@@ -682,7 +778,9 @@ export function ExportVaultModal({
                     hint={folderHint("plain_zip")}
                     disabled={exporting}
                   />
-                  {includeSwitches("plain_zip")}
+                  <ExportMoreOptions summary={moreSummary("plain_zip")}>
+                    {includeSwitches("plain_zip")}
+                  </ExportMoreOptions>
                 </div>
               )
             }

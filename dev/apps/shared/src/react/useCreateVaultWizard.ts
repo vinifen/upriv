@@ -23,6 +23,7 @@ import {
   importIsLookedInto,
   importUnpacksSevenZip,
   isJobStopped,
+  isLifecyclePasswordPresent,
   isRpcError,
   MODAL_OPEN_MS,
   newJobId,
@@ -53,7 +54,7 @@ import {
 import type { I18nKey } from "../i18n/catalog";
 import type { CreateVaultService } from "../services/vault-create/CreateVaultService";
 import { scheduleAnimationFrame, scheduleTimeout } from "./schedule";
-import { usePasswordWeaknesses } from "./usePasswordWeaknesses";
+import { usePasswordWeakness } from "./usePasswordWeakness";
 
 /** Web inputs expose `select()`; React Native `TextInput` only has `focus()`. */
 export type CreateVaultFocusableField = {
@@ -143,12 +144,19 @@ export function useCreateVaultWizard<
   /** The `.7z`'s own password is judged as the vault's only once the test proved it is right. */
   const passwordProven =
     createVaultSetsPassword(state.draft) || state.draft.archivePasswordValidated;
-  const passwordWeaknesses = usePasswordWeaknesses(
+  const passwordWeakness = usePasswordWeakness(
     (passwordProven && createVaultNewPassword(state.draft)) || "",
+    vaultText,
+  );
+  /** The same password, whichever one the vault takes: what its Same as the .7z option warns about. */
+  const archivePasswordWeakness = usePasswordWeakness(
+    state.draft.archivePasswordValidated ? state.draft.archivePassword : "",
     vaultText,
   );
   /** When the footer notice appeared: the second half of a double click must not answer it. */
   const weaknessNoticeAt = useRef(0);
+  /** When Next was pressed: Create takes its place on the last step, and that half must not create. */
+  const nextAt = useRef(0);
 
   const fieldRefs = useRef<Partial<Record<CreateVaultFocusField, TField>>>({});
   const lastFocusByStep = useRef<Partial<Record<CreateVaultStepId, CreateVaultFocusField>>>({});
@@ -334,6 +342,7 @@ export function useCreateVaultWizard<
   }, []);
 
   const handleNext = useCallback(() => {
+    nextAt.current = Date.now();
     dispatch({ type: "nextRequested", context });
   }, [context]);
 
@@ -358,7 +367,8 @@ export function useCreateVaultWizard<
   }, [onClose]);
 
   const handleCreate = useCallback((): void => {
-    dispatch({ type: "submitRequested" });
+    if (Date.now() - nextAt.current < ROW_ROLE_GUARD_MS) return;
+    dispatch({ type: "submitRequested", context });
     // Decided from the draft, not from `view`: the render that produced `view`
     // predates this dispatch, so reading it would couple submit to render order.
     if (
@@ -371,7 +381,7 @@ export function useCreateVaultWizard<
     ) {
       return;
     }
-    if (passwordWeaknesses.length > 0) {
+    if (passwordWeakness !== null) {
       // The window closes on create, so a press without the notice only brings it up.
       if (!state.weaknessNoticeOpen) {
         weaknessNoticeAt.current = Date.now();
@@ -381,18 +391,17 @@ export function useCreateVaultWizard<
       if (Date.now() - weaknessNoticeAt.current < ROW_ROLE_GUARD_MS) return;
     }
     void onCreate(
-      buildCreateVaultResult(state.draft, existingVaultIds),
+      buildCreateVaultResult(state.draft, existingVaultIds, groups),
       createVaultPasswords(state.draft),
     );
     handleClose();
   }, [
     state.draft,
     state.weaknessNoticeOpen,
-    passwordWeaknesses,
+    passwordWeakness,
     existingVaultIds,
-    context.existingDisplayNames,
-    context.knownGroupIds,
-    context.lists,
+    groups,
+    context,
     onCreate,
     handleClose,
   ]);
@@ -438,6 +447,15 @@ export function useCreateVaultWizard<
 
   const onFieldSubmit = useCallback(
     (field: CreateVaultFocusField) => {
+      if (
+        field === "archivePassword" &&
+        !state.draft.archivePasswordValidated &&
+        isLifecyclePasswordPresent(state.draft.archivePassword)
+      ) {
+        // Its test comes before the next step. One that runs is left to end.
+        if (!state.testingPassword) handleTestImportPassword();
+        return;
+      }
       const validate = (step: CreateVaultStepId) =>
         validateCreateVaultStep(
           step,
@@ -462,7 +480,14 @@ export function useCreateVaultWizard<
       }
       dispatch({ type: "nextRequested", context });
     },
-    [context, focusField, state.currentStep, state.draft],
+    [
+      context,
+      focusField,
+      handleTestImportPassword,
+      state.currentStep,
+      state.draft,
+      state.testingPassword,
+    ],
   );
 
   useLayoutEffect(() => {
@@ -505,13 +530,16 @@ export function useCreateVaultWizard<
   return {
     draft: state.draft,
     currentStep: state.currentStep,
+    refusedCreates: state.refusedCreates,
     testingPassword: state.testingPassword,
     passwordTestStartedAt: state.testingPassword ? passwordTestStartedAt : null,
     discardConfirmOpen: state.discardConfirmOpen,
-    /** What is wrong with the new password, empty when nothing is or this draft sets none. */
-    passwordWeaknesses,
-    /** The same lines show in the footer: from a press on Create until the next interaction. */
-    footerWeaknessOpen: state.weaknessNoticeOpen && passwordWeaknesses.length > 0,
+    /** What is wrong with the new password, `null` when nothing is or this draft sets none. */
+    passwordWeakness,
+    /** What is wrong with the `.7z`'s own password, once its test passed. */
+    archivePasswordWeakness,
+    /** The same line shows in the footer: from a press on Create until the next interaction. */
+    footerWeaknessOpen: state.weaknessNoticeOpen && passwordWeakness !== null,
     ...view,
     patchDraft,
     goToStep,

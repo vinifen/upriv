@@ -68,40 +68,40 @@ describe("createVaultWizardInitialState", () => {
 
 describe("createVaultWizardReducer / navigation", () => {
   it("advances only when the current step is valid", () => {
-    const invalid = openedAt("identity", createVaultDraftFixture([], { displayName: "" }));
+    const invalid = openedAt("name", createVaultDraftFixture([], { displayName: "" }));
     const blocked = reduce(invalid, { type: "nextRequested", context: EMPTY_CONTEXT });
-    expect(blocked.currentStep).toBe("identity");
-    expect(blocked.attemptedSteps.has("identity")).toBe(true);
+    expect(blocked.currentStep).toBe("name");
+    expect(blocked.attemptedSteps.has("name")).toBe(true);
 
-    const valid = openedAt("identity");
+    const valid = openedAt("name");
     expect(reduce(valid, { type: "nextRequested", context: EMPTY_CONTEXT }).currentStep).toBe(
       "password",
     );
   });
 
   it("marks the step attempted even when it blocks", () => {
-    const state = openedAt("identity", createVaultDraftFixture([], { displayName: "" }));
+    const state = openedAt("name", createVaultDraftFixture([], { displayName: "" }));
     const next = reduce(state, { type: "nextRequested", context: EMPTY_CONTEXT });
-    expect([...next.attemptedSteps]).toEqual(["identity"]);
+    expect([...next.attemptedSteps]).toEqual(["name"]);
   });
 
   it("stays put at the wizard edges", () => {
     expect(reduce(openedAt("source"), { type: "backRequested" }).currentStep).toBe("source");
-    const last = openedAt("advanced");
+    const last = openedAt("settings");
     expect(reduce(last, { type: "nextRequested", context: EMPTY_CONTEXT }).currentStep).toBe(
-      "advanced",
+      "settings",
     );
   });
 
   it("goes back without validating", () => {
     const state = openedAt("password", createVaultDraftFixture([], { password: "" }));
-    expect(reduce(state, { type: "backRequested" }).currentStep).toBe("identity");
+    expect(reduce(state, { type: "backRequested" }).currentStep).toBe("name");
   });
 });
 
 describe("createVaultWizardReducer / draft edits", () => {
   it("merges patches and dismisses the discard confirm", () => {
-    const state = reduce(openedAt("identity"), { type: "discardConfirmRequested" });
+    const state = reduce(openedAt("name"), { type: "discardConfirmRequested" });
     const patched = reduce(state, { type: "draftPatched", patch: { displayName: "Renamed" } });
     expect(patched.draft.displayName).toBe("Renamed");
     expect(patched.draft.password).toBe(state.draft.password);
@@ -109,7 +109,7 @@ describe("createVaultWizardReducer / draft edits", () => {
   });
 
   it("restores the baseline on discard", () => {
-    const state = openedAt("identity");
+    const state = openedAt("name");
     const edited = reduce(state, { type: "draftPatched", patch: { displayName: "Changed" } });
     expect(reduce(edited, { type: "draftDiscarded" }).draft).toEqual(state.baseline);
   });
@@ -190,13 +190,40 @@ describe("createVaultWizardReducer / import password test", () => {
 
 describe("createVaultWizardReducer / submit and close", () => {
   it("marks every step attempted on submit", () => {
-    const state = reduce(openedAt("advanced"), { type: "submitRequested" });
+    const state = reduce(openedAt("settings"), { type: "submitRequested", context: EMPTY_CONTEXT });
     expect(state.submitAttempted).toBe(true);
-    expect(state.attemptedSteps.size).toBe(5);
+    expect(state.attemptedSteps.size).toBe(4);
+  });
+
+  it("goes to the first step that still stops the vault, and stays when none does", () => {
+    const submit = { type: "submitRequested", context: EMPTY_CONTEXT } as const;
+    expect(reduce(openedAt("source"), submit).currentStep).toBe("source");
+    const noGroup = createVaultDraftFixture([], { groupMode: "existing", groupId: "gone" });
+    expect(reduce(openedAt("source", noGroup), submit).currentStep).toBe("settings");
+  });
+
+  it("counts each press that found something to fix, and none that did not", () => {
+    const submit = { type: "submitRequested", context: EMPTY_CONTEXT } as const;
+    const noGroup = createVaultDraftFixture([], { groupMode: "existing", groupId: "gone" });
+    const refused = reduce(openedAt("settings", noGroup), submit, submit);
+    expect(refused.refusedCreates).toBe(2);
+    const fixed = reduce(
+      refused,
+      { type: "draftPatched", patch: { groupMode: "none", groupId: "" } },
+      submit,
+    );
+    expect(fixed.refusedCreates).toBe(2);
+    expect(reduce(refused, { type: "opened", draft: noGroup, step: "source" }).refusedCreates).toBe(
+      0,
+    );
   });
 
   it("clears submit state on close so reopening is quiet", () => {
-    const state = reduce(openedAt("advanced"), { type: "submitRequested" }, { type: "closed" });
+    const state = reduce(
+      openedAt("settings"),
+      { type: "submitRequested", context: EMPTY_CONTEXT },
+      { type: "closed" },
+    );
     expect(state.submitAttempted).toBe(false);
   });
 
@@ -227,9 +254,9 @@ describe("createVaultWizardReducer / submit and close", () => {
 
   it("resets everything when reopened", () => {
     const dirty = reduce(
-      openedAt("identity"),
+      openedAt("name"),
       { type: "draftPatched", patch: { displayName: "Changed" } },
-      { type: "submitRequested" },
+      { type: "submitRequested", context: EMPTY_CONTEXT },
       { type: "discardConfirmRequested" },
     );
     const draft = createEmptyCreateVaultDraft([]);
@@ -245,6 +272,7 @@ describe("createVaultWizardReducer / submit and close", () => {
       currentStep: "source",
       attemptedSteps: new Set(),
       submitAttempted: false,
+      refusedCreates: 0,
       testingPassword: false,
       discardConfirmOpen: false,
       weaknessNoticeOpen: false,
@@ -253,7 +281,7 @@ describe("createVaultWizardReducer / submit and close", () => {
 });
 
 describe("createVaultWizardReducer / weakness notice in the footer", () => {
-  const shown = () => reduce(openedAt("advanced"), { type: "weaknessNoticeRequested" });
+  const shown = () => reduce(openedAt("settings"), { type: "weaknessNoticeRequested" });
 
   it("shows one footer message at a time", () => {
     expect(shown().weaknessNoticeOpen).toBe(true);
@@ -330,7 +358,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
 
   it("keeps a name typed before the file named its vault", () => {
     const state = reduce(
-      openedAt("identity", pickedZip({ displayName: "" })),
+      openedAt("name", pickedZip({ displayName: "" })),
       { type: "draftPatched", patch: { displayName: "Mine" } },
       classified({ vaultName: "Notes" }),
     );
@@ -468,11 +496,11 @@ describe("createVaultWizardReducer / settings a file carries", () => {
 
   it("goes back to the Source step only when it has something to say there", () => {
     const from = (found: Partial<ImportClassification>) =>
-      reduce(openedAt("identity", pickedZip()), classified(found)).currentStep;
+      reduce(openedAt("name", pickedZip()), classified(found)).currentStep;
     expect(from({ layout: "store", otherItems: 2 })).toBe("source");
     expect(from({ note: "several_vaults" })).toBe("source");
-    expect(from({ layout: "store" })).toBe("identity");
-    expect(from({})).toBe("identity");
+    expect(from({ layout: "store" })).toBe("name");
+    expect(from({})).toBe("name");
 
     const sevenZip = createVaultDraftFixture([], {
       source: "import",
@@ -502,7 +530,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
 
 describe("resolveCreateVaultCloseIntent", () => {
   it("closes straight away when the draft is untouched", () => {
-    expect(resolveCreateVaultCloseIntent(openedAt("identity"))).toBe("close");
+    expect(resolveCreateVaultCloseIntent(openedAt("name"))).toBe("close");
   });
 
   it("keeps a look that failed when the user discards later edits", () => {
@@ -528,7 +556,7 @@ describe("resolveCreateVaultCloseIntent", () => {
   });
 
   it("asks for confirmation once the draft differs from the baseline", () => {
-    const edited = reduce(openedAt("identity"), {
+    const edited = reduce(openedAt("name"), {
       type: "draftPatched",
       patch: { displayName: "Changed" },
     });
@@ -536,48 +564,60 @@ describe("resolveCreateVaultCloseIntent", () => {
   });
 
   it("dismisses the open confirm instead of closing", () => {
-    const asking = reduce(openedAt("identity"), { type: "discardConfirmRequested" });
+    const asking = reduce(openedAt("name"), { type: "discardConfirmRequested" });
     expect(resolveCreateVaultCloseIntent(asking)).toBe("dismiss-confirm");
   });
 });
 
 describe("selectCreateVaultWizardView", () => {
   it("hides inline errors until the step is attempted", () => {
-    const state = openedAt("identity", createVaultDraftFixture([], { displayName: "" }));
+    const state = openedAt("name", createVaultDraftFixture([], { displayName: "" }));
     expect(selectCreateVaultWizardView(state, EMPTY_CONTEXT).inlineErrors).toEqual([]);
 
     const attempted = reduce(state, { type: "nextRequested", context: EMPTY_CONTEXT });
     expect(selectCreateVaultWizardView(attempted, EMPTY_CONTEXT).inlineErrors).toContain("empty");
   });
 
+  it("says a name is taken as it is typed", () => {
+    const context = { ...EMPTY_CONTEXT, existingDisplayNames: ["test3"] };
+    const typed = (displayName: string) =>
+      selectCreateVaultWizardView(
+        reduce(openedAt("name"), { type: "draftPatched", patch: { displayName } }),
+        context,
+      ).inlineErrors;
+    expect(typed("test")).toEqual([]);
+    expect(typed("test3")).toEqual(["duplicate"]);
+    expect(typed("test34")).toEqual([]);
+  });
+
   it("reports the wizard edges", () => {
     expect(selectCreateVaultWizardView(openedAt("source"), EMPTY_CONTEXT).isFirstStep).toBe(true);
-    expect(selectCreateVaultWizardView(openedAt("advanced"), EMPTY_CONTEXT).isLastStep).toBe(true);
+    expect(selectCreateVaultWizardView(openedAt("settings"), EMPTY_CONTEXT).isLastStep).toBe(true);
   });
 
   it("tracks dirtiness against the baseline", () => {
-    const state = openedAt("identity");
+    const state = openedAt("name");
     expect(selectCreateVaultWizardView(state, EMPTY_CONTEXT).isDirty).toBe(false);
 
     const edited = reduce(state, { type: "draftPatched", patch: { order: 42 } });
     expect(selectCreateVaultWizardView(edited, EMPTY_CONTEXT).isDirty).toBe(true);
   });
 
-  it("blocks create while a step is invalid and allows it once complete", () => {
-    const invalid = openedAt("advanced", createVaultDraftFixture([], { displayName: "" }));
+  it("allows create from any step once source, name, and password are done", () => {
+    const invalid = openedAt("settings", createVaultDraftFixture([], { displayName: "" }));
     expect(selectCreateVaultWizardView(invalid, EMPTY_CONTEXT).canCreate).toBe(false);
-    expect(selectCreateVaultWizardView(openedAt("advanced"), EMPTY_CONTEXT).canCreate).toBe(true);
+    expect(selectCreateVaultWizardView(openedAt("settings"), EMPTY_CONTEXT).canCreate).toBe(true);
+    // A setting that stops the vault keeps Create on: its press shows where the problem is.
+    const noGroup = createVaultDraftFixture([], { groupMode: "existing", groupId: "gone" });
+    const view = selectCreateVaultWizardView(openedAt("source", noGroup), EMPTY_CONTEXT);
+    expect(view.canCreate).toBe(true);
   });
 
   it("shows a step as incomplete before attempt and error after", () => {
-    const state = openedAt("identity", createVaultDraftFixture([], { displayName: "" }));
-    expect(selectCreateVaultWizardView(state, EMPTY_CONTEXT).stepStatuses.identity).toBe(
-      "incomplete",
-    );
+    const state = openedAt("name", createVaultDraftFixture([], { displayName: "" }));
+    expect(selectCreateVaultWizardView(state, EMPTY_CONTEXT).stepStatuses.name).toBe("incomplete");
 
     const attempted = reduce(state, { type: "nextRequested", context: EMPTY_CONTEXT });
-    expect(selectCreateVaultWizardView(attempted, EMPTY_CONTEXT).stepStatuses.identity).toBe(
-      "error",
-    );
+    expect(selectCreateVaultWizardView(attempted, EMPTY_CONTEXT).stepStatuses.name).toBe("error");
   });
 });

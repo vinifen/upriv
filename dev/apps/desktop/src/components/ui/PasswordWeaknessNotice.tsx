@@ -2,25 +2,21 @@ import { PASSWORD_WEAKNESS_I18N_KEYS, type PasswordWeakness } from "@upriv/share
 import { useTranslation } from "@/i18n";
 
 interface PasswordWeaknessNoticeProps {
-  /** Empty when nothing is wrong: the lines go away. */
-  weaknesses: readonly PasswordWeakness[];
+  /** `null` when nothing is wrong: the line goes away. */
+  weakness: PasswordWeakness | null;
   /** Lets the password field point at the notice (`aria-describedby`). */
   id?: string;
 }
 
 /**
- * Under a new password, one line for each thing wrong with it or easy to get
- * wrong. It never blocks.
+ * What is wrong with a password, under a new one or in the option that reuses
+ * one. It never blocks.
  */
-export function PasswordWeaknessNotice({ weaknesses, id }: PasswordWeaknessNoticeProps) {
+export function PasswordWeaknessNotice({ weakness, id }: PasswordWeaknessNoticeProps) {
   const { t } = useTranslation();
   return (
-    <div id={id} aria-live="polite" className="space-y-1 empty:hidden">
-      {weaknesses.map((weakness) => (
-        <p key={weakness} className="text-xs text-on-error-container">
-          {t(PASSWORD_WEAKNESS_I18N_KEYS[weakness])}
-        </p>
-      ))}
-    </div>
+    <p id={id} aria-live="polite" className="text-xs text-on-error-container empty:hidden">
+      {weakness ? t(PASSWORD_WEAKNESS_I18N_KEYS[weakness]) : null}
+    </p>
   );
 }

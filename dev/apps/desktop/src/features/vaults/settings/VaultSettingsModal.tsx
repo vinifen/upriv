@@ -11,7 +11,7 @@ import { useTranslation, type I18nKey } from "@/i18n";
 import { useRevealWhen } from "@/hooks/useRevealWhen";
 import {
   useOperationLimit,
-  usePasswordWeaknesses,
+  usePasswordWeakness,
   useVaultChangeScreens,
   type PasswordChangeJob,
   type PasswordChangeOutcome,
@@ -55,6 +55,8 @@ import type {
   VaultStorage,
 } from "@upriv/shared";
 import {
+  PASSWORD_WEAKNESS_I18N_KEYS,
+  ROW_ARM_CONFIRM_AFTER_MS,
   VAULT_BACKUP_LIST,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   VAULT_UNLOCKED_LIST,
@@ -187,6 +189,7 @@ export function VaultSettingsModal({
 
   const [draft, setDraft] = useState<VaultSettingsConfig | null>(null);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
+  const saveConfirmAtRef = useRef(0);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [newGroupName, setNewGroupName] = useState("");
@@ -324,7 +327,7 @@ export function VaultSettingsModal({
     () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
     [vault?.displayName],
   );
-  const passwordWeaknesses = usePasswordWeaknesses(
+  const passwordWeakness = usePasswordWeakness(
     passwordScreen.fields.newPassword,
     vaultText,
     passwordScreen.fields.currentPassword,
@@ -732,6 +735,7 @@ export function VaultSettingsModal({
       if (validation) return;
     }
     dismissFooterConfirm();
+    saveConfirmAtRef.current = Date.now();
     setSaveConfirmOpen(true);
   };
 
@@ -749,6 +753,8 @@ export function VaultSettingsModal({
       void persistGroupAssignment();
       return;
     }
+    // The second half of a double press is no confirmation.
+    if (Date.now() - saveConfirmAtRef.current < ROW_ARM_CONFIRM_AFTER_MS) return;
     changes.active?.submit();
   };
 
@@ -765,7 +771,7 @@ export function VaultSettingsModal({
   const saveFailure = pendingHere ? (pendingSave?.failure ?? null) : null;
 
   const saveLabel = changeScreen
-    ? t(changeScreen.labelKey)
+    ? t(saveConfirmOpen ? changeScreen.confirmLabelKey : changeScreen.labelKey)
     : saveConfirmOpen
       ? t("modal.settings.save_confirm_action")
       : t("modal.settings.save");
@@ -783,6 +789,8 @@ export function VaultSettingsModal({
     : activeArea === "group"
       ? t("modal.settings.area.group_save_confirm")
       : t("modal.settings.save_confirm");
+  /** What the confirmation says of the new password; the password screen's only. */
+  const confirmWeakness = activeArea === "password" ? passwordWeakness : null;
 
   // While a change runs its progress takes the screen's place, as an export's
   // does, and the window shows it; once it ends, the list closes the window.
@@ -810,7 +818,14 @@ export function VaultSettingsModal({
           {discardConfirmOpen ? (
             <p className="text-on-surface-variant">{t("modal.settings.discard_confirm")}</p>
           ) : saveConfirmOpen ? (
-            <p className="text-on-surface-variant">{confirmCopy}</p>
+            <>
+              <p className="text-on-surface-variant">{confirmCopy}</p>
+              {confirmWeakness ? (
+                <p className="text-on-error-container">
+                  {t(PASSWORD_WEAKNESS_I18N_KEYS[confirmWeakness])}
+                </p>
+              ) : null}
+            </>
           ) : sectionBusy && pendingSave !== null && submitLimit.visible ? (
             <p className="text-on-surface-variant" role="status">
               {savingHere ? t("modal.settings.saving") : t("modal.settings.saving_other")}
@@ -851,7 +866,8 @@ export function VaultSettingsModal({
             ) : (
               <>
                 <Button
-                  variant="primary"
+                  // As an armed Stop: red, and it says what the next press does.
+                  variant={changeScreen && saveConfirmOpen ? "danger" : "primary"}
                   size="md"
                   disabled={saveDisabled}
                   onClick={saveConfirmOpen ? handleConfirmSave : handleSaveClick}
@@ -898,6 +914,7 @@ export function VaultSettingsModal({
               includeHidden={showHiddenVaults}
               selectedGroupId={selectedGroupId}
               newGroupName={newGroupName}
+              newNameHint={t("modal.settings.field.group.new_name_help")}
               onSelectedGroupIdChange={(groupId) => {
                 setSelectedGroupId(groupId);
                 setNewGroupName("");
@@ -1016,6 +1033,9 @@ export function VaultSettingsModal({
                     <p className="text-sm leading-relaxed text-on-surface-variant">
                       {t("modal.settings.change_password_help")}
                     </p>
+                    <p className="text-sm font-medium text-on-error-container">
+                      {t("warning.password_loss")}
+                    </p>
                     <ul className="list-disc space-y-1 pl-5 text-xs leading-relaxed text-on-surface-variant">
                       <li>{t("vault.change_password.stop_note")}</li>
                       <li>{t("vault.change_password.crash_note")}</li>
@@ -1025,7 +1045,7 @@ export function VaultSettingsModal({
                     <VaultChangePasswordFields
                       key={vaultId}
                       fields={passwordScreen.fields}
-                      weaknesses={passwordWeaknesses}
+                      weakness={passwordWeakness}
                       vaultText={vaultText}
                       backUpFirst={passwordScreen.backUpFirst}
                       onBackUpFirstChange={passwordScreen.setBackUpFirst}

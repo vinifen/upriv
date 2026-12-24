@@ -6,8 +6,9 @@ export {
 } from "./useCreateVaultWizard";
 export { useElapsed, type Elapsed } from "./useElapsed";
 export { useGeneratePassword, type UseGeneratePasswordOptions } from "./useGeneratePassword";
-export { usePasswordWeaknesses } from "./usePasswordWeaknesses";
+export { usePasswordWeakness } from "./usePasswordWeakness";
 export { disarmRowButton, useArmedRowButton, useRowArming } from "./useRowArming";
+export { useSecondPress } from "./useSecondPress";
 export { useOperationLimit } from "./useOperationLimit";
 export { useIntegerDraft, type UseIntegerDraftOptions } from "./useIntegerDraft";
 export { useUnfinishedSweep } from "./useUnfinishedSweep";
@@ -206,6 +207,8 @@ export {
 export { ConfirmStopContext, useJobStop } from "./useJobStop";
 export { useVaultSearch } from "./useVaultSearch";
 export { useVaultLinks } from "./useVaultLinks";
+export { useOnRefusedCreate } from "./useOnRefusedCreate";
+export { useOpenOnProblem } from "./useOpenOnProblem";
 export { useWindowSave } from "./useWindowSave";
 export { useBackupMove, type BackupMoveProps } from "./useBackupMove";
 export { useBackupScopeOptions } from "./useBackupPreview";
