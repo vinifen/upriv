@@ -17,7 +17,7 @@ import { getUprivCoreNative, type UprivCoreNativeModule } from "upriv-core";
  * See SDD §9.4, ARCHITECTURE §6.
  */
 
-/** `content://` scheme check — matches `pickDataFolder.isAndroidSafUri`. */
+/** Android SAF tree and document URIs, not a filesystem path. */
 export function isSafTreeUri(candidate: string): boolean {
   return candidate.trim().startsWith("content://");
 }

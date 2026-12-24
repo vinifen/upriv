@@ -254,19 +254,6 @@ export interface DisplayFolderRow {
   removed: boolean;
 }
 
-/** Saved rows of `id` that were removed in `draft` and still await Save/Apply. */
-export function removedSavedRows<F extends string>(
-  saved: DeviceGroups<F>,
-  draft: DeviceGroups<F>,
-  id: DeviceId | null,
-): FolderRow[] {
-  if (!id) return [];
-  const savedRows = saved[id]?.rows ?? [];
-  if (savedRows.length === 0) return [];
-  const kept = new Set((draft[id]?.rows ?? []).map((row) => row.number));
-  return savedRows.filter((row) => !kept.has(row.number));
-}
-
 /**
  * Rows to display for one device: active `draftRows` in their current order,
  * with any removed saved rows anchored right where they sat relative to the

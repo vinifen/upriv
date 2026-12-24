@@ -195,9 +195,9 @@ export function Select<T extends string | number>({
           "ring-0 focus-visible:ring-2 focus-visible:ring-accent/40",
           open ? "focus-visible:ring-0" : "",
           "disabled:cursor-not-allowed disabled:opacity-60",
-          compact
-            ? "h-10 px-3 text-xs sm:text-sm"
-            : "min-h-11 min-w-0 px-3.5 py-2.5 text-sm sm:min-h-12 sm:px-4",
+          // As tall as the text, password, and path fields.
+          "h-10",
+          compact ? "px-3 text-xs sm:text-sm" : "min-w-0 px-3.5 text-sm sm:px-4",
           attachedBelow
             ? "rounded-t-xl rounded-b-none"
             : attachedAbove

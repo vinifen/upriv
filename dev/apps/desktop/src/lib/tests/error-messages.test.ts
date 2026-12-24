@@ -35,7 +35,7 @@ describe("desktopErrorI18nKey", () => {
     expect(
       desktopErrorI18nKey(
         new RpcError(BRIDGE_ERROR_CODES.RPC_TIMEOUT, "slow"),
-        "modal.data_folder_setup.error_pick",
+        "modal.data_folder_setup.error_io",
       ),
     ).toBe("modal.data_folder_setup.error_timeout");
   });

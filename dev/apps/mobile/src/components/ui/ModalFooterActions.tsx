@@ -25,7 +25,8 @@ export function ModalFooterActions({ layout, children, style }: ModalFooterActio
 
 /**
  * Create-vault / wizard footer — desktop Pattern C at `sm+`:
- * Back on the left; cancel + next/create on the right (row, not stacked).
+ * Back on the left; create + next on the right. On a narrow phone the right
+ * side takes the next line, and stays at the right.
  */
 export function ModalFooterNav({
   leading,
@@ -79,6 +80,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     alignItems: "center",
     gap: spacing.sm,
+    flexGrow: 1,
     flexShrink: 0,
   },
 });

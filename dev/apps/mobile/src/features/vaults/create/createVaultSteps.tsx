@@ -1,9 +1,13 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { Platform, StyleSheet, Text, View, type TextInput } from "react-native";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
   createVaultErrorMessage,
   createVaultErrorsForField,
+  createVaultFirstSectionWith,
+  createVaultSectionHas,
+  createVaultSectionSummary,
+  createVaultVisibility,
   createVaultImportNeedsArchivePassword,
   createVaultImportSelectionPatch,
   createVaultMakesNewStore,
@@ -23,7 +27,6 @@ import {
   importVaultOnlyApplies,
   isSafContentUri,
   validateCreateVaultStep,
-  isHiddenGroup,
   groupsForAssignmentPicker,
   groupAssignmentClearOption,
   NO_VAULT_GROUPS,
@@ -31,6 +34,7 @@ import {
   vaultPublicText,
   type CreateVaultDraft,
   type CreateVaultImportShape,
+  type CreateVaultSectionId,
   type CreateVaultSource,
   type CreateVaultStepId,
   type CreateVaultValidationCode,
@@ -56,7 +60,6 @@ import {
   Select,
 } from "@/components/ui";
 import {
-  IntegerInput,
   PolicyRadioOption,
   SettingsAccordionSection,
   VaultSettingsOverwritingSection,
@@ -75,6 +78,8 @@ import {
 } from "@/components/settings/settingsFields";
 import {
   KdfSection,
+  VaultFileManagerFields,
+  VaultListFields,
   VaultSettingsAutoCloseSection,
   VaultSettingsBackupSection,
   VaultSettingsClipboardSection,
@@ -82,7 +87,11 @@ import {
   type VaultListsContext,
 } from "@/features/vaults/settings/vaultSettingsForm";
 import { VaultUnlockedFolderSection } from "@/components/settings";
-import { useOperationLimit, type CreateVaultStepFocusProps } from "@upriv/shared/react";
+import {
+  useOpenOnProblem,
+  useOperationLimit,
+  type CreateVaultStepFocusProps,
+} from "@upriv/shared/react";
 
 let importPickGeneration = 0;
 
@@ -93,7 +102,14 @@ export function invalidateImportPicks(): void {
 
 interface StepProps extends Partial<CreateVaultStepFocusProps> {
   draft: CreateVaultDraft;
+  /** What the step still misses, shown or not: a section with one of these opens by itself. */
+  problems: readonly CreateVaultValidationCode[];
+  /** The problems to show. */
   errors: readonly CreateVaultValidationCode[];
+  /** Counts the refused presses on Create: each opens every section that holds a problem. */
+  refusedCreates?: number;
+  /** The first problem on the Settings step, which a refused Create brings into view. */
+  problemRef?: Ref<View>;
   onChange: (patch: Partial<CreateVaultDraft>) => void;
   groups?: readonly VaultGroup[];
   /** The groups did not load: the group fields stay off. */
@@ -151,32 +167,69 @@ export function renderCreateVaultStep(
   switch (stepId) {
     case "source":
       return <CreateVaultSourceStep {...props} />;
-    case "identity":
-      return <CreateVaultIdentityStep {...props} />;
+    case "name":
+      return <CreateVaultNameStep {...props} />;
     case "password":
       return <CreateVaultPasswordStep {...props} />;
-    case "general":
-      return <CreateVaultGeneralStep {...props} />;
-    case "advanced":
-      return <CreateVaultAdvancedStep {...props} />;
+    case "settings":
+      return <CreateVaultSettingsStep {...props} />;
     default:
       return null;
   }
 }
 
+const SECTION_TITLES: Record<CreateVaultSectionId, I18nKey> = {
+  kdf: "modal.settings.section.kdf",
+  backup: "modal.settings.section.backup",
+  storage: "modal.settings.section.storage",
+  unlocked_folder: "modal.settings.section.unlocked_folder",
+  auto_close: "modal.settings.section.auto_close",
+  clipboard: "modal.settings.section.clipboard",
+  list: "vault.create.section.list",
+  file_manager: "vault.create.section.file_manager",
+  overwriting: "modal.settings.section.overwriting",
+};
+
+/** A section, with its choice on the header. It opens by itself on a problem inside it. */
+function CreateVaultSection({
+  id,
+  form,
+  children,
+}: {
+  id: CreateVaultSectionId;
+  form: StepProps;
+  children: ReactNode;
+}) {
+  const { t, locale } = useTranslation();
+  const { draft, problems, errors, refusedCreates = 0, groups = NO_VAULT_GROUPS } = form;
+  const [open, setOpen] = useOpenOnProblem(createVaultSectionHas(id, problems), refusedCreates);
+  return (
+    <SettingsAccordionSection
+      title={t(SECTION_TITLES[id])}
+      summary={createVaultSectionSummary(id, draft, { problems, errors, groups, locale, t })}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      {children}
+    </SettingsAccordionSection>
+  );
+}
+
 function FieldErrors({
   errors,
   testError = null,
+  boxRef,
 }: {
   errors: readonly CreateVaultValidationCode[];
   /** Why the `.7z` password test could not tell. */
   testError?: ErrorMessage | null;
+  boxRef?: Ref<View>;
 }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   if (errors.length === 0) return null;
   return (
-    <View accessibilityRole="alert" style={styles.fieldErrors}>
+    <View ref={boxRef} accessibilityRole="alert" style={styles.fieldErrors}>
       {errors.map((code) => {
         const message = createVaultErrorMessage(code, testError);
         return (
@@ -408,7 +461,7 @@ function CreateVaultSourceStep({
   );
 }
 
-function CreateVaultIdentityStep({
+function CreateVaultNameStep({
   draft,
   errors,
   onChange,
@@ -421,7 +474,7 @@ function CreateVaultIdentityStep({
   const locked = createVaultSettingsLocked(draft);
   return (
     <View style={styles.fields}>
-      <Text style={typography.bodyMuted}>{t("vault.create.identity_intro")}</Text>
+      <Text style={typography.bodyMuted}>{t("vault.create.name_intro")}</Text>
       <SettingsLockedNotice draft={draft} />
       <SettingsLockedFields draft={draft}>
         <View style={styles.fields}>
@@ -452,14 +505,16 @@ function CreateVaultIdentityStep({
   );
 }
 
-/** The password step: the `.7z` test (no time limit, its Stop ends it) and the weakness lines. */
+/** The password step: the `.7z` test (no time limit, its Stop ends it) and the weakness line. */
 interface PasswordTestProps {
   onTestImportPassword?: () => void;
   onStopTestImportPassword?: () => void;
   testingPassword?: boolean;
   passwordTestStartedAt?: number | null;
-  /** What is wrong with the new password; empty when nothing is. */
-  passwordWeaknesses?: readonly PasswordWeakness[];
+  /** What is wrong with the new password; `null` when nothing is. */
+  passwordWeakness?: PasswordWeakness | null;
+  /** What is wrong with the `.7z`'s own password, once its test passed. */
+  archivePasswordWeakness?: PasswordWeakness | null;
 }
 
 function CreateVaultPasswordStep({
@@ -470,7 +525,8 @@ function CreateVaultPasswordStep({
   onStopTestImportPassword,
   testingPassword = false,
   passwordTestStartedAt = null,
-  passwordWeaknesses = [],
+  passwordWeakness = null,
+  archivePasswordWeakness = null,
   bindFieldRef,
   onFieldFocus,
   onFieldSubmit,
@@ -482,14 +538,12 @@ function CreateVaultPasswordStep({
   const importNote = importNoteLine(draft);
   const setsVaultPassword = createVaultSetsPassword(draft);
   const needsArchivePassword = createVaultImportNeedsArchivePassword(draft);
-  /** The vault takes the `.7z`'s password: the weakness lines sit under that field. */
-  const sealsWithArchivePassword = needsArchivePassword && draft.vaultPasswordChoice === "archive";
+  const archivePasswordWeak = archivePasswordWeakness !== null;
   const ownPasswordMissing = validateCreateVaultStep("password", draft, []).some(
     (code) => code === "password_empty" || code === "password_mismatch",
   );
   const bindPassword = bindFieldRef?.("password");
   const passwordSettings = useOptionalPasswordSettings();
-  const [passwordRevealSignal, setPasswordRevealSignal] = useState(0);
   const vaultText = useMemo(
     () => vaultPublicText({ displayName: draft.displayName }),
     [draft.displayName],
@@ -500,7 +554,6 @@ function CreateVaultPasswordStep({
     avoidPassword: draft.archivePassword,
     onGenerated: (password) => {
       onChange({ password, passwordConfirm: "" });
-      setPasswordRevealSignal((count) => count + 1);
     },
   });
 
@@ -521,7 +574,6 @@ function CreateVaultPasswordStep({
       />
       <PasswordInput
         value={draft.password}
-        revealSignal={passwordRevealSignal}
         ref={(node) => {
           ownPasswordRef.current = node;
           bindPassword?.(node);
@@ -537,11 +589,12 @@ function CreateVaultPasswordStep({
         }}
       />
       {passwordGen.failed ? <Warning>{t("action.generate_password_failed")}</Warning> : null}
-      {setsVaultPassword ? <PasswordWeaknessNotice weaknesses={passwordWeaknesses} /> : null}
+      {setsVaultPassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
       <FieldErrors errors={createVaultErrorsForField(errors, "password")} />
       <FieldLabel>{t("vault.create.password_confirm")}</FieldLabel>
       <PasswordInput
         value={draft.passwordConfirm}
+        confirmation
         ref={bindFieldRef?.("passwordConfirm")}
         autoComplete="password-new"
         onFocus={() => onFieldFocus?.("passwordConfirm")}
@@ -558,7 +611,7 @@ function CreateVaultPasswordStep({
     <View style={styles.fields}>
       <Text style={typography.bodyMuted}>{t(intro.key, intro.params)}</Text>
       <Text style={[typography.bodyMuted, { color: colors.onErrorContainer }]}>
-        {t("vault.create.password_loss_warning")}
+        {t("warning.password_loss")}
       </Text>
       {needsArchivePassword ? (
         <>
@@ -580,9 +633,6 @@ function CreateVaultPasswordStep({
               })
             }
           />
-          {sealsWithArchivePassword ? (
-            <PasswordWeaknessNotice weaknesses={passwordWeaknesses} />
-          ) : null}
           <FieldErrors
             errors={createVaultErrorsForField(errors, "archivePassword")}
             testError={draft.archivePasswordTestError}
@@ -631,8 +681,14 @@ function CreateVaultPasswordStep({
               checked={draft.vaultPasswordChoice === "archive"}
               title={t("vault.create.vault_password_archive")}
               description={t("vault.create.vault_password_archive_desc")}
-              badge="default"
+              badge={archivePasswordWeak ? ["default", "insecure"] : "default"}
+              tone={archivePasswordWeak ? "insecure" : "default"}
               onSelect={() => onChange({ vaultPasswordChoice: "archive" })}
+              footer={
+                archivePasswordWeak ? (
+                  <PasswordWeaknessNotice weakness={archivePasswordWeakness} />
+                ) : undefined
+              }
             />
             <PolicyRadioOption
               value="own"
@@ -653,17 +709,23 @@ function CreateVaultPasswordStep({
   );
 }
 
-function CreateVaultGeneralStep({
-  draft,
-  errors,
-  onChange,
-  groups = NO_VAULT_GROUPS,
-  groupsUnavailable = false,
-  includeHidden = false,
-  lists,
-}: StepProps) {
+/** Every setting of a vault, each section closed on its default. */
+function CreateVaultSettingsStep(form: StepProps) {
+  const {
+    draft,
+    errors,
+    problemRef,
+    onChange,
+    groups = NO_VAULT_GROUPS,
+    groupsUnavailable = false,
+    includeHidden = false,
+    lists,
+  } = form;
   const { t } = useTranslation();
   const { typography } = useTheme();
+  const makesNewStore = createVaultMakesNewStore(draft);
+  const visibility = createVaultVisibility(draft, groups);
+  const firstProblem = createVaultFirstSectionWith(errors);
   const creatingGroup = Boolean(draft.groupName.trim());
   const groupSelectValue = draft.groupMode === "existing" ? draft.groupId : "";
   const pickerGroups = groupsForAssignmentPicker(groups, {
@@ -676,22 +738,22 @@ function CreateVaultGeneralStep({
   ];
 
   return (
-    <View style={styles.fields}>
-      <Text style={typography.bodyMuted}>{t("vault.create.general_intro")}</Text>
+    <View style={styles.sections}>
+      <Text style={typography.bodyMuted}>{t("vault.create.settings_intro")}</Text>
       <SettingsLockedNotice draft={draft} />
 
-      <SettingsAccordionSection title={t("modal.settings.section.kdf")} defaultOpen>
+      <CreateVaultSection id="kdf" form={form}>
         <SettingsLockedFields draft={draft}>
           <KdfSection
             value={draft.kdf}
-            choosesEffort={createVaultMakesNewStore(draft)}
+            choosesEffort={makesNewStore}
             archiveKdf={draft.archiveKdf}
             onChange={(kdf) => onChange({ kdf })}
           />
         </SettingsLockedFields>
-      </SettingsAccordionSection>
+      </CreateVaultSection>
 
-      <SettingsAccordionSection title={t("modal.settings.section.backup")} defaultOpen>
+      <CreateVaultSection id="backup" form={form}>
         {importKeepBackupsApplies(draft) && draft.importKeepBackups ? (
           <Text style={typography.caption}>
             {t(
@@ -711,145 +773,24 @@ function CreateVaultGeneralStep({
             />
           ) : null}
         </SettingsLockedFields>
-        <FieldErrors errors={createVaultErrorsForField(errors, "backupFolder")} />
-      </SettingsAccordionSection>
+        <FieldErrors
+          errors={createVaultErrorsForField(errors, "backupFolder")}
+          boxRef={firstProblem === "backup" ? problemRef : undefined}
+        />
+      </CreateVaultSection>
 
-      <SettingsAccordionSection title={t("modal.settings.section.auto_close")} defaultOpen>
+      <CreateVaultSection id="storage" form={form}>
         <SettingsLockedFields draft={draft}>
-          <VaultSettingsAutoCloseSection
-            autoClose={draft.auto_close}
-            onAutoCloseChange={(patch) =>
-              onChange({ auto_close: { ...draft.auto_close, ...patch } })
-            }
+          <VaultSettingsStorageSection
+            config={draft.storage}
+            disabled={!makesNewStore}
+            disabledLine={importsVaultCopy(draft) ? t("vault.create.storage_copied") : null}
+            onChange={(patch) => onChange({ storage: { ...draft.storage, ...patch } })}
           />
         </SettingsLockedFields>
-      </SettingsAccordionSection>
+      </CreateVaultSection>
 
-      <SettingsAccordionSection title={t("modal.settings.section.clipboard")} defaultOpen>
-        <SettingsLockedFields draft={draft}>
-          <VaultSettingsClipboardSection
-            clipboard={draft.clipboard}
-            onClipboardChange={(patch) => onChange({ clipboard: { ...draft.clipboard, ...patch } })}
-          />
-        </SettingsLockedFields>
-      </SettingsAccordionSection>
-
-      <SettingsAccordionSection title={t("modal.settings.section.overwriting")} defaultOpen>
-        <SettingsLockedFields draft={draft}>
-          <VaultSettingsOverwritingSection
-            config={draft.security}
-            plaintext={draft.storage.mode === "plain_text"}
-            onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}
-          />
-        </SettingsLockedFields>
-      </SettingsAccordionSection>
-
-      <SettingsAccordionSection title={t("vault.group.assignment.section")} defaultOpen>
-        <View style={styles.fields}>
-          <Text style={typography.bodyMuted}>{t("vault.create.group_intro")}</Text>
-          <Select
-            label={t("vault.group.assignment.section")}
-            value={groupSelectValue}
-            options={groupOptions}
-            disabled={groupsUnavailable || creatingGroup}
-            onChange={(nextId) => {
-              if (!nextId) {
-                onChange({ groupMode: "none", groupId: "", groupName: "" });
-                return;
-              }
-              onChange({
-                groupMode: "existing",
-                groupId: nextId,
-                groupName: "",
-                ...(isHiddenGroup(groups, nextId) ? { hidden: true } : {}),
-              });
-            }}
-          />
-          <FieldErrors errors={createVaultErrorsForField(errors, "group")} />
-          <FieldLabel>{t("modal.settings.field.group.new_name")}</FieldLabel>
-          <ThemedInput
-            value={draft.groupName}
-            disabled={groupsUnavailable}
-            maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
-            autoCorrect={false}
-            spellCheck={false}
-            onChangeText={(groupName) => {
-              if (groupName.trim()) {
-                onChange({ groupMode: "create", groupName });
-                return;
-              }
-              onChange({
-                groupMode: draft.groupId ? "existing" : "none",
-                groupName: "",
-              });
-            }}
-            placeholder={t("vault.group.create.name_label")}
-          />
-          <DisplayNameFieldError name={draft.groupName} allowEmpty />
-          <FieldHint>{t("vault.create.group_create_help")}</FieldHint>
-        </View>
-      </SettingsAccordionSection>
-    </View>
-  );
-}
-
-function CreateVaultAdvancedStep({
-  draft,
-  errors,
-  onChange,
-  groups = NO_VAULT_GROUPS,
-  lists,
-}: StepProps) {
-  const { t } = useTranslation();
-  const { typography } = useTheme();
-  const hiddenLocked = draft.groupMode === "existing" && isHiddenGroup(groups, draft.groupId);
-
-  const patchStorage = (patch: Partial<CreateVaultDraft["storage"]>) => {
-    onChange({ storage: { ...draft.storage, ...patch } });
-  };
-
-  return (
-    <View style={styles.fields}>
-      <Text style={typography.bodyMuted}>{t("vault.create.advanced_intro")}</Text>
-      <FieldHint>{t("vault.create.settings_editable_later")}</FieldHint>
-      <SettingsLockedNotice draft={draft} />
-
-      <SettingsAccordionSection title={t("modal.settings.section.vault")}>
-        <SettingsLockedFields draft={draft}>
-          <View style={styles.fields}>
-            <FieldLabel>{t("modal.settings.field.vault.order")}</FieldLabel>
-            <FieldHint>{t("modal.settings.field.vault.order_help")}</FieldHint>
-            <IntegerInput min={0} value={draft.order} onChange={(order) => onChange({ order })} />
-            <SwitchRow
-              label={t("modal.settings.field.vault.hidden")}
-              hint={
-                hiddenLocked
-                  ? t("modal.settings.field.vault.hidden_locked_by_group")
-                  : t("modal.settings.field.vault.hidden_help")
-              }
-              value={draft.hidden || hiddenLocked}
-              disabled={hiddenLocked}
-              onValueChange={(hidden) => onChange({ hidden })}
-            />
-          </View>
-        </SettingsLockedFields>
-      </SettingsAccordionSection>
-
-      <SettingsAccordionSection title={t("modal.settings.section.storage")}>
-        <SettingsLockedFields draft={draft}>
-          <View style={styles.fields}>
-            <VaultSettingsStorageSection
-              config={draft.storage}
-              disabled={!createVaultMakesNewStore(draft)}
-              disabledLine={importsVaultCopy(draft) ? t("vault.create.storage_copied") : null}
-              onChange={patchStorage}
-            />
-            <FieldErrors errors={createVaultErrorsForField(errors, "storage")} />
-          </View>
-        </SettingsLockedFields>
-      </SettingsAccordionSection>
-
-      <SettingsAccordionSection title={t("modal.settings.section.unlocked_folder")}>
+      <CreateVaultSection id="unlocked_folder" form={form}>
         <SettingsLockedFields draft={draft}>
           {lists ? (
             <VaultUnlockedFolderSection
@@ -865,13 +806,120 @@ function CreateVaultAdvancedStep({
             />
           ) : null}
         </SettingsLockedFields>
-        <FieldErrors errors={createVaultErrorsForField(errors, "unlockedFolder")} />
-      </SettingsAccordionSection>
+        <FieldErrors
+          errors={createVaultErrorsForField(errors, "unlockedFolder")}
+          boxRef={firstProblem === "unlocked_folder" ? problemRef : undefined}
+        />
+      </CreateVaultSection>
+
+      <CreateVaultSection id="auto_close" form={form}>
+        <SettingsLockedFields draft={draft}>
+          <VaultSettingsAutoCloseSection
+            autoClose={draft.auto_close}
+            onAutoCloseChange={(patch) =>
+              onChange({ auto_close: { ...draft.auto_close, ...patch } })
+            }
+          />
+        </SettingsLockedFields>
+      </CreateVaultSection>
+
+      <CreateVaultSection id="clipboard" form={form}>
+        <SettingsLockedFields draft={draft}>
+          <VaultSettingsClipboardSection
+            clipboard={draft.clipboard}
+            onClipboardChange={(patch) => onChange({ clipboard: { ...draft.clipboard, ...patch } })}
+          />
+        </SettingsLockedFields>
+      </CreateVaultSection>
+
+      <CreateVaultSection id="list" form={form}>
+        <View style={styles.fields}>
+          <View ref={firstProblem === "list" ? problemRef : undefined} style={styles.fields}>
+            <Text style={typography.bodyMuted}>{t("vault.create.group_intro")}</Text>
+            <Select
+              label={t("vault.group.assignment.section")}
+              value={groupSelectValue}
+              options={groupOptions}
+              disabled={groupsUnavailable || creatingGroup}
+              onChange={(nextId) => {
+                if (!nextId) {
+                  onChange({ groupMode: "none", groupId: "", groupName: "" });
+                  return;
+                }
+                onChange({
+                  groupMode: "existing",
+                  groupId: nextId,
+                  groupName: "",
+                });
+              }}
+            />
+            <FieldErrors errors={createVaultErrorsForField(errors, "group")} />
+            <FieldLabel>{t("modal.settings.field.group.new_name")}</FieldLabel>
+            <ThemedInput
+              value={draft.groupName}
+              disabled={groupsUnavailable}
+              maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
+              autoCorrect={false}
+              spellCheck={false}
+              onChangeText={(groupName) => {
+                if (groupName.trim()) {
+                  onChange({ groupMode: "create", groupName });
+                  return;
+                }
+                onChange({
+                  groupMode: draft.groupId ? "existing" : "none",
+                  groupName: "",
+                });
+              }}
+              placeholder={t("vault.group.create.name_label")}
+            />
+            <DisplayNameFieldError name={draft.groupName} allowEmpty />
+            <FieldHint>{t("vault.create.group_create_help")}</FieldHint>
+          </View>
+          <SettingsLockedFields draft={draft}>
+            <VaultListFields
+              config={{ order: draft.order, hidden: visibility.hidden }}
+              onChange={onChange}
+              hiddenLockedHint={
+                visibility.byGroup
+                  ? t(
+                      visibility.byGroup === "hidden"
+                        ? "vault.create.group_hides_vault"
+                        : "vault.create.group_shows_vault",
+                    )
+                  : null
+              }
+            />
+          </SettingsLockedFields>
+        </View>
+      </CreateVaultSection>
+
+      <CreateVaultSection id="file_manager" form={form}>
+        <SettingsLockedFields draft={draft}>
+          <VaultFileManagerFields
+            fileManager={draft.file_manager}
+            onFileManagerChange={(patch) =>
+              onChange({ file_manager: { ...draft.file_manager, ...patch } })
+            }
+          />
+        </SettingsLockedFields>
+      </CreateVaultSection>
+
+      <CreateVaultSection id="overwriting" form={form}>
+        <SettingsLockedFields draft={draft}>
+          <VaultSettingsOverwritingSection
+            config={draft.security}
+            plaintext={draft.storage.mode === "plain_text"}
+            onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}
+          />
+        </SettingsLockedFields>
+      </CreateVaultSection>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  sections: { gap: spacing.sm },
   fields: { gap: spacing.md },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm },
   fieldErrors: { gap: 2, marginTop: -spacing.sm },

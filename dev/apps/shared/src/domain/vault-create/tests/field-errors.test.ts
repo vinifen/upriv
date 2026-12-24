@@ -15,10 +15,6 @@ describe("createVaultErrorsForField", () => {
     expect(createVaultErrorsForField(["password_empty"], "displayName")).toEqual([]);
   });
 
-  it("has no storage-step codes", () => {
-    expect(createVaultErrorsForField(["password_empty"], "storage")).toEqual([]);
-  });
-
   it("keeps each list's row code under its own field", () => {
     const codes = [
       "unlocked_folder_row_invalid",

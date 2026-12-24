@@ -51,7 +51,7 @@ interface AnchorRect {
 }
 
 const FALLBACK_TRIGGER_W = 160;
-const FALLBACK_TRIGGER_H = 48;
+const FALLBACK_TRIGGER_H = 44;
 const PANEL_HEIGHT_ESTIMATE = 240;
 const EDGE = 8;
 
@@ -556,7 +556,8 @@ const styles = StyleSheet.create({
     top: 0,
   },
   control: {
-    minHeight: 48,
+    // As tall as the text, password, and path fields.
+    minHeight: 44,
     borderRadius: radii.md,
     paddingLeft: spacing.lg,
     paddingRight: spacing.lg,

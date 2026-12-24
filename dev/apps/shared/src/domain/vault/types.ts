@@ -349,7 +349,7 @@ export interface VaultRow {
 
 /**
  * Session-only status (no in-flight pipeline).
- * UI "Closed" labels must use `resolveVaultListStatus` / `isVaultListClosed`.
+ * UI "Closed" labels must use `resolveVaultListStatus`.
  */
 export function resolveVaultDisplayStatus(row: VaultRow): VaultDisplayStatus {
   if (row.session === "creating") return "creating";
@@ -476,11 +476,6 @@ export function isVaultDisplayStatusQuiet(status: VaultDisplayStatus): boolean {
     status !== "deleting" &&
     status !== "deleting_backups"
   );
-}
-
-/** True only when the vault is not open and no open/close/create is in flight. */
-export function isVaultListClosed(row: VaultRow, pipeline: VaultPipelineListStatus = {}): boolean {
-  return resolveVaultListStatus(row, pipeline) === "closed";
 }
 
 /** Why Delete must wait: the vault's own state, or a backup export reading its backups. */

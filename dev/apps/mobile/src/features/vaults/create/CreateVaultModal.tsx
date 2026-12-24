@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ScrollView, StyleSheet, Text, View, type ScrollViewProps } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   importCopiesFolder,
   NO_VAULT_GROUPS,
@@ -23,17 +23,16 @@ import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import {
-  Button,
-  Modal,
-  ModalFooterActions,
-  ModalFooterNav,
-  useModalPanelMaxHeight,
-} from "@/components/ui";
+import { Button, FooterNotice, Modal, ModalFooterActions, ModalFooterNav } from "@/components/ui";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
 import { CreateVaultStepNav } from "./CreateVaultStepNav";
 import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps";
-import { hereDevice, useCreateVaultWizard, useDeviceInfo } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useCreateVaultWizard,
+  useDeviceInfo,
+  useOnRefusedCreate,
+} from "@upriv/shared/react";
 import type { VaultListsContext } from "@/features/vaults/settings/vaultSettingsForm";
 
 /** A new vault has no lists saved yet: every row of the draft is checked against the path rules. */
@@ -133,12 +132,15 @@ export function CreateVaultModal({
     draft,
     currentStep,
     stepStatuses,
+    problems,
     inlineErrors,
+    refusedCreates,
     isFirstStep,
     isLastStep,
     canCreate,
     discardConfirmOpen,
-    passwordWeaknesses,
+    passwordWeakness,
+    archivePasswordWeakness,
     footerWeaknessOpen,
     testingPassword,
     passwordTestStartedAt,
@@ -178,24 +180,35 @@ export function CreateVaultModal({
     invalidateImportPicks();
   }, [open]);
 
+  const paneRef = useRef<ScrollView>(null);
+  const paneBodyRef = useRef<View>(null);
+  const paneHeight = useRef(0);
+  const problemRef = useRef<View>(null);
+  useOnRefusedCreate(refusedCreates, () => {
+    if (!paneBodyRef.current) return;
+    problemRef.current?.measureLayout(paneBodyRef.current, (_x, y, _width, height) => {
+      // Its end meets the end of the pane, so the controls above it show too.
+      const end = y + height + spacing.lg;
+      paneRef.current?.scrollTo({ y: Math.max(0, end - paneHeight.current), animated: true });
+    });
+  });
+
+  const createVault = () => {
+    setCreateError(null);
+    try {
+      handleCreate();
+    } catch (error) {
+      setCreateError(t(mobileErrorI18nKey(error)));
+    }
+  };
+
   const footer = (
     <View style={{ gap: spacing.sm }}>
       {createError ? (
         <Text style={[typography.caption, { color: colors.onErrorContainer }]}>{createError}</Text>
       ) : null}
-      {footerWeaknessOpen && !createError ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[
-            typography.caption,
-            styles.footerNotice,
-            { backgroundColor: colors.surfaceContainerHigh, color: colors.onErrorContainer },
-          ]}
-        >
-          {passwordWeaknesses
-            .map((weakness) => t(PASSWORD_WEAKNESS_I18N_KEYS[weakness]))
-            .join("\n")}
-        </Text>
+      {footerWeaknessOpen && passwordWeakness && !createError ? (
+        <FooterNotice>{t(PASSWORD_WEAKNESS_I18N_KEYS[passwordWeakness])}</FooterNotice>
       ) : null}
       {discardConfirmOpen ? (
         <>
@@ -216,38 +229,31 @@ export function CreateVaultModal({
       ) : (
         <ModalFooterNav
           leading={
-            <Button
-              variant="ghost"
-              label={t("vault.create.action.back")}
-              disabled={isFirstStep}
-              onPress={handleBack}
-            />
+            isFirstStep ? null : (
+              <Button variant="ghost" label={t("vault.create.action.back")} onPress={handleBack} />
+            )
           }
           trailing={
             <>
-              {isLastStep ? (
+              <Button
+                // As an armed Stop: red, and it says what the next press does.
+                variant={footerWeaknessOpen ? "danger" : isLastStep ? "primary" : "secondary"}
+                label={t(
+                  footerWeaknessOpen ? "vault.create.action.confirm" : "vault.create.action.create",
+                )}
+                disabled={!canCreate || folderListingFailed}
+                onPress={createVault}
+              />
+              {isLastStep ? null : (
                 <Button
                   variant="primary"
-                  label={t("vault.create.action.create")}
-                  disabled={!canCreate || folderListingFailed}
-                  onPress={() => {
-                    setCreateError(null);
-                    try {
-                      handleCreate();
-                    } catch (error) {
-                      setCreateError(t(mobileErrorI18nKey(error)));
-                    }
-                  }}
-                />
-              ) : (
-                <Button
-                  variant="primary"
-                  label={t("vault.create.action.next")}
+                  label={t(
+                    currentStep === "password"
+                      ? "vault.create.step.settings"
+                      : "vault.create.action.next",
+                  )}
                   disabled={folderListingFailed}
-                  onPress={() => {
-                    if (folderListingFailed) return;
-                    handleNext();
-                  }}
+                  onPress={handleNext}
                 />
               )}
             </>
@@ -275,61 +281,50 @@ export function CreateVaultModal({
           goToStep(step);
         }}
       />
-      <CreateVaultStepPane
-        contentContainerStyle={styles.body}
+      <ScrollView
+        // Each step starts at its top.
+        key={currentStep}
+        ref={paneRef}
+        onLayout={(event) => {
+          paneHeight.current = event.nativeEvent.layout.height;
+        }}
+        style={styles.pane}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="none"
         nestedScrollEnabled
         showsVerticalScrollIndicator
         {...dismissConfirmOnBodyTap}
       >
-        {renderCreateVaultStep(currentStep, {
-          draft,
-          errors: inlineErrors,
-          onChange: patchDraft,
-          groups,
-          groupsUnavailable,
-          includeHidden,
-          lists,
-          folderListingFailed,
-          onTestImportPassword: handleTestImportPassword,
-          onStopTestImportPassword: stopTestImportPassword,
-          testingPassword,
-          passwordTestStartedAt,
-          passwordWeaknesses,
-          ...stepFocus,
-        })}
-      </CreateVaultStepPane>
+        <View ref={paneBodyRef} style={styles.body}>
+          {renderCreateVaultStep(currentStep, {
+            draft,
+            problems,
+            errors: inlineErrors,
+            refusedCreates,
+            problemRef,
+            onChange: patchDraft,
+            groups,
+            groupsUnavailable,
+            includeHidden,
+            lists,
+            folderListingFailed,
+            onTestImportPassword: handleTestImportPassword,
+            onStopTestImportPassword: stopTestImportPassword,
+            testingPassword,
+            passwordTestStartedAt,
+            passwordWeakness,
+            archivePasswordWeakness,
+            ...stepFocus,
+          })}
+        </View>
+      </ScrollView>
     </Modal>
   );
 }
 
-/** The step nav, the dialog's header, and its footer, around the step pane. */
-const STEP_PANE_CHROME = 52 + 56 + 72;
-
-/**
- * The step pane: as tall as the dialog may be (the keyboard takes its share
- * while it is open), up to 680, with the same height across steps where 280
- * fits (desktop `min-h-[min(24rem,60dvh)]` parity).
- */
-function CreateVaultStepPane({ children, ...props }: ScrollViewProps) {
-  const panelMaxHeight = useModalPanelMaxHeight();
-  const maxHeight = Math.max(120, Math.min(panelMaxHeight - STEP_PANE_CHROME, 680));
-  return (
-    <ScrollView {...props} style={{ maxHeight, minHeight: Math.min(maxHeight, 280) }}>
-      {children}
-    </ScrollView>
-  );
-}
-
 const styles = StyleSheet.create({
-  body: { gap: spacing.md, paddingBottom: spacing.sm },
-  /** Above the buttons and out of the flow, so they stay exactly where they are. */
-  footerNotice: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: "100%",
-    paddingBottom: spacing.xs,
-  },
+  /** It shrinks to the room the dialog has, less while the keyboard is open. */
+  pane: { maxHeight: 680 },
+  /** The steps are as tall where that room is enough (desktop `min-h-[min(24rem,60dvh)]` parity). */
+  body: { minHeight: 280, gap: spacing.md, paddingBottom: spacing.sm },
 });

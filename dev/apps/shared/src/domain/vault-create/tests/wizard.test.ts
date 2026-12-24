@@ -16,8 +16,8 @@ describe("resolveCreateVaultOpenStep", () => {
     expect(resolveCreateVaultOpenStep(null, null)).toBe("source");
   });
 
-  it("opens at identity when a prefilled draft has no explicit step", () => {
-    expect(resolveCreateVaultOpenStep(createVaultDraftFixture(), null)).toBe("identity");
+  it("opens at the name when a prefilled draft has no explicit step", () => {
+    expect(resolveCreateVaultOpenStep(createVaultDraftFixture(), null)).toBe("name");
   });
 
   it("honors an explicit initial step", () => {
@@ -37,7 +37,7 @@ describe("resolveCreateVaultFocusTarget", () => {
     });
 
   it("focuses the step default on first visit", () => {
-    expect(resolveCreateVaultFocusTarget("identity", undefined, false, draft)).toBe("displayName");
+    expect(resolveCreateVaultFocusTarget("name", undefined, false, draft)).toBe("displayName");
     expect(resolveCreateVaultFocusTarget("password", undefined, false, draft)).toBe("password");
   });
 
@@ -48,7 +48,7 @@ describe("resolveCreateVaultFocusTarget", () => {
   });
 
   it("does not steal focus when returning to a step untouched", () => {
-    expect(resolveCreateVaultFocusTarget("identity", undefined, true, draft)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("name", undefined, true, draft)).toBeNull();
   });
 
   it("restores where the user left off", () => {
@@ -77,18 +77,16 @@ describe("resolveCreateVaultFocusTarget", () => {
 
   it("leaves the display name locked until the .7z's test passes", () => {
     const untested = sevenZip();
-    expect(resolveCreateVaultFocusTarget("identity", undefined, false, untested)).toBeNull();
-    expect(resolveCreateVaultFocusTarget("identity", "displayName", true, untested)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("name", undefined, false, untested)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("name", "displayName", true, untested)).toBeNull();
     const tested = sevenZip({ archivePasswordValidated: true });
-    expect(resolveCreateVaultFocusTarget("identity", undefined, false, tested)).toBe("displayName");
-    expect(resolveCreateVaultFocusTarget("identity", "displayName", true, tested)).toBe(
-      "displayName",
-    );
+    expect(resolveCreateVaultFocusTarget("name", undefined, false, tested)).toBe("displayName");
+    expect(resolveCreateVaultFocusTarget("name", "displayName", true, tested)).toBe("displayName");
   });
 
   it("returns null for steps without a text field", () => {
     expect(resolveCreateVaultFocusTarget("source", undefined, false, draft)).toBeNull();
-    expect(resolveCreateVaultFocusTarget("advanced", undefined, false, draft)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("settings", undefined, false, draft)).toBeNull();
     const storeZip = createVaultDraftFixture([], {
       source: "import",
       importFileName: "Notes-upriv.zip",
@@ -117,11 +115,11 @@ describe("resolveCreateVaultNextKeyField", () => {
 
   it("skips valid fields, then runs Next", () => {
     expect(resolveCreateVaultNextKeyField("password", "password", [])).toBeNull();
-    expect(resolveCreateVaultNextKeyField("identity", "displayName", [])).toBeNull();
+    expect(resolveCreateVaultNextKeyField("name", "displayName", [])).toBeNull();
   });
 
   it("stays on an invalid field so Next shows its error", () => {
-    expect(resolveCreateVaultNextKeyField("identity", "displayName", ["empty"])).toBeNull();
+    expect(resolveCreateVaultNextKeyField("name", "displayName", ["empty"])).toBeNull();
     expect(
       resolveCreateVaultNextKeyField("password", "password", [
         "password_empty",
@@ -153,7 +151,7 @@ describe("firstInvalidCreateVaultField", () => {
     ).toBe("archivePassword");
     expect(firstInvalidCreateVaultField("password", ["password_mismatch"])).toBe("passwordConfirm");
     expect(firstInvalidCreateVaultField("password", [])).toBeNull();
-    expect(firstInvalidCreateVaultField("general", ["group_missing"])).toBeNull();
+    expect(firstInvalidCreateVaultField("settings", ["group_missing"])).toBeNull();
   });
 });
 
@@ -166,8 +164,8 @@ describe("shouldSelectCreateVaultFocusText", () => {
 
 describe("shouldShowCreateVaultInlineErrors", () => {
   it("hides inline errors until the step is attempted", () => {
-    expect(shouldShowCreateVaultInlineErrors("identity", new Set(), false)).toBe(false);
-    expect(shouldShowCreateVaultInlineErrors("identity", new Set(["identity"]), false)).toBe(true);
+    expect(shouldShowCreateVaultInlineErrors("name", new Set(), false)).toBe(false);
+    expect(shouldShowCreateVaultInlineErrors("name", new Set(["name"]), false)).toBe(true);
   });
 });
 
@@ -175,7 +173,7 @@ describe("getCreateVaultStepStatus", () => {
   it("shows incomplete before attempt even when invalid", () => {
     expect(
       getCreateVaultStepStatus(
-        "identity",
+        "name",
         createVaultDraftFixture([], { displayName: "" }),
         [],
         new Set(),
@@ -187,10 +185,10 @@ describe("getCreateVaultStepStatus", () => {
   it("shows error after the step was attempted", () => {
     expect(
       getCreateVaultStepStatus(
-        "identity",
+        "name",
         createVaultDraftFixture([], { displayName: "" }),
         [],
-        new Set(["identity"]),
+        new Set(["name"]),
         false,
       ),
     ).toBe("error");

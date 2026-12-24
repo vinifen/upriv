@@ -16,8 +16,10 @@ import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { controlFocusRing, radii, spacing } from "@/theme/tokens";
 import {
+  PASSWORD_SPACE_I18N_KEYS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   displayNameErrorI18nKey,
+  findPasswordSpace,
   liveDisplayNameError,
 } from "@upriv/shared";
 
@@ -171,14 +173,18 @@ export const ThemedInput = forwardRef<
   );
 });
 
-/** Masked field with copy (when filled) and show/hide inside the same chrome as desktop `PasswordInput`. */
+/**
+ * Masked field with copy (when filled) and show/hide inside the same chrome as
+ * desktop `PasswordInput`. It says where what it holds has a space, since
+ * nobody sees it.
+ */
 export const PasswordInput = forwardRef<
   TextInput,
   Omit<TextInputProps, "secureTextEntry"> & {
     disabled?: boolean;
     invalid?: boolean;
-    /** Increment to reveal the password (e.g. after generating a new password). */
-    revealSignal?: number;
+    /** It repeats the password typed above it, whose field already says where its spaces are. */
+    confirmation?: boolean;
   }
 >(function PasswordInput(
   {
@@ -186,7 +192,7 @@ export const PasswordInput = forwardRef<
     editable = true,
     disabled = false,
     invalid = false,
-    revealSignal,
+    confirmation = false,
     onFocus,
     onBlur,
     onChangeText,
@@ -197,25 +203,18 @@ export const PasswordInput = forwardRef<
   const { colors, typography } = useTheme();
   const { t } = useTranslation();
   const clipboard = useOptionalClipboardService();
-  const [visible, setVisible] = useState(Boolean(revealSignal && revealSignal > 0));
+  const [visible, setVisible] = useState(false);
   const [focused, setFocused] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastRevealRef = useRef(revealSignal ?? 0);
   const mountedRef = useRef(true);
   const copyReqRef = useRef(0);
   const fill = colors.surfaceContainerHighest;
   const isEditable = editable && !disabled;
   const textValue = typeof rest.value === "string" ? rest.value : "";
   const hasValue = textValue.length > 0;
-
-  useEffect(() => {
-    if (revealSignal !== undefined && revealSignal !== lastRevealRef.current) {
-      lastRevealRef.current = revealSignal;
-      setVisible(revealSignal > 0);
-    }
-  }, [revealSignal]);
+  const space = confirmation ? null : findPasswordSpace(textValue);
 
   useEffect(() => {
     copyReqRef.current += 1;
@@ -332,6 +331,14 @@ export const PasswordInput = forwardRef<
           <Icon name={visible ? "eye-off" : "eye"} size={18} color={colors.onSurfaceVariant} />
         </Pressable>
       </View>
+      {space ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[typography.caption, { color: colors.onSurfaceVariant }]}
+        >
+          {t(PASSWORD_SPACE_I18N_KEYS[space])}
+        </Text>
+      ) : null}
       {copyFailed ? <Warning>{t("action.copy_password_failed")}</Warning> : null}
     </View>
   );

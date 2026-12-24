@@ -2,7 +2,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { VaultExportRequest, VaultExportRun, VaultListItem } from "@upriv/shared";
+import {
+  ROW_ARM_CONFIRM_AFTER_MS,
+  type VaultExportRequest,
+  type VaultExportRun,
+  type VaultListItem,
+} from "@upriv/shared";
 import { pressStop } from "@/lib/tests/pressStop";
 import { useVaultExportFolders } from "../../hooks/useVaultExportFolders";
 import { ExportVaultModal } from "../ExportVaultModal";
@@ -12,6 +17,7 @@ const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<stri
 // The same service objects on every render, as the app's context gives them.
 const services = vi.hoisted(() => ({
   dataFolder: {} as { pickFolder?: unknown },
+  backups: {} as { preview?: () => Promise<unknown> },
   vault: {
     getSettings: async () => null,
     exportCapabilities: async () => ({ sevenZip: true }),
@@ -26,7 +32,7 @@ services.dataFolder.pickFolder = pickFolder;
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast }));
 vi.mock("@/platform/services", () => ({
-  useBackupService: () => ({}),
+  useBackupService: () => services.backups,
   useDataFolderService: () => services.dataFolder,
   useVaultService: () => services.vault,
   useOptionalClipboardService: () => null,
@@ -50,6 +56,7 @@ const ARCHIVE_SAME = "vault.export.dialog.seven_zip_archive_same";
 const ARCHIVE_OWN = "vault.export.dialog.seven_zip_archive_own";
 const ARCHIVE_NONE = "vault.export.dialog.seven_zip_archive_none";
 const INSECURE = "modal.settings.badge.insecure";
+const STRONG_PASSWORD = "the quiet river behind us";
 const ENCRYPT_NAMES = "modal.settings.field.seven_zip.encrypt_file_names_label";
 
 interface HarnessProps {
@@ -108,6 +115,20 @@ function exportButton(): HTMLButtonElement {
   return screen.getByRole("button", { name: "vault.export.dialog.confirm" });
 }
 
+/** Export as it reads once it asks for the second press. */
+function confirmButton(): HTMLButtonElement | null {
+  return screen.queryByRole("button", { name: "vault.export.dialog.confirm_again" });
+}
+
+/** Both presses of an insecure export, the second one late enough to count. */
+function exportInsecure() {
+  const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+  fireEvent.click(exportButton());
+  now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS);
+  fireEvent.click(confirmButton()!);
+  now.mockRestore();
+}
+
 /** The `.zip` folder field, then the `.7z` one, then the plain-text one. */
 function folderInputs(): HTMLInputElement[] {
   return screen.getAllByLabelText("modal.export_folder.label");
@@ -128,6 +149,15 @@ function confirmInput(): HTMLInputElement {
   return within(card(ARCHIVE_OWN)).getByLabelText(
     "vault.export.dialog.seven_zip_new_password_confirm",
   );
+}
+
+/** Open the More options of the option named by `title`. */
+function openMore(title: string) {
+  fireEvent.click(moreButton(title));
+}
+
+function moreButton(title: string): HTMLButtonElement {
+  return within(card(title)).getByRole("button", { name: /^app\.menu\.more/ });
 }
 
 function includeSwitch(title: string, label: string): HTMLElement {
@@ -157,7 +187,9 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   pickFolder.mockReset();
+  delete services.backups.preview;
 });
 
 describe("ExportVaultModal", () => {
@@ -182,11 +214,12 @@ describe("ExportVaultModal", () => {
   it("takes the .zip's backups along only when its switch is on, off by default", async () => {
     const onConfirm = show();
     await capabilitiesLoaded();
-    const backups = screen.getByText("backup.scope.active");
-    expect(screen.getByText("backup.scope.none")).toBeDefined();
+    openMore(ZIP_TITLE);
+    const none = within(card(ZIP_TITLE)).getByDisplayValue("none") as HTMLInputElement;
+    expect(none.checked).toBe(true);
 
     fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
-    fireEvent.click(backups);
+    fireEvent.click(within(card(ZIP_TITLE)).getByText("backup.scope.active"));
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -200,11 +233,9 @@ describe("ExportVaultModal", () => {
   it("includes other folders only after opting in", async () => {
     const onConfirm = show();
     await capabilitiesLoaded();
-    const backups = screen.getByText("backup.scope.active");
-    expect(screen.getByText("backup.scope.none")).toBeDefined();
-
+    openMore(ZIP_TITLE);
     fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
-    fireEvent.click(backups);
+    fireEvent.click(screen.getByText("backup.scope.active"));
     fireEvent.click(screen.getByText("backup.scope.all"));
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
@@ -219,7 +250,9 @@ describe("ExportVaultModal", () => {
   it("offers the backups only on the .zip of the store", async () => {
     show();
     await capabilitiesLoaded();
+    openMore(ZIP_TITLE);
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    openMore(SEVEN_ZIP_TITLE);
     expect(screen.getAllByText("backup.scope.active")).toHaveLength(1);
   });
 
@@ -263,7 +296,7 @@ describe("ExportVaultModal", () => {
     expect(below).toBe(true);
     expect(needsStep(SEVEN_ZIP_TITLE)).toBe(true);
 
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
     // The .zip folder does not stand in for the .7z one.
     expect(exportButton().disabled).toBe(true);
     expect(needsStep(SEVEN_ZIP_TITLE)).toBe(true);
@@ -274,8 +307,8 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
         format: "seven_zip",
-        password: "vault password",
-        archivePassword: "vault password",
+        password: STRONG_PASSWORD,
+        archivePassword: STRONG_PASSWORD,
       }),
       "/media/sevens",
     );
@@ -285,7 +318,7 @@ describe("ExportVaultModal", () => {
     const onConfirm = show();
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
     fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
     expect(exportButton().disabled).toBe(false);
 
@@ -318,7 +351,7 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
         format: "seven_zip",
-        password: "vault password",
+        password: STRONG_PASSWORD,
         archivePassword: "a lantern on the far shore",
       }),
       "/media/sevens",
@@ -329,6 +362,7 @@ describe("ExportVaultModal", () => {
     const onConfirm = show();
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    openMore(SEVEN_ZIP_TITLE);
     // Only the choice itself wears the badge until it is chosen.
     expect(within(card(SEVEN_ZIP_TITLE)).getAllByText(INSECURE)).toHaveLength(1);
     const names = () => includeSwitch(SEVEN_ZIP_TITLE, ENCRYPT_NAMES) as HTMLInputElement;
@@ -348,14 +382,14 @@ describe("ExportVaultModal", () => {
     // The vault's own password is still needed, to read its files.
     fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
     expect(exportButton().disabled).toBe(true);
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
-    act(() => exportButton().click());
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
+    exportInsecure();
     expect(onConfirm).toHaveBeenCalledOnce();
     const [request, folder] = onConfirm.mock.calls[0];
     expect(folder).toBe("/media/sevens");
     expect(request).toMatchObject({
       format: "seven_zip",
-      password: "vault password",
+      password: STRONG_PASSWORD,
       archiveUnencrypted: true,
     });
     expect(request.archivePassword).toBeUndefined();
@@ -379,13 +413,29 @@ describe("ExportVaultModal", () => {
     expect(within(card(SEVEN_ZIP_TITLE)).getByText(INSECURE)).toBeDefined();
   });
 
-  it("judges only a new .7z password, against the vault's public text and its password", async () => {
+  it("says on Same as the vault's, not under the field, that the vault's password is weak", async () => {
     show();
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
-    fireEvent.change(passwordInput(), { target: { value: "password1" } });
-    expect(screen.queryByText("password_weakness.common")).toBeNull();
+    const same = within(card(ARCHIVE_SAME));
+    expect(same.queryByText(INSECURE)).toBeNull();
 
+    fireEvent.change(passwordInput(), { target: { value: "password1" } });
+    expect(same.getByText(INSECURE)).toBeDefined();
+    expect(same.getByText("password_weakness.common")).toBeDefined();
+    expect(screen.getAllByText("password_weakness.common")).toHaveLength(1);
+
+    fireEvent.change(passwordInput(), { target: { value: "a lantern on the far shore " } });
+    expect(same.queryByText(INSECURE)).toBeNull();
+    // A space is no weakness: the field says it.
+    expect(same.queryByText("password_space.both")).toBeNull();
+    expect(screen.getByText("password_space.both")).toBeDefined();
+  });
+
+  it("judges a new .7z password against the vault's public text and its password", async () => {
+    show();
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
     fireEvent.click(screen.getByText(ARCHIVE_OWN));
     fireEvent.change(newPasswordInput(), { target: { value: "Notes2026" } });
     expect(within(card(ARCHIVE_OWN)).getByText("password_weakness.public")).toBeDefined();
@@ -398,6 +448,73 @@ describe("ExportVaultModal", () => {
     expect(screen.queryByText("password_weakness.current")).toBeNull();
   });
 
+  it("asks for a second press before an export with no encryption, on a button that says so", async () => {
+    const onConfirm = show();
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(PLAIN_TITLE));
+    fireEvent.change(passwordInput(PLAIN_TITLE), { target: { value: STRONG_PASSWORD } });
+    fireEvent.change(folderInputs()[2], { target: { value: "/media/plain" } });
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+
+    fireEvent.click(exportButton());
+    expect(screen.getByText("vault.export.dialog.unencrypted_confirm")).toBeDefined();
+    // The second half of a double click does not answer it.
+    now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS - 1);
+    fireEvent.click(confirmButton()!);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // A press in the window, or a change to what would be exported, takes it back.
+    fireEvent.pointerDown(card(ZIP_TITLE));
+    expect(confirmButton()).toBeNull();
+    fireEvent.click(exportButton());
+    fireEvent.change(folderInputs()[2], { target: { value: "/media/other" } });
+    expect(confirmButton()).toBeNull();
+    expect(screen.queryByText("vault.export.dialog.unencrypted_confirm")).toBeNull();
+
+    fireEvent.click(exportButton());
+    now.mockReturnValue(10_000 + 2 * ROW_ARM_CONFIRM_AFTER_MS);
+    fireEvent.click(confirmButton()!);
+    expect(onConfirm).toHaveBeenCalledOnce();
+    expect(onConfirm.mock.calls[0][1]).toBe("/media/other");
+  });
+
+  it("asks for a second press while the .7z takes a weak password, by Enter as well", async () => {
+    const onConfirm = show();
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
+    fireEvent.change(passwordInput(), { target: { value: "password1" } });
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+
+    fireEvent.keyDown(passwordInput(), { key: "Enter" });
+    expect(confirmButton()).not.toBeNull();
+    // On the option, and above the button.
+    expect(screen.getAllByText("password_weakness.common")).toHaveLength(2);
+    now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS);
+    fireEvent.keyDown(passwordInput(), { key: "Enter", repeat: true });
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.keyDown(passwordInput(), { key: "Enter" });
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("exports the vault's .zip and a .7z with a good password on one press", async () => {
+    const onConfirm = show();
+    await capabilitiesLoaded();
+    fireEvent.change(folderInputs()[0], { target: { value: "/media/zips" } });
+    fireEvent.click(exportButton());
+    expect(onConfirm).toHaveBeenCalledOnce();
+
+    // The vault's own password may be weak: the .7z takes another one.
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
+    fireEvent.change(passwordInput(), { target: { value: "password1" } });
+    fireEvent.click(screen.getByText(ARCHIVE_OWN));
+    fireEvent.change(newPasswordInput(), { target: { value: STRONG_PASSWORD } });
+    fireEvent.change(confirmInput(), { target: { value: STRONG_PASSWORD } });
+    fireEvent.click(exportButton());
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+
   it("goes from the vault password to the folder field on Enter, then exports", async () => {
     const onConfirm = show();
     await capabilitiesLoaded();
@@ -405,7 +522,7 @@ describe("ExportVaultModal", () => {
     fireEvent.keyDown(passwordInput(), { key: "Enter" });
     expect(document.activeElement).not.toBe(folderInputs()[1]);
 
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
     fireEvent.keyDown(passwordInput(), { key: "Enter" });
     expect(document.activeElement).toBe(folderInputs()[1]);
     expect(onConfirm).not.toHaveBeenCalled();
@@ -417,8 +534,8 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
         format: "seven_zip",
-        password: "vault password",
-        archivePassword: "vault password",
+        password: STRONG_PASSWORD,
+        archivePassword: STRONG_PASSWORD,
       }),
       "/media/sevens",
     );
@@ -429,7 +546,7 @@ describe("ExportVaultModal", () => {
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
     fireEvent.click(screen.getByText(ARCHIVE_OWN));
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
     fireEvent.keyDown(passwordInput(), { key: "Enter" });
     expect(document.activeElement).toBe(newPasswordInput());
 
@@ -460,12 +577,12 @@ describe("ExportVaultModal", () => {
     const { rerender } = render(createElement(Harness, { onConfirm: vi.fn() }));
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
 
     rerender(createElement(Harness, { onConfirm: vi.fn(), onPasswordEdited: vi.fn() }));
     await capabilitiesLoaded();
     expect(radio(SEVEN_ZIP_TITLE).checked).toBe(true);
-    expect(passwordInput().value).toBe("vault password");
+    expect(passwordInput().value).toBe(STRONG_PASSWORD);
   });
 
   it("marks a refused password on its field and waits until it is edited", async () => {
@@ -533,18 +650,18 @@ describe("ExportVaultModal", () => {
     expect(card(PLAIN_TITLE).className).toContain("vault-status-recovery");
     expect(exportButton().disabled).toBe(true);
 
-    fireEvent.change(passwordInput(PLAIN_TITLE), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(PLAIN_TITLE), { target: { value: STRONG_PASSWORD } });
     expect(needsStep(PLAIN_TITLE)).toBe(true);
     fireEvent.change(folderInputs()[2], { target: { value: "/media/plain" } });
     expect(needsStep(PLAIN_TITLE)).toBe(false);
     expect(card(PLAIN_TITLE).className).toContain("--danger-border");
     expect(passwordInput().value).toBe("");
 
-    fireEvent.click(exportButton());
+    exportInsecure();
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
         format: "plain_zip",
-        password: "vault password",
+        password: STRONG_PASSWORD,
         include: { workspace: true, settings: true, backups: "none" },
       }),
       "/media/plain",
@@ -559,8 +676,9 @@ describe("ExportVaultModal", () => {
     expect(within(card(ZIP_TITLE)).queryByLabelText(layout)).toBeNull();
 
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    openMore(SEVEN_ZIP_TITLE);
     fireEvent.click(includeSwitch(SEVEN_ZIP_TITLE, layout));
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
     fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
@@ -571,10 +689,11 @@ describe("ExportVaultModal", () => {
     );
 
     fireEvent.click(screen.getByText(PLAIN_TITLE));
+    openMore(PLAIN_TITLE);
     fireEvent.click(includeSwitch(PLAIN_TITLE, settings));
-    fireEvent.change(passwordInput(PLAIN_TITLE), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(PLAIN_TITLE), { target: { value: STRONG_PASSWORD } });
     fireEvent.change(folderInputs()[2], { target: { value: "/media/plain" } });
-    fireEvent.click(exportButton());
+    exportInsecure();
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
         include: { workspace: true, settings: false, backups: "none" },
@@ -653,6 +772,9 @@ describe("ExportVaultModal", () => {
     const onConfirm = show();
     await capabilitiesLoaded();
     const sevenZipCard = card(SEVEN_ZIP_TITLE);
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    openMore(SEVEN_ZIP_TITLE);
+    fireEvent.click(screen.getByText(ZIP_TITLE));
     const select = within(sevenZipCard).getByRole("combobox", {
       name: "modal.settings.field.seven_zip.compression",
     });
@@ -674,7 +796,7 @@ describe("ExportVaultModal", () => {
       within(sevenZipCard).getByText("modal.settings.option.seven_zip.compression.high_desc"),
     ).toBeDefined();
 
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
     fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenCalledWith(
@@ -686,14 +808,69 @@ describe("ExportVaultModal", () => {
     );
   });
 
+  it("keeps what each option can leave as it is in a closed More options", async () => {
+    show();
+    await capabilitiesLoaded();
+    for (const title of [ZIP_TITLE, SEVEN_ZIP_TITLE, PLAIN_TITLE]) {
+      fireEvent.click(screen.getByText(title));
+      expect(moreButton(title).getAttribute("aria-expanded")).toBe("false");
+    }
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("keeps No password in More options, in sight while it is chosen", async () => {
+    show();
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    expect(screen.queryByText(ARCHIVE_NONE)).toBeNull();
+    openMore(SEVEN_ZIP_TITLE);
+    // One choice of three, though it sits apart.
+    expect(radio(ARCHIVE_NONE).name).toBe(radio(ARCHIVE_SAME).name);
+    fireEvent.click(screen.getByText(ARCHIVE_NONE));
+    expect(radio(ARCHIVE_SAME).checked).toBe(false);
+
+    openMore(SEVEN_ZIP_TITLE);
+    expect(moreButton(SEVEN_ZIP_TITLE).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByText(ARCHIVE_SAME));
+    expect(radio(ARCHIVE_SAME).checked).toBe(true);
+    expect(moreButton(SEVEN_ZIP_TITLE).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("shows on the closed More options which backups the .zip takes", async () => {
+    show();
+    await capabilitiesLoaded();
+    expect(moreButton(ZIP_TITLE).textContent).toContain("backup.scope.none");
+    openMore(ZIP_TITLE);
+    fireEvent.click(within(card(ZIP_TITLE)).getByText("backup.scope.all"));
+    openMore(ZIP_TITLE);
+    expect(moreButton(ZIP_TITLE).getAttribute("aria-expanded")).toBe("false");
+    expect(moreButton(ZIP_TITLE).textContent).toContain("backup.scope.all");
+  });
+
+  it("holds More options open while the chosen backups cannot be exported", async () => {
+    services.backups.preview = async () => {
+      throw new Error("away");
+    };
+    show();
+    await capabilitiesLoaded();
+    fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
+    openMore(ZIP_TITLE);
+    fireEvent.click(within(card("backup.scope.all")).getByText("backup.scope.all"));
+    await waitFor(() => expect(exportButton().disabled).toBe(true));
+    openMore(ZIP_TITLE);
+    expect(moreButton(ZIP_TITLE).getAttribute("aria-expanded")).toBe("true");
+    expect(within(card(ZIP_TITLE)).getByText("action.retry")).toBeDefined();
+  });
+
   it("says in the .7z card when the vault's settings leave file names readable", async () => {
-    const warning = "modal.settings.field.seven_zip.encrypt_file_names_off_warn";
+    const summary = "vault.export.dialog.names_readable";
     vi.spyOn(services.vault, "getSettings").mockResolvedValueOnce({
       seven_zip: { encrypt_file_names: false, compression: "none" },
     } as never);
     show();
     await capabilitiesLoaded();
-    await waitFor(() => expect(within(card(SEVEN_ZIP_TITLE)).getByText(warning)).toBeDefined());
+    await waitFor(() => expect(within(card(SEVEN_ZIP_TITLE)).getByText(summary)).toBeDefined());
   });
 
   it("refuses a relative folder", () => {
@@ -703,7 +880,7 @@ describe("ExportVaultModal", () => {
     expect(exportButton().disabled).toBe(true);
   });
 
-  it("generates a 20-character password for a new .7z password without filling confirmation", async () => {
+  it("generates a hidden 20-character password for a new .7z password without filling confirmation", async () => {
     services.vaultSecurity.generatePassword.mockClear();
     show();
     await capabilitiesLoaded();
@@ -712,7 +889,7 @@ describe("ExportVaultModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "action.generate_password_label" }));
     await waitFor(() => expect(services.vaultSecurity.generatePassword).toHaveBeenCalledWith(20));
     await waitFor(() => expect(newPasswordInput().value).toBe("Ab3!Cd4@Ef5#Gh6$Jk7%"));
-    expect(newPasswordInput().type).toBe("text");
+    expect(newPasswordInput().type).toBe("password");
     expect(
       (
         screen.getByLabelText(

@@ -9,27 +9,17 @@ vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, loc
 afterEach(cleanup);
 
 describe("PasswordWeaknessNotice", () => {
-  it.each(["too_short", "predictable", "common", "public", "current", "edge_space"] as const)(
+  it.each(["too_short", "predictable", "common", "public", "current"] as const)(
     "says what %s means",
     (weakness) => {
-      render(createElement(PasswordWeaknessNotice, { weaknesses: [weakness] }));
+      render(createElement(PasswordWeaknessNotice, { weakness }));
       expect(screen.getByText(`password_weakness.${weakness}`)).toBeTruthy();
     },
   );
 
-  it("draws one line for each", () => {
-    const { container } = render(
-      createElement(PasswordWeaknessNotice, { weaknesses: ["too_short", "edge_space"] }),
-    );
-    expect(Array.from(container.querySelectorAll("p"), (line) => line.textContent)).toEqual([
-      "password_weakness.too_short",
-      "password_weakness.edge_space",
-    ]);
-  });
-
   it("shows nothing when nothing is wrong, and keeps its place for screen readers", () => {
     const { container } = render(
-      createElement(PasswordWeaknessNotice, { weaknesses: [], id: "n" }),
+      createElement(PasswordWeaknessNotice, { weakness: null, id: "n" }),
     );
     const region = container.querySelector("#n");
     expect(region?.getAttribute("aria-live")).toBe("polite");

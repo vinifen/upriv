@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { findPasswordWeaknesses, PASSWORD_WEAKNESS_I18N_KEYS, vaultPublicText } from "../check";
+import {
+  findPasswordSpace,
+  findPasswordWeakness,
+  PASSWORD_WEAKNESS_I18N_KEYS,
+  vaultPublicText,
+} from "../check";
 
-/** The first thing it says, `null` when it says nothing. */
-function check(password: string, context: readonly string[] = [], currentPassword = "") {
-  return findPasswordWeaknesses(password, context, currentPassword)[0] ?? null;
-}
+const check = (password: string, context: readonly string[] = [], currentPassword = "") =>
+  findPasswordWeakness(password, context, currentPassword);
 
 function written(next: (step: number) => string, length: number): string {
   let text = "";
@@ -25,7 +28,7 @@ function random(length: number, alphabet: string, seed: number): string {
 
 const PRINTABLE = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).join("");
 
-describe("findPasswordWeaknesses", () => {
+describe("findPasswordWeakness", () => {
   it("has nothing to say about an empty field", () => {
     expect(check("")).toBeNull();
   });
@@ -262,38 +265,12 @@ describe("findPasswordWeaknesses", () => {
   });
 
   it.each([
-    " the quiet river behind us",
-    "the quiet river behind us ",
-    "\tthe quiet river behind us",
-    "the quiet river behind us\u00a0",
-  ])("says %j starts or ends with a space", (password) => {
-    expect(check(password)).toBe("edge_space");
-  });
-
-  it("sees a space at the end of a paste longer than what is read", () => {
-    const paste = random(2000, PRINTABLE, 7);
-    expect(check(paste)).toBeNull();
-    expect(check(`${paste} `)).toBe("edge_space");
-  });
-
-  it("says nothing of the spaces between words", () => {
-    expect(check("the quiet  river behind us")).toBeNull();
-  });
-
-  it("names a space at the edge beside what is weak, after it", () => {
-    const edge = "edge_space";
-    expect(findPasswordWeaknesses(" abc ", [])).toEqual(["too_short", edge]);
-    expect(findPasswordWeaknesses("Goddess1974! ", [])).toEqual(["predictable", edge]);
-    expect(findPasswordWeaknesses(" password12345", [])).toEqual(["common", edge]);
-    expect(findPasswordWeaknesses("Lighthouse2024! ", ["Lighthouse Ledger"])).toEqual([
-      "public",
-      edge,
-    ]);
-    expect(findPasswordWeaknesses("Kestrel!Falls2025 ", [], "Kestrel!Falls2024")).toEqual([
-      "current",
-      edge,
-    ]);
-    expect(findPasswordWeaknesses("the quiet river behind us ", [])).toEqual([edge]);
+    ["the quiet river behind us", null],
+    ["the quiet river behind us ", null],
+    [" abc ", "too_short"],
+    ["my password", "common"],
+  ])("holds no space against %j", (password, weakness) => {
+    expect(check(password)).toBe(weakness);
   });
 
   it("reads what comes after a key held down", () => {
@@ -320,14 +297,38 @@ describe("findPasswordWeaknesses", () => {
       const password = Array.from(indexes, (char) => {
         return characters[(char.codePointAt(0) ?? 0) % characters.length];
       }).join("");
-      const answer = findPasswordWeaknesses(password, [password.slice(0, 5)], password.slice(2, 9));
-      expect(answer.every((weakness) => weakness in PASSWORD_WEAKNESS_I18N_KEYS)).toBe(true);
-      expect(answer.length).toBeLessThanOrEqual(2);
+      const answer = findPasswordWeakness(password, [password.slice(0, 5)], password.slice(2, 9));
+      expect(answer === null || answer in PASSWORD_WEAKNESS_I18N_KEYS).toBe(true);
     }
   });
 
   it("reads a huge paste", () => {
     expect(check("#".repeat(1_000_000))).toBe("predictable");
+  });
+});
+
+describe("findPasswordSpace", () => {
+  it.each([
+    ["", null],
+    ["Xk9#qL2mP7$v", null],
+    [" Xk9#qL2mP7$v", "edge"],
+    ["Xk9#qL2mP7$v ", "edge"],
+    ["\tXk9#qL2mP7$v", "edge"],
+    ["Xk9#qL2mP7$v\u00a0", "edge"],
+    ["   ", "edge"],
+    ["Xk9#qL 2mP7$v", "inner"],
+    ["Xk9#qL\u30002mP7$v", "inner"],
+    ["the quiet  river behind us", "inner"],
+    [" the quiet river", "both"],
+    ["the quiet river ", "both"],
+  ])("says where %j holds a space", (password, space) => {
+    expect(findPasswordSpace(password)).toBe(space);
+  });
+
+  it("sees a space far into a paste longer than what the weakness check reads", () => {
+    const paste = random(2000, PRINTABLE, 7);
+    expect(findPasswordSpace(paste)).toBeNull();
+    expect(findPasswordSpace(`${paste} x`)).toBe("inner");
   });
 });
 

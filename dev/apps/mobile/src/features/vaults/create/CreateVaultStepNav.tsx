@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   CREATE_VAULT_STEPS,
@@ -14,6 +15,9 @@ interface CreateVaultStepNavProps {
   onSelectStep: (step: CreateVaultStepId) => void;
 }
 
+/** Every step is as wide, whatever its label. */
+const STEP_WIDTH = 136;
+
 /** Numbered step strip — desktop `CreateVaultStepNav` parity. */
 export function CreateVaultStepNav({
   currentStep,
@@ -22,6 +26,12 @@ export function CreateVaultStepNav({
 }: CreateVaultStepNavProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
+  const strip = useRef<ScrollView>(null);
+  // The strip is wider than a phone: keep the current step in it, with the one before.
+  useEffect(() => {
+    const before = Math.max(0, CREATE_VAULT_STEPS.indexOf(currentStep) - 1);
+    strip.current?.scrollTo({ x: before * (STEP_WIDTH + spacing.sm), animated: true });
+  }, [currentStep]);
 
   return (
     <View
@@ -31,6 +41,7 @@ export function CreateVaultStepNav({
     >
       {/* Horizontal only — parent create wizard owns the vertical scroll pane below. */}
       <ScrollView
+        ref={strip}
         horizontal
         nestedScrollEnabled
         showsHorizontalScrollIndicator
@@ -111,7 +122,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xs,
   },
   step: {
-    width: 136,
+    width: STEP_WIDTH,
     minHeight: 52,
     flexDirection: "row",
     alignItems: "center",

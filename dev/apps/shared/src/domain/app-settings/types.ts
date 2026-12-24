@@ -80,12 +80,6 @@ export interface AppSettingsConfig {
      */
     file_manager_dock_expanded: boolean;
     /**
-     * When true, unlock/lock password dialog closes as soon as Confirm queues the
-     * pipeline (progress on the row). Default false — keep the dialog open so a
-     * wrong password can be fixed in place.
-     */
-    lifecycle_close_modal_on_submit: boolean;
-    /**
      * When true, after a vault successfully opens, open the in-app file manager
      * automatically — only if no other modal is open at that moment. Default false.
      */
@@ -163,7 +157,6 @@ export function appSettingsEqual(a: AppSettingsConfig, b: AppSettingsConfig): bo
     a.ui.vault_list_show_drag === b.ui.vault_list_show_drag &&
     a.ui.vault_list_allow_drag_into_group === b.ui.vault_list_allow_drag_into_group &&
     a.ui.file_manager_dock_expanded === b.ui.file_manager_dock_expanded &&
-    a.ui.lifecycle_close_modal_on_submit === b.ui.lifecycle_close_modal_on_submit &&
     a.ui.lifecycle_open_file_manager_on_open === b.ui.lifecycle_open_file_manager_on_open &&
     a.ui.lifecycle_keep_open_on_wake === b.ui.lifecycle_keep_open_on_wake &&
     a.ui.lifecycle_confirm_close_now === b.ui.lifecycle_confirm_close_now &&

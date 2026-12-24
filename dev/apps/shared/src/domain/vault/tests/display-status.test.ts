@@ -5,7 +5,6 @@ import {
   isVaultSessionLive,
   isVaultFileManagerEligible,
   isVaultFileManagerRetained,
-  isVaultListClosed,
   isVaultPipelineDisplayBusy,
   isVaultOpenCredentialResumeStatus,
   isVaultOpenResumeTarget,
@@ -65,10 +64,8 @@ describe("resolveVaultListStatus", () => {
     expect(resolveVaultListStatus(row, { closingVaultIds: ["a"] })).toBe("closing");
     expect(resolveVaultListStatus(row, { creatingVaultIds: ["a"] })).toBe("creating");
     expect(resolveVaultListStatus(row, { queuedVaultIds: ["a"] })).toBe("queued");
-    expect(isVaultListClosed(row, { openingVaultIds: ["a"] })).toBe(false);
-    expect(isVaultListClosed(row, { queuedVaultIds: ["a"] })).toBe(false);
-    expect(isVaultListClosed(row)).toBe(true);
-    expect(isVaultListClosed(vaultRowFixture({ id: "a", session: "open" }))).toBe(false);
+    expect(resolveVaultListStatus(row)).toBe("closed");
+    expect(resolveVaultListStatus(vaultRowFixture({ id: "a", session: "open" }))).toBe("open");
   });
 
   it("reads Importing once a create's import fills the vault, and for an import into one", () => {
@@ -87,7 +84,7 @@ describe("resolveVaultListStatus", () => {
     expect(isVaultPipelineDisplayBusy("importing")).toBe(true);
     expect(isVaultDisplayStatusQuiet("importing")).toBe(false);
     expect(isVaultDisplayStatusQuiet("creating")).toBe(true);
-    expect(isVaultListClosed(row, pipeline)).toBe(false);
+    expect(resolveVaultListStatus(row, pipeline)).toBe("importing");
     expect(isVaultBlockingDataFolderChange(row, pipeline)).toBe(true);
     expect(vaultDeleteHold(row, pipeline)).toBe("busy");
     expect(vaultStatusLabelKey("importing", "a", pipeline)).toBe("vault.status.importing");
@@ -144,7 +141,6 @@ describe("resolveVaultListStatus", () => {
     expect(isVaultPipelineDisplayBusy("exporting")).toBe(true);
     expect(isVaultPipelineDisplayBusy("changing_password")).toBe(true);
     expect(isVaultPipelineDisplayBusy("changing_kdf")).toBe(true);
-    expect(isVaultListClosed(row, { exportingVaultIds: ["a"] })).toBe(false);
   });
 });
 

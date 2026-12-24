@@ -16,7 +16,7 @@ import { importUsesCarriedSettings, importVaultOnlyApplies } from "./importKind"
 import { CREATE_VAULT_STEPS } from "./types";
 import type { CreateVaultDraft, CreateVaultStepId, CreateVaultStepStatus } from "./types";
 import {
-  canSubmitCreateVault,
+  createVaultEssentialsReady,
   getCreateVaultStepStatus,
   validateCreateVaultStep,
   type CreateVaultLists,
@@ -54,6 +54,8 @@ export interface CreateVaultWizardState {
   /** Steps the user tried to leave — gates inline errors and stepper badges. */
   attemptedSteps: ReadonlySet<CreateVaultStepId>;
   submitAttempted: boolean;
+  /** Counts the presses on Create that found something to fix: each one shows it. */
+  refusedCreates: number;
   testingPassword: boolean;
   discardConfirmOpen: boolean;
   /** The footer says what is wrong with the new password; the next press on Create creates. */
@@ -75,7 +77,7 @@ export type CreateVaultWizardAction =
   | { type: "stepSelected"; step: CreateVaultStepId }
   | { type: "backRequested" }
   | { type: "nextRequested"; context: CreateVaultWizardContext }
-  | { type: "submitRequested" }
+  | { type: "submitRequested"; context: CreateVaultWizardContext }
   /** Core looked into the chosen file or folder. */
   | ({ type: "importClassified" } & ImportFound)
   /**
@@ -110,6 +112,7 @@ export function createVaultWizardInitialState(
     currentStep: "source",
     attemptedSteps: new Set(),
     submitAttempted: false,
+    refusedCreates: 0,
     testingPassword: false,
     ...NOTHING_IN_FOOTER,
   };
@@ -125,6 +128,21 @@ function withStep(
 function stepAt(offset: number, from: CreateVaultStepId): CreateVaultStepId | null {
   const index = CREATE_VAULT_STEPS.indexOf(from) + offset;
   return CREATE_VAULT_STEPS[index] ?? null;
+}
+
+function stepProblems(
+  stepId: CreateVaultStepId,
+  { draft }: CreateVaultWizardState,
+  { existingDisplayNames, knownGroupIds, lists }: CreateVaultWizardContext,
+): CreateVaultValidationCode[] {
+  return validateCreateVaultStep(stepId, draft, existingDisplayNames, knownGroupIds, lists);
+}
+
+function firstInvalidStep(
+  state: CreateVaultWizardState,
+  context: CreateVaultWizardContext,
+): CreateVaultStepId | undefined {
+  return CREATE_VAULT_STEPS.find((stepId) => stepProblems(stepId, state, context).length > 0);
 }
 
 /**
@@ -229,6 +247,7 @@ export function createVaultWizardReducer(
         currentStep: action.step,
         attemptedSteps: new Set(),
         submitAttempted: false,
+        refusedCreates: 0,
         testingPassword: false,
         ...NOTHING_IN_FOOTER,
       };
@@ -265,25 +284,24 @@ export function createVaultWizardReducer(
 
     case "nextRequested": {
       const attemptedSteps = withStep(state.attemptedSteps, state.currentStep);
-      const errors = validateCreateVaultStep(
-        state.currentStep,
-        state.draft,
-        action.context.existingDisplayNames,
-        action.context.knownGroupIds,
-        action.context.lists,
-      );
+      const errors = stepProblems(state.currentStep, state, action.context);
       if (errors.length > 0) return { ...state, attemptedSteps };
       const next = stepAt(1, state.currentStep);
       if (!next) return { ...state, attemptedSteps };
       return { ...state, attemptedSteps, currentStep: next, ...NOTHING_IN_FOOTER };
     }
 
-    case "submitRequested":
+    case "submitRequested": {
+      // Create runs from any step, so what still stops it may sit in another one.
+      const invalid = firstInvalidStep(state, action.context);
       return {
         ...state,
+        currentStep: invalid ?? state.currentStep,
         submitAttempted: true,
         attemptedSteps: new Set(CREATE_VAULT_STEPS),
+        refusedCreates: state.refusedCreates + (invalid ? 1 : 0),
       };
+    }
 
     case "importPasswordTestStarted":
       return { ...state, testingPassword: true };
@@ -381,9 +399,16 @@ export function resolveCreateVaultCloseIntent(
 /** Values derived from state — recomputed on every render, never stored. */
 export interface CreateVaultWizardView {
   stepStatuses: Record<CreateVaultStepId, CreateVaultStepStatus>;
+  /** What the current step still misses, shown or not. */
+  problems: readonly CreateVaultValidationCode[];
+  /**
+   * The same, once the person tried to leave the step or to create. A name
+   * another vault has shows as it is typed: nothing else on the step says it.
+   */
   inlineErrors: readonly CreateVaultValidationCode[];
   isFirstStep: boolean;
   isLastStep: boolean;
+  /** Source, Name, and Password are done: Create runs from any step. */
   canCreate: boolean;
   isDirty: boolean;
 }
@@ -412,20 +437,15 @@ export function selectCreateVaultWizardView(
     state.submitAttempted,
   );
 
+  const problems = stepProblems(state.currentStep, state, context);
+
   return {
     stepStatuses,
-    inlineErrors: showErrors
-      ? validateCreateVaultStep(
-          state.currentStep,
-          state.draft,
-          existingDisplayNames,
-          knownGroupIds,
-          lists,
-        )
-      : [],
+    problems,
+    inlineErrors: showErrors ? problems : problems.filter((code) => code === "duplicate"),
     isFirstStep: state.currentStep === CREATE_VAULT_STEPS[0],
     isLastStep: state.currentStep === CREATE_VAULT_STEPS[CREATE_VAULT_STEPS.length - 1],
-    canCreate: canSubmitCreateVault(state.draft, existingDisplayNames, knownGroupIds, lists),
+    canCreate: createVaultEssentialsReady(state.draft, existingDisplayNames),
     isDirty: !createVaultDraftEqual(state.draft, state.baseline),
   };
 }

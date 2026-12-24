@@ -4,23 +4,19 @@ import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 
 /**
- * Under a new password, one line for each thing wrong with it or easy to get
- * wrong. It never blocks.
+ * What is wrong with a password, under a new one or in the option that reuses
+ * one. It never blocks.
  */
-export function PasswordWeaknessNotice({
-  weaknesses,
-}: {
-  weaknesses: readonly PasswordWeakness[];
-}) {
+export function PasswordWeaknessNotice({ weakness }: { weakness: PasswordWeakness | null }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  return weaknesses.map((weakness) => (
+  if (!weakness) return null;
+  return (
     <Text
-      key={weakness}
       accessibilityLiveRegion="polite"
       style={[typography.caption, { color: colors.onErrorContainer }]}
     >
       {t(PASSWORD_WEAKNESS_I18N_KEYS[weakness])}
     </Text>
-  ));
+  );
 }

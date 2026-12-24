@@ -13,6 +13,7 @@ import {
   RpcError,
   VAULT_ERROR_CODES,
   type CreateVaultDraft,
+  type CreateVaultStepId,
   type ImportClassification,
   type ImportPackageFile,
 } from "@upriv/shared";
@@ -52,8 +53,8 @@ function options(overrides: Partial<UseCreateVaultWizardOptions> = {}) {
   } satisfies UseCreateVaultWizardOptions;
 }
 
-function wizard(initialDraft: CreateVaultDraft) {
-  const given = options({ initialDraft, initialStep: "advanced" });
+function wizard(initialDraft: CreateVaultDraft, initialStep: CreateVaultStepId = "settings") {
+  const given = options({ initialDraft, initialStep });
   const rendered = renderHook(() => useCreateVaultWizard(given));
   return { ...rendered, onCreate: given.onCreate, onClose: given.onClose };
 }
@@ -61,21 +62,21 @@ function wizard(initialDraft: CreateVaultDraft) {
 describe("useCreateVaultWizard / password weakness", () => {
   it("checks the new password against the vault's own name", () => {
     const { result } = wizard(scratchDraft("Lighthouse Ledger 7"));
-    expect(result.current.passwordWeaknesses).toEqual(["public"]);
+    expect(result.current.passwordWeakness).toBe("public");
   });
 
   it("goes away once the password is fixed", () => {
     const { result } = wizard(scratchDraft("abc "));
-    expect(result.current.passwordWeaknesses).toEqual(["too_short", "edge_space"]);
+    expect(result.current.passwordWeakness).toBe("too_short");
     const password = "the quiet river behind us";
     act(() => result.current.patchDraft({ password, passwordConfirm: password }));
-    expect(result.current.passwordWeaknesses).toEqual([]);
+    expect(result.current.passwordWeakness).toBeNull();
   });
 
   it("shows the notice in the footer on the first press and creates on the next", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
     const { result, onCreate, onClose } = wizard(scratchDraft("password1"));
-    expect(result.current.passwordWeaknesses).toEqual(["common"]);
+    expect(result.current.passwordWeakness).toBe("common");
     expect(result.current.footerWeaknessOpen).toBe(false);
 
     act(() => result.current.handleCreate());
@@ -95,6 +96,19 @@ describe("useCreateVaultWizard / password weakness", () => {
     now.mockReturnValue(10_000 + ROW_ROLE_GUARD_MS - 1);
     act(() => result.current.handleCreate());
     expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it("ignores the second half of a double click on Next, where Create now stands", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const { result, onCreate } = wizard(scratchDraft("the quiet river behind us"), "password");
+    act(() => result.current.handleNext());
+    expect(result.current.currentStep).toBe("settings");
+    now.mockReturnValue(10_000 + ROW_ROLE_GUARD_MS - 1);
+    act(() => result.current.handleCreate());
+    expect(onCreate).not.toHaveBeenCalled();
+    now.mockReturnValue(10_000 + ROW_ROLE_GUARD_MS);
+    act(() => result.current.handleCreate());
+    expect(onCreate).toHaveBeenCalledTimes(1);
   });
 
   it("creates at once when nothing is wrong with the password", () => {
@@ -121,7 +135,7 @@ describe("useCreateVaultWizard / password weakness", () => {
       importFilePath: "/backups/2026-01-01-ledger.zip",
     });
     const { result } = wizard(backup);
-    expect(result.current.passwordWeaknesses).toEqual([]);
+    expect(result.current.passwordWeakness).toBeNull();
   });
 });
 
@@ -156,7 +170,7 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
 
   it("judges the password the vault takes", () => {
     const { result } = wizard(sevenZipDraft({ archivePassword: "password1" }));
-    expect(result.current.passwordWeaknesses).toEqual(["common"]);
+    expect(result.current.passwordWeakness).toBe("common");
     act(() =>
       result.current.patchDraft({
         vaultPasswordChoice: "own",
@@ -164,20 +178,23 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
         passwordConfirm: RIVER,
       }),
     );
-    expect(result.current.passwordWeaknesses).toEqual([]);
+    expect(result.current.passwordWeakness).toBeNull();
+    // Same as the .7z still says why it is not the one to go back to.
+    expect(result.current.archivePasswordWeakness).toBe("common");
   });
 
   it("judges the .7z's password only once its test passed", () => {
     const { result } = wizard(
       sevenZipDraft({ archivePassword: "password1 ", archivePasswordValidated: false }),
     );
-    expect(result.current.passwordWeaknesses).toEqual([]);
+    expect(result.current.passwordWeakness).toBeNull();
+    expect(result.current.archivePasswordWeakness).toBeNull();
     act(() => result.current.patchDraft({ archivePasswordValidated: true }));
-    expect(result.current.passwordWeaknesses).toEqual(["common", "edge_space"]);
+    expect(result.current.passwordWeakness).toBe("common");
     act(() =>
       result.current.patchDraft({ archivePassword: "password1", archivePasswordValidated: false }),
     );
-    expect(result.current.passwordWeaknesses).toEqual([]);
+    expect(result.current.passwordWeakness).toBeNull();
   });
 
   it("waits for a new password once the person chose one", () => {
@@ -210,6 +227,60 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
     await act(async () => answer(ORDINARY_FILES));
     expect(result.current.testingPassword).toBe(false);
     expect(result.current.draft.archivePasswordValidated).toBe(false);
+  });
+
+  /** The Password step of a `.7z` whose password was not tested, and each test's answer. */
+  function untested(archivePassword: string) {
+    const answers: ((found: ImportClassification | null) => void)[] = [];
+    // The try with no password only answers that the file has one.
+    const testImportPassword = vi.fn((password: string) =>
+      password
+        ? new Promise<ImportClassification | null>((resolve) => answers.push(resolve))
+        : Promise.resolve(null),
+    );
+    const given = options({
+      initialDraft: sevenZipDraft({ archivePassword, archivePasswordValidated: false }),
+      initialStep: "password",
+      testImportPassword,
+    });
+    const { result } = renderHook(() => useCreateVaultWizard(given));
+    const enter = () => act(() => result.current.stepFocus.onFieldSubmit("archivePassword"));
+    return { result, answers, enter };
+  }
+
+  it("tests the .7z's password on Enter, and goes on with the next one", async () => {
+    const { result, answers, enter } = untested(RIVER);
+    enter();
+    expect(result.current.testingPassword).toBe(true);
+    // A second Enter leaves the test that runs alone.
+    enter();
+    expect(answers).toHaveLength(1);
+    expect(result.current.currentStep).toBe("password");
+
+    await act(async () => answers[0]!(ORDINARY_FILES));
+    expect(result.current.draft.archivePasswordValidated).toBe(true);
+    expect(result.current.currentStep).toBe("password");
+    enter();
+    expect(answers).toHaveLength(1);
+    expect(result.current.currentStep).toBe("settings");
+  });
+
+  it("stays on a wrong .7z password, and tests it again on Enter", async () => {
+    const { result, answers, enter } = untested(RIVER);
+    enter();
+    await act(async () => answers[0]!(null));
+    expect(result.current.draft.archivePasswordTestFailed).toBe(true);
+    expect(result.current.currentStep).toBe("password");
+    enter();
+    expect(answers).toHaveLength(2);
+  });
+
+  it("asks for the .7z's password on Enter while the field is empty", () => {
+    const { result, answers, enter } = untested("");
+    enter();
+    expect(answers).toHaveLength(0);
+    expect(result.current.currentStep).toBe("password");
+    expect(result.current.inlineErrors).toContain("archive_password_empty");
   });
 });
 

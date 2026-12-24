@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   LOADING_APPEAR_DELAY_MS,
@@ -7,6 +8,8 @@ import {
   createVaultSourcePatch,
   type CreateVaultDraft,
   type CreateVaultStepId,
+  type CreateVaultValidationCode,
+  type PasswordWeakness,
 } from "@upriv/shared";
 import { renderCreateVaultStep } from "../createVaultSteps";
 
@@ -54,7 +57,19 @@ function vaultFolder(overrides: Partial<CreateVaultDraft> = {}): CreateVaultDraf
 
 function show(step: CreateVaultStepId, draft: CreateVaultDraft) {
   const onChange = vi.fn<(patch: Partial<CreateVaultDraft>) => void>();
-  render(renderCreateVaultStep(step, { draft, errors: [], onChange }));
+  render(renderCreateVaultStep(step, { draft, problems: [], errors: [], onChange }));
+  return onChange;
+}
+
+/** A section's header: its name starts with its title, and its choice follows. */
+function header(title: string): HTMLButtonElement {
+  return screen.getByRole("button", { name: new RegExp(`^${title.replaceAll(".", "\\.")}`) });
+}
+
+/** The Settings step with `title`'s section open: every section starts closed. */
+function showSection(title: string, draft: CreateVaultDraft) {
+  const onChange = show("settings", draft);
+  fireEvent.click(header(title));
   return onChange;
 }
 
@@ -71,55 +86,57 @@ function switchOn(label: string): boolean {
   return input(label).getAttribute("aria-checked") === "true";
 }
 
+const SECTIONS = [
+  "modal.settings.section.kdf",
+  "modal.settings.section.backup",
+  "modal.settings.section.storage",
+  "modal.settings.section.unlocked_folder",
+  "modal.settings.section.auto_close",
+  "modal.settings.section.clipboard",
+  "vault.create.section.list",
+  "vault.create.section.file_manager",
+  "modal.settings.section.overwriting",
+];
+
 describe("the .7z field locks", () => {
   afterEach(cleanup);
 
   it("locks the name, and says to test the password first", () => {
-    show("identity", sevenZip());
+    show("name", sevenZip());
     expect(screen.getByRole("status").textContent).toBe(LOCK_NOTICE);
     expect(isDisabled("vault.name.label")).toBe(true);
     expect(screen.getByText("vault.create.name_help")).toBeTruthy();
   });
 
   it("unlocks it once the password test passes", () => {
-    show("identity", sevenZip({ archivePasswordValidated: true }));
+    show("name", sevenZip({ archivePasswordValidated: true }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(isDisabled("vault.name.label")).toBe(false);
   });
 
   it("does not lock when this file's settings are turned off", () => {
-    show("identity", sevenZip({ importKeepSettings: false }));
+    show("name", sevenZip({ importKeepSettings: false }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(isDisabled("vault.name.label")).toBe(false);
   });
 
   it("does not lock another import", () => {
-    show("identity", sevenZip({ importFileName: "Notes plain text.zip", importLayout: "files" }));
+    show("name", sevenZip({ importFileName: "Notes plain text.zip", importLayout: "files" }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(isDisabled("vault.name.label")).toBe(false);
   });
 
-  it("keeps the sections open and the group fields usable", () => {
-    show("general", sevenZip());
+  it("locks every setting but the group, and lets every section open", () => {
+    show("settings", sevenZip());
     expect(screen.getByRole("status").textContent).toBe(LOCK_NOTICE);
-    for (const title of [
-      "modal.settings.section.kdf",
-      "modal.settings.section.backup",
-      "modal.settings.section.auto_close",
-      "modal.settings.section.clipboard",
-      "modal.settings.section.overwriting",
-    ]) {
-      const section = screen.getByRole("button", { name: title }) as HTMLButtonElement;
-      expect(section.disabled).toBe(false);
+    for (const title of SECTIONS) {
+      expect(header(title).disabled).toBe(false);
+      fireEvent.click(header(title));
     }
-    const group = screen.getByRole("button", {
-      name: "vault.group.assignment.section",
-    }) as HTMLButtonElement;
-    expect(group.disabled).toBe(false);
     const lockedSections = [...document.querySelectorAll("fieldset:disabled")].filter(
       (fieldset) => !fieldset.parentElement?.closest("fieldset:disabled"),
     );
-    expect(lockedSections.length).toBe(5);
+    expect(lockedSections.length).toBe(SECTIONS.length);
     expect(isDisabled("modal.settings.field.group.new_name")).toBe(false);
   });
 
@@ -188,6 +205,43 @@ describe("the vault password of a .7z", () => {
     });
   });
 
+  it("says on Same as the .7z that its password is weak", () => {
+    const draft = sevenZip({ archivePassword: "password1", archivePasswordValidated: true });
+    const step = (archivePasswordWeakness: PasswordWeakness | null) =>
+      renderCreateVaultStep("password", {
+        draft,
+        problems: [],
+        errors: [],
+        onChange: () => undefined,
+        passwordWeakness: archivePasswordWeakness,
+        archivePasswordWeakness,
+      });
+    const { rerender } = render(step("common"));
+    const same = choice("archive").closest("label");
+    expect(same?.textContent).toContain("modal.settings.badge.insecure");
+    expect(same?.textContent).toContain("password_weakness.common");
+    expect(screen.getAllByText("password_weakness.common")).toHaveLength(1);
+
+    rerender(step(null));
+    expect(same?.textContent).not.toContain("modal.settings.badge.insecure");
+  });
+
+  it("hands Enter in the .7z's password to the wizard, which tests it", () => {
+    const onFieldSubmit = vi.fn();
+    const draft = sevenZip({ archivePassword: "file-pass" });
+    render(
+      renderCreateVaultStep("password", {
+        draft,
+        problems: [],
+        errors: [],
+        onChange: () => undefined,
+        onFieldSubmit,
+      }),
+    );
+    fireEvent.keyDown(input("vault.create.archive_password"), { key: "Enter" });
+    expect(onFieldSubmit).toHaveBeenCalledExactlyOnceWith("archivePassword");
+  });
+
   it("asks a new vault for one password and offers no choice", () => {
     show("password", { ...createEmptyCreateVaultDraft([]), source: "scratch" });
     expect(screen.queryByLabelText("vault.create.archive_password")).toBeNull();
@@ -222,8 +276,50 @@ describe("the vault password of a .7z", () => {
   });
 });
 
+describe("a problem in a section", () => {
+  afterEach(cleanup);
+
+  const LIST = "vault.create.section.list";
+  const isOpen = (title: string) => header(title).getAttribute("aria-expanded") === "true";
+  const step = (refusedCreates: number, codes: readonly CreateVaultValidationCode[]) => {
+    const problemRef = createRef<HTMLDivElement>();
+    const element = renderCreateVaultStep("settings", {
+      draft: createEmptyCreateVaultDraft([]),
+      problems: codes,
+      errors: refusedCreates > 0 ? codes : [],
+      refusedCreates,
+      problemRef,
+      onChange: () => undefined,
+    });
+    return { problemRef, element };
+  };
+
+  it("opens its section, and again at each refused Create", () => {
+    const { rerender } = render(step(0, []).element);
+    expect(isOpen(LIST)).toBe(false);
+    rerender(step(0, ["group_missing"]).element);
+    expect(isOpen(LIST)).toBe(true);
+    fireEvent.click(header(LIST));
+    rerender(step(1, ["group_missing"]).element);
+    expect(isOpen(LIST)).toBe(true);
+    fireEvent.click(header(LIST));
+    expect(isOpen(LIST)).toBe(false);
+    rerender(step(2, ["group_missing"]).element);
+    expect(isOpen(LIST)).toBe(true);
+    expect(isOpen("modal.settings.section.backup")).toBe(false);
+  });
+
+  it("hands over the first one on the screen, for the window to show", () => {
+    const { problemRef, element } = step(1, ["group_missing", "backup_folder_row_invalid"]);
+    render(element);
+    expect(problemRef.current?.textContent).toBe("folder_list.error.rows_invalid");
+  });
+});
+
 describe("the Overwriting section", () => {
   afterEach(cleanup);
+
+  const OVERWRITING = "modal.settings.section.overwriting";
 
   function mode(value: "keys" | "none" | "all"): HTMLInputElement {
     return screen.getByRole("radio", {
@@ -231,18 +327,14 @@ describe("the Overwriting section", () => {
     });
   }
 
-  it("sits on the General step after Clipboard, on the defaults, open", () => {
-    show("general", createEmptyCreateVaultDraft([]));
-    const titles = screen
-      .getAllByRole("button")
-      .map((button) => button.textContent ?? "")
-      .filter((text) => text.startsWith("modal.settings.section."));
-    expect(titles.indexOf("modal.settings.section.clipboard")).toBe(
-      titles.indexOf("modal.settings.section.auto_close") + 1,
-    );
-    expect(titles.indexOf("modal.settings.section.overwriting")).toBe(
-      titles.indexOf("modal.settings.section.clipboard") + 1,
-    );
+  it("is the last section of the Settings step, closed, on the defaults", () => {
+    show("settings", createEmptyCreateVaultDraft([]));
+    const titles = screen.getAllByRole("button").map((button) => button.textContent ?? "");
+    expect(titles).toHaveLength(SECTIONS.length);
+    SECTIONS.forEach((title, at) => expect(titles[at]?.startsWith(title)).toBe(true));
+    expect(header(OVERWRITING).getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(header(OVERWRITING));
     expect(mode("keys").checked).toBe(true);
     const sizes = screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" });
     expect(sizes.getAttribute("aria-checked")).toBe("true");
@@ -251,7 +343,7 @@ describe("the Overwriting section", () => {
 
   it("puts the choices into the draft's security, keeping its other fields", () => {
     const draft = createEmptyCreateVaultDraft([]);
-    const onChange = show("general", draft);
+    const onChange = showSection(OVERWRITING, draft);
     fireEvent.click(mode("all"));
     expect(onChange).toHaveBeenLastCalledWith({
       security: { ...draft.security, overwrite: "all" },
@@ -264,7 +356,7 @@ describe("the Overwriting section", () => {
 
   it("shows a carried setting, and the plain-text line for a plain-text vault", () => {
     const empty = createEmptyCreateVaultDraft([]);
-    show("general", {
+    showSection(OVERWRITING, {
       ...empty,
       storage: { mode: "plain_text", plain_files: "chosen" },
       security: { ...empty.security, overwrite: "none", hide_sizes: false },
@@ -372,12 +464,10 @@ describe("what was chosen", () => {
   });
 
   it("says the storage is the copied vault's only for a copied vault", () => {
-    show("advanced", vaultFolder());
-    fireEvent.click(screen.getByRole("button", { name: "modal.settings.section.storage" }));
+    showSection("modal.settings.section.storage", vaultFolder());
     expect(screen.getByText("vault.create.storage_copied")).toBeTruthy();
     cleanup();
-    show("advanced", vaultFolder({ importLayout: null }));
-    fireEvent.click(screen.getByRole("button", { name: "modal.settings.section.storage" }));
+    showSection("modal.settings.section.storage", vaultFolder({ importLayout: null }));
     expect(screen.queryByText("vault.create.storage_copied")).toBeNull();
   });
 });
@@ -385,7 +475,7 @@ describe("what was chosen", () => {
 describe("password generation and clipboard settings", () => {
   afterEach(cleanup);
 
-  it("generates an 18-character vault password into the main field only and reveals it", async () => {
+  it("generates an 18-character vault password into the main field only and leaves it hidden", async () => {
     generatePassword.mockClear();
     const draft = {
       ...createEmptyCreateVaultDraft([]),
@@ -402,12 +492,12 @@ describe("password generation and clipboard settings", () => {
         passwordConfirm: "",
       }),
     );
-    expect(input("vault.create.password").type).toBe("text");
+    expect(input("vault.create.password").type).toBe("password");
   });
 
-  it("renders the clipboard section on General and lets the user toggle timed clearing", () => {
+  it("renders the clipboard section and lets the user toggle timed clearing", () => {
     const draft = createEmptyCreateVaultDraft([]);
-    const onChange = show("general", draft);
+    const onChange = showSection("modal.settings.section.clipboard", draft);
     expect(switchOn("modal.settings.field.clipboard.enabled")).toBe(true);
     expect(screen.getByText("modal.settings.field.clipboard.limitations")).toBeTruthy();
     fireEvent.click(screen.getByRole("switch", { name: "modal.settings.field.clipboard.enabled" }));

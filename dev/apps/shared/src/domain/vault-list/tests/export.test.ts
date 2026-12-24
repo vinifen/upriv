@@ -10,7 +10,9 @@ import {
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
+  vaultExportOptionsSummaryKey,
   vaultExportPending,
+  vaultExportRiskKey,
   vaultExportToast,
 } from "..";
 import {
@@ -169,6 +171,42 @@ describe("sevenZipProtection", () => {
     expect(sevenZipProtection("vault password", { ...typed, choice: "none" })).toEqual({
       archiveUnencrypted: true,
     });
+  });
+});
+
+describe("vaultExportRiskKey", () => {
+  it("names a file with no encryption before any password", () => {
+    const unencrypted = "vault.export.dialog.unencrypted_confirm";
+    expect(vaultExportRiskKey("plain_zip", "vault", "common")).toBe(unencrypted);
+    expect(vaultExportRiskKey("seven_zip", "none", "common")).toBe(unencrypted);
+  });
+
+  it("says why the .7z's password is weak, and nothing of a good one", () => {
+    expect(vaultExportRiskKey("seven_zip", "vault", "common")).toBe("password_weakness.common");
+    expect(vaultExportRiskKey("seven_zip", "own", "too_short")).toBe("password_weakness.too_short");
+    expect(vaultExportRiskKey("seven_zip", "own", null)).toBeNull();
+  });
+
+  it("says nothing of a store zip, whatever the other options hold", () => {
+    expect(vaultExportRiskKey("store_zip", "none", "common")).toBeNull();
+  });
+});
+
+describe("vaultExportOptionsSummaryKey", () => {
+  it("names the backups a store zip takes, also when only the available ones go", () => {
+    const zip = (backups: Parameters<typeof vaultExportOptionsSummaryKey>[1]) =>
+      vaultExportOptionsSummaryKey("store_zip", backups, "vault", true);
+    expect(zip("none")).toBe("backup.scope.none");
+    expect(zip("available_in_use")).toBe(zip("in_use"));
+    expect(zip("available_all")).toBe(zip("all"));
+  });
+
+  it("says a .7z leaves its names readable only while it has a password", () => {
+    const readable = "vault.export.dialog.names_readable";
+    expect(vaultExportOptionsSummaryKey("seven_zip", "none", "vault", false)).toBe(readable);
+    expect(vaultExportOptionsSummaryKey("seven_zip", "none", "vault", true)).toBeNull();
+    expect(vaultExportOptionsSummaryKey("seven_zip", "none", "none", false)).toBeNull();
+    expect(vaultExportOptionsSummaryKey("plain_zip", "none", "vault", false)).toBeNull();
   });
 });
 
