@@ -160,7 +160,6 @@ export {
   omitInternalVaultNodes,
   parseWorkspaceSnapshot,
   workspaceSnapshotTooNew,
-  persistWorkspaceSnapshot,
   serializedLayoutSnapshot,
   serializeWorkspaceSnapshot,
   sanitizeWorkspaceSnapshot,

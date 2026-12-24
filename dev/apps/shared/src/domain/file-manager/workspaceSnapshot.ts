@@ -517,17 +517,3 @@ export async function serializedLayoutSnapshot(
   const kinds = await fs.statPaths(vaultId, workspaceSnapshotPaths(snapshot));
   return serializeWorkspaceSnapshot(sanitizeWorkspaceSnapshot(snapshot, kinds));
 }
-
-/** Flush layout into the open vault session (dismiss / close). */
-export async function persistWorkspaceSnapshot(
-  fs: {
-    statPaths: (vaultId: string, paths: readonly string[]) => Promise<PathKinds>;
-    setFileContent: (vaultId: string, path: string, content: string) => number | Promise<number>;
-  },
-  vaultId: string,
-  workspace: VaultWorkspaceState,
-): Promise<string> {
-  const raw = await serializedLayoutSnapshot(fs, vaultId, workspace);
-  await fs.setFileContent(vaultId, UPRIV_WORKSPACE_PATH, raw);
-  return raw;
-}

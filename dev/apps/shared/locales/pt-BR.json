@@ -1064,7 +1064,6 @@
   "modal.data_folder_setup.body_dev": "Nenhuma pasta de dados do Upriv foi encontrada na pasta de desenvolvimento. Continuar cria uma numa pasta Upriv ali, ou adicione uma pasta para usar outra.",
   "modal.folder_field.placeholder": "Digite o caminho de uma pasta ou escolha uma",
   "modal.data_folder_setup.error_init": "Não foi possível criar ou abrir a pasta do Upriv.",
-  "modal.data_folder_setup.error_pick": "Não foi possível abrir o seletor de pasta.",
   "modal.data_folder_setup.error_saf_not_ready": "Essa pasta não pode ser usada. Escolha uma pasta em que este celular deixe o Upriv criar e editar cofres.",
   "modal.data_folder_setup.error_saf_unauthorized": "O Android não permite mais acesso a essa pasta. Escolha a pasta de novo no seletor do sistema.",
   "modal.data_folder_setup.lost": "A pasta de dados em uso (`.upriv`) não está mais lá.",

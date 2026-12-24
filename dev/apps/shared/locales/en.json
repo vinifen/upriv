@@ -1064,7 +1064,6 @@
   "modal.data_folder_setup.body_dev": "No Upriv data folder was found in the development folder yet. Continue makes one in an Upriv folder there, or add a folder to use another one.",
   "modal.folder_field.placeholder": "Type a folder path or choose one",
   "modal.data_folder_setup.error_init": "Could not create or open the Upriv folder.",
-  "modal.data_folder_setup.error_pick": "Could not open the folder picker.",
   "modal.data_folder_setup.error_saf_not_ready": "That folder can't be used. Pick one this phone lets Upriv create and edit vaults in.",
   "modal.data_folder_setup.error_saf_unauthorized": "Android no longer allows access to that folder. Choose the folder again in the system picker.",
   "modal.data_folder_setup.lost": "The data folder in use (`.upriv`) is not there anymore.",

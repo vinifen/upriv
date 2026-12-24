@@ -9,7 +9,6 @@ import {
   removeGroup,
   removeRow,
   removedGroups,
-  removedSavedRows,
   restoreGroup,
   restoreRow,
   selectHere,
@@ -294,7 +293,6 @@ describe("change sets", () => {
   it("keeps removed saved rows anchored in display order and restores them cleanly", () => {
     const saved = withRows(["/mnt/a", "/mnt/b", "/mnt/c"]);
     const withoutMiddle = removeRow(saved, here.id, 2, APP_BACKUP_LIST);
-    expect(removedSavedRows(saved, withoutMiddle, here.id).map((r) => r.number)).toEqual([2]);
     expect(
       displayFolderRows(saved[here.id].rows, withoutMiddle[here.id].rows).map((entry) => [
         entry.row.number,

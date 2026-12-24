@@ -16,7 +16,6 @@ export {
   isVaultSessionLive,
   isVaultFileManagerEligible,
   isVaultFileManagerRetained,
-  isVaultListClosed,
   isVaultDisplayStatusQuiet,
   isVaultPipelineDisplayBusy,
   isVaultOpenCredentialResumeStatus,

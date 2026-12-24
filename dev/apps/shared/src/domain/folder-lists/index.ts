@@ -57,7 +57,6 @@ export {
   removeGroup,
   removeRow,
   removedGroups,
-  removedSavedRows,
   restoreGroup,
   restoreRow,
   selectHere,

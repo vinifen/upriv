@@ -77,7 +77,6 @@ const bridge = vi.hoisted(() => ({
 vi.mock("@/lib/rpc", () => rpc);
 
 vi.mock("@/platform/native/pickDataFolder", () => ({
-  isAndroidSafUri: (path: string) => path.startsWith("content://"),
   pickDataFolder: bridge.pickDataFolder,
 }));
 

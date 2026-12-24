@@ -32,16 +32,6 @@ function trimRootBase(rootBase: string): string {
 }
 
 /**
- * `{data folder}/.upriv` on POSIX; SAF URIs stay as the tree plus a logical `.upriv` label.
- */
-export function dataFolderUprivDisplayPath(rootBase: string): string {
-  const base = trimRootBase(rootBase);
-  if (!base) return "";
-  if (isSafContentUri(base)) return `${base} · .upriv`;
-  return `${base}/.upriv`;
-}
-
-/**
  * Location the system file manager opens for `<inside>` of a data folder,
  * beside `.upriv`. A storage-access tree has no filesystem path, so it is the
  * logical path under {@link SAF_DATA_FOLDER}, which the app maps to that

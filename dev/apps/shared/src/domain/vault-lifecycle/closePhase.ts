@@ -2,15 +2,11 @@ import { parseJobStatus, type JobProgress } from "../jobs/progress";
 import { delayMs } from "../timing/delay";
 
 /**
- * Step of a running close: the seal, the overwrite of what the vault let go
- * of (with no key in RAM), then the backup.
- */
-export type VaultClosePhase = "flush" | "erase" | "rotate" | "backup";
-
-/**
  * `vault_close_phase`: where one vault's close stands. `open` is core still
  * holding the session with no close started; `closed` is no session and no
- * close. While the close writes its backup, `progress` is how far the zip
+ * close. The phases, in order: `flush` seals the vault, `erase` overwrites
+ * what it let go of (with no key in RAM), `backup` writes the zip, and
+ * `rotate` removes old backups. In `backup`, `progress` is how far the zip
  * got, as `job_status` reports a job (`null` before it measured).
  */
 export type VaultCloseState =

@@ -6,7 +6,7 @@ import {
   fileManagerDismissIntent,
   fileManagerReducer,
 } from "../dockReducer";
-import { persistWorkspaceSnapshot, UPRIV_WORKSPACE_PATH } from "../workspaceSnapshot";
+import { serializedLayoutSnapshot } from "../workspaceSnapshot";
 import { createDefaultWorkspaceState } from "../workspaceTypes";
 import { findNode, type FileTreeNode } from "../../file-tree";
 
@@ -209,14 +209,13 @@ describe("fileManagerReducer", () => {
   });
 });
 
-describe("persistWorkspaceSnapshot", () => {
-  it("writes a sanitized snapshot for the vault", async () => {
+describe("serializedLayoutSnapshot", () => {
+  it("leaves out the paths the vault does not hold", async () => {
     const tree: FileTreeNode = {
       name: "",
       type: "folder",
       children: [{ name: "a.md", type: "file" }],
     };
-    const written: Record<string, string> = {};
     const workspace = {
       ...createDefaultWorkspaceState(),
       openTabs: ["/a.md", "/missing.md"],
@@ -224,20 +223,16 @@ describe("persistWorkspaceSnapshot", () => {
       selectedPath: "/a.md",
     };
 
-    await persistWorkspaceSnapshot(
+    const raw = await serializedLayoutSnapshot(
       {
         statPaths: async (_vaultId, paths) =>
           new Map(paths.map((path) => [path, findNode(tree, path)?.type ?? null])),
-        setFileContent: (_vaultId, path, content) => {
-          written[path] = content;
-          return 1;
-        },
       },
       "notes",
       workspace,
     );
 
-    expect(written[UPRIV_WORKSPACE_PATH]).toContain('"/a.md"');
-    expect(written[UPRIV_WORKSPACE_PATH]).not.toContain("missing.md");
+    expect(raw).toContain('"/a.md"');
+    expect(raw).not.toContain("missing.md");
   });
 });

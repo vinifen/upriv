@@ -21,7 +21,6 @@ export {
   dataFolderPathOf,
   dataFolderLogsDisplayPath,
   dataFolderOpenPath,
-  dataFolderUprivDisplayPath,
   dataFolderUprivOpenPath,
   vaultStoreDisplayPaths,
 } from "./paths";

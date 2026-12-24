@@ -27,9 +27,3 @@ export async function pickDataFolder(initialUri?: string | null): Promise<string
   const uri = result.directoryUri?.trim();
   return uri && uri.length > 0 ? uri : null;
 }
-
-/** Android SAF tree / document URIs — not a filesystem path. */
-export function isAndroidSafUri(path: string): boolean {
-  const trimmed = path.trim();
-  return trimmed.startsWith("content://");
-}
