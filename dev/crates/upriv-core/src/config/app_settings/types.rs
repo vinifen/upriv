@@ -89,9 +89,6 @@ pub struct UiSettings {
     #[serde(default = "default_true")]
     pub vault_list_allow_drag_into_group: bool,
     pub file_manager_dock_expanded: bool,
-    /// Close unlock/lock password dialog on Confirm (progress on the row). Default false.
-    #[serde(default = "default_false")]
-    pub lifecycle_close_modal_on_submit: bool,
     /// After unlock succeeds, open the file manager if no other modal is open. Default false.
     #[serde(default = "default_false")]
     pub lifecycle_open_file_manager_on_open: bool,
@@ -219,7 +216,6 @@ impl Default for AppSettings {
                 vault_list_show_drag: true,
                 vault_list_allow_drag_into_group: true,
                 file_manager_dock_expanded: false,
-                lifecycle_close_modal_on_submit: false,
                 lifecycle_open_file_manager_on_open: false,
                 lifecycle_keep_open_on_wake: false,
                 lifecycle_confirm_close_now: true,

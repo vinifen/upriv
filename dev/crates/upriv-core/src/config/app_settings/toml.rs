@@ -196,8 +196,6 @@ pub(super) struct UiToml {
     pub(super) vault_list_show_vault_more_button: bool,
     pub(super) vault_list_show_vault_settings_button: bool,
     pub(super) vault_list_show_group_settings_button: bool,
-    /// Close unlock/lock password dialog on Confirm. Default false.
-    pub(super) lifecycle_close_modal_on_submit: bool,
     /// After unlock succeeds, open the file manager if idle. Default false.
     pub(super) lifecycle_open_file_manager_on_open: bool,
     /// Sleep and phone freeze do not count as inactivity. Default false.
@@ -233,7 +231,6 @@ impl Default for UiToml {
             vault_list_show_vault_more_button: true,
             vault_list_show_vault_settings_button: true,
             vault_list_show_group_settings_button: true,
-            lifecycle_close_modal_on_submit: false,
             lifecycle_open_file_manager_on_open: false,
             lifecycle_keep_open_on_wake: false,
             lifecycle_confirm_close_now: true,
@@ -269,7 +266,6 @@ fn ui_toml_from_settings(ui: &UiSettings) -> UiToml {
         vault_list_show_vault_more_button: ui.vault_list_show_vault_more_button,
         vault_list_show_vault_settings_button: ui.vault_list_show_vault_settings_button,
         vault_list_show_group_settings_button: ui.vault_list_show_group_settings_button,
-        lifecycle_close_modal_on_submit: ui.lifecycle_close_modal_on_submit,
         lifecycle_open_file_manager_on_open: ui.lifecycle_open_file_manager_on_open,
         lifecycle_keep_open_on_wake: ui.lifecycle_keep_open_on_wake,
         lifecycle_confirm_close_now: ui.lifecycle_confirm_close_now,
@@ -320,7 +316,6 @@ pub(super) fn ui_settings_from_toml(ui: &UiToml) -> UiSettings {
         vault_list_show_drag: ui.vault_list_show_drag,
         vault_list_allow_drag_into_group: ui.vault_list_allow_drag_into_group,
         file_manager_dock_expanded: ui.file_manager_dock_expanded,
-        lifecycle_close_modal_on_submit: ui.lifecycle_close_modal_on_submit,
         lifecycle_open_file_manager_on_open: ui.lifecycle_open_file_manager_on_open,
         lifecycle_keep_open_on_wake: ui.lifecycle_keep_open_on_wake,
         lifecycle_confirm_close_now: ui.lifecycle_confirm_close_now,
@@ -514,7 +509,6 @@ last_opened_vault = "kept"
         assert!(settings.ui.vault_list_allow_drag_into_group);
         // Omitted lifecycle prefs default false, except the Close now question
         // and the second press on Stop.
-        assert!(!settings.ui.lifecycle_close_modal_on_submit);
         assert!(!settings.ui.lifecycle_open_file_manager_on_open);
         assert!(!settings.ui.lifecycle_keep_open_on_wake);
         assert!(settings.ui.lifecycle_confirm_close_now);
@@ -534,7 +528,6 @@ format_version = 1
 [ui]
 locale = "en"
 theme = "dark"
-lifecycle_close_modal_on_submit = true
 lifecycle_open_file_manager_on_open = true
 lifecycle_keep_open_on_wake = true
 lifecycle_confirm_close_now = false
@@ -544,7 +537,6 @@ lifecycle_confirm_stop = false
 lifecycle_confirm_lock = true
 "#;
         let settings = parse(raw);
-        assert!(settings.ui.lifecycle_close_modal_on_submit);
         assert!(settings.ui.lifecycle_open_file_manager_on_open);
         assert!(settings.ui.lifecycle_keep_open_on_wake);
         assert!(!settings.ui.lifecycle_confirm_close_now);
@@ -553,7 +545,6 @@ lifecycle_confirm_lock = true
         assert!(!settings.ui.lifecycle_confirm_stop);
         assert!(settings.ui.lifecycle_confirm_lock);
         let written = serialize_settings_toml_str(&settings).unwrap();
-        assert!(written.contains("lifecycle_close_modal_on_submit = true"));
         assert!(written.contains("lifecycle_open_file_manager_on_open = true"));
         assert!(written.contains("lifecycle_keep_open_on_wake = true"));
         assert!(written.contains("lifecycle_confirm_close_now = false"));

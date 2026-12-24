@@ -1750,7 +1750,6 @@ export function useVaultLifecycleActions({
     (password: string) => {
       if (!lifecycleRequest || !lifecycleVault) return;
       const { vaultId } = lifecycleRequest;
-      const closeModalOnSubmit = getSettingsSnapshot().ui.lifecycle_close_modal_on_submit === true;
       if (vaultOpenHeld(vaultId)) {
         showToast(t("error.vault_busy"));
         return;
@@ -1777,20 +1776,14 @@ export function useVaultLifecycleActions({
       if (hadActiveJob) {
         showToast(t("toast.pipeline_queued", { name: lifecycleVault.displayName }));
       }
-      if (closeModalOnSubmit) {
-        setLifecycleRequest(null);
-        setCredentialBusy(false);
-      }
     },
     [
       clearCredentialVerify,
-      getSettingsSnapshot,
       lifecycleRequest,
       lifecycleService,
       lifecycleVault,
       markCredentialVerify,
       pipeline,
-      setLifecycleRequest,
       showToast,
       startOpenPipeline,
       t,
@@ -1910,8 +1903,7 @@ export function useVaultLifecycleActions({
     credentialBusy,
     credentialError,
     abandonCredentialVerify: () => {
-      // Only abandon the vault for the modal being closed — never steal another
-      // vault's in-flight verify (close-on-submit keeps verify without a request).
+      // Only the vault of the window being closed: another vault's unlock may be running.
       const modalVaultId = lifecycleRequest?.vaultId ?? null;
       if (modalVaultId && isCredentialVerifying(modalVaultId)) {
         if (pipeline.isVaultPipelineBusy(modalVaultId)) {

@@ -39,18 +39,6 @@ describe("normalizeAppSettings", () => {
     expect(settings.backups).toEqual({ devices: {} });
   });
 
-  it("defaults lifecycle_close_modal_on_submit to false", () => {
-    const settings = createDefaultAppSettings();
-    expect(settings.ui.lifecycle_close_modal_on_submit).toBe(false);
-    const omitted = {
-      ...settings,
-      ui: { ...settings.ui, lifecycle_close_modal_on_submit: undefined as unknown as boolean },
-    };
-    expect(normalizeAppSettings(omitted).ui.lifecycle_close_modal_on_submit).toBe(false);
-    settings.ui.lifecycle_close_modal_on_submit = true;
-    expect(normalizeAppSettings(settings).ui.lifecycle_close_modal_on_submit).toBe(true);
-  });
-
   it("defaults lifecycle_keep_open_on_wake to false", () => {
     const settings = createDefaultAppSettings();
     expect(settings.ui.lifecycle_keep_open_on_wake).toBe(false);

@@ -385,11 +385,6 @@ export function buildSystemInfoSections(
           value: yesNo(t, ui.file_manager_dock_expanded),
         },
         {
-          id: "lifecycle_close_modal_on_submit",
-          label: t("modal.info.field.lifecycle_close_modal_on_submit"),
-          value: yesNo(t, ui.lifecycle_close_modal_on_submit),
-        },
-        {
           id: "lifecycle_open_file_manager_on_open",
           label: t("modal.info.field.lifecycle_open_file_manager_on_open"),
           value: yesNo(t, ui.lifecycle_open_file_manager_on_open),

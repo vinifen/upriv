@@ -553,7 +553,6 @@ file_manager_dock_expanded = false
 # vault_list_keep_search = true              # optional
 # vault_list_show_create_button = true       # optional
 # vault_list_show_header_more_button = true  # optional; the header's ⋮ menu
-# lifecycle_close_modal_on_submit = false    # optional; close the unlock dialog on Confirm
 # lifecycle_open_file_manager_on_open = false # optional; open file manager after unlock if no other modal
 # lifecycle_confirm_close_now = true          # optional; ask before Close now
 # lifecycle_confirm_quit_now = true           # optional
@@ -626,7 +625,6 @@ The file carries its warning and the comment above each folder list; the notes b
 | `locale` | `[ui].locale` | Yes (Language) | Explicit **Save** in System settings |
 | `theme` | `[ui].theme` | Yes (General) | Explicit **Save** in System settings |
 | `vault_list_show_header_more_button` | `[ui].vault_list_show_header_more_button` | Yes (General) | Explicit **Save** in System settings. Default `true`. Shows the header overflow (⋮) menu. |
-| `lifecycle_close_modal_on_submit` | `[ui].lifecycle_close_modal_on_submit` | Yes (General) | Explicit **Save** in System settings. Default `false`. When `true`, the unlock password dialog closes on Confirm (progress on the row). |
 | `lifecycle_open_file_manager_on_open` | `[ui].lifecycle_open_file_manager_on_open` | Yes (General) | Explicit **Save** in System settings. Default `false`. When `true`, after unlock succeeds open the in-app file manager if no other modal is open. |
 | `lifecycle_confirm_close_now` | `[ui].lifecycle_confirm_close_now` | Yes (General) | Explicit **Save** in System settings, or at once from Don't ask again in the Close now window. Default `true`. Unsaved editor changes always ask. |
 | `lifecycle_confirm_quit_now` | `[ui].lifecycle_confirm_quit_now` | Yes | Defaults to true. Only desktop uses this confirmation. Don't ask again starts unchecked and changes this setting alone. |

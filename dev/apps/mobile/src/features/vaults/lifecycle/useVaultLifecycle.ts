@@ -1377,7 +1377,6 @@ export function useVaultLifecycle({
       if (!lifecycleRequest || submittingRef.current) return;
       const { vaultId } = lifecycleRequest;
       const vault = vaultsRef.current.find((item) => item.id === vaultId);
-      const closeModalOnSubmit = getSettingsSnapshot().ui.lifecycle_close_modal_on_submit === true;
       if (blockOpenVaultIdsRef?.current.has(vaultId)) {
         showToast(t("error.vault_busy"));
         return;
@@ -1406,20 +1405,14 @@ export function useVaultLifecycle({
       if (hadActiveJob && vault) {
         showToast(t("toast.pipeline_queued", { name: vault.displayName }));
       }
-      if (closeModalOnSubmit) {
-        setLifecycleRequest(null);
-        setCredentialBusy(false);
-      }
     },
     [
       blockOpenVaultIdsRef,
       clearCredentialVerify,
-      getSettingsSnapshot,
       lifecycleRequest,
       lifecycleService,
       markCredentialVerify,
       pipeline,
-      setLifecycleRequest,
       showToast,
       startOpenPipeline,
       t,

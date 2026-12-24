@@ -598,14 +598,6 @@ function GeneralFields({
         }
       />
       <SwitchRow
-        label={t("modal.app_settings.field.lifecycle_close_modal_on_submit")}
-        hint={t("modal.app_settings.field.lifecycle_close_modal_on_submit_help")}
-        value={config.lifecycle_close_modal_on_submit}
-        onValueChange={(lifecycle_close_modal_on_submit) =>
-          onChange({ lifecycle_close_modal_on_submit })
-        }
-      />
-      <SwitchRow
         label={t("modal.app_settings.field.lifecycle_open_file_manager_on_open")}
         hint={t("modal.app_settings.field.lifecycle_open_file_manager_on_open_help")}
         value={config.lifecycle_open_file_manager_on_open}
