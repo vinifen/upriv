@@ -14,9 +14,12 @@
 //!   blob keeps its size.
 //! - **Checks**, after an open. Each file holding data in a blob a close's
 //!   rotation found changed on the disk outside Upriv (`persistence.json`
-//!   `changed_blobs`, [`super::lost_data`]) is read through, a part at a
-//!   time, and let go: a part that no longer opens marks the file, as any
-//!   read does, and the file manager shows it. Once every one is read, the
+//!   `changed_blobs`, [`super::lost_data`]), and each file marked
+//!   [`FileProblem::DiskError`], is read through, a part at a time, and let
+//!   go: a part that does not open marks the file, as any read does, and the
+//!   file manager shows it; a file that reads to its end loses its mark. A
+//!   PDF, audio, or video is only ever read by range, so nothing else clears
+//!   the mark a disk that failed once left on it. Once every one is read, the
 //!   list goes.
 //!
 //! It runs in two places:
@@ -47,8 +50,8 @@ use crate::paths::DataFolder;
 use crate::session::{is_vault_closing_at, with_open_session, Job, JobKind, JobStep, OpenSession};
 use crate::store::{
     append_record, blob_path, drop_filler, pack_blob_waste, pass_one, pass_targets, BlobPackMode,
-    PassStep, PassTarget, PutBackUnclaimed, Records, ReleasedBlob, StagedBlobs, VaultIndex,
-    CHUNK_SIZE, KEY_COPY_LEN,
+    FileProblem, PassStep, PassTarget, PutBackUnclaimed, Records, ReleasedBlob, StagedBlobs,
+    VaultIndex, CHUNK_SIZE, KEY_COPY_LEN,
 };
 
 use super::closed_store::ClosedStore;
@@ -74,12 +77,12 @@ pub enum Sizes {
     Waiting,
 }
 
-/// Where the checks of files whose blob changed outside Upriv stand once
-/// the pass after an open ends.
+/// Where the checks of files whose blob changed outside Upriv, or that the
+/// disk failed to read, stand once the pass after an open ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Checks {
-    /// Every such file was read through, and the list is gone.
+    /// Every such file was read through, and the list of changed blobs is gone.
     Done,
     /// Some wait: the job after the next open reads them.
     Waiting,
@@ -211,14 +214,14 @@ pub fn update_blobs(root: &DataFolder, vault_id: &str, job_id: &str) -> Result<B
                 .flatten()
                 .map(|saved| saved.changed_blobs)
                 .unwrap_or_default();
-            if keys.is_none() && sizes.is_empty() && changed.is_empty() {
+            let checks = check_targets(&session.index, &changed);
+            if keys.is_none() && sizes.is_empty() && checks.is_empty() && changed.is_empty() {
                 return Ok(None);
             }
             if session.blobs_update.is_some() {
                 return Err(UprivError::VaultBusy);
             }
             session.blobs_update = Some(job.stop_flag());
-            let checks = check_targets(&session.index, &changed);
             Ok(Some((keys, sizes, checks, changed)))
         })?;
         let Some((keys, sizes, checks, changed)) = due else {
@@ -238,7 +241,7 @@ pub fn update_blobs(root: &DataFolder, vault_id: &str, job_id: &str) -> Result<B
             } else {
                 run_sizes(&vault_dir, &sizes, job)?
             };
-            let checks = if changed.is_empty() {
+            let checks = if checks.is_empty() && changed.is_empty() {
                 Checks::Done
             } else {
                 run_checks(&vault_dir, vault_id, &checks, &changed, job)?
@@ -462,21 +465,25 @@ fn fit_size(session: &mut OpenSession, target: &SizeTarget) -> bool {
     true
 }
 
-/// A file the checks read through: it holds data in a blob that changed.
+/// A file the checks read through: it holds data in a blob that changed, or
+/// the disk failed to read it.
 struct CheckTarget {
     path: String,
     file_id: String,
     size: u64,
 }
 
-/// Each file of `index` with data in a blob of `changed`.
+/// Each file of `index` with data in a blob of `changed`, or marked as one
+/// the disk could not read.
 fn check_targets(index: &VaultIndex, changed: &[String]) -> Vec<CheckTarget> {
     index
         .nodes()
         .iter()
         .filter_map(|node| {
             let (file_id, size, _) = node.as_file()?;
-            (size > 0 && changed.iter().any(|id| id == file_id)).then(|| CheckTarget {
+            let due = node.problem == Some(FileProblem::DiskError)
+                || changed.iter().any(|id| id == file_id);
+            (size > 0 && due).then(|| CheckTarget {
                 path: node.path.clone(),
                 file_id: file_id.to_string(),
                 size,
@@ -486,9 +493,10 @@ fn check_targets(index: &VaultIndex, changed: &[String]) -> Vec<CheckTarget> {
 }
 
 /// Read each file of `targets` through, [`CHECK_STEP`] at a time under the
-/// session's lock, then take `changed`, the blobs they were picked for, off
-/// the list. A part that does not open marks its file and ends its read; a
-/// file moved, replaced, or deleted since is not read.
+/// session's lock, then take `changed`, the changed blobs among them, off the
+/// list. A part that does not open marks its file and ends its read, and a
+/// file read to its end loses its mark; a file moved, replaced, or deleted
+/// since is not read.
 fn run_checks(
     vault_dir: &Path,
     vault_id: &str,
@@ -508,8 +516,10 @@ fn run_checks(
                 return Ok(Checks::Waiting);
             }
             let len = (target.size - offset).min(CHECK_STEP);
+            let last = offset + len == target.size;
             let part = with_open_session(vault_dir, |session| {
-                super::fs::check_file_part(session, &target.path, &target.file_id, offset, len)
+                let (path, file_id) = (&target.path, &target.file_id);
+                super::fs::check_file_part(session, path, file_id, offset, len, last)
             });
             match part {
                 Ok(Some(true)) => {
@@ -527,6 +537,9 @@ fn run_checks(
         }
     }
     let forgot = with_open_session(vault_dir, |session| {
+        if changed.is_empty() {
+            return Ok(());
+        }
         update_vault_persistence(&session.vault_dir, vault_id, |saved| {
             saved.changed_blobs.retain(|id| !changed.contains(id));
         })
@@ -538,7 +551,7 @@ fn run_checks(
     }
     log_event(
         LogLevel::Warn,
-        "vault_changed_files_checked",
+        "vault_files_checked",
         &[
             ("id", vault_id),
             ("files", targets.len().to_string().as_str()),

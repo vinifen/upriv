@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { editorText } from "../lineEndings";
 import { FileNotTextError, FilePreviewTooLargeError } from "../previewErrors";
-import { MAX_DRAFT_SAVE_PASSES, saveDirtyVaultDrafts, saveDraft } from "../saveDirtyDrafts";
+import {
+  draftSaveErrorText,
+  MAX_DRAFT_SAVE_PASSES,
+  saveDirtyVaultDrafts,
+  saveDraft,
+} from "../saveDirtyDrafts";
 import { vaultWorkspaceReducer } from "../workspaceReducer";
 import { createDefaultWorkspaceState, type VaultWorkspaceState } from "../workspaceTypes";
 
@@ -152,6 +157,20 @@ describe("saveDraft", () => {
 
     expect(await saveDraft(world.saver, "notes", "/a.md")).toBe("failed");
     expect(world.written).toHaveLength(MAX_DRAFT_SAVE_PASSES);
+  });
+});
+
+describe("draftSaveErrorText", () => {
+  it.each([
+    ["changed", "modal.file_manager.changed.before_lock"],
+    ["unread", "modal.file_manager.unsaved.unread"],
+    ["failed", "modal.file_manager.unsaved.failed"],
+  ] as const)("names the file of a draft that is %s", (status, key) => {
+    const text = draftSaveErrorText(
+      { status, vaultId: "notes", path: "/docs/a.md" },
+      (asked, params) => `${asked} ${params?.name}`,
+    );
+    expect(text).toBe(`${key} a.md`);
   });
 });
 

@@ -67,6 +67,13 @@ internal object SafTrees {
   /** True when the tree's own document answers a query. */
   fun isReachable(context: Context, uri: String): Boolean =
     PickedTreeFs().isReachable(context, uri.trim())
+
+  /**
+   * The documents in `folder` of the picked tree `uri` ([SafTreeFs.documentsIn]).
+   * Never asked of [SafFs], whose top folder is the data folder's.
+   */
+  fun documentsIn(context: Context, uri: String, folder: Uri?): List<Map<String, Any>>? =
+    PickedTreeFs().documentsIn(context, uri.trim(), folder)
 }
 
 /**

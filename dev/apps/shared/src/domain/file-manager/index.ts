@@ -146,6 +146,7 @@ export { breadcrumbShrink, pathBreadcrumbs } from "./pathBreadcrumbs";
 export {
   inlineText as markdownInlineText,
   createMarkdownParser,
+  MARKDOWN_MAX_PARSE_MS,
   MARKDOWN_PREVIEW_MAX_CHARS,
   parseMarkdownNote,
   toggleMarkdownTask,

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
@@ -594,9 +594,17 @@ pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(persistence_text(&saved)?.into_bytes()))
 }
 
-/// Held from the read of a record to its write, so a close's records and
-/// those of a move of the vault's backups never undo one another.
+/// Held from the read of a record to its write ([`hold_records`]), so a
+/// close's records and those of a move of the vault's backups never undo one
+/// another.
 static UPDATE_GATE: Mutex<()> = Mutex::new(());
+
+/// Hold every record for a read and the write that follows it. No
+/// [`update_vault_persistence`] runs until the guard goes, so its holder calls
+/// none.
+pub(super) fn hold_records() -> MutexGuard<'static, ()> {
+    crate::session::lock_table(&UPDATE_GATE)
+}
 
 /// Read this vault's record, change it, and write it back. A vault with no
 /// record yet, or one whose record did not parse, gets a closed one.
@@ -605,7 +613,7 @@ pub(super) fn update_vault_persistence(
     vault_id: &str,
     change: impl FnOnce(&mut VaultPersistence),
 ) -> Result<()> {
-    let _held = crate::session::lock_table(&UPDATE_GATE);
+    let _held = hold_records();
     let mut persistence =
         load_vault_persistence(vault_dir)?.unwrap_or_else(|| fresh_record(vault_dir, vault_id));
     change(&mut persistence);
@@ -640,10 +648,10 @@ impl PersistenceSkipped {
     }
 }
 
-/// Read the vault's record for a close, which then writes it: `None` when
-/// there is none, or when it did not parse and was quarantined. A file a
-/// newer Upriv wrote, or one that cannot be read, is skipped and logged
-/// (`vault_persistence_skipped`), never written over.
+/// Read the vault's record for a close, which then writes it under the same
+/// [`hold_records`]: `None` when there is none, or when it did not parse and
+/// was quarantined. A file a newer Upriv wrote, or one that cannot be read, is
+/// skipped and logged (`vault_persistence_skipped`), never written over.
 pub(super) fn read_for_close(
     vault_dir: &Path,
     vault_id: &str,
@@ -790,6 +798,37 @@ mod tests {
         let dir = tmp.path().join("notes");
         crate::host_fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A move of the vault's backups records its steps while a close writes
+    /// what it did: the close reads and writes the records in one hold.
+    #[test]
+    fn a_close_waits_for_the_records_and_keeps_what_was_written() {
+        use crate::test_support::{data_folder_with, quiet_config, FAST_KDF};
+        use crate::vault::{close_vault, create_vault, open_vault};
+
+        let password = b"pass-word-ok";
+        let (_tmp, root) = data_folder_with(&[]);
+        let id = "records-held";
+        create_vault(&root, quiet_config(id, "Notes"), password, FAST_KDF).unwrap();
+        open_vault(&root, id, password).unwrap();
+        let dir = root.vault_dir(id).unwrap();
+        let held = hold_records();
+        std::thread::scope(|scope| {
+            let close = scope.spawn(|| close_vault(&root, id));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert!(!close.is_finished());
+            let mut saved = load_vault_persistence(&dir)
+                .unwrap()
+                .unwrap_or_else(|| VaultPersistence::closed(id.into(), "Notes".into(), None));
+            saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
+            save_vault_persistence(&dir, &saved).unwrap();
+            drop(held);
+            close.join().unwrap().unwrap();
+        });
+        let saved = load_vault_persistence(&dir).unwrap().unwrap();
+        assert_eq!(saved.backups_written.len(), 1);
+        assert!(saved.content_hash.is_some());
     }
 
     #[test]

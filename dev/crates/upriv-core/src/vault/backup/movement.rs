@@ -256,7 +256,11 @@ impl Copy<'_> {
         mode: DeleteMode,
     ) -> Result<[Target; 1]> {
         // Nothing else takes a hold of the original while the lock is held.
-        self.reading = None;
+        // The copy stays held, so the vault keeps its name and its folder
+        // until the original's records are dropped.
+        if let Some(reading) = &mut self.reading {
+            reading.release(&self.src);
+        }
         ensure_backups_not_read(vault, std::slice::from_ref(&self.src))?;
         self.unchanged(&self.partial)?;
         fs::rename_no_replace(&self.partial, &self.dest)?;

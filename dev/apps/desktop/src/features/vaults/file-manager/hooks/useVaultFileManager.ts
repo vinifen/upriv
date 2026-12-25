@@ -711,7 +711,7 @@ export function useVaultFileManager({
   );
   explorerProblemsReloadRef.current = explorerProblems.reload;
   const { run: runDelete, work: deleteWork, stop: stopDeletes } = useFileDeleteJobs(jobs);
-  /** A delete's Stop ended its overwrite: what it had not reached waits for the next normal close. */
+  /** A delete's Stop ended its overwrite: what it had not reached was removed as it was. */
   const deleteStopped = useCallback(
     () => showToast(t("modal.file_manager.toast.delete_stopped")),
     [showToast, t],

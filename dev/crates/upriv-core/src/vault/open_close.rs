@@ -43,8 +43,9 @@ use super::erase::{erase_dead_spans, erase_waiting, DeleteMode};
 use super::header_commit::{next_generation, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::{
-    load_vault_persistence, read_for_close, recorded_files_bytes, update_vault_persistence,
-    write_after_close, BackupDeviceRecord, PersistenceSkipped, VaultPersistence,
+    hold_records, load_vault_persistence, read_for_close, recorded_files_bytes,
+    update_vault_persistence, write_after_close, BackupDeviceRecord, PersistenceSkipped,
+    VaultPersistence,
 };
 use super::positions::PositionsList;
 use super::wipe::PreviousCopies;
@@ -1176,7 +1177,9 @@ fn close_vault_inner(
             .then(|| index_logical_hash(&session.index, &session.keys));
         // A record a newer Upriv wrote, or one that cannot be read, stays as
         // it is: the close still seals and drops the keys, and writes no
-        // record, no zip, and no rotation.
+        // record, no zip, and no rotation. Held to the write below: a move of
+        // this vault's backups writes its own records meanwhile.
+        let records = hold_records();
         let previous = read_for_close(&vault_dir, vault_id);
         let this_device = previous
             .as_ref()
@@ -1225,6 +1228,7 @@ fn close_vault_inner(
             hide_sizes,
         ));
         write_after_close(&vault_dir, &persistence)?;
+        drop(records);
         if pin_backup {
             backup_pinned = pin_newest_backup(root, vault_id);
         }

@@ -194,7 +194,7 @@ impl NumberedExportTarget {
 
     /// Write the export into its partial with `write`, then move it to its
     /// free name. The partial is recorded as `work` before its first byte
-    /// ([`record_file`]). On any failure it is removed; a failure after a
+    /// ([`reserve_file`]). On any failure it is removed; a failure after a
     /// stop reads as the stop.
     pub(super) fn write(
         &self,

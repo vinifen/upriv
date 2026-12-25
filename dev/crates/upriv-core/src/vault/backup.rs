@@ -7047,6 +7047,12 @@ mode = "encrypted"
             copy.publish(vault, &mut sync_dir, DeleteMode::None)
         })
         .unwrap();
+        // The original's records still name the vault's folder until its erase
+        // ends.
+        assert!(matches!(
+            crate::vault::rename_vault(&root, "notes", "Other"),
+            Err(UprivError::VaultConfigBusy { .. })
+        ));
         assert!(!source.path.host_exists());
         let there = target.join(source.path.file_name().unwrap());
         assert_eq!(

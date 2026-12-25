@@ -47,8 +47,7 @@ pub(crate) enum JobKind {
     FileImport,
     /// A delete from an open vault's file manager, of files and folders or
     /// of Unclaimed data for good. The delete itself is sealed first; a stop
-    /// ends its overwrite, and what that had not reached waits in the waiting
-    /// folder for the next normal close.
+    /// ends its overwrite, and what that had not reached is removed as it is.
     FileDelete,
     /// The password change of a closed vault: a new key, every file rewritten.
     PasswordChange,

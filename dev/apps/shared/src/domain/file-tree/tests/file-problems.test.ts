@@ -28,6 +28,17 @@ describe("editorFileProblem and treeMarkBehindRead", () => {
     );
   });
 
+  it("lets a viewer that reads by range try a file the disk failed to read once", () => {
+    const marked = treeFileProblems([
+      { path: "/a.pdf", problem: "disk_error" },
+      { path: "/b.pdf", problem: "damaged" },
+    ]);
+    const ranged = { state: "ranged", revision: 1, size: 10, stamp: "1" } as const;
+    expect(editorFileProblem(marked, "/a.pdf", undefined)).toBe("disk_error");
+    expect(editorFileProblem(marked, "/a.pdf", ranged)).toBeNull();
+    expect(editorFileProblem(marked, "/b.pdf", ranged)).toBe("damaged");
+  });
+
   it("lets a file that read in full show, and says the tree is behind", () => {
     const loaded = { state: "loaded", text: "back", revision: 2 } as const;
     expect(editorFileProblem(problems, "/gone.txt", loaded)).toBeNull();

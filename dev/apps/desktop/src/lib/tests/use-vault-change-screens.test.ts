@@ -300,7 +300,10 @@ describe("useVaultChangeScreens", () => {
     );
   });
 
-  it("names the file the disk could not read, away from the password field", () => {
+  it.each([
+    ["change", "vault.change_password.file_unread"],
+    ["finish", "vault.change_password.finish_file_unread"],
+  ] as const)("names the file that stopped a %s, away from the password field", (kind, key) => {
     const opts = options({ t: (key, params) => `${key}${JSON.stringify(params)}` });
     const { result, rerender } = render(opts);
     rerender({
@@ -309,7 +312,7 @@ describe("useVaultChangeScreens", () => {
         ...opts.passwordChange,
         outcome: {
           vaultId: "notes",
-          kind: "change",
+          kind,
           seq: 1,
           error: new RpcError(VAULT_ERROR_CODES.PASSWORD_CHANGE_FILE_UNREAD, "unread", {
             path: "docs/a.txt",
@@ -317,9 +320,7 @@ describe("useVaultChangeScreens", () => {
         },
       },
     });
-    expect(result.current.password.formError).toBe(
-      'vault.change_password.file_unread{"name":"docs/a.txt"}',
-    );
+    expect(result.current.password.formError).toBe(`${key}{"name":"docs/a.txt"}`);
     expect(result.current.password.passwordFieldError).toBeNull();
   });
 });

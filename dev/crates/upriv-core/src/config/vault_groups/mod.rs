@@ -463,7 +463,8 @@ fn create_vault_group(
     Ok(create_vault_group_with_sort(root, id, display_name, vaults, None, None, false)?.group)
 }
 
-/// Create a group with an optional in-group vault sort (same defaults as [`create_vault_group`]).
+/// Create a group with an optional in-group vault sort: by `order`, ascending,
+/// when none is given.
 pub fn create_vault_group_with_sort(
     root: &DataFolder,
     id: &str,

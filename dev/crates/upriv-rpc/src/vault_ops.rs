@@ -616,7 +616,7 @@ pub(super) fn vault_fs_unclaimed_put_back(params: Value) -> RpcResponse {
 }
 
 /// Delete Unclaimed data for good. `stopped`: the job's Stop ended its
-/// overwrite, and what that had not reached waits for the next normal close.
+/// overwrite, and what that had not reached was removed as it was.
 pub(super) fn vault_fs_unclaimed_delete(params: Value) -> RpcResponse {
     let parsed: VaultUnclaimedDeleteParams = match serde_json::from_value(params) {
         Ok(v) => v,

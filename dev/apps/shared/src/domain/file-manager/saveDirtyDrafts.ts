@@ -1,3 +1,4 @@
+import type { I18nKey } from "../../i18n/catalog";
 import { fileBaseName } from "../file-tree/treeUtils";
 import type { VaultFileContent } from "../file-tree/types";
 import type { InfoTranslate } from "../info/types";
@@ -108,17 +109,16 @@ export async function saveDirtyVaultDrafts(
   return waiting.length > 0 ? { status: "failed", ...waiting[0]! } : { status: "saved" };
 }
 
-/** Why a vault's drafts were not saved, so it does not close. */
+const DRAFT_SAVE_ERROR_I18N_KEYS = {
+  changed: "modal.file_manager.changed.before_lock",
+  unread: "modal.file_manager.unsaved.unread",
+  failed: "modal.file_manager.unsaved.failed",
+} as const satisfies Record<Exclude<DraftSaveStatus, "saved" | "cancelled">, I18nKey>;
+
+/** Why a vault's drafts were not saved, naming the file, so it does not close. */
 export function draftSaveErrorText(
   failed: Extract<DirtyDraftsSaved, { path: string }>,
   t: InfoTranslate,
 ): string {
-  switch (failed.status) {
-    case "changed":
-      return t("modal.file_manager.changed.before_lock", { name: fileBaseName(failed.path) });
-    case "unread":
-      return t("modal.file_manager.toast.read_failed");
-    case "failed":
-      return t("modal.file_manager.toast.save_failed");
-  }
+  return t(DRAFT_SAVE_ERROR_I18N_KEYS[failed.status], { name: fileBaseName(failed.path) });
 }

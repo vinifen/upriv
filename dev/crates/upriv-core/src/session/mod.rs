@@ -802,16 +802,23 @@ impl BackupReadGuard {
             zips,
         })
     }
-}
 
-impl Drop for BackupReadGuard {
-    fn drop(&mut self) {
+    /// Let go of `zip`; the others stay held, and the vault with them.
+    pub(crate) fn release(&mut self, zip: &Path) {
+        let (gone, kept) = std::mem::take(&mut self.zips)
+            .into_iter()
+            .partition(|held| held == zip);
+        self.zips = kept;
+        self.let_go(&gone);
+    }
+
+    /// One entry per zip of this copy; another copy of the same zip keeps its own.
+    fn let_go(&self, zips: &[PathBuf]) {
         let mut reads = lock_backup_reads();
         let Some(held) = reads.get_mut(&self.vault_dir) else {
             return;
         };
-        // One entry per zip of this copy; another copy of the same zip keeps its own.
-        for zip in &self.zips {
+        for zip in zips {
             if let Some(at) = held.iter().position(|read| read == zip) {
                 held.swap_remove(at);
             }
@@ -819,6 +826,12 @@ impl Drop for BackupReadGuard {
         if held.is_empty() {
             reads.remove(&self.vault_dir);
         }
+    }
+}
+
+impl Drop for BackupReadGuard {
+    fn drop(&mut self) {
+        self.let_go(&self.zips);
     }
 }
 

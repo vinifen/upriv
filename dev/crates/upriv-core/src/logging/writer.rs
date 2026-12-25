@@ -26,7 +26,7 @@ pub struct Logger {
 impl Logger {
     /// Open a logger for `config.logs_dir`.
     ///
-    /// Does **not** create files until the first successful [`log`] (lazy).
+    /// Does **not** create files until the first successful [`Self::log`] (lazy).
     pub fn open(config: LogConfig) -> io::Result<Self> {
         Ok(Self {
             config,
@@ -72,7 +72,7 @@ impl Logger {
     /// Drop the active file handle if it matches `filename` (basename).
     ///
     /// Required before deleting the live `current-*` so writes do not continue
-    /// on an unlinked inode; the next [`log`] recreates a canonical current.
+    /// on an unlinked inode; the next [`Self::log`] recreates a canonical current.
     pub fn release_active_named(&self, filename: &str) {
         let mut guard = self.lock_inner();
         let should_release = guard

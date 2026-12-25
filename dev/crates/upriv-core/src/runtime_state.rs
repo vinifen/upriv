@@ -226,10 +226,15 @@ impl PartialIdentity {
     }
 
     /// The file is gone: its folder is the one it was written in, and holds
-    /// nothing at `path`.
+    /// nothing at `path`. Only a folder's creation time proves it: the top of
+    /// every FAT drive has none and the same index, so another drive at that
+    /// path would read as the folder the file was never in.
     pub(crate) fn absent(&self, path: &Path) -> bool {
-        let same_folder =
-            || Self::parent_of(path).is_ok_and(|parent| same_object(parent, self.parent));
+        let created = |folder: [u64; 3]| folder[2];
+        let same_folder = || {
+            created(self.parent) != 0
+                && Self::parent_of(path).is_ok_and(|parent| created(parent) == created(self.parent))
+        };
         same_folder()
             && std::fs::symlink_metadata(path)
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -1172,6 +1177,21 @@ mode = "encrypted"
         assert!(same_object([1, 10, 0], [2, 10, 500]));
         assert!(!same_object([1, 10, 0], [1, 11, 0]));
         assert!(!same_object([1, 0, 0], [1, 0, 0]));
+    }
+
+    /// The top of a FAT drive has no creation time and always the same index,
+    /// so another drive at that path says nothing about the file.
+    #[test]
+    fn a_file_is_gone_only_from_a_folder_its_creation_time_proves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("Notes.zip.upriv-part");
+        let file = crate::host_fs::File::create(&path).unwrap();
+        let mut proof = PartialIdentity::capture(&path, &file).unwrap();
+        assert!(!proof.absent(&path));
+        std::fs::remove_file(&path).unwrap();
+        assert!(proof.absent(&path));
+        proof.parent[2] = 0;
+        assert!(!proof.absent(&path));
     }
 
     #[test]

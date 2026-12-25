@@ -67,7 +67,9 @@ export function treeFileProblems(files: readonly ProblemFileEntry[]): TreeFilePr
 /**
  * Why the editor cannot show `path`: what its read found, or the tree's mark
  * while no read has landed. A read that loaded the file wins over the mark,
- * since core clears the mark of a file it reads in full.
+ * since core clears the mark of a file it reads in full. A PDF, audio, or video
+ * the disk failed to read once opens too: its viewer reads by range, and says
+ * so itself when the disk still fails.
  */
 export function editorFileProblem(
   problems: TreeFileProblems | null,
@@ -76,7 +78,8 @@ export function editorFileProblem(
 ): FileProblem | null {
   if (content?.state === "loaded") return null;
   if (content?.state === "failed" && content.problem) return content.problem;
-  return problems?.files.get(path) ?? null;
+  const mark = problems?.files.get(path) ?? null;
+  return mark === "disk_error" && content?.state === "ranged" ? null : mark;
 }
 
 /**

@@ -235,14 +235,14 @@ class UprivCoreModule : Module() {
 
     /**
      * The documents in the folder `folderUri` of a picked tree, or in its top
-     * folder for an empty `folderUri` (`SafTreeFs.documentsIn`). Throws
+     * folder for an empty `folderUri` (`SafTrees.documentsIn`). Throws
      * `saf_unreadable` when the folder cannot be listed.
      */
     AsyncFunction("safListFolder") Coroutine { treeUri: String, folderUri: String ->
       val context = requireContext()
       withContext(CoreLanes.importFiles) {
         val folder = folderUri.takeIf { it.isNotEmpty() }?.let(Uri::parse)
-        SafFs.documentsIn(context, treeUri.trim(), folder)
+        SafTrees.documentsIn(context, treeUri, folder)
           ?: throw SafCodedException("saf_unreadable", "the folder cannot be listed")
       }
     }

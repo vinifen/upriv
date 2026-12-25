@@ -442,7 +442,8 @@ fn noting_unreadable<T>(session: &mut OpenSession, read: Result<T>) -> Result<T>
 
 /// Read `len` bytes of the file at `path` from `offset` and let them go, to
 /// check that they still open: a part that does not marks the file, as any
-/// read does. `None` when `path` no longer holds the file `file_id` (moved,
+/// read does, and the `last` part of a file whose others all opened clears its
+/// mark. `None` when `path` no longer holds the file `file_id` (moved,
 /// replaced, or deleted since), else whether the part opened.
 pub(super) fn check_file_part(
     session: &mut OpenSession,
@@ -450,6 +451,7 @@ pub(super) fn check_file_part(
     file_id: &str,
     offset: u64,
     len: u64,
+    last: bool,
 ) -> Result<Option<bool>> {
     let current = session
         .index
@@ -470,7 +472,12 @@ pub(super) fn check_file_part(
     )
     .map(Zeroizing::new);
     match noting_unreadable(session, read) {
-        Ok(_) => Ok(Some(true)),
+        Ok(_) => {
+            if last {
+                mark_file(session, path, None);
+            }
+            Ok(Some(true))
+        }
         Err(UprivError::VaultFileUnreadable { .. }) => Ok(Some(false)),
         Err(error) => Err(error),
     }
@@ -2222,8 +2229,8 @@ pub fn fs_ensure_folder(
 pub struct FsDeleted {
     /// The tree revision after it.
     pub revision: u64,
-    /// The person's Stop ended its overwrite: what that had not reached waits
-    /// in the waiting folder for the next normal close.
+    /// The person's Stop ended its overwrite: what that had not reached was
+    /// removed as it was.
     pub stopped: bool,
 }
 

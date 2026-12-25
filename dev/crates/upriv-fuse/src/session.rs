@@ -1049,7 +1049,9 @@ impl Filesystem for EncryptedFs {
     }
 
     /// The space of the drive that holds the data folder, where what is written
-    /// here ends up, so a program that checks it first knows whether a copy fits.
+    /// here ends up, so a program that checks it first knows whether a copy
+    /// fits. Both block sizes are the unit the drive counts in: some programs
+    /// multiply by the first one.
     fn statfs(&mut self, _req: &Request<'_>, _ino: u64, reply: fuser::ReplyStatfs) {
         if self.is_stopped() {
             reply.error(ENOTCONN);
@@ -1062,7 +1064,7 @@ impl Filesystem for EncryptedFs {
                 drive.f_bavail,
                 drive.f_files,
                 drive.f_ffree,
-                IO_BLOCK,
+                drive.f_frsize as u32,
                 NAME_MAX,
                 drive.f_frsize as u32,
             ),

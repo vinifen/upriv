@@ -279,6 +279,38 @@ mod tests {
         close_vault(&root, id).unwrap();
     }
 
+    /// A PDF, audio, or video is read by range only, which clears no mark.
+    #[test]
+    fn the_pass_after_an_open_clears_the_mark_of_a_file_the_disk_reads_again() {
+        let id = "unread-again";
+        let (_tmp, root, blob, second) = vault_with_a_wide_file(id);
+        let vault_dir = root.vault_dir(id).unwrap();
+        let mark = || {
+            crate::session::with_open_session(&vault_dir, |session| {
+                Ok(session.index.find("b.bin").unwrap().problem)
+            })
+            .unwrap()
+        };
+        let reopen = || {
+            close_vault(&root, id).unwrap();
+            open_vault(&root, id, PASSWORD).unwrap();
+            let ended = update_blobs(&root, id, &test_job_id()).unwrap();
+            assert_eq!(ended.checks, Checks::Done);
+        };
+        let bad = bad_sector(&blob, second + 2 * BLOCK);
+        open_vault(&root, id, PASSWORD).unwrap();
+        assert!(fs_read_range(&root, id, "/b.bin", CHUNK_SIZE as u64, 100).is_err());
+        assert_eq!(mark(), Some(FileProblem::DiskError));
+        reopen();
+        assert_eq!(mark(), Some(FileProblem::DiskError), "still unread");
+        drop(bad);
+        assert!(fs_read_range(&root, id, "/b.bin", CHUNK_SIZE as u64, 100).is_ok());
+        assert_eq!(mark(), Some(FileProblem::DiskError), "a range clears none");
+        reopen();
+        assert_eq!(mark(), None);
+        close_vault(&root, id).unwrap();
+    }
+
     #[test]
     fn a_readable_export_keeps_what_the_disk_reads_and_names_the_file() {
         let (_tmp, root, blob, second) = vault_with_a_wide_file("notes");

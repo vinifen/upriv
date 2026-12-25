@@ -259,7 +259,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
    * stopped empties the form, and the list closes the window with a toast.
    */
   const applyOutcome = useCallback(
-    (id: string, changeArea: VaultChangeArea, error: unknown) => {
+    (id: string, changeArea: VaultChangeArea, error: unknown, finish = false) => {
       const current = latest.current;
       if (error !== null) {
         const space = passwordChangeSpaceShort(error);
@@ -275,7 +275,12 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
                 available: formatBytes(space.available),
               })
             : unread
-              ? current.t("vault.change_password.file_unread", { name: unread })
+              ? current.t(
+                  finish
+                    ? "vault.change_password.finish_file_unread"
+                    : "vault.change_password.file_unread",
+                  { name: unread },
+                )
               : (ram ?? current.t(current.errorKey(error))),
           onPasswordField: errorOnPasswordField(errorDisplayI18nKey(error)),
         });
@@ -289,7 +294,9 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
 
   const passwordOutcome = options.passwordChange.outcome;
   useEffect(() => {
-    if (passwordOutcome) applyOutcome(passwordOutcome.vaultId, "password", passwordOutcome.error);
+    if (!passwordOutcome) return;
+    const { vaultId: id, error, kind } = passwordOutcome;
+    applyOutcome(id, "password", error, kind === "finish");
   }, [passwordOutcome, applyOutcome]);
 
   const kdfOutcome = options.kdfChange.outcome;

@@ -25,6 +25,7 @@ import {
   findTextMatches,
   FILE_PROBLEM_BODY_I18N_KEYS,
   isMediaLanguage,
+  MARKDOWN_MAX_PARSE_MS,
   lineStartOffsets,
   MARKDOWN_OUTLINE_SETTLE_MS,
   OUTLINE_WIDTH_MAX_PX,
@@ -596,7 +597,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
     paintedTabPath && workspace.openTabs.includes(paintedTabPath)
       ? paintedTabPath
       : workspace.activeTabPath;
-  const [markdownParser] = useState(createMarkdownParser);
+  const [markdownParser] = useState(() => createMarkdownParser(MARKDOWN_MAX_PARSE_MS.desktop));
   const previewRef = useRef<MarkdownPreviewHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const searchHandleRef = useRef<FileEditorSearchHandle>(null);

@@ -28,8 +28,7 @@ export interface FolderRemoval {
 /**
  * What a delete of an open vault's files answered (`vault_fs_delete`,
  * `vault_fs_unclaimed_delete`): the tree revision after it, and whether the Stop
- * ended the overwrite of what it let go of, which then waits for the next
- * normal close.
+ * ended the overwrite of what it let go of, whose rest was removed as it was.
  */
 export interface FsDeleted {
   revision: number;
@@ -38,8 +37,8 @@ export interface FsDeleted {
 
 /**
  * How a delete from the file manager ended: `deleted`; `stopped`, gone, with
- * the rest of its overwrite left for the next normal close; `cancelled`,
- * stopped before core started it, so nothing went; or `failed`.
+ * what its overwrite had not reached removed as it was; `cancelled`, stopped
+ * before core started it, so nothing went; or `failed`.
  */
 export type FileDeleteEnd = "deleted" | "stopped" | "cancelled" | "failed";
 

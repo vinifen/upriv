@@ -82,6 +82,13 @@ tasks.named("preBuild") {
   }
 }
 
+// The app's JavaScript also comes from `apps/shared`, outside the folder React
+// Native's bundle task watches. With it as an input, a change made only there
+// makes a new bundle.
+project(":app").tasks.matching { it.name ==~ /createBundle\w+JsAndAssets/ }.configureEach {
+  inputs.files(fileTree(file("../../../../shared")) { include "src/**", "locales/**", "package.json" })
+}
+
 def safeExtGet(prop, fallback) {
   rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }

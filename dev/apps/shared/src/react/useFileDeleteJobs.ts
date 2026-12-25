@@ -31,8 +31,8 @@ interface InFlight {
  * `vault_fs_unclaimed_delete` with `job`): each request carries its own job id, so
  * the Deleting files… line can show how long they run, and its Stop
  * (`job_stop`) ends the overwrite of what they let go of. The delete itself
- * is sealed first and stays done; what the overwrite had not reached waits for
- * the next normal close. A delete core has not started yet is refused whole.
+ * is sealed first and stays done; what the overwrite had not reached is
+ * removed as it is. A delete core has not started yet is refused whole.
  * None has a time limit.
  */
 export function useFileDeleteJobs(jobs: JobService) {

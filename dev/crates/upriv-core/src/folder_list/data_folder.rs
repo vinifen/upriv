@@ -101,7 +101,7 @@ impl DataFolderPlace {
 }
 
 /// What this device's selection names. A list read from its file always
-/// names a row it holds or Default ([`DeviceGroups::check`]).
+/// names a row it holds or Default.
 pub fn selected_place(list: &DataFolderList, device: &ThisDevice) -> DataFolderPlace {
     match list.devices.selection_here(device) {
         Selection::Row(number) => list
