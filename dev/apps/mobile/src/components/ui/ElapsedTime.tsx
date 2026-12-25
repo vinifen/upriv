@@ -24,7 +24,9 @@ export function ElapsedTime({ startedAt, layout = "block", fallback = null }: El
   const time = formatElapsed(elapsed.elapsedMs);
   const label = t("loading.elapsed", { time });
   return (
+    // Keyed apart from `fallback`: Android keeps the spoken label of a text it reuses.
     <Text
+      key="elapsed"
       style={[typography.caption, layout === "inline" ? styles.inline : styles.block]}
       numberOfLines={1}
       accessibilityLabel={label}

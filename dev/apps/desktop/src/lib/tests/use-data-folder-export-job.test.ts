@@ -2,9 +2,9 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  DATA_FOLDER_EXPORT_ERROR_CODES,
   JOB_ERROR_CODES,
   RpcError,
+  VAULT_ERROR_CODES,
   type DataFolderExportService,
   type JobProgress,
   type JobService,
@@ -127,7 +127,7 @@ describe("useDataFolderExportJob", () => {
   });
 
   it("keeps why it failed until the window lets it go, or another export starts", async () => {
-    const error = new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT, "space");
+    const error = new RpcError(VAULT_ERROR_CODES.EXPORT_SPACE_SHORT, "space");
     const exportTo = vi
       .fn<DataFolderExportService["exportTo"]>()
       .mockRejectedValueOnce(error)
@@ -219,7 +219,7 @@ describe("useDataFolderExportJob", () => {
     act(() => {
       result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
-    const error = new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT, "space");
+    const error = new RpcError(VAULT_ERROR_CODES.EXPORT_SPACE_SHORT, "space");
     await act(async () => {
       run.reject(error);
     });

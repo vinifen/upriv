@@ -658,6 +658,8 @@ describe("useVaultListScreen: backups outside the data folder", () => {
       outsideBackups: true,
     });
     const hook = await renderScreen([NOTES]);
+    // The read after the backup stays under way, so only the answer shows.
+    mocks.vaultService.listVaults.mockReturnValue(new Promise(() => undefined));
     act(() => hook.result.current.list.onOpenBackups("notes"));
     act(() => hook.result.current.backups.onSaveNow());
     await waitFor(() => expect(notes(hook)?.outsideBackups).toBe(true));

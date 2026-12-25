@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { phoneFolderAddress, phoneFolderInput } from "../paths";
+import { folderShownName, joinFolder, phoneFolderAddress, phoneFolderInput } from "../paths";
 
 it("round trips primary paths and preserves other tree identities", () => {
   const prefix = "content://com.android.externalstorage.documents/tree/";
@@ -16,4 +16,15 @@ it("round trips primary paths and preserves other tree identities", () => {
   }
   for (const invalid of ["", "Documents//A", "../A"])
     expect(phoneFolderAddress(invalid)).toBe(invalid);
+});
+
+it("joins a folder inside a storage-access folder as that folder's own address", () => {
+  const tree = "content://com.android.externalstorage.documents/tree/primary%3ADocuments";
+  const upriv = joinFolder("android", tree, "Upriv");
+  expect(upriv).toBe(`${tree}/document/primary%3ADocuments%2FUpriv`);
+  const unlocked = joinFolder("android", upriv, "upriv-unlocked");
+  expect(unlocked).toBe(`${tree}/document/primary%3ADocuments%2FUpriv%2Fupriv-unlocked`);
+  expect(folderShownName(joinFolder("android", unlocked, "50% off"))).toBe(
+    "Documents/Upriv/upriv-unlocked/50% off",
+  );
 });

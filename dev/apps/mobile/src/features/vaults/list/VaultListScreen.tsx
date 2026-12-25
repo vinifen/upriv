@@ -265,6 +265,9 @@ export function VaultListScreen() {
     handleBackupExport,
     handleBackupExportBusy,
     handleBackupExportStop,
+    backupMoveJob,
+    handleBackupMove,
+    handleBackupMoveStop,
     dataFolderExportControls,
     setBackupsVault,
     settingsGroup,
@@ -1330,6 +1333,7 @@ export function VaultListScreen() {
         prompt={lifecycle.closePrompt}
         vaultName={lifecycle.closePromptVaultName}
         saving={lifecycle.closePromptSaving}
+        error={lifecycle.closePromptError}
         onCancel={lifecycle.cancelClosePrompt}
         onDiscard={lifecycle.confirmClosePromptDiscard}
         onSave={lifecycle.confirmClosePromptSave}
@@ -1713,6 +1717,11 @@ export function VaultListScreen() {
         onExport={handleBackupExport}
         onExportBusy={handleBackupExportBusy}
         onStopExport={handleBackupExportStop}
+        moveJob={backupMoveJob}
+        onMove={handleBackupMove}
+        onStopMove={handleBackupMoveStop}
+        listToast={toast}
+        onDismissListToast={dismiss}
         deleteAllowed={backupDeleteAllowed}
         deleteQueue={deleteQueue}
         onDelete={deleteBackups}

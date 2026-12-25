@@ -36,7 +36,7 @@ interface UnclaimedReport {
   /** Ask core for the tree revision after a call that failed part way. */
   synced: () => Promise<void>;
   failed: (error: unknown) => void;
-  /** A delete's Stop ended its overwrite: what it had not reached waits for the next normal close. */
+  /** A delete's Stop ended its overwrite: what it had not reached was removed as it was. */
   stopped: () => void;
 }
 

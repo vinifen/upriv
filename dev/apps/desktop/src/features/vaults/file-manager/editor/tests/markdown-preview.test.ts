@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createMarkdownParser,
   MARKDOWN_COPY_DOUBLE_TAP_MS,
+  MARKDOWN_MAX_PARSE_MS,
   MARKDOWN_PREVIEW_MAX_CHARS,
   parseMarkdownNote,
 } from "@upriv/shared";
@@ -14,7 +15,7 @@ import { MarkdownOutlinePanel, MarkdownOutlineToggle } from "../MarkdownOutline"
 import { MarkdownPreview } from "../MarkdownPreview";
 import { MarkdownViewToggle } from "../MarkdownViewToggle";
 
-const parser = createMarkdownParser();
+const parser = createMarkdownParser(MARKDOWN_MAX_PARSE_MS.desktop);
 
 const NOTE = [
   "PIN `1234`",

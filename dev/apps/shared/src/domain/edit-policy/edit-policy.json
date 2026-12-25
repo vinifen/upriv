@@ -60,6 +60,6 @@
   "rustConfigSaveQuietTargets": ["unlocked_folder"],
   "plainLeftoverLocked": ["unlocked_folder", "vault.display_name", "vault.id"],
   "plainLeftoverLockedI18n": "modal.settings.field.plain_leftover_locked",
-  "backupExportLocked": ["vault.display_name", "vault.id"],
-  "backupExportLockedI18n": "modal.settings.field.backup_export_locked"
+  "backupCopyLocked": ["vault.display_name", "vault.id"],
+  "backupCopyLockedI18n": "modal.settings.field.backup_copy_locked"
 }

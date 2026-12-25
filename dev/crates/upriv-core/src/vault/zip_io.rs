@@ -19,10 +19,11 @@ use crate::error::{Result, UprivError};
 use crate::session::Job;
 
 use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in};
-use super::carried_backups::{CarriedBackup, CARRIED_BACKUPS_DIR};
+use super::carried_backups::{carried_bytes, CarriedBackup, CARRIED_BACKUPS_DIR};
 use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
 use super::package::Package;
 use super::positions::{hash_index_file, read_bounded, read_valid, PositionsList};
+use super::unread::GapReader;
 
 use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
@@ -821,7 +822,8 @@ fn read_zip_entry_checked(
 /// `config.toml` beside `store/` in the vault folder.
 ///
 /// The warning file already in `store/` is copied with the tree, and each
-/// byte copied from `store/` counts toward `job`.
+/// byte copied from `store/` counts toward `job`. Returns the writer and the
+/// blobs the disk could not read in full.
 #[allow(clippy::too_many_arguments)]
 fn write_zip_with_config<W: Write + std::io::Seek>(
     tree: &ZipTree<'_>,
@@ -832,7 +834,7 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
     carried: &[CarriedBackup],
     writer: W,
     job: &Job,
-) -> Result<W> {
+) -> Result<(W, Vec<String>)> {
     let src = tree.root;
     let mut zip = ZipWriter::new(writer);
     let options = FileOptions::default().compression_method(CompressionMethod::Stored);
@@ -855,9 +857,10 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
     zip.write_all(config_toml).map_err(|e| zip_err(src, e))?;
     zip.add_directory(format!("{}/", envelope.member(STORE_DIR_NAME)), options)
         .map_err(|e| zip_err(src, e))?;
-    tree.write(&mut zip, options, job)?;
+    let unread = tree.write(&mut zip, options, job)?;
     write_carried_backups(&mut zip, envelope.package(), carried, options, job)?;
-    zip.finish().map_err(|e| zip_err(src, e))
+    let writer = zip.finish().map_err(|e| zip_err(src, e))?;
+    Ok((writer, unread))
 }
 
 /// Each backup of `carried` byte for byte under `upriv-backups/` of
@@ -890,6 +893,14 @@ fn write_carried_backups<W: Write + Seek>(
     Ok(())
 }
 
+/// A zip of `store/` [`zip_store_with_config_to_path`] wrote.
+#[derive(Debug)]
+pub(super) struct StoreZip {
+    pub size: u64,
+    /// The ids of the blobs with zeros where the disk could not read them.
+    pub unread: Vec<String>,
+}
+
 /// Zip of `store/` plus `README.md` and `config.toml` in `envelope`, written
 /// to `dest`, with no file of `leave_out` (paths below `store/`): a close
 /// leaves out the blobs the vault let go of that are still in `data/`. Each
@@ -903,6 +914,11 @@ fn write_carried_backups<W: Write + Seek>(
 /// takes out, made with the mode the system gives a new file. A vault
 /// export carries the backups of `carried` beside its vault folder, and its
 /// progress counts their bytes too.
+///
+/// A blob the disk cannot read in full goes in with zeros there, and the
+/// caller hands [`StoreZip::unread`] to
+/// [`note_unread_blobs`](super::unread::note_unread_blobs) once the zip is in
+/// place.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn zip_store_with_config_to_path(
     store: &Path,
@@ -915,19 +931,15 @@ pub(super) fn zip_store_with_config_to_path(
     created: File,
     leave_out: &HashSet<PathBuf>,
     job: &Job,
-) -> Result<u64> {
+) -> Result<StoreZip> {
     // One listing gives both the size `README.md` records and what to copy.
     let prefix = PathBuf::from(envelope.member(STORE_DIR_NAME));
     let tree = ZipTree::list(store, &prefix, leave_out)?;
-    let mut carried_bytes = 0u64;
-    for backup in carried {
-        carried_bytes = carried_bytes.saturating_add(crate::host_fs::metadata(&backup.path)?.len());
-    }
-    job.set_total(tree.bytes.saturating_add(carried_bytes));
+    job.set_total(tree.bytes.saturating_add(carried_bytes(carried)?));
     let readme = store_zip_readme(created_stamp, tree.bytes)?;
     let file = store_zip_file(job, PacedFile::new(created))?;
     let backup = backup.then_some(created_stamp);
-    let mut file = write_zip_with_config(
+    let (mut file, unread) = write_zip_with_config(
         &tree,
         envelope,
         config_toml,
@@ -939,7 +951,14 @@ pub(super) fn zip_store_with_config_to_path(
     )?;
     // Dropping a buffered writer would discard a failed last flush.
     file.flush()?;
-    written_len(file, dest)
+    if !unread.is_empty() {
+        // The whole drive gone reads as errors too, and is no copy to keep.
+        crate::host_fs::symlink_metadata(store)?;
+    }
+    Ok(StoreZip {
+        size: written_len(file, dest)?,
+        unread,
+    })
 }
 
 /// End records, zip64 records, and room for small entries written beside a
@@ -1119,14 +1138,16 @@ impl<'a> ZipTree<'a> {
     }
 
     /// Each entry into `zip`. A file is opened again without following a
-    /// link, so one swapped in since the listing is refused.
+    /// link, so one swapped in since the listing is refused. Returns the ids of
+    /// the blobs the disk could not read in full ([`GapReader`]).
     fn write<W: Write + Seek>(
         &self,
         zip: &mut ZipWriter<W>,
         options: FileOptions,
         job: &Job,
-    ) -> Result<()> {
+    ) -> Result<Vec<String>> {
         let mut buf = vec![0u8; ZIP_COPY_BUFFER];
+        let mut unread = Vec::new();
         for entry in &self.entries {
             job.ensure_running()?;
             match entry {
@@ -1140,12 +1161,21 @@ impl<'a> ZipTree<'a> {
                     let large = entry_uses_large_file(metadata.len());
                     zip.start_file(self.zip_name(rel), options.large_file(large))
                         .map_err(|e| zip_err(&path, e))?;
-                    let mut file = job.progress_reader(input);
-                    copy_through(&mut file, zip, &mut buf).map_err(|e| zip_err(&path, e))?;
+                    if let Some(file_id) = blob_file_id(&path) {
+                        let mut blob = GapReader::new(input, metadata.len());
+                        copy_through(&mut job.progress_reader(&mut blob), zip, &mut buf)
+                            .map_err(|e| zip_err(&path, e))?;
+                        if blob.has_gaps() {
+                            unread.push(file_id.to_string());
+                        }
+                    } else {
+                        copy_through(&mut job.progress_reader(input), zip, &mut buf)
+                            .map_err(|e| zip_err(&path, e))?;
+                    }
                 }
             }
         }
-        Ok(())
+        Ok(unread)
     }
 }
 

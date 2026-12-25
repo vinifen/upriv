@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  editorText,
+  FileNotTextError,
   FilePreviewTooLargeError,
   fileProblemOfError,
   isImportQueueSlotPath,
@@ -55,9 +57,10 @@ async function readTabContent(
     }
     const file = await fs.getFileContent(vaultId, path);
     if (file === null) return { state: "failed", revision };
-    return { state: "loaded", text: file.content, revision };
+    return { state: "loaded", text: editorText(file.content), revision };
   } catch (error) {
     if (error instanceof FilePreviewTooLargeError) return { state: "too_large", revision };
+    if (error instanceof FileNotTextError) return { state: "not_text", revision };
     const problem = fileProblemOfError(error);
     return problem ? { state: "failed", revision, problem } : { state: "failed", revision };
   }
@@ -222,7 +225,5 @@ export function useOpenTabContents({
     });
   }, []);
 
-  const contentOf = useCallback((path: string) => contentsRef.current[path], []);
-
-  return { contents, contentOf, storeSavedText, reload };
+  return { contents, storeSavedText, reload };
 }

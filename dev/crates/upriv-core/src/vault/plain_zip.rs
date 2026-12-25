@@ -34,7 +34,22 @@ use super::seven_zip_pack::{
     archive_member_name, decrypt_in_order, export_dir_nodes, export_file_nodes, file_size,
     LogicalSource, QueuedFile, ReadableExport, DECRYPT_QUEUE_CHUNKS,
 };
-use super::zip_io::{finish_zip_file, job_zip_file, zip_err, PacedFile};
+use super::zip_io::{
+    finish_zip_file, job_zip_file, zip_entry_overhead, zip_err, PacedFile, ZIP_SLACK,
+};
+
+/// At most how many bytes an export of the files of `index` in `package` takes
+/// when nothing compresses them, as [`write_plain_zip`] and an uncompressed
+/// `.7z` write them: each file, what each entry adds, and [`ZIP_SLACK`], which
+/// also holds the few small files beside them.
+pub(super) fn stored_export_bytes(index: &VaultIndex, package: &Package) -> u64 {
+    let dirs = export_dir_nodes(index, &is_reserved_logical);
+    let files = export_file_nodes(index, &is_reserved_logical);
+    let sizes = files.iter().map(|node| file_size(node));
+    let entries = dirs.iter().chain(&files);
+    let names = entries.map(|node| zip_entry_overhead(&package.member(&node.path)) + 1);
+    sizes.chain(names).fold(ZIP_SLACK, u64::saturating_add)
+}
 
 /// Stored zip of the vault's logical files in `package` at `dest`. Each
 /// write fails once `job` is asked to stop; its progress counts the logical

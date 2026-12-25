@@ -2,12 +2,13 @@ import { persistableOutlineWidth } from "./outlineWidth";
 import type { PdfZoom } from "./pdfView";
 import { markdownViewMode } from "./workspaceTypes";
 import type {
+  EditorDraft,
   MarkdownViewMode,
   PerFileWorkspaceState,
   UnsavedPromptAction,
   VaultWorkspaceState,
 } from "./workspaceTypes";
-import { ancestorFolderPaths, isDescendantPath, remapLogicalPath } from "../file-tree/treeOps";
+import { ancestorFolderPaths, isAtOrUnder, remapLogicalPath } from "../file-tree/treeOps";
 
 export type VaultWorkspaceAction =
   | { type: "toggle_folder"; path: string }
@@ -47,7 +48,8 @@ export type VaultWorkspaceAction =
     }
   | { type: "tree_mutated"; revision: number }
   | { type: "clear_clean_drafts" }
-  | { type: "set_editor_draft"; path: string; content: string }
+  /** `base` is the text the file showed before this edit, read only when it starts a draft. */
+  | { type: "set_editor_draft"; path: string; content: string; base: string }
   | { type: "mark_saved"; path: string; content: string }
   | { type: "mark_session_created"; paths: string[] }
   | { type: "start_rename"; path: string }
@@ -72,7 +74,9 @@ export type VaultWorkspaceAction =
   | { type: "remap_paths"; map: Record<string, string> }
   | { type: "remove_paths"; paths: string[] }
   | { type: "discard_unsaved_and"; next: VaultWorkspaceAction }
-  | { type: "discard_all_dirty" };
+  | { type: "discard_all_dirty" }
+  /** Drop one file's draft: the editor shows the file as it is. */
+  | { type: "discard_draft"; path: string };
 
 function mergeUniquePaths(existing: readonly string[], added: readonly string[]): string[] {
   if (added.length > 8) {
@@ -151,7 +155,7 @@ function applyPathMap(
   const renamingPath = state.renamingPath ? remapPath(state.renamingPath, map) : null;
   const expandedPaths = remapList(state.expandedPaths, map);
   const userCollapsedPaths = remapList(state.userCollapsedPaths, map);
-  const editorDrafts: Record<string, string> = {};
+  const editorDrafts: Record<string, EditorDraft> = {};
   for (const [path, content] of Object.entries(state.editorDrafts)) {
     editorDrafts[remapPath(path, map)] = content;
   }
@@ -188,7 +192,8 @@ function applyPathMap(
 
 /** Forget each path and everything under it: a deleted folder takes its files with it. */
 function applyPathRemoval(state: VaultWorkspaceState, paths: string[]): VaultWorkspaceState {
-  const removed = (path: string) => paths.some((gone) => isDescendantPath(gone, path));
+  const gone = new Set(paths);
+  const removed = (path: string) => isAtOrUnder(gone, path);
   const keep = (list: readonly string[]) => list.filter((path) => !removed(path));
   const openTabs = keep(state.openTabs);
   let activeTabPath = state.activeTabPath;
@@ -274,7 +279,7 @@ function dropCleanDrafts(state: VaultWorkspaceState): VaultWorkspaceState {
   const dirty = new Set(state.dirtyPaths);
   const keys = Object.keys(state.editorDrafts);
   if (keys.every((path) => dirty.has(path))) return state;
-  const editorDrafts: Record<string, string> = {};
+  const editorDrafts: Record<string, EditorDraft> = {};
   for (const path of keys) {
     if (dirty.has(path)) editorDrafts[path] = state.editorDrafts[path];
   }
@@ -475,21 +480,31 @@ export function vaultWorkspaceReducer(
     case "clear_clean_drafts":
       return dropCleanDrafts(state);
     case "set_editor_draft": {
-      const dirtyPaths = state.dirtyPaths.includes(action.path)
-        ? state.dirtyPaths
-        : [...state.dirtyPaths, action.path];
+      const dirty = state.dirtyPaths.includes(action.path);
+      const base = dirty ? state.editorDrafts[action.path]?.base : undefined;
       return {
         ...state,
-        editorDrafts: { ...state.editorDrafts, [action.path]: action.content },
-        dirtyPaths,
+        editorDrafts: {
+          ...state.editorDrafts,
+          [action.path]: { text: action.content, base: base ?? action.base },
+        },
+        dirtyPaths: dirty ? state.dirtyPaths : [...state.dirtyPaths, action.path],
       };
     }
     case "mark_saved": {
       const isCreated = state.sessionCreatedPaths.includes(action.path);
+      const draft = state.editorDrafts[action.path];
+      /* What was typed during the write stays unsaved, on top of what was written. */
+      const text = draft?.text ?? action.content;
       return {
         ...state,
-        editorDrafts: { ...state.editorDrafts, [action.path]: action.content },
-        dirtyPaths: state.dirtyPaths.filter((p) => p !== action.path),
+        editorDrafts: draft
+          ? { ...state.editorDrafts, [action.path]: { text, base: action.content } }
+          : state.editorDrafts,
+        dirtyPaths:
+          text === action.content
+            ? state.dirtyPaths.filter((p) => p !== action.path)
+            : state.dirtyPaths,
         /* Created stays green; only mark modified when the path was not new this session. */
         sessionModifiedPaths: isCreated
           ? state.sessionModifiedPaths
@@ -586,6 +601,8 @@ export function vaultWorkspaceReducer(
       const next = discardDirtyPaths(state, unsavedPromptPaths(state));
       return vaultWorkspaceReducer(next, action.next);
     }
+    case "discard_draft":
+      return { ...discardDirtyPaths(state, [action.path]), unsavedPrompt: state.unsavedPrompt };
     case "discard_all_dirty":
       return discardDirtyPaths(state, state.dirtyPaths);
     default:

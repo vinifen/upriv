@@ -38,6 +38,8 @@ interface DeleteFormOptions {
   selectionSwitching?: boolean;
   /** Called when the user confirms the form inside the card, staging it for Apply / Continue. */
   onStage: (staged: StagedDataFolderDelete) => void;
+  /** How the app names a path core answered: a phone names a folder by where it is. */
+  shownPath?: (path: string) => string;
 }
 
 const PLAIN_REASON_KEYS: Record<DataFolderPlainKeptWarning["reason"], I18nKey> = {
@@ -58,6 +60,7 @@ export function useDataFolderDeleteForm({
   dataFolderExporting,
   selectionSwitching = false,
   onStage,
+  shownPath = (path) => path,
 }: DeleteFormOptions) {
   const { busy: deleteBusy } = useDataFolderDelete();
 
@@ -151,7 +154,7 @@ export function useDataFolderDeleteForm({
         vault: item.vault,
         reason,
         device,
-        path: item.path,
+        path: shownPath(item.path),
       });
     }
     if (item.device && item.system) {

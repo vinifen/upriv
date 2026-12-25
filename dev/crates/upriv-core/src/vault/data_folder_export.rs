@@ -20,6 +20,7 @@
 //! The UI watches and stops the copy by its job id (`job_status`,
 //! `job_stop`); a stopped copy leaves no file.
 
+use std::collections::BTreeMap;
 use std::io::{BufReader, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -39,19 +40,21 @@ use crate::paths::{
 };
 use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
 use crate::session::{
-    any_backup_read, any_backup_read_under, any_preparing_under, any_session_under,
-    is_vault_closing_at, is_vault_open_at, vault_activity_blocks_root_switch, with_vault_dir_lock,
+    any_backup_read_under, any_preparing_under, any_session_under, is_vault_closing_at,
+    is_vault_open_at, vault_activity_blocks_root_switch, with_vault_dir_lock,
     with_vault_registry_lock, DataFolderJob, DataFolderJobGuard, Job, JobKind, PreparingGuard,
 };
 
 use super::backup::SET_ASIDE_SUFFIX;
 use super::data_folder::data_folder_target;
 use super::export_folder::{
-    check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
+    check_export_folder, name_taken_as, no_room, require_export_room, unreachable_folder_as_io,
+    ExportFile, PART_SUFFIX,
 };
 use super::partial::{clear_export, PartialWork};
 use super::persistence::{export_copy, persistence_path, PERSISTENCE_FILE_NAME};
 use super::unfinished::{forget_file, reserve_file};
+use super::unread::{note_unread_blobs, GapReader};
 use super::zip_io::{
     buffered_zip_file, open_regular_nofollow, zip_entry_overhead, zip_err, PacedFile, ZIP_SLACK,
 };
@@ -160,7 +163,7 @@ fn export_in(
     }
     let held = hold_data_folder(root, require_process_idle)?;
     let written = write_data_folder_zip(root, &target, include, job)
-        .map_err(|error| unreachable_folder_as_io(error, root));
+        .map_err(|error| unreachable_folder_as_io(no_room(error), root));
     if let Ok(export) = &written {
         log_exported(export, held.vaults.len());
     }
@@ -288,9 +291,7 @@ pub(crate) fn hold_data_folder_for(
     // Create and import make `vaults/<id>/` and mark it inside this section,
     // so a vault on its way in is either counted below or refused afterwards.
     with_vault_registry_lock(|| {
-        if options.require_process_idle
-            && (vault_activity_blocks_root_switch() || any_backup_read())
-        {
+        if options.require_process_idle && vault_activity_blocks_root_switch() {
             return Err((options.busy_error)());
         }
         let running = DataFolderJobGuard::enter(root.root(), options.kind)?;
@@ -407,18 +408,20 @@ fn write_data_folder_zip(
         .bytes
         .saturating_add(size.overhead)
         .saturating_add(ZIP_SLACK);
-    if let Some(available) = crate::host_fs::free_bytes(&target.dir) {
-        if available < needed {
-            return Err(UprivError::DataFolderExportSpaceShort { needed, available });
-        }
-    }
+    require_export_room(&target.dir, needed)?;
     // Another export may have taken this name since it was checked.
     let taken = || UprivError::DataFolderExportNameTaken(target.dest.clone());
     let (file, record) = reserve_file(root, UnfinishedWork::DataFolderExport, &target.partial, job)
         .map_err(|e| name_taken_as(e, taken))?;
+    let mut unread = BTreeMap::new();
     let installed = (|| {
-        let entries = write_zip(&tree, package, file, job)?;
-        verify_zip(&target.partial, package, entries)?;
+        let written = write_zip(&tree, package, file, job)?;
+        if !written.unread.is_empty() {
+            // The whole drive gone reads as errors too, and is no copy to keep.
+            crate::paths::validate_data_folder(root.root())?;
+        }
+        unread = written.unread;
+        verify_zip(&target.partial, package, written.entries)?;
         if !record.owns(&target.partial) {
             return Err(std::io::Error::from(ErrorKind::InvalidData).into());
         }
@@ -440,6 +443,9 @@ fn write_data_folder_zip(
         forget_file(root, &record);
     }
     installed?;
+    for (id, blobs) in unread {
+        note_unread_blobs(&root.vault_dir(&id)?, &id, blobs);
+    }
     let size = crate::host_fs::metadata(&target.dest)?.len();
     Ok(DataFolderExport {
         path: target.dest.clone(),
@@ -447,17 +453,26 @@ fn write_data_folder_zip(
     })
 }
 
+/// What [`write_zip`] put in the zip.
+#[derive(Default)]
+struct WrittenEntries {
+    entries: usize,
+    /// The blobs with zeros where the disk could not read them, by vault id.
+    unread: BTreeMap<String, Vec<String>>,
+}
+
 fn write_zip(
     tree: &DataFolderTree<'_>,
     package: &DataFolderPackage,
     file: File,
     job: &Job,
-) -> Result<usize> {
+) -> Result<WrittenEntries> {
     let mut sink = ZipSink {
         zip: ZipWriter::new(buffered_zip_file(PacedFile::new(file))),
         job,
         buf: vec![0; COPY_BUFFER],
-        entries: 0,
+        vaults_dir: &tree.vaults_dir,
+        written: WrittenEntries::default(),
     };
     tree.walk(package, &mut sink)?;
     let mut out = sink
@@ -466,7 +481,7 @@ fn write_zip(
         .map_err(|error| zip_err(Path::new(&package.outer), error))?;
     // Dropping a buffered writer would discard a failed last flush.
     out.flush()?;
-    Ok(sink.entries)
+    Ok(sink.written)
 }
 
 /// Read back the central directory: every entry is listed and the data
@@ -528,8 +543,8 @@ trait Sink {
 /// Each vault's `persistence.json` as the copy holds it ([`export_copy`]), by
 /// its path. Every vault is held until the zip is written, so no record
 /// changes between this read and the walks.
-fn persistence_copies(vaults_dir: &Path) -> Result<std::collections::BTreeMap<PathBuf, Vec<u8>>> {
-    let mut copies = std::collections::BTreeMap::new();
+fn persistence_copies(vaults_dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut copies = BTreeMap::new();
     for dir in vault_dirs(vaults_dir)? {
         if let Some(bytes) = export_copy(&dir)? {
             copies.insert(persistence_path(&dir), bytes);
@@ -540,7 +555,7 @@ fn persistence_copies(vaults_dir: &Path) -> Result<std::collections::BTreeMap<Pa
 
 struct DataFolderTree<'a> {
     snapshot: Option<&'a [u8]>,
-    records: &'a std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    records: &'a BTreeMap<PathBuf, Vec<u8>>,
     upriv: &'a Path,
     runtime: PathBuf,
     logs: PathBuf,
@@ -737,7 +752,40 @@ struct ZipSink<'a, W: Write + Seek> {
     zip: ZipWriter<W>,
     job: &'a Job,
     buf: Vec<u8>,
-    entries: usize,
+    vaults_dir: &'a Path,
+    written: WrittenEntries,
+}
+
+impl<W: Write + Seek> ZipSink<'_, W> {
+    /// Copy `input`, the file `from`, into the entry just started.
+    fn copy(&mut self, from: &Path, input: &mut impl Read) -> Result<()> {
+        loop {
+            self.job.ensure_running()?;
+            let read = match input.read(&mut self.buf) {
+                Ok(0) => return Ok(()),
+                Ok(read) => read,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
+            self.zip
+                .write_all(&self.buf[..read])
+                .map_err(|error| zip_err(from, error))?;
+            self.job.advance(read as u64);
+        }
+    }
+
+    /// The blob `file_id` at `path` holds zeros in the zip.
+    fn note_unread(&mut self, path: &Path, file_id: &str) {
+        let vault = path
+            .strip_prefix(self.vaults_dir)
+            .ok()
+            .and_then(|inside| inside.components().next())
+            .and_then(|vault| vault.as_os_str().to_str());
+        if let Some(vault) = vault {
+            let blobs = self.written.unread.entry(vault.to_string()).or_default();
+            blobs.push(file_id.to_string());
+        }
+    }
 }
 
 impl<W: Write + Seek> Sink for ZipSink<'_, W> {
@@ -746,7 +794,7 @@ impl<W: Write + Seek> Sink for ZipSink<'_, W> {
         self.zip
             .add_directory(name, entry_options(meta))
             .map_err(|error| zip_err(Path::new(name), error))?;
-        self.entries += 1;
+        self.written.entries += 1;
         Ok(())
     }
 
@@ -764,7 +812,7 @@ impl<W: Write + Seek> Sink for ZipSink<'_, W> {
                 .map_err(|e| zip_err(path, e))?;
             self.zip.write_all(bytes)?;
             self.job.advance(bytes.len() as u64);
-            self.entries += 1;
+            self.written.entries += 1;
             return Ok(());
         }
         // A file replaced whole since the listing is copied as it is now.
@@ -777,20 +825,16 @@ impl<W: Write + Seek> Sink for ZipSink<'_, W> {
         self.zip
             .start_file(name, options)
             .map_err(|error| zip_err(path, error))?;
-        loop {
-            self.job.ensure_running()?;
-            let read = match file.read(&mut self.buf) {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error.into()),
-            };
-            self.zip
-                .write_all(&self.buf[..read])
-                .map_err(|error| zip_err(path, error))?;
-            self.job.advance(read as u64);
+        if let Some(file_id) = crate::store::blob_file_id(path) {
+            let mut blob = GapReader::new(file, meta.len());
+            self.copy(path, &mut blob)?;
+            if blob.has_gaps() {
+                self.note_unread(path, file_id);
+            }
+        } else {
+            self.copy(path, &mut file)?;
         }
-        self.entries += 1;
+        self.written.entries += 1;
         Ok(())
     }
 
@@ -802,7 +846,7 @@ impl<W: Write + Seek> Sink for ZipSink<'_, W> {
             .map_err(|error| zip_err(Path::new(name), error))?;
         self.zip.write_all(bytes)?;
         self.job.advance(bytes.len() as u64);
-        self.entries += 1;
+        self.written.entries += 1;
         Ok(())
     }
 }
@@ -940,6 +984,31 @@ mod tests {
             b"kept-secret"
         );
         close_vault(&copy, "notes").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_blob_the_disk_does_not_read_stays_a_problem_of_its_vault() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
+        let (_tmp, root) = notes_root();
+        let store = root.vault_store_dir("notes").unwrap();
+        let (blob, file_id) = crate::store::list_blobs(&store).unwrap().remove(0);
+        let _bad = crate::host_fs::test_bad_sectors::bad_sector(&blob, 0);
+        let dest = tempfile::tempdir().unwrap();
+        let export = export_data_folder_at(
+            &root,
+            false,
+            dest.path(),
+            NAME,
+            include(false),
+            &test_job_id(),
+        )
+        .unwrap();
+        assert!(zip_names(&export.path)
+            .iter()
+            .any(|name| name.ends_with(&format!("{file_id}.blob"))));
+        let saved = crate::vault::load_vault_persistence(root.vault_dir("notes").unwrap());
+        assert_eq!(saved.unwrap().unwrap().changed_blobs, [file_id]);
     }
 
     #[test]
@@ -1178,7 +1247,7 @@ mod tests {
             recreate_folder: false,
         };
         let written = |name: &str, folder: &str| WrittenZip {
-            file_key: None,
+            written_at: "2026-01-01T00:00:00.000Z".into(),
             pending: None,
             name: name.into(),
             folder: folder.into(),
@@ -1194,7 +1263,7 @@ mod tests {
             written("20260103000000-notes.zip", "f2"),
         ];
         saved.backups_deleting = vec![DeletingZip {
-            file_key: None,
+            written_at: None,
             name: "20260100000000-notes.zip".into(),
             folder: "f2".into(),
             saved: false,

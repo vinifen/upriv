@@ -37,7 +37,6 @@ import {
   type DeviceGroups,
   type FolderSwitch,
   type PlainCloseSummary,
-  type PlainFolderClass,
   type PlainLeftover,
   type PlainPlaceChoice,
   type PlainRecoveryAction,
@@ -58,7 +57,12 @@ import {
   isVaultOpenJobPending,
   type VaultListItem,
   scheduleOpenFileManagerIfIdle,
+  draftSaveErrorText,
+  withFolderConfirm,
+  withoutFolderConfirm,
+  type FolderConfirm,
   saveDirtyVaultDrafts,
+  type DraftSaver,
   JOB_ERROR_CODES,
   NO_APP_LIST_CHANGES,
   NO_VAULT_LIST_CHANGES,
@@ -126,6 +130,8 @@ interface UseVaultLifecycleActionsOptions {
    * folder: the row follows, so Delete vault's switch is right with no reload.
    */
   onOutsideBackups: (vaultId: string, outsideBackups: boolean) => void;
+  /** A close ended a session that broke in core: the rows are read again. */
+  onSessionBroken: () => void;
 }
 
 export function useVaultLifecycleActions({
@@ -140,6 +146,7 @@ export function useVaultLifecycleActions({
   blockOpenVaultIdsRef,
   onStorageReset,
   onOutsideBackups,
+  onSessionBroken,
 }: UseVaultLifecycleActionsOptions) {
   const vaultService = useVaultService();
   const fs = useVaultFileSystemService();
@@ -205,12 +212,8 @@ export function useVaultLifecycleActions({
   const [driverPrompt, setDriverPrompt] = useState<{ vaultId: string } | null>(null);
   const [driverInstalling, setDriverInstalling] = useState(false);
   /** An open vault whose unlocked folder is not yet sealed inside its encrypted index. */
-  const [folderConfirmPrompt, setFolderConfirmPrompt] = useState<{
-    vaultId: string;
-    path: string;
-    folderClass: PlainFolderClass | null;
-    plain: boolean;
-  } | null>(null);
+  const [folderConfirms, setFolderConfirms] = useState<readonly FolderConfirm[]>([]);
+  const folderConfirmPrompt = folderConfirms[0] ?? null;
   const [folderConfirmBusy, setFolderConfirmBusy] = useState(false);
   const [closePrompt, setClosePrompt] = useState<VaultClosePrompt | null>(null);
   const closePromptRef = useRef(closePrompt);
@@ -218,6 +221,11 @@ export function useVaultLifecycleActions({
   const closePromptSaveGenRef = useRef(0);
   const closePromptSaveInFlightRef = useRef(false);
   const [closePromptSaving, setClosePromptSaving] = useState(false);
+  /** Why a prompt's save did not finish; only that prompt's window shows it. */
+  const [closePromptFailure, setClosePromptFailure] = useState<{
+    prompt: VaultClosePrompt | null;
+    text: string;
+  } | null>(null);
   /** Closes that wait for their import to land, after Close and cancel. */
   const closeAfterImportRef = useRef(new Set<string>());
   const [closeNowPrompt, setCloseNowPrompt] = useState<{
@@ -541,27 +549,67 @@ export function useVaultLifecycleActions({
     [closingHold, setVaultRuntimeState],
   );
 
+  /** A vault's name for a toast, by id. */
+  const vaultName = useCallback(
+    (vaultId: string) =>
+      vaultsRef.current.find((item) => item.id === vaultId)?.displayName ?? vaultId,
+    [],
+  );
+
+  const releaseClosedSession = useCallback(
+    (vaultId: string) => {
+      purgeForVaultClose(vaultId);
+      lifecycleService.clearPasswordInSession(vaultId);
+      setFolderConfirms((waiting) => withoutFolderConfirm(waiting, vaultId));
+    },
+    [lifecycleService, purgeForVaultClose],
+  );
+
+  /** The close ended a session that broke in core, with nothing saved: the vault is in recovery. */
+  const endBrokenSession = useCallback(
+    (vaultId: string) => {
+      closingHold.cancel(vaultId);
+      closeStartedWhileOpenRef.current.delete(vaultId);
+      releaseClosedSession(vaultId);
+      setVaultRuntimeState(vaultId, { session: "recovery", autoClosed: false });
+      onSessionBroken();
+    },
+    [closingHold, onSessionBroken, releaseClosedSession, setVaultRuntimeState],
+  );
+
   const handlePipelineError = useCallback(
     (vaultId: string, kind: "open" | "close", errorI18nKey: I18nKey) => {
       const wasBackground = pipelineBackgroundRef.current;
       pipelineBackgroundRef.current = false;
 
       dismissToast();
-      showToast(t(errorI18nKey), 8000);
+      const broken = kind === "close" && errorI18nKey === "error.vault_session_broken";
+      showToast(
+        broken ? t("toast.vault_session_broken", { name: vaultName(vaultId) }) : t(errorI18nKey),
+        8000,
+      );
 
       if (kind === "open") {
         lifecycleService.clearPasswordInSession(vaultId);
       }
 
-      if (kind === "close") {
-        revertCloseFailure(vaultId);
-      }
+      if (broken) endBrokenSession(vaultId);
+      else if (kind === "close") revertCloseFailure(vaultId);
 
       if (wasBackground) {
         pipeline.dismissFailure();
       }
     },
-    [dismissToast, lifecycleService, pipeline, revertCloseFailure, showToast, t],
+    [
+      dismissToast,
+      endBrokenSession,
+      lifecycleService,
+      pipeline,
+      revertCloseFailure,
+      showToast,
+      t,
+      vaultName,
+    ],
   );
 
   const finishOpenVault = useCallback(
@@ -579,15 +627,6 @@ export function useVaultLifecycleActions({
       }
     },
     [closingHold, patchSettings, setVaultRuntimeState, settings.app.last_opened_vault, t],
-  );
-
-  const releaseClosedSession = useCallback(
-    (vaultId: string) => {
-      purgeForVaultClose(vaultId);
-      lifecycleService.clearPasswordInSession(vaultId);
-      setFolderConfirmPrompt((current) => (current?.vaultId === vaultId ? null : current));
-    },
-    [lifecycleService, purgeForVaultClose],
   );
 
   const revealClosed = useCallback(
@@ -611,13 +650,6 @@ export function useVaultLifecycleActions({
       pipelineBackgroundRef.current = false;
     },
     [dismissToast, showToast, t, vaults],
-  );
-
-  /** A vault's name for a toast, by id. */
-  const vaultName = useCallback(
-    (vaultId: string) =>
-      vaultsRef.current.find((item) => item.id === vaultId)?.displayName ?? vaultId,
-    [],
   );
 
   /**
@@ -649,12 +681,14 @@ export function useVaultLifecycleActions({
           setDriverPrompt({ vaultId });
           return;
         case "needs_confirmation":
-          setFolderConfirmPrompt({
-            vaultId,
-            path: answer.path,
-            folderClass: answer.class,
-            plain: false,
-          });
+          setFolderConfirms((waiting) =>
+            withFolderConfirm(waiting, {
+              vaultId,
+              path: answer.path,
+              folderClass: answer.class,
+              plain: false,
+            }),
+          );
           return;
         case "unavailable":
           showToast(
@@ -724,7 +758,7 @@ export function useVaultLifecycleActions({
             attachJobsRef.current.delete(prompt.vaultId);
           }
           setFolderConfirmBusy(false);
-          setFolderConfirmPrompt(null);
+          setFolderConfirms((waiting) => withoutFolderConfirm(waiting, prompt.vaultId));
           if (decision === "approve" || decision === "approve_always") {
             reportAttach(prompt.vaultId, answer);
           } else if (prompt.plain) {
@@ -739,7 +773,7 @@ export function useVaultLifecycleActions({
             attachJobsRef.current.delete(prompt.vaultId);
           }
           setFolderConfirmBusy(false);
-          setFolderConfirmPrompt(null);
+          setFolderConfirms((waiting) => withoutFolderConfirm(waiting, prompt.vaultId));
           if (
             isRpcError(error) &&
             (error.code === JOB_ERROR_CODES.STOPPED ||
@@ -835,13 +869,16 @@ export function useVaultLifecycleActions({
             if (opened?.importKept) {
               showToast(t("toast.vault_import_kept", { name: vaultName(vaultId) }), 8000);
             }
-            if (opened?.unlockedFolderConfirm) {
-              setFolderConfirmPrompt({
-                vaultId,
-                path: opened.unlockedFolderConfirm.path,
-                folderClass: opened.unlockedFolderConfirm.class,
-                plain: true,
-              });
+            const confirm = opened?.unlockedFolderConfirm;
+            if (confirm) {
+              setFolderConfirms((waiting) =>
+                withFolderConfirm(waiting, {
+                  vaultId,
+                  path: confirm.path,
+                  folderClass: confirm.class,
+                  plain: true,
+                }),
+              );
             }
             const row = vaultsRef.current.find((item) => item.id === vaultId);
             if (row && !storageModeIsPlaintext(row.storageMode)) startAttach(vaultId);
@@ -1490,8 +1527,8 @@ export function useVaultLifecycleActions({
     closePromptSaveGenRef.current += 1;
     closePromptSaveInFlightRef.current = false;
     setClosePromptSaving(false);
-    showToast(t("error.operation_timed_out"));
-  }, [showToast, t]);
+    setClosePromptFailure({ prompt: closePromptRef.current, text: t("error.operation_timed_out") });
+  }, [t]);
 
   const confirmClosePromptDiscard = useCallback(() => {
     const prompt = closePromptRef.current;
@@ -1505,44 +1542,43 @@ export function useVaultLifecycleActions({
     continueAfterClosePrompt(prompt);
   }, [continueAfterClosePrompt, dispatchWorkspace, getEntry]);
 
+  /** Writes the drafts of a vault about to close; each file is read again first (`saveDraft`). */
+  const draftSaver = useCallback(
+    (isCancelled: () => boolean): DraftSaver => ({
+      readFile: fs.getFileContent,
+      writeFile: fs.setFileContent,
+      workspaceOf: (id) => getEntry(id)?.workspace ?? null,
+      markSaved: (id, path, content) =>
+        dispatchWorkspace(id, { type: "mark_saved", path, content }),
+      isCancelled,
+    }),
+    [dispatchWorkspace, fs, getEntry],
+  );
+
   const confirmClosePromptSave = useCallback(() => {
     const prompt = closePromptRef.current;
     if (!prompt || closePromptSaveInFlightRef.current) return;
     closePromptSaveInFlightRef.current = true;
     const generation = ++closePromptSaveGenRef.current;
     setClosePromptSaving(true);
+    setClosePromptFailure(null);
     void (async () => {
-      const result = await saveDirtyVaultDrafts({
-        readVaults: () =>
-          prompt.vaultIds.flatMap((vaultId) => {
-            const entry = getEntry(vaultId);
-            return entry ? [{ vaultId, workspace: entry.workspace }] : [];
-          }),
-        writeFile: async (vaultId, path, content) => {
-          await fs.setFileContent(vaultId, path, content);
-        },
-        markSaved: (vaultId, path, content) => {
-          dispatchWorkspace(vaultId, { type: "mark_saved", path, content });
-        },
-        isCancelled: () => generation !== closePromptSaveGenRef.current,
-      });
-      if (generation !== closePromptSaveGenRef.current) return;
-      if (result === "missing_draft") {
-        showToast(t("modal.file_manager.toast.read_failed"));
+      const saved = await saveDirtyVaultDrafts(
+        draftSaver(() => generation !== closePromptSaveGenRef.current),
+        prompt.vaultIds,
+      );
+      if (generation !== closePromptSaveGenRef.current || saved.status === "cancelled") return;
+      if (saved.status !== "saved") {
+        setClosePromptFailure({ prompt, text: draftSaveErrorText(saved, t) });
         return;
       }
-      if (result === "failed") {
-        showToast(t("modal.file_manager.toast.save_failed"));
-        return;
-      }
-      if (result !== "saved") return;
       continueAfterClosePrompt(prompt);
     })().finally(() => {
       if (generation !== closePromptSaveGenRef.current) return;
       closePromptSaveInFlightRef.current = false;
       setClosePromptSaving(false);
     });
-  }, [continueAfterClosePrompt, dispatchWorkspace, fs, getEntry, showToast, t]);
+  }, [continueAfterClosePrompt, draftSaver, t]);
 
   /** Stop storing the waiting files; each vault closes once the file being written lands. */
   const confirmClosePromptCancelImport = useCallback(() => {
@@ -1685,21 +1721,16 @@ export function useVaultLifecycleActions({
       }
       importCloseNoticeRef.current.delete(vault.id);
       if (intent === "unsaved") {
-        const saved = await saveDirtyVaultDrafts({
-          readVaults: () => {
-            const current = getEntry(vault.id);
-            return current ? [{ vaultId: vault.id, workspace: current.workspace }] : [];
-          },
-          writeFile: async (id, path, content) => {
-            await fs.setFileContent(id, path, content);
-          },
-          markSaved: (id, path, content) => {
-            dispatchWorkspace(id, { type: "mark_saved", path, content });
-          },
-          isCancelled: () => false,
-        });
-        if (saved !== "saved") {
-          showIdleNotice(t("modal.file_manager.toast.save_failed"));
+        const saved = await saveDirtyVaultDrafts(
+          draftSaver(() => false),
+          [vault.id],
+        );
+        if (saved.status !== "saved") {
+          showIdleNotice(
+            saved.status === "cancelled"
+              ? t("modal.file_manager.toast.save_failed")
+              : draftSaveErrorText(saved, t),
+          );
           return "abort";
         }
       }
@@ -1712,8 +1743,7 @@ export function useVaultLifecycleActions({
     [
       cancelFileManagerImports,
       closingHold.holdIds,
-      dispatchWorkspace,
-      fs,
+      draftSaver,
       getEntry,
       pipeline,
       showIdleNotice,
@@ -1938,6 +1968,8 @@ export function useVaultLifecycleActions({
         ? vaults.find((vault) => vault.id === closePrompt.vaultIds[0])?.displayName
         : undefined,
     closePromptSaving,
+    closePromptError:
+      closePromptFailure?.prompt === closePrompt ? (closePromptFailure?.text ?? null) : null,
     cancelClosePrompt,
     confirmClosePromptDiscard,
     confirmClosePromptSave,

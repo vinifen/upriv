@@ -12,7 +12,7 @@ import {
   joinPath,
   moveNode,
   removeContentPaths,
-  removeNode,
+  removeNodes,
   remapContentPaths,
   renameNode,
   siblingNames,
@@ -458,7 +458,7 @@ export function renameVaultPath(vaultId: string, path: string, newName: string):
 export function deleteVaultPath(vaultId: string, path: string): boolean {
   if (path === "/" || isInternalVaultPath(path)) return false;
   const session = ensureSession(vaultId);
-  session.tree = removeNode(session.tree, path);
+  session.tree = removeNodes(session.tree, [path]);
   session.contents = removeContentPaths(session.contents, path);
   session.languages = removeContentPaths(session.languages, path) as Record<
     string,
@@ -525,8 +525,6 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     setFileContent: async (vaultId, path, content) => setVaultFileContent(vaultId, path, content),
     createFile: async (vaultId, parentPath, baseName) =>
       createVaultFile(vaultId, parentPath, baseName),
-    importFile: async (vaultId, parentPath, fileName, content) =>
-      importVaultFile(vaultId, parentPath, fileName, content),
     importFileFromBytes: async (vaultId, parentPath, fileName, source) =>
       importVaultFileFromBytes(vaultId, parentPath, fileName, source),
     importFileFromOsPath: async (vaultId, parentPath, fileName) =>

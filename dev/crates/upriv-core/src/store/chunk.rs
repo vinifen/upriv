@@ -38,6 +38,7 @@ use super::key_copy::{write_key_copy, KEY_COPY_LEN};
 use super::keys::{KeyId, Keyring};
 use super::record::{newest_record, NewestRecord, Records};
 use crate::error::{Result, UprivError};
+use crate::failure::io_is_disk_read;
 
 pub const BLOB_FILE_SUFFIX: &str = ".blob";
 
@@ -159,12 +160,14 @@ struct OpenBlob {
 
 /// Opening the blob of the file at `logical_path` failed. A blob that is gone
 /// means its data is missing; a link or a special file in its place (refused
-/// as `InvalidInput`) is damaged data. Anything else is an I/O failure that
-/// says nothing about the file.
+/// as `InvalidInput`) is damaged data; a disk that cannot read it is a problem
+/// of this file. Anything else is an I/O failure that says nothing about the
+/// file.
 fn blob_open_error(logical_path: &str, error: std::io::Error) -> UprivError {
     match error.kind() {
         std::io::ErrorKind::NotFound => unreadable(logical_path, FileProblem::Missing),
         std::io::ErrorKind::InvalidInput => unreadable(logical_path, FileProblem::Damaged),
+        _ if io_is_disk_read(&error) => unreadable(logical_path, FileProblem::DiskError),
         _ => error.into(),
     }
 }
@@ -1171,11 +1174,17 @@ impl StagedBlobs {
                 Ok(())
             }
             Err(error) => {
-                self.written.remove(path);
-                self.failed.insert(path.to_path_buf());
+                self.note_failed(path);
                 Err(error)
             }
         }
+    }
+
+    /// The blob at `path` could not be written where it is: the next seal
+    /// copies its files, as after a failed flush.
+    pub(crate) fn note_failed(&mut self, path: &Path) {
+        self.written.remove(path);
+        self.failed.insert(path.to_path_buf());
     }
 
     /// The blob at `path` is one whose flush failed: the next seal copies
@@ -1446,7 +1455,8 @@ pub fn write_logical_file(
     Ok((previous.map(|(retired, _)| retired), mutation))
 }
 
-/// What a read does with a chunk whose data is missing or damaged.
+/// What a read does with a chunk whose data is missing or damaged, or that
+/// the disk does not read.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Unreadable {
     /// Fail with [`UprivError::VaultFileUnreadable`].
@@ -1454,12 +1464,26 @@ enum Unreadable {
     /// Note the problem and carry on, so the file keeps its size and every
     /// readable part stays where it was.
     Keep,
+    /// As [`Self::Keep`], for a copy that takes the blob's place: what the
+    /// disk does not read fails, since a later read may still bring it back
+    /// and the copy would lose it.
+    Replace,
 }
 
-/// The chunks of one file, read in order. With [`Unreadable::Keep`] a blob
-/// that cannot be opened leaves every chunk unread, and each chunk that fails
-/// is unread on its own: [`Self::chunk`] hands on zeros of its length,
-/// [`Self::try_chunk`] hands on nothing.
+impl Unreadable {
+    fn keeps(self, problem: FileProblem) -> bool {
+        match self {
+            Self::Fail => false,
+            Self::Keep => true,
+            Self::Replace => problem != FileProblem::DiskError,
+        }
+    }
+}
+
+/// The chunks of one file, read in order. Where [`Unreadable`] keeps the
+/// problem, a blob that cannot be opened leaves every chunk unread, and each
+/// chunk that fails is unread on its own: [`Self::chunk`] hands on zeros of its
+/// length, [`Self::try_chunk`] hands on nothing.
 struct ChunkReader<'a> {
     keys: &'a Keyring,
     logical_path: &'a str,
@@ -1467,10 +1491,10 @@ struct ChunkReader<'a> {
     size: u64,
     chunks: ChunkList,
     /// `None` once the blob could not be opened, or its chunk lists do not
-    /// match the size (keep mode only).
+    /// match the size (a mode that keeps it).
     blob: Option<BlobRead>,
     mode: Unreadable,
-    /// The first problem met; keep mode only.
+    /// The first problem met and kept.
     problem: Option<FileProblem>,
 }
 
@@ -1532,10 +1556,10 @@ impl<'a> ChunkReader<'a> {
         chunk_count(self.size, CHUNK_SIZE)
     }
 
-    /// Keep a missing or damaged part in keep mode; fail with anything else.
+    /// Note a problem the mode keeps; fail with anything else.
     fn absorb(&mut self, error: UprivError) -> Result<()> {
         match error {
-            UprivError::VaultFileUnreadable { problem, .. } if self.mode == Unreadable::Keep => {
+            UprivError::VaultFileUnreadable { problem, .. } if self.mode.keeps(problem) => {
                 self.problem.get_or_insert(problem);
                 Ok(())
             }
@@ -1560,8 +1584,8 @@ impl<'a> ChunkReader<'a> {
         }
     }
 
-    /// Plaintext of chunk `index`, or `None` in keep mode when its data is
-    /// missing or damaged.
+    /// Plaintext of chunk `index`, or `None` when it cannot be read and the
+    /// mode keeps that problem.
     fn try_chunk(&mut self, index: u32) -> Result<Option<Zeroizing<Vec<u8>>>> {
         let chunk = self.sealed(index);
         let Some(blob) = self.blob.as_mut() else {
@@ -1595,8 +1619,8 @@ impl<'a> ChunkReader<'a> {
         Ok(bytes)
     }
 
-    /// Plaintext of chunk `index`, or zeros of its length in keep mode when
-    /// its data is missing or damaged.
+    /// Plaintext of chunk `index`, or zeros of its length when it cannot be
+    /// read and the mode keeps that problem.
     fn chunk(&mut self, index: u32) -> Result<Zeroizing<Vec<u8>>> {
         let plain_len = self.plain_len(index);
         Ok(self
@@ -1686,8 +1710,8 @@ struct SealedChunk<'a> {
 /// Read and open one chunk with the key its index entry names. A blob that
 /// ends before the chunk means its data is missing; a tag that fails, or a
 /// chunk with no key or on a key the keyring does not hold, means it is
-/// damaged. Both name the file in [`UprivError::VaultFileUnreadable`]. Any
-/// other read error is the disk's.
+/// damaged; and a disk that cannot give its bytes back is a disk error. Each
+/// names the file in [`UprivError::VaultFileUnreadable`].
 fn decrypt_one_chunk(
     blob: &mut BlobRead,
     keys: &Keyring,
@@ -1707,6 +1731,8 @@ fn decrypt_one_chunk(
     blob.file.read_exact(&mut bytes).map_err(|error| {
         if error.kind() == std::io::ErrorKind::UnexpectedEof {
             unreadable(chunk.logical_path, FileProblem::Missing)
+        } else if io_is_disk_read(&error) {
+            unreadable(chunk.logical_path, FileProblem::DiskError)
         } else {
             UprivError::VaultStoreInvalid {
                 path: blob.path.clone(),
@@ -3230,7 +3256,7 @@ struct PackedBlob {
 /// [`BlobPackMode::Convert`] copy every file they are given, marked or not: a
 /// chunk they cannot read is carried byte for byte and stays unreadable, and
 /// the file is marked. A file whose blob does not open at all is marked and
-/// left as it is.
+/// left as it is. A disk error reading one ends them, naming the file.
 pub(crate) fn pack_blob_waste(
     store_dir: &Path,
     keys: &Keyring,
@@ -3324,7 +3350,10 @@ fn pack_blobs(
                     planned.push(item);
                 }
                 Ok(None) => {}
-                Err(UprivError::VaultFileUnreadable { path, problem }) => {
+                // A copy of every file cannot leave this one behind.
+                Err(UprivError::VaultFileUnreadable { path, problem })
+                    if !(mode.copies_all() && problem == FileProblem::DiskError) =>
+                {
                     found.push((path, problem));
                 }
                 Err(error) => return Err(error),
@@ -3385,7 +3414,8 @@ fn wanted(only: &Option<std::collections::HashSet<&str>>, file_id: &str) -> bool
 /// waste fails on a chunk it cannot read. [`BlobPackMode::Rewrite`] and
 /// [`BlobPackMode::Convert`] copy the file anyway: such a chunk is carried
 /// byte for byte ([`carry_unreadable`]), so the copy keeps every readable part
-/// where it was and the problem stays visible.
+/// where it was and the problem stays visible. One the disk does not read
+/// fails the copy, which takes the blob's place.
 fn repack_live_blob(
     from: PathBuf,
     to: (&str, PathBuf),
@@ -3401,7 +3431,7 @@ fn repack_live_blob(
     let size = old_layout.size;
     let count = chunk_count(size, CHUNK_SIZE);
     let reading = if mode.copies_all() {
-        Unreadable::Keep
+        Unreadable::Replace
     } else {
         Unreadable::Fail
     };

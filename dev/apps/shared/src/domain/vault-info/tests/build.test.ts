@@ -61,15 +61,11 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
         entry("20260529120000-notes.zip", "2026-05-29T09:00:00.000Z", 20),
       ]),
     ],
-    runtime: {
-      openCount: 2,
-      lastOpenedAt: "2026-05-29T09:00:00.000Z",
-      sessionRamBytes: 1024,
+    sizes: {
       storeBytes: 2048,
       unclaimedBytes: 0,
       filesBytes: 1024,
       erasing: { items: 0, bytes: 0 },
-      logicalFileCount: 4,
     },
     unlockedFolder: {
       choice: { kind: "row", number: 1, name: "SSD" },
@@ -78,8 +74,8 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
     },
     keyStatus: { filesWaiting: 0, keyCopiesDue: false, keyCopiesUpdating: false },
     paths: {
-      storePath: "/data/.upriv/vaults/notes/store/",
-      backupsPath: "/data/upriv-backups/notes/",
+      storePath: "/data/.upriv/vaults/notes/store",
+      backupsPath: "/data/upriv-backups/notes",
       storeOpenPath: "/data/.upriv/vaults/notes/store",
       backupsOpenPath: "/data/upriv-backups/notes",
     },
@@ -99,12 +95,11 @@ function field(
 }
 
 describe("buildVaultInfoSections", () => {
-  it("emits identity, status, runtime, storage, crypto, config, backups", () => {
+  it("emits identity, status, storage, unlocked folder, crypto, config, backups", () => {
     const sections = buildVaultInfoSections(snapshot(), t);
     expect(sections.map((section) => section.id)).toEqual([
       "identity",
       "status",
-      "runtime",
       "storage",
       "unlocked_folder",
       "crypto",
@@ -115,7 +110,6 @@ describe("buildVaultInfoSections", () => {
     expect(sections.flatMap((section) => section.fields).map((entry) => entry.id)).not.toContain(
       "plain_files",
     );
-    expect(field(sections, "unlock_memory")).toBe('vault.kdf.memory_gib:{"n":"1.5"}');
     expect(field(sections, "kdf_memory")).toBe('vault.kdf.memory_gib:{"n":"1.5"}');
     expect(field(sections, "kdf_passes")).toBe("4");
     expect(field(sections, "kdf_lanes")).toBe("4");
@@ -320,7 +314,6 @@ describe("buildVaultInfoSections", () => {
       t,
     );
     expect(field(sections, "config_unavailable")).toBe("—");
-    expect(field(sections, "unlock_memory")).toBe("—");
     expect(field(sections, "kdf_memory")).toBe("—");
     expect(field(sections, "kdf_passes")).toBe("—");
     // Every vault has 4 lanes, read or not.
@@ -329,26 +322,18 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "backup_latest")).toBe("—");
   });
 
-  it("shows an em dash when runtime counters are unknown", () => {
+  it("shows an em dash when the sizes are unknown", () => {
     const sections = buildVaultInfoSections(
       snapshot({
-        runtime: {
-          openCount: null,
-          lastOpenedAt: null,
-          sessionRamBytes: null,
+        sizes: {
           storeBytes: null,
           unclaimedBytes: null,
           filesBytes: null,
           erasing: null,
-          logicalFileCount: null,
         },
       }),
       t,
     );
-    expect(field(sections, "open_count")).toBe("—");
-    expect(field(sections, "last_opened_at")).toBe("—");
-    expect(field(sections, "session_ram")).toBe("—");
-    expect(field(sections, "logical_file_count")).toBe("—");
     expect(field(sections, "store_size")).toBe("—");
   });
 
@@ -362,7 +347,7 @@ describe("buildVaultInfoSections", () => {
         backupSections: null,
         unlockedFolder: null,
         keyStatus: "reading",
-        runtime: { ...base.runtime, storeBytes: "measuring", filesBytes: "measuring" },
+        sizes: { ...base.sizes, storeBytes: "measuring", filesBytes: "measuring" },
       },
       t,
     );
@@ -393,7 +378,7 @@ describe("buildVaultInfoSections", () => {
     const base = snapshot();
     expect(field(buildVaultInfoSections(base, t), "unclaimed_size")).toBeUndefined();
     const sections = buildVaultInfoSections(
-      { ...base, runtime: { ...base.runtime, unclaimedBytes: 2048 } },
+      { ...base, sizes: { ...base.sizes, unclaimedBytes: 2048 } },
       t,
     );
     expect(field(sections, "unclaimed_size")).toBe("2.0 kB");
@@ -403,14 +388,11 @@ describe("buildVaultInfoSections", () => {
     const base = snapshot();
     expect(field(buildVaultInfoSections(base, t), "erasing")).toBeUndefined();
     for (const erasing of ["measuring", null] as const) {
-      const sections = buildVaultInfoSections(
-        { ...base, runtime: { ...base.runtime, erasing } },
-        t,
-      );
+      const sections = buildVaultInfoSections({ ...base, sizes: { ...base.sizes, erasing } }, t);
       expect(field(sections, "erasing")).toBeUndefined();
     }
     const sections = buildVaultInfoSections(
-      { ...base, runtime: { ...base.runtime, erasing: { items: 3, bytes: 2048 } } },
+      { ...base, sizes: { ...base.sizes, erasing: { items: 3, bytes: 2048 } } },
       t,
     );
     expect(field(sections, "erasing")).toBe(
@@ -528,5 +510,29 @@ describe("buildVaultInfoSections", () => {
       .flatMap((section) => section.fields)
       .find((one) => one.id === "backup_folder_f1");
     expect(row?.openPath).toBe("/mnt/usb/upriv-notes-backups");
+  });
+
+  it("names the paths core answers as the app names them, and opens them as they are", () => {
+    const sections = buildVaultInfoSections(
+      snapshot({
+        backupSections: [
+          { ...dataFolder([]), path: "/upriv-saf-root/upriv-backups/notes", kind: "in_use" },
+        ],
+        unlockedFolder: {
+          choice: { kind: "fixed", choice: "beside_data_folder" },
+          path: "/upriv-saf-root/upriv-unlocked/Notes",
+          mounted: true,
+        },
+      }),
+      t,
+      {},
+      (path) => path.replace("/upriv-saf-root", "Documents/Upriv"),
+    );
+    expect(field(sections, "backup_folder_in_use")).toMatch(/^Documents\/Upriv\/upriv-backups/);
+    expect(field(sections, "unlocked_folder_path")).toBe("Documents/Upriv/upriv-unlocked/Notes");
+    const row = sections
+      .flatMap((section) => section.fields)
+      .find((one) => one.id === "unlocked_folder_path");
+    expect(row?.openPath).toBe("/upriv-saf-root/upriv-unlocked/Notes");
   });
 });

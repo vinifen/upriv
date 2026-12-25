@@ -3,6 +3,7 @@ package expo.modules.uprivcore
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.system.Os
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -66,6 +67,13 @@ internal object SafTrees {
   /** True when the tree's own document answers a query. */
   fun isReachable(context: Context, uri: String): Boolean =
     PickedTreeFs().isReachable(context, uri.trim())
+
+  /**
+   * The documents in `folder` of the picked tree `uri` ([SafTreeFs.documentsIn]).
+   * Never asked of [SafFs], whose top folder is the data folder's.
+   */
+  fun documentsIn(context: Context, uri: String, folder: Uri?): List<Map<String, Any>>? =
+    PickedTreeFs().documentsIn(context, uri.trim(), folder)
 }
 
 /**
@@ -101,8 +109,10 @@ internal abstract class SafTreeFs(
   private val treeUri = AtomicReference("")
 
   /**
-   * Every document a lookup found or this bridge made, by path: listings
-   * often omit a leading-dot name. A failed operation forgets them all
+   * Every document a lookup found or this bridge made, by path, and no more
+   * than where it is and its kind: its size and date change under any writer,
+   * so they are asked for each time ([detailsOf]). Listings often omit a
+   * leading-dot name. A failed operation forgets them all
    * ([dispatchLocked]), and so does a new bind.
    */
   private val remembered = ConcurrentHashMap<String, Node>()
@@ -259,7 +269,13 @@ internal abstract class SafTreeFs(
     return try {
       val json = if (payload.isBlank()) JSONObject() else JSONObject(payload)
       when (op) {
-        "stat" -> stat(context, tree, json.optString("rel"), json.optBoolean("identity"))
+        "stat" -> stat(
+          context,
+          tree,
+          json.optString("rel"),
+          details = json.optBoolean("details"),
+          identity = json.optBoolean("identity"),
+        )
         "mkdir" -> mkdir(context, tree, json.optString("rel"))
         "remove_file" -> remove(context, tree, json.optString("rel"), recursive = false, directory = false)
         "remove_dir" -> remove(context, tree, json.optString("rel"), recursive = false, directory = true)
@@ -278,35 +294,62 @@ internal abstract class SafTreeFs(
     }
   }
 
-  private data class Node(val uri: Uri, val dir: Boolean, val len: Long)
+  private data class Node(val uri: Uri, val dir: Boolean)
 
   /**
-   * Free bytes of the storage the tree is on, as its provider reports them
-   * for the tree's root. Left out when the provider does not say.
+   * A file's size and last change as the provider answers them now; `null` for
+   * what it leaves out.
    */
-  private fun space(context: Context, tree: String): String {
-    val parsed = Uri.parse(tree)
-    val rootId = DocumentsContract.getTreeDocumentId(parsed).substringBefore(':')
-    val roots = DocumentsContract.buildRootsUri(parsed.authority)
-    val columns = arrayOf(
-      DocumentsContract.Root.COLUMN_ROOT_ID,
-      DocumentsContract.Root.COLUMN_AVAILABLE_BYTES,
-    )
-    context.contentResolver.query(roots, columns, null, null, null)?.use { cursor ->
-      while (cursor.moveToNext()) {
-        if (cursor.getString(0) == rootId && !cursor.isNull(1)) {
-          return ok(JSONObject().put("free", cursor.getLong(1)))
-        }
-      }
+  private data class Details(val len: Long?, val modified: Long?) {
+    fun into(entry: JSONObject): JSONObject {
+      len?.let { entry.put("len", it) }
+      modified?.let { entry.put("mtime", it) }
+      return entry
     }
-    return ok()
   }
 
-  private fun stat(context: Context, tree: String, rel: String, identity: Boolean): String {
-    val node = resolve(context, tree, rel, createParents = false)
-    if (node == null) return ok(JSONObject().put("kind", "missing").put("len", 0))
-    val kind = if (node.dir) "dir" else "file"
-    val result = JSONObject().put("kind", kind).put("len", node.len)
+  /**
+   * Free bytes of the storage the tree is on, asked of the folder itself: the
+   * provider's list of roots answers only system apps. Left out when the
+   * provider opens no descriptor of a folder.
+   */
+  private fun space(context: Context, tree: String): String {
+    val folder = rootNode(context, tree) ?: return ok()
+    val stats = try {
+      context.contentResolver.openFileDescriptor(folder.uri, "r")?.use { Os.fstatvfs(it.fileDescriptor) }
+    } catch (error: Throwable) {
+      Log.w(TAG, "space failed: ${error.javaClass.simpleName}")
+      null
+    } ?: return ok()
+    return ok(JSONObject().put("free", stats.f_bavail * stats.f_frsize))
+  }
+
+  /**
+   * What is at `rel`. The kind may come from an earlier lookup; `details`
+   * asks the provider for a file's size and date as they are now.
+   */
+  private fun stat(
+    context: Context,
+    tree: String,
+    rel: String,
+    details: Boolean,
+    identity: Boolean,
+  ): String {
+    var node = resolve(context, tree, rel)
+    var found: Details? = null
+    if (details && node != null && !node.dir) {
+      found = detailsOf(context, node.uri)
+      if (found == null) {
+        // The document found earlier is gone. Look for what has its name now.
+        forgetAll()
+        node = resolve(context, tree, rel)
+        if (node != null && !node.dir) found = detailsOf(context, node.uri)
+        if (found == null && node?.dir != true) node = null
+      }
+    }
+    if (node == null) return ok(JSONObject().put("kind", "missing"))
+    val result = JSONObject().put("kind", if (node.dir) "dir" else "file")
+    found?.into(result)
     if (identity) result.put("identity", node.uri.toString())
     return ok(result)
   }
@@ -315,7 +358,7 @@ internal abstract class SafTreeFs(
     if (rel.isEmpty()) return err("already_exists", "data folder already exists")
     val parentRel = parentRel(rel) ?: return err("invalid_input", "invalid path")
     val name = leaf(rel) ?: return err("invalid_input", "invalid path")
-    val parent = resolve(context, tree, parentRel, createParents = false)
+    val parent = resolve(context, tree, parentRel)
       ?: return err("not_found", "parent is missing")
     if (!parent.dir) return err("not_a_directory", "parent is a file")
     if (findChild(context, tree, parent, name, rel) != null) {
@@ -329,7 +372,7 @@ internal abstract class SafTreeFs(
       remember(rel, found)
       return ok()
     }
-    remember(rel, Node(created, true, 0))
+    remember(rel, Node(created, true))
     return ok()
   }
 
@@ -340,7 +383,7 @@ internal abstract class SafTreeFs(
     recursive: Boolean,
     directory: Boolean,
   ): String {
-    val node = resolve(context, tree, rel, createParents = false)
+    val node = resolve(context, tree, rel)
       ?: return err("not_found", "no such file or directory")
     if (directory && !node.dir) return err("not_a_directory", "not a directory")
     if (!directory && node.dir) return err("is_a_directory", "is a directory")
@@ -356,7 +399,7 @@ internal abstract class SafTreeFs(
     dropChildIndex(node)
     val parentRel = parentRel(rel)
     if (parentRel != null) {
-      resolve(context, tree, parentRel, createParents = false)?.let { dropChildIndex(it) }
+      resolve(context, tree, parentRel)?.let { dropChildIndex(it) }
     }
     return ok()
   }
@@ -371,11 +414,11 @@ internal abstract class SafTreeFs(
   }
 
   private fun rename(context: Context, tree: String, fromRel: String, toRel: String, noReplace: Boolean): String {
-    val from = resolve(context, tree, fromRel, createParents = false)
+    val from = resolve(context, tree, fromRel)
       ?: return err("not_found", "no such file or directory")
     val toParentRel = parentRel(toRel) ?: return err("invalid_input", "invalid path")
     val toName = leaf(toRel) ?: return err("invalid_input", "invalid path")
-    val toParent = resolve(context, tree, toParentRel, createParents = false)
+    val toParent = resolve(context, tree, toParentRel)
       ?: return err("not_found", "destination parent is missing")
     if (!toParent.dir) return err("not_a_directory", "destination parent is a file")
     val fromParentRel = parentRel(fromRel) ?: return err("invalid_input", "invalid path")
@@ -440,7 +483,7 @@ internal abstract class SafTreeFs(
       }
       forget(fromRel)
       dropChildIndex(toParent)
-      remember(toRel, Node(renamed, from.dir, from.len))
+      remember(toRel, Node(renamed, from.dir))
       return ok()
     } finally {
       replacing = wasReplacing
@@ -465,7 +508,7 @@ internal abstract class SafTreeFs(
     toRel: String,
     toName: String,
   ): String {
-    val fromParent = resolve(context, tree, fromParentRel, createParents = false)
+    val fromParent = resolve(context, tree, fromParentRel)
       ?: return err("not_found", "source parent is missing")
     val fromName = leaf(fromRel) ?: return err("invalid_input", "invalid path")
     val renameFirst = fromName != toName &&
@@ -508,7 +551,7 @@ internal abstract class SafTreeFs(
     } else {
       renameOrFind(context, tree, toParent, toRel, moved, toName) ?: return err("other", "cannot rename")
     }
-    remember(toRel, Node(placed, from.dir, from.len))
+    remember(toRel, Node(placed, from.dir))
     return ok()
   }
 
@@ -566,7 +609,7 @@ internal abstract class SafTreeFs(
   }
 
   private fun list(context: Context, tree: String, rel: String): String {
-    val node = resolve(context, tree, rel, createParents = false)
+    val node = resolve(context, tree, rel)
       ?: return err("not_found", "no such directory")
     if (!node.dir) return err("not_a_directory", "not a directory")
     val listed = listChildrenResult(context, tree, node)
@@ -578,12 +621,30 @@ internal abstract class SafTreeFs(
     for ((name, child) in indexed) {
       val entry = JSONObject()
         .put("name", name)
-        .put("kind", if (child.dir) "dir" else "file")
-      // Negative length means the provider did not report a size.
-      if (child.len >= 0) entry.put("len", child.len)
-      entries.put(entry)
+        .put("kind", if (child.node.dir) "dir" else "file")
+      entries.put(if (child.node.dir) entry else child.details.into(entry))
     }
     return ok(JSONObject().put("entries", entries))
+  }
+
+  /**
+   * The documents in `folder` of `tree` (`null`: its top folder) as the
+   * provider lists them, for an import the app streams: one question answers
+   * every name, kind, and size (`-1` when not told). `null` when the folder
+   * cannot be listed.
+   */
+  fun documentsIn(context: Context, tree: String, folder: Uri?): List<Map<String, Any>>? {
+    val parent = if (folder == null) rootNode(context, tree) ?: return null else Node(folder, true)
+    val listed = listChildrenResult(context, tree, parent)
+    if (!listed.ok) return null
+    return listed.children.map { child ->
+      mapOf(
+        "name" to child.name,
+        "uri" to child.node.uri.toString(),
+        "dir" to child.node.dir,
+        "size" to (child.details.len ?: -1L),
+      )
+    }
   }
 
   private fun open(context: Context, tree: String, json: JSONObject): String {
@@ -595,7 +656,7 @@ internal abstract class SafTreeFs(
     val createNew = json.optBoolean("create_new")
     val parentRel = parentRel(rel) ?: return err("invalid_input", "invalid path")
     val name = leaf(rel) ?: return err("invalid_input", "invalid path")
-    val parent = resolve(context, tree, parentRel, createParents = false)
+    val parent = resolve(context, tree, parentRel)
       ?: return err("not_found", "parent is missing")
     if (!parent.dir) return err("not_a_directory", "parent is a file")
     var existing = findChild(context, tree, parent, name, rel)
@@ -615,7 +676,7 @@ internal abstract class SafTreeFs(
       }
     }
     val node = existing
-      ?: createdUri?.let { Node(it, false, 0) }
+      ?: createdUri?.let { Node(it, false) }
       ?: return err("not_found", "no such file")
     if (node.dir) return err("is_a_directory", "is a directory")
     if (createdUri != null) remember(rel, node)
@@ -692,7 +753,7 @@ internal abstract class SafTreeFs(
       }
       forget(backupRel)
       dropChildIndex(parent)
-      remember(rel, Node(created, false, -1L))
+      remember(rel, Node(created, false))
       return opened
     } finally {
       replacing = wasReplacing
@@ -709,7 +770,7 @@ internal abstract class SafTreeFs(
     name: String,
   ) {
     val restored = renameOrFind(context, tree, parent, rel, aside, name)
-    if (restored != null) remember(rel, Node(restored, false, -1L))
+    if (restored != null) remember(rel, Node(restored, false))
     forget(backupRel)
     dropChildIndex(parent)
   }
@@ -726,23 +787,15 @@ internal abstract class SafTreeFs(
     return ok(JSONObject().put("fd", fd))
   }
 
-  private fun resolve(context: Context, tree: String, rel: String, createParents: Boolean): Node? {
+  private fun resolve(context: Context, tree: String, rel: String): Node? {
     var current = rootNode(context, tree) ?: return null
     if (rel.isEmpty()) return current
     val parts = rel.split('/').filter { it.isNotEmpty() }
     var walked = ""
-    for ((index, name) in parts.withIndex()) {
+    for (name in parts) {
       if (name == "." || name == "..") return null
       walked = if (walked.isEmpty()) name else "$walked/$name"
-      val child = findChild(context, tree, current, name, walked)
-      if (child != null) {
-        current = child
-        continue
-      }
-      if (!createParents || index == parts.lastIndex) return null
-      val created = createDocument(context, current.uri, MIME_DIR, name) ?: return null
-      current = Node(created, true, 0)
-      remember(walked, current)
+      current = findChild(context, tree, current, name, walked) ?: return null
     }
     return current
   }
@@ -764,7 +817,7 @@ internal abstract class SafTreeFs(
       return null
     }
     val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, treeId)
-    val base = Node(uri, true, 0)
+    val base = Node(uri, true)
     if (!documentsHoldsUpriv) return base
     if (treeId != "primary:Documents" && treeId != "home:Documents") return base
     // The remember key is not a vault path. A file named Upriv inside the
@@ -772,10 +825,10 @@ internal abstract class SafTreeFs(
     val existing = findChild(context, tree, base, "Upriv", "\u0000Upriv")
     if (existing != null) return if (existing.dir) existing else null
     val created = createDocument(context, base.uri, MIME_DIR, "Upriv") ?: return null
-    return Node(created, true, 0)
+    return Node(created, true)
   }
 
-  private data class Listed(val name: String, val node: Node)
+  private data class Listed(val name: String, val node: Node, val details: Details)
 
   private fun remember(rel: String, node: Node) {
     if (rel.isNotEmpty()) remembered[rel] = node
@@ -825,7 +878,7 @@ internal abstract class SafTreeFs(
     childIndex[key]?.let { return it }
     val listed = listChildrenResult(context, tree, parent)
     if (!listed.ok) return null
-    val map = indexByDisplayName(listed.children) ?: return null
+    val map = (indexByDisplayName(listed.children) ?: return null).mapValues { it.value.node }
     return childIndex.putIfAbsent(key, map) ?: map
   }
 
@@ -852,14 +905,14 @@ internal abstract class SafTreeFs(
     context: Context,
     parent: Node,
     parentRel: String,
-    children: MutableMap<String, Node>,
+    children: MutableMap<String, Listed>,
   ) {
-    val stale = children.filter { (child, node) ->
-      !node.dir && asideOf(child)?.let { aside -> children[aside.of]?.dir == false } == true
+    val stale = children.filter { (child, listed) ->
+      !listed.node.dir && asideOf(child)?.let { children[it.of]?.node?.dir == false } == true
     }
     if (stale.isEmpty()) return
-    for ((child, node) in stale) {
-      if (deleteDocument(context, node.uri)) {
+    for ((child, listed) in stale) {
+      if (deleteDocument(context, listed.node.uri)) {
         children.remove(child)
         forget(childRel(parentRel, child))
         Log.i(TAG, "deleted an aside copy an earlier replace left")
@@ -894,22 +947,22 @@ internal abstract class SafTreeFs(
     } ?: return null
     Log.i(TAG, "restored a document from an interrupted replace")
     dropChildIndex(parent)
-    return Node(restored, false, aside.len)
+    return Node(restored, false)
   }
 
   /**
-   * One node per display name. The same document listed twice is one entry.
+   * One entry per display name. The same document listed twice is one entry.
    * Two document ids with one name are a miss: caching either one hides the other.
    */
-  private fun indexByDisplayName(children: List<Listed>): LinkedHashMap<String, Node>? {
-    val map = LinkedHashMap<String, Node>(children.size)
+  private fun indexByDisplayName(children: List<Listed>): LinkedHashMap<String, Listed>? {
+    val map = LinkedHashMap<String, Listed>(children.size)
     for (child in children) {
       val previous = map[child.name]
       if (previous == null) {
-        map[child.name] = child.node
+        map[child.name] = child
         continue
       }
-      if (sameDocument(previous.uri, child.node.uri)) continue
+      if (sameDocument(previous.node.uri, child.node.uri)) continue
       return null
     }
     return map
@@ -957,6 +1010,7 @@ internal abstract class SafTreeFs(
           DocumentsContract.Document.COLUMN_DISPLAY_NAME,
           DocumentsContract.Document.COLUMN_MIME_TYPE,
           DocumentsContract.Document.COLUMN_SIZE,
+          DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         ),
         null,
         null,
@@ -965,16 +1019,13 @@ internal abstract class SafTreeFs(
         val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
         val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
         val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-        val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
         while (cursor.moveToNext()) {
           if (nameCol < 0 || idCol < 0) continue
           val name = cursor.getString(nameCol) ?: continue
           val id = cursor.getString(idCol) ?: continue
           val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
-          val dir = mime == MIME_DIR
-          val len = reportedLen(dir, sizeCol, cursor)
           val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, id)
-          out.add(Listed(name, Node(uri, dir, len)))
+          out.add(Listed(name, Node(uri, mime == MIME_DIR), reportedDetails(cursor)))
         }
       } ?: return ChildListing(ok = false, children = emptyList())
     } catch (error: Throwable) {
@@ -984,11 +1035,34 @@ internal abstract class SafTreeFs(
     return ChildListing(ok = true, children = out)
   }
 
-  /** `-1` when the provider did not report a size. `0` is an empty file. */
-  private fun reportedLen(dir: Boolean, sizeCol: Int, cursor: android.database.Cursor): Long {
-    if (dir || sizeCol < 0 || cursor.isNull(sizeCol)) return -1L
-    val size = cursor.getLong(sizeCol)
-    return if (size < 0) -1L else size
+  /** The size and date a row holds; a provider may leave out either. `0` bytes is an empty file. */
+  private fun reportedDetails(cursor: android.database.Cursor): Details {
+    fun number(column: String): Long? {
+      val at = cursor.getColumnIndex(column)
+      return if (at < 0 || cursor.isNull(at)) null else cursor.getLong(at).takeIf { it >= 0 }
+    }
+    return Details(
+      len = number(DocumentsContract.Document.COLUMN_SIZE),
+      modified = number(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+    )
+  }
+
+  /** The size and date of the document at `uri` now; `null` when nothing is there. */
+  private fun detailsOf(context: Context, uri: Uri): Details? {
+    return try {
+      context.contentResolver.query(
+        uri,
+        arrayOf(
+          DocumentsContract.Document.COLUMN_SIZE,
+          DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        ),
+        null,
+        null,
+        null,
+      )?.use { cursor -> if (cursor.moveToFirst()) reportedDetails(cursor) else null }
+    } catch (_: Throwable) {
+      null
+    }
   }
 
   private fun createDocument(context: Context, parent: Uri, mime: String, name: String, exclusive: Boolean = false): Uri? {
@@ -1021,7 +1095,7 @@ internal abstract class SafTreeFs(
   }
 
   /**
-   * One query for existence, kind, and length. A missing document is not a
+   * One query for existence and kind. A missing document is not a
    * directory listing. When `expectedName` is set, a row for a different
    * document (some providers answer with the tree root) is a miss.
    */
@@ -1033,7 +1107,6 @@ internal abstract class SafTreeFs(
           DocumentsContract.Document.COLUMN_DOCUMENT_ID,
           DocumentsContract.Document.COLUMN_DISPLAY_NAME,
           DocumentsContract.Document.COLUMN_MIME_TYPE,
-          DocumentsContract.Document.COLUMN_SIZE,
         ),
         null,
         null,
@@ -1053,11 +1126,8 @@ internal abstract class SafTreeFs(
           if (!sameId) return null
         }
         val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-        val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
         val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
-        val dir = mime == MIME_DIR
-        val len = reportedLen(dir, sizeCol, cursor)
-        Node(uri, dir, len)
+        Node(uri, mime == MIME_DIR)
       }
     } catch (_: Throwable) {
       null

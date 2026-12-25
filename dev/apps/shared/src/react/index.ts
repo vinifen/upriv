@@ -13,6 +13,7 @@ export { useOperationLimit } from "./useOperationLimit";
 export { useIntegerDraft, type UseIntegerDraftOptions } from "./useIntegerDraft";
 export { useUnfinishedSweep } from "./useUnfinishedSweep";
 export { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "./useRefreshWhileImporting";
+export { useReloadAfterCopies } from "./useReloadAfterCopies";
 export { useOrphanedVaultJobs, type OrphanedVaultJobsEvents } from "./useOrphanedVaultJobs";
 export { useOptimisticValue } from "./useOptimisticValue";
 export { useSettledValue } from "./useSettledValue";
@@ -128,6 +129,11 @@ export {
   type VaultExportJobEvents,
   type VaultExportTarget,
 } from "./useVaultExportJob";
+export {
+  useChangedFileQuestion,
+  type ChangedFileAnswer,
+  type ChangedFileQuestion,
+} from "./useChangedFileQuestion";
 export { useFolderFallback } from "./useFolderFallback";
 export { useSearchCollapsedFolders } from "./useSearchCollapsedFolders";
 export { useTreeFolderPresence } from "./useTreeFolderPresence";
@@ -210,5 +216,7 @@ export { useVaultLinks } from "./useVaultLinks";
 export { useOnRefusedCreate } from "./useOnRefusedCreate";
 export { useOpenOnProblem } from "./useOpenOnProblem";
 export { useWindowSave } from "./useWindowSave";
-export { useBackupMove, type BackupMoveProps } from "./useBackupMove";
+export type { CoreJob } from "./useCoreJob";
+export { useBackupMoveJob, type BackupMoveJob, type BackupMoveJobEvents } from "./useBackupMoveJob";
+export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep";
 export { useBackupScopeOptions } from "./useBackupPreview";

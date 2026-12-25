@@ -418,8 +418,9 @@ pub fn backups_folder_ids(root: &DataFolder) -> Vec<String> {
     ids
 }
 
-/// Known vault ids from scanning `vaults/*/`. Invalid `config.toml` still counts
-/// (directory name) so list sanitize does not treat a broken config as an orphan.
+/// Known vault ids from scanning `vaults/*/`. A folder whose `config.toml`
+/// does not read counts by its name, so one vault the disk cannot read takes
+/// no group, rename, or import from the others.
 pub fn known_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
     let vaults_dir = root.vaults_dir();
     let mut ids = HashSet::new();
@@ -440,12 +441,11 @@ pub fn known_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
             Ok(config) => {
                 ids.insert(config.vault.id);
             }
-            Err(UprivError::VaultConfigInvalid { .. } | UprivError::FileTooNew { .. }) => {
+            Err(_) => {
                 if !dir_name.is_empty() && !crate::vault::vault_folder_is_free(&dir) {
                     ids.insert(dir_name);
                 }
             }
-            Err(error) => return Err(error),
         }
     }
     Ok(ids)
@@ -463,7 +463,8 @@ fn create_vault_group(
     Ok(create_vault_group_with_sort(root, id, display_name, vaults, None, None, false)?.group)
 }
 
-/// Create a group with an optional in-group vault sort (same defaults as [`create_vault_group`]).
+/// Create a group with an optional in-group vault sort: by `order`, ascending,
+/// when none is given.
 pub fn create_vault_group_with_sort(
     root: &DataFolder,
     id: &str,
@@ -685,7 +686,8 @@ fn update_vault_group_locked(
                 vaults_changed = true;
             }
         }
-        for m in &clean {
+        // One already in the group stays, also when its files do not read.
+        for m in clean.iter().filter(|m| !previous_members.contains(m)) {
             require_assignable_vault(root, m)?;
         }
         if groups[idx].vaults != clean {
@@ -698,19 +700,9 @@ fn update_vault_group_locked(
     }
     let dest_hidden = groups[idx].hidden;
     let current_members = groups[idx].vaults.clone();
-    let becoming_hidden = dest_hidden && !was_hidden;
-    let hide_ids = if dest_hidden {
-        if becoming_hidden {
-            unique_vault_ids(&previous_members, &current_members)
-        } else {
-            current_members.clone()
-        }
-    } else {
-        Vec::new()
-    };
-    let unhide_ids = if dest_hidden {
-        Vec::new()
-    } else if was_hidden {
+    // A group that turns hidden or visible takes every vault along; else only
+    // the vaults entering it change.
+    let following: Vec<String> = if dest_hidden != was_hidden {
         unique_vault_ids(&previous_members, &current_members)
     } else {
         current_members
@@ -719,19 +711,7 @@ fn update_vault_group_locked(
             .cloned()
             .collect()
     };
-    let mut applied = Vec::new();
-    if !hide_ids.is_empty() {
-        applied.extend(set_grouped_vaults_hidden(root, &hide_ids, true)?);
-    }
-    if !unhide_ids.is_empty() {
-        match set_grouped_vaults_hidden(root, &unhide_ids, false) {
-            Ok(more) => applied.extend(more),
-            Err(error) => {
-                revert_vault_hidden(&applied);
-                return Err(error);
-            }
-        }
-    }
+    let applied = set_grouped_vaults_hidden(root, &following, dest_hidden)?;
 
     let updated = groups[idx].clone();
     let hidden_became_true = updated.hidden && !was_hidden;
@@ -1402,6 +1382,94 @@ vault_sort_direction = "asc"
         .unwrap();
         assert!(created.sibling_vaults_moved);
         assert_eq!(created.group.vaults, vec!["notes"]);
+    }
+
+    /// A vault whose `config.toml` cannot be read, or that a newer Upriv
+    /// wrote, keeps its place: the other vaults and the group itself change
+    /// as if it were not there.
+    #[test]
+    fn a_vault_that_does_not_read_holds_no_other_change_of_its_group() {
+        let (_tmp, root) = root_with_vaults(&["notes", "newer", "broken", "taxes"]);
+        let members = ["notes", "newer", "broken"].map(String::from);
+        for hidden in [false, true] {
+            let id = if hidden { "secret" } else { "work" };
+            create_vault_group_with_sort(&root, id, "Work", &members, None, None, hidden).unwrap();
+            let newer = root.vault_config_path("newer").unwrap();
+            let newer_text = std::fs::read_to_string(&newer).unwrap();
+            std::fs::write(&newer, format!("format_version = 99\n{newer_text}")).unwrap();
+            // A folder in its place: every read of it is an I/O error.
+            let broken = root.vault_config_path("broken").unwrap();
+            let broken_text = std::fs::read(&broken).unwrap();
+            std::fs::remove_file(&broken).unwrap();
+            std::fs::create_dir(&broken).unwrap();
+
+            let known = known_vault_ids(&root).unwrap();
+            assert!(["notes", "newer", "broken", "taxes"]
+                .iter()
+                .all(|id| known.contains(*id)));
+
+            let update = |vaults: &[&str], name: &str| {
+                let vaults: Vec<String> = vaults.iter().map(|id| id.to_string()).collect();
+                update_vault_group(
+                    &root,
+                    id,
+                    UpdateVaultGroupParams {
+                        display_name: Some(name),
+                        vaults: Some(&vaults),
+                        ..Default::default()
+                    },
+                )
+            };
+            let added = update(&["notes", "newer", "broken", "taxes"], "Renamed").unwrap();
+            assert_eq!(added.group.display_name, "Renamed");
+            assert_eq!(added.group.vaults.len(), 4);
+            let removed = update(&["newer", "broken"], "Renamed").unwrap();
+            assert_eq!(removed.group.vaults, ["newer", "broken"]);
+            // One that does not read still enters no group.
+            update(&["broken"], "Renamed").unwrap();
+            assert!(matches!(
+                update(&["broken", "newer"], "Renamed"),
+                Err(UprivError::FileTooNew { .. })
+            ));
+
+            std::fs::write(&newer, &newer_text).unwrap();
+            std::fs::remove_dir(&broken).unwrap();
+            std::fs::write(&broken, &broken_text).unwrap();
+            delete_vault_group(&root, id).unwrap();
+        }
+    }
+
+    /// A vault that other work holds is never written under it: hiding its
+    /// group refuses at once and leaves every vault as it was.
+    #[test]
+    fn hiding_a_group_refuses_while_work_holds_one_of_its_vaults() {
+        let (_tmp, root) = root_with_vaults(&["notes", "taxes"]);
+        create_vault_group(&root, "work", "Work", &["notes".into(), "taxes".into()]).unwrap();
+        let hide = || {
+            update_vault_group(
+                &root,
+                "work",
+                UpdateVaultGroupParams {
+                    hidden: Some(true),
+                    ..Default::default()
+                },
+            )
+        };
+        let hidden = |id: &str| {
+            crate::config::load_vault_config(root.vault_dir(id).unwrap())
+                .unwrap()
+                .vault
+                .hidden
+        };
+        let refused =
+            crate::session::with_vault_dir_lock(&root.vault_dir("taxes").unwrap(), || {
+                Ok(hide().map(|_| ()))
+            })
+            .unwrap();
+        assert!(matches!(refused, Err(UprivError::VaultBusy)));
+        assert!(!hidden("notes") && !hidden("taxes"));
+        hide().unwrap();
+        assert!(hidden("notes") && hidden("taxes"));
     }
 
     #[test]

@@ -55,7 +55,7 @@ export const nativeCreateVaultService: CreateVaultService = {
     const asset = result.assets[0];
     // Core makes the name portable as it stores the file.
     const fileName = asset.name?.trim() || "file";
-    const path = fsPathFromPickerUri(asset.uri).trim();
+    const path = fsPathFromPickerUri(asset.uri);
     rememberContentTree(
       contentTreeFromPickedFile({ path, uri: asset.uri, fileName, size: asset.size ?? 0 }),
     );

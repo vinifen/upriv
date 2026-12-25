@@ -79,6 +79,27 @@ const PERMISSION_CODES: &[i32] = &[5];
 #[cfg(not(any(unix, windows)))]
 const PERMISSION_CODES: &[i32] = &[];
 
+/// The disk could not give back what it holds: a bad sector, or a file system
+/// that found its own data damaged.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const DISK_READ_CODES: &[i32] = &[libc::EIO, libc::EBADMSG, libc::EUCLEAN];
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const DISK_READ_CODES: &[i32] = &[libc::EIO, libc::EBADMSG];
+/// `ERROR_CRC`, `ERROR_SECTOR_NOT_FOUND`, `ERROR_READ_FAULT`,
+/// `ERROR_IO_DEVICE`, `ERROR_FILE_CORRUPT`, `ERROR_DISK_CORRUPT`.
+#[cfg(windows)]
+const DISK_READ_CODES: &[i32] = &[23, 27, 30, 1117, 1392, 1393];
+#[cfg(not(any(unix, windows)))]
+const DISK_READ_CODES: &[i32] = &[];
+
+/// Whether a read failed because the disk could not give its bytes back,
+/// which says something about those bytes and not about the rest.
+pub(crate) fn io_is_disk_read(error: &std::io::Error) -> bool {
+    error
+        .raw_os_error()
+        .is_some_and(|code| DISK_READ_CODES.contains(&code))
+}
+
 /// An error that only kept its text names the code as `os error N`.
 fn text_names_code(detail: &str, codes: &[i32]) -> bool {
     os_code_in_text(detail).is_some_and(|code| codes.contains(&code))

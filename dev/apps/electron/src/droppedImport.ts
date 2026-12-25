@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-const MAX_DEPTH = 12;
 /**
  * A name every import leaves out, as `upriv-core` `is_skipped_on_import`: a
  * plain-text folder's marker and its temporary files, and the `.upriv-meta`
@@ -39,6 +38,8 @@ export type DroppedBlockedItem = {
 
 export type DroppedImportStatResult = {
   files: DroppedImportStat[];
+  /** Every folder of the drop, as a file's `relativePath`, each after its parent. */
+  folders: string[];
   /**
    * Dropped paths whose own `lstat` failed, with why. The renderer may still
    * hold their bytes from the drop. An empty directory is readable and stays
@@ -51,12 +52,13 @@ export type DroppedImportStatResult = {
    */
   blocked: DroppedBlockedItem[];
   blockedCount: number;
-  /** True when free memory or depth stopped the walk before every file was listed. */
+  /** True when free memory ran short before every file was listed: `files` holds a part. */
   truncated: boolean;
 };
 
 type StatBudget = {
   files: DroppedImportStat[];
+  folders: string[];
   /** One in-process copy of the path list. The renderer clones it again over IPC. */
   retainedBytes: number;
   truncated: boolean;
@@ -75,7 +77,7 @@ function blockReason(error: unknown): DroppedBlockReason {
 function block(budget: StatBudget, relative: string, reason: DroppedBlockReason): void {
   budget.blockedCount += 1;
   if (budget.blocked.length < BLOCKED_LIST_MAX) {
-    budget.blocked.push({ path: relative.replace(/\\/g, "/"), reason });
+    budget.blocked.push({ path: relative, reason });
   }
 }
 
@@ -146,10 +148,9 @@ export type DroppedPathKind = "file" | "directory" | "other";
  */
 export async function classifyDroppedPath(input: unknown): Promise<DroppedPathKind> {
   if (typeof input !== "string") return "other";
-  const trimmed = input.trim();
-  if (!path.isAbsolute(trimmed)) return "other";
+  if (!path.isAbsolute(input)) return "other";
   try {
-    const st = await fs.lstat(trimmed);
+    const st = await fs.lstat(input);
     if (st.isSymbolicLink()) return "other";
     if (st.isDirectory()) return "directory";
     if (st.isFile()) return "file";
@@ -161,10 +162,10 @@ export async function classifyDroppedPath(input: unknown): Promise<DroppedPathKi
 
 /**
  * List dropped files as path + size only. File bytes stay on disk.
- * Stops when the path list would crowd out the reserve, or when a directory
- * is deeper than `MAX_DEPTH`. Every item that cannot be imported is named
- * with why, so nothing is left out unseen: a folder that cannot be listed, a
- * file this user cannot read, a socket, pipe, or device, and a dropped link.
+ * Stops when the path list would crowd out the reserve. Every item that
+ * cannot be imported is named with why, so nothing is left out unseen: a
+ * folder that cannot be listed, a file this user cannot read, a socket, pipe,
+ * or device, and a dropped link.
  * Links inside a dropped folder are skipped, never followed, as a new
  * vault's import does.
  */
@@ -173,6 +174,7 @@ export async function statDroppedImportPaths(
 ): Promise<DroppedImportStatResult> {
   const budget: StatBudget = {
     files: [],
+    folders: [],
     retainedBytes: 0,
     truncated: false,
     blocked: [],
@@ -182,15 +184,14 @@ export async function statDroppedImportPaths(
   for (const raw of Array.isArray(inputPaths) ? inputPaths : []) {
     if (budget.truncated) break;
     if (typeof raw !== "string") continue;
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const abs = path.resolve(trimmed);
-    if (!path.isAbsolute(abs)) continue;
-    const status = await walkDroppedStats(abs, path.basename(abs), 0, budget);
+    if (!path.isAbsolute(raw)) continue;
+    const abs = path.resolve(raw);
+    const status = await walkDroppedStats(abs, path.basename(abs), true, budget);
     if (typeof status === "object") unreadable.push({ osPath: abs, reason: status.unreadable });
   }
   return {
     files: budget.files,
+    folders: budget.folders,
     unreadable,
     blocked: budget.blocked,
     blockedCount: budget.blockedCount,
@@ -204,33 +205,27 @@ type WalkStatus = "ok" | "stop" | { unreadable: DroppedBlockReason };
 async function walkDroppedStats(
   abs: string,
   relative: string,
-  depth: number,
+  /** One of the paths dropped, not an item inside one. */
+  dropped: boolean,
   budget: StatBudget,
 ): Promise<WalkStatus> {
-  if (budget.truncated) return "stop";
-  if (depth > MAX_DEPTH) {
-    budget.truncated = true;
-    return "ok";
-  }
   if (skippedOnImport(path.basename(abs))) return "ok";
 
   let st;
   try {
     st = await fs.lstat(abs);
   } catch (error) {
-    if (depth === 0) return { unreadable: blockReason(error) };
+    if (dropped) return { unreadable: blockReason(error) };
     block(budget, relative, blockReason(error));
     return "ok";
   }
   if (st.isSymbolicLink()) {
-    if (depth === 0) block(budget, relative, "link");
+    if (dropped) block(budget, relative, "link");
     return "ok";
   }
 
   if (st.isDirectory()) {
-    if (
-      !statListFitsInFreeMemory(budget.retainedBytes, 0, freeMemoryBytes(), memoryCeilingBytes())
-    ) {
+    if (!canAppendStat(budget, relative, "")) {
       budget.truncated = true;
       return "stop";
     }
@@ -241,11 +236,13 @@ async function walkDroppedStats(
       block(budget, relative, blockReason(error));
       return "ok";
     }
+    budget.folders.push(relative);
+    budget.retainedBytes += statEntryBytes(relative, "");
     for (const name of names) {
       const status = await walkDroppedStats(
         path.join(abs, name),
         path.posix.join(relative, name),
-        depth + 1,
+        false,
         budget,
       );
       if (status === "stop") return status;
@@ -263,12 +260,11 @@ async function walkDroppedStats(
     block(budget, relative, blockReason(error));
     return "ok";
   }
-  const relativePath = relative.replace(/\\/g, "/");
-  if (!canAppendStat(budget, relativePath, abs)) {
+  if (!canAppendStat(budget, relative, abs)) {
     budget.truncated = true;
     return "stop";
   }
-  budget.files.push({ relativePath, osPath: abs, size: st.size });
-  budget.retainedBytes += statEntryBytes(relativePath, abs);
+  budget.files.push({ relativePath: relative, osPath: abs, size: st.size });
+  budget.retainedBytes += statEntryBytes(relative, abs);
   return "ok";
 }

@@ -18,6 +18,7 @@ import { useTranslation } from "@/i18n";
 import { isTriggerOccluded, placeAnchoredMenu } from "@upriv/shared";
 import { useDropdownOverlay } from "./DropdownOverlayHost";
 import { ScrimDismiss } from "./ScrimDismiss";
+import { settledHeight } from "./settledHeight";
 
 export type SelectOptionTone = "default" | "muted" | "danger";
 
@@ -343,7 +344,7 @@ export function Select<T extends string | number>({
                   style={styles.menu}
                   onLayout={(event) => {
                     const next = Math.round(event.nativeEvent.layout.height);
-                    if (next > 0) setContentH((current) => (current === next ? current : next));
+                    if (next > 0) setContentH((current) => settledHeight(current, next));
                   }}
                 >
                   {options.map((opt) => (

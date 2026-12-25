@@ -68,7 +68,7 @@ describe("fileManagerReducer workspace", () => {
     const next = fileManagerReducer(state, {
       type: "workspace",
       vaultId: "work",
-      action: { type: "set_editor_draft", path: "/a.md", content: "a" },
+      action: { type: "set_editor_draft", path: "/a.md", content: "a", base: "" },
     });
     expect(next.entries.notes).toBe(state.entries.notes);
     expect(next.entries.work).not.toBe(state.entries.work);
@@ -101,7 +101,7 @@ describe("fileManagerShell", () => {
     const typed = fileManagerReducer(opened, {
       type: "workspace",
       vaultId: "notes",
-      action: { type: "set_editor_draft", path: "/a.md", content: "a" },
+      action: { type: "set_editor_draft", path: "/a.md", content: "a", base: "" },
     });
     expect(sameFileManagerShell(fileManagerShell(opened), fileManagerShell(typed))).toBe(true);
 

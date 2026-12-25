@@ -13,6 +13,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
+use crate::folder_probe::{room_for, FolderState};
 use crate::host_fs::HostFsQuery;
 use crate::paths::DataFolder;
 use crate::runtime_state::UnfinishedWork;
@@ -186,9 +187,14 @@ impl NumberedExportTarget {
         self.name.stem(self.number)
     }
 
+    /// [`require_export_room`] in the chosen folder.
+    pub(super) fn require_room(&self, bytes: u64) -> Result<()> {
+        require_export_room(&self.dir, bytes)
+    }
+
     /// Write the export into its partial with `write`, then move it to its
     /// free name. The partial is recorded as `work` before its first byte
-    /// ([`record_file`]). On any failure it is removed; a failure after a
+    /// ([`reserve_file`]). On any failure it is removed; a failure after a
     /// stop reads as the stop.
     pub(super) fn write(
         &self,
@@ -246,7 +252,25 @@ impl NumberedExportTarget {
         if partial_gone {
             forget_file(root, &record);
         }
-        installed.map_err(|error| unreachable_folder_as_io(error, root))
+        installed.map_err(|error| unreachable_folder_as_io(no_room(error), root))
+    }
+}
+
+/// Refuse a file of `bytes` that `dir` has no room for, before its first byte.
+pub(super) fn require_export_room(dir: &Path, bytes: u64) -> Result<()> {
+    match room_for(dir, bytes) {
+        FolderState::NoRoom => Err(UprivError::ExportSpaceShort),
+        FolderState::FileTooLarge => Err(UprivError::ExportFileTooLarge),
+        _ => Ok(()),
+    }
+}
+
+/// A write the drive had no room for, by its reason; any other error as it is.
+pub(super) fn no_room(error: UprivError) -> UprivError {
+    match FolderState::of_failure(&error) {
+        FolderState::NoRoom => UprivError::ExportSpaceShort,
+        FolderState::FileTooLarge => UprivError::ExportFileTooLarge,
+        _ => error,
     }
 }
 

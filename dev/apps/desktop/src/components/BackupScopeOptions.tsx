@@ -25,76 +25,58 @@ export function BackupScopeOptions({
 }) {
   const { t } = useTranslation();
   const groupName = useId();
-  const {
-    selected,
-    missing,
-    accepted,
-    toggle,
-    refresh,
-    label,
-    rows,
-    details,
-    labels,
-    expanded,
-    expand,
-    empty,
-    failed,
-    canExpand,
-  } = useBackupScopeOptions(
-    useBackupService().preview,
-    target,
-    whole,
-    scope,
-    onChange,
-    t,
-    onBlocked,
-  );
+  const { selected, toggle, refresh, option, details, labels, expanded, expand, empty } =
+    useBackupScopeOptions(useBackupService().preview, target, whole, scope, onChange, t, onBlocked);
   return (
     <SettingsField label={t("modal.backup.title")}>
       <div role="radiogroup" aria-label={t("modal.backup.title")} className="grid gap-2">
-        {(["none", "in_use", "all"] as const).map((value) => (
-          <PolicyRadioOption
-            key={value}
-            groupName={groupName}
-            value={value}
-            checked={selected === value}
-            disabled={!!disabled || empty(value)}
-            title={labels[value]}
-            description={details(value)}
-            footer={
-              selected === value && value !== "none" && (failed || rows.length > 0) ? (
-                <div className="grid gap-2">
-                  {missing || failed ? (
-                    <>
-                      {!failed && (
-                        <SwitchRow
-                          label={t("backup.scope.partial")}
-                          checked={accepted}
-                          onChange={toggle}
-                        />
-                      )}
+        {(["none", "in_use", "all"] as const).map((value) => {
+          const shown = option(value);
+          return (
+            <PolicyRadioOption
+              key={value}
+              groupName={groupName}
+              value={value}
+              checked={selected === value}
+              disabled={!!disabled || empty(value)}
+              attention={shown?.attention}
+              title={labels[value]}
+              description={details(value)}
+              footer={
+                shown && (shown.retry || shown.expandLabel) ? (
+                  <div className="grid gap-2">
+                    {shown.partial ? (
+                      <SwitchRow
+                        label={t("backup.scope.partial")}
+                        checked={shown.partial.accepted}
+                        onChange={toggle}
+                      />
+                    ) : null}
+                    {shown.retry ? (
                       <Button type="button" variant="secondary" onClick={refresh}>
                         {t("action.retry")}
                       </Button>
-                    </>
-                  ) : null}
-                  {canExpand && (whole || value === "all") ? (
-                    <Button type="button" variant="ghost" onClick={() => expand(!expanded)}>
-                      {label}
-                    </Button>
-                  ) : null}
-                  {expanded ? (
-                    <p className="whitespace-pre-line break-all text-xs">{rows.join("\n")}</p>
-                  ) : null}
-                </div>
-              ) : undefined
-            }
-            onSelect={() => {
-              onChange(value);
-              expand(false);
-            }}
-          />
-        ))}
+                    ) : null}
+                    {shown.expandLabel ? (
+                      <Button type="button" variant="ghost" onClick={() => expand(!expanded)}>
+                        {shown.expandLabel}
+                      </Button>
+                    ) : null}
+                    {shown.lines ? (
+                      <p className="whitespace-pre-line break-all text-xs">
+                        {shown.lines.join("\n")}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : undefined
+              }
+              onSelect={() => {
+                onChange(value);
+                expand(false);
+              }}
+            />
+          );
+        })}
       </div>
     </SettingsField>
   );

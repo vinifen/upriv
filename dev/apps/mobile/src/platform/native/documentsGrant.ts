@@ -1,3 +1,5 @@
+import { joinFolder } from "@upriv/shared";
+
 /**
  * `ACTION_OPEN_DOCUMENT_TREE` result ids.
  *
@@ -25,6 +27,14 @@ function safTreeDocumentId(uri: string): string | null {
 export function isAndroidSharedDocumentsRoot(uri: string): boolean {
   const id = safTreeDocumentId(uri)?.replace(/\/+$/, "");
   return id === "primary:Documents" || id === "home:Documents";
+}
+
+/**
+ * Where the data folder a granted tree serves is: the `Upriv` folder inside
+ * Documents, or the granted folder itself.
+ */
+export function dataFolderAddress(tree: string): string {
+  return isAndroidSharedDocumentsRoot(tree) ? joinFolder("android", tree, "Upriv") : tree;
 }
 
 /** `Documents/Upriv` (or the secondary-user `home:Documents/Upriv`). */

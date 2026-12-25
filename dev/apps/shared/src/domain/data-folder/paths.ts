@@ -1,4 +1,4 @@
-import { SHARED_BACKUPS_CONTAINER } from "../folder-lists/types";
+import { folderShownName } from "../folder-lists/paths";
 import type { DataFolderResolveResult } from "./types";
 
 /**
@@ -32,10 +32,9 @@ function trimRootBase(rootBase: string): string {
 }
 
 /**
- * Location the system file manager opens for `<inside>` of a data folder,
- * beside `.upriv`. A storage-access tree has no filesystem path, so it is the
- * logical path under {@link SAF_DATA_FOLDER}, which the app maps to that
- * tree's document.
+ * Location the system file manager opens for `<inside>` of a data folder. A
+ * storage-access tree has no filesystem path, so it is the logical path under
+ * {@link SAF_DATA_FOLDER}, which the app maps to that tree's document.
  */
 export function dataFolderOpenPath(rootBase: string, inside: string): string {
   const base = trimRootBase(rootBase);
@@ -43,34 +42,11 @@ export function dataFolderOpenPath(rootBase: string, inside: string): string {
   return `${isSafContentUri(base) ? SAF_DATA_FOLDER : base}/${inside}`;
 }
 
-/** Location the system file manager opens for `.upriv/<inside>` of a data folder. */
-export function dataFolderUprivOpenPath(rootBase: string, inside: string): string {
-  return dataFolderOpenPath(rootBase, `.upriv/${inside}`);
-}
-
-/** `{data folder}/.upriv/logs` — session logs live under the marker, not beside it. */
-export function dataFolderLogsDisplayPath(rootBase: string): string {
-  const base = trimRootBase(rootBase);
-  if (!base) return "";
-  if (isSafContentUri(base)) return `${base} · .upriv/logs`;
-  return `${base}/.upriv/logs`;
-}
-
 /**
- * Diagnostic paths for Vault Info: `{root}/.upriv/vaults/<id>/store/` and
- * the Data folder choice's backups beside `.upriv`,
- * `{root}/upriv-backups/<id>/`. SAF `content://` URIs are not joined as
- * filesystem paths — Info shows the tree URI plus the logical leaf.
+ * `<inside>` of a data folder as Info names it. A storage-access folder reads
+ * as where it is (`Documents/Upriv/.upriv/logs`).
  */
-export function vaultStoreDisplayPaths(
-  rootBase: string,
-  vaultId: string,
-): { storePath: string; backupsPath: string } {
+export function dataFolderShownPath(rootBase: string, inside: string): string {
   const base = trimRootBase(rootBase);
-  const store = `.upriv/vaults/${vaultId}/store`;
-  const backups = `${SHARED_BACKUPS_CONTAINER}/${vaultId}`;
-  if (isSafContentUri(base)) {
-    return { storePath: `${base} · ${store}`, backupsPath: `${base} · ${backups}` };
-  }
-  return { storePath: `${base}/${store}/`, backupsPath: `${base}/${backups}/` };
+  return base ? `${folderShownName(base)}/${inside}` : "";
 }

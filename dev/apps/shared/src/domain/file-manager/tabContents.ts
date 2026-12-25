@@ -3,7 +3,7 @@ import type { VaultWorkspaceState } from "./workspaceTypes";
 
 /**
  * What the editor holds for one open tab, read at tree revision `revision`.
- * `text` is the file's text, or a data URL for an image.
+ * `text` is the file's text as the editor holds it, or a data URL for an image.
  */
 export type TabContent =
   | { state: "loaded"; text: string; revision: number }
@@ -14,6 +14,8 @@ export type TabContent =
   | { state: "ranged"; size: number; stamp: string; revision: number }
   /** `problem` when core found the file's data missing or damaged. */
   | { state: "failed"; revision: number; problem?: FileProblem }
+  /** Not UTF-8 text, so the editor shows no text for it. */
+  | { state: "not_text"; revision: number }
   /** Over the preview cap or free RAM. Kept until the tab closes, so it is not read again. */
   | { state: "too_large"; revision: number };
 
@@ -122,9 +124,9 @@ export function withSavedDrafts(
   for (const [path, draft] of Object.entries(workspace.editorDrafts)) {
     if (dirty.has(path)) continue;
     const current = contents[path];
-    if (current?.state !== "loaded" || current.text === draft) continue;
+    if (current?.state !== "loaded" || current.text === draft.text) continue;
     next ??= { ...contents };
-    next[path] = { ...current, text: draft };
+    next[path] = { ...current, text: draft.text };
   }
   return next ?? contents;
 }

@@ -99,9 +99,9 @@ describe("useVaultInfoData", () => {
     expect(result.current.snapshot?.paths).toBeNull();
     expect(result.current.snapshot?.backupSections).toBeNull();
     expect(result.current.snapshot?.unlockedFolder).toBeNull();
-    expect(result.current.snapshot?.runtime.storeBytes).toBe("measuring");
-    expect(result.current.snapshot?.runtime.unclaimedBytes).toBe("measuring");
-    expect(result.current.snapshot?.runtime.filesBytes).toBe("measuring");
+    expect(result.current.snapshot?.sizes.storeBytes).toBe("measuring");
+    expect(result.current.snapshot?.sizes.unclaimedBytes).toBe("measuring");
+    expect(result.current.snapshot?.sizes.filesBytes).toBe("measuring");
   });
 
   it("fills the settings and the data folder's paths each as it lands", async () => {
@@ -138,7 +138,7 @@ describe("useVaultInfoData", () => {
     const listing = dataFolderListing([backup]);
     await act(async () => backups.resolve(listing));
     expect(result.current.snapshot?.backupSections).toEqual(listing.sections);
-    expect(result.current.snapshot?.runtime.storeBytes).toBe("measuring");
+    expect(result.current.snapshot?.sizes.storeBytes).toBe("measuring");
 
     const folder: UnlockedFolderInfo = {
       choice: { kind: "fixed", choice: "inherit" },
@@ -148,7 +148,7 @@ describe("useVaultInfoData", () => {
     await act(async () => unlocked.resolve(folder));
     expect(result.current.snapshot?.unlockedFolder).toEqual(folder);
 
-    expect(result.current.snapshot?.runtime.erasing).toBe("measuring");
+    expect(result.current.snapshot?.sizes.erasing).toBe("measuring");
     await act(async () =>
       diskUsage.resolve({
         storeBytes: 2048,
@@ -157,10 +157,10 @@ describe("useVaultInfoData", () => {
         erasing: { items: 2, bytes: 300 },
       }),
     );
-    expect(result.current.snapshot?.runtime.storeBytes).toBe(2048);
-    expect(result.current.snapshot?.runtime.unclaimedBytes).toBe(64);
-    expect(result.current.snapshot?.runtime.filesBytes).toBe(1500);
-    expect(result.current.snapshot?.runtime.erasing).toEqual({ items: 2, bytes: 300 });
+    expect(result.current.snapshot?.sizes.storeBytes).toBe(2048);
+    expect(result.current.snapshot?.sizes.unclaimedBytes).toBe(64);
+    expect(result.current.snapshot?.sizes.filesBytes).toBe(1500);
+    expect(result.current.snapshot?.sizes.erasing).toEqual({ items: 2, bytes: 300 });
   });
 
   it("lists the vault's files renamed aside on its own, a failure as a dash", async () => {

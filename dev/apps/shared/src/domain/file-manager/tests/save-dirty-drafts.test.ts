@@ -1,147 +1,225 @@
 import { describe, expect, it } from "vitest";
-import { createDefaultWorkspaceState, type VaultWorkspaceState } from "../workspaceTypes";
+import { editorText } from "../lineEndings";
+import { FileNotTextError, FilePreviewTooLargeError } from "../previewErrors";
 import {
-  MAX_DIRTY_DRAFT_SAVE_PASSES,
+  draftSaveErrorText,
+  MAX_DRAFT_SAVE_PASSES,
   saveDirtyVaultDrafts,
-  type DirtyDraftVault,
+  saveDraft,
 } from "../saveDirtyDrafts";
+import { vaultWorkspaceReducer } from "../workspaceReducer";
+import { createDefaultWorkspaceState, type VaultWorkspaceState } from "../workspaceTypes";
 
-function vault(id: string, workspace: VaultWorkspaceState): DirtyDraftVault {
-  return { vaultId: id, workspace };
-}
-
-function withDraft(path: string, content: string): VaultWorkspaceState {
-  return {
-    ...createDefaultWorkspaceState(),
-    dirtyPaths: [path],
-    editorDrafts: { [path]: content },
-  };
-}
-
-describe("saveDirtyVaultDrafts", () => {
-  it("writes each dirty draft once and marks that text saved", async () => {
-    const notes = withDraft("/a.md", "a");
-    const work = withDraft("/b.md", "b");
-    const saved: string[] = [];
-    const written: string[] = [];
-
-    const status = await saveDirtyVaultDrafts({
-      readVaults: () => [vault("notes", notes), vault("work", work)],
-      writeFile: async (vaultId, path, content) => {
+/** Vaults whose files and workspaces answer as the app's do. */
+function vaults(files: Record<string, Record<string, string | Error>>) {
+  const workspaces: Record<string, VaultWorkspaceState> = {};
+  for (const id of Object.keys(files)) workspaces[id] = createDefaultWorkspaceState();
+  const written: string[] = [];
+  const world = {
+    files,
+    workspaces,
+    written,
+    cancelled: false,
+    /** Runs while a write is on its way. */
+    duringWrite: (_vaultId: string, _path: string): void => undefined,
+    type(vaultId: string, path: string, text: string) {
+      const stored = files[vaultId]![path];
+      workspaces[vaultId] = vaultWorkspaceReducer(workspaces[vaultId]!, {
+        type: "set_editor_draft",
+        path,
+        content: text,
+        base: typeof stored === "string" ? editorText(stored) : "",
+      });
+    },
+    saver: {
+      readFile: async (vaultId: string, path: string) => {
+        const stored = files[vaultId]![path];
+        if (stored instanceof Error) throw stored;
+        return stored === undefined ? null : { content: stored, language: "markdown" as const };
+      },
+      writeFile: async (vaultId: string, path: string, content: string) => {
+        files[vaultId]![path] = content;
         written.push(`${vaultId}:${path}:${content}`);
+        world.duringWrite(vaultId, path);
       },
-      markSaved: (vaultId, path, content) => {
-        saved.push(`${vaultId}:${path}:${content}`);
+      workspaceOf: (vaultId: string) => workspaces[vaultId] ?? null,
+      markSaved: (vaultId: string, path: string, content: string) => {
+        workspaces[vaultId] = vaultWorkspaceReducer(workspaces[vaultId]!, {
+          type: "mark_saved",
+          path,
+          content,
+        });
       },
-      isCancelled: () => false,
-    });
+      isCancelled: () => world.cancelled,
+    },
+  };
+  return world;
+}
 
-    expect(status).toBe("saved");
-    expect(written).toEqual(["notes:/a.md:a", "work:/b.md:b"]);
-    expect(saved).toEqual(written);
+describe("saveDraft", () => {
+  it("writes the draft over the text it began from", async () => {
+    const world = vaults({ notes: { "/a.md": "one" } });
+    world.type("notes", "/a.md", "two");
+
+    expect(await saveDraft(world.saver, "notes", "/a.md")).toBe("saved");
+    expect(world.files.notes!["/a.md"]).toBe("two");
+    expect(world.workspaces.notes!.dirtyPaths).toEqual([]);
   });
 
-  it("stores a keystroke that landed during the write before reporting saved", async () => {
-    let content = "a";
-    const saved: string[] = [];
+  it("keeps the line ending of the file", async () => {
+    const world = vaults({ notes: { "/w.txt": "a\r\nb\r\n", "/m.txt": "a\rb\r" } });
+    world.type("notes", "/w.txt", "a\nb\nc\n");
+    world.type("notes", "/m.txt", "a\nb\nc\n");
 
-    const status = await saveDirtyVaultDrafts({
-      readVaults: () => [vault("notes", withDraft("/a.md", content))],
-      writeFile: async (_vaultId, _path, text) => {
-        if (text === "a") content = "ab";
-      },
-      markSaved: (_vaultId, _path, text) => {
-        saved.push(text);
-      },
-      isCancelled: () => false,
-    });
-
-    expect(status).toBe("saved");
-    expect(saved).toEqual(["ab"]);
+    expect(await saveDraft(world.saver, "notes", "/w.txt")).toBe("saved");
+    expect(await saveDraft(world.saver, "notes", "/m.txt")).toBe("saved");
+    expect(world.files.notes).toEqual({ "/w.txt": "a\r\nb\r\nc\r\n", "/m.txt": "a\rb\rc\r" });
   });
 
-  it("does not loop when the dirty flag is still set for text already stored", async () => {
-    let writes = 0;
-    const status = await saveDirtyVaultDrafts({
-      readVaults: () => [vault("notes", withDraft("/a.md", "a"))],
-      writeFile: async () => {
-        writes += 1;
-      },
-      markSaved: () => undefined,
-      isCancelled: () => false,
-    });
+  it("leaves a file another app wrote since the draft began", async () => {
+    const world = vaults({ notes: { "/a.md": "one" } });
+    world.type("notes", "/a.md", "mine");
+    world.files.notes!["/a.md"] = "theirs";
 
-    expect(status).toBe("saved");
-    expect(writes).toBe(1);
+    expect(await saveDraft(world.saver, "notes", "/a.md")).toBe("changed");
+    expect(world.files.notes!["/a.md"]).toBe("theirs");
+    expect(world.workspaces.notes!.dirtyPaths).toEqual(["/a.md"]);
+
+    expect(await saveDraft(world.saver, "notes", "/a.md", true)).toBe("saved");
+    expect(world.files.notes!["/a.md"]).toBe("mine");
   });
 
-  it("stops when a dirty path has no draft and does not write later vaults", async () => {
-    const written: string[] = [];
-    const missing: VaultWorkspaceState = {
-      ...createDefaultWorkspaceState(),
-      dirtyPaths: ["/gone.md"],
-      editorDrafts: {},
+  it("leaves a file that is no text the editor can show", async () => {
+    for (const error of [new FileNotTextError(), new FilePreviewTooLargeError()]) {
+      const world = vaults({ notes: { "/a.md": "one" } });
+      world.type("notes", "/a.md", "mine");
+      world.files.notes!["/a.md"] = error;
+      expect(await saveDraft(world.saver, "notes", "/a.md")).toBe("changed");
+      expect(world.written).toEqual([]);
+    }
+  });
+
+  it("writes nothing over a file that does not read", async () => {
+    const world = vaults({ notes: { "/a.md": "one" } });
+    world.type("notes", "/a.md", "mine");
+    world.files.notes!["/a.md"] = new Error("disk");
+
+    expect(await saveDraft(world.saver, "notes", "/a.md", true)).toBe("unread");
+    expect(world.written).toEqual([]);
+  });
+
+  it("writes a file deleted while it was edited, and skips one that already holds the draft", async () => {
+    const world = vaults({ notes: { "/gone.md": "one", "/same.md": "one" } });
+    world.type("notes", "/gone.md", "mine");
+    world.type("notes", "/same.md", "both");
+    delete world.files.notes!["/gone.md"];
+    world.files.notes!["/same.md"] = "both";
+
+    expect(await saveDraft(world.saver, "notes", "/gone.md")).toBe("saved");
+    expect(await saveDraft(world.saver, "notes", "/same.md")).toBe("saved");
+    expect(world.written).toEqual(["notes:/gone.md:mine"]);
+    expect(world.workspaces.notes!.dirtyPaths).toEqual([]);
+  });
+
+  it("stores what was typed during the write", async () => {
+    const world = vaults({ notes: { "/a.md": "" } });
+    world.type("notes", "/a.md", "a");
+    world.duringWrite = () => {
+      if (world.written.length === 1) world.type("notes", "/a.md", "ab");
     };
 
-    const status = await saveDirtyVaultDrafts({
-      readVaults: () => [vault("notes", missing), vault("work", withDraft("/b.md", "b"))],
-      writeFile: async (vaultId) => {
-        written.push(vaultId);
-      },
-      markSaved: () => undefined,
-      isCancelled: () => false,
-    });
-
-    expect(status).toBe("missing_draft");
-    expect(written).toEqual([]);
+    expect(await saveDraft(world.saver, "notes", "/a.md")).toBe("saved");
+    expect(world.written).toEqual(["notes:/a.md:a", "notes:/a.md:ab"]);
+    expect(world.workspaces.notes!.dirtyPaths).toEqual([]);
   });
 
-  it("returns failed when a write throws and does not mark that path saved", async () => {
-    const saved: string[] = [];
-    const status = await saveDirtyVaultDrafts({
-      readVaults: () => [vault("notes", withDraft("/a.md", "a"))],
-      writeFile: async () => {
-        throw new Error("disk");
-      },
-      markSaved: () => {
-        saved.push("saved");
-      },
-      isCancelled: () => false,
-    });
+  it("asks again about a version written after the answer", async () => {
+    const world = vaults({ notes: { "/a.md": "one" } });
+    world.type("notes", "/a.md", "mine");
+    world.files.notes!["/a.md"] = "theirs";
+    world.duringWrite = () => {
+      world.type("notes", "/a.md", "mine and more");
+      world.files.notes!["/a.md"] = "theirs again";
+    };
 
-    expect(status).toBe("failed");
-    expect(saved).toEqual([]);
+    expect(await saveDraft(world.saver, "notes", "/a.md", true)).toBe("changed");
+    expect(world.files.notes!["/a.md"]).toBe("theirs again");
   });
 
-  it("returns cancelled without closing over a newer pass", async () => {
-    let writes = 0;
-    const status = await saveDirtyVaultDrafts({
-      readVaults: () => [vault("notes", withDraft("/a.md", "a"))],
-      writeFile: async () => {
-        writes += 1;
-      },
-      markSaved: () => undefined,
-      isCancelled: () => writes > 0,
-    });
+  it("fails when the text keeps changing past the pass limit", async () => {
+    const world = vaults({ notes: { "/a.md": "" } });
+    let text = "a";
+    world.type("notes", "/a.md", text);
+    world.duringWrite = () => {
+      text += "x";
+      world.type("notes", "/a.md", text);
+    };
 
-    expect(status).toBe("cancelled");
-    expect(writes).toBe(1);
+    expect(await saveDraft(world.saver, "notes", "/a.md")).toBe("failed");
+    expect(world.written).toHaveLength(MAX_DRAFT_SAVE_PASSES);
+  });
+});
+
+describe("draftSaveErrorText", () => {
+  it.each([
+    ["changed", "modal.file_manager.changed.before_lock"],
+    ["unread", "modal.file_manager.unsaved.unread"],
+    ["failed", "modal.file_manager.unsaved.failed"],
+  ] as const)("names the file of a draft that is %s", (status, key) => {
+    const text = draftSaveErrorText(
+      { status, vaultId: "notes", path: "/docs/a.md" },
+      (asked, params) => `${asked} ${params?.name}`,
+    );
+    expect(text).toBe(`${key} a.md`);
+  });
+});
+
+describe("saveDirtyVaultDrafts", () => {
+  it("writes every draft of the vaults once", async () => {
+    const world = vaults({ notes: { "/a.md": "" }, work: { "/b.md": "" }, other: { "/c.md": "" } });
+    world.type("notes", "/a.md", "a");
+    world.type("work", "/b.md", "b");
+    world.type("other", "/c.md", "c");
+
+    expect(await saveDirtyVaultDrafts(world.saver, ["notes", "work"])).toEqual({ status: "saved" });
+    expect(world.written).toEqual(["notes:/a.md:a", "work:/b.md:b"]);
   });
 
-  it("fails closed when drafts keep changing past the pass limit", async () => {
-    let content = "a";
-    let writes = 0;
-    const status = await saveDirtyVaultDrafts({
-      readVaults: () => [vault("notes", withDraft("/a.md", content))],
-      writeFile: async () => {
-        writes += 1;
-        content += "x";
-      },
-      markSaved: () => undefined,
-      isCancelled: () => false,
-    });
+  it("writes a draft typed into while another file was being written", async () => {
+    const world = vaults({ notes: { "/a.md": "", "/b.md": "" } });
+    world.type("notes", "/a.md", "a");
+    world.type("notes", "/b.md", "b");
+    world.duringWrite = (_vaultId, path) => {
+      if (path === "/b.md" && world.written.length === 2) world.type("notes", "/a.md", "aa");
+    };
 
-    expect(status).toBe("failed");
-    expect(writes).toBe(MAX_DIRTY_DRAFT_SAVE_PASSES);
+    expect(await saveDirtyVaultDrafts(world.saver, ["notes"])).toEqual({ status: "saved" });
+    expect(world.files.notes).toEqual({ "/a.md": "aa", "/b.md": "b" });
+  });
+
+  it("stops at the first file that does not save, and names it", async () => {
+    const world = vaults({ notes: { "/a.md": "" }, work: { "/b.md": "" } });
+    world.type("notes", "/a.md", "a");
+    world.type("work", "/b.md", "b");
+    world.files.notes!["/a.md"] = "theirs";
+
+    expect(await saveDirtyVaultDrafts(world.saver, ["notes", "work"])).toEqual({
+      status: "changed",
+      vaultId: "notes",
+      path: "/a.md",
+    });
+    expect(world.written).toEqual([]);
+  });
+
+  it("writes nothing more once it is cancelled", async () => {
+    const world = vaults({ notes: { "/a.md": "", "/b.md": "" } });
+    world.type("notes", "/a.md", "a");
+    world.type("notes", "/b.md", "b");
+    world.duringWrite = () => {
+      world.cancelled = true;
+    };
+
+    expect(await saveDirtyVaultDrafts(world.saver, ["notes"])).toEqual({ status: "cancelled" });
+    expect(world.written).toEqual(["notes:/a.md:a"]);
   });
 });

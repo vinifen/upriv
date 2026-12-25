@@ -4,32 +4,13 @@ import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import { importLogicalFiles } from "../importLogicalFiles";
 import { desktopImportsAtOnce, phoneImportsAtOnce } from "../importsAtOnce";
 
-describe("importLogicalFiles", () => {
-  it("imports PDFs and notes through importFile when there is no byte importer", async () => {
-    const imported: string[] = [];
-    const result = await importLogicalFiles(
-      [
-        { name: "doc.pdf", relativePath: "doc.pdf" },
-        { name: "note.md", relativePath: "note.md" },
-      ],
-      {
-        vaultId: "v",
-        parentPath: "/",
-        readContent: async (file) => `body:${file.name}`,
-        ensureFolder: () => "/",
-        importFile: (_id, parent, name, content) => {
-          imported.push(`${parent}/${name}:${content}`);
-          return `/${name}`;
-        },
-      },
-    );
-    expect(result.importedPaths).toEqual(["/doc.pdf", "/note.md"]);
-    expect(result.skippedUnsupported).toBe(0);
-    expect(imported).toEqual(["//doc.pdf:body:doc.pdf", "//note.md:body:note.md"]);
-  });
+/** Core could not read the file on its way in. */
+function unreadable(): RpcError {
+  return new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "no", { reason: "unreadable" });
+}
 
-  it("imports any type through importBinaryFile without reading as text", async () => {
-    const read: string[] = [];
+describe("importLogicalFiles", () => {
+  it("imports every type of file the same way", async () => {
     const binary: string[] = [];
     const result = await importLogicalFiles(
       [
@@ -43,19 +24,13 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async (file) => {
-          read.push(file.name);
-          return "nope";
-        },
         ensureFolder: () => "/",
-        importFile: () => "/should-not",
-        importBinaryFile: (_id, parent, name) => {
+        importFile: (_id, parent, name) => {
           binary.push(`${parent}/${name}`);
           return `/${name}`;
         },
       },
     );
-    expect(read).toEqual([]);
     expect(binary).toEqual([
       "//demo.mkv",
       "//pack.zip",
@@ -72,7 +47,6 @@ describe("importLogicalFiles", () => {
       "/song.mp3",
       "/note.txt",
     ]);
-    expect(result.skippedUnsupported).toBe(0);
   });
 
   it("notifies onImported after each stored path", async () => {
@@ -85,7 +59,6 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "x",
         ensureFolder: () => "/nested",
         importFile: (_id, parent, name) => `${parent === "/" ? "" : parent}/${name}`,
         onImported: (path, relativePath) => {
@@ -106,10 +79,8 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "x",
         ensureFolder: () => "/",
-        importFile: () => "/should-not",
-        importBinaryFile: (_id, _parent, name) => {
+        importFile: (_id, _parent, name) => {
           events.push(`write:${name}`);
           return `/${name}`;
         },
@@ -132,7 +103,6 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "x",
         ensureFolder: () => "/",
         importFile: (_id, _parent, name) => {
           if (name === "b.txt") throw new Error("write failed");
@@ -158,7 +128,6 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "x",
         ensureFolder: () => "/",
         importFile: (_id, _parent, name) => {
           written.push(name);
@@ -180,7 +149,6 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "x",
         ensureFolder: () => "/",
         importFile: (_id, _parent, name) => {
           if (name === "a.txt") {
@@ -201,7 +169,6 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "{}",
         ensureFolder: () => "/pack",
         importFile: (_id, parent, name) => {
           imported.push(`${parent}/${name}`);
@@ -225,7 +192,6 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "body",
         ensureFolder: (_id, parent, name) => `${parent === "/" ? "" : parent}/${name}`,
         importFile: (_id, parent, name) => {
           imported.push(`${parent}/${name}`);
@@ -235,7 +201,6 @@ describe("importLogicalFiles", () => {
     );
     expect(imported).toEqual(["/Notes/a.txt"]);
     expect(result.importedPaths).toEqual(["/Notes/a.txt"]);
-    expect(result.skippedUnsupported).toBe(0);
     expect(result.leftOut.count).toBe(0);
     expect(result.notReached).toBe(0);
   });
@@ -251,10 +216,8 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "",
         ensureFolder: (_id, _parent, name) => `/${name}`,
-        importFile: () => "/no",
-        importBinaryFile: async (_id, parent, name) => {
+        importFile: async (_id, parent, name) => {
           if (name === "lost*.txt") {
             throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "unreadable", {
               reason: "unreadable",
@@ -270,21 +233,6 @@ describe("importLogicalFiles", () => {
     expect(result.renamed).toBe(3);
   });
 
-  it("counts a thrown unsupported read as skip, not left out", async () => {
-    const result = await importLogicalFiles([{ name: "x.bin", relativePath: "x.bin" }], {
-      vaultId: "v",
-      parentPath: "/",
-      readContent: async () => {
-        throw new Error("unsupported");
-      },
-      ensureFolder: () => "/",
-      importFile: () => "/x.bin",
-    });
-    expect(result.importedPaths).toEqual([]);
-    expect(result.skippedUnsupported).toBe(1);
-    expect(result.leftOut.count).toBe(0);
-  });
-
   it("leaves out a file whose read fails and imports the rest", async () => {
     const result = await importLogicalFiles(
       [
@@ -294,12 +242,11 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async (file) => {
-          if (file.name === "a.txt") throw new Error("read failed");
-          return "body";
-        },
         ensureFolder: () => "/pack",
-        importFile: (_id, parent, name) => `${parent}/${name}`,
+        importFile: (_id, parent, name) => {
+          if (name === "a.txt") throw unreadable();
+          return `${parent}/${name}`;
+        },
       },
     );
     expect(result.importedPaths).toEqual(["/pack/b.txt"]);
@@ -325,11 +272,9 @@ describe("importLogicalFiles", () => {
         {
           vaultId: "v",
           parentPath: "/",
-          readContent: async () => "",
           ensureFolder: () => "/pack",
-          importFile: () => null,
           importsAtOnce,
-          importBinaryFile: async (_id, parent, name) => {
+          importFile: async (_id, parent, name) => {
             tries.push(name);
             if (name === "b.txt") {
               throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "no", {
@@ -362,10 +307,8 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "",
         ensureFolder: () => "/",
-        importFile: () => null,
-        importBinaryFile: async (_id, _parent, name) => {
+        importFile: async (_id, _parent, name) => {
           if (name === "a.txt" && held) {
             // Another program lets go of it once the rest is in.
             held = false;
@@ -390,11 +333,9 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "",
         ensureFolder: async (_id, parent, name) =>
           parent === "/" ? `/${name}` : `${parent}/${name}`,
-        importFile: () => null,
-        importBinaryFile: async (_id, parent, name) => {
+        importFile: async (_id, parent, name) => {
           if (parent === "/Trip/day0") {
             throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "no", {
               reason: "permission",
@@ -418,10 +359,8 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "",
         ensureFolder: () => "/",
-        importFile: () => null,
-        importBinaryFile: async (_id, _parent, name) => {
+        importFile: async (_id, _parent, name) => {
           started.push(name);
           if (name === "b.txt") throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_GONE, "gone");
           return `/${name}`;
@@ -441,10 +380,8 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "",
         ensureFolder: () => "/",
-        importFile: () => null,
-        importBinaryFile: async (_id, _parent, name) => {
+        importFile: async (_id, _parent, name) => {
           if (name === "a.txt") return "/a.txt";
           answers = false;
           throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "gone", {
@@ -469,7 +406,6 @@ describe("importLogicalFiles", () => {
       {
         vaultId: "v",
         parentPath: "/",
-        readContent: async () => "body",
         ensureFolder: async () => {
           throw new Error("timeout");
         },
@@ -484,11 +420,10 @@ describe("importLogicalFiles", () => {
     expect(imported).toEqual([]);
   });
 
-  it("treats a thrown importFile as import_write_failed, not a skip toast", async () => {
+  it("ends the batch at a file the vault refuses", async () => {
     const result = await importLogicalFiles([{ name: "a.txt", relativePath: "a.txt" }], {
       vaultId: "v",
       parentPath: "/",
-      readContent: async () => "body",
       ensureFolder: () => "/",
       importFile: async () => {
         throw new Error("write failed");
@@ -509,10 +444,8 @@ describe("importLogicalFiles", () => {
         vaultId: "v",
         parentPath: "/",
         importsAtOnce: 2,
-        readContent: async () => "",
         ensureFolder: () => "/",
-        importFile: () => "/no",
-        importBinaryFile: (_id, _parent, name) =>
+        importFile: (_id, _parent, name) =>
           new Promise((resolve) => {
             running += 1;
             maxRunning = Math.max(maxRunning, running);
@@ -549,10 +482,8 @@ describe("importLogicalFiles", () => {
         vaultId: "v",
         parentPath: "/",
         importsAtOnce: 2,
-        readContent: async () => "",
         ensureFolder: () => "/",
-        importFile: () => "/no",
-        importBinaryFile: async (_id, _parent, name) => {
+        importFile: async (_id, _parent, name) => {
           started.push(name);
           if (name === "a.txt") {
             await holdFailure;
@@ -581,10 +512,8 @@ describe("importLogicalFiles", () => {
         parentPath: "/",
         importsAtOnce: 2,
         signal: abort.signal,
-        readContent: async () => "",
         ensureFolder: () => "/",
-        importFile: () => "/no",
-        importBinaryFile: async (_id, _parent, name) => {
+        importFile: async (_id, _parent, name) => {
           started.push(name);
           if (name === "a.txt") abort.abort();
           return `/${name}`;
@@ -605,16 +534,13 @@ describe("importLogicalFiles", () => {
         vaultId: "v",
         parentPath: "/",
         signal: abort.signal,
-        readContent: async (file) => {
-          reads += 1;
-          if (file.name === "a.txt") {
-            abort.abort();
-            throw new Error("denied");
-          }
-          return "b";
-        },
         ensureFolder: () => "/",
-        importFile: async (_id, _parent, name) => `/${name}`,
+        importFile: async () => {
+          reads += 1;
+          throw unreadable();
+        },
+        // The person stops while the first file is named as left out.
+        onImportDropped: () => abort.abort(),
       },
     );
     expect(reads).toBe(1);
@@ -641,13 +567,11 @@ describe("importLogicalFiles folders", () => {
       vaultId: "v",
       parentPath: "/",
       importsAtOnce: atOnce,
-      readContent: async () => "",
       ensureFolder: async (_id, parent, name) => {
         ensured.push(`${parent}|${name}`);
         return parent === "/" ? `/${name}` : `${parent}/${name}`;
       },
-      importFile: () => "/no",
-      importBinaryFile: async (_id, parent, name) => {
+      importFile: async (_id, parent, name) => {
         written.push(`${parent}/${name}`);
         return `${parent}/${name}`;
       },
@@ -666,15 +590,13 @@ describe("importLogicalFiles folders", () => {
         vaultId: "v",
         parentPath: "/",
         importsAtOnce,
-        readContent: async () => "",
         // day2 was never made: core refuses it the way it refuses a folder under a deleted one.
         ensureFolder: async (_id, parent, name) => {
           if (name === "day2") throw gone;
           return parent === "/" ? `/${name}` : `${parent}/${name}`;
         },
-        importFile: () => "/no",
         // day1 was deleted after core made it.
-        importBinaryFile: async (_id, parent, name) => {
+        importFile: async (_id, parent, name) => {
           if (parent === "/Trip/day1") throw gone;
           return `${parent}/${name}`;
         },
@@ -702,13 +624,11 @@ describe("importLogicalFiles folders", () => {
     const result = await importLogicalFiles(photos.slice(0, 2), {
       vaultId: "v",
       parentPath: "/",
-      readContent: async () => "",
       ensureFolder: async () => {
         calls += 1;
         return null;
       },
-      importFile: () => "/no",
-      importBinaryFile: async () => "/never",
+      importFile: async () => "/never",
     });
     expect(calls).toBe(2);
     expect(result.importedPaths).toEqual([]);
@@ -716,18 +636,60 @@ describe("importLogicalFiles folders", () => {
     expect(result.writeFailureName).toBeNull();
   });
 
-  it("skips internal paths with Windows backslashes and expands the landed folder on collision", async () => {
+  it("makes the folders that hold no file, once the files are in", async () => {
+    const calls: string[] = [];
+    const result = await importLogicalFiles(photos.slice(0, 1), {
+      vaultId: "v",
+      parentPath: "/",
+      folders: ["Trip/day0", "Trip/empty", "Trip/empty/a:b", "Trip/.upriv-meta"],
+      ensureFolder: async (_id, parent, name) => {
+        calls.push(`folder ${parent}|${name}`);
+        return parent === "/" ? `/${name}` : `${parent}/${name}`;
+      },
+      importFile: async (_id, parent, name) => {
+        calls.push(`file ${name}`);
+        return `${parent}/${name}`;
+      },
+    });
+    expect(calls).toEqual([
+      "folder /|Trip",
+      "folder /Trip|day0",
+      "file IMG_0.jpg",
+      "folder /Trip|empty",
+      "folder /Trip/empty|a:b",
+    ]);
+    expect(result.renamed).toBe(1);
+    expect(result.writeFailureName).toBeNull();
+  });
+
+  it("names a folder the vault refuses, and drops one deleted meanwhile", async () => {
+    const refuse = (error: Error) =>
+      importLogicalFiles([], {
+        vaultId: "v",
+        parentPath: "/",
+        folders: ["Trip", "Trip/inner"],
+        ensureFolder: async (_id, _parent, name) => {
+          if (name === "inner") throw error;
+          return `/${name}`;
+        },
+        importFile: async () => null,
+      });
+    expect((await refuse(new Error("disk full"))).writeFailureName).toBe("inner");
+    const gone = new RpcError(VAULT_ERROR_CODES.PATH_NOT_FOUND, "folder deleted");
+    expect((await refuse(gone)).writeFailureName).toBeNull();
+  });
+
+  it("skips internal paths and expands the landed folder on collision", async () => {
     const ensured: string[] = [];
     const result = await importLogicalFiles(
       [
-        { name: "config.toml", relativePath: ".upriv-meta\\config.toml" },
-        { name: ".upriv-plain-marker", relativePath: "sub\\.upriv-plain-marker" },
+        { name: "config.toml", relativePath: ".upriv-meta/config.toml" },
+        { name: ".upriv-plain-marker", relativePath: "sub/.upriv-plain-marker" },
         { name: "a.jpg", relativePath: "Photos/sub/a.jpg" },
       ],
       {
         vaultId: "v",
         parentPath: "/docs",
-        readContent: async () => "body",
         ensureFolder: async (_id, parent, name) => {
           ensured.push(`${parent}:${name}`);
           // Simulate a collision where `Photos` already exists as a file.

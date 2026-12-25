@@ -30,12 +30,11 @@
 //! that brings it back still finds it released; the log says
 //! `vault_released_unflushed`.
 //!
-//! A stop moves every entry not stripped yet whole into the waiting folder,
-//! and the job ends as the stop ended it ([`Job::end_as_stopped`]): the
-//! file manager's delete answers so. A close of the vault told to hurry
-//! (Close now) removes it with no overwrite instead, as Close now removes
-//! what waits. The delete is sealed before any of this, so nothing comes
-//! back. `store/` never calls the delete engine: this module does.
+//! A stop removes every entry not stripped yet with no overwrite, and the job
+//! ends as the stop ended it ([`Job::end_as_stopped`]): the file manager's
+//! delete answers so. A close of the vault told to hurry (Close now) does the
+//! same. The delete is sealed before any of this, so nothing comes back.
+//! `store/` never calls the delete engine: this module does.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -389,18 +388,18 @@ pub(crate) fn finish_fast_unlinks(store_dir: &Path) {
 
 /// Stopped overwrite: unlink each remaining blob without overwriting or
 /// flushing shard folders. Large batches run on a background thread so Stop
-/// returns right away; `close_vault` joins them before backing up.
+/// returns right away; `close_vault` joins them before backing up. Their
+/// entries stay listed, and the next open takes out what a crash or a file in
+/// use left behind.
 fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
     if items.is_empty() {
         return;
     }
-    if !cfg!(test) && items.len() > FAST_UNLINK_SYNC_MAX {
-        let mut paths = Vec::with_capacity(items.len());
-        let mut names = Vec::with_capacity(items.len());
-        for item in items {
-            paths.push(item.path);
-            names.push(item.entry.name);
-        }
+    if items.len() > FAST_UNLINK_SYNC_MAX {
+        let (paths, entries): (Vec<PathBuf>, Vec<ReleasedBlob>) = items
+            .into_iter()
+            .map(|item| (item.path, item.entry))
+            .unzip();
         if let Ok(handle) = std::thread::Builder::new()
             .name("upriv-fast-unlink".into())
             .spawn(move || {
@@ -415,12 +414,11 @@ fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
             let entry = map.entry(store_dir.to_path_buf()).or_default();
             entry.retain(|existing| !existing.is_finished());
             entry.push(handle);
-            ends.gone.extend(names);
-            return;
+            ends.unsure.extend(entries);
+        } else {
+            // No thread to be had: the next seal that flushes tries again.
+            ends.stayed.extend(entries);
         }
-        // Thread spawn failed: fall through is unreachable since `items` was consumed,
-        // so unlink synchronously would require keeping paths; this only happens on OS OOM.
-        ends.gone.extend(names);
         return;
     }
     for item in items {
@@ -925,6 +923,44 @@ mod tests {
         assert!(!path.host_exists());
         assert!(!erasing(&root).host_exists());
         assert_eq!(seen.read(), before);
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// A stop with many blobs left removes them behind the answer. Their
+    /// entries stay listed until the next open, so a blob a crash or a file in
+    /// use keeps on the disk is taken out then, never set aside as unclaimed.
+    #[cfg(unix)]
+    #[test]
+    fn a_large_stopped_delete_stays_listed_until_the_next_open() {
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let count = FAST_UNLINK_SYNC_MAX + 1;
+        for at in 0..count {
+            fs_write_file(&root, "notes", &format!("/{at}.txt"), b"text").unwrap();
+        }
+        let all: Vec<String> = (0..count).map(|at| format!("/{at}.txt")).collect();
+        let kept = blob_of(&root, &node_of(&root, "0.txt"));
+        let bytes = crate::host_fs::read(&kept).unwrap();
+        let id = test_job_id();
+        let stop = id.clone();
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            let _ = stop_job(&stop);
+        })));
+        let deleted = fs_delete(&root, "notes", &all, Some(&id));
+        crate::paths::observe_atomic_writes(None);
+        assert!(deleted.unwrap().stopped);
+        finish_fast_unlinks(&root.vault_store_dir("notes").unwrap());
+        assert!(!kept.host_exists());
+        assert_eq!(released_names(&root).len(), count);
+
+        // The removal of one never reached the disk.
+        close_vault(&root, "notes").unwrap();
+        crate::host_fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        crate::host_fs::write(&kept, bytes).unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        fs_write_file(&root, "notes", "/after.txt", b"text").unwrap();
+        assert!(!kept.host_exists());
+        assert!(released_names(&root).is_empty());
         assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
     }

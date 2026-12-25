@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatIsoDate } from "../../format/datetime";
 import {
   parsePlainCloseSummary,
   parsePlainLeftover,
@@ -33,15 +34,15 @@ describe("parsePlainLeftover", () => {
 describe("plainLeftoverHint", () => {
   it("names the time only when the record says it", () => {
     const leftover = parsePlainLeftover({ path: "/u/Notes", createdAt: "2026-01-01T00:00:00Z" });
-    expect(plainLeftoverHint("Notes", leftover)).toEqual({
+    expect(plainLeftoverHint("Notes", leftover, "en")).toEqual({
       key: "recovery.hint_plain",
-      params: { name: "Notes", since: "2026-01-01T00:00:00Z" },
+      params: { name: "Notes", since: formatIsoDate("2026-01-01T00:00:00Z", "en") },
     });
-    expect(plainLeftoverHint("Notes", parsePlainLeftover({ path: "/u/Notes" }))).toEqual({
+    expect(plainLeftoverHint("Notes", parsePlainLeftover({ path: "/u/Notes" }), "en")).toEqual({
       key: "recovery.hint_plain_undated",
       params: { name: "Notes" },
     });
-    expect(plainLeftoverHint("Notes", null).key).toBe("recovery.hint_plain_undated");
+    expect(plainLeftoverHint("Notes", null, "en").key).toBe("recovery.hint_plain_undated");
   });
 });
 

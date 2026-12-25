@@ -18,7 +18,7 @@ const { FuseV1Options, FuseVersion } = require("@electron/fuses");
 const requireFromHere = createRequire(__filename);
 
 /** The module that reads the stamp of the third-party notices. */
-const NOTICES_STAMP = path.join(__dirname, "../../../scripts/notices/stamp.mjs");
+const STAMP_MODULE = path.join(__dirname, "../../../scripts/stamp.mjs");
 
 /**
  * The third-party notices every package carries in its resources
@@ -38,8 +38,9 @@ async function checkNotices(context) {
       "[afterPack] the package holds no third-party notices: run `npm run build:notices` in apps/electron",
     );
   }
-  const { staleFiles } = await import(pathToFileURL(NOTICES_STAMP).href);
-  const stale = staleFiles(path.resolve(context.packager.projectDir, "../.."), "desktop");
+  const { STAMPS, staleFiles } = await import(pathToFileURL(STAMP_MODULE).href);
+  const devRoot = path.resolve(context.packager.projectDir, "../..");
+  const stale = staleFiles(devRoot, STAMPS.desktopNotices);
   if (stale.length) {
     throw new Error(
       `[afterPack] the third-party notices are out of date (${stale.join(", ")}): run \`npm run build:notices\` in apps/electron`,

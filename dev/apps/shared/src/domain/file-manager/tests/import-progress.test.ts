@@ -61,7 +61,6 @@ it("publishes only committed paths when stopped before the next paint", async ()
       parentPath: "/",
       signal: abort.signal,
       ensureFolder: () => "/",
-      readContent: () => Promise.resolve(""),
       importFile: (_vault, _parent, name) => {
         if (name === "9") abort.abort();
         return "/" + name;

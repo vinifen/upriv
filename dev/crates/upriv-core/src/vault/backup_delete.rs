@@ -48,8 +48,8 @@ use super::backup_folder::check_readable;
 use super::erase::{DeleteMode, Eraser, Reach};
 use super::export::{hold_closed_vault, ClosedVaultUse};
 use super::persistence::{
-    load_vault_persistence, update_vault_persistence, DeletingZip, VaultPersistence,
-    DEFAULT_PATH_REF,
+    backup_written_at, holds_another, load_vault_persistence, update_vault_persistence,
+    DeletingZip, VaultPersistence, DEFAULT_PATH_REF,
 };
 use super::release::overwrite_mode;
 
@@ -76,6 +76,7 @@ pub(super) struct Target {
 }
 
 impl Target {
+    /// The folder of the zip is a folder still, and no link leads out of it.
     fn verify(&self) -> Result<()> {
         let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
         if !crate::host_fs::symlink_metadata(&self.base)?.is_dir() {
@@ -86,15 +87,6 @@ impl Target {
                 Ok(meta) if meta.host_is_dir() && !meta.file_type().is_symlink() => (),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
                 _ => return Err(invalid().into()),
-            }
-        }
-        if let Some(expected) = self.record.file_key {
-            for path in record_places(&self.base, &self.record) {
-                match super::persistence::backup_file_key(&path) {
-                    Ok(actual) if actual == expected => (),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                    _ => return Err(invalid().into()),
-                }
             }
         }
         Ok(())
@@ -231,29 +223,23 @@ fn resolve(
         } else {
             base.clone()
         };
-        let (mode, new, file_key) = match record_of(saved.as_ref(), &parsed) {
-            Some(record) => (record.overwrite, false, record.file_key),
+        let (mode, new, written_at) = match record_of(saved.as_ref(), &parsed) {
+            Some(record) => (record.overwrite, false, record.written_at.clone()),
             None if parsed.folder == DEFAULT_PATH_REF
                 && dir.join(set_aside_name(parsed.file)).host_is_file() =>
             {
-                (
-                    DeleteMode::Keys,
-                    true,
-                    Some(super::persistence::backup_file_key(
-                        &dir.join(set_aside_name(parsed.file)),
-                    )?),
-                )
+                (DeleteMode::Keys, true, None)
             }
             None => {
                 let zip = locate_backup_zip(root, vault_id, key)?;
                 ensure_backups_not_read(vault_dir, std::slice::from_ref(&zip))?;
-                (mode, true, Some(super::persistence::backup_file_key(&zip)?))
+                (mode, true, backup_written_at(&zip)?)
             }
         };
         targets.push(Target {
             base,
             record: DeletingZip {
-                file_key,
+                written_at,
                 name: parsed.file.to_string(),
                 folder: parsed.folder.to_string(),
                 saved: parsed.saved,
@@ -285,7 +271,8 @@ pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [
 
 /// Step 2, once the records are on the disk: rename each zip of `targets`
 /// `<name>.deleting`, then flush the folders the renames changed. A zip
-/// already set aside stays as it is.
+/// already set aside stays as it is. Another file under the name of one still
+/// to rename is never taken for it.
 pub(super) fn set_targets_aside(targets: &[Target]) -> Result<()> {
     let mut renamed: HashSet<PathBuf> = HashSet::new();
     for target in targets {
@@ -296,6 +283,10 @@ pub(super) fn set_targets_aside(targets: &[Target]) -> Result<()> {
         }
         if aside.host_exists() || !zip.host_is_file() {
             continue;
+        }
+        let written_at = target.record.written_at.as_deref();
+        if written_at.is_some_and(|written_at| holds_another(&zip, written_at)) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
         }
         crate::host_fs::rename_no_replace(&zip, &aside)?;
         if let Some(dir) = aside.parent() {
@@ -399,7 +390,7 @@ mod tests {
         super::super::erase::after_first_pass,
         super::super::zip_io::store_zip_ranges,
         crate::session::hurry_job,
-        crate::vault::backup::{locate_backup_zip, rename_backup, save_backup},
+        crate::vault::backup::{locate_backup_zip, move_backups, rename_backup, save_backup},
     };
 
     #[test]
@@ -410,7 +401,7 @@ mod tests {
         let target = Target {
             base: base.clone(),
             record: DeletingZip {
-                file_key: None,
+                written_at: None,
                 name: "notes.zip".into(),
                 folder: "f1".into(),
                 saved: false,
@@ -437,7 +428,7 @@ mod tests {
         let target = |mode| Target {
             base: PathBuf::from("/backups"),
             record: DeletingZip {
-                file_key: None,
+                written_at: None,
                 name: "20260101000000-notes.zip".into(),
                 folder: DEFAULT_PATH_REF.into(),
                 saved: false,
@@ -810,7 +801,7 @@ mod tests {
         update_vault_persistence(&root.vault_dir("notes").unwrap(), "notes", |persistence| {
             persistence.backups_written.retain(|zip| zip.name != name);
             persistence.backups_deleting.push(DeletingZip {
-                file_key: Some(super::super::persistence::backup_file_key(&written.path).unwrap()),
+                written_at: super::super::persistence::backup_written_at(&written.path).unwrap(),
                 name: name.clone(),
                 folder: written.folder.clone(),
                 saved: false,
@@ -820,15 +811,67 @@ mod tests {
         .unwrap();
     }
 
+    /// The original of a moved backup goes by the vault's Overwriting mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_backup_leaves_its_old_drive_by_the_vaults_mode() {
+        for mode in [DeleteMode::None, DeleteMode::Keys, DeleteMode::All] {
+            let drive = tempfile::tempdir().unwrap();
+            let (_tmp, root) = notes(&[drive.path()]);
+            set_mode(&root, mode);
+            let written = backup(&root);
+            let bytes = crate::host_fs::read(&written.path).unwrap();
+            let expected = match mode {
+                DeleteMode::None => bytes.clone(),
+                DeleteMode::Keys => keys_zeroed(&written.path, &bytes),
+                DeleteMode::All => vec![0; bytes.len()],
+            };
+            let kept = crate::test_support::keep_file(&written.path);
+            let target = root.backups_dir("notes").unwrap();
+            let listed = list_backups(&root, "notes").unwrap().remove(0);
+            move_backups(&root, "notes", &[listed.key], &target, &test_job_id()).unwrap();
+
+            assert!(!written.path.host_exists());
+            assert!(records(&root).is_empty());
+            assert_eq!(kept.read(), expected, "{mode:?}");
+            let moved = list_backups(&root, "notes").unwrap();
+            assert_eq!(moved.len(), 1);
+            assert_eq!(crate::host_fs::read(&moved[0].path).unwrap(), bytes);
+        }
+    }
+
+    /// A move cut short once the copy is whole leaves the original as an
+    /// unfinished delete, which the Backups window continues.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_cut_off_while_it_overwrites_leaves_a_delete_to_continue() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = notes(&[drive.path()]);
+        set_mode(&root, DeleteMode::All);
+        let written = backup(&root);
+        let target = root.backups_dir("notes").unwrap();
+        let listed = list_backups(&root, "notes").unwrap().remove(0);
+        after_first_pass(|| true);
+        let keys = [listed.key];
+        assert!(move_backups(&root, "notes", &keys, &target, &test_job_id()).is_err());
+
+        assert!(!written.path.host_exists());
+        assert_eq!(list_backups(&root, "notes").unwrap().len(), 1);
+        assert_eq!(records(&root).len(), 1);
+        assert_eq!(delete(&root, &keys).unwrap().removed, 1);
+        assert!(records(&root).is_empty());
+        assert_eq!(list_backups(&root, "notes").unwrap().len(), 1);
+    }
+
     #[test]
     fn a_replacement_zip_does_not_inherit_an_interrupted_delete() {
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = notes(&[drive.path()]);
         let written = backup(&root);
+        let other = backup(&root);
         record_unrenamed(&root, &written, DeleteMode::All);
-        let old = drive.path().join("original");
-        std::fs::rename(&written.path, &old).unwrap();
-        std::fs::copy(&old, &written.path).unwrap();
+        std::fs::remove_file(&written.path).unwrap();
+        std::fs::rename(&other.path, &written.path).unwrap();
         assert!(delete(&root, &[key(&written)]).is_err());
         assert_eq!(listed_names(&root), vec![file_name(&written)]);
         assert!(records(&root).is_empty());

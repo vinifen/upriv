@@ -60,7 +60,6 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     readRange: async () => new Uint8Array(),
     setFileContent: vi.fn(async () => 1),
     createFile: async () => null,
-    importFile: async () => null,
     importFileFromBytes: async () => null,
     importFileFromOsPath: async () => null,
     importRoom: async () => null,
@@ -151,7 +150,12 @@ describe("ResetWorkspaceModal", () => {
     act(() => {
       fm.openFromVault(OPEN_VAULT);
       fm.dispatchWorkspace("notes", { type: "open_file", path: "/a.md" });
-      fm.dispatchWorkspace("notes", { type: "set_editor_draft", path: "/a.md", content: "draft" });
+      fm.dispatchWorkspace("notes", {
+        type: "set_editor_draft",
+        path: "/a.md",
+        content: "draft",
+        base: "",
+      });
     });
 
     expect(await screen.findByText("modal.reset_workspace.unsaved_one")).toBeDefined();
@@ -204,6 +208,7 @@ describe("ResetWorkspaceModal", () => {
         type: "set_editor_draft",
         path: "/draft.md",
         content: "keep",
+        base: "",
       });
     });
     const save = fm.flushWorkspaceSnapshot("notes");
@@ -273,7 +278,12 @@ describe("ResetWorkspaceModal", () => {
     act(() => {
       fm.openFromVault(OPEN_VAULT);
       fm.dispatchWorkspace("notes", { type: "open_file", path: "/a.md" });
-      fm.dispatchWorkspace("notes", { type: "set_editor_draft", path: "/a.md", content: "keep" });
+      fm.dispatchWorkspace("notes", {
+        type: "set_editor_draft",
+        path: "/a.md",
+        content: "keep",
+        base: "",
+      });
       fm.setImportInFlight("notes", true);
     });
 

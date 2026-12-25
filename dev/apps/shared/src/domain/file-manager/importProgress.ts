@@ -1,5 +1,5 @@
 import {
-  IMPORT_EXPLORER_SKELETON_FILES,
+  IMPORT_EXPLORER_SKELETON_ROWS,
   dropActiveImportWritePath,
   upsertActiveImportWrite,
   type ActiveImportWrite,
@@ -24,7 +24,7 @@ export function createImportProgress(
   slots.forEach((path, index) => {
     if (path) owners.set(path, index);
   });
-  const large = slots.length > IMPORT_EXPLORER_SKELETON_FILES;
+  const large = slots.length > IMPORT_EXPLORER_SKELETON_ROWS;
   let created: string[] = [];
   let landed: LandedImport[] = [];
   let dropped: string[] = [];

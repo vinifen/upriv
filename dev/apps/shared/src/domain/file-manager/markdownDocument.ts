@@ -10,6 +10,28 @@ import { parseFenceInfo } from "./secretFence";
  */
 export const MARKDOWN_PREVIEW_MAX_CHARS = 256_000;
 
+/**
+ * Blocks and marks inside one another. No note a person writes comes near
+ * this; one made to does not reach the screen, which draws them one in another.
+ */
+const MARKDOWN_MAX_NESTING = 100;
+
+/**
+ * `*`, `_`, `~`, `[`, and `]` one paragraph may hold. The parser pairs them in
+ * one step at the paragraph's end, whose time grows with the square of their
+ * count and which no clock can stop.
+ */
+const MARKDOWN_MAX_MARKS = 2_000;
+
+/** Letters, digits, and `-.+_` in one word: the search for e-mail addresses is as slow. */
+const MARKDOWN_MAX_WORD = 20_000;
+
+/**
+ * How long the parser may hold the window. A phone reads the same text many
+ * times slower, and there an ordinary long note takes several seconds.
+ */
+export const MARKDOWN_MAX_PARSE_MS = { desktop: 4_000, phone: 30_000 } as const;
+
 /** A fence language: letters, marks, and digits of any script, and `_+#.-`. */
 const FENCE_LANG = /^[\p{L}\p{M}\p{N}_+#.-]{1,32}$/u;
 
@@ -89,6 +111,62 @@ interface ParseCtx {
   footnoteNodes: Map<string, MdNode>;
 }
 
+type MarkdownExtension = ReturnType<typeof gfm>;
+type MarkdownConstruct = Exclude<
+  NonNullable<MarkdownExtension["text"]>[string],
+  readonly unknown[] | undefined
+>;
+
+/** `construct` before the parser's own at each character of `chars`. */
+function constructAt(chars: string, construct: MarkdownConstruct) {
+  return Object.fromEntries([...chars].map((char) => [char.charCodeAt(0), construct]));
+}
+
+/**
+ * Constructs that match nothing and throw once a note passes a limit. One made
+ * to hold the parser for minutes shows as its source after a moment.
+ */
+function parseLimits(maxParseMs: number): MarkdownExtension {
+  const deadline = Date.now() + maxParseMs;
+  const checkClock = () => {
+    if (Date.now() > deadline) throw new RangeError("markdown takes too long to read");
+  };
+  const clock: MarkdownConstruct = {
+    tokenize(_effects, _ok, nok) {
+      checkClock();
+      return nok;
+    },
+  };
+  /** By paragraph: each has a tokenizer of its own. */
+  const counts = new WeakMap<object, number>();
+  const marks: MarkdownConstruct = {
+    tokenize(effects, _ok, nok) {
+      checkClock();
+      const { previous } = this;
+      let first: number | null = null;
+      const countRun: typeof nok = (code) => {
+        // A run is counted whole at its first mark.
+        if (code === null || code === previous || (first !== null && code !== first)) {
+          return nok(code);
+        }
+        const count = (counts.get(this) ?? 0) + 1;
+        if (count > MARKDOWN_MAX_MARKS) throw new RangeError("markdown holds too many marks");
+        counts.set(this, count);
+        if (first === null) effects.enter("data");
+        first = code;
+        effects.consume(code);
+        return countRun;
+      };
+      return countRun;
+    },
+  };
+  return {
+    document: { null: clock, ...constructAt(">-+*0123456789", clock) },
+    flow: { null: clock },
+    text: { null: clock, ...constructAt("*_~[]", marks) },
+  };
+}
+
 /**
  * CommonMark + GFM (tables, strikethrough, task lists, autolinks, footnotes)
  * as a document the UI can draw without HTML.
@@ -97,22 +175,22 @@ interface ParseCtx {
  * resource by being opened. Links survive only when {@link markdownLinkHref}
  * accepts them. Unknown node types are omitted.
  */
-type MarkdownTree = { tree: MdNode } | "too_large" | "unparsed";
-
-function readMarkdownTree(source: string): MarkdownTree {
-  if (source.length > MARKDOWN_PREVIEW_MAX_CHARS) return "too_large";
-  try {
-    return {
-      tree: asTree(
-        fromMarkdown(source, {
-          extensions: [gfm({ singleTilde: true })],
-          mdastExtensions: [gfmFromMarkdown()],
-        }),
-      ),
-    };
-  } catch {
-    return "unparsed";
+function readMarkdownTree(source: string, maxParseMs: number): MdNode {
+  if (source.split(/[^-.+\w]+/).some((word) => word.length > MARKDOWN_MAX_WORD)) {
+    throw new RangeError("markdown holds too long a word");
   }
+  const tree = asTree(
+    fromMarkdown(source, {
+      extensions: [gfm({ singleTilde: true }), parseLimits(maxParseMs)],
+      mdastExtensions: [gfmFromMarkdown()],
+    }),
+  );
+  let level: MdNode[] = [tree];
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth > MARKDOWN_MAX_NESTING) throw new RangeError("markdown nested too deep");
+    level = level.flatMap((node) => node.children ?? []);
+  }
+  return tree;
 }
 
 /** A note as Read view and the outline show it. */
@@ -122,12 +200,25 @@ export interface MarkdownNote {
 }
 
 /** One parse for both, so a failure cannot disagree between them. */
-export function parseMarkdownNote(source: string): MarkdownNote {
-  const read = readMarkdownTree(source);
-  if (read === "too_large") {
+export function parseMarkdownNote(
+  source: string,
+  maxParseMs: number = MARKDOWN_MAX_PARSE_MS.desktop,
+): MarkdownNote {
+  if (source.length > MARKDOWN_PREVIEW_MAX_CHARS) {
     return { document: { status: "too_large" }, outline: { status: "ok", entries: [] } };
   }
-  if (read === "unparsed") {
+  try {
+    const tree = readMarkdownTree(source, maxParseMs);
+    const ctx = collect(tree, source);
+    return {
+      document: {
+        status: "ok",
+        blocks: blocksFrom(tree.children, ctx),
+        footnotes: footnotesFrom(ctx),
+      },
+      outline: { status: "ok", entries: headingsFrom(tree, ctx) },
+    };
+  } catch {
     return {
       document: {
         status: "ok",
@@ -137,15 +228,6 @@ export function parseMarkdownNote(source: string): MarkdownNote {
       outline: { status: "unparsed", entries: [] },
     };
   }
-  const ctx = collect(read.tree, source);
-  return {
-    document: {
-      status: "ok",
-      blocks: blocksFrom(read.tree.children, ctx),
-      footnotes: footnotesFrom(ctx),
-    },
-    outline: { status: "ok", entries: headingsFrom(read.tree, ctx) },
-  };
 }
 
 /** Text of the notes a {@link MarkdownParser} keeps; always room for the latest one. */
@@ -158,9 +240,13 @@ export interface MarkdownParser {
 
 /**
  * Held by one file manager window and dropped with it, because it keeps note
- * text in RAM just as that window's open tabs do.
+ * text in RAM just as that window's open tabs do. `maxParseMs` is the
+ * platform's own ({@link MARKDOWN_MAX_PARSE_MS}).
  */
-export function createMarkdownParser(budgetChars = MARKDOWN_PARSER_CACHE_CHARS): MarkdownParser {
+export function createMarkdownParser(
+  maxParseMs: number,
+  budgetChars = MARKDOWN_PARSER_CACHE_CHARS,
+): MarkdownParser {
   // A Map keeps insertion order: the oldest key comes first.
   const notes = new Map<string, MarkdownNote>();
   return {
@@ -171,7 +257,7 @@ export function createMarkdownParser(budgetChars = MARKDOWN_PARSER_CACHE_CHARS):
         notes.set(source, held);
         return held;
       }
-      const parsed = parseMarkdownNote(source);
+      const parsed = parseMarkdownNote(source, maxParseMs);
       notes.set(source, parsed);
       let chars = 0;
       for (const key of notes.keys()) chars += key.length;

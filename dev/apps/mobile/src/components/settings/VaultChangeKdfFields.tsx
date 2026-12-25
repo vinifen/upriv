@@ -25,6 +25,7 @@ export function VaultChangeKdfFields({
   onChange,
   passwordFieldError,
   error,
+  onEnter,
 }: {
   /** The vault's effort, from `store/header/vault.header`. */
   current: KdfCost;
@@ -34,6 +35,8 @@ export function VaultChangeKdfFields({
   onChange: (patch: Partial<ChangeKdfFieldsState>) => void;
   passwordFieldError?: string | null;
   error?: string | null;
+  /** Return in the password: the window's primary action. */
+  onEnter: () => void;
 }) {
   const { t } = useTranslation();
   const passwordRef = useOpeningFocus(fields.password);
@@ -55,6 +58,8 @@ export function VaultChangeKdfFields({
         disabled={blocked}
         invalid={Boolean(passwordFieldError)}
         onChangeText={(password) => onChange({ password })}
+        onSubmitEditing={onEnter}
+        returnKeyType="done"
         autoCapitalize="none"
         autoCorrect={false}
       />

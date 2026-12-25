@@ -15,6 +15,8 @@ interface VaultClosePromptModalProps {
   /** The vault's name when the prompt is for one vault. */
   vaultName?: string;
   saving: boolean;
+  /** Why the last save did not finish. */
+  error: string | null;
   onCancel: () => void;
   onDiscard: () => void;
   onSave: () => void;
@@ -32,6 +34,7 @@ export function VaultClosePromptModal({
   prompt,
   vaultName,
   saving,
+  error,
   onCancel,
   onDiscard,
   onSave,
@@ -104,6 +107,14 @@ export function VaultClosePromptModal({
       <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
         {t(vaultClosePromptBodyKey(prompt))}
       </Text>
+      {error ? (
+        <Text
+          accessibilityRole="alert"
+          style={[typography.body, { marginTop: 12, color: colors.onErrorContainer }]}
+        >
+          {error}
+        </Text>
+      ) : null}
     </Modal>
   );
 }

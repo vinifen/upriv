@@ -1040,12 +1040,9 @@ mod tests {
         let file = crate::host_fs::File::open(&partial).unwrap();
         let proof = crate::runtime_state::PartialIdentity::capture(&partial, &file).unwrap();
         drop(file);
-        if !proof.recoverable() {
-            return;
-        }
         update_vault_persistence(&vault, "notes", |state| {
             state.backups_written.push(WrittenZip {
-                file_key: None,
+                written_at: "2026-01-01T00:00:00.000Z".into(),
                 name: name.into(),
                 folder: DEFAULT_PATH_REF.into(),
                 pending: Some(proof),
@@ -1072,7 +1069,7 @@ mod tests {
         std::fs::write(dir.join(name), b"mine").unwrap();
         update_vault_persistence(&root.vault_dir("notes").unwrap(), "notes", |state| {
             state.backups_deleting.push(DeletingZip {
-                file_key: None,
+                written_at: None,
                 name: "holiday.zip".into(),
                 folder: DEFAULT_PATH_REF.into(),
                 saved: true,

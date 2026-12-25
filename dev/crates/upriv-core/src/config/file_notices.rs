@@ -1,6 +1,7 @@
 //! What Upriv did on its own to a file it could not read, for the UI to say
 //! once: a settings file or a record renamed aside, a missing settings file
-//! written again with its defaults, a record of unfinished work left as it is.
+//! written again with its defaults, a record of unfinished work left as it is,
+//! a vault's encrypted files copied without the parts the disk cannot read.
 //!
 //! The notices since launch wait in one list. The first answer that carries
 //! them (`data_folder_resolve`, `vault_list`) empties it.
@@ -22,6 +23,9 @@ pub enum FileNoticeKind {
     /// A record of unfinished work in `state.json` did not read; it is left
     /// as it is and never acted on.
     RecordUnreadable,
+    /// The disk could not read part of a vault's encrypted files, and a
+    /// backup or an export went on with zeros there.
+    DiskError,
 }
 
 /// One notice.
@@ -54,12 +58,16 @@ struct Notices {
     quarantined: BTreeSet<(FileKind, Option<String>)>,
     /// A record of unfinished work that does not read is said once per run.
     record_unreadable_said: bool,
+    /// The vaults whose encrypted files the disk could not read in full: said
+    /// once per run for each.
+    disk_error_said: BTreeSet<String>,
 }
 
 static NOTICES: Mutex<Notices> = Mutex::new(Notices {
     waiting: Vec::new(),
     quarantined: BTreeSet::new(),
     record_unreadable_said: false,
+    disk_error_said: BTreeSet::new(),
 });
 
 fn notice(
@@ -109,6 +117,7 @@ pub(crate) fn clear_suppressions() {
     let mut notices = crate::session::lock_table(&NOTICES);
     notices.quarantined.clear();
     notices.record_unreadable_said = false;
+    notices.disk_error_said.clear();
 }
 
 /// A record of unfinished work that does not read: said once per data folder.
@@ -124,6 +133,20 @@ pub(crate) fn note_record_unreadable() {
         None,
         None,
     ));
+}
+
+/// A copy of `vault` went on without the parts of its blobs the disk cannot
+/// read: said once per data folder for each vault.
+pub(crate) fn note_blobs_unread(vault: NoticeVault<'_>) {
+    let mut notices = crate::session::lock_table(&NOTICES);
+    if notices.disk_error_said.insert(vault.id.to_string()) {
+        notices.waiting.push(notice(
+            FileNoticeKind::DiskError,
+            FileKind::Blob,
+            Some(vault),
+            None,
+        ));
+    }
 }
 
 /// The notices waiting, oldest first. The list is then empty.

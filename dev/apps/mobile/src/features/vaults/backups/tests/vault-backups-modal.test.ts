@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackupDestination, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
+import type { ToastState } from "@upriv/shared/react";
 import type { DropdownMenuItem } from "@/components/ui";
 import { VaultBackupsModal } from "../VaultBackupsModal";
 
@@ -9,8 +10,7 @@ const DRIVE = "/upriv-saf-tree/k1/upriv-notes-backups";
 const DATA = "/upriv-saf-root/upriv-backups/notes";
 
 const services = vi.hoisted(() => ({
-  backups: { listBackups: vi.fn(), destinations: vi.fn(), move: vi.fn() },
-  jobs: { status: async () => null },
+  backups: { listBackups: vi.fn(), destinations: vi.fn() },
 }));
 
 vi.mock("react-native", () => ({
@@ -41,8 +41,8 @@ vi.mock("@/components/ui", () => ({
   IconButton: "icon-button",
   JobProgressBar: "progress",
   JobStopButton: "stop",
-  Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) =>
-    createElement("section", null, children, footer),
+  Modal: (window: { children: ReactNode; footer: ReactNode; overlay: ReactNode }) =>
+    createElement("section", null, window.children, window.footer, window.overlay),
   ModalFooterActions: "footer",
   Select: "select",
   Toast: "toast",
@@ -63,7 +63,6 @@ vi.mock("@/i18n", () => ({
 }));
 vi.mock("@/platform/services", () => ({
   useBackupService: () => services.backups,
-  useJobService: () => services.jobs,
 }));
 
 function entry(key: string, path: string): VaultBackupEntry {
@@ -122,10 +121,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function show(destinations = DESTINATIONS) {
+const onMove = vi.fn();
+
+async function show(destinations = DESTINATIONS, listToast: ToastState | null = null) {
   services.backups.listBackups.mockResolvedValue(LISTING);
   services.backups.destinations.mockResolvedValue(destinations);
-  services.backups.move.mockResolvedValue(undefined);
   await act(async () => {
     tree = create(
       createElement(VaultBackupsModal, {
@@ -153,6 +153,11 @@ async function show(destinations = DESTINATIONS) {
         onExport: vi.fn(),
         onExportBusy: vi.fn(),
         onStopExport: vi.fn(),
+        moveJob: null,
+        onMove,
+        onStopMove: vi.fn(),
+        listToast,
+        onDismissListToast: vi.fn(),
         deleteAllowed: true,
         deleteQueue: { running: null, waiting: [], deleteNowOffered: false },
         onDelete: () => true,
@@ -187,6 +192,12 @@ describe("Backups on Android", () => {
     expect(cutOf(DRIVE)).toEqual([[1, "head"]]);
   });
 
+  it("shows the list's toast, which the open window covers", async () => {
+    const saved = { message: "Backup moved.", durationMs: 5000, id: 1 };
+    await show(DESTINATIONS, saved);
+    expect(all("toast").map(({ toast }) => toast)).toEqual([saved]);
+  });
+
   it("names the folders Move offers and shows where the chosen one is", async () => {
     await show();
     for (const { fileName } of [IN_DATA, ON_DRIVE]) {
@@ -213,12 +224,7 @@ describe("Backups on Android", () => {
     });
     expect(cutOf(DATA)).toHaveLength(2);
     await press("button", "modal.backup.move");
-    expect(services.backups.move).toHaveBeenCalledWith(
-      "notes",
-      [ON_DRIVE.key],
-      DATA,
-      expect.any(String),
-    );
+    expect(onMove).toHaveBeenCalledWith([ON_DRIVE.key], DATA);
   });
 
   /** The labels of the entries of each backup's menu that `matches`. */

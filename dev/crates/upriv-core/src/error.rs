@@ -147,6 +147,11 @@ pub enum UprivError {
     #[error("insufficient RAM to import a .7z: {needed} bytes needed")]
     InsufficientRamImport { needed: u64, available: Option<u64> },
 
+    /// Work on this open vault panicked, so its session is not used again: a
+    /// close ends it as a crash would, and the next open recovers the vault.
+    #[error("work on this open vault failed, and its session cannot be used again")]
+    VaultSessionBroken,
+
     /// `store/` header/index unreadable, unknown version, or AEAD fail after a good wrap.
     #[error("vault store invalid at {path}: {detail}")]
     VaultStoreInvalid { path: PathBuf, detail: String },
@@ -229,6 +234,12 @@ pub enum UprivError {
     /// and a margin on the drive of the data folder.
     #[error("the password change needs {needed} bytes free, {available} free")]
     PasswordChangeSpaceShort { needed: u64, available: u64 },
+
+    /// The disk cannot read the file at `path`, a logical path, so the
+    /// password change that was rewriting it stopped: the vault keeps the
+    /// password it had, and the file its key.
+    #[error("the password change cannot read a file from the disk")]
+    PasswordChangeFileUnread { path: String },
 
     /// This vault is being deleted, or a delete of it did not finish: nothing
     /// opens or changes it until the delete ends.
@@ -374,9 +385,14 @@ pub enum UprivError {
     #[error("this backup is being copied")]
     BackupInUse,
 
-    /// The chosen folder's drive does not have room for the data-folder zip.
-    #[error("data folder export needs {needed} bytes, {available} free")]
-    DataFolderExportSpaceShort { needed: u64, available: u64 },
+    /// The chosen folder's drive does not have room for the exported file.
+    #[error("the export does not fit in the free space of the chosen drive")]
+    ExportSpaceShort,
+
+    /// The file system of the chosen folder's drive holds no file as large as
+    /// the exported one (FAT32 stops at 4 GiB).
+    #[error("the export is larger than a file of the chosen drive can be")]
+    ExportFileTooLarge,
 
     /// An export cannot go inside a `.upriv` folder: a data-folder copy would
     /// contain itself, and any export would write into a data folder.

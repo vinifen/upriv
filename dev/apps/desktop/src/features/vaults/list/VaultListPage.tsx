@@ -153,6 +153,9 @@ export function VaultListPage() {
         onExport={backups.onExport}
         onExportBusy={backups.onExportBusy}
         onStopExport={backups.onStopExport}
+        moveJob={backups.moveJob}
+        onMove={backups.onMove}
+        onStopMove={backups.onStopMove}
         deleteAllowed={backups.deleteAllowed}
         deleteQueue={backups.deleteQueue}
         onDelete={backups.onDelete}

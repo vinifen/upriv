@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import { GROUP_COLLAPSE_MS, GROUP_EXPAND_MS } from "@upriv/shared";
+import { settledHeight } from "./settledHeight";
 
 interface CollapseProps {
   open: boolean;
@@ -82,7 +83,7 @@ export function Collapse({
         collapsable={false}
         style={styles.body}
         onLayout={(event) => {
-          const nextH = Math.round(event.nativeEvent.layout.height);
+          const nextH = settledHeight(contentH, Math.round(event.nativeEvent.layout.height));
           if (nextH <= 0 || nextH === contentH) return;
           const wasMeasured = contentH > 0;
           setContentH(nextH);

@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import {
   requireVaultConfigEditLockedI18nKey,
   type ChangePasswordFieldsState,
@@ -14,6 +14,7 @@ import {
   PasswordWeaknessNotice,
   SwitchRow,
 } from "@/components/ui";
+import { onEnterPress } from "@/lib/enterPress";
 import { SettingsField } from "./vaultSettingsForm";
 
 interface VaultChangePasswordFieldsProps {
@@ -32,6 +33,8 @@ interface VaultChangePasswordFieldsProps {
   error?: string | null;
   /** Blocked when the vault is not strictly closed (`vault_closed` gate). */
   blocked?: boolean;
+  /** Enter in the last field: the window's primary action. */
+  onEnter: () => void;
 }
 
 export function VaultChangePasswordFields({
@@ -44,12 +47,15 @@ export function VaultChangePasswordFields({
   passwordFieldError,
   error,
   blocked = false,
+  onEnter,
 }: VaultChangePasswordFieldsProps) {
   const { t } = useTranslation();
   const currentId = useId();
   const newId = useId();
   const weaknessId = useId();
   const confirmId = useId();
+  const newRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
   const passwordSettings = useOptionalPasswordSettings();
   const passwordGen = useGeneratePassword({
     length: passwordSettings.generated_vault_length,
@@ -78,10 +84,14 @@ export function VaultChangePasswordFields({
         <PasswordInput
           id={currentId}
           value={fields.currentPassword}
+          autoFocus
           disabled={blocked}
           aria-invalid={passwordFieldError ? true : undefined}
           aria-errormessage={passwordFieldError ? `${currentId}-error` : undefined}
           onChange={(e) => onChange({ currentPassword: e.target.value })}
+          onKeyDown={onEnterPress(() => {
+            if (fields.currentPassword) newRef.current?.focus();
+          })}
           autoComplete="current-password"
         />
         {passwordFieldError ? (
@@ -106,6 +116,7 @@ export function VaultChangePasswordFields({
         }
       >
         <PasswordInput
+          ref={newRef}
           id={newId}
           value={fields.newPassword}
           disabled={blocked}
@@ -114,6 +125,9 @@ export function VaultChangePasswordFields({
             passwordGen.clearFailed();
             onChange({ newPassword: e.target.value });
           }}
+          onKeyDown={onEnterPress(() => {
+            if (fields.newPassword) confirmRef.current?.focus();
+          })}
           autoComplete="new-password"
         />
         {passwordGen.failed ? (
@@ -130,11 +144,13 @@ export function VaultChangePasswordFields({
         disabled={blocked}
       >
         <PasswordInput
+          ref={confirmRef}
           id={confirmId}
           value={fields.confirmPassword}
           confirmation
           disabled={blocked}
           onChange={(e) => onChange({ confirmPassword: e.target.value })}
+          onKeyDown={onEnterPress(onEnter)}
           autoComplete="new-password"
         />
       </SettingsField>

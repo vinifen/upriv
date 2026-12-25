@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { linkWarnings, markdownLinkHref } from "../markdownLink";
 import {
   createMarkdownParser,
+  MARKDOWN_MAX_PARSE_MS,
   MARKDOWN_PREVIEW_MAX_CHARS,
   parseMarkdownNote,
   toggleMarkdownTask,
@@ -392,6 +393,54 @@ describe("parseMarkdownNote document", () => {
     expect(toggleMarkdownTask(source, 1.5, false)).toBeNull();
   });
 
+  it.each([
+    ["marks", `${"*".repeat(1_000)}a${"*".repeat(1_000)}`],
+    ["quotes", `${"> ".repeat(300)}a`],
+    ["quotes past what the parser takes", `${">".repeat(20_000)}a`],
+    ["loose marks", "a* ".repeat(3_000)],
+    ["brackets", `${"[".repeat(1_500)}a${"]".repeat(1_500)}`],
+    ["a word past any address", "a.".repeat(15_000)],
+  ])("shows a note with %s past what it draws as plain text", (_name, source) => {
+    expect(parseMarkdownNote(source)).toEqual({
+      document: {
+        status: "ok",
+        blocks: [{ type: "code", text: source, lang: null, secret: false }],
+        footnotes: [],
+      },
+      outline: { status: "unparsed", entries: [] },
+    });
+  });
+
+  it("shows a note that takes the parser too long as plain text, on a phone later", () => {
+    const { desktop, phone } = MARKDOWN_MAX_PARSE_MS;
+    const now = vi.spyOn(Date, "now");
+    let time = 0;
+    now.mockImplementation(() => (time += 10));
+    const status = (source: string, limit: number) =>
+      createMarkdownParser(limit).note(source).outline.status;
+    try {
+      const slow = "> a\n\n".repeat(100);
+      expect(status(slow, desktop)).toBe("unparsed");
+      expect(status(slow, phone)).toBe("ok");
+      expect(status(slow.repeat(20), phone)).toBe("unparsed");
+      expect(status("a\n", desktop)).toBe("ok");
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("draws a long note, a rule of any length, and marks inside code", () => {
+    const line = "**Key**: some *value* with [a link](https://example.com)\n\n";
+    expect(markdownOutline(line.repeat(500)).status).toBe("ok");
+    expect(markdownOutline(`${"*".repeat(5_000)}\n`).status).toBe("ok");
+    expect(markdownOutline(`\`\`\`\n${"a* [b] ".repeat(3_000)}\n\`\`\`\n`).status).toBe("ok");
+  });
+
+  it("draws the nesting of a note a person writes", () => {
+    const list = Array.from({ length: 20 }, (_, depth) => `${"  ".repeat(depth)}- item`).join("\n");
+    expect(parseMarkdownNote(list).outline.status).toBe("ok");
+  });
+
   it("refuses to parse an oversized note", () => {
     const model = parseMarkdownDocument("a".repeat(MARKDOWN_PREVIEW_MAX_CHARS + 1));
     expect(model).toEqual({ status: "too_large" });
@@ -400,14 +449,14 @@ describe("parseMarkdownNote document", () => {
 
 describe("createMarkdownParser", () => {
   it("gives back the same note for the same text", () => {
-    const parser = createMarkdownParser();
+    const parser = createMarkdownParser(MARKDOWN_MAX_PARSE_MS.desktop);
     const note = parser.note("# One\n");
     parser.note("# Two\n");
     expect(parser.note("# One\n")).toBe(note);
   });
 
   it("parses text it has not kept", () => {
-    const parser = createMarkdownParser();
+    const parser = createMarkdownParser(MARKDOWN_MAX_PARSE_MS.desktop);
     expect(parser.note("# One\n")).not.toBe(parser.note("# Two\n"));
   });
 
@@ -415,7 +464,7 @@ describe("createMarkdownParser", () => {
     const one = "# One\n";
     const two = "# Two\n";
     const three = "# Six\n";
-    const parser = createMarkdownParser(one.length + two.length);
+    const parser = createMarkdownParser(MARKDOWN_MAX_PARSE_MS.desktop, one.length + two.length);
     const firstOne = parser.note(one);
     const firstTwo = parser.note(two);
     // Reading the first note again makes the second the older one.
@@ -426,7 +475,7 @@ describe("createMarkdownParser", () => {
   });
 
   it("keeps the latest note even when it alone is over budget", () => {
-    const parser = createMarkdownParser(1);
+    const parser = createMarkdownParser(MARKDOWN_MAX_PARSE_MS.desktop, 1);
     const note = parser.note("# Longer than the budget\n");
     expect(parser.note("# Longer than the budget\n")).toBe(note);
   });

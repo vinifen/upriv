@@ -8,7 +8,12 @@ import type {
   LogService,
   DataFolderService,
 } from "@upriv/shared";
-import { isSafContentUri, newJobId, normalizeAppSettings } from "@upriv/shared";
+import {
+  isSafContentUri,
+  keepVaultSettingsOf,
+  newJobId,
+  normalizeAppSettings,
+} from "@upriv/shared";
 import {
   rpcDeviceRename,
   rpcFolderPathPreview,
@@ -60,6 +65,7 @@ import {
   withDataFolderChoice,
 } from "./phoneDataFolder";
 import { pickDataFolder } from "./pickDataFolder";
+import { dataFolderAddress } from "./documentsGrant";
 import {
   mountSafRoot,
   mountTree,
@@ -100,6 +106,7 @@ const nativeAppSettingsService: AppSettingsService = {
   async load(): Promise<AppSettingsLoadResult> {
     await mountSelectedDataFolder();
     const result = await rpcAppSettingsGet();
+    keepVaultSettingsOf(result.activation);
     return {
       settings: normalizeAppSettings(result.settings),
       onDisk: result.onDisk,
@@ -129,8 +136,11 @@ const DEFAULT_TO_MAKE: DataFolderStatus = { state: "ok", content: "empty", detai
  * tree is checked at its own root.
  */
 function createNativeDataFolderService(): DataFolderService {
-  /** The tree the data folder root serves, for a found data folder's path. */
-  const shownRoot = (rootPath: string) => mountedDataFolder()?.tree ?? rootPath;
+  /** Where the data folder in use is, for the path core reaches it at. */
+  const shownRoot = (rootPath: string) => {
+    const mounted = mountedDataFolder();
+    return mounted ? dataFolderAddress(mounted.tree) : rootPath;
+  };
 
   /** Bind the tree of every row of this phone that `changes` holds: no I/O. */
   function mountRowTrees(changes: ListChanges<DataFolderChoice>, deviceId: string | null) {

@@ -1,72 +1,124 @@
+import type { I18nKey } from "../../i18n/catalog";
+import { fileBaseName } from "../file-tree/treeUtils";
+import type { VaultFileContent } from "../file-tree/types";
+import type { InfoTranslate } from "../info/types";
+import { editorText, withLineEndingOf } from "./lineEndings";
+import { FileNotTextError, FilePreviewTooLargeError } from "./previewErrors";
 import type { VaultWorkspaceState } from "./workspaceTypes";
 
 /**
- * Each pass writes drafts that changed while the previous write was in flight.
- * Past this, the text is still moving and the caller must not close the vault.
+ * Each pass writes what was typed while the previous write was in flight. Past
+ * this, the text is still moving and the caller must not close the vault.
  */
-export const MAX_DIRTY_DRAFT_SAVE_PASSES = 8;
+export const MAX_DRAFT_SAVE_PASSES = 8;
 
-export type DirtyDraftSaveStatus = "saved" | "cancelled" | "missing_draft" | "failed";
+/**
+ * How a save ended:
+ *
+ * - `saved`: the vault holds the text;
+ * - `changed`: something else wrote the file since the draft began, so nothing
+ *   was written and the person decides;
+ * - `unread`: the file does not read, so nothing was written over it;
+ * - `failed`: the write did not land, or the text kept changing.
+ */
+export type DraftSaveStatus = "saved" | "changed" | "unread" | "failed" | "cancelled";
 
-export interface DirtyDraftVault {
-  vaultId: string;
-  workspace: VaultWorkspaceState;
+export interface DraftSaver {
+  readFile: (vaultId: string, path: string) => Promise<VaultFileContent | null>;
+  writeFile: (vaultId: string, path: string, content: string) => Promise<unknown>;
+  /** The vault's workspace right now, with every `markSaved` before the call in it. */
+  workspaceOf: (vaultId: string) => VaultWorkspaceState | null;
+  /** The vault holds `text` in `path` (`mark_saved`). */
+  markSaved: (vaultId: string, path: string, text: string) => void;
+  isCancelled: () => boolean;
 }
 
 /**
- * Write every dirty editor draft. Re-reads after each write so a keystroke that
- * landed during the write is stored before the caller closes the vault.
- * A path whose current text was already stored is skipped, so a stale dirty
- * flag does not loop.
+ * Write the draft of `path` with the line ending its file has. The file is
+ * read first: a version another app wrote since the draft began is never
+ * written over, unless `overwrite` says the person chose the draft.
  */
-export async function saveDirtyVaultDrafts(args: {
-  readVaults: () => readonly DirtyDraftVault[];
-  writeFile: (vaultId: string, path: string, content: string) => Promise<void>;
-  markSaved: (vaultId: string, path: string, content: string) => void;
-  isCancelled: () => boolean;
-}): Promise<DirtyDraftSaveStatus> {
-  const written = new Map<string, string>();
-  let passes = 0;
-  for (;;) {
-    if (args.isCancelled()) return "cancelled";
-    let wrote = false;
-    for (const vault of args.readVaults()) {
-      for (const path of vault.workspace.dirtyPaths) {
-        if (args.isCancelled()) return "cancelled";
-        const current = args.readVaults().find((item) => item.vaultId === vault.vaultId);
-        if (!current?.workspace.dirtyPaths.includes(path)) continue;
-        const content = current.workspace.editorDrafts[path];
-        if (content === undefined) return "missing_draft";
-        const key = `${vault.vaultId}\0${path}`;
-        if (written.get(key) === content) continue;
-        try {
-          await args.writeFile(vault.vaultId, path, content);
-        } catch {
-          return "failed";
-        }
-        if (args.isCancelled()) return "cancelled";
-        const fresh = args.readVaults().find((item) => item.vaultId === vault.vaultId);
-        const freshContent = fresh?.workspace.editorDrafts[path];
-        const stillSame =
-          fresh?.workspace.dirtyPaths.includes(path) === true && freshContent === content;
-        written.set(key, content);
-        if (!stillSame) {
-          wrote = true;
-          continue;
-        }
-        args.markSaved(vault.vaultId, path, content);
-        wrote = true;
+export async function saveDraft(
+  saver: DraftSaver,
+  vaultId: string,
+  path: string,
+  overwrite = false,
+): Promise<DraftSaveStatus> {
+  for (let pass = 0; pass < MAX_DRAFT_SAVE_PASSES; pass += 1) {
+    const workspace = saver.workspaceOf(vaultId);
+    if (!workspace?.dirtyPaths.includes(path)) return "saved";
+    if (saver.isCancelled()) return "cancelled";
+    const draft = workspace.editorDrafts[path];
+    if (!draft) return "failed";
+
+    /** The file's text; `null` when it is gone, or is no text the editor can show. */
+    let stored: string | null = null;
+    let otherVersion = false;
+    try {
+      stored = (await saver.readFile(vaultId, path))?.content ?? null;
+    } catch (error) {
+      if (!(error instanceof FileNotTextError || error instanceof FilePreviewTooLargeError)) {
+        return "unread";
+      }
+      otherVersion = true;
+    }
+    if (saver.isCancelled()) return "cancelled";
+    if (stored === null || editorText(stored) !== draft.text) {
+      if (stored !== null) otherVersion = editorText(stored) !== draft.base;
+      // Only the version the person was asked about: what a later pass finds is newer.
+      if (otherVersion && !(overwrite && pass === 0)) return "changed";
+      try {
+        const content = stored === null ? draft.text : withLineEndingOf(stored, draft.text);
+        await saver.writeFile(vaultId, path, content);
+      } catch {
+        return "failed";
       }
     }
-    if (!wrote) return "saved";
-    passes += 1;
-    if (passes < MAX_DIRTY_DRAFT_SAVE_PASSES) continue;
-    const pending = args.readVaults().some((vault) =>
-      vault.workspace.dirtyPaths.some((path) => {
-        const content = vault.workspace.editorDrafts[path];
-        return written.get(`${vault.vaultId}\0${path}`) !== content;
-      }),
-    );
-    return pending ? "failed" : "saved";
+    saver.markSaved(vaultId, path, draft.text);
   }
+  return saver.workspaceOf(vaultId)?.dirtyPaths.includes(path) ? "failed" : "saved";
+}
+
+export type DirtyDraftsSaved =
+  | { status: "saved" }
+  | { status: "cancelled" }
+  /** The first file that did not save; the ones after it were not tried. */
+  | { status: Exclude<DraftSaveStatus, "saved" | "cancelled">; vaultId: string; path: string };
+
+/**
+ * Write every unsaved draft of the vaults before the caller closes them. A
+ * draft typed into while another was being written is written again.
+ */
+export async function saveDirtyVaultDrafts(
+  saver: DraftSaver,
+  vaultIds: readonly string[],
+): Promise<DirtyDraftsSaved> {
+  const dirty = () =>
+    vaultIds.flatMap((vaultId) =>
+      (saver.workspaceOf(vaultId)?.dirtyPaths ?? []).map((path) => ({ vaultId, path })),
+    );
+  let waiting = dirty();
+  for (let pass = 0; pass < MAX_DRAFT_SAVE_PASSES && waiting.length > 0; pass += 1) {
+    for (const { vaultId, path } of waiting) {
+      const status = await saveDraft(saver, vaultId, path);
+      if (status === "cancelled") return { status };
+      if (status !== "saved") return { status, vaultId, path };
+    }
+    waiting = dirty();
+  }
+  return waiting.length > 0 ? { status: "failed", ...waiting[0]! } : { status: "saved" };
+}
+
+const DRAFT_SAVE_ERROR_I18N_KEYS = {
+  changed: "modal.file_manager.changed.before_lock",
+  unread: "modal.file_manager.unsaved.unread",
+  failed: "modal.file_manager.unsaved.failed",
+} as const satisfies Record<Exclude<DraftSaveStatus, "saved" | "cancelled">, I18nKey>;
+
+/** Why a vault's drafts were not saved, naming the file, so it does not close. */
+export function draftSaveErrorText(
+  failed: Extract<DirtyDraftsSaved, { path: string }>,
+  t: InfoTranslate,
+): string {
+  return t(DRAFT_SAVE_ERROR_I18N_KEYS[failed.status], { name: fileBaseName(failed.path) });
 }

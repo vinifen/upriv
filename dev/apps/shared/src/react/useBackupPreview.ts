@@ -58,6 +58,20 @@ function useBackupPreview(
 }
 
 type Scope = VaultExportInclude["backups"];
+
+export interface BackupScopeOption {
+  /** Offer to look at the folders again. */
+  retry: boolean;
+  /** Offer to go on without the folders that do not answer. */
+  partial: { accepted: boolean } | null;
+  /** Its step is still missing. */
+  attention: boolean;
+  /** The button that shows or hides `lines`; `null` when the card already says it all. */
+  expandLabel: string | null;
+  lines: string[] | null;
+}
+
+/** `shownPath` names a path core answered: a phone names a folder by where it is. */
 export function useBackupScopeOptions(
   load: BackupService["preview"],
   target: string | number | null,
@@ -66,23 +80,25 @@ export function useBackupScopeOptions(
   onChange: (scope: Scope) => void,
   t: ListTranslate,
   onBlocked: (blocked: boolean) => void,
+  shownPath: (path: string) => string = (path) => path,
 ) {
   const [attempt, retry] = useState(0);
   const [expanded, expand] = useState(false);
   const preview = useBackupPreview(load, target, whole, attempt);
   const selected =
     scope === "available_all" ? "all" : scope === "available_in_use" ? "in_use" : scope;
-  const visible = preview?.filter((row) => selected === "all" || row.active) ?? [];
+  const rowsOf = (value: Scope) => preview?.filter((row) => value === "all" || row.active) ?? [];
   function issue(rows: Preview[]) {
     if (rows.some((row) => row.availability === "too_new")) return t("vault.status.too_new");
     if (rows.some((row) => row.availability === "refused")) return t("backup.scope.refused");
     return null;
   }
-  const missing = visible.some((row) => row.availability === "skippable");
-  const failed = preview === undefined || issue(visible) !== null;
+  const isMissing = (value: Scope) => rowsOf(value).some((row) => row.availability === "skippable");
+  const isFailed = (value: Scope) => preview === undefined || issue(rowsOf(value)) !== null;
   const accepted = scope !== selected;
   const blocked =
-    selected !== "none" && (failed || (missing && !accepted) || (!!load && preview === null));
+    selected !== "none" &&
+    (isFailed(selected) || (isMissing(selected) && !accepted) || (!!load && preview === null));
   useEffect(() => onBlocked(blocked), [blocked, onBlocked]);
   const toggle = (ok: boolean) =>
     onChange(ok ? (selected === "all" ? "available_all" : "available_in_use") : selected);
@@ -90,11 +106,10 @@ export function useBackupScopeOptions(
     onChange(selected);
     retry((n) => n + 1);
   };
-  const label = t(expanded ? "backup.scope.hide" : "backup.scope.details");
-  const rows = visible.map((row) =>
+  const line = (row: Preview) =>
     [
       whole ? row.vault : null,
-      row.path,
+      shownPath(row.path),
       row.availability === "ready"
         ? t(row.count === 1 ? "backup.scope.summary_one" : "backup.scope.summary", {
             count: String(row.count),
@@ -103,14 +118,33 @@ export function useBackupScopeOptions(
         : (issue([row]) ?? t("error.backup_unavailable")),
     ]
       .filter(Boolean)
-      .join(" · "),
-  );
+      .join(" · ");
+
+  /** What an option's card holds: its folders, and the step one that does not answer asks for. */
+  function option(value: Scope): BackupScopeOption | null {
+    const rows = rowsOf(value);
+    const failed = isFailed(value);
+    if (value === "none" || (!failed && rows.length === 0)) return null;
+    const missing = isMissing(value);
+    const chosen = value === selected;
+    const open = chosen && expanded;
+    return {
+      retry: missing || failed,
+      partial: missing && !failed ? { accepted: chosen && accepted } : null,
+      attention: failed || (missing && !(chosen && accepted)),
+      expandLabel:
+        preview && (whole || value === "all")
+          ? t(open ? "backup.scope.hide" : "backup.scope.details")
+          : null,
+      lines: open ? rows.map(line) : null,
+    };
+  }
 
   function details(scope: Scope) {
     if (scope === "none") return "";
     if (preview === undefined) return t("error.backup_unavailable");
     if (!preview) return t("modal.info.loading");
-    const rows = preview.filter((row) => scope === "all" || row.active);
+    const rows = rowsOf(scope);
     const problem = issue(rows);
     if (problem) return problem;
     const count = rows.reduce((n, r) => n + r.count, 0);
@@ -120,7 +154,7 @@ export function useBackupScopeOptions(
       size: formatBytes(total),
     });
     return [
-      !whole && scope === "in_use" ? rows[0]?.path : null,
+      !whole && scope === "in_use" && rows[0] ? shownPath(rows[0].path) : null,
       summary,
       rows.some((row) => row.availability === "skippable") && !(scope === selected && accepted)
         ? t("backup.scope.unavailable")
@@ -143,20 +177,5 @@ export function useBackupScopeOptions(
       preview.every((row) => row.availability === "ready")
     );
   }
-  return {
-    selected,
-    missing,
-    accepted,
-    toggle,
-    refresh,
-    label,
-    rows,
-    details,
-    labels,
-    expanded,
-    expand,
-    empty,
-    failed,
-    canExpand: !!preview,
-  };
+  return { selected, toggle, refresh, option, details, labels, expanded, expand, empty };
 }

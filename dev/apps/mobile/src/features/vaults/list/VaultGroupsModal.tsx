@@ -223,7 +223,6 @@ export function VaultGroupsModal({
           <FieldHint>{t("modal.app_settings.section.groups_intro")}</FieldHint>
           <View style={styles.fieldGroup}>
             <FieldLabel>{t("modal.app_settings.field.new_group_name")}</FieldLabel>
-            <FieldHint>{t("modal.app_settings.field.new_group_name_help")}</FieldHint>
             <ThemedInput
               ref={nameRef}
               value={newGroupName}

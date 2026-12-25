@@ -13,10 +13,14 @@ use fuser::{
     FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory,
     ReplyEmpty, ReplyEntry, ReplyWrite, Request, FUSE_ROOT_ID,
 };
-use libc::{c_char, EEXIST, EINVAL, ENOENT, ENOTCONN, EPERM};
+use libc::{c_char, EEXIST, EINVAL, EIO, ENOENT, ENOTCONN, EPERM};
 use upriv_fuse_abi::{FuseHost, FuseStat};
 
 const TTL: Duration = Duration::from_secs(1);
+/// The size programs are told to read and write at once.
+const IO_BLOCK: u32 = 256 * 1024;
+/// The longest name of a file, in bytes.
+const NAME_MAX: u32 = 255;
 const CLEAN_UNMOUNT_ATTEMPTS: usize = 5;
 const CLEAN_UNMOUNT_RETRY_DELAY: Duration = Duration::from_millis(40);
 const CLEAN_UNMOUNT_JOIN_WAIT: Duration = Duration::from_secs(2);
@@ -218,7 +222,7 @@ impl EncryptedFs {
             uid: self.uid,
             gid: self.gid,
             rdev: 0,
-            blksize: 256 * 1024,
+            blksize: IO_BLOCK,
             flags: 0,
         }
     }
@@ -238,7 +242,7 @@ impl EncryptedFs {
             uid: self.uid,
             gid: self.gid,
             rdev: 0,
-            blksize: 256 * 1024,
+            blksize: IO_BLOCK,
             flags: 0,
         }
     }
@@ -1044,13 +1048,42 @@ impl Filesystem for EncryptedFs {
         }
     }
 
+    /// The space of the drive that holds the data folder, where what is written
+    /// here ends up, so a program that checks it first knows whether a copy
+    /// fits. Both block sizes are the unit the drive counts in: some programs
+    /// multiply by the first one.
     fn statfs(&mut self, _req: &Request<'_>, _ino: u64, reply: fuser::ReplyStatfs) {
         if self.is_stopped() {
             reply.error(ENOTCONN);
             return;
         }
-        reply.statfs(0, 0, 0, 0, 0, 256 * 1024, 255, 256 * 1024);
+        match drive_space(&self.root) {
+            Ok(drive) => reply.statfs(
+                drive.f_blocks,
+                drive.f_bfree,
+                drive.f_bavail,
+                drive.f_files,
+                drive.f_ffree,
+                drive.f_frsize as u32,
+                NAME_MAX,
+                drive.f_frsize as u32,
+            ),
+            Err(code) => reply.error(code),
+        }
     }
+}
+
+/// What the drive that holds `path` says of its space.
+fn drive_space(path: &CStr) -> Result<libc::statvfs64, i32> {
+    // SAFETY: `statvfs64` is plain numbers, `path` ends in a NUL, and the call
+    // writes only `st`.
+    let mut st: libc::statvfs64 = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs64(path.as_ptr(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(EIO));
+    }
+    Ok(st)
 }
 
 struct LiveMount {

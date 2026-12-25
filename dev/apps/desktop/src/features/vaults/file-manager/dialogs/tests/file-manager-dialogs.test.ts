@@ -39,6 +39,12 @@ function importBlockedWith(report: ImportBlockedReport | null): FileManagerApi["
 
 const NO_IMPORT_REPORT = importBlockedWith(null);
 
+function changedFileAt(path: string | null): FileManagerApi["changedFile"] {
+  return { path, answer: vi.fn() };
+}
+
+const NO_CHANGED_FILE = changedFileAt(null);
+
 function renderDeletePrompt(
   deleteTargets = [{ path: "/note.md", name: "note.md", isFolder: false }],
 ) {
@@ -50,6 +56,7 @@ function renderDeletePrompt(
     },
     unclaimed: NO_UNCLAIMED,
     importBlocked: NO_IMPORT_REPORT,
+    changedFile: NO_CHANGED_FILE,
     dispatch: vi.fn(),
     confirmDelete: vi.fn(),
     stopAskingBeforeDelete: vi.fn(),
@@ -73,6 +80,7 @@ function renderUnsavedPrompt(unsavedSaving: boolean) {
     },
     unclaimed: NO_UNCLAIMED,
     importBlocked: NO_IMPORT_REPORT,
+    changedFile: NO_CHANGED_FILE,
     unsavedSaving,
     abandonUnsavedSave: vi.fn(),
     dispatch: vi.fn(),
@@ -162,6 +170,36 @@ describe("FileManagerDialogs delete prompt", () => {
   });
 });
 
+describe("FileManagerDialogs changed file window", () => {
+  it("names the file another app wrote and offers each version", async () => {
+    const changedFile = changedFileAt("/docs/note.md");
+    const fm = {
+      workspace: { deleteTargets: [], unsavedPrompt: null },
+      unclaimed: NO_UNCLAIMED,
+      importBlocked: NO_IMPORT_REPORT,
+      changedFile,
+      dispatch: vi.fn(),
+      toast: null,
+      dismissToast: vi.fn(),
+    } as unknown as FileManagerApi;
+    render(
+      createElement(I18nProvider, {
+        locale: "en",
+        children: createElement(FileManagerDialogs, { fm }),
+      }),
+    );
+    expect(await screen.findByText(/“note\.md” after you started editing/)).toBeTruthy();
+    for (const [name, answer] of [
+      ["Use the file", "use_file"],
+      ["Save my text", "save_draft"],
+      ["Cancel", "cancel"],
+    ]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(changedFile.answer).toHaveBeenLastCalledWith(answer);
+    }
+  });
+});
+
 describe("FileManagerDialogs import window", () => {
   function renderImportBlocked(report: ImportBlockedReport, promptsOpen = true) {
     const importBlocked = importBlockedWith(report);
@@ -169,6 +207,7 @@ describe("FileManagerDialogs import window", () => {
       workspace: { deleteTargets: [], unsavedPrompt: null },
       unclaimed: NO_UNCLAIMED,
       importBlocked,
+      changedFile: NO_CHANGED_FILE,
       dispatch: vi.fn(),
       toast: null,
       dismissToast: vi.fn(),
@@ -226,6 +265,7 @@ describe("FileManagerDialogs unclaimed data", () => {
       workspace: { deleteTargets: [], unsavedPrompt: null },
       unclaimed,
       importBlocked: NO_IMPORT_REPORT,
+      changedFile: NO_CHANGED_FILE,
       dispatch: vi.fn(),
       showToast: vi.fn(),
       toast: null,
@@ -313,6 +353,7 @@ it("lists every warning and identifies both domains in the link dialog", async (
     workspace: { deleteTargets: [], unsavedPrompt: null },
     unclaimed: NO_UNCLAIMED,
     importBlocked: NO_IMPORT_REPORT,
+    changedFile: NO_CHANGED_FILE,
     links: {
       url: "http://example.com/document",
       warnings: [

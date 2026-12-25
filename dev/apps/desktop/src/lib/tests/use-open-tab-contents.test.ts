@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   createDefaultWorkspaceState,
+  FileNotTextError,
   FilePreviewTooLargeError,
   RpcError,
   TAB_CONTENT_CACHE_CHARS,
@@ -58,8 +59,8 @@ describe("useOpenTabContents", () => {
     const fs = fsReading((path) => (path === "/a.md" ? Promise.resolve(text("draft")) : late));
     const open = { openTabs: ["/a.md", "/b.md"] };
     const view = renderContents(fs, workspaceWith({ ...open, activeTabPath: "/a.md" }));
-    const { contentOf, reload } = view.result.current;
-    await waitFor(() => expect(contentOf("/a.md")?.state).toBe("loaded"));
+    const { reload } = view.result.current;
+    await waitFor(() => expect(view.result.current.contents["/a.md"]?.state).toBe("loaded"));
     view.rerender({
       workspace: workspaceWith({ ...open, activeTabPath: "/b.md" }),
       imports: NO_IMPORTS,
@@ -70,8 +71,7 @@ describe("useOpenTabContents", () => {
       finish(text("late"));
       await reload();
     });
-    expect(contentOf("/a.md")).toBeUndefined();
-    expect(contentOf("/b.md")).toBeUndefined();
+    expect(view.result.current.contents["/b.md"]).toBeUndefined();
     expect(fs.getFileContent).toHaveBeenCalledTimes(2);
   });
 
@@ -264,6 +264,26 @@ describe("useOpenTabContents", () => {
     await waitFor(() => expect(result.current.contents["/new.md"]?.state).toBe("loaded"));
   });
 
+  it("gives the editor lines that end as it types them, and says when a file is no text", async () => {
+    const fs = fsReading(async (path) => {
+      if (path === "/old.txt") throw new FileNotTextError();
+      return text("a\r\nb\rc\n");
+    });
+    const open = { openTabs: ["/a.txt", "/old.txt"] };
+    const { result, rerender } = renderContents(
+      fs,
+      workspaceWith({ ...open, activeTabPath: "/a.txt" }),
+    );
+    await waitFor(() =>
+      expect(result.current.contents["/a.txt"]).toMatchObject({ text: "a\nb\nc\n" }),
+    );
+    rerender({
+      workspace: workspaceWith({ ...open, activeTabPath: "/old.txt" }),
+      imports: NO_IMPORTS,
+    });
+    await waitFor(() => expect(result.current.contents["/old.txt"]?.state).toBe("not_text"));
+  });
+
   it("keeps the text a save wrote", async () => {
     const fs = fsReading(async () => text("disk"));
     const { result } = renderContents(
@@ -272,7 +292,7 @@ describe("useOpenTabContents", () => {
     );
     await waitFor(() => expect(result.current.contents["/a.md"]?.state).toBe("loaded"));
     act(() => result.current.storeSavedText("/a.md", "saved"));
-    expect(result.current.contentOf("/a.md")).toMatchObject({ state: "loaded", text: "saved" });
+    expect(result.current.contents["/a.md"]).toMatchObject({ state: "loaded", text: "saved" });
   });
 
   it("keeps a PDF's size and stamp, never its bytes, and asks again as the tree changes", async () => {

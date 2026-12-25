@@ -182,10 +182,10 @@ describe("vaultDeleteHold", () => {
     }
   });
 
-  it("waits while a backup export copies this vault's backups, and only this vault", () => {
-    expect(vaultDeleteHold(closed, { backupExportVaultIds: ["a"] })).toBe("backup_export");
-    expect(vaultDeleteHold(closed, { backupExportVaultIds: ["b"] })).toBeNull();
-    expect(resolveVaultListStatus(closed, { backupExportVaultIds: ["a"] })).toBe("closed");
+  it("waits while an export or a move works on this vault's backups, and only this vault", () => {
+    expect(vaultDeleteHold(closed, { backupCopyVaultIds: ["a"] })).toBe("backup_copy");
+    expect(vaultDeleteHold(closed, { backupCopyVaultIds: ["b"] })).toBeNull();
+    expect(resolveVaultListStatus(closed, { backupCopyVaultIds: ["a"] })).toBe("closed");
   });
 });
 

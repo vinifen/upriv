@@ -81,12 +81,13 @@ describe("FileManagerProvider", () => {
         type: "set_editor_draft",
         path: "/a.md",
         content: "typing",
+        base: "",
       }),
     );
     expect(result.current.notesEntry).toBe(notesEntry);
     expect(result.current.shell).toBe(shell);
     expect(result.current.maximized).toBe(maximized);
-    expect(result.current.workEntry?.workspace.editorDrafts["/a.md"]).toBe("typing");
+    expect(result.current.workEntry?.workspace.editorDrafts["/a.md"]?.text).toBe("typing");
 
     act(() => result.current.controller.minimize("work"));
     expect(result.current.shell).not.toBe(shell);
@@ -102,8 +103,9 @@ describe("FileManagerProvider", () => {
         type: "set_editor_draft",
         path: "/a.md",
         content: "saved",
+        base: "",
       });
-      seen = result.current.controller.getEntry("notes")?.workspace.editorDrafts["/a.md"];
+      seen = result.current.controller.getEntry("notes")?.workspace.editorDrafts["/a.md"]?.text;
     });
     expect(seen).toBe("saved");
   });
@@ -125,16 +127,17 @@ describe("FileManagerProvider", () => {
           type: "set_editor_draft",
           path: "/a.md",
           content: vault.id,
+          base: "",
         });
       }
     });
-    expect(result.current.notesEntry?.workspace.editorDrafts["/a.md"]).toBe("notes");
+    expect(result.current.notesEntry?.workspace.editorDrafts["/a.md"]?.text).toBe("notes");
     act(() => {
       result.current.controller.purgeForVaultClose("notes");
       result.current.controller.openFromVault(notes);
     });
     expect(result.current.notesEntry?.workspace.editorDrafts).toEqual({});
-    expect(result.current.workEntry?.workspace.editorDrafts["/a.md"]).toBe("work");
+    expect(result.current.workEntry?.workspace.editorDrafts["/a.md"]?.text).toBe("work");
   });
 
   it("does not draw the dock again while a vault's text changes", () => {
@@ -147,6 +150,7 @@ describe("FileManagerProvider", () => {
           type: "set_editor_draft",
           path: "/a.md",
           content,
+          base: "",
         }),
       );
     }

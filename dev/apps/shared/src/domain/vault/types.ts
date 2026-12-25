@@ -116,11 +116,11 @@ export type VaultPipelineListStatus = {
   /** Closed vault whose Back up now zip is in flight. Displays `backing_up`. */
   backupJobVaultIds?: readonly string[];
   /**
-   * Vault whose backups a backup export is copying. Not a display status: the
-   * vault stays free, and only its rename and delete wait (`vaultDeleteHold`,
-   * edit-policy `backupExportLocked`).
+   * Vaults whose backups an export or a move is copying. Not a display status:
+   * the vault stays free, and only its rename and delete wait (`vaultDeleteHold`,
+   * edit-policy `backupCopyLocked`).
    */
-  backupExportVaultIds?: readonly string[];
+  backupCopyVaultIds?: readonly string[];
   /**
    * Vault whose leftover plain-text folder is being wiped, or whose lost
    * index is being rebuilt. Displays `recovering`.
@@ -434,6 +434,7 @@ export function listHasVaultBlockingDataFolderChange(
   vaults: readonly VaultRow[],
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
+  if ((pipeline.backupCopyVaultIds?.length ?? 0) > 0) return true;
   return vaults.some((vault) => isVaultBlockingDataFolderChange(vault, pipeline));
 }
 
@@ -478,13 +479,13 @@ export function isVaultDisplayStatusQuiet(status: VaultDisplayStatus): boolean {
   );
 }
 
-/** Why Delete must wait: the vault's own state, or a backup export reading its backups. */
-export type VaultDeleteHold = "busy" | "backup_export";
+/** Why Delete must wait: the vault's own state, or an export or a move of its backups. */
+export type VaultDeleteHold = "busy" | "backup_copy";
 
 /**
  * Delete removes the vault folder. Only a closed vault, or one in recovery,
- * may start it (edit-policy `action.delete`), and not while a backup export
- * copies its backups. `null` when it may start.
+ * may start it (edit-policy `action.delete`), and not while an export or a
+ * move copies its backups. `null` when it may start.
  */
 export function vaultDeleteHold(
   row: VaultRow,
@@ -492,6 +493,6 @@ export function vaultDeleteHold(
 ): VaultDeleteHold | null {
   const status = resolveVaultListStatus(row, pipeline);
   if (status !== "closed" && status !== "recovery") return "busy";
-  if (pipeline.backupExportVaultIds?.includes(row.id)) return "backup_export";
+  if (pipeline.backupCopyVaultIds?.includes(row.id)) return "backup_copy";
   return null;
 }

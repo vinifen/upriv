@@ -4,9 +4,8 @@ import {
   dataFolderPathOf,
   dataFolderGoneRpcError,
   dataFolderOpenPath,
-  dataFolderUprivOpenPath,
+  dataFolderShownPath,
   SHARED_BACKUPS_CONTAINER,
-  vaultStoreDisplayPaths,
   type DeviceRegistry,
   type TooNewFile,
   type UnlockedFolderInfo,
@@ -16,7 +15,7 @@ import {
   type VaultInfoSnapshot,
   type VaultKeyStatus,
   type VaultListItem,
-  type VaultRuntimeStats,
+  type VaultInfoSizes,
   type VaultSettingsConfig,
 } from "../domain";
 import type {
@@ -57,10 +56,10 @@ interface ReadParts {
   backupSections: VaultBackupSection[] | null;
   unlockedFolder: UnlockedFolderInfo | null;
   keyStatus: VaultKeyStatus | null | "reading";
-  storeBytes: VaultRuntimeStats["storeBytes"];
-  unclaimedBytes: VaultRuntimeStats["unclaimedBytes"];
-  filesBytes: VaultRuntimeStats["filesBytes"];
-  erasing: VaultRuntimeStats["erasing"];
+  storeBytes: VaultInfoSizes["storeBytes"];
+  unclaimedBytes: VaultInfoSizes["unclaimedBytes"];
+  filesBytes: VaultInfoSizes["filesBytes"];
+  erasing: VaultInfoSizes["erasing"];
   quarantinedFiles: VaultInfoSnapshot["quarantinedFiles"];
 }
 
@@ -79,17 +78,6 @@ function nothingRead(vaultId: string): ReadParts {
     quarantinedFiles: "reading",
   };
 }
-
-/** Core does not report these session counters — Info shows an em dash, not a guess. */
-const UNAVAILABLE_RUNTIME_STATS: Omit<
-  VaultRuntimeStats,
-  "storeBytes" | "unclaimedBytes" | "filesBytes" | "erasing"
-> = {
-  openCount: null,
-  lastOpenedAt: null,
-  sessionRamBytes: null,
-  logicalFileCount: null,
-};
 
 /**
  * Vault Info: what the list row knows shows at once, and each part read from
@@ -189,13 +177,14 @@ export function useVaultInfoData({
         return;
       }
       const base = dataFolderPathOf(root, fallbackDataFolderBase);
-      const shown = vaultStoreDisplayPaths(base, current.id);
+      const store = `.upriv/vaults/${current.id}/store`;
+      const backups = `${SHARED_BACKUPS_CONTAINER}/${current.id}`;
       land({
         paths: {
-          storePath: shown.storePath,
-          backupsPath: shown.backupsPath,
-          storeOpenPath: dataFolderUprivOpenPath(base, `vaults/${current.id}/store`),
-          backupsOpenPath: dataFolderOpenPath(base, `${SHARED_BACKUPS_CONTAINER}/${current.id}`),
+          storePath: dataFolderShownPath(base, store),
+          backupsPath: dataFolderShownPath(base, backups),
+          storeOpenPath: dataFolderOpenPath(base, store),
+          backupsOpenPath: dataFolderOpenPath(base, backups),
         },
       });
     }, fail);
@@ -239,8 +228,7 @@ export function useVaultInfoData({
       groupName,
       groupHidden,
       backupSections: landed.backupSections,
-      runtime: {
-        ...UNAVAILABLE_RUNTIME_STATS,
+      sizes: {
         storeBytes: landed.storeBytes,
         unclaimedBytes: landed.unclaimedBytes,
         filesBytes: landed.filesBytes,

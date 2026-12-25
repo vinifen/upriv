@@ -48,8 +48,8 @@ use super::export_folder::{
 use super::lost_data::{lost_since, LostData};
 use super::partial::{discard_partial, PartialWork};
 use super::persistence::{
-    load_vault_persistence, update_vault_persistence, DeletingZip, VaultPersistence, WrittenZip,
-    DEFAULT_PATH_REF,
+    backup_written_at, holds_another, load_vault_persistence, update_vault_persistence,
+    DeletingZip, VaultPersistence, WrittenZip, DEFAULT_PATH_REF,
 };
 use super::zip_io::{open_backup, read_small_zip_entry, BackupRead, OpenedBackup};
 use crate::config::list_saves::save_backup_switch;
@@ -834,12 +834,12 @@ pub(super) fn record_places(base: &Path, record: &DeletingZip) -> [PathBuf; 2] {
 /// A newly supplied ZIP at a recorded path is independent of an
 /// interrupted deletion. Never discard a record with a set-aside file.
 fn replaced_before_delete(base: &Path, record: &DeletingZip) -> bool {
-    let Some(expected) = record.file_key else {
+    let Some(written_at) = record.written_at.as_deref() else {
         return false;
     };
     let [aside, zip] = record_places(base, record);
     crate::host_fs::symlink_metadata(aside).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        && super::persistence::backup_file_key(&zip).is_ok_and(|actual| actual != expected)
+        && holds_another(&zip, written_at)
 }
 
 /// Metadata errors, links and an absent drive do not prove completion.
@@ -1887,7 +1887,8 @@ impl BackupDir {
 }
 
 /// Remove this vault's unfinished zips from a folder. Only names on its own
-/// list: a `.partial` of a copy of this data folder may still be in use.
+/// list: a `.partial` of a copy of this data folder may still be in use. One
+/// a move of this process still writes stays too.
 fn discard_listed_partials(vault_dir: &Path, place: &Path) {
     let Ok(Some(saved)) = load_vault_persistence(vault_dir) else {
         return;
@@ -1895,7 +1896,7 @@ fn discard_listed_partials(vault_dir: &Path, place: &Path) {
     let mut finished = Vec::new();
     let mut removed = Vec::new();
     for written in &saved.backups_written {
-        let Some(proof) = written.pending.as_ref().filter(|proof| proof.recoverable()) else {
+        let Some(proof) = &written.pending else {
             continue;
         };
         let matches = if written.folder == DEFAULT_PATH_REF {
@@ -1907,24 +1908,35 @@ fn discard_listed_partials(vault_dir: &Path, place: &Path) {
                 .as_deref()
                 == Some(place)
         };
-        if !matches {
+        if !matches || !crate::host_fs::symlink_metadata(place).is_ok_and(|m| m.host_is_dir()) {
             continue;
         }
-        for (dir, work) in [
+        let dirs = [
             (place.to_owned(), PartialWork::Backup),
             (place.join(SAVES_DIR), PartialWork::BackupWrite),
-        ] {
+        ];
+        // A crash after the rename: the zip is whole under its name.
+        if dirs.iter().any(|(dir, _)| {
+            backup_written_at(&dir.join(&written.name))
+                .is_ok_and(|found| found.as_ref() == Some(&written.written_at))
+        }) {
+            finished.push(written);
+            continue;
+        }
+        let gone = dirs.into_iter().all(|(dir, work)| {
             let partial = dir.join(format!("{}.partial", written.name));
-            if super::partial::is_leaving(&partial) {
-                continue;
+            match crate::host_fs::symlink_metadata(&partial) {
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                Ok(_) => {
+                    ensure_backups_not_read(vault_dir, std::slice::from_ref(&partial)).is_ok()
+                        && !super::partial::is_leaving(&partial)
+                        && proof.matches(&partial)
+                        && discard_partial(&partial, work)
+                }
             }
-            if proof.matches(&dir.join(&written.name)) {
-                finished.push(written);
-            } else if (proof.matches(&partial) && discard_partial(&partial, work))
-                || proof.absent(&partial)
-            {
-                removed.push(written);
-            }
+        });
+        if gone {
+            removed.push(written);
         }
     }
     if !finished.is_empty() || !removed.is_empty() {
@@ -1946,12 +1958,14 @@ fn discard_listed_partials(vault_dir: &Path, place: &Path) {
     }
 }
 
-/// Record the actual destination before the first byte of a backup.
+/// Record the actual destination before the first byte of a backup, which
+/// will say it was written at `written_at`.
 fn list_written_zip(
     vault_dir: &Path,
     vault_id: &str,
     backups: &Path,
     name: &str,
+    written_at: String,
     proof: &crate::runtime_state::PartialIdentity,
 ) -> Result<()> {
     let external = backups != default_backup_path(vault_dir);
@@ -1965,7 +1979,7 @@ fn list_written_zip(
             DEFAULT_PATH_REF.into()
         };
         persistence.backups_written.push(WrittenZip {
-            file_key: Some(proof.file_key()),
+            written_at,
             pending: Some(proof.clone()),
             name: name.into(),
             folder,
@@ -2013,19 +2027,17 @@ fn clear_backup_partial(
 
 /// A renamed or replaced vault may no longer own this reservation.
 fn unrecord_pending_zip(vault_dir: &Path, proof: &crate::runtime_state::PartialIdentity) {
-    let Ok(Some(mut saved)) = super::persistence::load_vault_persistence_readonly(vault_dir) else {
+    let Ok(Some(saved)) = super::persistence::load_vault_persistence_readonly(vault_dir) else {
         return;
     };
-    let Some(index) = saved
-        .backups_written
-        .iter()
-        .position(|zip| zip.pending.as_ref() == Some(proof))
-    else {
+    let is_it = |zip: &WrittenZip| zip.pending.as_ref() == Some(proof);
+    if !saved.backups_written.iter().any(is_it) {
         return;
-    };
-    saved.backups_written.remove(index);
-    saved.drop_empty_folders();
-    let _ = super::persistence::save_vault_persistence(vault_dir, &saved);
+    }
+    let _ = update_vault_persistence(vault_dir, &saved.vault_id, |saved| {
+        saved.backups_written.retain(|zip| !is_it(zip));
+        saved.drop_empty_folders();
+    });
 }
 
 /// Write the zip as `<name>.partial`, with no file of `leave_out`, check it,
@@ -2062,10 +2074,13 @@ fn write_backup_zip(
     let file = crate::paths::open_nofollow(&partial, crate::paths::NofollowMode::CreateNew)?;
     let proof = crate::runtime_state::PartialIdentity::capture(&partial, &file)?;
     let mut recorded_pending = false;
+    let mut unread = Vec::new();
     let checked = (|| {
-        list_written_zip(vault_dir, vault_id, backups, &name, &proof)?;
+        let written_at = crate::time::filename_stamp_to_iso_millis(&stamp)
+            .ok_or_else(|| std::io::Error::other("the stamp of a new backup names no time"))?;
+        list_written_zip(vault_dir, vault_id, backups, &name, written_at, &proof)?;
         recorded_pending = true;
-        super::zip_io::zip_store_with_config_to_path(
+        let zip = super::zip_io::zip_store_with_config_to_path(
             &store,
             &super::zip_io::StoreEnvelope::backup(vault_id),
             &settings,
@@ -2077,6 +2092,7 @@ fn write_backup_zip(
             leave_out,
             job,
         )?;
+        unread = zip.unread;
         sync_closed_file(&partial)?;
         if into.checks_tree() {
             super::zip_io::verify_store_zip_copies(&partial, job)?;
@@ -2127,6 +2143,7 @@ fn write_backup_zip(
         "backup_written",
         &[("id", vault_id), ("in", kind), ("stamp", stamp.as_str())],
     );
+    super::unread::note_unread_blobs(vault_dir, vault_id, unread);
     Ok((stamp, dest))
 }
 
@@ -2379,50 +2396,42 @@ fn rotation_targets(
             continue;
         }
         let standard = dir.join(&written.name);
-        // A crash after installation can leave a reservation. Never rotate
-        // another writer's file that happened to take the reserved name.
-        if let Some(proof) = &written.pending {
-            if !proof.recoverable() || !proof.matches(&standard) {
-                remaining.push(written.clone());
-                continue;
-            }
-        }
         if !standard.host_is_file() {
-            if dir.join(SAVES_DIR).join(&written.name).host_is_file() {
+            // A crash can leave a reservation whose zip never got its name.
+            if written.pending.is_some() || dir.join(SAVES_DIR).join(&written.name).host_is_file() {
                 remaining.push(written.clone());
             }
             continue;
-        }
-        // A manually supplied ZIP may reuse an old path and file name.
-        // Keep it visible, but never inherit the old file's rotation record.
-        if let Some(expected) = written.file_key {
-            match super::persistence::backup_file_key(&standard) {
-                Ok(actual) if actual != expected => continue,
-                Err(_) => {
-                    remaining.push(written.clone());
-                    continue;
-                }
-                Ok(_) => (),
-            }
         }
         if config.backup.retention == VaultBackupRetention::KeepAll {
             remaining.push(written.clone());
             continue;
         }
-        if kept < keep {
-            if standard == newest {
-                kept += 1;
-                remaining.push(written.clone());
-            } else {
-                match super::zip_io::backup_written(&standard) {
-                    Ok(Some(_)) => {
-                        kept += 1;
-                        remaining.push(written.clone());
-                    }
-                    Ok(None) => not_backups += 1,
-                    Err(_) => remaining.push(written.clone()),
+        if standard == newest {
+            kept += 1;
+            remaining.push(written.clone());
+            continue;
+        }
+        match backup_written_at(&standard) {
+            Ok(found) if found.as_ref() == Some(&written.written_at) => {}
+            // Another file took the name of the zip. It stays, listed when it
+            // is a backup, and never inherits the record.
+            Ok(found) => {
+                if written.pending.is_some() {
+                    remaining.push(written.clone());
+                } else if found.is_none() {
+                    not_backups += 1;
                 }
+                continue;
             }
+            Err(_) => {
+                remaining.push(written.clone());
+                continue;
+            }
+        }
+        if kept < keep {
+            kept += 1;
+            remaining.push(written.clone());
             continue;
         }
         if ensure_backups_not_read(vault_dir, std::slice::from_ref(&standard)).is_err() {
@@ -2445,7 +2454,7 @@ fn rotation_targets(
             Ok(Some(_)) => targets.push(Target {
                 base: dir.clone(),
                 record: DeletingZip {
-                    file_key: written.file_key,
+                    written_at: Some(written.written_at.clone()),
                     name: written.name.clone(),
                     folder: written.folder.clone(),
                     saved: false,
@@ -2993,26 +3002,27 @@ pub(crate) fn has_written_outside_backups(vault_dir: &Path) -> bool {
         .any(|folder| saved.written_in(&folder.reference).next().is_some())
 }
 
-/// Other drives can reuse the same path. A replacement file does not
-/// inherit an earlier backup's deletion record.
+/// Another file took the name of the zip the records of `folder` hold for
+/// `path` ([`holds_another`]). A zip set aside for its delete may be half
+/// overwritten already, and only Upriv gives that name, so it is never asked.
 fn replaced_zip(saved: &VaultPersistence, folder: &str, path: &Path) -> bool {
-    let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
+    let Some(name) = path.file_name().and_then(|f| f.to_str()) else {
         return true;
     };
-    let name = file.strip_suffix(SET_ASIDE_SUFFIX).unwrap_or(file);
-    let key = saved
+    if name.ends_with(SET_ASIDE_SUFFIX) {
+        return false;
+    }
+    let written_at = saved
         .deleting_in(folder)
         .find(|d| d.name == name)
-        .and_then(|d| d.file_key)
+        .and_then(|d| d.written_at.as_deref())
         .or_else(|| {
             saved
                 .written_in(folder)
                 .find(|w| w.name == name)
-                .and_then(|w| w.file_key)
+                .map(|w| w.written_at.as_str())
         });
-    key.is_some_and(|expected| {
-        super::persistence::backup_file_key(path).is_ok_and(|actual| actual != expected)
-    })
+    written_at.is_some_and(|written_at| holds_another(path, written_at))
 }
 
 /// Outside zips for Delete data folder: strictly read-only on `persistence.json`
@@ -3389,7 +3399,9 @@ pub(crate) fn data_folder_zips(
                         })
                         .and_then(|w| w.pending.as_ref())
                 });
-                if let Some(proof) = proof.filter(|p| p.recoverable()) {
+                // A storage-access folder may answer with other numbers after
+                // a restart: there the name below decides.
+                if let Some(proof) = proof.filter(|_| !crate::host_fs::is_bridge_path(&path)) {
                     proof.matches(&path)
                 } else if recorded(saves, zip) {
                     // Finishing a write consumes its partial. A file left
@@ -3947,7 +3959,7 @@ mod tests {
             persistence
                 .backups_deleting
                 .push(super::super::persistence::DeletingZip {
-                    file_key: None,
+                    written_at: None,
                     name: name.to_string(),
                     folder: written.folder.clone(),
                     saved: false,
@@ -4086,7 +4098,8 @@ mode = "encrypted"
                 .unwrap()
                 .strip_suffix(".partial")
                 .unwrap();
-            list_written_zip(&vault_dir, "notes", &backups, name, &proof).unwrap();
+            let written_at = "2026-01-01T00:00:02.000Z".to_string();
+            list_written_zip(&vault_dir, "notes", &backups, name, written_at, &proof).unwrap();
         }
         let unrelated = backups.join("20260101000004-notes.zip.partial");
         crate::host_fs::write(&unrelated, b"other").unwrap();
@@ -4095,9 +4108,35 @@ mode = "encrypted"
 
         assert!(!unfinished[0].host_exists());
         assert!(!unfinished[1].host_exists());
+        let left = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert!(left.backups_written.is_empty());
         assert!(finished.host_exists());
         assert!(saved.host_exists());
         assert!(other.host_exists());
+    }
+
+    /// A crash between a zip's rename and its record: the next look counts it
+    /// as written, on whichever drive it is, and rotation reaches it.
+    #[test]
+    fn a_zip_whose_name_came_before_a_crash_counts_as_written() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
+        let written = close_backup(&root);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let other = drive.path().join("another file");
+        crate::host_fs::write(&other, b"other").unwrap();
+        let file = crate::host_fs::File::open(&other).unwrap();
+        let proof = crate::runtime_state::PartialIdentity::capture(&other, &file).unwrap();
+        update_vault_persistence(&vault_dir, "notes", |saved| {
+            saved.backups_written[0].pending = Some(proof);
+        })
+        .unwrap();
+
+        discard_listed_partials(&vault_dir, written.path.parent().unwrap());
+        let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert_eq!(saved.backups_written.len(), 1);
+        assert!(saved.backups_written[0].pending.is_none());
+        assert!(written.path.host_is_file());
     }
 
     #[test]
@@ -5591,9 +5630,10 @@ mode = "encrypted"
         // The last backup has a date far ahead of this machine's clock.
         let future = dir.join("29991231235959-notes.zip");
         crate::host_fs::rename(&first.path, &future).unwrap();
+        let written_at = backup_written_at(&future).unwrap().unwrap();
         update_vault_persistence(&vault_dir, "notes", |persistence| {
             persistence.backups_written = vec![WrittenZip {
-                file_key: None,
+                written_at,
                 pending: None,
                 name: "29991231235959-notes.zip".into(),
                 folder: first.folder.clone(),
@@ -5606,23 +5646,26 @@ mode = "encrypted"
         assert!(!future.host_exists(), "the one written before it goes");
     }
 
+    /// A copy of the drive's folder holds the same backups: rotation goes on
+    /// there. Another backup under a recorded name is not the one recorded.
     #[test]
-    fn a_replacement_drive_lists_valid_copies_without_inheriting_rotation() {
+    fn rotation_knows_a_copied_backup_and_never_another_one_under_its_name() {
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
         let first = close_backup(&root);
         let dir = first.path.parent().unwrap();
-        assert!(!dir.join("upriv-backup.json").exists());
-        assert!(zip_entry_names(&first.path).contains(&".upriv-meta/upriv-backup.json".to_string()));
         let old = drive.path().join("old");
         std::fs::rename(dir, &old).unwrap();
         std::fs::create_dir(dir).unwrap();
         std::fs::copy(old.join(first.path.file_name().unwrap()), &first.path).unwrap();
         assert_eq!(list_backups(&root, "notes").unwrap().len(), 1);
+        let second = close_backup(&root);
+        assert!(!first.path.host_exists(), "the copy is the backup recorded");
+
+        std::fs::copy(old.join(first.path.file_name().unwrap()), &second.path).unwrap();
         close_backup(&root);
-        assert!(first.path.is_file());
+        assert!(second.path.is_file(), "an earlier backup took its name");
         assert_eq!(list_backups(&root, "notes").unwrap().len(), 2);
-        assert!(!dir.join("upriv-backup.json").exists());
     }
 
     #[test]
@@ -5966,7 +6009,7 @@ mode = "encrypted"
             persistence
                 .backups_deleting
                 .push(super::super::persistence::DeletingZip {
-                    file_key: None,
+                    written_at: None,
                     name: "Trip.zip".into(),
                     folder: DEFAULT_PATH_REF.into(),
                     saved: true,
@@ -6472,7 +6515,7 @@ mode = "encrypted"
         update_vault_persistence(&vault_dir, "notes", |persistence| {
             for (name, saved) in files {
                 persistence.backups_deleting.push(DeletingZip {
-                    file_key: None,
+                    written_at: None,
                     name: name.to_string(),
                     folder: DEFAULT_PATH_REF.to_string(),
                     saved,
@@ -6973,6 +7016,57 @@ mode = "encrypted"
         );
     }
 
+    /// The copy of a move holds its two files, not the vault: the vault opens
+    /// and closes meanwhile, with a backup into the same folder.
+    #[test]
+    fn a_vault_opens_and_closes_while_one_of_its_backups_is_copied() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[], 5);
+        let source = close_backup(&root);
+        select_app_backup_row(&root, drive.path());
+        let target = drive.path().join("upriv-backups/notes");
+        let vault = root.vault_dir("notes").unwrap();
+        let key = list_backups(&root, "notes").unwrap().remove(0).key;
+        let mut copy = with_backups_settled(&root, "notes", |vault| {
+            movement::begin_copy(&root, "notes", vault, &key, &source.path, &target)
+        })
+        .unwrap()
+        .unwrap();
+
+        crate::vault::open_vault(&root, "notes", PASSWORD).unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/new.txt", b"new").unwrap();
+        let closed = crate::vault::close_vault(&root, "notes").unwrap();
+        assert_eq!(closed.backup_folder.as_deref(), target.to_str());
+        assert!(matches!(
+            save_backup(&root, "notes", &key),
+            Err(UprivError::BackupInUse)
+        ));
+
+        copy.fill(&source.path, &Job::untracked()).unwrap();
+        with_backups_settled(&root, "notes", |vault| {
+            copy.publish(vault, &mut sync_dir, DeleteMode::None)
+        })
+        .unwrap();
+        // The original's records still name the vault's folder until its erase
+        // ends.
+        assert!(matches!(
+            crate::vault::rename_vault(&root, "notes", "Other"),
+            Err(UprivError::VaultConfigBusy { .. })
+        ));
+        assert!(!source.path.host_exists());
+        let there = target.join(source.path.file_name().unwrap());
+        assert_eq!(
+            backup_written_at(&there).unwrap(),
+            crate::time::filename_stamp_to_iso_millis(&source.stamp)
+        );
+        let saved = load_vault_persistence(&vault).unwrap().unwrap();
+        assert_eq!(saved.backups_written.len(), 2);
+        assert!(saved
+            .backups_written
+            .iter()
+            .all(|zip| zip.pending.is_none()));
+    }
+
     #[test]
     fn moving_to_default_flushes_the_data_folder_before_the_source() {
         let drive = tempfile::tempdir().unwrap();
@@ -6991,12 +7085,7 @@ mode = "encrypted"
         .unwrap();
         assert_eq!(
             flushed,
-            [
-                target,
-                root.backups_container(),
-                root.root().to_owned(),
-                source.parent().unwrap().to_owned()
-            ]
+            [target, root.backups_container(), root.root().to_owned()]
         );
         assert!(!source.host_exists());
     }
@@ -7613,7 +7702,7 @@ mode = "encrypted"
                     recreate_folder: false,
                 });
             saved.backups_written.push(WrittenZip {
-                file_key: None,
+                written_at: "2026-01-01T00:00:00.000Z".into(),
                 pending: None,
                 name: "20260101000000-notes.zip".into(),
                 folder: "f7".into(),
@@ -7623,7 +7712,7 @@ mode = "encrypted"
                 ("20260101000000-notes.zip".to_string(), "f7"),
             ] {
                 saved.backups_deleting.push(DeletingZip {
-                    file_key: None,
+                    written_at: None,
                     name,
                     folder: folder.into(),
                     saved: false,

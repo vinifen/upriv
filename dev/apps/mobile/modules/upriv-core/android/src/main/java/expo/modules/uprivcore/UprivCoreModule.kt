@@ -234,6 +234,20 @@ class UprivCoreModule : Module() {
     }
 
     /**
+     * The documents in the folder `folderUri` of a picked tree, or in its top
+     * folder for an empty `folderUri` (`SafTrees.documentsIn`). Throws
+     * `saf_unreadable` when the folder cannot be listed.
+     */
+    AsyncFunction("safListFolder") Coroutine { treeUri: String, folderUri: String ->
+      val context = requireContext()
+      withContext(CoreLanes.importFiles) {
+        val folder = folderUri.takeIf { it.isNotEmpty() }?.let(Uri::parse)
+        SafTrees.documentsIn(context, treeUri, folder)
+          ?: throw SafCodedException("saf_unreadable", "the folder cannot be listed")
+      }
+    }
+
+    /**
      * Open a user-visible filesystem path or `content://` tree in the system Files app.
      * Does not decrypt `store/`. Callers pass a location the UI already shows.
      */

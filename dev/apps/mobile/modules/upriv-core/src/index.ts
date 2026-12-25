@@ -2,6 +2,16 @@ import type { ComponentType, Ref } from "react";
 import type { ViewProps } from "react-native";
 import { requireNativeModule, requireNativeViewManager } from "expo-modules-core";
 
+/** One document of a picked folder, as its provider lists it. */
+export interface SafDocument {
+  name: string;
+  /** Its `content://` address, through the picked tree. */
+  uri: string;
+  dir: boolean;
+  /** Bytes; `-1` when the provider does not tell. */
+  size: number;
+}
+
 /**
  * Native surface exposed by the Android Expo module (Kotlin).
  *
@@ -70,6 +80,12 @@ export type UprivCoreNativeModule = {
    * grant is gone, `saf_unreachable` when its volume does not answer.
    */
   checkTree(treeUri: string): void;
+  /**
+   * The documents in the folder `folderUri` of a picked tree (empty: its top
+   * folder), one question for the whole folder. Rejects when it cannot be
+   * listed.
+   */
+  safListFolder(treeUri: string, folderUri: string): Promise<SafDocument[]>;
   /**
    * Open an existing OS path in the system Files app (Android).
    * Encrypted vaults have no OS folder — only a live mount / `plain_text` path.

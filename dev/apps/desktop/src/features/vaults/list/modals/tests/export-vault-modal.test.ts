@@ -860,7 +860,7 @@ describe("ExportVaultModal", () => {
     await waitFor(() => expect(exportButton().disabled).toBe(true));
     openMore(ZIP_TITLE);
     expect(moreButton(ZIP_TITLE).getAttribute("aria-expanded")).toBe("true");
-    expect(within(card(ZIP_TITLE)).getByText("action.retry")).toBeDefined();
+    expect(within(card(ZIP_TITLE)).getAllByText("action.retry")).toHaveLength(2);
   });
 
   it("says in the .7z card when the vault's settings leave file names readable", async () => {

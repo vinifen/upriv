@@ -13,6 +13,8 @@ interface VaultClosePromptModalProps {
   /** The vault's name when the prompt is for one vault. */
   vaultName?: string;
   saving: boolean;
+  /** Why the last save did not finish. */
+  error: string | null;
   onCancel: () => void;
   onDiscard: () => void;
   onSave: () => void;
@@ -30,6 +32,7 @@ export function VaultClosePromptModal({
   prompt,
   vaultName,
   saving,
+  error,
   onCancel,
   onDiscard,
   onSave,
@@ -84,6 +87,11 @@ export function VaultClosePromptModal({
       <p className="text-sm leading-relaxed text-on-surface-variant">
         {t(vaultClosePromptBodyKey(prompt))}
       </p>
+      {error ? (
+        <p role="alert" className="mt-3 text-sm leading-relaxed text-error">
+          {error}
+        </p>
+      ) : null}
     </Modal>
   );
 }

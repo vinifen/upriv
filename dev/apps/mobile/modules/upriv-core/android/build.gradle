@@ -47,12 +47,28 @@ dependencies {
   implementation "androidx.media3:media3-ui:1.5.1"
 }
 
-// The PDF viewer's page (`UprivPdfView`) and the third-party notices ship in
-// the APK's assets; an app built without them would have PDF tabs that never
-// open, and no notices for the code of other authors it carries. The notices
-// must also match their stamp (`dev/scripts/notices/stamp.mjs`): the SHA-256
-// of the notices and of each file that pins what they list, one
-// `<hash>  <path>` line each, with paths relative to dev/.
+// The core's library, the PDF viewer's page (`UprivPdfView`), and the
+// third-party notices ship in the APK; an app built without them would not
+// start, would have PDF tabs that never open, or would carry no notices for
+// the code of other authors it holds. The library and the notices must also
+// match their stamps (`dev/scripts/stamp.mjs`): the SHA-256 of what was built
+// and of each file it was built from, one `<hash>  <path>` line each, with
+// paths relative to dev/.
+def requireFresh(String what, String stampPath, String command) {
+  def devRoot = file("../../../../..")
+  def stamp = new File(devRoot, stampPath)
+  def stale = stamp.isFile()
+    ? stamp.readLines().findAll { it }.findAll { line ->
+        def input = new File(devRoot, line.substring(66))
+        !input.isFile() || java.security.MessageDigest.getInstance("SHA-256").digest(input.bytes).encodeHex().toString() != line.substring(0, 64)
+      }.collect { it.substring(66) }
+    : [stampPath]
+  if (stale) {
+    def named = stale.take(5).join(", ") + (stale.size() > 5 ? ", and ${stale.size() - 5} more" : "")
+    throw new GradleException("$what out of date (${named}): run `npm run $command` in apps/mobile.")
+  }
+}
+
 tasks.named("preBuild") {
   doFirst {
     if (!file("src/main/assets/pdf-viewer/index.html").exists()) {
@@ -61,18 +77,16 @@ tasks.named("preBuild") {
     if (!file("src/main/assets/third-party-notices.txt").exists()) {
       throw new GradleException("The third-party notices are missing: run `npm run build:notices` in apps/mobile.")
     }
-    def devRoot = file("../../../../..")
-    def stamp = new File(devRoot, "target/notices/android.sha256")
-    def stale = stamp.isFile()
-      ? stamp.readLines().findAll { it }.findAll { line ->
-          def input = new File(devRoot, line.substring(66))
-          !input.isFile() || java.security.MessageDigest.getInstance("SHA-256").digest(input.bytes).encodeHex().toString() != line.substring(0, 64)
-        }.collect { it.substring(66) }
-      : ["target/notices/android.sha256"]
-    if (stale) {
-      throw new GradleException("The third-party notices are out of date (${stale.join(", ")}): run `npm run build:notices` in apps/mobile.")
-    }
+    requireFresh("libupriv_ffi.so is", "target/android-ffi.sha256", "build:ffi")
+    requireFresh("The third-party notices are", "target/notices/android.sha256", "build:notices")
   }
+}
+
+// The app's JavaScript also comes from `apps/shared`, outside the folder React
+// Native's bundle task watches. With it as an input, a change made only there
+// makes a new bundle.
+project(":app").tasks.matching { it.name ==~ /createBundle\w+JsAndAssets/ }.configureEach {
+  inputs.files(fileTree(file("../../../../shared")) { include "src/**", "locales/**", "package.json" })
 }
 
 def safeExtGet(prop, fallback) {

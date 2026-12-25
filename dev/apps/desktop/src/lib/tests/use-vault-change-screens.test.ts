@@ -299,4 +299,28 @@ describe("useVaultChangeScreens", () => {
       'error.insufficient_ram_unread_lower{"needed":"4.06 GiB"}',
     );
   });
+
+  it.each([
+    ["change", "vault.change_password.file_unread"],
+    ["finish", "vault.change_password.finish_file_unread"],
+  ] as const)("names the file that stopped a %s, away from the password field", (kind, key) => {
+    const opts = options({ t: (key, params) => `${key}${JSON.stringify(params)}` });
+    const { result, rerender } = render(opts);
+    rerender({
+      ...opts,
+      passwordChange: {
+        ...opts.passwordChange,
+        outcome: {
+          vaultId: "notes",
+          kind,
+          seq: 1,
+          error: new RpcError(VAULT_ERROR_CODES.PASSWORD_CHANGE_FILE_UNREAD, "unread", {
+            path: "docs/a.txt",
+          }),
+        },
+      },
+    });
+    expect(result.current.password.formError).toBe(`${key}{"name":"docs/a.txt"}`);
+    expect(result.current.password.passwordFieldError).toBeNull();
+  });
 });

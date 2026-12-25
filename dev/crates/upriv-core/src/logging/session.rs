@@ -174,7 +174,14 @@ pub fn flush_logging_session() {
 }
 
 /// Emit a structured line via the session logger (ensures session first).
+///
+/// A line the open session leaves out returns before the settings are read
+/// again: a save opens the session anew, and an import logs several such lines
+/// for each file, which on a phone would each cost a read of the data folder.
 pub fn log_event(level: super::LogLevel, event: &str, fields: &[(&str, &str)]) {
+    if session_logger().is_some_and(|logger| !logger.keeps(level)) {
+        return;
+    }
     match ensure_logging_session() {
         Ok(Some(logger)) => logger.log(level, event, fields),
         Ok(None) => {}

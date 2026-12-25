@@ -23,6 +23,7 @@ import {
 import { ExportFolderField } from "@/components/ExportFolderField";
 import { useTranslation } from "@/i18n";
 import { createVaultErrorI18nKey } from "@/lib/errorMessages";
+import { onEnterPress } from "@/lib/enterPress";
 import { useVaultService } from "@/platform/services";
 import { useErrorToast } from "@/hooks/useErrorToast";
 import {
@@ -111,12 +112,7 @@ function ExportPasswordField({
         aria-describedby={describedBy}
         aria-invalid={error ? true : undefined}
         aria-errormessage={error ? `${id}-error` : undefined}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter") return;
-          event.preventDefault();
-          // Enter held down is one press, never the second one.
-          if (!event.repeat) onEnter();
-        }}
+        onKeyDown={onEnterPress(onEnter)}
         onChange={(event) => onChange(event.target.value)}
       />
       {children}

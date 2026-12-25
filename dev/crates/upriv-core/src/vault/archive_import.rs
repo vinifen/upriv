@@ -26,6 +26,7 @@ use crate::host_fs::{File, HostFsQuery};
 use crate::paths::DataFolder;
 
 use super::os_import::{ensure_import_room, Blocked, BlockedItems};
+use super::unread::GapReader;
 
 /// More files than this in one archive asks first. The new vault's index
 /// holds a node for each in RAM: about 1.1 GB for this many.
@@ -55,14 +56,16 @@ pub(super) fn archive_invalid(detail: impl Into<String>) -> UprivError {
     }
 }
 
-/// The chosen archive at `path`, an absolute path, open, and its size.
-pub(super) fn open_archive(path: &Path) -> Result<(File, u64)> {
+/// The chosen `.zip` at `path`, an absolute path, open, and its size. A part
+/// of it the disk does not read gives zeros, which fail the checksum of the
+/// entry they are in and cost no other.
+pub(super) fn open_archive(path: &Path) -> Result<(GapReader, u64)> {
     if !path.is_absolute() || !path.host_is_file() {
         return Err(UprivError::ImportArchiveNotFound(path.to_path_buf()));
     }
     let file = File::open(path).map_err(|error| open_error(path, error))?;
     let len = file.metadata()?.len();
-    Ok((file, len))
+    Ok((GapReader::of_chosen(file, len, path), len))
 }
 
 /// Why the archive at `path` did not open. One that is gone, or that the

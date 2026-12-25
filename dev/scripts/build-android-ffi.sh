@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build libupriv_ffi.so for Android and copy into the Expo module jniLibs.
 # Requires: Android NDK, rustup android targets, cargo-ndk.
+# Ends by writing the stamp the module's Gradle build checks (android-ffi-stamp.mjs).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,6 +46,8 @@ cargo run -p upriv-ffi --features=cli --bin uniffi-bindgen --locked -- generate 
   --language kotlin \
   --out-dir apps/mobile/modules/upriv-core/android/src/main/java
 node scripts/normalize-uniffi-kotlin.mjs apps/mobile/modules/upriv-core/android/src/main/java/uniffi/upriv_ffi/upriv_ffi.kt
+
+node scripts/android-ffi-stamp.mjs
 
 echo "Done. jniLibs → $FFI_OUT"
 find "$FFI_OUT" -name 'libupriv_ffi.so' -print

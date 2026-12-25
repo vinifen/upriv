@@ -34,6 +34,7 @@ use crate::store::{is_reserved_logical, open_store, VaultIndex};
 use crate::time::utc_filename_stamp;
 
 use super::backup::vault_id_log_field;
+use super::carried_backups::carried_bytes;
 use super::embedded_settings::snapshot_settings_bytes;
 use super::export_folder::{
     check_export_folder, ExportedFile, NumberedExportName, NumberedExportTarget,
@@ -41,12 +42,13 @@ use super::export_folder::{
 use super::meta_folder::{meta_folder_files, ExportInclude};
 use super::package::{export_stem, Package, PackageKind};
 use super::partial::{wipe_partial_behind, PartialWork};
-use super::plain_zip::write_plain_zip;
+use super::plain_zip::{stored_export_bytes, write_plain_zip};
 use super::seven_zip_pack::{
     pack_logical_seven_zip_to_writer, plan_seven_zip_pack, sevenz_password, ArchiveLayout,
     LogicalSource, PackLimits, ReadableExport,
 };
-use super::zip_io::{zip_store_with_config_to_path, PacedFile, StoreEnvelope};
+use super::unread::note_unread_blobs;
+use super::zip_io::{store_zip_bytes, zip_store_with_config_to_path, PacedFile, StoreEnvelope};
 
 /// What closed-vault work touches, which decides what it refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +182,7 @@ pub fn export_store_zip(
     job_id: &str,
 ) -> Result<ExportedFile> {
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
+        let mut unread = Vec::new();
         let plan = export_target(root, vault_id, dest_dir, PackageKind::Store)?;
         let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Store)?;
         let (_reading, carried) = if include.backups != BackupScope::None {
@@ -189,14 +192,19 @@ pub fn export_store_zip(
             (None, Vec::new())
         };
 
+        let envelope = StoreEnvelope::export(plan.package.clone());
+        let store = store_zip_bytes(&hold.store, &envelope)?;
         plan.target
+            .require_room(store.saturating_add(carried_bytes(&carried)?))?;
+        let written = plan
+            .target
             .write(root, job, UnfinishedWork::VaultExport, |partial, file| {
                 with_held_vault(&hold, || {
                     crate::store::ensure_danger_notice(&hold.store)?;
                     let settings = snapshot_settings_bytes(&hold.vault_dir)?;
-                    zip_store_with_config_to_path(
+                    let zip = zip_store_with_config_to_path(
                         &hold.store,
-                        &StoreEnvelope::export(plan.package.clone()),
+                        &envelope,
                         &settings,
                         &utc_filename_stamp(),
                         false,
@@ -205,9 +213,15 @@ pub fn export_store_zip(
                         file,
                         &HashSet::new(),
                         job,
-                    )
+                    )?;
+                    unread = zip.unread;
+                    Ok(zip.size)
                 })
-            })
+            });
+        if written.is_ok() {
+            note_unread_blobs(&hold.vault_dir, vault_id, unread);
+        }
+        written
     });
     log_export_numbered(vault_id, "zip", &written);
     written
@@ -285,6 +299,15 @@ fn pack_logical_seven_zip(
         size: file.into_file().metadata()?.len(),
         unreadable,
     })
+}
+
+/// A readable export that could not read some files counts only while the
+/// data folder is there: a drive that went away reads the same.
+fn still_there(root: &DataFolder, unreadable: &[String]) -> Result<()> {
+    if unreadable.is_empty() {
+        return Ok(());
+    }
+    crate::paths::validate_data_folder(root.root())
 }
 
 /// Name in the log how many files a readable export kept with zeros. The
@@ -375,6 +398,11 @@ pub fn export_logical_seven_zip(
                         vault_folder: &vault_folder,
                         meta_files: &meta_files,
                     };
+                    // A compressed one may come out much smaller.
+                    if opts.compression.lzma_preset().is_none() {
+                        plan.target
+                            .require_room(stored_export_bytes(index, &plan.package))?;
+                    }
                     let packed = pack_logical_seven_zip(
                         source,
                         index,
@@ -385,6 +413,7 @@ pub fn export_logical_seven_zip(
                         job,
                     )?;
                     unreadable = packed.unreadable;
+                    still_there(root, &unreadable)?;
                     Ok(packed.size)
                 };
                 if archive_password.is_some() {
@@ -459,6 +488,8 @@ pub fn export_plain_zip(
         with_logical_store(root, vault_id, password, |vault_dir, source, index| {
             write_readable_export(&plan.target, root, job, |partial, file| {
                 let meta_files = meta_folder_files(vault_dir, source, index, include)?;
+                plan.target
+                    .require_room(stored_export_bytes(index, &plan.package))?;
                 let written = write_plain_zip(
                     source,
                     index,
@@ -469,6 +500,7 @@ pub fn export_plain_zip(
                     job,
                 )?;
                 unreadable = written.unreadable;
+                still_there(root, &unreadable)?;
                 Ok(written.size)
             })
         })
@@ -1601,6 +1633,35 @@ mode = "encrypted"
         blob
     }
 
+    /// What the room check asks for holds the file an export with no
+    /// compression writes, long names and empty folders included.
+    #[test]
+    fn an_uncompressed_export_fits_in_the_room_it_asks_for() {
+        let (_tmp, root) = notes_root();
+        two_files(&root);
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        for at in 0..40 {
+            let folder = format!("/{at:02}-{}", "n".repeat(200));
+            crate::vault::fs_mkdir(&root, "notes", &folder).unwrap();
+            fs_write_file(&root, "notes", &format!("{folder}/x"), b"x").unwrap();
+        }
+        let index = crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |open| {
+            Ok(open.index.clone())
+        })
+        .unwrap();
+        close_vault(&root, "notes").unwrap();
+        // Without the slack, which would hide a missing entry.
+        let room = |package: &str| {
+            stored_export_bytes(&index, &Package::new(package, "notes"))
+                - crate::vault::zip_io::ZIP_SLACK
+        };
+        let zip = plain_zip(&root, "notes", VAULT_FILES_ONLY).unwrap();
+        // The package's own folders and the end record are the slack's.
+        assert!(zip.len() as u64 <= room("Notes-plain-text") + 1024);
+        let packed = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
+        assert!(packed.len() as u64 <= room("Notes-sevenzip") + 1024);
+    }
+
     #[test]
     fn a_plain_text_export_keeps_a_damaged_file_with_zeros_and_names_it() {
         let (_tmp, root) = notes_root();
@@ -1713,6 +1774,58 @@ mode = "encrypted"
         }
         close_vault(&root, "notes").unwrap();
         (tmp, root)
+    }
+
+    /// A drive with no room for the file is found before its first byte, and
+    /// a compressed `.7z`, which may come out smaller, is still tried.
+    #[test]
+    fn an_export_the_drive_has_no_room_for_is_refused_before_its_first_byte() {
+        use std::sync::atomic::Ordering;
+
+        let (_tmp, root) = vault_of_noise(1, 200_000);
+        let tree = crate::host_fs::test_bridge::TreeMounted::new(
+            "content://com.android.externalstorage.documents/tree/primary%3ANoRoom",
+        );
+        let zip = || {
+            export_store_zip(
+                &root,
+                "notes",
+                Default::default(),
+                &tree.root,
+                &test_job_id(),
+            )
+        };
+        let packed = |compression| {
+            let options = VaultSevenZipSection {
+                compression,
+                ..Default::default()
+            };
+            let password = b"pass-word-ok";
+            export_logical_seven_zip(
+                &root,
+                "notes",
+                password,
+                Some(password),
+                Some(&options),
+                EVERYTHING,
+                &tree.root,
+                &test_job_id(),
+            )
+        };
+        tree.bridge.free_at_most.store(150_000, Ordering::Relaxed);
+        assert!(matches!(zip(), Err(UprivError::ExportSpaceShort)));
+        assert!(matches!(
+            packed(crate::config::vault_config::SevenZipCompression::None),
+            Err(UprivError::ExportSpaceShort)
+        ));
+        crate::vault::wait_for_partials();
+        assert!(tree.names().is_empty(), "{:?}", tree.names());
+        packed(crate::config::vault_config::SevenZipCompression::Low).unwrap();
+
+        tree.bridge.free_at_most.store(u64::MAX, Ordering::Relaxed);
+        zip().unwrap();
+        packed(crate::config::vault_config::SevenZipCompression::None).unwrap();
+        assert_eq!(tree.names().len(), 3);
     }
 
     #[test]

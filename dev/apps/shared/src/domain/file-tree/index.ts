@@ -108,7 +108,8 @@ export {
   uniqueName,
   uniqueFolderName,
   addChild,
-  removeNode,
+  isAtOrUnder,
+  removeNodes,
   renameNode,
   moveNode,
   collectFilePaths,
@@ -140,7 +141,7 @@ export {
   isImportWalkPlaceholderName,
   isImportWalkPlaceholderPath,
   walkPlaceholderEntries,
-  IMPORT_EXPLORER_SKELETON_FILES,
+  IMPORT_EXPLORER_SKELETON_ROWS,
   IMPORT_QUEUE_SLOT_NAME,
   isImportQueueSlotPath,
   pendingEntriesForExplorer,
@@ -165,9 +166,4 @@ export {
   type PendingImportEntry,
   type ActiveImportWrite,
 } from "./pendingImport";
-export {
-  importOutcomeToast,
-  formatImportOutcomeToast,
-  formatStoppedImportToast,
-  type ImportOutcomeToast,
-} from "./importToast";
+export { formatImportOutcomeToast, formatStoppedImportToast } from "./importToast";

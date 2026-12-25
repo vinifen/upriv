@@ -114,7 +114,7 @@ pub(crate) use tree::{first_free, join_name};
 pub(crate) use unclaimed::unclaimed_blob_paths;
 pub(crate) use unclaimed::{
     newly_missing, put_back_unclaimed, remove_empty_unclaimed, settle_unclaimed, unclaimed_blob_id,
-    unclaimed_dir, unclaimed_disk_bytes,
+    unclaimed_dir, unclaimed_disk_bytes, PutBackUnclaimed,
 };
 pub(crate) use unlock::{
     key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, vault_identity,
@@ -151,9 +151,7 @@ impl OpenedStore {
 /// it. Caller writes the sealed index once (empty store or seed + flush) so
 /// wrap stays in one place.
 ///
-/// Library API: still accepts an empty password (SECURITY-CRYPTO P3). User RPC
-/// (`create_vault` / `open_vault`) must keep rejecting empty. Do not call this
-/// from UI without that check.
+/// An empty password is refused when its key is derived (`store/kdf.rs`).
 fn create_store_core(
     store_dir: &Path,
     password: &[u8],

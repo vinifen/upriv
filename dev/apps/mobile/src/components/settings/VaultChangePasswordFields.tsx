@@ -8,7 +8,8 @@ import { useOptionalPasswordSettings } from "@/features/system/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
-import { View } from "react-native";
+import { useRef } from "react";
+import { View, type TextInput } from "react-native";
 import { PasswordWeaknessNotice } from "@/components/ui";
 import { spacing } from "@/theme/tokens";
 import {
@@ -31,6 +32,7 @@ export function VaultChangePasswordFields({
   passwordFieldError,
   error,
   blocked = false,
+  onEnter,
 }: {
   fields: ChangePasswordFieldsState;
   onChange: (patch: Partial<ChangePasswordFieldsState>) => void;
@@ -45,10 +47,14 @@ export function VaultChangePasswordFields({
   error?: string | null;
   /** Blocked when the vault is not strictly closed (`vault_closed` gate). */
   blocked?: boolean;
+  /** Return in the last field: the window's primary action. */
+  onEnter: () => void;
 }) {
   const { t } = useTranslation();
   const passwordSettings = useOptionalPasswordSettings();
   const currentPasswordRef = useOpeningFocus(fields.currentPassword);
+  const newRef = useRef<TextInput>(null);
+  const confirmRef = useRef<TextInput>(null);
   const passwordGen = useGeneratePassword({
     length: passwordSettings.generated_vault_length,
     vaultText,
@@ -72,6 +78,10 @@ export function VaultChangePasswordFields({
         disabled={blocked}
         invalid={Boolean(passwordFieldError)}
         onChangeText={(currentPassword) => onChange({ currentPassword })}
+        onSubmitEditing={() => {
+          if (fields.currentPassword) newRef.current?.focus();
+        }}
+        returnKeyType="next"
         autoCapitalize="none"
         autoCorrect={false}
       />
@@ -90,12 +100,17 @@ export function VaultChangePasswordFields({
         }
       />
       <PasswordInput
+        ref={newRef}
         value={fields.newPassword}
         disabled={blocked}
         onChangeText={(newPassword) => {
           passwordGen.clearFailed();
           onChange({ newPassword });
         }}
+        onSubmitEditing={() => {
+          if (fields.newPassword) confirmRef.current?.focus();
+        }}
+        returnKeyType="next"
         autoCapitalize="none"
         autoCorrect={false}
       />
@@ -103,10 +118,13 @@ export function VaultChangePasswordFields({
       <PasswordWeaknessNotice weakness={weakness} />
       <FieldLabel disabled={blocked}>{t("vault.change_password.confirm")}</FieldLabel>
       <PasswordInput
+        ref={confirmRef}
         value={fields.confirmPassword}
         confirmation
         disabled={blocked}
         onChangeText={(confirmPassword) => onChange({ confirmPassword })}
+        onSubmitEditing={onEnter}
+        returnKeyType="go"
         autoCapitalize="none"
         autoCorrect={false}
       />

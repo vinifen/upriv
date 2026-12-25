@@ -4,11 +4,7 @@ import type { IconName } from "@/components/icons";
 import { Button, IconButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
-import {
-  DocumentPickerUnavailableError,
-  FolderPickerUnavailableError,
-  pickImportFiles,
-} from "../lib/osFileImport";
+import { DocumentPickerUnavailableError, pickImportFiles } from "../lib/osFileImport";
 
 /** Explorer toggle icon and each toolbar action are this square. */
 export const TOOL_BUTTON_SIZE = 24;
@@ -27,18 +23,10 @@ function explorerTargetPath(fm: FileManagerApi): string {
 
 async function importPickedFiles(fm: FileManagerApi, t: ReturnType<typeof useTranslation>["t"]) {
   try {
-    const result = await pickImportFiles();
-    if (!result) return;
-    await fm.importFiles(explorerTargetPath(fm), result.files, {
-      openFirstViewable: true,
-      skippedUnsupported: result.skippedUnsupported,
-      releaseSafTree: result.releaseSafTree,
-    });
+    const files = await pickImportFiles();
+    if (!files) return;
+    await fm.importFiles(explorerTargetPath(fm), files);
   } catch (error) {
-    if (error instanceof FolderPickerUnavailableError) {
-      fm.showToast(t("modal.file_manager.toast.import_folder_unavailable"));
-      return;
-    }
     if (error instanceof DocumentPickerUnavailableError) {
       fm.showToast(t("modal.file_manager.toast.import_unavailable"));
       return;
@@ -93,7 +81,7 @@ export function ExplorerActions({
     [
       {
         icon: "arrow-up",
-        label: t("modal.file_manager.explorer.import_files"),
+        label: t("modal.file_manager.viewer.empty_import_files"),
         name: t("modal.file_manager.viewer.empty_import_files"),
         run: () => {
           void importPickedFiles(fm, t);
@@ -101,7 +89,7 @@ export function ExplorerActions({
       },
       {
         icon: "archive",
-        label: t("modal.file_manager.explorer.import_folder"),
+        label: t("modal.file_manager.viewer.empty_import_folder"),
         name: t("modal.file_manager.viewer.empty_import_folder"),
         run: () => {
           void fm.importPickedFolder(explorerTargetPath(fm));

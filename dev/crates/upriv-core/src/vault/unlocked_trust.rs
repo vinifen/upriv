@@ -484,6 +484,13 @@ mode = "encrypted"
         assert!(opened.unlocked_folder_confirm.is_some());
         assert!(!other.join("upriv-unlocked").host_exists());
 
+        // Nothing to pass over while the folder waits for the person's yes.
+        assert_eq!(
+            crate::plain_sync(&root, "notes").unwrap(),
+            crate::PlainSyncReport::default()
+        );
+        assert_eq!(crate::plain_status(&root, "notes").unwrap().held_count, 0);
+
         let rejected = attach_unlocked_folder_with_decision(
             &root,
             "notes",
@@ -494,6 +501,10 @@ mode = "encrypted"
         assert_eq!(rejected, AttachAnswer::Off);
         // Session dropped cleanly so the place picker can save a new choice.
         assert!(!crate::session::is_vault_open_at(&vault_dir));
+        assert!(matches!(
+            crate::plain_sync(&root, "notes"),
+            Err(crate::UprivError::VaultNotOpen(_))
+        ));
         assert!(other.host_is_dir());
         assert!(!other.join("upriv-unlocked").host_exists());
         // `config.toml` was not silently rewritten.

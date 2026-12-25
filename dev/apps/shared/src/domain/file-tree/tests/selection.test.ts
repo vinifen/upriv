@@ -34,6 +34,13 @@ describe("topMostPaths", () => {
       "/ab",
     ]);
   });
+
+  it("reads a group of thousands in one pass", () => {
+    const paths = Array.from({ length: 20_000 }, (_, index) => `/many/f${index}.txt`);
+    const started = Date.now();
+    expect(topMostPaths(paths)).toHaveLength(20_000);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe("pathsActedOn", () => {

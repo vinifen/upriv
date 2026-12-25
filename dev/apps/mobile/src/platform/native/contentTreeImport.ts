@@ -68,7 +68,7 @@ export function rememberContentTree(tree: ContentImportTree): void {
  */
 export function startContentTreeListing(path: string, folderName: string): void {
   if (!isSafContentUri(path) || listings.has(path)) return;
-  const tree = listGrantedImportFolder(path, folderName, true).then(contentTreeFromFolderPick);
+  const tree = listGrantedImportFolder(path, folderName).then(contentTreeFromFolderPick);
   const listing: Listing = { tree, failed: false };
   listings.set(path, listing);
   tree.catch(() => {

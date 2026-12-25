@@ -20,6 +20,7 @@ import {
   findTextMatches,
   FILE_PROBLEM_BODY_I18N_KEYS,
   isMediaLanguage,
+  MARKDOWN_MAX_PARSE_MS,
   MARKDOWN_OUTLINE_SETTLE_MS,
   stepMatchIndex,
   vaultFileLanguageFromPath,
@@ -103,7 +104,7 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
     paintedTabPath && workspace.openTabs.includes(paintedTabPath)
       ? paintedTabPath
       : workspace.activeTabPath;
-  const [markdownParser] = useState(createMarkdownParser);
+  const [markdownParser] = useState(() => createMarkdownParser(MARKDOWN_MAX_PARSE_MS.phone));
   const previewRef = useRef<MarkdownPreviewHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
@@ -408,7 +409,12 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
               copyText={fm.copyText}
               onCopyFailed={() => fm.showToast(t("modal.file_manager.markdown.copy_failed"))}
               onChange={(next) =>
-                dispatch({ type: "set_editor_draft", path: activeTabPath, content: next })
+                dispatch({
+                  type: "set_editor_draft",
+                  path: activeTabPath,
+                  content: next,
+                  base: content,
+                })
               }
             />
           ) : (
@@ -426,7 +432,12 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
               onActiveHeading={heading.follow}
               onUserScroll={heading.release}
               onChange={(next) =>
-                dispatch({ type: "set_editor_draft", path: activeTabPath, content: next })
+                dispatch({
+                  type: "set_editor_draft",
+                  path: activeTabPath,
+                  content: next,
+                  base: content,
+                })
               }
             />
           )}

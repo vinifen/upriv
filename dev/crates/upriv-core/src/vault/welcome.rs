@@ -1,5 +1,5 @@
 //! Welcome `README.md` for a new vault (scratch create or an import of
-//! ordinary files). A Upriv store `.zip` or a backup copy never gets one.
+//! ordinary files). An Upriv store `.zip` or a backup copy never gets one.
 //!
 //! The app renders both files in the UI language; core only seals them.
 

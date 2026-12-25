@@ -32,8 +32,8 @@ use crate::store::{
     VaultIndex, LOGICAL_NAME_MAX,
 };
 use crate::vault::fs::{
-    read_store_range, read_store_range_keeping, seal_reader, seal_staged_sync, stage_delete,
-    stage_mkdir, stage_move, stage_remove_empty_dir, stage_sealed,
+    read_store_range, seal_reader, seal_staged_sync, stage_delete, stage_mkdir, stage_move,
+    stage_remove_empty_dir, stage_sealed,
 };
 #[cfg(unix)]
 use crate::vault::wipe::overwrite_contents;
@@ -194,6 +194,9 @@ struct Move {
 #[derive(Debug, Default)]
 struct Plan {
     conflicts: Vec<Conflict>,
+    /// Closing pass: files whose size is the last one and whose date the
+    /// storage does not tell, so only their bytes say whether they changed.
+    undated: Vec<Conflict>,
     store_dirs: Vec<String>,
     store_moves: Vec<Move>,
     imports: Vec<Import>,
@@ -277,6 +280,7 @@ fn plan(
                     continue;
                 };
                 match (node != last_node, disk != last_disk) {
+                    (false, false) if closing && disk.undated() => plan.undated.push(conflict),
                     (false, false) => {}
                     (true, false) if !closing => plan.exports.push(Export {
                         path: path.to_string(),
@@ -831,6 +835,20 @@ fn execute(pass: &mut Pass<'_>, mut plan: Plan, closing: bool) -> Result<()> {
         }
         settle_conflict(pass, &conflict, closing, &mut plan)?;
     }
+    for file in std::mem::take(&mut plan.undated) {
+        if pass.cancelled() {
+            return Ok(());
+        }
+        match same_content(pass, &file) {
+            Ok(true) => {}
+            Ok(false) => plan.imports.push(Import {
+                path: file.path,
+                scanned: file.disk,
+                expect: Some(file.node),
+            }),
+            Err(_) => pass.report.retry += 1,
+        }
+    }
     for dir in &plan.store_dirs {
         add_store_dir(pass, dir)?;
     }
@@ -996,7 +1014,8 @@ fn conflict_name(path: &str, stamp: &str, taken: impl Fn(&str) -> bool) -> Optio
     })
 }
 
-/// Compare the folder file with the store version, piece by piece.
+/// Compare the folder file with the store version, piece by piece. Missing or
+/// damaged parts of the store copy read as the zeros the folder got for them.
 fn same_content(pass: &Pass<'_>, conflict: &Conflict) -> io::Result<bool> {
     let mut file = disk::open_for_import(&pass.os(&conflict.path))?;
     let mut ours = vec![0u8; EXPORT_PIECE.min(conflict.size) as usize];
@@ -1335,7 +1354,7 @@ fn write_export(pass: &Pass<'_>, export: &Export, file: &mut crate::host_fs::Fil
             if node_stamp_at(&session.index, &export.path) != Some(export.node) {
                 return Ok(None);
             }
-            read_store_range_keeping(session, &export.path, offset, len).map(Some)
+            read_store_range(session, &export.path, offset, len).map(Some)
         })?;
         let Some(mut piece) = piece else {
             return Ok(false);

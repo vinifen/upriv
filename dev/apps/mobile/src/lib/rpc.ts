@@ -1452,7 +1452,7 @@ export async function rpcBackupDestinations(id: string): Promise<BackupDestinati
 
 export async function rpcBackupMove(
   id: string,
-  keys: string[],
+  keys: readonly string[],
   destDir: string,
   job: string,
 ): Promise<void> {

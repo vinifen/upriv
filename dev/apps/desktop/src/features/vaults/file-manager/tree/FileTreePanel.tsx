@@ -769,8 +769,7 @@ function FileTreeRows({
     commitRename: (path, name) => fmRef.current.commitRename(path, name),
     movePaths: (fromPaths, toFolderPath) => fmRef.current.movePaths(fromPaths, toFolderPath),
     requestDelete: (paths) => fmRef.current.requestDelete(paths),
-    importOsDrop: (parentPath, snapshot, options) =>
-      fmRef.current.importOsDrop(parentPath, snapshot, options),
+    importOsDrop: (parentPath, snapshot) => fmRef.current.importOsDrop(parentPath, snapshot),
     showError: (error) => fmRef.current.showError(error),
     drag: () => ({
       source: fmRef.current.workspace.dragSourcePath,

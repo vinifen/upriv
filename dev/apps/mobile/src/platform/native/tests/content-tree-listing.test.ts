@@ -32,10 +32,11 @@ function startListing(path: string) {
     new Promise((resolve, reject) => {
       finish = () =>
         resolve({
+          directoryUri: path,
           folderName: "Camera",
           directories: [],
+          unreadable: [],
           files: [{ relativePath: "Camera/a.jpg", uri: "content://doc/a", size: 1 }],
-          releaseSafTree: path,
         });
       fail = () => reject(new Error("the folder cannot be listed"));
     }),
@@ -85,7 +86,7 @@ describe("a picked folder's listing", () => {
     startListing("content://tree/once");
     startContentTreeListing("content://tree/once", "Camera");
     startContentTreeListing("/mock/import/Photos", "Photos");
-    expect(native.list).toHaveBeenCalledExactlyOnceWith("content://tree/once", "Camera", true);
+    expect(native.list).toHaveBeenCalledExactlyOnceWith("content://tree/once", "Camera");
     releasePendingImport("content://tree/once");
   });
 

@@ -9,8 +9,9 @@ import {
   StorageAccessFramework,
 } from "expo-file-system";
 import { VAULT_FS_INLINE_CHUNK_BYTES, type VaultBinaryByteSource } from "@upriv/shared";
+import type { SafDocument } from "upriv-core";
 import { nativePickedTrees } from "@/platform/native/pickedTrees";
-import { checkTree } from "@/platform/native/safDataFolder";
+import { checkTree, listTreeFolder } from "@/platform/native/safDataFolder";
 import { safDocumentName } from "./safDocumentName";
 
 export interface MobileImportFile {
@@ -21,25 +22,20 @@ export interface MobileImportFile {
   cacheUri?: string;
 }
 
-export interface MobileImportPick {
-  files: MobileImportFile[];
-  /** Folder paths relative to the pick, including the picked folder name. */
-  directories?: string[];
-  /** Display name of a picked folder. */
-  folderName?: string;
-  skippedUnsupported: number;
-  releaseSafTree?: string;
-}
-
-/** Names known so far. Published before the rest of the tree is classified. */
+/** What a walk of a picked folder found. Every path starts with the picked folder's name. */
 export interface ListedImportFolder {
+  directoryUri: string;
+  folderName: string;
   files: MobileImportFile[];
+  /** Every folder inside the picked one, each after its parent. */
   directories: string[];
+  /** The folders of `directories` that could not be listed. */
+  unreadable: string[];
 }
 
 export interface ListGrantedImportFolderOptions {
-  /** Called as each directory's names are known, before the walk finishes. */
-  onSnapshot?: (snapshot: ListedImportFolder) => void;
+  /** Called with the files known so far after each folder, before the walk finishes. */
+  onSnapshot?: (files: readonly MobileImportFile[]) => void;
   /** Stop before the next directory. Rows already reported stay listed. */
   shouldStop?: () => boolean;
 }
@@ -197,7 +193,7 @@ export async function uriByteSource(file: MobileImportFile): Promise<VaultBinary
  * System file picker — flat multi-file pick (no folder tree).
  * Returns `null` when the user cancels.
  */
-export async function pickImportFiles(): Promise<MobileImportPick | null> {
+export async function pickImportFiles(): Promise<MobileImportFile[] | null> {
   const DocumentPicker = loadDocumentPicker();
   let result: Awaited<ReturnType<DocumentPickerModule["getDocumentAsync"]>>;
   try {
@@ -225,85 +221,48 @@ export async function pickImportFiles(): Promise<MobileImportPick | null> {
       cacheUri: cacheDirectory && uri.startsWith(cacheDirectory) ? uri : undefined,
     });
   }
-  return { files: out, skippedUnsupported: 0 };
+  return out;
 }
 
 /**
- * A content URI is a folder when its children can be listed.
- * `getInfoAsync` reports every openable content URI as a file, so a folder
- * would be stored as a document and the read would fail.
+ * List the folder `folderUri` of the picked tree `treeUri` (empty: its top
+ * folder), then each folder inside it. `folder` is its path from the picked
+ * folder, whose name comes first. Every document takes one question for its
+ * whole folder, and core makes each name portable as it stores it.
  */
-async function isSafDirectory(uri: string): Promise<boolean> {
-  if (uri.startsWith("content:")) {
-    try {
-      await StorageAccessFramework.readDirectoryAsync(uri);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  try {
-    const info = await getInfoAsync(uri);
-    return Boolean(info.exists && info.isDirectory);
-  } catch {
-    return false;
-  }
-}
-
-function publishListedFolder(
-  options: ListGrantedImportFolderOptions | undefined,
-  files: readonly MobileImportFile[],
-  directories: readonly string[],
-): void {
-  options?.onSnapshot?.({ files: [...files], directories: [...directories] });
-}
-
 async function collectSafTree(
-  dirUri: string,
-  prefix: string,
-  out: MobileImportFile[],
-  directories: string[],
-  failClosed: boolean,
+  treeUri: string,
+  folderUri: string,
+  folder: string,
+  into: ListedImportFolder,
   options?: ListGrantedImportFolderOptions,
 ): Promise<void> {
   if (options?.shouldStop?.()) return;
-  let children: string[];
+  let documents: SafDocument[];
   try {
-    children = await StorageAccessFramework.readDirectoryAsync(dirUri);
-  } catch {
-    if (failClosed) throw new Error("import folder is unreadable");
+    documents = await listTreeFolder(treeUri, folderUri);
+  } catch (error) {
+    // The picked folder itself leaves nothing to import.
+    if (folderUri === "") throw error;
+    into.unreadable.push(folder);
     return;
   }
   if (options?.shouldStop?.()) return;
 
-  const provisional: MobileImportFile[] = [];
-  for (const childUri of children) {
-    // Core makes each name portable as it stores the file or folder.
-    const name = safDocumentName(childUri);
-    const file: MobileImportFile = {
-      name,
-      relativePath: prefix ? `${prefix}/${name}` : name,
-      uri: childUri,
-      size: 0,
-    };
-    provisional.push(file);
-    out.push(file);
+  const nested: { uri: string; path: string }[] = [];
+  for (const { name, uri, dir, size } of documents) {
+    const path = `${folder}/${name}`;
+    if (dir) {
+      into.directories.push(path);
+      nested.push({ uri, path });
+    } else {
+      into.files.push({ name, relativePath: path, uri, size: Math.max(0, size) });
+    }
   }
-  if (provisional.length > 0) publishListedFolder(options, out, directories);
-
-  const nested: { uri: string; prefix: string }[] = [];
-  for (const file of provisional) {
+  options?.onSnapshot?.(into.files);
+  for (const inner of nested) {
     if (options?.shouldStop?.()) return;
-    if (!(await isSafDirectory(file.uri))) continue;
-    const at = out.indexOf(file);
-    if (at >= 0) out.splice(at, 1);
-    const nextPrefix = file.relativePath;
-    directories.push(nextPrefix);
-    nested.push({ uri: file.uri, prefix: nextPrefix });
-  }
-  for (const dir of nested) {
-    if (options?.shouldStop?.()) return;
-    await collectSafTree(dir.uri, dir.prefix, out, directories, failClosed, options);
+    await collectSafTree(treeUri, inner.uri, inner.path, into, options);
   }
 }
 
@@ -334,24 +293,23 @@ export async function pickImportFolderGrant(): Promise<{
   };
 }
 
-/** Walk a folder the user already granted. */
+/**
+ * Walk a folder the user already granted. A folder inside it that cannot be
+ * listed is named in `unreadable` and the walk goes on; the picked folder
+ * itself rejects.
+ */
 export async function listGrantedImportFolder(
   directoryUri: string,
   folderName: string,
-  failClosed: boolean,
   options?: ListGrantedImportFolderOptions,
-): Promise<MobileImportPick> {
-  const out: MobileImportFile[] = [];
-  const directories: string[] = [];
-  await collectSafTree(directoryUri, folderName, out, directories, failClosed, options);
-  if (!options?.shouldStop?.()) {
-    options?.onSnapshot?.({ files: [...out], directories: [...directories] });
-  }
-  return {
-    files: out,
-    directories,
+): Promise<ListedImportFolder> {
+  const listed: ListedImportFolder = {
+    directoryUri,
     folderName,
-    skippedUnsupported: 0,
-    releaseSafTree: directoryUri,
+    files: [],
+    directories: [],
+    unreadable: [],
   };
+  await collectSafTree(directoryUri, "", folderName, listed, options);
+  return listed;
 }

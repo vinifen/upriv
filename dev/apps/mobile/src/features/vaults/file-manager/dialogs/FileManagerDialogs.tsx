@@ -6,6 +6,7 @@ import { useTranslation } from "@/i18n";
 import {
   DELETE_MODE_I18N,
   deleteTargetsBody,
+  fileBaseName,
   unsavedPromptBodyKey,
   unsavedPromptConfirmsAllFiles,
   unsavedPromptIsImport,
@@ -214,6 +215,42 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
       >
         <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
           {unsavedPrompt ? t(unsavedPromptBodyKey(unsavedPrompt)) : null}
+        </Text>
+      </Modal>
+
+      <Modal
+        open={promptsOpen && fm.changedFile.path !== null}
+        title={t("modal.file_manager.changed.title")}
+        titleIcon="file"
+        panelClassName="max-w-md"
+        onClose={() => fm.changedFile.answer("cancel")}
+        footer={
+          <ModalFooterActions layout="dialog">
+            <Button
+              label={t("action.cancel")}
+              variant="ghost"
+              size="sm"
+              onPress={() => fm.changedFile.answer("cancel")}
+            />
+            <Button
+              label={t("modal.file_manager.changed.use_file")}
+              variant="danger"
+              size="sm"
+              onPress={() => fm.changedFile.answer("use_file")}
+            />
+            <Button
+              label={t("modal.file_manager.changed.save_draft")}
+              variant="primary"
+              size="sm"
+              onPress={() => fm.changedFile.answer("save_draft")}
+            />
+          </ModalFooterActions>
+        }
+      >
+        <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
+          {fm.changedFile.path
+            ? t("modal.file_manager.changed.body", { name: fileBaseName(fm.changedFile.path) })
+            : null}
         </Text>
       </Modal>
 

@@ -6,9 +6,8 @@
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
-    "android": "npm run build:pdf-viewer && npm run build:notices && expo run:android",
+    "android": "npm run build:ffi && npm run build:pdf-viewer && npm run build:notices && expo run:android",
     "ios": "expo run:ios",
-    "android:native": "npm run build:pdf-viewer && npm run build:notices && expo run:android",
     "prebuild": "expo prebuild",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

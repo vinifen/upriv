@@ -82,6 +82,7 @@ interface VaultLifecycleLayerProps {
   closePrompt: VaultClosePrompt | null;
   closePromptVaultName?: string;
   closePromptSaving: boolean;
+  closePromptError: string | null;
   onClosePromptCancel: () => void;
   onClosePromptDiscard: () => void;
   onClosePromptSave: () => void;
@@ -142,6 +143,7 @@ export function VaultLifecycleLayer({
   closePrompt,
   closePromptVaultName,
   closePromptSaving,
+  closePromptError,
   onClosePromptCancel,
   onClosePromptDiscard,
   onClosePromptSave,
@@ -200,6 +202,7 @@ export function VaultLifecycleLayer({
         prompt={closePrompt}
         vaultName={closePromptVaultName}
         saving={closePromptSaving}
+        error={closePromptError}
         onCancel={onClosePromptCancel}
         onDiscard={onClosePromptDiscard}
         onSave={onClosePromptSave}

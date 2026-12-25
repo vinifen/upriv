@@ -95,13 +95,9 @@ pub(super) fn reserve_file(
     let mut record = UnfinishedFileRecord::written_here(work, stored, tree, job.id().to_string());
     let saved = (|| {
         let proof = PartialIdentity::in_parent(parent, &file)?;
-        let supported = proof.recoverable();
         record.identity = Some(proof);
         if !record.owns(partial) {
             return Err(Error::from(ErrorKind::InvalidData).into());
-        }
-        if plain && !supported {
-            return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
         }
         add_unfinished_file(root, record.clone())
     })();
@@ -336,11 +332,7 @@ fn sweep_files(root: &DataFolder) -> Result<bool> {
             continue;
         }
         // Storage-access providers cannot prove the parent identity after restart.
-        let Some(proof) = record
-            .identity
-            .as_ref()
-            .filter(|id| record.tree.is_none() && id.recoverable())
-        else {
+        let Some(proof) = record.identity.as_ref().filter(|_| record.tree.is_none()) else {
             needs_review = true;
             continue;
         };

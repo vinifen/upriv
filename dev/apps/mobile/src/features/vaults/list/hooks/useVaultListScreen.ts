@@ -103,17 +103,20 @@ import {
   useVaultSecurityService,
   useVaultService,
 } from "@/platform/services";
+import { shownPath } from "@/components/folder-list";
 import { useAppSettingsContext } from "@/features/system/settings";
 import type { DataFolderExportControls } from "@/features/system/data-folder-export";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey, mobileErrorText } from "@/lib/errorMessages";
 import {
   useBackupExportJob,
+  useBackupMoveJob,
   useDataFolderExportJob,
   useFileManagerSelector,
   useImportIntoJob,
   useOrphanedVaultJobs,
   usePasswordChangeJob,
+  useReloadAfterCopies,
   useKdfChangeJob,
   useStorageChangeJob,
   useToast,
@@ -436,6 +439,7 @@ export function useVaultListScreen() {
     blockOpenVaultIdsRef,
     onStorageReset: (vaultId) => setVaultStorageMode(vaultId, "encrypted"),
     onOutsideBackups: setVaultOutsideBackups,
+    onSessionBroken: () => void reload().catch(() => undefined),
   });
 
   /** Reloads in flight: `refreshing` stays on until the last one settles. */
@@ -703,8 +707,8 @@ export function useVaultListScreen() {
     subject: DeleteNowSubject;
   } | null>(null);
   // The Backups window reads its list again, and the rows their outside
-  // backups (`outsideBackups`), once a delete of backups ends.
-  const backupDeleteEnded = () => {
+  // backups (`outsideBackups`), once a delete or a move of backups ends.
+  const backupsChanged = () => {
     setBackupListRefresh((token) => token + 1);
     reloadVaults();
   };
@@ -719,7 +723,7 @@ export function useVaultListScreen() {
       onDone: (done) => {
         const name = done.item.displayName;
         if (done.kind === "vault") {
-          const params = { name, folder: done.outcome.folder ?? "" };
+          const params = { name, folder: shownPath(done.outcome.folder ?? "") };
           show(
             done.outcome.outside === "kept"
               ? t("toast.vault_deleted_outside_kept", params)
@@ -738,7 +742,7 @@ export function useVaultListScreen() {
               ? t("toast.backups_deleted_one", { name })
               : t("toast.backups_deleted", { name, count: String(removed) }),
         );
-        backupDeleteEnded();
+        backupsChanged();
       },
       // A refusal leaves everything as it was; a failure once the delete
       // began leaves its marks, and Continue finishes it.
@@ -749,7 +753,7 @@ export function useVaultListScreen() {
         }
         if (item.kind === "backups") {
           show(t(mobileErrorI18nKey(error, "toast.backup_delete_failed")));
-          backupDeleteEnded();
+          backupsChanged();
         } else {
           show(t(mobileErrorI18nKey(error, "error.unexpected")));
           reloadVaults();
@@ -758,7 +762,7 @@ export function useVaultListScreen() {
       onStopped: (item) => {
         if (item.kind === "backups") {
           show(t("toast.backups_delete_stopped", { name: item.displayName }));
-          backupDeleteEnded();
+          backupsChanged();
         } else {
           show(t("toast.vault_delete_stopped", { name: item.displayName }));
           reloadVaults();
@@ -955,6 +959,27 @@ export function useVaultListScreen() {
     },
     onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
   });
+  const backupMove = useBackupMoveJob(backupService, jobs, {
+    onMoved: (count) => {
+      show(
+        count === 1
+          ? t("toast.backups_moved_one")
+          : t("toast.backups_moved", { count: String(count) }),
+      );
+    },
+    onFailed: (error) => {
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
+        return;
+      }
+      show(t(mobileErrorI18nKey(error, "modal.backup.move_failed")));
+    },
+    onCancelled: () => {
+      show(t("toast.backup_move_stopped"));
+    },
+    onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
+    onEnded: backupsChanged,
+  });
 
   const backupNowJob = backupJob.job;
   const importIntoCloseBackup = importInto.closeBackup;
@@ -1038,7 +1063,9 @@ export function useVaultListScreen() {
         ...(changeBackupVaultId !== null ? [changeBackupVaultId] : []),
         ...(importIntoCloseBackup ? [importIntoCloseBackup.vaultId] : []),
       ],
-      backupExportVaultIds: backupExport.job ? [backupExport.job.vaultId] : undefined,
+      backupCopyVaultIds: [backupExport.job, backupMove.job].flatMap((job) =>
+        job ? [job.vaultId] : [],
+      ),
       recoveringVaultIds: [lifecycle.plainLeftoverRemoveJob, rebuildJob].flatMap((job) =>
         job ? [job.vaultId] : [],
       ),
@@ -1084,6 +1111,7 @@ export function useVaultListScreen() {
     orphanedJobs.rowWork,
     askedImports,
     backupExport.job,
+    backupMove.job,
     backupNowJob,
     changeBackup,
     importInto.rotatingId,
@@ -1182,13 +1210,13 @@ export function useVaultListScreen() {
     Object.keys(pipelineStatus.rowWork).length > 0 ||
       pipelineStatus.closingVaultIds.length > 0 ||
       backupExport.job !== null ||
+      backupMove.job !== null ||
       dataFolderExportJob !== null ||
       importingFiles,
     "upriv-vault-work",
   );
 
   const canDeleteDataFolder = dataFolderCanDeleteInUse(vaults, pipelineStatus, {
-    backupExporting: backupExport.job !== null,
     dataFolderExporting: dataFolderExportJob !== null,
     dataFolderDeleting: dataFolderDelete.busy,
     fileManagerImporting: importingFiles,
@@ -1226,6 +1254,15 @@ export function useVaultListScreen() {
       if (backupsVaultId !== null) startBackupExport(backupsVaultId, keys, destDir);
     },
     [backupsVaultId, startBackupExport],
+  );
+  const { start: startBackupMove } = backupMove;
+  const handleBackupMove = useCallback(
+    (keys: readonly string[], destDir: string) => {
+      if (backupsVaultId !== null && !startBackupMove(backupsVaultId, keys, destDir)) {
+        show(t("toast.backup_move_busy"));
+      }
+    },
+    [backupsVaultId, show, startBackupMove, t],
   );
   const handleBackupExportBusy = useCallback(() => {
     show(t("toast.backup_export_busy"));
@@ -1279,6 +1316,13 @@ export function useVaultListScreen() {
     }
     closeBackupSeenRef.current = closeBackupVaultId;
   }, [closeBackupVaultId]);
+  useReloadAfterCopies(
+    vaultExport.job !== null ||
+      backupJob.job !== null ||
+      dataFolderExportJob !== null ||
+      closeBackup !== null,
+    reloadVaults,
+  );
   const handleBackupWriteNow = useCallback(() => {
     const vault = backupsVault;
     if (!vault) return;
@@ -2040,6 +2084,9 @@ export function useVaultListScreen() {
     handleBackupExport,
     handleBackupExportBusy,
     handleBackupExportStop: backupExport.stop,
+    backupMoveJob: backupMove.job,
+    handleBackupMove,
+    handleBackupMoveStop: backupMove.stop,
     dataFolderExportControls,
     displayRowsRef,
     searchNoMatches,

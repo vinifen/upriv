@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { VaultListItem } from "@upriv/shared";
+import type { PlainLeftover, VaultListItem } from "@upriv/shared";
 import { VaultRecoveryModal } from "../VaultRecoveryModal";
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
@@ -18,7 +18,7 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
-function show(row: Partial<VaultListItem>) {
+function show(row: Partial<VaultListItem>, leftover: PlainLeftover | null = null) {
   const onAction = vi.fn();
   const onDelete = vi.fn();
   const onFinishPasswordChange = vi.fn();
@@ -31,7 +31,7 @@ function show(row: Partial<VaultListItem>) {
         storageMode: "encrypted",
         ...row,
       } as VaultListItem,
-      leftover: null,
+      leftover,
       open: true,
       onClose: () => {},
       onAction,
@@ -69,5 +69,21 @@ describe("VaultRecoveryModal", () => {
     expect(screen.queryByText("recovery.import_unfinished")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "recovery.finish_password_change" }));
     expect(onFinishPasswordChange).toHaveBeenCalledOnce();
+  });
+
+  it("names the plain-text folder a session left before it deletes it", () => {
+    const { onAction } = show(
+      { storageMode: "plain_text", plainLeftover: true },
+      {
+        path: "/home/me/upriv-unlocked/Notes",
+        createdAt: "2026-05-30T12:00:00.000Z",
+        found: true,
+        files: 1,
+        bytes: 5,
+      },
+    );
+    expect(screen.getByText("/home/me/upriv-unlocked/Notes")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "recovery.delete_folder" }));
+    expect(onAction).toHaveBeenCalledWith({ kind: "remove_folder" });
   });
 });

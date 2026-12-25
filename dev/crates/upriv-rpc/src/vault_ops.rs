@@ -406,12 +406,12 @@ enum VaultImportProbeParams {
     },
 }
 
-/// The path of what was chosen, without the spaces around it.
+/// The path of what was chosen, as the picker gave it: a name may end in a space.
 fn chosen_path(path: &str) -> Result<&str, RpcResponse> {
-    match path.trim() {
-        "" => Err(err("invalid_request", "source path is required".into())),
-        path => Ok(path),
+    if path.trim().is_empty() {
+        return Err(err("invalid_request", "source path is required".into()));
     }
+    Ok(path)
 }
 
 /// What the person said about the items that cannot be imported (`leaveOut`).
@@ -616,7 +616,7 @@ pub(super) fn vault_fs_unclaimed_put_back(params: Value) -> RpcResponse {
 }
 
 /// Delete Unclaimed data for good. `stopped`: the job's Stop ended its
-/// overwrite, and what that had not reached waits for the next normal close.
+/// overwrite, and what that had not reached was removed as it was.
 pub(super) fn vault_fs_unclaimed_delete(params: Value) -> RpcResponse {
     let parsed: VaultUnclaimedDeleteParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -752,7 +752,7 @@ pub(super) fn vault_fs_import_os_file(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let source_folder = Path::new(parsed.source_folder.trim());
+    let source_folder = Path::new(&parsed.source_folder);
     if !source_folder.is_absolute() {
         return err(
             "invalid_request",
@@ -767,8 +767,8 @@ pub(super) fn vault_fs_import_os_file(params: Value) -> RpcResponse {
         &root,
         parsed.id.trim(),
         &parsed.parent_path,
-        parsed.name.trim(),
-        Path::new(parsed.os_path.trim()),
+        &parsed.name,
+        Path::new(&parsed.os_path),
         source_folder,
         &parsed.job,
     ) {
@@ -1074,7 +1074,7 @@ pub fn ingest_content_fd(
         match ingest_import_reader(
             &root,
             vault_id.trim(),
-            parent_path.trim(),
+            parent_path,
             name,
             &mut file,
             size_hint,

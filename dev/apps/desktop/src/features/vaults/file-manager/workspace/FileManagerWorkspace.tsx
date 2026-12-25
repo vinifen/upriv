@@ -159,7 +159,6 @@ function OpenFileManagerWorkspace({
       osFileImportParentPath(fm.nodeAt, fm.workspace),
       fm.importOsDrop,
       fm.showError,
-      { openFirstViewable: true },
     );
     fm.dispatch({ type: "set_drag", source: null, target: null });
   };

@@ -25,6 +25,7 @@ import {
   findTextMatches,
   FILE_PROBLEM_BODY_I18N_KEYS,
   isMediaLanguage,
+  MARKDOWN_MAX_PARSE_MS,
   lineStartOffsets,
   MARKDOWN_OUTLINE_SETTLE_MS,
   OUTLINE_WIDTH_MAX_PX,
@@ -532,7 +533,6 @@ function ViewerDropZone({ fm, children }: { fm: FileManagerApi; children: ReactN
       osFileImportParentPath(fm.nodeAt, fm.workspace),
       fm.importOsDrop,
       fm.showError,
-      { openFirstViewable: true },
     );
     fm.dispatch({ type: "set_drag", source: null, target: null });
   };
@@ -597,7 +597,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
     paintedTabPath && workspace.openTabs.includes(paintedTabPath)
       ? paintedTabPath
       : workspace.activeTabPath;
-  const [markdownParser] = useState(createMarkdownParser);
+  const [markdownParser] = useState(() => createMarkdownParser(MARKDOWN_MAX_PARSE_MS.desktop));
   const previewRef = useRef<MarkdownPreviewHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const searchHandleRef = useRef<FileEditorSearchHandle>(null);
@@ -997,7 +997,12 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
               copyText={fm.copyText}
               onCopyFailed={() => fm.showToast(t("modal.file_manager.markdown.copy_failed"))}
               onChange={(next) =>
-                dispatch({ type: "set_editor_draft", path: activeTabPath, content: next })
+                dispatch({
+                  type: "set_editor_draft",
+                  path: activeTabPath,
+                  content: next,
+                  base: content,
+                })
               }
             />
           ) : (
@@ -1015,7 +1020,12 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
               onScroll={updateCodeActiveHeading}
               onSelect={handleCodeCaretChange}
               onChange={(next) =>
-                dispatch({ type: "set_editor_draft", path: activeTabPath, content: next })
+                dispatch({
+                  type: "set_editor_draft",
+                  path: activeTabPath,
+                  content: next,
+                  base: content,
+                })
               }
             />
           )}

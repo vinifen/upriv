@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DragEvent } from "react";
 import {
   filesFromFileInput,
-  listFilesFromOsDropSnapshot,
   isOsFileDrag,
   isPotentialOsFileDrag,
+  listFilesFromOsDropSnapshot,
+  pickedFolderSnapshot,
   snapshotLooksLikeOsImport,
   snapshotOsFileDrop,
   type OsDropSnapshot,
@@ -190,6 +191,19 @@ describe("listFilesFromOsDropSnapshot", () => {
         type === "text/uri-list" ? "file:///Users/vini/My%20File.txt" : "",
     } as unknown as DataTransfer;
     expect(snapshotOsFileDrop(dragEvent(mac)).osPaths).toEqual(["/Users/vini/My File.txt"]);
+  });
+
+  it("walks a folder chosen in the picker as a dropped one, its empty folders included", async () => {
+    const statDroppedPaths = vi.fn(async () => ({
+      files: [{ relativePath: "Trip/a.txt", osPath: "/tmp/Trip/a.txt", size: 1 }],
+      folders: ["Trip", "Trip/empty"],
+    }));
+    vi.stubGlobal("window", { upriv: { statDroppedPaths } });
+    const listed = await listFilesFromOsDropSnapshot(pickedFolderSnapshot("/tmp/Trip"));
+    expect(statDroppedPaths).toHaveBeenCalledWith(["/tmp/Trip"]);
+    expect(listed.files.map((file) => file.relativePath)).toEqual(["Trip/a.txt"]);
+    expect(listed.folders).toEqual(["Trip", "Trip/empty"]);
+    expect(listed.blocked).toBeNull();
   });
 
   it("lists a dropped file by its path and size, with none of its bytes", async () => {

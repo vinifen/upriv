@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Keyboard, StyleSheet, Text, View } from "react-native";
 import {
   PASSWORD_WEAKNESS_I18N_KEYS,
   ROW_ARM_CONFIRM_AFTER_MS,
@@ -804,6 +804,16 @@ export function VaultSettingsModal({
     (activeArea === "preferences" && !vaultService.canPersistSettings) ||
     (changeScreen !== null && !changeScreen.canSubmit);
 
+  /**
+   * The footer's main button, and Return in a change screen's last field,
+   * which shows what is still missing by closing the keyboard over it.
+   */
+  const primaryAction = () => {
+    if (saveDisabled) Keyboard.dismiss();
+    else if (saveConfirmOpen) handleConfirmSave();
+    else handleSaveClick();
+  };
+
   const confirmCopy = changeScreen
     ? t(changeScreen.confirmKey)
     : activeArea === "group"
@@ -871,10 +881,7 @@ export function VaultSettingsModal({
             // As an armed Stop: red, and it says what the next press does.
             variant={changeScreen && saveConfirmOpen ? "danger" : "primary"}
             label={saveLabel}
-            onPress={() => {
-              if (saveConfirmOpen) handleConfirmSave();
-              else handleSaveClick();
-            }}
+            onPress={primaryAction}
             disabled={saveDisabled}
             busy={busy}
           />
@@ -1013,6 +1020,8 @@ export function VaultSettingsModal({
                     disabled={finishBlocked}
                     invalid={Boolean(passwordScreen.passwordFieldError)}
                     onChangeText={passwordScreen.editFinishPassword}
+                    onSubmitEditing={primaryAction}
+                    returnKeyType="done"
                     autoCapitalize="none"
                     autoCorrect={false}
                   />
@@ -1051,6 +1060,7 @@ export function VaultSettingsModal({
                     passwordFieldError={passwordScreen.passwordFieldError}
                     onChange={passwordScreen.edit}
                     error={passwordScreen.formError}
+                    onEnter={primaryAction}
                   />
                 </>
               )}
@@ -1064,6 +1074,7 @@ export function VaultSettingsModal({
                 passwordFieldError={kdfScreen.passwordFieldError}
                 onChange={kdfScreen.edit}
                 error={kdfScreen.formError}
+                onEnter={primaryAction}
               />
             ) : (
               // The list row has not read the header's cost yet.
@@ -1078,6 +1089,7 @@ export function VaultSettingsModal({
               passwordFieldError={storageScreen.passwordFieldError}
               onChange={storageScreen.edit}
               error={storageScreen.formError}
+              onEnter={primaryAction}
             />
           ) : null
         ) : (

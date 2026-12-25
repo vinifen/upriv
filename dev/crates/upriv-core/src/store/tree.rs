@@ -66,12 +66,13 @@ pub fn is_upriv_name(path: &str) -> bool {
 pub const LOGICAL_NAME_MAX: usize = 255;
 
 /// UI paths are `/notes/a.txt`. Core index paths are `notes/a.txt`. Root is `""` / `"/"`.
+/// Every other character is the name's, the spaces around it too: `a.txt ` is
+/// not `a.txt`.
 pub fn from_ui_path(path: &str) -> Result<String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() || trimmed == "/" {
+    let stripped = path.strip_prefix('/').unwrap_or(path);
+    if stripped.is_empty() {
         return Ok(String::new());
     }
-    let stripped = trimmed.strip_prefix('/').unwrap_or(trimmed);
     validate_logical_path(stripped)?;
     Ok(stripped.to_string())
 }
@@ -487,6 +488,8 @@ mod tests {
         assert_eq!(from_ui_path("/").unwrap(), "");
         assert_eq!(from_ui_path("/a/b").unwrap(), "a/b");
         assert_eq!(to_ui_path("a/b"), "/a/b");
+        assert_eq!(from_ui_path("/a /b.txt ").unwrap(), "a /b.txt ");
+        assert_eq!(from_ui_path("/ a").unwrap(), " a");
         assert!(from_ui_path("..").is_err());
     }
 

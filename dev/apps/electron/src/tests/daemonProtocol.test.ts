@@ -8,7 +8,6 @@ import { OPERATION_LIMIT_MS } from "../../../shared/src/domain/loading/limits";
 import { ELECTRON_IPC_METHODS } from "../ipcMethods";
 import {
   DEFAULT_RPC_TIMEOUT_MS,
-  MAX_STDOUT_BUFFER_CHARS,
   SHUTDOWN_METHOD,
   SHUTDOWN_NOW_TIMEOUT_MS,
   DaemonRpcError,
@@ -17,7 +16,7 @@ import {
   rpcTimeoutErrorMessage,
   settleInvoke,
   shouldArmRpcTimeout,
-  stdoutBufferExceeded,
+  createLineReader,
 } from "../daemonProtocol";
 
 describe("ELECTRON_IPC_METHODS", () => {
@@ -63,9 +62,22 @@ describe("daemon protocol helpers", () => {
     expect(SHUTDOWN_NOW_TIMEOUT_MS).toBeLessThan(OPERATION_LIMIT_MS);
   });
 
-  it("flags an oversized stdout buffer", () => {
-    expect(stdoutBufferExceeded(MAX_STDOUT_BUFFER_CHARS)).toBe(false);
-    expect(stdoutBufferExceeded(MAX_STDOUT_BUFFER_CHARS + 1)).toBe(true);
+  it("hands over each line whole, however it was cut and however long it is", () => {
+    const lines: string[] = [];
+    const read = createLineReader((line) => lines.push(line));
+    read('{"a":');
+    read("1}\n\n{");
+    expect(lines).toEqual(['{"a":1}', ""]);
+    read('"b":2}\n{"c":3}\n{"d"');
+    expect(lines.slice(2)).toEqual(['{"b":2}', '{"c":3}']);
+    read(":4}\n");
+    expect(lines.at(-1)).toBe('{"d":4}');
+
+    // The list of a folder with 110,000 files, as the pipe hands it over.
+    const long = "x".repeat(20 * 1024 * 1024);
+    for (let at = 0; at < long.length; at += 64 * 1024) read(long.slice(at, at + 64 * 1024));
+    read("\n");
+    expect(lines.at(-1)).toHaveLength(long.length);
   });
 
   it("answers a failed invoke with its wire text instead of throwing", async () => {

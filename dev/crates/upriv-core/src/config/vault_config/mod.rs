@@ -340,16 +340,22 @@ pub fn save_vault_config(vault_dir: impl AsRef<Path>, config: &VaultConfig) -> R
     crate::paths::write_bytes_atomic_existing_parent(&path, body.as_bytes())
 }
 
-/// Set `[vault].hidden`. Returns whether the flag changed.
+/// Set `[vault].hidden`. Returns whether the flag changed. Read and written
+/// under the vault's lock, so no change another job makes to the file is
+/// lost. A vault that work holds answers [`crate::UprivError::VaultBusy`]
+/// at once, as a save of its settings does: the caller holds the groups'
+/// lock, which that work may be waiting for.
 pub fn set_vault_hidden(vault_dir: impl AsRef<Path>, hidden: bool) -> Result<bool> {
     let vault_dir = vault_dir.as_ref();
-    let mut config = load_vault_config(vault_dir)?;
-    if config.vault.hidden == hidden {
-        return Ok(false);
-    }
-    config.vault.hidden = hidden;
-    save_vault_config(vault_dir, &config)?;
-    Ok(true)
+    crate::session::try_with_vault_dir_lock(vault_dir, || {
+        let mut config = load_vault_config(vault_dir)?;
+        if config.vault.hidden == hidden {
+            return Ok(false);
+        }
+        config.vault.hidden = hidden;
+        save_vault_config(vault_dir, &config)?;
+        Ok(true)
+    })
 }
 
 /// The whole `config.toml` of a vault in the data folder.

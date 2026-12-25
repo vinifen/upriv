@@ -28,6 +28,7 @@ import { MODAL_MAX_HEIGHT_RATIO, modalShadow, radii, spacing } from "@/theme/tok
 import { useTranslation } from "@/i18n";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import { DropdownOverlayProvider } from "./DropdownOverlayHost";
+import { settledHeight } from "./settledHeight";
 import { ScrimDismiss } from "./ScrimDismiss";
 
 /** Tailwind-equivalent widths used by desktop `panelClassName`. */
@@ -219,7 +220,7 @@ export function Modal({
       style={[styles.bodyScroll, hasFooter ? dialogScrollStyle : styles.bodyScrollShrink]}
       contentContainerStyle={styles.body}
       onContentSizeChange={(_w, h) => {
-        if (hasFooter) setDialogBodyHeight(h);
+        if (hasFooter) setDialogBodyHeight((current) => settledHeight(current, h));
       }}
       scrollEnabled={!hasFooter || dialogNeedsScroll}
       keyboardShouldPersistTaps="handled"
@@ -296,7 +297,10 @@ export function Modal({
               >
                 <View
                   style={[styles.header, compact ? styles.headerCompact : null]}
-                  onLayout={(event) => setDialogHeaderHeight(event.nativeEvent.layout.height)}
+                  onLayout={(event) => {
+                    const { height } = event.nativeEvent.layout;
+                    setDialogHeaderHeight((current) => settledHeight(current, height));
+                  }}
                 >
                   <View style={styles.headerLeading}>
                     {titleIcon ? (
@@ -356,7 +360,10 @@ export function Modal({
                 {footer ? (
                   <View
                     style={styles.footer}
-                    onLayout={(event) => setDialogFooterHeight(event.nativeEvent.layout.height)}
+                    onLayout={(event) => {
+                      const { height } = event.nativeEvent.layout;
+                      setDialogFooterHeight((current) => settledHeight(current, height));
+                    }}
                   >
                     {footer}
                   </View>

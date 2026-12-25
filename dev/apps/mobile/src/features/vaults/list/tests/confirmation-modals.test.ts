@@ -33,6 +33,7 @@ vi.mock("@/components/ui", () => ({
   Button: "button",
   JobProgressBar: "progress",
 }));
+vi.mock("@/components/folder-list", () => ({ shownPath: (path: string) => path }));
 vi.mock("@/components/settings", () => ({
   DeleteModeChoice: "choice",
   FieldLabel: "label",

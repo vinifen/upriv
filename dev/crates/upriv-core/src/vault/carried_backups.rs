@@ -32,6 +32,15 @@ impl CarriedBackup {
     }
 }
 
+/// The bytes of `carried` together.
+pub(super) fn carried_bytes(carried: &[CarriedBackup]) -> Result<u64> {
+    let mut bytes = 0u64;
+    for backup in carried {
+        bytes = bytes.saturating_add(crate::host_fs::metadata(&backup.path)?.len());
+    }
+    Ok(bytes)
+}
+
 /// Resolve collisions across all folders and tiers, including case variants.
 pub(crate) struct CarriedNames {
     used: BTreeSet<String>,

@@ -65,9 +65,9 @@ use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
 use crate::store::{
     append_record, convert_files, convert_unclaimed_blob, flush_made_blob, newly_missing,
-    sealed_index_bytes, unclaimed_dir, HeaderKdf, KeyId, Keyring, PendingChange, PendingSide,
-    Records, ReleasedBlob, UnclaimedBlob, VaultHeader, VaultIndex, VaultNode, DATA_DIR_NAME,
-    MAX_KEYS,
+    sealed_index_bytes, unclaimed_dir, FileProblem, HeaderKdf, KeyId, Keyring, PendingChange,
+    PendingSide, Records, ReleasedBlob, UnclaimedBlob, VaultHeader, VaultIndex, VaultNode,
+    DATA_DIR_NAME, MAX_KEYS,
 };
 use crate::time::utc_timestamp_iso_millis;
 
@@ -684,8 +684,25 @@ impl BatchMade {
 
 /// Rewrite the files of `batch` onto the write key of `keys` and flush the
 /// new blobs, each with its record. A failure or a stop deletes what the
-/// batch made and leaves the index as it was.
+/// batch made and leaves the index as it was. So does a file the disk cannot
+/// read ([`UprivError::PasswordChangeFileUnread`]): a later read may still
+/// bring its data back, which a finished change would lose with the old key.
 fn convert_batch(
+    store: &mut ClosedStore,
+    keys: &Keyring,
+    batch: &Batch,
+    job: &Job,
+) -> Result<BatchMade> {
+    rewrite_batch(store, keys, batch, job).map_err(|error| match error {
+        UprivError::VaultFileUnreadable { path, .. } => {
+            UprivError::PasswordChangeFileUnread { path }
+        }
+        other => other,
+    })
+}
+
+/// [`convert_batch`], with a disk error as [`UprivError::VaultFileUnreadable`].
+fn rewrite_batch(
     store: &mut ClosedStore,
     keys: &Keyring,
     batch: &Batch,
@@ -735,7 +752,8 @@ fn convert_batch(
 /// into `unclaimed/` under `new_id`, with its record, and flush it. Its entry in
 /// the index names the new blob; returns the entry as it was and the new
 /// blob's path. `None` when its blob does not open at all: nothing can be
-/// copied, and its chunks get no key when the change finishes.
+/// copied, and its chunks get no key when the change finishes. A disk error
+/// fails with [`UprivError::VaultFileUnreadable`].
 fn convert_unclaimed(
     store: &mut ClosedStore,
     keys: &Keyring,
@@ -765,7 +783,11 @@ fn convert_unclaimed(
         on_chunk,
     ) {
         Ok(copy) => copy,
-        Err(UprivError::VaultFileUnreadable { .. }) => return Ok(None),
+        Err(UprivError::VaultFileUnreadable { problem, .. })
+            if problem != FileProblem::DiskError =>
+        {
+            return Ok(None)
+        }
         Err(error) => return Err(error),
     };
     let save = store.index.saves.saturating_add(1);
@@ -876,7 +898,7 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::session::stop_job;
-    use crate::store::{open_store, read_key_copy, read_prefix, FileProblem, CHUNK_SIZE};
+    use crate::store::{open_store, read_key_copy, read_prefix, CHUNK_SIZE};
     use crate::test_support::{copy_dir, data_folder_with, dir_bytes, quiet_config, test_job_id};
     use crate::test_support::{FAST_KDF, OTHER_KDF};
     use crate::vault::{
@@ -1172,6 +1194,40 @@ mod tests {
         assert_eq!(gone.problem, Some(FileProblem::Missing));
         // The header holds one key whatever the vault held.
         assert_eq!(after.keys.ids().count(), 1);
+    }
+
+    /// A later read may bring the file back, and only under the key a
+    /// finished change removes: the change stops and names it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_the_disk_does_not_read_stops_the_change_and_loses_nothing() {
+        let files = sample_files();
+        let (_tmp, root) = notes_with(&files);
+        let before = open_store(store_of(&root), OLD).unwrap();
+        let node = before.index.find("docs/b.bin").unwrap();
+        let (id, _, _) = node.as_file().unwrap();
+        let blob = crate::store::blob_path(store_of(&root), id).unwrap();
+        let second = node.chunk_offsets().unwrap()[1];
+        drop(before);
+        let bad = crate::host_fs::test_bad_sectors::bad_sector(&blob, second);
+
+        let error = change(&root, false).unwrap_err();
+        assert!(
+            matches!(&error, UprivError::PasswordChangeFileUnread { path } if path == "docs/b.bin"),
+            "{error:?}"
+        );
+        // The old password still opens the vault, and the new one does not.
+        assert!(open_store(store_of(&root), NEW).is_err());
+        let after = open_store(store_of(&root), OLD).unwrap();
+        for node in after.index.nodes().iter().filter(|node| !node.is_dir()) {
+            assert!(!node.chunk_keys().unwrap().contains(&KeyId::NONE));
+        }
+        drop(after);
+
+        drop(bad);
+        reads_whole(&root, OLD, &files);
+        change(&root, false).unwrap();
+        reads_whole(&root, NEW, &files);
     }
 
     #[test]

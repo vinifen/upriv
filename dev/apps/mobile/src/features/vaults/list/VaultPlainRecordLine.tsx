@@ -8,6 +8,7 @@ import {
   type VaultListItem,
 } from "@upriv/shared";
 import { useDeviceRegistry } from "@upriv/shared/react";
+import { shownPath } from "@/components/folder-list";
 import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -41,7 +42,7 @@ export function VaultPlainRecordLine({ vault, onRetry, onForget }: VaultPlainRec
     ? t("plain.record.unreadable")
     : t(unreachablePlainRecordI18nKey(record), {
         device: deviceName(record.device.id, record.device.system, deviceRegistry, t),
-        path: record.path,
+        path: shownPath(record.path),
       });
   return (
     // A tap here acts on the record, never on the row.

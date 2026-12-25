@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use super::chunk::blob_path;
+use super::chunk::{blob_file_id, blob_path};
 use super::index::VaultIndex;
 use super::key_copy::{read_prefix, write_key_copy};
 use super::keys::Keyring;
@@ -35,6 +35,19 @@ pub(crate) struct PassTarget {
     pub ours: bool,
     /// A blob of `unclaimed/`.
     pub unclaimed: bool,
+}
+
+impl PassTarget {
+    /// The blob at `path` in `data/`, which a file of the tree names; `None`
+    /// when its name is no blob's.
+    pub(crate) fn of_blob(path: &Path) -> Option<Self> {
+        Some(Self {
+            path: path.to_path_buf(),
+            file_id: Uuid::parse_str(blob_file_id(path)?).ok()?,
+            ours: true,
+            unclaimed: false,
+        })
+    }
 }
 
 /// What [`pass_one`] did with a blob.

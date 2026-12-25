@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { parseCreateEnding } from "../../domain/vault-create/importBlocked";
 import { createLiveVaultService } from "./createLiveVaultService";
 import { parseImportedInto, type ImportedInto } from "./importInto";
-import { forgetVaultSettings, peekVaultSettings } from "./vaultSettingsMemory";
+import {
+  forgetVaultSettings,
+  keepVaultSettingsOf,
+  peekVaultSettings,
+  rememberVaultSettings,
+} from "./vaultSettingsMemory";
 
 describe("createLiveVaultService", () => {
   it("starts without settings persist until saveSettings is wired", () => {
@@ -177,6 +182,16 @@ describe("createLiveVaultService", () => {
       now: false,
       job: "delete-1",
     });
+    expect(peekVaultSettings("notes")).toBeUndefined();
+  });
+
+  it("forgets the settings of a data folder that was left", async () => {
+    const config = { vault: { id: "notes", display_name: "Notes" } } as never;
+    keepVaultSettingsOf("first");
+    rememberVaultSettings("notes", config);
+    keepVaultSettingsOf("first");
+    expect(peekVaultSettings("notes")).toEqual(config);
+    keepVaultSettingsOf("second");
     expect(peekVaultSettings("notes")).toBeUndefined();
   });
 });

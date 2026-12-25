@@ -7,11 +7,8 @@ import type { VaultListItem } from "../vault-list";
 import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
 import type { VaultErasingUsage } from "./diskUsage";
 
-export interface VaultRuntimeStats {
-  /** `null` when core does not report a counter (do not invent one). */
-  openCount: number | null;
-  lastOpenedAt: string | null;
-  sessionRamBytes: number | null;
+/** What the vault takes on the disk. */
+export interface VaultInfoSizes {
   /** Regular-file bytes in `store/`. `null` when that measurement did not run. */
   storeBytes: number | null | "measuring";
   /** Regular-file bytes in `unclaimed/`, measured with `storeBytes`. */
@@ -20,14 +17,13 @@ export interface VaultRuntimeStats {
   filesBytes: number | null | "measuring";
   /** What waits in the waiting folder for its overwrite, measured with `storeBytes`. */
   erasing: VaultErasingUsage | null | "measuring";
-  logicalFileCount: number | null;
 }
 
 /** Where the vault's files sit in the data folder, as shown and as the file manager opens them. */
 export interface VaultInfoPaths {
   storePath: string;
   backupsPath: string;
-  /** Where the system file manager opens `storePath` (`dataFolderUprivOpenPath`). */
+  /** Where the system file manager opens `storePath` (`dataFolderOpenPath`). */
   storeOpenPath: string;
   backupsOpenPath: string;
 }
@@ -48,7 +44,7 @@ export interface VaultInfoSnapshot {
   groupHidden: boolean;
   /** The folders that hold its zips, the folder in use among them; `null` while the list is read. */
   backupSections: VaultBackupSection[] | null;
-  runtime: VaultRuntimeStats;
+  sizes: VaultInfoSizes;
   /** The vault's unlocked folder on this device; `null` while it is read. */
   unlockedFolder: UnlockedFolderInfo | null;
   /**

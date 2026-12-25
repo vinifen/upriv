@@ -226,7 +226,7 @@ export function createVaultImportPackage(
 ): VaultImportPackage | undefined {
   if (result.source !== "import") return undefined;
   const kind = createVaultImportPackageKind(result);
-  const path = result.importFilePath?.trim() ?? "";
+  const path = result.importFilePath ?? "";
   const reachable =
     result.importKind === "backup"
       ? path !== ""

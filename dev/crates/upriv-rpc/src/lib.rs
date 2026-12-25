@@ -1802,6 +1802,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultStoreInvalid { path, .. } => {
             ("vault_store_invalid", Some(path.as_path()))
         }
+        upriv_core::UprivError::VaultSessionBroken => ("vault_session_broken", None),
         upriv_core::UprivError::PlainDestinationInvalid { path, .. } => {
             ("plain_destination_invalid", Some(path.as_path()))
         }
@@ -1853,6 +1854,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::PasswordChangeSpaceShort { .. } => {
             ("password_change_space_short", None)
         }
+        upriv_core::UprivError::PasswordChangeFileUnread { .. } => {
+            ("password_change_file_unread", None)
+        }
         upriv_core::UprivError::VaultDeleting => ("vault_deleting", None),
         upriv_core::UprivError::VaultImportUnfinished => ("vault_import_unfinished", None),
         upriv_core::UprivError::VaultNotImporting => ("vault_not_importing", None),
@@ -1886,9 +1890,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::DataFolderExportBusy => ("data_folder_export_busy", None),
         upriv_core::UprivError::DataFolderExporting => ("data_folder_exporting", None),
         upriv_core::UprivError::BackupInUse => ("backup_in_use", None),
-        upriv_core::UprivError::DataFolderExportSpaceShort { .. } => {
-            ("data_folder_export_space_short", None)
-        }
+        upriv_core::UprivError::ExportSpaceShort => ("export_space_short", None),
+        upriv_core::UprivError::ExportFileTooLarge => ("export_file_too_large", None),
         upriv_core::UprivError::PlainExportRecoveryUnavailable => {
             ("plain_export_recovery_unavailable", None)
         }
@@ -1936,6 +1939,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultFileUnreadable { problem, .. } => {
             Some(json!({ "problem": problem.as_str() }))
         }
+        upriv_core::UprivError::PasswordChangeFileUnread { path } => Some(json!({ "path": path })),
         upriv_core::UprivError::PlainDestinationInvalid { reason, .. } => {
             let path = path.and_then(|p| p.to_str()).unwrap_or("");
             Some(json!({ "path": path, "reason": reason.as_str() }))
@@ -1957,7 +1961,6 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             "reason": reason.as_str(),
         })),
         upriv_core::UprivError::PlainSpaceShort { needed, available }
-        | upriv_core::UprivError::DataFolderExportSpaceShort { needed, available }
         | upriv_core::UprivError::PasswordChangeSpaceShort { needed, available }
         | upriv_core::UprivError::ImportSpaceShort { needed, available } => {
             Some(json!({ "needed": needed, "available": available }))
@@ -2083,6 +2086,7 @@ mod error_mapping_tests {
         for (problem, wire) in [
             (FileProblem::Missing, "missing"),
             (FileProblem::Damaged, "damaged"),
+            (FileProblem::DiskError, "disk_error"),
         ] {
             let response = super::map_core_err_response(
                 upriv_core::UprivError::VaultFileUnreadable {

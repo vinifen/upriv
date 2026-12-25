@@ -538,6 +538,9 @@ pub enum FileProblem {
     Missing,
     /// Part of its data does not pass the chunk tag.
     Damaged,
+    /// The disk reports an error reading part of its data, which may still
+    /// be there for a later read.
+    DiskError,
 }
 
 impl FileProblem {
@@ -545,6 +548,7 @@ impl FileProblem {
         match self {
             Self::Missing => "missing",
             Self::Damaged => "damaged",
+            Self::DiskError => "disk_error",
         }
     }
 }

@@ -254,8 +254,18 @@ function decodeOnce(text: string): string {
   }
 }
 
-/** `folder` joined with `name` the way `system` writes paths, for showing a folder Upriv makes. */
+/**
+ * `folder` joined with `name` the way `system` writes paths, for showing a
+ * folder Upriv makes. Inside a storage-access folder it is that folder's own
+ * document address, as the system writes one.
+ */
 export function joinFolder(system: DeviceSystem, folder: string, name: string): string {
+  const address = contentFolder(folder);
+  if (address) {
+    const [tree] = folder.trim().split("/document/");
+    const id = `${address.id.replace(/\/+$/, "")}/${name}`;
+    return `${tree.replace(/\/+$/, "")}/document/${encodeURIComponent(id)}`;
+  }
   const separator = system === "windows" ? "\\" : "/";
   return `${folder.trim().replace(/[\\/]+$/, "")}${separator}${name}`;
 }

@@ -7,9 +7,9 @@ export type EnsureFolderFn = (
   folderName: string,
 ) => string | null | Promise<string | null>;
 
-/** Folder drag/input may use `\\` on Windows; treat both as path separators. */
+/** The parts of a path inside a drop or a picked folder, which `/` separates on every system. */
 export function importPathSegments(relativePath: string): string[] {
-  return relativePath.replace(/\\/g, "/").split("/").filter(Boolean);
+  return relativePath.split("/").filter(Boolean);
 }
 
 /**
@@ -21,8 +21,10 @@ export function importPathSegments(relativePath: string): string[] {
  * itself, or every file gone would read as the source gone.
  */
 export function sourceFolderOf(osPath: string, relativePath: string): string {
-  const separator = osPath.includes("\\") && !osPath.includes("/") ? "\\" : "/";
-  const parts = osPath.split(/[\\/]/);
+  // A backslash is part of a name on Linux and macOS.
+  const windows = /^(?:[A-Za-z]:|\\\\)/.test(osPath);
+  const separator = windows && !osPath.includes("/") ? "\\" : "/";
+  const parts = osPath.split(windows ? /[\\/]/ : "/");
   const depth = importPathSegments(relativePath).length;
   // A path of two or more parts starts with the chosen folder; a file chosen
   // alone is one part, and its folder is the one it sits in.
@@ -47,15 +49,27 @@ export async function resolveImportDestination(
 ): Promise<{ parentPath: string; fileName: string } | null> {
   const segments = importPathSegments(relativePath);
   const fileName = segments.pop() ?? "";
+  const parentPath = await ensureImportFolders(vaultId, baseParentPath, segments, ensureFolder);
+  return parentPath === null ? null : { parentPath, fileName };
+}
 
-  let parentPath = baseParentPath;
+/**
+ * The folder `segments` name under `baseParentPath`, each made or joined in
+ * core, answering its path; `null` when one of them is gone.
+ */
+export async function ensureImportFolders(
+  vaultId: string,
+  baseParentPath: string,
+  segments: readonly string[],
+  ensureFolder: EnsureFolderFn,
+): Promise<string | null> {
+  let path = baseParentPath;
   for (const segment of segments) {
-    const next = await ensureFolder(vaultId, parentPath, segment);
+    const next = await ensureFolder(vaultId, path, segment);
     if (!next) return null;
-    parentPath = next;
+    path = next;
   }
-
-  return { parentPath, fileName };
+  return path;
 }
 
 /** Unique folders to open for a whole drop, in first-seen order. */

@@ -5,15 +5,12 @@ import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
   DATA_FOLDER_LIST,
+  folderShownName,
   selectionHere,
   selectionLabel,
   type DeviceGroups,
 } from "../folder-lists";
-import {
-  dataFolderLogsDisplayPath,
-  dataFolderUprivOpenPath,
-  type AppDistribution,
-} from "../data-folder";
+import { dataFolderShownPath, dataFolderOpenPath, type AppDistribution } from "../data-folder";
 import {
   loadingField,
   renamedFilesField,
@@ -219,7 +216,7 @@ export function buildSystemInfoSections(
             {
               id: "data_folder_path",
               label: t("modal.info.field.data_folder_path"),
-              value: root.rootPath,
+              value: folderShownName(root.rootPath),
             },
             root.rootPath,
           ),
@@ -540,9 +537,9 @@ export function buildSystemInfoSections(
               {
                 id: "logs_path",
                 label: t("modal.info.field.logs_path"),
-                value: found ? dataFolderLogsDisplayPath(found.rootPath) : "—",
+                value: found ? dataFolderShownPath(found.rootPath, ".upriv/logs") : "—",
               },
-              found ? dataFolderUprivOpenPath(found.rootPath, "logs") : null,
+              found ? dataFolderOpenPath(found.rootPath, ".upriv/logs") : null,
             ),
       ],
     },

@@ -12,7 +12,8 @@ interface FileNoticeToast {
  * The toast of one notice. `{name}` is the name the file was renamed to,
  * `{vault}` the vault, by its name or, when that did not read, its ID.
  * `null` for a notice core does not send (a missing file other than the
- * settings), so nothing shows that core did not do.
+ * settings, an encrypted file moved aside), so nothing shows that core did
+ * not do.
  */
 export function fileNoticeToast(notice: FileNotice): FileNoticeToast | null {
   const vault = notice.vaultName ?? notice.vaultId ?? "";
@@ -23,6 +24,8 @@ export function fileNoticeToast(notice: FileNotice): FileNoticeToast | null {
         case "config":
         case "persistence":
           return { key: `toast.file_quarantined.${notice.file}`, params: { name, vault } };
+        case "blob":
+          return null;
         default:
           return { key: `toast.file_quarantined.${notice.file}`, params: { name } };
       }
@@ -38,6 +41,8 @@ export function fileNoticeToast(notice: FileNotice): FileNoticeToast | null {
       }
     case "record_unreadable":
       return { key: "toast.state_record_unreadable", params: {} };
+    case "disk_error":
+      return notice.file === "blob" ? { key: "toast.vault_disk_error", params: { vault } } : null;
   }
 }
 
