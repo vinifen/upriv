@@ -1501,6 +1501,7 @@ mode = "encrypted"
                 pending: None,
                 name: "20261201101500-notes.zip".into(),
                 folder: "row".into(),
+                index_hash: None,
             });
         })
         .unwrap();

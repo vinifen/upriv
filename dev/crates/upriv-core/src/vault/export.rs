@@ -30,7 +30,7 @@ use crate::session::{
     record_unlock_failure, record_unlock_success, with_unlock_lock, with_vault_dir_lock, Job,
     JobKind, PreparingGuard,
 };
-use crate::store::{is_reserved_logical, open_store, VaultIndex};
+use crate::store::{index_logical_hash, is_reserved_logical, open_store, VaultIndex};
 use crate::time::utc_filename_stamp;
 
 use super::backup::vault_id_log_field;
@@ -42,6 +42,7 @@ use super::export_folder::{
 use super::meta_folder::{meta_folder_files, ExportInclude};
 use super::package::{export_stem, Package, PackageKind};
 use super::partial::{wipe_partial_behind, PartialWork};
+use super::persistence::record_store_hash;
 use super::plain_zip::{stored_export_bytes, write_plain_zip};
 use super::seven_zip_pack::{
     pack_logical_seven_zip_to_writer, plan_seven_zip_pack, sevenz_password, ArchiveLayout,
@@ -338,10 +339,11 @@ fn with_logical_store<T>(
         let opened = unlock_closed_store(&hold.vault_dir, password, || {
             open_store(&hold.store, password)
         })?;
-        if opened.repaired
-            && super::persistence::record_store_hash(&hold.vault_dir, vault_id).is_err()
-        {
-            log_event(LogLevel::Warn, "vault_hash_unrecorded", &[("id", vault_id)]);
+        if opened.repaired {
+            let tree = index_logical_hash(&opened.index, &opened.keys);
+            if record_store_hash(&hold.vault_dir, vault_id, Some(tree)).is_err() {
+                log_event(LogLevel::Warn, "vault_hash_unrecorded", &[("id", vault_id)]);
+            }
         }
         f(
             &hold.vault_dir,

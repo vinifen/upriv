@@ -213,7 +213,10 @@ pub(super) fn begin_copy<'a>(
         partial,
     };
     let written_at = copy.written_at.clone();
-    let held = list_written_zip(vault, id, destination, &name, written_at, &copy.proof)
+    let held = tree_of_zip(vault, &copy.key, &copy.source_dir, &written_at)
+        .and_then(|tree| {
+            list_written_zip(vault, id, destination, &name, written_at, tree, &copy.proof)
+        })
         .and_then(|()| BackupReadGuard::enter(vault, vec![src.to_owned(), copy.partial.clone()]));
     match held {
         Ok(reading) => {
@@ -225,6 +228,27 @@ pub(super) fn begin_copy<'a>(
             Err(error)
         }
     }
+}
+
+/// The tree the record of the backup `key`, a zip of `source_dir` written at
+/// `written_at`, says it holds: its copy holds the same.
+fn tree_of_zip(
+    vault: &Path,
+    key: &BackupKey<'_>,
+    source_dir: &Path,
+    written_at: &str,
+) -> Result<Option<String>> {
+    let Some(saved) = load_vault_persistence(vault)? else {
+        return Ok(None);
+    };
+    let refs = folder_refs(vault, Some(&saved), key.folder, source_dir);
+    Ok(saved
+        .backups_written
+        .into_iter()
+        .find(|zip| {
+            zip.name == key.file && zip.written_at == written_at && refs.contains(&zip.folder)
+        })
+        .and_then(|zip| zip.index_hash))
 }
 
 impl Copy<'_> {
@@ -294,10 +318,6 @@ impl Copy<'_> {
         }];
         update_vault_persistence(vault, self.id, |saved| {
             record_targets(saved, &mut original);
-            saved.last_backups.retain(|_, w| {
-                w.folder.as_deref() != Some(self.key.folder)
-                    || w.name.as_deref() != Some(self.key.file)
-            });
         })?;
         set_targets_aside(&original)?;
         Ok(original)

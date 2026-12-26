@@ -16,17 +16,17 @@
 //! 4. Index primary, so the two index files match without waiting for the
 //!    next unlock to repair them.
 //!
-//! Once the files are in place the store's hash is recorded, so the list does
-//! not read the write as a change outside Upriv.
+//! Once the files are in place the store's hash is recorded with the tree its
+//! index holds, so the list does not read the write as a change outside Upriv.
 
 use std::path::Path;
 
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::store::{
-    header_bytes, index_file_hash, read_header_files, sealed_index_bytes, Keyring, Sealed,
-    VaultHeader, VaultIndex, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
-    INDEX_FILE_PART,
+    header_bytes, index_file_hash, index_logical_hash, read_header_files, sealed_index_bytes,
+    Keyring, Sealed, VaultHeader, VaultIndex, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME,
+    INDEX_FILE_NAME, INDEX_FILE_PART,
 };
 
 use super::wipe::{CopyPart, PreviousCopies};
@@ -191,9 +191,9 @@ pub(crate) fn next_generation(store: &Path, header: &VaultHeader) -> Result<u32>
 pub(crate) enum CommitRecord {
     /// The vault's content and keys are the same: only the hash.
     Hash,
-    /// The keys or the unlock settings changed: the hash, and every device's
-    /// last backup is forgotten, so the next close writes a zip of the store
-    /// as it is now.
+    /// The keys or the unlock settings changed: the hash, and no zip written
+    /// before counts as the store as it is, so the next close writes one
+    /// unless Back up now did.
     Rewritten,
 }
 
@@ -225,7 +225,8 @@ pub(crate) fn commit_header(
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
     let (header, sealed) = seal_commit(previous, keys, index)?;
     let flushed = commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, copies)?;
-    record_commit(vault_dir, vault_id, record);
+    let tree = index_logical_hash(index, keys);
+    record_commit(vault_dir, vault_id, record, Some(tree));
     Ok(Committed {
         header,
         sealed: flushed,
@@ -233,10 +234,16 @@ pub(crate) fn commit_header(
     })
 }
 
-/// Record the store as a commit left it ([`CommitRecord`]).
-pub(crate) fn record_commit(vault_dir: &Path, vault_id: &str, record: CommitRecord) {
+/// Record the store as a commit left it ([`CommitRecord`]), with the `tree`
+/// its index holds ([`index_logical_hash`]), or `None` when it does not open.
+pub(crate) fn record_commit(
+    vault_dir: &Path,
+    vault_id: &str,
+    record: CommitRecord,
+    tree: Option<String>,
+) {
     let recorded = match record {
-        CommitRecord::Hash => super::persistence::record_store_hash(vault_dir, vault_id),
+        CommitRecord::Hash => super::persistence::record_store_hash(vault_dir, vault_id, tree),
         CommitRecord::Rewritten => crate::config::load_vault_config(vault_dir).and_then(|config| {
             let hash =
                 crate::store::content_hash_hex(vault_dir.join(crate::paths::STORE_DIR_NAME))?;
@@ -245,6 +252,7 @@ pub(crate) fn record_commit(vault_dir: &Path, vault_id: &str, record: CommitReco
                 vault_id,
                 &config.vault.display_name,
                 &hash,
+                tree,
                 None,
             )
         }),

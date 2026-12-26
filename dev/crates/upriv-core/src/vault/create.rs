@@ -167,6 +167,7 @@ pub(super) fn create_vault_with_welcome(
             let hash = content_hash_hex(&store)?;
             let mut persistence =
                 VaultPersistence::closed(id.clone(), config.vault.display_name.clone(), Some(hash));
+            persistence.index_hash = Some(seeded.logical_hash);
             let files = initial_files
                 .iter()
                 .map(|(_, bytes)| bytes.len() as u64)

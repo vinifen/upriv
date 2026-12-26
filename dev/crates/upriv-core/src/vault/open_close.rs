@@ -35,8 +35,8 @@ use crate::store::{
 };
 
 use super::backup::{
-    backup_on_close, close_backup_place, discard_unfinished_backups, list_backups, save_backup,
-    LastBackup, LastBackupPlace,
+    backup_on_close, discard_unfinished_backups, list_backups, note_last_backup, save_backup,
+    ZipsOfTree,
 };
 use super::closed_store::{steady, unlock_counted, ClosedStore};
 use super::erase::{erase_dead_spans, erase_waiting, DeleteMode};
@@ -44,8 +44,7 @@ use super::header_commit::{next_generation, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::{
     hold_records, load_vault_persistence, read_for_close, recorded_files_bytes,
-    update_vault_persistence, write_after_close, BackupDeviceRecord, PersistenceSkipped,
-    VaultPersistence,
+    update_vault_persistence, write_after_close, PersistenceSkipped, VaultPersistence,
 };
 use super::positions::PositionsList;
 use super::wipe::PreviousCopies;
@@ -483,10 +482,11 @@ fn open_unlocked_session(
 /// Record the tree as this device's starting point when it has no record of
 /// the vault's backups yet: the first open of a new vault, an import, a copy
 /// of a backup, or a vault from another device. Files its first close finds
-/// unchanged since then are no change. The record names no zip, so with
-/// `keep_current` that close still writes the first one. A record that does
-/// not read fails the open, as before the unlock; a failed write costs that
-/// close a zip, and is logged; an unknown device records nothing.
+/// unchanged since then are no change: with `keep_current` that close still
+/// writes this device's first zip, unless another one holds them there. A
+/// record that does not read fails the open, as before the unlock; a failed
+/// write costs that close a zip, and is logged; an unknown device records
+/// nothing.
 fn note_first_open(
     vault_dir: &Path,
     vault_id: &str,
@@ -584,7 +584,8 @@ pub struct CloseVaultOutcome {
 }
 
 /// Why a close wrote a zip of files that did not change since this device's
-/// last backup, while unchanged files skip their zip.
+/// last backup, while unchanged files skip their zip: no backup in the folder
+/// in use holds the vault as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseBackupReason {
@@ -592,9 +593,9 @@ pub enum CloseBackupReason {
     /// store since: no zip holds it as it is, and keep-last can now drop a
     /// zip of the store from before.
     Rewritten,
-    /// The last zip is in another folder than the one in use now.
+    /// The zips that hold it are in other folders than the one in use now.
     Moved,
-    /// The last zip is no longer in the folder in use.
+    /// The zips that held it are gone.
     Missing,
     /// This device has written no zip of the vault yet: its first close since
     /// its first open here, a new vault's among them.
@@ -616,13 +617,10 @@ fn pin_newest_backup(root: &DataFolder, vault_id: &str) -> bool {
 
 /// A close backup is due: what the close decided while it still held the tree.
 struct BackupDue {
-    /// The tree's contents id, when an unchanged vault may skip its zip.
-    logical_hash: Option<String>,
-    /// This machine's last backup: its contents id, and its zip.
-    last_hash: Option<String>,
-    last: Option<LastBackup>,
-    /// The store was rewritten after that zip.
-    rewritten: bool,
+    /// The contents id of the tree the close sealed.
+    tree: String,
+    /// `[backup] skip_unchanged`: unchanged files may skip their zip.
+    skip_unchanged: bool,
     /// `[backup] keep_current`: unchanged files still get a zip while no
     /// backup in the folder in use holds the vault as it is.
     keep_current: bool,
@@ -650,35 +648,58 @@ struct CloseBackupReport {
 
 /// What a close does about its zip.
 enum CloseBackupNeed {
-    /// The files did not change and their last zip is in the folder in use.
+    /// The files did not change, and a backup in the folder in use holds them
+    /// or `keep_current` is off.
     Skip,
     /// A zip, and why when the files did not change.
     Write(Option<CloseBackupReason>),
 }
 
 /// A close that does not compare (`skip_unchanged` off) and changed files get
-/// a zip with no reason to tell. Files count as changed against this device's
-/// last zip, or the tree its first open here found ([`note_first_open`]).
-/// Unchanged files get one only with `keep_current`, while no zip of the store
-/// as it is sits in the folder in use. A session that always backs up gets one.
-fn close_backup_need(root: &DataFolder, vault_id: &str, due: &BackupDue) -> CloseBackupNeed {
-    if due.forced || due.logical_hash.is_none() || due.logical_hash != due.last_hash {
+/// a zip with no reason to tell. Files did not change when they are those of
+/// this device's last backup, of its first open here ([`note_first_open`]), or
+/// of the newest zip in the folder in use, another device's too. An older zip
+/// of the same files is not enough: the newest one would hold other files.
+/// Unchanged files get a zip only with `keep_current`, while no backup in the
+/// folder in use, a close's or a save, holds the vault as it is. A session
+/// that always backs up gets one.
+fn close_backup_need(
+    root: &DataFolder,
+    vault_id: &str,
+    vault_dir: &Path,
+    due: &BackupDue,
+) -> CloseBackupNeed {
+    if due.forced || !due.skip_unchanged {
         return CloseBackupNeed::Write(None);
     }
-    if !due.keep_current {
+    let Some(saved) = load_vault_persistence(vault_dir).ok().flatten() else {
+        return CloseBackupNeed::Write(None);
+    };
+    let zips = ZipsOfTree::of(root, vault_id, vault_dir, &saved, &due.tree);
+    let Some(device) = saved
+        .this_device_record()
+        .filter(|record| record.index_hash.as_ref() == Some(&due.tree))
+    else {
+        return if zips.newest && zips.kept_in_use() {
+            CloseBackupNeed::Skip
+        } else {
+            CloseBackupNeed::Write(None)
+        };
+    };
+    if !due.keep_current || zips.kept_in_use() {
         return CloseBackupNeed::Skip;
     }
-    if due.rewritten {
-        return CloseBackupNeed::Write(Some(CloseBackupReason::Rewritten));
-    }
-    let Some(last) = due.last.as_ref() else {
-        return CloseBackupNeed::Write(Some(CloseBackupReason::First));
-    };
-    match close_backup_place(root, vault_id, last) {
-        LastBackupPlace::Kept => CloseBackupNeed::Skip,
-        LastBackupPlace::OtherFolder => CloseBackupNeed::Write(Some(CloseBackupReason::Moved)),
-        LastBackupPlace::Gone => CloseBackupNeed::Write(Some(CloseBackupReason::Missing)),
-    }
+    CloseBackupNeed::Write(Some(if zips.recorded_in_use() {
+        CloseBackupReason::Missing
+    } else if device.rewritten && !zips.elsewhere {
+        CloseBackupReason::Rewritten
+    } else if !device.backed_up {
+        CloseBackupReason::First
+    } else if zips.elsewhere {
+        CloseBackupReason::Moved
+    } else {
+        CloseBackupReason::Missing
+    }))
 }
 
 /// Write the close backup, by `config`, the vault config the close read, with
@@ -698,7 +719,7 @@ fn write_close_backup(
     if closing.backup_job().backup_skipped() {
         return CloseBackupReport::default();
     }
-    let CloseBackupNeed::Write(reason) = close_backup_need(root, vault_id, &due) else {
+    let CloseBackupNeed::Write(reason) = close_backup_need(root, vault_id, vault_dir, &due) else {
         return CloseBackupReport::default();
     };
     let config = match config {
@@ -714,35 +735,18 @@ fn write_close_backup(
         closing.backup_job(),
         || closing.set_phase(ClosePhase::Rotate),
     ) {
-        Ok(written) => {
-            let mut outside_backups = None;
-            let recorded = update_vault_persistence(vault_dir, vault_id, |persistence| {
-                if let Some(record) = persistence.this_device_record_mut() {
-                    *record = BackupDeviceRecord {
-                        index_hash: due.logical_hash,
-                        name: written.file_name(),
-                        folder: Some(written.folder.clone()),
-                        rewritten: false,
-                    };
-                }
-                outside_backups = Some(persistence.has_outside_backups());
-            });
-            if recorded.is_err() {
-                log_event(LogLevel::Warn, "backup_unrecorded", &[("id", vault_id)]);
-            }
-            CloseBackupReport {
-                stopped: false,
-                failure: None,
-                folder: written
-                    .path
-                    .parent()
-                    .map(|folder| folder.to_string_lossy().into_owned()),
-                switches: written.switches,
-                reason,
-                kept: written.kept,
-                outside_backups,
-            }
-        }
+        Ok(written) => CloseBackupReport {
+            stopped: false,
+            failure: None,
+            outside_backups: note_last_backup(vault_dir, vault_id, &written),
+            folder: written
+                .path
+                .parent()
+                .map(|folder| folder.to_string_lossy().into_owned()),
+            switches: written.switches,
+            reason,
+            kept: written.kept,
+        },
         // The person's Stop of the zip alone, or Close now, ended it; the
         // next normal close writes it. Only the Stop is told as such: Close
         // now skips the zip by its own choice.
@@ -1160,9 +1164,9 @@ fn close_vault_inner(
         // reports that failure. A readable config with the key omitted is on.
         let backup_config = read.map(|config| config.backup.clone());
         let backups_off = backup_config.as_ref().is_some_and(|backup| !backup.enabled);
-        let skip_when_unchanged = backup_config
+        let skip_unchanged = backup_config
             .as_ref()
-            .is_some_and(|backup| backup.enabled && backup.skip_unchanged);
+            .is_some_and(|backup| backup.skip_unchanged);
         let keep_current = backup_config
             .as_ref()
             .is_none_or(|backup| backup.keep_current);
@@ -1171,34 +1175,15 @@ fn close_vault_inner(
         let close_backup = session.close_backup;
         let forced = close_backup == CloseBackup::Always;
         let skip_backup = close_backup == CloseBackup::Never || hurried();
-        // Only a close that may skip its zip, or records this device's last
-        // one for the next close to compare, needs the contents id.
-        let logical_hash = (skip_when_unchanged && !skip_backup)
-            .then(|| index_logical_hash(&session.index, &session.keys));
+        // Every close records it, with a zip or not: a backup written of the
+        // closed vault, with no key, then knows the tree it holds.
+        let tree = index_logical_hash(&session.index, &session.keys);
         // A record a newer Upriv wrote, or one that cannot be read, stays as
         // it is: the close still seals and drops the keys, and writes no
         // record, no zip, and no rotation. Held to the write below: a move of
         // this vault's backups writes its own records meanwhile.
         let records = hold_records();
         let previous = read_for_close(&vault_dir, vault_id);
-        let this_device = previous
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-            .and_then(|saved| saved.this_device_record());
-        let due = BackupDue {
-            logical_hash,
-            last_hash: this_device.and_then(|record| record.index_hash.clone()),
-            last: this_device.and_then(|record| {
-                Some(LastBackup {
-                    zip: record.name.clone()?,
-                    folder: record.folder.clone()?,
-                })
-            }),
-            rewritten: this_device.is_some_and(|record| record.rewritten),
-            keep_current,
-            forced,
-        };
         let display_name = read.map_or_else(
             || session.vault_id.clone(),
             |config| config.vault.display_name.clone(),
@@ -1220,7 +1205,7 @@ fn close_vault_inner(
         let mut persistence = previous.unwrap_or_else(|| {
             VaultPersistence::closed(session.vault_id.clone(), String::new(), None)
         });
-        persistence.mark_closed(session.vault_id.clone(), display_name, hash);
+        persistence.mark_closed(session.vault_id.clone(), display_name, hash, tree.clone());
         // A config that does not read hides sizes, as the default does.
         let hide_sizes = read.is_none_or(|config| config.security.hide_sizes);
         persistence.files_bytes = Some(recorded_files_bytes(
@@ -1233,7 +1218,12 @@ fn close_vault_inner(
             backup_pinned = pin_newest_backup(root, vault_id);
         }
         Ok(Flushed {
-            backup_due: (!skip_backup && (forced || !backups_off)).then_some(due),
+            backup_due: (!skip_backup && (forced || !backups_off)).then_some(BackupDue {
+                tree,
+                skip_unchanged,
+                keep_current,
+                forced,
+            }),
             spans,
             positions,
             outside_backups: Some(persistence.has_outside_backups()),

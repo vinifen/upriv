@@ -891,7 +891,7 @@
   "modal.settings.field.backup.keep_last": "Backups a manter",
   "modal.settings.field.backup.when": "Quando o bloqueio faz backup",
   "modal.settings.field.backup.keep_current": "Manter sempre um backup do cofre como está",
-  "modal.settings.field.backup.keep_current_help": "Sem nenhum arquivo alterado, o bloqueio ainda grava um quando nenhum backup na pasta em uso guarda o cofre como está: depois de trocar a senha, o esforço de desbloqueio ou de uma reconstrução, quando os backups vão para outra pasta, ou quando o último foi apagado.",
+  "modal.settings.field.backup.keep_current_help": "Sem nenhum arquivo alterado, o bloqueio ainda grava um quando nenhum backup na pasta em uso guarda o cofre como está: depois de trocar a senha, o esforço de desbloqueio ou de uma reconstrução, quando os backups vão para outra pasta, ou quando os que o guardavam foram apagados.",
   "modal.settings.field.backup.folder": "Onde os backups ficam",
   "modal.settings.field.backup.folder_help": "Onde os backups deste cofre ficam neste dispositivo, de cima para baixo. Quando a pasta escolhida não pode receber um backup, a próxima que funciona recebe, e o Upriv avisa.",
   "modal.settings.field.backup.folder_data_desc": "Em upriv-backups, ao lado de .upriv.",

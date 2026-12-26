@@ -891,7 +891,7 @@
   "modal.settings.field.backup.keep_last": "Copias de seguridad a conservar",
   "modal.settings.field.backup.when": "Cuándo un bloqueo hace copia",
   "modal.settings.field.backup.keep_current": "Mantener siempre una copia de la bóveda tal como está",
-  "modal.settings.field.backup.keep_current_help": "Sin ningún archivo cambiado, un bloqueo aún escribe una cuando ninguna copia en la carpeta en uso guarda la bóveda tal como está: tras cambiar la contraseña, el esfuerzo de desbloqueo o una reconstrucción, cuando las copias van a otra carpeta, o cuando la última se borró.",
+  "modal.settings.field.backup.keep_current_help": "Sin ningún archivo cambiado, un bloqueo aún escribe una cuando ninguna copia en la carpeta en uso guarda la bóveda tal como está: tras cambiar la contraseña, el esfuerzo de desbloqueo o una reconstrucción, cuando las copias van a otra carpeta, o cuando las que la guardaban se borraron.",
   "modal.settings.field.backup.folder": "Dónde van las copias",
   "modal.settings.field.backup.folder_help": "Dónde van las copias de esta bóveda en este dispositivo, de arriba abajo. Cuando la carpeta elegida no puede recibir una copia, la recibe la siguiente que funcione, y Upriv te avisa.",
   "modal.settings.field.backup.folder_data_desc": "En upriv-backups, junto a .upriv.",

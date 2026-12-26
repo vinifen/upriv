@@ -525,6 +525,7 @@ impl BackupPlace {
                 pending: None,
                 name,
                 folder: folder.clone(),
+                index_hash: None,
             });
         }
         Ok(())

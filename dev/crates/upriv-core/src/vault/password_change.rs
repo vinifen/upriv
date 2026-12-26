@@ -1120,6 +1120,29 @@ mod tests {
         assert!(!attempt.contains(keys[0]));
     }
 
+    /// A stop leaves the vault's files as its zips hold them, under a fresh
+    /// write key: the next close of the unchanged vault writes none.
+    #[test]
+    fn a_stopped_change_leaves_the_backups_holding_the_vault() {
+        let (_tmp, root) = notes_with(&sample_files());
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
+        config.backup.enabled = true;
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let lock = || {
+            open_vault(&root, "notes", OLD).unwrap();
+            close_vault(&root, "notes").unwrap()
+        };
+        assert!(lock().backup_folder.is_some());
+
+        TEST_BATCH_BYTES.with(|bytes| bytes.set(1));
+        let (changed, _) = change_stopped_at(&root, FIRST_BATCH_SEALED);
+        TEST_BATCH_BYTES.with(|bytes| bytes.set(BATCH_BYTES));
+        assert!(matches!(changed, Err(UprivError::JobStopped)));
+        assert_eq!(lock().backup_folder, None);
+        assert_eq!(list_backups(&root, "notes").unwrap().len(), 1);
+    }
+
     #[test]
     fn the_backup_at_the_start_is_a_save_that_stays() {
         let files = sample_files();

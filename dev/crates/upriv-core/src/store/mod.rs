@@ -181,6 +181,8 @@ pub struct SeededStore {
     pub header: VaultHeader,
     /// The tree its first index holds.
     pub index: VaultIndex,
+    /// The keyed id of that tree's contents ([`index_logical_hash`]).
+    pub logical_hash: String,
     /// The bytes of that index file.
     pub sealed_index: Vec<u8>,
 }
@@ -239,6 +241,7 @@ pub(crate) fn create_seeded_store_with_trust(
     let sealed_index = save_new_sealed_index(store_dir, &keys, &mut index)?;
     Ok(SeededStore {
         header,
+        logical_hash: index_logical_hash(&index, &keys),
         index,
         sealed_index,
     })

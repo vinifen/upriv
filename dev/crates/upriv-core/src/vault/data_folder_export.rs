@@ -1251,6 +1251,7 @@ mod tests {
             pending: None,
             name: name.into(),
             folder: folder.into(),
+            index_hash: None,
         };
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backup_folders = vec![

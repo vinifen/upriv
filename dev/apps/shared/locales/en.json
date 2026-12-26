@@ -891,7 +891,7 @@
   "modal.settings.field.backup.keep_last": "Backups to keep",
   "modal.settings.field.backup.when": "When a lock backs up",
   "modal.settings.field.backup.keep_current": "Always keep a backup of the vault as it is",
-  "modal.settings.field.backup.keep_current_help": "With no file changed, a lock still writes one when no backup in the folder in use holds the vault as it is: after a password change, an unlock effort change, or a rebuild, when backups go to another folder, or when the last one was deleted.",
+  "modal.settings.field.backup.keep_current_help": "With no file changed, a lock still writes one when no backup in the folder in use holds the vault as it is: after a password change, an unlock effort change, or a rebuild, when backups go to another folder, or when the ones that held it were deleted.",
   "modal.settings.field.backup.folder": "Where backups go",
   "modal.settings.field.backup.folder_help": "Where this vault's backups go on this device, top first. When the chosen folder cannot take a backup, the next one that works does, and Upriv tells you.",
   "modal.settings.field.backup.folder_data_desc": "In upriv-backups, next to .upriv.",

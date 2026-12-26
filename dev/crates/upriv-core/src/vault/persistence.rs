@@ -122,6 +122,12 @@ pub struct WrittenZip {
     pub name: String,
     /// [`DEFAULT_PATH_REF`] or a [`BackupFolderRef::reference`].
     pub folder: String,
+    /// The tree it holds, as [`VaultPersistence::index_hash`] names one.
+    /// `None` for a tree not known when it was written, and for a zip from
+    /// before a password change, an Unlock effort change, or a rebuild
+    /// rewrote the store: it does not hold the vault as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_hash: Option<String>,
 }
 
 /// A zip of this vault whose delete started and did not finish. It sits in
@@ -148,27 +154,23 @@ pub struct DeletingZip {
     pub overwrite: DeleteMode,
 }
 
-/// What one device knows about its last backup. A data folder on a USB
-/// drive moves between devices that do not share a drive.
+/// What one device knows about its last backup, a close's or Back up now's.
+/// A data folder on a USB drive moves between devices that do not share a
+/// drive. Which zip holds which tree is on each zip's own record.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BackupDeviceRecord {
-    /// Logical index hash of this device's last finished backup, ignoring
-    /// `.upriv-workspace.json`; `None` when that close did not compare.
+    /// The tree that backup holds, as [`VaultPersistence::index_hash`] names
+    /// one, or, before this device wrote one, the tree its first open of the
+    /// vault found: a close of that same tree changed no file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index_hash: Option<String>,
-    /// The file name of that zip. Naming the backup renames its file, and
-    /// this follows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// The folder it is in. A close skips its zip only while this is the
-    /// folder in use.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<String>,
+    /// This device wrote a backup of the vault.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub backed_up: bool,
     /// A password change, an Unlock effort change, or a rebuild rewrote the
-    /// store after that zip, so no zip holds it as it is: with `[backup]
-    /// keep_current` the next close writes one, and says why when the files
-    /// match `index_hash`.
+    /// store after that backup: with `[backup] keep_current` a close of
+    /// unchanged files says so when it writes a zip for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rewritten: bool,
 }
@@ -184,8 +186,16 @@ pub struct VaultPersistence {
     /// is gone.
     #[serde(default)]
     pub display_name: String,
+    /// Both header files and the primary index, as Upriv last wrote them
+    /// ([`crate::store::content_hash_hex`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
+    /// The tree of the store `content_hash` names, and always written with
+    /// it ([`crate::store::index_logical_hash`], which ignores
+    /// `.upriv-workspace.json`). `None` when that write had no tree open, as
+    /// an import that copies a store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_hash: Option<String>,
     /// About what the vault's files hold, in bytes, as the index counts them
     /// ([`recorded_files_bytes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,6 +242,7 @@ impl VaultPersistence {
             vault_id,
             display_name,
             content_hash,
+            index_hash: None,
             files_bytes: None,
             spans_overwritten_save: None,
             backup_folder_id: None,
@@ -244,11 +255,19 @@ impl VaultPersistence {
         }
     }
 
-    /// A close recorded the store as it is now.
-    pub(super) fn mark_closed(&mut self, vault_id: String, display_name: String, hash: String) {
+    /// A close recorded the store as it is now: its content `hash`, and the
+    /// `tree` it sealed.
+    pub(super) fn mark_closed(
+        &mut self,
+        vault_id: String,
+        display_name: String,
+        hash: String,
+        tree: String,
+    ) {
         self.vault_id = vault_id;
         self.display_name = display_name;
         self.content_hash = Some(hash);
+        self.index_hash = Some(tree);
         self.last_close_ok_at = Some(utc_timestamp_iso_millis());
     }
 
@@ -338,8 +357,8 @@ impl VaultPersistence {
     }
 
     /// Drop the references that no written zip and no unfinished delete
-    /// names, each device's last backup in them, and `backup_folder_id` once
-    /// no outside folder reference remains.
+    /// names, and `backup_folder_id` once no outside folder reference
+    /// remains.
     pub(super) fn drop_empty_folders(&mut self) {
         let named: std::collections::HashSet<&str> = self
             .backups_written
@@ -351,29 +370,11 @@ impl VaultPersistence {
                     .map(|deleting| deleting.folder.as_str()),
             )
             .collect();
-        let gone: Vec<String> = self
-            .backup_folders
-            .iter()
-            .filter(|folder| !named.contains(folder.reference.as_str()))
-            .map(|folder| folder.reference.clone())
-            .collect();
         self.backup_folders
-            .retain(|folder| !gone.contains(&folder.reference));
+            .retain(|folder| named.contains(folder.reference.as_str()));
         if self.backup_folders.is_empty() {
             self.backup_folder_id = None;
         }
-        self.last_backups.retain(|_, record| {
-            if record
-                .folder
-                .as_ref()
-                .is_some_and(|folder| gone.contains(folder))
-            {
-                record.folder = None;
-                record.name = None;
-            }
-            // The baseline can still drive the next backup without a list.
-            record != &BackupDeviceRecord::default()
-        });
     }
 
     /// Drop every backup record that could reach a file outside this vault's
@@ -381,8 +382,8 @@ impl VaultPersistence {
     /// folder whose name ends in `.zip`: a folder that is not an Upriv backup
     /// folder ([`crate::folder_list::backup::is_backup_folder`]), a zip name
     /// that is not one file name of a zip ([`super::backup::is_zip_file_name`]),
-    /// and a record whose folder is neither the data folder nor one left; a
-    /// device's last zip and folder go the same way, each counted in `fixes`.
+    /// and a record whose folder is neither the data folder nor one left,
+    /// each counted in `fixes`.
     /// The file is plain JSON in the data folder, which anyone who can write
     /// that folder can edit, and these names are joined to folders that
     /// rotation and Delete vault overwrite in.
@@ -424,28 +425,15 @@ impl VaultPersistence {
                 known.contains(&deleting.folder) && super::backup::is_zip_file_name(&deleting.name)
             },
         );
-        for record in self.last_backups.values_mut() {
-            if record
-                .folder
-                .take_if(|folder| !known.contains(folder.as_str()))
-                .is_some()
-            {
-                fixes.dropped("last_backups.*.folder");
-            }
-            if record
-                .name
-                .take_if(|name| !super::backup::is_zip_file_name(name))
-                .is_some()
-            {
-                fixes.dropped("last_backups.*.name");
-            }
-        }
     }
 
-    /// The store was rewritten: no zip holds it as it is now. Each record
-    /// keeps its last zip and what its files held, so the next close can
-    /// tell a rewrite alone from changed files.
+    /// The store was rewritten: no zip holds it as it is now. Each device's
+    /// record keeps the tree of its last backup, so its next close can tell a
+    /// rewrite alone from changed files.
     fn mark_store_rewritten(&mut self) {
+        for written in &mut self.backups_written {
+            written.index_hash = None;
+        }
         for record in self.last_backups.values_mut() {
             record.rewritten = true;
         }
@@ -469,31 +457,38 @@ impl FileShape for VaultPersistence {
     }
 }
 
-/// Re-key every device's `index_hash` that matched `old_hash` to `new_hash`
-/// after a key rotation (password change) whose logical files did not change.
+/// The store has a new write key and the same files: `old_hash`, what their
+/// tree was named under the key before, is `new_hash` under this one. Every
+/// zip's and every device's record of that tree follows, after
+/// [`record_store_hash`] or [`record_store_rewritten`] recorded the store.
 pub(super) fn rekey_backup_index_hashes(
     vault_dir: &Path,
     vault_id: &str,
     old_hash: &str,
     new_hash: &str,
 ) -> Result<()> {
-    let Some(saved) = load_vault_persistence(vault_dir)? else {
-        return Ok(());
-    };
-    if !saved
-        .last_backups
-        .values()
-        .any(|record| record.index_hash.as_deref() == Some(old_hash))
-    {
-        return Ok(());
-    }
     update_vault_persistence(vault_dir, vault_id, |persistence| {
-        for record in persistence.last_backups.values_mut() {
-            if record.index_hash.as_deref() == Some(old_hash) {
-                record.index_hash = Some(new_hash.to_string());
-            }
+        let zips = persistence.backups_written.iter_mut();
+        let devices = persistence.last_backups.values_mut();
+        let hashes = zips
+            .map(|written| &mut written.index_hash)
+            .chain(devices.map(|record| &mut record.index_hash));
+        for hash in hashes.filter(|hash| hash.as_deref() == Some(old_hash)) {
+            *hash = Some(new_hash.to_string());
         }
     })
+}
+
+/// The tree the closed vault's `store/` holds, as its record names it. `None`
+/// when the record names none, or when `store/` is not as Upriv last recorded
+/// it: a session a crash cut off, or a change outside Upriv.
+pub(super) fn recorded_tree(vault_dir: &Path) -> Option<String> {
+    let saved = load_vault_persistence(vault_dir).ok().flatten()?;
+    let on_disk =
+        crate::store::content_hash_hex(vault_dir.join(crate::paths::STORE_DIR_NAME)).ok()?;
+    saved
+        .index_hash
+        .filter(|_| saved.content_hash == Some(on_disk))
 }
 
 pub fn persistence_path(vault_dir: impl AsRef<Path>) -> PathBuf {
@@ -714,11 +709,17 @@ pub(super) fn write_after_close(vault_dir: &Path, persistence: &VaultPersistence
 /// The header or index files of the closed vault at `vault_dir` were written
 /// with its content unchanged: an unlock that repaired a twin file, a pass
 /// that sealed its end. The hash they have now is recorded, so the list does
-/// not read the write as a change outside Upriv.
-pub(crate) fn record_store_hash(vault_dir: &Path, vault_id: &str) -> Result<()> {
+/// not read the write as a change outside Upriv, with the `tree` the index
+/// holds, or `None` when the writer could not open it.
+pub(crate) fn record_store_hash(
+    vault_dir: &Path,
+    vault_id: &str,
+    tree: Option<String>,
+) -> Result<()> {
     let hash = crate::store::content_hash_hex(vault_dir.join(crate::paths::STORE_DIR_NAME))?;
     update_vault_persistence(vault_dir, vault_id, |persistence| {
         persistence.content_hash = Some(hash);
+        persistence.index_hash = tree;
     })?;
     forget_skipped_hash(vault_dir);
     Ok(())
@@ -736,22 +737,24 @@ pub(super) fn recorded_files_bytes(bytes: u64, hide_sizes: bool) -> u64 {
 }
 
 /// After `store/` was written with no session (a password or Unlock effort
-/// change, a rebuild): the store's new content `hash` is recorded, so the list
-/// does not read the change as a crash, and every machine's last backup is
-/// marked rewritten, so with `[backup] keep_current` the next close writes a
-/// zip of the store as it is now. A rebuild also records what its new tree
-/// holds (`files_bytes`).
+/// change, a rebuild): the store's new content `hash` is recorded with the
+/// `tree` it holds, so the list does not read the change as a crash, and no
+/// zip written before counts as the store as it is, so with `[backup]
+/// keep_current` the next close writes one unless Back up now did. A rebuild
+/// also records what its new tree holds (`files_bytes`).
 pub(super) fn record_store_rewritten(
     vault_dir: &Path,
     vault_id: &str,
     display_name: &str,
     hash: &str,
+    tree: Option<String>,
     files_bytes: Option<u64>,
 ) -> Result<()> {
     update_vault_persistence(vault_dir, vault_id, |persistence| {
         persistence.vault_id = vault_id.to_string();
         persistence.display_name = display_name.to_string();
         persistence.content_hash = Some(hash.to_string());
+        persistence.index_hash = tree;
         if files_bytes.is_some() {
             persistence.files_bytes = files_bytes;
         }
@@ -790,6 +793,7 @@ mod tests {
             pending: None,
             name: name.into(),
             folder: folder.into(),
+            index_hash: None,
         }
     }
 
@@ -927,18 +931,20 @@ mod tests {
             "vault_id": "notes",
             "display_name": "Notes",
             "content_hash": 7,
+            "index_hash": 7,
             "files_bytes": "many",
             "backups_written": [
                 { "written_at": at, "name": "20260101000000-notes.zip", "folder": "data", "future_field": 1 },
                 { "written_at": at, "name": "20260102000000-notes.zip" },
                 { "name": "20260102000000-notes.zip", "folder": "data" },
+                { "written_at": at, "name": "20260102000000-notes.zip", "folder": "data", "index_hash": 7 },
                 { "written_at": at, "name": "20260103000000-notes.zip", "folder": "data" },
             ],
             "backups_deleting": [
                 { "name": "20260104000000-notes.zip", "folder": "data", "saved": "yes" },
             ],
             "last_backups": {
-                laptop.as_str(): { "name": "20260103000000-notes.zip", "rewritten": "no" },
+                laptop.as_str(): { "index_hash": "tree", "rewritten": "no" },
                 "not-a-device": {},
             },
             "changed_blobs": ["a", 3, "b"],
@@ -953,6 +959,7 @@ mod tests {
             "a read writes nothing"
         );
         assert_eq!(read.content_hash, None);
+        assert_eq!(read.index_hash, None);
         assert_eq!(read.files_bytes, None);
         assert_eq!(
             read.backups_written,
@@ -997,41 +1004,79 @@ mod tests {
         assert_eq!(loaded.backup_folder_id, saved.backup_folder_id);
     }
 
-    #[test]
-    fn a_rewritten_store_marks_every_devices_last_backup_and_keeps_the_rest() {
-        let dir = tempfile::tempdir().unwrap();
+    /// A vault whose one zip holds `tree`, as two devices last backed it up.
+    fn backed_up_by_two_devices(tree: &str) -> VaultPersistence {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
+        saved.backups_written = vec![WrittenZip {
+            index_hash: Some(tree.into()),
+            ..written("20260101000000-notes.zip", DEFAULT_PATH_REF)
+        }];
         for machine in [b"laptop".as_slice(), b"desk"] {
             saved.last_backups.insert(
                 DeviceId::from_machine_id(machine),
                 BackupDeviceRecord {
-                    index_hash: Some("hash".into()),
-                    name: Some("20260101000000-notes.zip".into()),
-                    folder: Some(DEFAULT_PATH_REF.into()),
+                    index_hash: Some(tree.into()),
+                    backed_up: true,
                     rewritten: false,
                 },
             );
         }
+        saved
+    }
+
+    #[test]
+    fn a_rewritten_store_is_in_no_zip_and_marks_every_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = backed_up_by_two_devices("tree");
         save_vault_persistence(dir.path(), &saved).unwrap();
 
-        record_store_rewritten(dir.path(), "notes", "Notes", "new", None).unwrap();
+        let tree = Some("rebuilt".to_string());
+        record_store_rewritten(dir.path(), "notes", "Notes", "new", tree, None).unwrap();
 
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
         assert_eq!(loaded.content_hash.as_deref(), Some("new"));
-        assert_eq!(loaded.backups_written, saved.backups_written);
+        assert_eq!(loaded.index_hash.as_deref(), Some("rebuilt"));
+        // The zip stays recorded, and holds the store as it is no more.
+        assert_eq!(
+            loaded.backups_written,
+            vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)]
+        );
         assert_eq!(loaded.last_backups.len(), 2);
         for record in loaded.last_backups.values() {
             assert_eq!(
                 record,
                 &BackupDeviceRecord {
-                    index_hash: Some("hash".into()),
-                    name: Some("20260101000000-notes.zip".into()),
-                    folder: Some(DEFAULT_PATH_REF.into()),
+                    index_hash: Some("tree".into()),
+                    backed_up: true,
                     rewritten: true,
                 }
             );
         }
+    }
+
+    /// A new write key names the same files anew: every record of that tree
+    /// follows, and a record of other files stays.
+    #[test]
+    fn a_new_write_key_renames_a_tree_on_every_record_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saved = backed_up_by_two_devices("old");
+        let other = WrittenZip {
+            index_hash: Some("other".into()),
+            ..written("20260102000000-notes.zip", DEFAULT_PATH_REF)
+        };
+        let unknown = written("20260103000000-notes.zip", DEFAULT_PATH_REF);
+        saved
+            .backups_written
+            .extend([other.clone(), unknown.clone()]);
+        save_vault_persistence(dir.path(), &saved).unwrap();
+
+        rekey_backup_index_hashes(dir.path(), "notes", "old", "new").unwrap();
+
+        let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
+        let mut expected = backed_up_by_two_devices("new");
+        expected.backups_written.extend([other, unknown]);
+        assert_eq!(loaded.backups_written, expected.backups_written);
+        assert_eq!(loaded.last_backups, expected.last_backups);
     }
 
     #[test]
@@ -1056,28 +1101,7 @@ mod tests {
         assert_eq!(saved.folder_ref_for("/mnt/c/upriv-notes-backups"), "f2");
         saved.backup_folder_id = Some("notes".into());
         saved.backups_written = vec![written("20260101000000-notes.zip", "f2")];
-        let stale = DeviceId::parse(&"1".repeat(32)).unwrap();
-        let active = DeviceId::parse(&"2".repeat(32)).unwrap();
-        let old = BackupDeviceRecord {
-            folder: Some(first.clone()),
-            name: Some("old.zip".into()),
-            ..Default::default()
-        };
-        saved.last_backups.insert(stale.clone(), old.clone());
-        saved.last_backups.insert(
-            active.clone(),
-            BackupDeviceRecord {
-                index_hash: Some("baseline".into()),
-                ..old
-            },
-        );
         saved.drop_empty_folders();
-        assert!(!saved.last_backups.contains_key(&stale));
-        assert_eq!(
-            saved.last_backups[&active].index_hash.as_deref(),
-            Some("baseline")
-        );
-        assert!(saved.last_backups[&active].name.is_none());
         assert!(saved.folder("f1").is_none());
         assert!(saved.folder("f2").is_some());
         assert_eq!(saved.backup_folder_id.as_deref(), Some("notes"));
@@ -1114,6 +1138,7 @@ mod tests {
             pending: Some(pending),
             name: "20260102000000-notes.zip".into(),
             folder: reference.clone(),
+            index_hash: None,
         }];
         assert!(!saved.has_outside_backups(), "a pending write is no backup");
         saved.backups_written = vec![written("20260102000000-notes.zip", &reference)];
@@ -1176,7 +1201,6 @@ mod tests {
             saved: false,
             overwrite: DeleteMode::Keys,
         };
-        let desk = DeviceId::from_machine_id(b"desk");
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backup_folders = vec![
             folder("f1", "/mnt/b/upriv-notes-backups"),
@@ -1204,23 +1228,6 @@ mod tests {
             deleting(".zip", DEFAULT_PATH_REF),
             deleting("notes.txt", DEFAULT_PATH_REF),
         ];
-        saved.last_backups.insert(
-            desk.clone(),
-            BackupDeviceRecord {
-                folder: Some("f2".into()),
-                name: Some("C:x.zip".into()),
-                ..BackupDeviceRecord::default()
-            },
-        );
-        let laptop = DeviceId::from_machine_id(b"laptop");
-        saved.last_backups.insert(
-            laptop.clone(),
-            BackupDeviceRecord {
-                folder: Some("f1".into()),
-                name: Some("Trip.zip".into()),
-                ..BackupDeviceRecord::default()
-            },
-        );
         save_vault_persistence(dir.path(), &saved).unwrap();
 
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
@@ -1235,13 +1242,6 @@ mod tests {
         assert_eq!(
             loaded.backups_deleting,
             vec![deleting("Trip.zip", DEFAULT_PATH_REF)]
-        );
-        assert_eq!(loaded.last_backups[&desk].folder, None);
-        assert_eq!(loaded.last_backups[&desk].name, None);
-        assert_eq!(loaded.last_backups[&laptop].folder.as_deref(), Some("f1"));
-        assert_eq!(
-            loaded.last_backups[&laptop].name.as_deref(),
-            Some("Trip.zip")
         );
 
         // The next write of the file holds none of them.

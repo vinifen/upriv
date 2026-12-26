@@ -1046,6 +1046,7 @@ mod tests {
                 name: name.into(),
                 folder: DEFAULT_PATH_REF.into(),
                 pending: Some(proof),
+                index_hash: None,
             });
         })
         .unwrap();

@@ -50,9 +50,9 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind};
 use crate::store::{
-    flush_index_parts, index_file_hash, key_copy_opens, newest_key_copy, open_index_under,
-    restore_header, save_header, Kek, Keyring, RebuildSources, Unlock, VaultHeader, VaultIndex,
-    VaultStorage,
+    flush_index_parts, index_file_hash, index_logical_hash, key_copy_opens, newest_key_copy,
+    open_index_under, restore_header, save_header, Kek, Keyring, RebuildSources, Unlock,
+    VaultHeader, VaultIndex, VaultStorage,
 };
 
 use super::backup::{copy_before_rebuild, BackupSkip, CopyBefore};
@@ -288,7 +288,7 @@ fn tree_step(
     let rewritten = tree.from != HeaderFrom::Disk;
     if rewritten {
         save_header(&store_dir, &tree.header)?;
-        record_commit(vault_dir, vault_id, CommitRecord::Hash);
+        record_commit(vault_dir, vault_id, CommitRecord::Hash, None);
         if tree.from == HeaderFrom::SettledChange {
             super::password_change::record_password_changed(vault_dir, vault_id);
         }
@@ -343,7 +343,7 @@ fn tree_step(
         index_file_hash(&sealed)
     };
     write_positions(vault_dir, vault_id, &rebuilt.index, index_hash, overwrites);
-    record_rebuild(vault_dir, vault_id, super::files_bytes(&rebuilt.index));
+    record_rebuild(vault_dir, vault_id, &rebuilt.index, &tree.keys);
     let storage_reset = reset_storage_copy(vault_dir, vault_id);
     let counts = [
         ("files", rebuilt.placed),
@@ -425,9 +425,10 @@ fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
 }
 
 /// The store's new hash, so the list does not read the rebuild as a crash,
-/// every device's last backup dropped, and what the rebuilt tree holds. The
-/// tree is sealed by then, so a failure here is logged, not returned.
-fn record_rebuild(vault_dir: &Path, vault_id: &str, files_bytes: u64) {
+/// with the rebuilt tree `index` under `keys` and what it holds: no zip
+/// written before counts as the store as it is. The tree is sealed by then,
+/// so a failure here is logged, not returned.
+fn record_rebuild(vault_dir: &Path, vault_id: &str, index: &VaultIndex, keys: &Keyring) {
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
     let recorded = crate::config::load_vault_config(vault_dir).and_then(|config| {
         let hash = crate::store::content_hash_hex(&store)?;
@@ -436,8 +437,9 @@ fn record_rebuild(vault_dir: &Path, vault_id: &str, files_bytes: u64) {
             vault_id,
             &config.vault.display_name,
             &hash,
+            Some(index_logical_hash(index, keys)),
             Some(recorded_files_bytes(
-                files_bytes,
+                super::files_bytes(index),
                 config.security.hide_sizes,
             )),
         )

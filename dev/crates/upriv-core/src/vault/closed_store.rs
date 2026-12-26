@@ -33,8 +33,9 @@ use crate::session::{
     with_vault_dir_lock, Job, PreparingGuard,
 };
 use crate::store::{
-    erasing_items, flush_index_parts, index_file_hash, remove_empty_erasing, remove_vacated,
-    settle_unclaimed, unlock, Kek, Keyring, ReleasedBlob, Sealed, Unlock, VaultHeader, VaultIndex,
+    erasing_items, flush_index_parts, index_file_hash, index_logical_hash, remove_empty_erasing,
+    remove_vacated, settle_unclaimed, unlock, Kek, Keyring, ReleasedBlob, Sealed, Unlock,
+    VaultHeader, VaultIndex,
 };
 
 use super::erase::DeleteMode;
@@ -316,8 +317,8 @@ impl ClosedStore {
             PreviousCopies::of(mode),
         )?;
         if self.keys.write_logical_hash() != keys.write_logical_hash() {
-            let old_hash = crate::store::index_logical_hash(&self.index, &self.keys);
-            let new_hash = crate::store::index_logical_hash(&self.index, &keys);
+            let old_hash = index_logical_hash(&self.index, &self.keys);
+            let new_hash = index_logical_hash(&self.index, &keys);
             let _ = super::persistence::rekey_backup_index_hashes(
                 &self.vault_dir,
                 &self.vault_id,
@@ -336,9 +337,12 @@ impl ClosedStore {
         Ok(())
     }
 
-    /// Record the store as a write left it ([`CommitRecord`]).
+    /// Record the store as a write left it ([`CommitRecord`]). Its tree is
+    /// named under the store's own keys, as every record of a tree is until
+    /// new ones commit ([`Self::commit`]).
     pub(crate) fn record(&self, record: CommitRecord) {
-        super::header_commit::record_commit(&self.vault_dir, &self.vault_id, record);
+        let tree = index_logical_hash(&self.index, &self.keys);
+        super::header_commit::record_commit(&self.vault_dir, &self.vault_id, record, Some(tree));
     }
 }
 

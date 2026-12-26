@@ -65,15 +65,15 @@ pub struct VaultBackupSection {
     pub retention: VaultBackupRetention,
     #[serde(default = "default_keep_last")]
     pub keep_last: u32,
-    /// Close skips a new zip when vault files match the last backup still on
-    /// disk. `.upriv-workspace.json` is not a change. `false` writes a zip on
-    /// every close.
+    /// Close skips a new zip when vault files match this device's last backup
+    /// or the newest one in the folder in use. `.upriv-workspace.json` is not
+    /// a change. `false` writes a zip on every close.
     #[serde(default = "default_true")]
     pub skip_unchanged: bool,
     /// With `skip_unchanged`: files that did not change still get a zip while
-    /// no backup in the folder in use holds the vault as it is (the store was
-    /// rewritten since, or its last zip is in another folder or gone).
-    /// `false` skips every close of unchanged files.
+    /// no backup in the folder in use, a close's or a save, holds the vault as
+    /// it is (the store was rewritten since, or the zips that hold it are in
+    /// another folder or gone). `false` skips every close of unchanged files.
     #[serde(default = "default_true")]
     pub keep_current: bool,
     /// The vault's backup folder list, per device.

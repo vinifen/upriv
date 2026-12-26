@@ -27,10 +27,10 @@ export type BackupFailureReason = "disk_full" | "permission" | "other";
 
 /**
  * Why a close backed up files that did not change since this device's last
- * backup, or its first open of the vault: the store was rewritten (a password
- * change, an Unlock effort change, a rebuild), the last zip is in another folder
- * than the one in use, it is no longer in its folder, or this device has
- * written none yet.
+ * backup, or its first open of the vault. No backup in the folder in use holds
+ * the vault as it is: the store was rewritten (a password change, an Unlock
+ * effort change, a rebuild), the zips that hold it are in another folder, the
+ * ones that held it are gone, or this device has written none yet.
  */
 export type CloseBackupReason = "rewritten" | "moved" | "missing" | "first";
 
