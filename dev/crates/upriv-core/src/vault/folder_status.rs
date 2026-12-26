@@ -18,7 +18,7 @@ use crate::folder_list::unlocked::{
 };
 use crate::folder_list::{path_issue, ListKind, Row};
 use crate::folder_probe::{
-    holds_unlocked_mount, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT,
+    holds_unlocked_mount, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
 };
 use crate::paths::DataFolder;
 
@@ -127,25 +127,29 @@ fn unlocked_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Fol
     let (place, state) = reach_place(root, &chain, &place, FOLDER_STATUS_CHECK_LIMIT);
     let base = place.base(root.root());
     let found_at = place.found().map(|_| base.display().to_string());
-    let details = state.is_ok().then(|| {
-        let container = place.container(root.root());
-        let open_vaults = super::unlocked_folder::open_vault_names_under(root, &container);
-        let plain_left = super::plain::records_left_under(root, &container);
+    let on_disk = state.is_ok().then(|| {
         let at = base.clone();
-        within_limit(&base, "row_details", FOLDER_STATUS_CHECK_LIMIT, move || {
-            FolderDetails {
-                free_bytes: crate::host_fs::free_bytes(&at),
-                open_vaults,
-                plain_left,
-                no_encrypted_folder: !holds_unlocked_mount(&at),
-                ..FolderDetails::default()
-            }
-        })
+        within_limit(
+            &base,
+            "unlocked_details",
+            FOLDER_STATUS_CHECK_LIMIT,
+            move || (crate::host_fs::free_bytes(&at), holds_unlocked_mount(&at)),
+        )
+    });
+    let details = on_disk.flatten().map(|(free_bytes, holds_mount)| {
+        let container = place.container(root.root());
+        FolderDetails {
+            free_bytes,
+            open_vaults: super::unlocked_folder::open_vault_names_under(root, &container),
+            plain_left: super::plain::records_left_under(root, &container),
+            no_encrypted_folder: !holds_mount,
+            ..FolderDetails::default()
+        }
     });
     FolderStatus {
         state,
         found_at,
-        details: details.flatten(),
+        details,
     }
 }
 
@@ -187,22 +191,19 @@ fn backup_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Folde
     let per_vault = vault_id.is_none();
     let details = state.is_ok().then(|| {
         let (base, dir) = (target.base.clone(), target.dir.clone());
-        within_limit(
-            &target.base,
-            "row_details",
-            FOLDER_STATUS_CHECK_LIMIT,
-            move || {
-                let (zips, zip_bytes) = count_zips(&dir, per_vault);
-                FolderDetails {
-                    free_bytes: crate::host_fs::free_bytes(&base),
-                    zips,
-                    zip_bytes,
-                    next_zip_bytes,
-                    cloud: classify_folder(&base) == PlainFolderClass::Cloud,
-                    ..FolderDetails::default()
-                }
-            },
-        )
+        // Each vault's zips have their own folder in one row's.
+        let kind = CheckKind::of("backup_details", dir.to_string_lossy());
+        within_limit(&target.base, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
+            let (zips, zip_bytes) = count_zips(&dir, per_vault);
+            FolderDetails {
+                free_bytes: crate::host_fs::free_bytes(&base),
+                zips,
+                zip_bytes,
+                next_zip_bytes,
+                cloud: classify_folder(&base) == PlainFolderClass::Cloud,
+                ..FolderDetails::default()
+            }
+        })
     });
     FolderStatus {
         state,

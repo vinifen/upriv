@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use super::folder_id::{folder_id, IdFile};
 use crate::device::DeviceSystem;
-use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
+use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::session::lock_table;
 use crate::volumes::MountedVolume;
 
@@ -125,7 +125,9 @@ fn look_on(root: &Path, parts: &[String], sought: &Sought<'_>, limit: Duration) 
         .collect();
     let (id, file) = (sought.id.to_string(), sought.file);
     let saved = PathBuf::from(sought.path);
-    within_limit(root, search_kind(file), limit, move || {
+    // Another ID, or another saved path, is another search of the same drive.
+    let kind = CheckKind::of(search_kind(file), format!("{id} {}", sought.path));
+    within_limit(root, kind, limit, move || {
         let found: Vec<PathBuf> = candidates
             .into_iter()
             .filter(|candidate| *candidate != saved)
@@ -151,12 +153,10 @@ fn search_kind(file: IdFile) -> &'static str {
 
 fn holds_id(folder: &Path, file: IdFile, id: &str) -> bool {
     let (at, id) = (folder.to_path_buf(), id.to_string());
-    within_limit(
-        folder,
-        "moved_known",
-        FOLDER_STATUS_CHECK_LIMIT,
-        move || folder_id(&at, file).ok().flatten() == Some(id),
-    )
+    let kind = CheckKind::of("moved_known", id.as_str());
+    within_limit(folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
+        folder_id(&at, file).ok().flatten() == Some(id)
+    })
     .unwrap_or(false)
 }
 
@@ -248,6 +248,33 @@ pub(crate) mod tests {
             None,
             "a drive that went again"
         );
+    }
+
+    /// Rows of one list are searched for at the same time, on the same drives.
+    #[test]
+    fn searches_of_one_drive_at_once_each_find_their_own_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let drives = [drive(tmp.path(), false)];
+        let folders: Vec<_> = (0..8)
+            .map(|n| {
+                let folder = tmp.path().join(format!("{n}/upriv-backups"));
+                let id = folder_with_id(&folder);
+                (folder, format!("/gone/{n}/upriv-backups"), id)
+            })
+            .collect();
+        for _ in 0..25 {
+            lock_table(&FOUND).clear();
+            std::thread::scope(|scope| {
+                for (folder, saved, id) in &folders {
+                    let drives = &drives;
+                    scope.spawn(move || {
+                        let sought = sought(saved, id);
+                        let found = find_in(drives, &sought, &[], SlowDrives::Later);
+                        assert_eq!(found.as_ref(), Some(folder));
+                    });
+                }
+            });
+        }
     }
 
     #[test]

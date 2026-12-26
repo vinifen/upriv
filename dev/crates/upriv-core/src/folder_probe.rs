@@ -509,15 +509,38 @@ pub fn holds_unlocked_mount(path: &Path) -> bool {
     }
 }
 
+/// What a check asks about a folder: `what` it looks at, always with the same
+/// answer type, and `of`, the part of the folder it is about when callers can
+/// mean different ones. Only the same question shares an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CheckKind {
+    what: &'static str,
+    of: String,
+}
+
+impl CheckKind {
+    pub(crate) fn of(what: &'static str, of: impl Into<String>) -> Self {
+        Self {
+            what,
+            of: of.into(),
+        }
+    }
+}
+
+impl From<&'static str> for CheckKind {
+    fn from(what: &'static str) -> Self {
+        Self::of(what, "")
+    }
+}
+
 /// One check in flight, shared by everyone asking the same about a folder.
 struct Probe {
-    kind: &'static str,
     started: Instant,
     result: Mutex<Option<Arc<dyn Any + Send + Sync>>>,
     done: Condvar,
 }
 
-type ProbeKey = (PathBuf, &'static str);
+type ProbeKey = (PathBuf, CheckKind);
 
 /// How often a wait asks whether the person stopped it.
 const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(100);
@@ -537,14 +560,14 @@ impl Drop for ProbeSlot {
 /// Run `work` on a thread of its own and wait at most `limit`; `None` when
 /// the folder did not answer in time.
 ///
-/// `kind` names what `work` checks, and each kind always returns the same
-/// `T`. A second caller asking the same kind about the same folder joins the
-/// check already running. A folder with any check stuck past `limit` gets no
-/// new thread: a folder that stopped answering holds one thread, not one per
-/// question.
+/// `kind` names what `work` checks ([`CheckKind`]). A second caller asking the
+/// same about the same folder joins the check already running. A folder with
+/// any check stuck past `limit` gets no new thread: a folder that stopped
+/// answering holds one thread, not one per question. With no `limit` nobody
+/// waits, and a check counts as stuck past [`FOLDER_STATUS_CHECK_LIMIT`].
 pub fn within_limit<T>(
     folder: &Path,
-    kind: &'static str,
+    kind: impl Into<CheckKind>,
     limit: Duration,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T>
@@ -558,7 +581,7 @@ where
 /// `None`, soon after `stopped` says so.
 pub(crate) fn within_limit_unless<T>(
     folder: &Path,
-    kind: &'static str,
+    kind: impl Into<CheckKind>,
     limit: Duration,
     stopped: &dyn Fn() -> bool,
     work: impl FnOnce() -> T + Send + 'static,
@@ -566,7 +589,12 @@ pub(crate) fn within_limit_unless<T>(
 where
     T: Clone + Send + Sync + 'static,
 {
-    let key = (folder.to_path_buf(), kind);
+    let stuck_after = if limit.is_zero() {
+        FOLDER_STATUS_CHECK_LIMIT
+    } else {
+        limit
+    };
+    let key = (folder.to_path_buf(), kind.into());
     let (probe, is_first) = {
         let mut probes = lock_table(&PROBES);
         if let Some(running) = probes.get(&key) {
@@ -574,12 +602,11 @@ where
         } else {
             let stuck = probes
                 .iter()
-                .any(|((path, _), probe)| path == folder && probe.started.elapsed() >= limit);
+                .any(|((path, _), probe)| path == folder && probe.started.elapsed() >= stuck_after);
             if stuck {
                 return None;
             }
             let started = Arc::new(Probe {
-                kind,
                 started: Instant::now(),
                 result: Mutex::new(None),
                 done: Condvar::new(),
@@ -590,15 +617,14 @@ where
     };
     if is_first {
         let running = Arc::clone(&probe);
+        let name = format!("upriv-check-{}", key.1.what);
         let slot = ProbeSlot(key);
-        let spawned = std::thread::Builder::new()
-            .name(format!("upriv-check-{}", probe.kind))
-            .spawn(move || {
-                let value = work();
-                drop(slot);
-                *lock_table(&running.result) = Some(Arc::new(value));
-                running.done.notify_all();
-            });
+        let spawned = std::thread::Builder::new().name(name).spawn(move || {
+            let value = work();
+            drop(slot);
+            *lock_table(&running.result) = Some(Arc::new(value));
+            running.done.notify_all();
+        });
         // A thread that cannot start drops its slot, which clears the table.
         if spawned.is_err() {
             return None;
@@ -782,6 +808,49 @@ mod tests {
     fn a_read_only_error_is_a_permission_problem() {
         let error = std::io::Error::from(ErrorKind::ReadOnlyFilesystem);
         assert_eq!(FolderState::of_io(&error), FolderState::NoPermission);
+    }
+
+    #[test]
+    fn a_question_about_another_part_of_the_folder_gets_its_own_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let limit = Duration::from_secs(10);
+        let (started, running) = std::sync::mpsc::channel::<()>();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                within_limit(tmp.path(), CheckKind::of("part", "a"), limit, move || {
+                    started.send(()).unwrap();
+                    let _ = wait.recv();
+                    "a"
+                })
+            });
+            running.recv().unwrap();
+            let other = within_limit(tmp.path(), CheckKind::of("part", "b"), limit, || "b");
+            assert_eq!(other, Some("b"));
+            release.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), Some("a"));
+        });
+    }
+
+    #[test]
+    fn a_check_nobody_waits_for_does_not_hold_the_next_question_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (answered, answers) = std::sync::mpsc::channel::<&str>();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let slow = answered.clone();
+        let first = within_limit(tmp.path(), "behind", Duration::ZERO, move || {
+            let _ = wait.recv();
+            slow.send("first").unwrap();
+        });
+        let second = within_limit(tmp.path(), "behind too", Duration::ZERO, move || {
+            answered.send("second").unwrap();
+        });
+        assert_eq!(first, None);
+        // It may have answered before anyone looked.
+        assert!(matches!(second, None | Some(())));
+        assert_eq!(answers.recv().unwrap(), "second");
+        release.send(()).unwrap();
+        assert_eq!(answers.recv().unwrap(), "first");
     }
 
     #[test]
