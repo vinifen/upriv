@@ -31,7 +31,7 @@ pub(crate) enum Standing {
 
 /// A folder held open. A storage-access folder has no handle to hold: its
 /// address says only where it is, so it counts as the same one until its
-/// drive is seen away ([`Self::note_away`]).
+/// drive is seen away ([`Self::note_error`]).
 #[derive(Debug)]
 pub(crate) struct HeldFolder {
     path: PathBuf,
@@ -65,9 +65,16 @@ impl HeldFolder {
         self.folder.is_some()
     }
 
-    /// The folder's drive did not answer: once the path answers again, the
-    /// folder reads as [`Standing::Back`].
-    pub(crate) fn note_away(&self) {
+    /// Work in the folder failed with `error`. One that says the drive did not
+    /// answer is kept in mind, since a storage-access folder shows nothing
+    /// else once the drive is back: it reads as [`Standing::Back`] then.
+    pub(crate) fn note_error(&self, error: &io::Error) {
+        if crate::host_fs::is_unreachable(error) {
+            self.note_away();
+        }
+    }
+
+    fn note_away(&self) {
         self.away.store(true, Ordering::Relaxed);
     }
 

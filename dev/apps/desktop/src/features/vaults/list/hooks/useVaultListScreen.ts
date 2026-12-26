@@ -970,7 +970,7 @@ export function useVaultListScreen() {
     blockOpenVaultIdsRef,
     onStorageReset: (vaultId) => updateVaultStorageMode(vaultId, "encrypted"),
     onOutsideBackups: updateVaultOutsideBackups,
-    onSessionsEnded: reloadVaults,
+    reloadVaults,
   });
   const closeBackup = lifecycle.pipeline.closeBackup;
   const closeBackupVaultId = closeBackup?.vaultId ?? null;
@@ -2162,12 +2162,7 @@ export function useVaultListScreen() {
       placeSubmitting: lifecycle.placeSubmitting,
       onPlaceClose: lifecycle.onPlaceClose,
       onPlaceContinue: lifecycle.onPlaceContinue,
-      heldOpen: lifecycle.heldOpen,
-      heldCount: lifecycle.heldCount,
-      heldPaths: lifecycle.heldPaths,
-      heldSubmitting: lifecycle.heldSubmitting,
-      onHeldApply: lifecycle.onHeldApply,
-      onHeldRestore: lifecycle.onHeldRestore,
+      plainFolders: lifecycle.plainFolders,
       driverPromptVaultName: lifecycle.driverPromptVaultName,
       driverKind: lifecycle.driverKind,
       driverInstalling: lifecycle.driverInstalling,

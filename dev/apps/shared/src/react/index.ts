@@ -79,6 +79,13 @@ export {
   type UseDataFolderListOptions,
 } from "./useDataFolderList";
 export {
+  PLAIN_FOLDER_POLL_MS,
+  usePlainFolderWatch,
+  type PlainFolderWatch,
+  type PlainFolderWatchOptions,
+  type PlainHeldQuestion,
+} from "./usePlainFolderWatch";
+export {
   usePlainLeftoverRemoveJob,
   type PlainLeftoverRemoveJobEvents,
 } from "./usePlainLeftoverRemoveJob";

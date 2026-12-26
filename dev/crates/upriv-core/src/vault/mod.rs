@@ -158,11 +158,11 @@ pub(crate) use plain::{
     ensure_no_leftover, purge_recent_async, stop_sync as stop_plain_sync, PlainSession,
 };
 pub use plain::{
-    plain_deletions, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
+    plain_held_answer, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, set_plain_observer, PlainCloseSummary, PlainFolderClass,
-    PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver, PlainRecordState,
-    PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend,
-    PlainWipe,
+    PlainHeldFiles, PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver,
+    PlainRecordState, PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport,
+    PlainTotals, PlainUnsend, PlainWipe,
 };
 pub use rebuild::{rebuild_vault, VaultRebuild};
 pub use rename::{rename_vault, VaultRenameResult};

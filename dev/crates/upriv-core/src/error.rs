@@ -188,6 +188,12 @@ pub enum UprivError {
     #[error("{count} files could not be written to the plaintext folder")]
     PlainFolderUnwritable { count: usize },
 
+    /// The plaintext folder of an open vault is not the one Upriv filled
+    /// anymore, or its drive was away meanwhile. The vault keeps its files,
+    /// and nothing syncs until the next unlock.
+    #[error("the plaintext folder was away or was replaced")]
+    PlainFolderLost,
+
     /// `log_get` refused to load a very large file body into memory.
     #[error("log_file_too_large: {size} bytes (max {max}) at {path}")]
     LogFileTooLarge { path: PathBuf, size: u64, max: u64 },

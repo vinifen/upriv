@@ -7,6 +7,13 @@
 //! changed one file, the folder copy is saved under a conflict name and the
 //! store copy is written back, so neither edit is lost.
 //!
+//! Only what another app did may change the store, so a copy proves nothing
+//! until the drive says it holds it ([`Landing`]), and a copy with zeros in
+//! place of data the vault could not read never replaces that file. Nothing
+//! is read from a folder whose drive went away meanwhile. Copies that are
+//! gone, empty, or shorter wait for the person when they are most of the
+//! folder ([`Loss`]).
+//!
 //! The scan runs without the session lock. Each step checks again, when it
 //! runs, that both sides still look the way the plan saw them. Anything that
 //! moved in between is left for the next pass instead of being overwritten.
@@ -25,6 +32,7 @@ use super::names::NameRules;
 use super::sweep;
 use super::{PlainSession, PlainSyncReport};
 use crate::error::{ImportBlockReason, Result, UprivError};
+use crate::held_folder::HeldFolder;
 use crate::logging::{log_event, LogLevel};
 use crate::session::{with_open_session, OpenSession};
 use crate::store::{
@@ -35,8 +43,11 @@ use crate::vault::fs::{
     read_store_range, seal_reader, seal_staged_sync, stage_delete, stage_mkdir, stage_move,
     stage_remove_empty_dir, stage_sealed,
 };
+use crate::vault::new_files::{flush_files, flush_folders, start_writing, ClosedTogether};
 #[cfg(unix)]
 use crate::vault::wipe::overwrite_contents;
+use crate::vault::wipe::{BATCH_BYTES, BATCH_FILES};
+use crate::vault::zip_io::PacedFile;
 
 /// Plaintext copied per session-lock hold while a file is written out.
 const EXPORT_PIECE: u64 = 4 * 1024 * 1024;
@@ -66,14 +77,15 @@ impl PassMode {
         matches!(self, Self::Closing)
     }
 
-    fn waits_to_settle(self) -> bool {
-        matches!(self, Self::Scheduled)
+    /// A file last written then waits for a later pass.
+    fn waits_for(self, stamp: &DiskStamp, now: i128) -> bool {
+        matches!(self, Self::Scheduled) && written_recently(stamp, now)
     }
 }
-/// Largest pair a pass compares byte for byte before calling it a conflict.
-const SAME_CONTENT_MAX: u64 = 64 * 1024 * 1024;
+
 /// A burst of changes at least this large, and more than half the vault, is
-/// a mass change: deletions wait for the user, and close pins the backup.
+/// a mass change: files that got shorter wait for the person as the ones that
+/// are gone do, and close pins the backup.
 const MASS_CHANGE_MIN: usize = 5;
 
 /// True when `changed` files out of `tracked` look like a deleted or
@@ -103,14 +115,53 @@ impl NodeStamp {
 /// What a path looked like on both sides after the pass that last synced it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Synced {
-    File { node: NodeStamp, disk: DiskStamp },
+    File(SyncedFile),
     Dir,
+}
+
+/// A file as the last pass left it: the store version, and its copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SyncedFile {
+    node: NodeStamp,
+    pub(super) disk: DiskStamp,
+    /// The drive said it holds the copy. Until then nothing about the copy
+    /// changes the store's file, and the next pass writes it again.
+    landed: bool,
+    /// The copy has zeros where the vault could not read its file, so an edit
+    /// of it goes under another name.
+    holes: bool,
+}
+
+impl SyncedFile {
+    /// Whatever its copy differs in from `node` is another app's doing.
+    fn is_whole_copy_of(&self, node: NodeStamp) -> bool {
+        self.node == node && self.landed && !self.holes
+    }
+}
+
+/// What became of the copy of a file the store still holds. When most of the
+/// folder goes that way at once, it reads as a cleaner, or a drive that lost
+/// what it was given, more than as the person's work, so it waits for the
+/// person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Loss {
+    /// It is gone.
+    Removed,
+    /// It became empty or shorter, and looks like this.
+    Shrunk(DiskStamp),
+}
+
+/// A file of the store as a pass sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StoreFile {
+    node: NodeStamp,
+    size: u64,
 }
 
 /// One store path as a pass sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
-    File { node: NodeStamp, size: u64 },
+    File(StoreFile),
     Dir,
 }
 
@@ -122,10 +173,10 @@ fn store_view(index: &VaultIndex) -> HashMap<String, Side> {
             continue;
         }
         let side = match node.as_file() {
-            Some((file_id, size, versions)) => Side::File {
+            Some((file_id, size, versions)) => Side::File(StoreFile {
                 node: NodeStamp::of(file_id, size, versions),
                 size,
-            },
+            }),
             None => Side::Dir,
         };
         view.insert(node.path.clone(), side);
@@ -157,12 +208,12 @@ fn parents_are_dirs(index: &VaultIndex, path: &str) -> bool {
     true
 }
 
+/// A path that is a file on both sides.
 #[derive(Debug, Clone)]
-struct Conflict {
+struct Pair {
     path: String,
     disk: DiskStamp,
-    node: NodeStamp,
-    size: u64,
+    store: StoreFile,
 }
 
 #[derive(Debug, Clone)]
@@ -170,16 +221,42 @@ struct Import {
     path: String,
     scanned: DiskStamp,
     /// The store version the plan saw. `None`: the store had no file there.
-    expect: Option<NodeStamp>,
+    replaces: Option<StoreFile>,
+}
+
+impl Import {
+    fn of(pair: Pair) -> Self {
+        Self {
+            path: pair.path,
+            scanned: pair.disk,
+            replaces: Some(pair.store),
+        }
+    }
+
+    /// The store's file would become empty or shorter.
+    fn shrinks(&self) -> bool {
+        self.replaces
+            .is_some_and(|store| self.scanned.len < store.size)
+    }
 }
 
 #[derive(Debug, Clone)]
 struct Export {
     path: String,
-    node: NodeStamp,
-    size: u64,
+    store: StoreFile,
     /// The folder copy this write replaces. `None`: the name must be free.
     replace: Option<DiskStamp>,
+}
+
+impl Export {
+    /// Write the store's file over its copy.
+    fn over(pair: Pair) -> Self {
+        Self {
+            path: pair.path,
+            store: pair.store,
+            replace: Some(pair.disk),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -193,10 +270,12 @@ struct Move {
 
 #[derive(Debug, Default)]
 struct Plan {
-    conflicts: Vec<Conflict>,
-    /// Closing pass: files whose size is the last one and whose date the
-    /// storage does not tell, so only their bytes say whether they changed.
-    undated: Vec<Conflict>,
+    conflicts: Vec<Pair>,
+    /// Files whose size is the store's and whose stamp is not the last one,
+    /// or, at a close, tells no date: only their bytes say whether they
+    /// changed. A date alone, new file numbers after exFAT dropped its cache,
+    /// or new permissions change nothing in the store.
+    compare: Vec<Pair>,
     store_dirs: Vec<String>,
     store_moves: Vec<Move>,
     imports: Vec<Import>,
@@ -209,7 +288,7 @@ struct Plan {
     folder_dir_deletes: Vec<String>,
     adopt: Vec<String>,
     forget: Vec<String>,
-    hold: Vec<String>,
+    hold: Vec<(String, Loss)>,
     unhold: Vec<String>,
     unwritable: u32,
     retry: u32,
@@ -223,7 +302,7 @@ fn depth(path: &str) -> usize {
 fn tracked_files(synced: &HashMap<String, Synced>) -> usize {
     synced
         .values()
-        .filter(|entry| matches!(entry, Synced::File { .. }))
+        .filter(|entry| matches!(entry, Synced::File(_)))
         .count()
 }
 
@@ -249,13 +328,13 @@ fn plan(
         .iter()
         .filter(|(path, _)| !view.contains_key(path.as_str()))
         .filter_map(|(_, entry)| match entry {
-            Synced::File { node, .. } => Some(*node),
+            Synced::File(file) => Some(file.node),
             Synced::Dir => None,
         })
         .collect();
 
-    let mut gone_from_folder: Vec<(String, NodeStamp, DiskStamp)> = Vec::new();
-    let mut gone_from_store: Vec<(String, DiskStamp, NodeStamp)> = Vec::new();
+    let mut gone_from_folder: Vec<(String, SyncedFile)> = Vec::new();
+    let mut gone_from_store: Vec<(String, SyncedFile)> = Vec::new();
     let mut folder_dir_gone: Vec<String> = Vec::new();
     let mut store_dir_gone: Vec<String> = Vec::new();
 
@@ -264,57 +343,56 @@ fn plan(
         let folder = scan.entries.get(path).copied();
         let last = synced.get(path).copied();
         match (store, folder) {
-            (Some(Side::File { node, size }), Some(Seen::File(disk))) => {
-                let conflict = Conflict {
+            (Some(Side::File(store)), Some(Seen::File(disk))) => {
+                let pair = Pair {
                     path: path.to_string(),
                     disk,
-                    node,
-                    size,
+                    store,
                 };
-                let Some(Synced::File {
-                    node: last_node,
-                    disk: last_disk,
-                }) = last
-                else {
-                    plan.conflicts.push(conflict);
-                    continue;
+                let last = match last {
+                    Some(Synced::File(last)) => Some(last),
+                    _ => None,
                 };
-                match (node != last_node, disk != last_disk) {
-                    (false, false) if closing && disk.undated() => plan.undated.push(conflict),
-                    (false, false) => {}
-                    (true, false) if !closing => plan.exports.push(Export {
-                        path: path.to_string(),
-                        node,
-                        size,
-                        replace: Some(disk),
-                    }),
-                    (true, false) => {}
-                    (false, true) => plan.imports.push(Import {
-                        path: path.to_string(),
-                        scanned: disk,
-                        expect: Some(node),
-                    }),
-                    (true, true) => plan.conflicts.push(conflict),
+                let whole = last.is_some_and(|last| last.is_whole_copy_of(store.node));
+                match last.filter(|last| last.disk == disk) {
+                    Some(last) if last.node != store.node || !last.landed => {
+                        if !closing {
+                            plan.exports.push(Export::over(pair));
+                        }
+                    }
+                    Some(_) if !closing || !disk.undated() => {}
+                    _ if whole && disk.len == store.size => plan.compare.push(pair),
+                    _ if whole => plan.imports.push(Import::of(pair)),
+                    // An empty copy has nothing of its own to keep, once no
+                    // app is about to write it.
+                    _ if disk.len == 0 && store.size > 0 => {
+                        if closing {
+                            plan.hold.push((pair.path, Loss::Shrunk(disk)));
+                        } else if written_recently(&disk, now) {
+                            plan.retry += 1;
+                        } else {
+                            plan.exports.push(Export::over(pair));
+                        }
+                    }
+                    _ => plan.conflicts.push(pair),
                 }
             }
-            (Some(Side::File { node, size }), None) => {
+            (Some(Side::File(store)), None) => {
                 if scan.unknown(path) {
                     continue;
                 }
                 match last {
-                    Some(Synced::File {
-                        node: last_node,
-                        disk: last_disk,
-                    }) if node == last_node => {
-                        gone_from_folder.push((path.to_string(), node, last_disk));
+                    Some(Synced::File(last)) if last.node == store.node && last.landed => {
+                        gone_from_folder.push((path.to_string(), last));
                     }
                     _ if !closing
-                        && (last.is_some() || session.wants(path) || renamed.contains(&node)) =>
+                        && (last.is_some()
+                            || session.wants(path)
+                            || renamed.contains(&store.node)) =>
                     {
                         plan.exports.push(Export {
                             path: path.to_string(),
-                            node,
-                            size,
+                            store,
                             replace: None,
                         });
                     }
@@ -322,16 +400,13 @@ fn plan(
                 }
             }
             (None, Some(Seen::File(disk))) => match last {
-                Some(Synced::File {
-                    node: last_node,
-                    disk: last_disk,
-                }) if disk == last_disk => {
-                    gone_from_store.push((path.to_string(), disk, last_node));
+                Some(Synced::File(last)) if last.disk == disk => {
+                    gone_from_store.push((path.to_string(), last));
                 }
                 _ => plan.imports.push(Import {
                     path: path.to_string(),
                     scanned: disk,
-                    expect: None,
+                    replaces: None,
                 }),
             },
             (Some(Side::Dir), Some(Seen::Dir)) => {
@@ -362,7 +437,7 @@ fn plan(
                 }
             }
             // A file on one side and a folder on the other is left alone.
-            (Some(Side::File { .. }), Some(Seen::Dir)) | (Some(Side::Dir), Some(Seen::File(_))) => {
+            (Some(Side::File(_)), Some(Seen::Dir)) | (Some(Side::Dir), Some(Seen::File(_))) => {
                 plan.mismatched += 1;
             }
         }
@@ -371,42 +446,22 @@ fn plan(
     match_folder_moves(&mut plan, &mut gone_from_folder, view);
     match_store_moves(&mut plan, &mut gone_from_store, scan);
 
-    // A held deletion stays held while the folder copy is still gone and the
-    // store copy is unchanged. Anything else resolved it some other way.
-    let still_gone: HashSet<&str> = gone_from_folder
-        .iter()
-        .map(|(path, ..)| path.as_str())
-        .collect();
-    plan.unhold = session
-        .held_deletions
-        .iter()
-        .filter(|path| !still_gone.contains(path.as_str()))
-        .cloned()
-        .collect();
-    let deletions: Vec<(String, NodeStamp)> = gone_from_folder
-        .into_iter()
-        .filter(|(path, ..)| !session.held_deletions.contains(path))
-        .map(|(path, node, _)| (path, node))
-        .collect();
-    if is_mass_change(deletions.len(), tracked_files(synced)) {
-        plan.hold = deletions.into_iter().map(|(path, _)| path).collect();
-    } else {
-        plan.store_deletes = deletions;
-    }
+    settle_losses(&mut plan, gone_from_folder, session, mode, now);
     plan.folder_deletes = gone_from_store
         .into_iter()
-        .map(|(path, disk, _)| (path, disk))
+        .map(|(path, last)| (path, last.disk))
         .collect();
 
     resolve_store_dir_deletes(&mut plan, folder_dir_gone, view, session, closing);
     resolve_folder_dir_deletes(&mut plan, store_dir_gone, scan);
 
-    if mode.waits_to_settle() {
-        let before = plan.imports.len();
-        plan.imports
-            .retain(|import| !written_recently(&import.scanned, now));
-        plan.retry += (before - plan.imports.len()) as u32;
-    }
+    let settled = |stamp: &DiskStamp| !mode.waits_for(stamp, now);
+    let read = |plan: &Plan| plan.imports.len() + plan.compare.len() + plan.conflicts.len();
+    let before = read(&plan);
+    plan.imports.retain(|import| settled(&import.scanned));
+    plan.compare.retain(|pair| settled(&pair.disk));
+    plan.conflicts.retain(|pair| settled(&pair.disk));
+    plan.retry += (before - read(&plan)) as u32;
     drop_unwritable(&mut plan, scan, &session.rules);
 
     let shallow_first = |a: &String, b: &String| depth(a).cmp(&depth(b)).then_with(|| a.cmp(b));
@@ -417,6 +472,89 @@ fn plan(
     plan.store_dir_deletes.sort_by(|a, b| shallow_first(b, a));
     plan.folder_dir_deletes.sort_by(|a, b| shallow_first(b, a));
     plan
+}
+
+/// Take the files whose copies are gone from the store, and the ones that
+/// became empty or shorter in, or hold them for the person: when the copies
+/// that are gone or empty are more than half of what the folder held, and
+/// with the shorter ones in a mass change. A file that arrived with holes is
+/// never deleted without asking. One that was held stays so while its copy
+/// still looks the same. A close has nobody to ask: a shorter copy is saved
+/// under another name, and the store keeps its file whatever else was held.
+fn settle_losses(
+    plan: &mut Plan,
+    gone: Vec<(String, SyncedFile)>,
+    session: &PlainSession,
+    mode: PassMode,
+    now: i128,
+) {
+    let mut still_held: HashSet<String> = HashSet::new();
+    let mut removed = Vec::new();
+    for (path, last) in gone {
+        if session.held.get(&path) == Some(&Loss::Removed) {
+            still_held.insert(path);
+        } else if session.accepted.get(&path) == Some(&Loss::Removed) {
+            plan.store_deletes.push((path, last.node));
+        } else {
+            removed.push((path, last));
+        }
+    }
+    let mut shrunk = Vec::new();
+    let mut hold = Vec::new();
+    for import in std::mem::take(&mut plan.imports) {
+        let loss = Some(Loss::Shrunk(import.scanned));
+        if !import.shrinks() || session.accepted.get(&import.path).copied() == loss {
+            plan.imports.push(import);
+        } else if session.held.get(&import.path).copied() == loss {
+            hold.push(import);
+        } else {
+            shrunk.push(import);
+        }
+    }
+    let emptied = shrunk
+        .iter()
+        .filter(|import| import.scanned.len == 0)
+        .count();
+    let tracked = tracked_files(&session.synced);
+    let mass = is_mass_change(removed.len() + shrunk.len(), tracked);
+    let most = mass || (removed.len() + emptied) * 2 > tracked;
+    for (path, last) in removed {
+        if most || last.holes {
+            plan.hold.push((path, Loss::Removed));
+        } else {
+            plan.store_deletes.push((path, last.node));
+        }
+    }
+    for import in shrunk {
+        let lost = mass || (most && import.scanned.len == 0);
+        if lost && !mode.waits_for(&import.scanned, now) {
+            hold.push(import);
+        } else {
+            plan.imports.push(import);
+        }
+    }
+    for import in hold {
+        let loss = Loss::Shrunk(import.scanned);
+        match import.replaces {
+            Some(store) if mode.is_closing() && import.scanned.len > 0 => {
+                plan.conflicts.push(Pair {
+                    path: import.path,
+                    disk: import.scanned,
+                    store,
+                });
+            }
+            _ if session.held.get(&import.path) == Some(&loss) => {
+                still_held.insert(import.path);
+            }
+            _ => plan.hold.push((import.path, loss)),
+        }
+    }
+    plan.unhold = session
+        .held
+        .keys()
+        .filter(|path| !still_held.contains(*path))
+        .cloned()
+        .collect();
 }
 
 /// The content or the attributes changed within the settle window, by
@@ -457,15 +595,15 @@ fn move_key(stamp: &DiskStamp) -> Option<((u64, u64), u64, i128)> {
 /// file number, length, and write time was moved: the store renames it.
 fn match_folder_moves(
     plan: &mut Plan,
-    gone: &mut Vec<(String, NodeStamp, DiskStamp)>,
+    gone: &mut Vec<(String, SyncedFile)>,
     view: &HashMap<String, Side>,
 ) {
-    let sources = unique_keys(gone.iter().map(|(_, _, disk)| move_key(disk)));
+    let sources = unique_keys(gone.iter().map(|(_, last)| move_key(&last.disk)));
     if sources.is_empty() {
         return;
     }
     let candidates = unique_keys(plan.imports.iter().map(|import| {
-        (import.expect.is_none() && !view.contains_key(&import.path))
+        (import.replaces.is_none() && !view.contains_key(&import.path))
             .then(|| move_key(&import.scanned))
             .flatten()
     }));
@@ -475,12 +613,12 @@ fn match_folder_moves(
         let Some(&source) = sources.get(&key) else {
             continue;
         };
-        let (from, node, _) = &gone[source];
+        let (from, last) = &gone[source];
         let import = &plan.imports[target];
         plan.store_moves.push(Move {
             from: from.clone(),
             to: import.path.clone(),
-            node: *node,
+            node: last.node,
             disk: import.scanned,
         });
         taken.insert(source);
@@ -493,14 +631,14 @@ fn match_folder_moves(
 
 /// A store file renamed in the app keeps its blob, so its stamp moves with
 /// it: the folder copy is renamed instead of written again.
-fn match_store_moves(plan: &mut Plan, gone: &mut Vec<(String, DiskStamp, NodeStamp)>, scan: &Scan) {
-    let sources = unique_keys(gone.iter().map(|(_, _, node)| Some(*node)));
+fn match_store_moves(plan: &mut Plan, gone: &mut Vec<(String, SyncedFile)>, scan: &Scan) {
+    let sources = unique_keys(gone.iter().map(|(_, last)| Some(last.node)));
     if sources.is_empty() {
         return;
     }
     let candidates = unique_keys(plan.exports.iter().map(|export| {
         (export.replace.is_none() && !scan.entries.contains_key(&export.path))
-            .then_some(export.node)
+            .then_some(export.store.node)
     }));
     let mut taken = HashSet::new();
     let mut moved_exports = HashSet::new();
@@ -508,12 +646,12 @@ fn match_store_moves(plan: &mut Plan, gone: &mut Vec<(String, DiskStamp, NodeSta
         let Some(&source) = sources.get(&node) else {
             continue;
         };
-        let (from, disk, _) = &gone[source];
+        let (from, last) = &gone[source];
         plan.folder_moves.push(Move {
             from: from.clone(),
             to: plan.exports[target].path.clone(),
             node,
-            disk: *disk,
+            disk: last.disk,
         });
         taken.insert(source);
         moved_exports.insert(target);
@@ -544,7 +682,6 @@ fn resolve_store_dir_deletes(
     if gone.is_empty() {
         return;
     }
-    let held = &session.held_deletions;
     let leaving: HashSet<&str> = plan
         .store_deletes
         .iter()
@@ -554,9 +691,9 @@ fn resolve_store_dir_deletes(
         .collect();
     let mut kept = Vec::new();
     for dir in &gone {
-        let survives = view.keys().any(|path| {
-            disk::is_under(path, dir) && (!leaving.contains(path.as_str()) || held.contains(path))
-        }) || plan.hold.iter().any(|path| disk::is_under(path, dir));
+        let survives = view
+            .keys()
+            .any(|path| disk::is_under(path, dir) && !leaving.contains(path.as_str()));
         if survives {
             kept.push(dir.clone());
         } else {
@@ -634,13 +771,24 @@ enum Step {
     Refused,
 }
 
+/// Copies this pass put in the folder that the drive has not said it holds,
+/// and the folders that name them.
+#[derive(Default)]
+struct Landing {
+    files: Vec<(String, DiskStamp)>,
+    bytes: u64,
+    folders: BTreeSet<PathBuf>,
+}
+
 /// Everything a pass needs while it runs.
 struct Pass<'a> {
     dir: &'a Path,
     folder: &'a Path,
+    anchor: &'a HeldFolder,
     bridge: bool,
     cancel: &'a AtomicBool,
     report: PlainSyncReport,
+    landing: Landing,
     retired: Vec<RetiredFileChunks>,
     staged: usize,
     /// Paths other apps changed or removed during this pass.
@@ -657,6 +805,88 @@ impl Pass<'_> {
 
     fn os(&self, path: &str) -> PathBuf {
         disk::os_path(self.folder, path)
+    }
+
+    /// The folder's path still leads to it, and its drive never went away.
+    fn in_place(&self) -> bool {
+        self.anchor.ensure_same().is_ok()
+    }
+
+    /// The folder holds the copy `disk` of `node` at `path`, put there by this
+    /// pass. It lands with the others.
+    fn put(&mut self, path: &str, node: NodeStamp, disk: DiskStamp, holes: bool) -> Result<()> {
+        self.with_plain(|session| {
+            let file = SyncedFile {
+                node,
+                disk,
+                landed: false,
+                holes,
+            };
+            plain_mut(session)
+                .synced
+                .insert(path.to_string(), Synced::File(file));
+            Ok(())
+        })?;
+        self.landing.files.push((path.to_string(), disk));
+        self.landing.bytes = self.landing.bytes.saturating_add(disk.len);
+        self.named_beside(&self.os(path));
+        if self.landing.files.len() >= BATCH_FILES || self.landing.bytes >= BATCH_BYTES {
+            self.land()?;
+        }
+        Ok(())
+    }
+
+    /// The folder that holds `os` names it from this pass on.
+    fn named_beside(&mut self, os: &Path) {
+        if let Some(parent) = os.parent() {
+            self.landing.folders.insert(parent.to_path_buf());
+        }
+    }
+
+    /// Put the copies that wait, and the folders that name them, on the drive.
+    /// From here on what happens to them is another app's doing. A stop and a
+    /// failure leave them as they are: a later pass writes them again.
+    fn land(&mut self) -> Result<()> {
+        let Landing { files, folders, .. } = std::mem::take(&mut self.landing);
+        if self.cancelled() || (files.is_empty() && folders.is_empty()) {
+            return Ok(());
+        }
+        let mut landed = Vec::with_capacity(files.len());
+        let mut open = ClosedTogether(Vec::with_capacity(files.len()));
+        for (path, disk) in files {
+            match disk::open_to_flush(&self.os(&path)) {
+                Ok(file) => {
+                    open.0.push(file);
+                    landed.push((path, disk));
+                }
+                Err(error) => {
+                    self.anchor.note_error(&error);
+                    self.report.retry += 1;
+                }
+            }
+        }
+        let cancel = self.cancel;
+        let go_on = || {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(UprivError::JobStopped);
+            }
+            Ok(())
+        };
+        let files: Vec<&crate::host_fs::File> = open.0.iter().collect();
+        match flush_files(&files, &go_on).and_then(|()| flush_folders(folders)) {
+            Ok(()) => {}
+            Err(UprivError::JobStopped) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        self.with_plain(|session| {
+            let synced = &mut plain_mut(session).synced;
+            for (path, disk) in &landed {
+                if let Some(Synced::File(file)) = synced.get_mut(path) {
+                    file.landed |= file.disk == *disk;
+                }
+            }
+            Ok(())
+        })
     }
 
     fn with_plain<T>(&self, f: impl FnOnce(&mut OpenSession) -> Result<T>) -> Result<T> {
@@ -703,16 +933,38 @@ impl<R: Read> Read for CancelReader<'_, R> {
     }
 }
 
+/// What the folder holds, read while it is the one this session filled: its
+/// path leads to it before and after, its drive never went away meanwhile,
+/// and its marker is this session's. `None` when any of that fails.
+fn scan_in_place(
+    anchor: &HeldFolder,
+    folder: &Path,
+    helpers: &[String],
+    is_ours: impl Fn(&marker::Marker) -> bool,
+) -> Option<Scan> {
+    let noted = |error: io::Error| anchor.note_error(&error);
+    anchor.ensure_same().ok()?;
+    let marker = marker::read(folder).map_err(noted).ok()??;
+    if !is_ours(&marker) {
+        return None;
+    }
+    let skip: Vec<&str> = helpers.iter().map(String::as_str).collect();
+    let scan = disk::scan(folder, &skip).map_err(noted).ok()?;
+    anchor.ensure_same().ok()?;
+    Some(scan)
+}
+
 /// Run one pass according to `mode`.
 pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<PlainSyncReport> {
     let closing = mode.is_closing();
-    let (folder, helpers, bridge, vault_id, token) = with_open_session(dir, |session| {
+    let (folder, anchor, helpers, bridge, vault_id, token) = with_open_session(dir, |session| {
         let plain = session
             .plain
             .as_ref()
             .ok_or_else(|| UprivError::VaultNotOpen(session.vault_id.clone()))?;
         Ok((
             plain.folder.clone(),
+            plain.anchor.clone(),
             plain.helpers.clone(),
             plain.bridge,
             session.vault_id.clone(),
@@ -720,17 +972,13 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
         ))
     })?;
     let mut report = PlainSyncReport::default();
-    let ours = matches!(
-        marker::read(&folder),
-        Ok(Some(found)) if found.written_by(&vault_id, &token)
-    );
-    let skip: Vec<&str> = helpers.iter().map(String::as_str).collect();
-    let scan = match ours.then(|| disk::scan(&folder, &skip)) {
-        Some(Ok(scan)) => scan,
-        _ => {
-            report.folder_missing = true;
-            return finish(dir, report, Tally::default());
-        }
+    let scanned = anchor.as_deref().and_then(|anchor| {
+        let is_ours = |marker: &marker::Marker| marker.written_by(&vault_id, &token);
+        Some((anchor, scan_in_place(anchor, &folder, &helpers, is_ours)?))
+    });
+    let Some((anchor, scan)) = scanned else {
+        report.folder_missing = true;
+        return finish(dir, report, Tally::default());
     };
     report.skipped = scan.skipped + scan.unreadable.len() as u32;
     let now = unix_nanos_now();
@@ -750,9 +998,11 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
     let mut pass = Pass {
         dir,
         folder: &folder,
+        anchor,
         bridge,
         cancel,
         report,
+        landing: Landing::default(),
         retired: Vec::new(),
         staged: 0,
         touched: Vec::new(),
@@ -762,15 +1012,17 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
     };
     let outcome = execute(&mut pass, plan, closing);
     let sealed = pass.seal(true);
-    outcome?;
-    sealed?;
+    let landed = if closing { Ok(()) } else { pass.land() };
+    pass.report.folder_missing = !pass.in_place();
     let tally = Tally {
         touched: std::mem::take(&mut pass.touched),
         added: pass.added,
         changed: pass.changed,
         removed: pass.removed,
     };
-    finish(dir, pass.report, tally)
+    let finished = finish(dir, pass.report, tally);
+    outcome.and(sealed).and(landed)?;
+    finished
 }
 
 /// What other apps did, as one pass saw it.
@@ -783,7 +1035,7 @@ struct Tally {
 }
 
 fn finish(dir: &Path, mut report: PlainSyncReport, tally: Tally) -> Result<PlainSyncReport> {
-    with_open_session(dir, |session| {
+    let lost = with_open_session(dir, |session| {
         let store_files = session
             .index
             .nodes()
@@ -792,7 +1044,7 @@ fn finish(dir: &Path, mut report: PlainSyncReport, tally: Tally) -> Result<Plain
             .count();
         let index = &session.index;
         let Some(plain) = session.plain.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         plain.totals.added += tally.added;
         plain.totals.changed += tally.changed;
@@ -808,44 +1060,57 @@ fn finish(dir: &Path, mut report: PlainSyncReport, tally: Tally) -> Result<Plain
         plain
             .pending
             .retain(|path| !plain.synced.contains_key(path) && index.find(path).is_some());
-        report.held_deletions = plain.held_deletions.len() as u32;
+        report.held = plain.held.len() as u32;
+        let was_missing = plain.last.as_ref().is_some_and(|last| last.folder_missing);
         plain.last = Some(report.clone());
         if plain.listing_changed() {
             session.tree_revision = session.tree_revision.saturating_add(1);
         }
-        Ok(())
+        Ok((report.folder_missing && !was_missing).then(|| session.vault_id.clone()))
     })?;
+    if let Some(vault_id) = lost {
+        log_event(
+            LogLevel::Warn,
+            "vault_plain_folder_missing",
+            &[("id", vault_id.as_str())],
+        );
+    }
     Ok(report)
 }
 
 fn execute(pass: &mut Pass<'_>, mut plan: Plan, closing: bool) -> Result<()> {
     pass.with_plain(|session| {
         let plain = plain_mut(session);
+        // The plan took every answer that still held.
+        plain.accepted.clear();
         for path in &plan.unhold {
-            plain.held_deletions.remove(path);
+            plain.held.remove(path);
         }
-        plain.held_deletions.extend(plan.hold.iter().cloned());
+        plain.held.extend(plan.hold.iter().cloned());
         Ok(())
     })?;
-    pass.touched.extend(plan.hold.iter().cloned());
+    pass.touched
+        .extend(plan.hold.iter().map(|(path, _)| path.clone()));
 
     for conflict in std::mem::take(&mut plan.conflicts) {
         if pass.cancelled() {
             return Ok(());
         }
-        settle_conflict(pass, &conflict, closing, &mut plan)?;
+        settle_conflict(pass, conflict, closing, &mut plan)?;
     }
-    for file in std::mem::take(&mut plan.undated) {
+    for pair in std::mem::take(&mut plan.compare) {
         if pass.cancelled() {
             return Ok(());
         }
-        match same_content(pass, &file) {
-            Ok(true) => {}
-            Ok(false) => plan.imports.push(Import {
-                path: file.path,
-                scanned: file.disk,
-                expect: Some(file.node),
-            }),
+        match compare_content(pass, &pair) {
+            Ok(Compared::Same { holes }) => pass.with_plain(|session| {
+                if let Some(Synced::File(file)) = plain_mut(session).synced.get_mut(&pair.path) {
+                    file.disk = pair.disk;
+                    file.holes = holes;
+                }
+                Ok(())
+            })?,
+            Ok(Compared::Different) => plan.imports.push(Import::of(pair)),
             Err(_) => pass.report.retry += 1,
         }
     }
@@ -860,7 +1125,7 @@ fn execute(pass: &mut Pass<'_>, mut plan: Plan, closing: bool) -> Result<()> {
             return Ok(());
         }
         if import_file(pass, import)? {
-            if import.expect.is_some() {
+            if import.replaces.is_some() {
                 pass.changed += 1;
             } else {
                 pass.added += 1;
@@ -905,25 +1170,16 @@ fn execute(pass: &mut Pass<'_>, mut plan: Plan, closing: bool) -> Result<()> {
 /// store copy is written back under the original name.
 fn settle_conflict(
     pass: &mut Pass<'_>,
-    conflict: &Conflict,
+    conflict: Pair,
     closing: bool,
     plan: &mut Plan,
 ) -> Result<()> {
-    if conflict.disk.len == conflict.size && conflict.size <= SAME_CONTENT_MAX {
-        match same_content(pass, conflict) {
-            Ok(true) => {
-                let synced = Synced::File {
-                    node: conflict.node,
-                    disk: conflict.disk,
-                };
-                return pass.with_plain(|session| {
-                    plain_mut(session)
-                        .synced
-                        .insert(conflict.path.clone(), synced);
-                    Ok(())
-                });
+    if conflict.disk.len == conflict.store.size {
+        match compare_content(pass, &conflict) {
+            Ok(Compared::Same { holes }) => {
+                return pass.put(&conflict.path, conflict.store.node, conflict.disk, holes);
             }
-            Ok(false) => {}
+            Ok(Compared::Different) => {}
             Err(_) => {
                 pass.report.retry += 1;
                 return Ok(());
@@ -963,16 +1219,15 @@ fn settle_conflict(
     let import = Import {
         path: aside,
         scanned: moved,
-        expect: None,
+        replaces: None,
     };
     if import_file(pass, &import)? {
         pass.changed += 1;
     }
     if !closing {
         plan.exports.push(Export {
-            path: conflict.path.clone(),
-            node: conflict.node,
-            size: conflict.size,
+            path: conflict.path,
+            store: conflict.store,
             replace: None,
         });
     }
@@ -1014,34 +1269,50 @@ fn conflict_name(path: &str, stamp: &str, taken: impl Fn(&str) -> bool) -> Optio
     })
 }
 
-/// Compare the folder file with the store version, piece by piece. Missing or
-/// damaged parts of the store copy read as the zeros the folder got for them.
-fn same_content(pass: &Pass<'_>, conflict: &Conflict) -> io::Result<bool> {
-    let mut file = disk::open_for_import(&pass.os(&conflict.path))?;
-    let mut ours = vec![0u8; EXPORT_PIECE.min(conflict.size) as usize];
-    let mut compare = || -> io::Result<bool> {
+/// What a byte for byte look at both sides of a pair says.
+enum Compared {
+    /// The same bytes. `holes`: some of the store's do not read.
+    Same {
+        holes: bool,
+    },
+    Different,
+}
+
+/// Compare the folder file with the store version, both of one size, piece by
+/// piece until one differs. Missing or damaged parts of the store copy read as
+/// the zeros the folder got for them.
+fn compare_content(pass: &Pass<'_>, pair: &Pair) -> io::Result<Compared> {
+    let StoreFile { node, size } = pair.store;
+    let mut file = disk::open_for_import(&pass.os(&pair.path))?;
+    let mut ours = vec![0u8; EXPORT_PIECE.min(size) as usize];
+    let mut compare = || -> io::Result<Compared> {
         let mut offset = 0u64;
-        while offset < conflict.size {
-            let len = EXPORT_PIECE.min(conflict.size - offset);
-            let mut theirs = pass
+        let mut holes = false;
+        while offset < size {
+            if pass.cancelled() {
+                return Err(io::Error::other("pass cancelled"));
+            }
+            let len = EXPORT_PIECE.min(size - offset);
+            let (mut theirs, unread) = pass
                 .with_plain(|session| {
-                    if node_stamp_at(&session.index, &conflict.path) != Some(conflict.node) {
-                        return Err(UprivError::VaultPathNotFound(conflict.path.clone()));
+                    if node_stamp_at(&session.index, &pair.path) != Some(node) {
+                        return Err(UprivError::VaultPathNotFound(pair.path.clone()));
                     }
-                    read_store_range(session, &conflict.path, offset, len)
+                    read_store_range(session, &pair.path, offset, len)
                 })
                 .map_err(|_| io::Error::other("store copy changed"))?;
+            holes |= unread;
             let piece = &mut ours[..len as usize];
             let read = file.read_exact(piece);
             let equal = read.is_ok() && piece[..] == theirs[..];
             theirs.zeroize();
             read?;
             if !equal {
-                return Ok(false);
+                return Ok(Compared::Different);
             }
             offset += len;
         }
-        Ok(true)
+        Ok(Compared::Same { holes })
     };
     let result = compare();
     ours.zeroize();
@@ -1103,15 +1374,14 @@ fn move_in_store(pass: &mut Pass<'_>, moved: &Move) -> Result<()> {
             }
             Err(error) => return Err(error),
         }
-        let plain = plain_mut(session);
-        plain.synced.remove(&moved.from);
-        plain.synced.insert(
-            moved.to.clone(),
-            Synced::File {
-                node: moved.node,
+        let synced = &mut plain_mut(session).synced;
+        if let Some(Synced::File(file)) = synced.remove(&moved.from) {
+            let file = SyncedFile {
                 disk: moved.disk,
-            },
-        );
+                ..file
+            };
+            synced.insert(moved.to.clone(), Synced::File(file));
+        }
         Ok(true)
     })?;
     if applied {
@@ -1132,7 +1402,8 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
     let mut file = match disk::open_for_import(&os) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(_) => {
+        Err(error) => {
+            pass.anchor.note_error(&error);
             pass.report.retry += 1;
             return Ok(false);
         }
@@ -1163,13 +1434,14 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
     };
     let unchanged = matches!(settled_stamp(&os, &file, pass.bridge), Ok(after) if after == opened);
     drop(file);
-    if !unchanged {
+    // What was read is another app's doing only if the drive stayed.
+    if !unchanged || !pass.in_place() {
         pass.report.retry += 1;
         return Ok(false);
     }
     let saved = pass.with_plain(|session| {
         let index = &session.index;
-        if node_stamp_at(index, &import.path) != import.expect
+        if node_stamp_at(index, &import.path) != import.replaces.map(|store| store.node)
             || index.find(&import.path).is_some_and(|node| node.is_dir())
             || !parents_are_dirs(index, &import.path)
         {
@@ -1178,9 +1450,19 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
         let retired = stage_sealed(session, &import.path, sealed)?;
         let node = node_stamp_at(&session.index, &import.path)
             .ok_or_else(|| UprivError::VaultPathNotFound(import.path.clone()))?;
-        plain_mut(session)
-            .synced
-            .insert(import.path.clone(), Synced::File { node, disk: opened });
+        let plain = plain_mut(session);
+        let file = SyncedFile {
+            node,
+            disk: opened,
+            landed: true,
+            holes: false,
+        };
+        plain.synced.insert(import.path.clone(), Synced::File(file));
+        if import.shrinks() && opened.len == 0 {
+            plain.emptied.insert(import.path.clone());
+        } else {
+            plain.emptied.remove(&import.path);
+        }
         Ok(Some(retired))
     })?;
     let Some(retired) = saved else {
@@ -1218,9 +1500,16 @@ fn ensure_folder_dirs(pass: &mut Pass<'_>, dir: &str) -> Result<()> {
         }
         current = parent_logical(path);
     }
+    // Never made where another drive answers at the folder's path.
+    if !missing.is_empty() && !pass.in_place() {
+        return Err(UprivError::UnlockedFolderUnavailable(
+            pass.folder.to_path_buf(),
+        ));
+    }
     for path in missing.iter().rev() {
-        match crate::host_fs::create_dir_private(pass.os(path)) {
-            Ok(()) => {}
+        let os = pass.os(path);
+        match crate::host_fs::create_dir_private(&os) {
+            Ok(()) => pass.named_beside(&os),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
         }
@@ -1256,18 +1545,9 @@ fn move_in_folder(pass: &mut Pass<'_>, moved: &Move) -> Result<()> {
         pass.report.retry += 1;
         return Ok(());
     };
-    pass.with_plain(|session| {
-        let plain = plain_mut(session);
-        plain.synced.remove(&moved.from);
-        plain.synced.insert(
-            moved.to.clone(),
-            Synced::File {
-                node: moved.node,
-                disk,
-            },
-        );
-        Ok(())
-    })?;
+    let last = pass.with_plain(|session| Ok(plain_mut(session).synced.remove(&moved.from)))?;
+    let holes = matches!(last, Some(Synced::File(last)) if last.holes);
+    pass.put(&moved.to, moved.node, disk, holes)?;
     pass.report.written += 1;
     Ok(())
 }
@@ -1276,6 +1556,9 @@ fn move_in_folder(pass: &mut Pass<'_>, moved: &Move) -> Result<()> {
 /// apps never see half of it. A replaced copy is overwritten once it is out
 /// of the way.
 fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
+    if !pass.in_place() {
+        return Ok(Step::Changed);
+    }
     let target = pass.os(&export.path);
     if let Some(parent) = parent_logical(&export.path) {
         if ensure_folder_dirs(pass, parent).is_err() {
@@ -1285,13 +1568,20 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
     let Some(parent_dir) = target.parent() else {
         return Ok(Step::Refused);
     };
-    let Ok((temp, mut file)) = disk::create_temp(parent_dir) else {
-        return Ok(Step::Refused);
+    let (temp, file) = match disk::create_temp(parent_dir) {
+        Ok(created) => created,
+        Err(error) => {
+            pass.anchor.note_error(&error);
+            return Ok(Step::Refused);
+        }
     };
-    let written = write_export(pass, export, &mut file);
-    drop(file);
-    let complete = match written {
-        Ok(complete) => complete,
+    let mut file = PacedFile::new(file);
+    let copied = write_export(pass, export, &mut file).and_then(|copied| {
+        start_writing(&file.into_file(), export.store.size)?;
+        Ok(copied)
+    });
+    let copied = match copied {
+        Ok(copied) => copied,
         Err(error) => {
             discard_temp(&temp);
             return match error {
@@ -1305,10 +1595,10 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
             };
         }
     };
-    if !complete {
+    let Copied::All { holes } = copied else {
         discard_temp(&temp);
         return Ok(Step::Changed);
-    }
+    };
     super::residue::exclude_file(&temp);
     let placed = match &export.replace {
         None => crate::host_fs::rename_no_replace(&temp, &target),
@@ -1321,16 +1611,7 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
     let Ok(Some(Seen::File(disk))) = disk::stamp_at(&target) else {
         return Ok(Step::Changed);
     };
-    pass.with_plain(|session| {
-        plain_mut(session).synced.insert(
-            export.path.clone(),
-            Synced::File {
-                node: export.node,
-                disk,
-            },
-        );
-        Ok(())
-    })?;
+    pass.put(&export.path, export.store.node, disk, holes)?;
     Ok(Step::Done)
 }
 
@@ -1340,31 +1621,42 @@ fn discard_temp(temp: &Path) {
     }
 }
 
-/// Copy the store version the plan saw into `file`. `Ok(false)` when the
-/// store moved on meanwhile or the pass was cancelled. Missing or damaged
-/// parts are written as zeros, so the copy is there to be found.
-fn write_export(pass: &Pass<'_>, export: &Export, file: &mut crate::host_fs::File) -> Result<bool> {
+/// How the copy of a store version into a file ended.
+enum Copied {
+    /// Every byte is there. `holes`: zeros stand for the ones that do not
+    /// read.
+    All { holes: bool },
+    /// The store moved on meanwhile, or the pass was cancelled.
+    Part,
+}
+
+/// Copy the store version the plan saw into `file`. Missing or damaged parts
+/// are written as zeros, so the copy is there to be found.
+fn write_export(pass: &Pass<'_>, export: &Export, file: &mut impl Write) -> Result<Copied> {
+    let StoreFile { node, size } = export.store;
     let mut offset = 0u64;
-    while offset < export.size {
+    let mut holes = false;
+    while offset < size {
         if pass.cancelled() {
-            return Ok(false);
+            return Ok(Copied::Part);
         }
-        let len = EXPORT_PIECE.min(export.size - offset);
+        let len = EXPORT_PIECE.min(size - offset);
         let piece = pass.with_plain(|session| {
-            if node_stamp_at(&session.index, &export.path) != Some(export.node) {
+            if node_stamp_at(&session.index, &export.path) != Some(node) {
                 return Ok(None);
             }
             read_store_range(session, &export.path, offset, len).map(Some)
         })?;
-        let Some(mut piece) = piece else {
-            return Ok(false);
+        let Some((mut piece, unread)) = piece else {
+            return Ok(Copied::Part);
         };
+        holes |= unread;
         let written = file.write_all(&piece);
         piece.zeroize();
         written?;
         offset += len;
     }
-    Ok(true)
+    Ok(Copied::All { holes })
 }
 
 fn folder_copy_changed() -> io::Error {
@@ -1440,6 +1732,11 @@ fn delete_in_store(
     if files.is_empty() && dirs.is_empty() {
         return Ok(());
     }
+    // A copy is gone only while the folder it left is there.
+    if !pass.in_place() {
+        pass.report.retry += files.len() as u32;
+        return Ok(());
+    }
     let (removed, retired) = pass.with_plain(|session| {
         let mut removed = Vec::new();
         let mut retired = Vec::new();
@@ -1504,51 +1801,34 @@ fn delete_in_folder(
     Ok(())
 }
 
-/// Settle the deletions a mass change left waiting. With `apply`, a file
-/// leaves the store while its folder copy is still gone and its store copy is
-/// the one last synced. Every other file whose deletion was held and that is
-/// still missing is written back by the next pass. Returns how many files left
-/// the store.
-pub(super) fn settle_held_deletions(session: &mut OpenSession, apply: bool) -> Result<u32> {
-    let plain = session
-        .plain
-        .as_mut()
-        .ok_or_else(|| UprivError::VaultNotOpen(session.vault_id.clone()))?;
-    let mut doomed = Vec::new();
-    for path in std::mem::take(&mut plain.held_deletions) {
-        let gone = matches!(
-            disk::stamp_at(&disk::os_path(&plain.folder, &path)),
-            Ok(None)
-        );
-        if !gone {
-            continue;
-        }
-        let synced_node = match plain.synced.get(&path) {
-            Some(Synced::File { node, .. }) => Some(*node),
-            _ => None,
-        };
-        if apply && synced_node.is_some() && node_stamp_at(&session.index, &path) == synced_node {
-            doomed.push(path);
-        } else {
-            plain.synced.remove(&path);
-            plain.pending.insert(path);
+/// Take the person's answer about what waits, for the pass that comes right
+/// after. With `apply` each loss still there then happens to the store's file
+/// too. Without it the store's files are written back, and a copy that only
+/// became shorter is saved under another name first. Returns how many files
+/// waited.
+pub(super) fn answer_held(plain: &mut PlainSession, apply: bool) -> usize {
+    let held = std::mem::take(&mut plain.held);
+    let count = held.len();
+    if apply {
+        plain.accepted = held;
+        return count;
+    }
+    for (path, loss) in held {
+        match (loss, plain.synced.get_mut(&path)) {
+            (Loss::Shrunk(stamp), _) if stamp.len > 0 => {
+                plain.synced.remove(&path);
+                plain.pending.insert(path);
+            }
+            (loss, Some(Synced::File(file))) => {
+                file.landed = false;
+                if let Loss::Shrunk(stamp) = loss {
+                    file.disk = stamp;
+                }
+            }
+            _ => {}
         }
     }
-    if doomed.is_empty() {
-        return Ok(0);
-    }
-    let mut retired = Vec::new();
-    for path in &doomed {
-        retired.extend(stage_delete(session, path)?);
-    }
-    let plain = plain_mut(session);
-    for path in &doomed {
-        plain.synced.remove(path);
-    }
-    plain.totals.removed += doomed.len() as u32;
-    plain.touched.extend(doomed.iter().cloned());
-    seal_staged_sync(session, &retired)?;
-    Ok(doomed.len() as u32)
+    count
 }
 
 #[cfg(test)]
@@ -1570,10 +1850,34 @@ mod tests {
     }
 
     fn synced_file(seed: &str, disk: DiskStamp) -> Synced {
-        Synced::File {
+        Synced::File(SyncedFile {
             node: node(seed),
             disk,
-        }
+            landed: true,
+            holes: false,
+        })
+    }
+
+    /// `synced_file`, still waiting for the drive.
+    fn unlanded(seed: &str, disk: DiskStamp) -> Synced {
+        let Synced::File(file) = synced_file(seed, disk) else {
+            unreachable!()
+        };
+        Synced::File(SyncedFile {
+            landed: false,
+            ..file
+        })
+    }
+
+    /// `synced_file`, with zeros where the vault could not read its file.
+    fn with_holes(seed: &str, disk: DiskStamp) -> Synced {
+        let Synced::File(file) = synced_file(seed, disk) else {
+            unreachable!()
+        };
+        Synced::File(SyncedFile {
+            holes: true,
+            ..file
+        })
     }
 
     fn session(synced: &[(&str, Synced)]) -> PlainSession {
@@ -1603,12 +1907,14 @@ mod tests {
     }
 
     fn file(seed: &str) -> Side {
-        Side::File {
+        Side::File(StoreFile {
             node: node(seed),
-            size: 1,
-        }
+            size: FILE_SIZE,
+        })
     }
 
+    /// The length of every store file of these tests, and of its copy.
+    const FILE_SIZE: u64 = 10;
     const LATER: i128 = i128::MAX / 4;
 
     fn paths<'a>(items: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
@@ -1619,8 +1925,8 @@ mod tests {
 
     #[test]
     fn each_side_change_goes_the_other_way() {
-        let old = stamp(1, 10, 1);
-        let edited = stamp(1, 20, 1);
+        let old = stamp(FILE_SIZE, 10, 1);
+        let edited = stamp(FILE_SIZE + 1, 20, 1);
         let plain = session(&[
             ("store-edit.txt", synced_file("a", old)),
             ("folder-edit.txt", synced_file("b", old)),
@@ -1727,7 +2033,10 @@ mod tests {
         );
         assert!(plan.store_moves.is_empty());
         assert_eq!(plan.imports.len(), 1);
-        assert_eq!(plan.store_deletes.len(), 2);
+        assert_eq!(
+            paths(plan.hold.iter().map(|(path, _)| path.as_str())),
+            vec!["a.txt", "b.txt"]
+        );
     }
 
     #[test]
@@ -1747,50 +2056,226 @@ mod tests {
         assert_eq!(plan.folder_moves[0].to, "new.txt");
     }
 
+    /// A folder of `files` copies, all as the last pass left them, and what a
+    /// pass plans once `len` of each that changed is there instead (`None`:
+    /// the copy is gone).
+    struct Copies {
+        names: Vec<String>,
+        plain: PlainSession,
+    }
+
+    impl Copies {
+        const DISK: DiskStamp = DiskStamp {
+            len: FILE_SIZE,
+            modified: 10,
+            changed: 10,
+            inode: Some((1, 1)),
+        };
+
+        fn new(files: usize) -> Self {
+            let names: Vec<String> = (0..files).map(|n| format!("f{n}.txt")).collect();
+            let synced: Vec<_> = names
+                .iter()
+                .map(|name| (name.as_str(), synced_file(name, Self::DISK)))
+                .collect();
+            let plain = session(&synced);
+            Self { names, plain }
+        }
+
+        fn plan(&self, changed: usize, len: Option<u64>, mode: PassMode) -> Plan {
+            self.plan_at(changed, len, mode, LATER)
+        }
+
+        fn plan_at(&self, changed: usize, len: Option<u64>, mode: PassMode, now: i128) -> Plan {
+            let store: Vec<_> = self
+                .names
+                .iter()
+                .map(|name| (name.as_str(), file(name)))
+                .collect();
+            let seen: Vec<_> = self
+                .names
+                .iter()
+                .enumerate()
+                .filter_map(|(at, name)| {
+                    let disk = if at < changed {
+                        stamp(len?, 20, 1)
+                    } else {
+                        Self::DISK
+                    };
+                    Some((name.as_str(), Seen::File(disk)))
+                })
+                .collect();
+            plan(&view(&store), &self.plain, &scan(&seen), mode, now)
+        }
+    }
+
     #[test]
-    fn many_folder_deletions_are_held_and_a_few_are_applied() {
-        let disk = stamp(1, 10, 1);
-        let names: Vec<String> = (0..6).map(|n| format!("f{n}.txt")).collect();
-        let synced: Vec<(&str, Synced)> = names
+    fn copies_gone_or_empty_wait_for_the_person_when_they_are_most_of_the_folder() {
+        for (files, changed, held) in [(1, 1, true), (2, 1, false), (3, 2, true), (6, 3, false)] {
+            let copies = Copies::new(files);
+            for len in [None, Some(0)] {
+                let plan = copies.plan(changed, len, PassMode::Scheduled);
+                let taken = plan.store_deletes.len() + plan.imports.len();
+                let expected = if held { (changed, 0) } else { (0, changed) };
+                let case = format!("{changed} of {files}, {len:?}");
+                assert_eq!((plan.hold.len(), taken), expected, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn shorter_copies_wait_for_the_person_only_in_a_mass_change() {
+        for (files, changed, held) in [(1, 1, false), (4, 4, false), (6, 6, true), (12, 5, false)] {
+            let copies = Copies::new(files);
+            let plan = copies.plan(changed, Some(FILE_SIZE - 1), PassMode::Scheduled);
+            let expected = if held { (changed, 0) } else { (0, changed) };
+            let case = format!("{changed} of {files}");
+            assert_eq!((plan.hold.len(), plan.imports.len()), expected, "{case}");
+            // Longer ones are edits.
+            let plan = copies.plan(changed, Some(FILE_SIZE + 1), PassMode::Scheduled);
+            assert_eq!((plan.hold.len(), plan.imports.len()), (0, changed));
+        }
+    }
+
+    #[test]
+    fn copies_an_app_may_still_be_writing_are_not_held_yet() {
+        let copies = Copies::new(6);
+        let now = 20 + SETTLE_NANOS / 2;
+        let waiting = copies.plan_at(6, Some(0), PassMode::Scheduled, now);
+        assert!(waiting.hold.is_empty() && waiting.imports.is_empty());
+        assert_eq!(waiting.retry, 6);
+        let asked = copies.plan_at(6, Some(0), PassMode::Immediate, now);
+        assert_eq!(asked.hold.len(), 6);
+    }
+
+    #[test]
+    fn a_close_with_nobody_to_ask_keeps_the_vaults_files() {
+        let copies = Copies::new(6);
+        let removed = copies.plan(6, None, PassMode::Closing);
+        assert_eq!((removed.hold.len(), removed.store_deletes.len()), (6, 0));
+        let emptied = copies.plan(6, Some(0), PassMode::Closing);
+        assert_eq!((emptied.hold.len(), emptied.imports.len()), (6, 0));
+        // What is left of a shorter copy is saved under another name.
+        let shorter = copies.plan(6, Some(1), PassMode::Closing);
+        assert_eq!((shorter.conflicts.len(), shorter.imports.len()), (6, 0));
+    }
+
+    #[test]
+    fn an_answer_counts_for_the_very_loss_it_was_about() {
+        let mut copies = Copies::new(6);
+        let hold = copies.plan(6, Some(0), PassMode::Scheduled).hold;
+        copies.plain.held = hold.into_iter().collect();
+        let still = copies.plan(6, Some(0), PassMode::Scheduled);
+        assert!(still.hold.is_empty() && still.unhold.is_empty() && still.imports.is_empty());
+
+        answer_held(&mut copies.plain, true);
+        assert!(copies.plain.held.is_empty());
+        let done = copies.plan(6, Some(0), PassMode::Scheduled);
+        assert_eq!((done.imports.len(), done.hold.len()), (6, 0));
+        let gone_meanwhile = copies.plan(6, None, PassMode::Scheduled);
+        assert_eq!(gone_meanwhile.store_deletes.len(), 0);
+        assert_eq!(gone_meanwhile.hold.len(), 6);
+    }
+
+    #[test]
+    fn files_put_back_are_written_over_what_is_left_of_their_copies() {
+        let mut copies = Copies::new(6);
+        for len in [None, Some(0)] {
+            let hold = copies.plan(6, len, PassMode::Scheduled).hold;
+            copies.plain.held = hold.into_iter().collect();
+            assert_eq!(answer_held(&mut copies.plain, false), 6);
+            let back = copies.plan(6, len, PassMode::Scheduled);
+            assert_eq!(back.exports.len(), 6, "{len:?}");
+            assert!(back.hold.is_empty() && back.store_deletes.is_empty());
+            copies = Copies::new(6);
+        }
+        // A shorter copy may hold an edit, so it is kept beside the file.
+        let hold = copies.plan(6, Some(1), PassMode::Scheduled).hold;
+        copies.plain.held = hold.into_iter().collect();
+        answer_held(&mut copies.plain, false);
+        let back = copies.plan(6, Some(1), PassMode::Scheduled);
+        assert_eq!((back.conflicts.len(), back.imports.len()), (6, 0));
+    }
+
+    #[test]
+    fn a_copy_the_drive_does_not_hold_yet_is_written_again() {
+        let disk = Copies::DISK;
+        let store = view(&[("a.txt", file("a"))]);
+        let plain = session(&[("a.txt", unlanded("a", disk))]);
+        let planned = |seen: &[(&str, Seen)], mode| plan(&store, &plain, &scan(seen), mode, LATER);
+
+        for seen in [None, Some(disk), Some(stamp(0, 20, 1))] {
+            let entries: Vec<_> = seen
+                .iter()
+                .map(|disk| ("a.txt", Seen::File(*disk)))
+                .collect();
+            let again = planned(&entries, PassMode::Scheduled);
+            assert_eq!(again.exports.len(), 1, "{seen:?}");
+            assert_eq!(again.exports[0].replace, seen);
+            assert!(again.imports.is_empty() && again.store_deletes.is_empty());
+            assert!(again.hold.is_empty() && again.conflicts.is_empty());
+
+            let closing = planned(&entries, PassMode::Closing);
+            assert!(closing.exports.is_empty() && closing.imports.is_empty());
+            assert!(closing.store_deletes.is_empty() && closing.conflicts.is_empty());
+        }
+        // Something else is there: it is saved under another name.
+        for len in [FILE_SIZE - 1, FILE_SIZE, FILE_SIZE + 1] {
+            let other = planned(
+                &[("a.txt", Seen::File(stamp(len, 20, 1)))],
+                PassMode::Scheduled,
+            );
+            assert_eq!((other.conflicts.len(), other.imports.len()), (1, 0));
+        }
+    }
+
+    #[test]
+    fn a_copy_with_holes_never_replaces_or_removes_its_file() {
+        let disk = Copies::DISK;
+        let names = ["broken.txt", "b.txt", "c.txt", "d.txt"];
+        let store: Vec<_> = names.iter().map(|name| (*name, file(name))).collect();
+        let mut synced: Vec<_> = names
             .iter()
-            .map(|name| (name.as_str(), synced_file(name, disk)))
+            .map(|name| (*name, synced_file(name, disk)))
             .collect();
-        let store: Vec<(&str, Side)> = names
-            .iter()
-            .map(|name| (name.as_str(), file(name)))
-            .collect();
+        synced[0].1 = with_holes(names[0], disk);
         let plain = session(&synced);
+        let planned = |broken: Option<DiskStamp>| {
+            let mut seen: Vec<_> = names[1..]
+                .iter()
+                .map(|name| (*name, Seen::File(disk)))
+                .collect();
+            seen.extend(broken.map(|disk| (names[0], Seen::File(disk))));
+            plan(
+                &view(&store),
+                &plain,
+                &scan(&seen),
+                PassMode::Scheduled,
+                LATER,
+            )
+        };
+        for len in [FILE_SIZE - 1, FILE_SIZE, FILE_SIZE + 1] {
+            let edited = planned(Some(stamp(len, 20, 1)));
+            assert_eq!((edited.conflicts.len(), edited.imports.len()), (1, 0));
+        }
+        assert_eq!(planned(Some(stamp(0, 20, 1))).exports.len(), 1);
+        let gone = planned(None);
+        assert_eq!(gone.hold, vec![(names[0].to_string(), Loss::Removed)]);
+        assert!(gone.store_deletes.is_empty());
+    }
 
-        let held = plan(
-            &view(&store),
-            &plain,
-            &scan(&[]),
-            PassMode::Scheduled,
-            LATER,
-        );
-        assert_eq!(held.hold.len(), 6);
-        assert!(held.store_deletes.is_empty());
-
-        let kept: Vec<(&str, Seen)> = names[2..]
-            .iter()
-            .map(|name| (name.as_str(), Seen::File(disk)))
-            .collect();
-        let applied = plan(
-            &view(&store),
-            &plain,
-            &scan(&kept),
-            PassMode::Scheduled,
-            LATER,
-        );
-        assert!(applied.hold.is_empty());
-        assert_eq!(applied.store_deletes.len(), 2);
+    #[test]
+    fn a_copy_whose_length_stayed_is_compared_before_it_is_saved() {
+        let plan = Copies::new(6).plan(6, Some(FILE_SIZE), PassMode::Scheduled);
+        assert_eq!((plan.compare.len(), plan.imports.len()), (6, 0));
+        assert!(plan.hold.is_empty());
     }
 
     #[test]
     fn a_held_deletion_is_released_when_the_file_comes_back() {
         let disk = stamp(1, 10, 1);
         let mut plain = session(&[("a.txt", synced_file("a", disk))]);
-        plain.held_deletions.insert("a.txt".into());
+        plain.held.insert("a.txt".into(), Loss::Removed);
         let back = plan(
             &view(&[("a.txt", file("a"))]),
             &plain,
@@ -1930,11 +2415,16 @@ mod tests {
         let plain = session(&[
             ("docs", Synced::Dir),
             ("docs/a.txt", synced_file("a", disk)),
+            ("b.txt", synced_file("b", disk)),
         ]);
         let gone = plan(
-            &view(&[("docs", Side::Dir), ("docs/a.txt", file("a"))]),
+            &view(&[
+                ("docs", Side::Dir),
+                ("docs/a.txt", file("a")),
+                ("b.txt", file("b")),
+            ]),
             &plain,
-            &scan(&[]),
+            &scan(&[("b.txt", Seen::File(disk))]),
             PassMode::Scheduled,
             LATER,
         );

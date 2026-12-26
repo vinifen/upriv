@@ -108,7 +108,7 @@ import {
   parseStorageChangeResult,
   parseUnlockedDestination,
   parseVaultOpened,
-  parsePlainHeldStatus,
+  parsePlainFolderStatus,
   parsePlainLeftover,
   parseCloseVaultOutcome,
   parseJobStatus,
@@ -133,7 +133,7 @@ import {
   type FolderStatusList,
   type JobProgress,
   type JobStopBy,
-  type PlainHeldStatus,
+  type PlainFolderStatus,
   type StorageChangeResult,
   type StorageMode,
   type UnlockedDestination,
@@ -659,12 +659,14 @@ export async function rpcVaultPlainSync(id: string): Promise<void> {
   await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_SYNC, { id });
 }
 
-export async function rpcVaultPlainHeld(id: string): Promise<PlainHeldStatus> {
-  return parsePlainHeldStatus(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }));
+export async function rpcVaultPlainStatus(id: string): Promise<PlainFolderStatus> {
+  return parsePlainFolderStatus(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }),
+  );
 }
 
-export async function rpcVaultPlainDeletions(id: string, apply: boolean): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_DELETIONS, { id, apply });
+export async function rpcVaultPlainHeldAnswer(id: string, apply: boolean): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_HELD_ANSWER, { id, apply });
 }
 
 export async function rpcVaultClose(

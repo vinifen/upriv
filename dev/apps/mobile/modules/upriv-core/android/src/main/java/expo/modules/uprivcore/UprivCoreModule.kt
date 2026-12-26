@@ -426,7 +426,7 @@ internal object CoreLanes {
   fun dispatcher(method: String): CoroutineDispatcher = when (method) {
     "vault_open", "vault_create", "vault_ingest_open" -> argon2
     "vault_close", "vault_discard_import", "vault_plain_sync",
-    "vault_plain_deletions", "vault_plain_send", "vault_plain_unsend" -> lifecycle
+    "vault_plain_held_answer", "vault_plain_send", "vault_plain_unsend" -> lifecycle
     "vault_change_password", "vault_change_password_finish", "vault_change_kdf",
     "vault_change_storage", "vault_rebuild" -> keys
     "vault_delete", "backup_delete", "data_folder_delete" -> delete

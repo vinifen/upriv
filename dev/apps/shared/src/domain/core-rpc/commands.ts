@@ -89,7 +89,7 @@ export const CORE_RPC_COMMANDS = {
   VAULT_PLAIN_SYNC: "vault_plain_sync",
   VAULT_PLAIN_STATUS: "vault_plain_status",
   /** Apply or restore held mass deletions. */
-  VAULT_PLAIN_DELETIONS: "vault_plain_deletions",
+  VAULT_PLAIN_HELD_ANSWER: "vault_plain_held_answer",
   /** Put chosen files in the folder. The sync thread writes them. */
   VAULT_PLAIN_SEND: "vault_plain_send",
   /** Wipe chosen files from the folder. The vault keeps them. */

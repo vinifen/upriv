@@ -4,13 +4,16 @@ export {
   type PlainPlaceChanges,
   type PlainPlaceChoice,
 } from "./place";
+export { plainHeldGroups, type PlainHeldGroup } from "./held";
 export {
+  PLAIN_TOAST_MS,
   parseFolderClass,
   parsePlainCloseSummary,
-  parsePlainHeldStatus,
+  parsePlainFolderStatus,
   parsePlainLeftover,
   parsePlainRecords,
   parsePlainWipe,
+  plainCloseToast,
   plainFolderClassI18nKey,
   plainLeftoverHint,
   unreachablePlainRecord,
@@ -19,7 +22,8 @@ export {
 export type {
   PlainCloseSummary,
   PlainFolderClass,
-  PlainHeldStatus,
+  PlainFolderStatus,
+  PlainHeldFiles,
   PlainLeftover,
   PlainRecord,
   PlainRecordForget,

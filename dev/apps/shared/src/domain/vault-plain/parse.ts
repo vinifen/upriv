@@ -5,7 +5,8 @@ import { parseDeviceRef } from "../device";
 import type {
   PlainCloseSummary,
   PlainFolderClass,
-  PlainHeldStatus,
+  PlainFolderStatus,
+  PlainHeldFiles,
   PlainLeftover,
   PlainRecord,
   PlainRecordState,
@@ -123,10 +124,11 @@ export function parsePlainCloseSummary(raw: unknown): PlainCloseSummary | null {
   return {
     saved: finite(body.saved),
     conflicts: finite(body.conflicts),
-    heldDeletions: finite(body.heldDeletions),
+    held: finite(body.held),
     removed: finite(body.removed),
     kept: finite(body.kept),
     leftover: body.leftover === true,
+    folderMissing: body.folderMissing === true,
     totals: {
       added: finite(totals.added),
       changed: finite(totals.changed),
@@ -136,12 +138,42 @@ export function parsePlainCloseSummary(raw: unknown): PlainCloseSummary | null {
   };
 }
 
-export function parsePlainHeldStatus(raw: unknown): PlainHeldStatus {
+function parseHeldFiles(raw: unknown): PlainHeldFiles {
   const body = record(raw);
-  const listed = Array.isArray(body?.heldDeletions)
-    ? body.heldDeletions.filter((path): path is string => typeof path === "string")
-    : [];
-  return { heldDeletions: listed, heldCount: finite(body?.heldCount) };
+  const paths = Array.isArray(body?.paths) ? body.paths : [];
+  return {
+    count: finite(body?.count),
+    paths: paths.filter((path): path is string => typeof path === "string"),
+  };
+}
+
+export function parsePlainFolderStatus(raw: unknown): PlainFolderStatus {
+  const body = record(raw);
+  return {
+    removed: parseHeldFiles(body?.heldRemoved),
+    shrunk: parseHeldFiles(body?.heldShrunk),
+    missing: record(body?.last)?.folderMissing === true,
+  };
+}
+
+/** Long enough to read what happened to a vault's folder, and what to do. */
+export const PLAIN_TOAST_MS = 15_000;
+
+/** What a close says about the folder it left, the most important thing first. */
+export function plainCloseToast(
+  name: string,
+  summary: PlainCloseSummary | null,
+): { key: I18nKey; params: I18nParams } | null {
+  if (!summary) return null;
+  if (summary.kept > 0) {
+    return { key: "plain.close.kept", params: { name, count: String(summary.kept) } };
+  }
+  if (summary.folderMissing) return { key: "plain.close.missing", params: { name } };
+  if (summary.held === 1) return { key: "plain.close.held_one", params: { name } };
+  if (summary.held > 0) {
+    return { key: "plain.close.held", params: { name, count: String(summary.held) } };
+  }
+  return null;
 }
 
 /**

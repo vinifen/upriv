@@ -5,6 +5,7 @@ import {
   RpcError,
   VAULT_ERROR_CODES,
   createDefaultAppSettings,
+  type CloseVaultOutcome,
   type EndedVault,
   type VaultListItem,
 } from "@upriv/shared";
@@ -16,7 +17,7 @@ const mocks = vi.hoisted(() => ({
     openingStepCount: 1,
     closingStepCount: 1,
     clearPasswordInSession: vi.fn(),
-    runClosingPipeline: vi.fn<(vaultId: string) => Promise<never>>(),
+    runClosingPipeline: vi.fn<(vaultId: string) => Promise<CloseVaultOutcome>>(),
   },
   fileManager: {
     purgeForVaultClose: vi.fn(),
@@ -85,7 +86,7 @@ const modals = {
 function setup(vaults: VaultListItem[]) {
   const setVaultRuntimeState = vi.fn();
   const showToast = vi.fn();
-  const onSessionsEnded = vi.fn();
+  const reloadVaults = vi.fn();
   const t = (key: string, params?: Record<string, unknown>) =>
     params ? `${key} ${Object.values(params).join(" ")}` : key;
   const hook = renderHook(() =>
@@ -98,11 +99,11 @@ function setup(vaults: VaultListItem[]) {
       dismissToast: vi.fn(),
       t: t as never,
       onOutsideBackups: vi.fn(),
-      onSessionsEnded,
+      reloadVaults,
     }),
   );
   const messages = () => showToast.mock.calls.map(([message]) => message as string);
-  return { hook, setVaultRuntimeState, messages, onSessionsEnded };
+  return { hook, setVaultRuntimeState, messages, reloadVaults };
 }
 
 const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -119,7 +120,7 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
   afterEach(() => vi.useRealTimers());
 
   it("leaves its row in recovery, closes its file manager, and names every one in a toast", async () => {
-    const { setVaultRuntimeState, messages, onSessionsEnded } = setup([NOTES, WORK]);
+    const { setVaultRuntimeState, messages, reloadVaults } = setup([NOTES, WORK]);
     await settle();
     expect(messages()).toEqual([]);
     mocks.vaultService.endedSessions.mockResolvedValueOnce(told(NOTES, WORK));
@@ -132,7 +133,7 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
       expect(mocks.fileManager.purgeForVaultClose).toHaveBeenCalledWith(id);
     }
     expect(messages()).toEqual(["toast.vault_drive_lost Notes, Work"]);
-    expect(onSessionsEnded).toHaveBeenCalledTimes(1);
+    expect(reloadVaults).toHaveBeenCalledTimes(1);
   });
 
   it("asks at once when a Lock finds the drive gone, and shows only that one toast", async () => {
@@ -179,5 +180,39 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
     await settle(ENDED_SESSIONS_POLL_MS);
     expect(mocks.settings.reportDataFolderIntegrityFailure).toHaveBeenCalledExactlyOnceWith(gone);
     expect(messages()).toEqual([]);
+  });
+
+  it("reads the rows again when a Lock could not reach the plain-text folder", async () => {
+    const { hook, setVaultRuntimeState, messages, reloadVaults } = setup([NOTES]);
+    await settle();
+    mocks.lifecycleService.runClosingPipeline.mockResolvedValueOnce({
+      backupFailed: false,
+      backupFailure: null,
+      backupSwitched: null,
+      backupReason: null,
+      backupFolder: null,
+      backupKept: 0,
+      outsideBackups: null,
+      persistenceSkipped: null,
+      plain: {
+        saved: 0,
+        conflicts: 0,
+        held: 0,
+        removed: 0,
+        kept: 0,
+        leftover: false,
+        folderMissing: true,
+        totals: { added: 0, changed: 0, removed: 0 },
+        backupPinned: false,
+      },
+    });
+    act(() => hook.result.current.handleLockVault(NOTES));
+    await settle(5_000);
+    expect(setVaultRuntimeState).toHaveBeenLastCalledWith(
+      "notes",
+      expect.objectContaining({ session: null }),
+    );
+    expect(reloadVaults).toHaveBeenCalledTimes(1);
+    expect(messages()).toEqual(["plain.close.missing Notes"]);
   });
 });

@@ -1400,13 +1400,7 @@ export function VaultListScreen() {
         onClose={lifecycle.onPlaceClose}
         onContinue={lifecycle.onPlaceContinue}
       />
-      <PlainHeldModal
-        open={lifecycle.heldOpen}
-        count={lifecycle.heldCount}
-        submitting={lifecycle.heldSubmitting}
-        onApply={lifecycle.onHeldApply}
-        onRestore={lifecycle.onHeldRestore}
-      />
+      <PlainHeldModal watch={lifecycle.plainFolders} />
       <PlainUnlockedConfirmModal
         open={lifecycle.folderConfirmOpen}
         vaultName={lifecycle.folderConfirmVaultName}

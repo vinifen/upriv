@@ -2641,13 +2641,13 @@ pub(super) fn seal_staged_sync(
 /// Plaintext of `len` bytes of one store file, for the plaintext folder, which
 /// keeps every file: missing or damaged parts read as zeros, so the copy keeps
 /// its size and the person still finds it there, and the file is marked in the
-/// vault.
+/// vault. True when some of these bytes are such zeros.
 pub(super) fn read_store_range(
     session: &mut OpenSession,
     path: &str,
     offset: u64,
     len: u64,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, bool)> {
     let (bytes, problem) = read_logical_range_keeping(
         &store_dir(session),
         &session.keys,
@@ -2659,7 +2659,7 @@ pub(super) fn read_store_range(
     if let Some(problem) = problem {
         mark_file(session, path, Some(problem));
     }
-    Ok(bytes)
+    Ok((bytes, problem.is_some()))
 }
 
 /// Join a validated logical path (`notes/a.txt`, or `""` for the mount root)

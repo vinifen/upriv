@@ -66,6 +66,7 @@ export const VAULT_ERROR_CODES = {
   PLAIN_NAMES_UNSUPPORTED: "plain_names_unsupported",
   PLAIN_SPACE_SHORT: "plain_space_short",
   PLAIN_FOLDER_UNWRITABLE: "plain_folder_unwritable",
+  PLAIN_FOLDER_LOST: "plain_folder_lost",
   /** Config save refused while session open / mid-close (edit-policy quiet targets). */
   CONFIG_BUSY: "vault_config_busy",
   /** The vault's `config.toml` does not parse, or a save sent settings core refuses. */

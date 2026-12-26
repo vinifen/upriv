@@ -176,7 +176,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_plain_leftover_remove" => plain_ops::vault_plain_leftover_remove(req.params),
         "vault_plain_sync" => plain_ops::vault_plain_sync(req.params),
         "vault_plain_status" => plain_ops::vault_plain_status(req.params),
-        "vault_plain_deletions" => plain_ops::vault_plain_deletions(req.params),
+        "vault_plain_held_answer" => plain_ops::vault_plain_held_answer(req.params),
         "vault_plain_send" => plain_ops::vault_plain_send(req.params),
         "vault_plain_unsend" => plain_ops::vault_plain_unsend(req.params),
         "plain_record_forget" => folder_ops::plain_record_forget_rpc(req.params),
@@ -1834,6 +1834,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::PlainNamesUnsupported { .. } => ("plain_names_unsupported", None),
         upriv_core::UprivError::PlainSpaceShort { .. } => ("plain_space_short", None),
         upriv_core::UprivError::PlainFolderUnwritable { .. } => ("plain_folder_unwritable", None),
+        upriv_core::UprivError::PlainFolderLost => ("plain_folder_lost", None),
         upriv_core::UprivError::UnlockedFolderUnset => ("unlocked_folder_unset", None),
         upriv_core::UprivError::UnlockedFolderUnavailable(p) => {
             ("unlocked_folder_unavailable", Some(p.as_path()))
@@ -2392,7 +2393,7 @@ mod contract_tests {
         "vault_plain_leftover_remove",
         "vault_plain_sync",
         "vault_plain_status",
-        "vault_plain_deletions",
+        "vault_plain_held_answer",
         "vault_plain_send",
         "vault_plain_unsend",
         "plain_record_forget",

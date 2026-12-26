@@ -175,13 +175,10 @@ impl StoreAnchor {
         }
     }
 
-    /// An error that says the drive did not answer is kept in mind, since a
-    /// storage-access folder shows nothing else once the drive is back.
+    /// See [`HeldFolder::note_error`].
     fn note_error(&self, error: &io::Error) {
-        if crate::host_fs::is_unreachable(error) {
-            if let Some(held) = lock_table(&self.folder).as_ref() {
-                held.note_away();
-            }
+        if let Some(held) = lock_table(&self.folder).as_ref() {
+            held.note_error(error);
         }
     }
 

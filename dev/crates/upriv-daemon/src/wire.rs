@@ -74,7 +74,7 @@ pub fn is_lifecycle_io_method(method: &str) -> bool {
         "vault_close"
             | "vault_discard_import"
             | "vault_plain_sync"
-            | "vault_plain_deletions"
+            | "vault_plain_held_answer"
             | "vault_plain_send"
             | "vault_plain_unsend"
     )

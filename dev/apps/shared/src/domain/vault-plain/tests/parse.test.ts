@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { formatIsoDate } from "../../format/datetime";
 import {
   parsePlainCloseSummary,
+  parsePlainFolderStatus,
   parsePlainLeftover,
   parsePlainRecords,
+  plainCloseToast,
   plainLeftoverHint,
   unreachablePlainRecord,
   unreachablePlainRecordI18nKey,
@@ -52,7 +54,7 @@ describe("parsePlainCloseSummary", () => {
       parsePlainCloseSummary({
         saved: 1,
         conflicts: 0,
-        heldDeletions: 2,
+        held: 2,
         removed: 3,
         kept: 0,
         totals: { added: 1, changed: 0, removed: 0 },
@@ -64,5 +66,45 @@ describe("parsePlainCloseSummary", () => {
   it("reports a leftover only when core says the folder holds one", () => {
     expect(parsePlainCloseSummary({ kept: 2, leftover: true })?.leftover).toBe(true);
     expect(parsePlainCloseSummary({ kept: 2 })?.leftover).toBe(false);
+  });
+});
+
+describe("parsePlainFolderStatus", () => {
+  it("tells the copies that are gone from the ones that lost content, and a lost folder", () => {
+    const status = parsePlainFolderStatus({
+      heldRemoved: { count: 60, paths: ["a.txt", 7] },
+      heldShrunk: { count: 1, paths: ["b.txt"] },
+      last: { folderMissing: true },
+    });
+    expect(status.removed).toEqual({ count: 60, paths: ["a.txt"] });
+    expect(status.shrunk).toEqual({ count: 1, paths: ["b.txt"] });
+    expect(status.missing).toBe(true);
+  });
+
+  it("asks nothing for a vault with no folder yet", () => {
+    const none = { count: 0, paths: [] };
+    const quiet = { removed: none, shrunk: none, missing: false };
+    expect(parsePlainFolderStatus({ last: null })).toEqual(quiet);
+    expect(parsePlainFolderStatus(null)).toEqual(quiet);
+  });
+});
+
+describe("plainCloseToast", () => {
+  const toast = (summary: Record<string, unknown>) =>
+    plainCloseToast("Notes", parsePlainCloseSummary(summary));
+
+  it("says first what still has plain text on the disk", () => {
+    expect(toast({ kept: 2, held: 3 })).toEqual({
+      key: "plain.close.kept",
+      params: { name: "Notes", count: "2" },
+    });
+    expect(toast({ folderMissing: true, held: 3 })?.key).toBe("plain.close.missing");
+    expect(toast({ held: 3 })?.key).toBe("plain.close.held");
+    expect(toast({ held: 1 })?.key).toBe("plain.close.held_one");
+  });
+
+  it("says nothing after an ordinary close", () => {
+    expect(toast({ saved: 4, removed: 9 })).toBeNull();
+    expect(plainCloseToast("Notes", null)).toBeNull();
   });
 });

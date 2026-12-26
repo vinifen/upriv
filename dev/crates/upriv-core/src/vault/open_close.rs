@@ -1061,7 +1061,7 @@ fn close_vault_inner(
     let pin_backup = session
         .plain
         .as_ref()
-        .is_some_and(super::plain::wants_pinned_backup);
+        .is_some_and(super::plain::PlainSession::wants_pinned_backup);
     // The files are the only copy of an edit until the seal, so they stay when
     // there is no store to seal into.
     if hurried() && anchor.ensure(true).is_ok() {

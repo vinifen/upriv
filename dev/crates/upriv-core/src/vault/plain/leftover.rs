@@ -146,6 +146,12 @@ fn settled_record(
     }
 }
 
+/// True once no folder of `vault_id` is on record for this device: a record
+/// proven gone is dropped.
+pub(super) fn forget_if_gone(root: &DataFolder, vault_id: &str) -> bool {
+    matches!(settled_record(root, vault_id), Ok(None))
+}
+
 /// The refusal for `record`, whose folder nothing proves here; `state` says
 /// whether a newer Upriv's marker is why.
 fn unreachable(root: &DataFolder, record: &PlainRecord, state: PlainRecordState) -> UprivError {
@@ -1640,7 +1646,7 @@ mod tests {
     fn deleting_a_sent_file_from_the_folder_deletes_it_from_the_vault() {
         let (tmp, root) = data_folder_with(&[]);
         let folder = open_chosen_vault(&tmp, &root);
-        send(&root, &["/docs/a.txt"]);
+        send(&root, &["/docs/a.txt", "/top.txt"]);
         std::fs::remove_file(folder.join("docs/a.txt")).unwrap();
         crate::plain_sync(&root, "notes").unwrap();
         assert!(crate::vault::fs_read_file(&root, "notes", "/docs/a.txt").is_err());
@@ -1655,7 +1661,7 @@ mod tests {
     fn deleting_a_folder_from_disk_keeps_the_files_never_sent() {
         let (tmp, root) = data_folder_with(&[]);
         let folder = open_chosen_vault(&tmp, &root);
-        send(&root, &["/docs/a.txt"]);
+        send(&root, &["/docs/a.txt", "/top.txt"]);
         std::fs::remove_dir_all(folder.join("docs")).unwrap();
         crate::plain_sync(&root, "notes").unwrap();
         crate::plain_sync(&root, "notes").unwrap();

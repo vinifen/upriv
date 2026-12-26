@@ -520,7 +520,11 @@ mode = "encrypted"
             crate::plain_sync(&root, "notes").unwrap(),
             crate::PlainSyncReport::default()
         );
-        assert_eq!(crate::plain_status(&root, "notes").unwrap().held_count, 0);
+        let status = crate::plain_status(&root, "notes").unwrap();
+        assert_eq!(
+            (status.held_removed.count, status.held_shrunk.count),
+            (0, 0)
+        );
 
         let rejected = attach_unlocked_folder_with_decision(
             &root,

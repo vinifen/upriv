@@ -50,7 +50,7 @@ export const ELECTRON_IPC_METHODS = [
   "vault_plain_leftover_remove",
   "vault_plain_sync",
   "vault_plain_status",
-  "vault_plain_deletions",
+  "vault_plain_held_answer",
   "vault_plain_send",
   "vault_plain_unsend",
   "vault_close",

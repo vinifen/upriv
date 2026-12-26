@@ -55,7 +55,7 @@ import {
   parseStorageChangeResult,
   parseUnlockedDestination,
   parseVaultOpened,
-  parsePlainHeldStatus,
+  parsePlainFolderStatus,
   parsePlainLeftover,
   parsePlainWipe,
   parseCloseVaultOutcome,
@@ -88,7 +88,7 @@ import {
   type VaultKeyStatus,
   type JobProgress,
   type JobStopBy,
-  type PlainHeldStatus,
+  type PlainFolderStatus,
   type StorageChangeResult,
   type StorageMode,
   type UnlockedDestination,
@@ -685,12 +685,14 @@ export async function rpcVaultPlainSync(id: string): Promise<void> {
   await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_SYNC, { id });
 }
 
-export async function rpcVaultPlainHeld(id: string): Promise<PlainHeldStatus> {
-  return parsePlainHeldStatus(await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }));
+export async function rpcVaultPlainStatus(id: string): Promise<PlainFolderStatus> {
+  return parsePlainFolderStatus(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }),
+  );
 }
 
-export async function rpcVaultPlainDeletions(id: string, apply: boolean): Promise<void> {
-  await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_DELETIONS, { id, apply });
+export async function rpcVaultPlainHeldAnswer(id: string, apply: boolean): Promise<void> {
+  await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_HELD_ANSWER, { id, apply });
 }
 
 /** Unlock a just-created vault so files can be streamed. Does not mount. */

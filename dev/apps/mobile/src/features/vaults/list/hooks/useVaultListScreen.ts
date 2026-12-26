@@ -425,27 +425,8 @@ export function useVaultListScreen() {
     [setVaults],
   );
 
-  const lifecycle = useVaultLifecycle({
-    vaults,
-    setVaultRuntimeState,
-    lifecycleRequest,
-    setLifecycleRequest,
-    showToast: show,
-    dismissToast: dismiss,
-    onDiscardWorkspace: purgeForVaultClose,
-    onFlushWorkspace: flushWorkspaceSnapshot,
-    onOpenFileManager: openFromVault,
-    settingsPersistVaultIdsRef,
-    blockOpenVaultIdsRef,
-    onStorageReset: (vaultId) => setVaultStorageMode(vaultId, "encrypted"),
-    onOutsideBackups: setVaultOutsideBackups,
-    onSessionsEnded: () => void reload().catch(() => undefined),
-  });
-
   /** Reloads in flight: `refreshing` stays on until the last one settles. */
   const reloadsInFlightRef = useRef(0);
-  /** The reload the person asked for (Refresh, or a pull), shared while it runs. */
-  const userRefreshRef = useRef<Promise<VaultListItem[]> | null>(null);
 
   const reload = useCallback(async (): Promise<VaultListItem[]> => {
     reloadsInFlightRef.current += 1;
@@ -523,6 +504,29 @@ export function useVaultListScreen() {
     vaultService,
   ]);
 
+  /** Read the rows again from core: a change, a delete, or a close moved a row's keys, state, or session. */
+  const reloadVaults = useCallback(() => void reload(), [reload]);
+
+  const lifecycle = useVaultLifecycle({
+    vaults,
+    setVaultRuntimeState,
+    lifecycleRequest,
+    setLifecycleRequest,
+    showToast: show,
+    dismissToast: dismiss,
+    onDiscardWorkspace: purgeForVaultClose,
+    onFlushWorkspace: flushWorkspaceSnapshot,
+    onOpenFileManager: openFromVault,
+    settingsPersistVaultIdsRef,
+    blockOpenVaultIdsRef,
+    onStorageReset: (vaultId) => setVaultStorageMode(vaultId, "encrypted"),
+    onOutsideBackups: setVaultOutsideBackups,
+    reloadVaults,
+  });
+
+  /** The reload the person asked for (Refresh, or a pull), shared while it runs. */
+  const userRefreshRef = useRef<Promise<VaultListItem[]> | null>(null);
+
   useUnfinishedSweep(vaultService, settingsOnDisk, dataFolderEpoch, {
     nameOf: (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
     reload: () => void reload(),
@@ -596,10 +600,6 @@ export function useVaultListScreen() {
   const securityService = useVaultSecurityService();
   const vaultName = (vaultId: string) =>
     vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId;
-  /** Read the rows again from core: a change or a delete moved a row's keys, state, or session. */
-  const reloadVaults = () => {
-    void reload().catch(() => undefined);
-  };
   const changeSeqRef = useRef(0);
   /** The settings window shows this screen of the vault, so it shows a failure itself. */
   const settingsShows = (vaultId: string, area: "password" | "kdf" | "storage") =>

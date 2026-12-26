@@ -29,6 +29,8 @@ import {
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
   persistenceSkippedToastKey,
+  PLAIN_TOAST_MS,
+  plainCloseToast,
   switchMessage,
   switchesMessage,
   ENDED_SESSIONS_TOAST_MS,
@@ -80,6 +82,7 @@ import {
   useClosingDisplayHold,
   useDeviceInfo,
   useEndedSessions,
+  usePlainFolderWatch,
   usePlainLeftoverRemoveJob,
   useVaultExportJob,
   useVaultPipelineRun,
@@ -106,9 +109,9 @@ import {
   rpcFuseInstall,
   rpcVaultConfigGet,
   rpcVaultConfigSave,
-  rpcVaultPlainDeletions,
+  rpcVaultPlainHeldAnswer,
   rpcVaultUnlockedDestination,
-  rpcVaultPlainHeld,
+  rpcVaultPlainStatus,
   rpcVaultPlainLeftover,
   rpcVaultPlainLeftoverRemove,
   rpcWinFspInstall,
@@ -135,8 +138,8 @@ interface UseVaultLifecycleActionsOptions {
    * folder: the row follows, so Delete vault's switch is right with no reload.
    */
   onOutsideBackups: (vaultId: string, outsideBackups: boolean) => void;
-  /** Core ended sessions with nothing more saved: the rows are read again. */
-  onSessionsEnded: () => void;
+  /** Read the rows again: core ended sessions, or a close left a folder on record. */
+  reloadVaults: () => void;
 }
 
 export function useVaultLifecycleActions({
@@ -151,7 +154,7 @@ export function useVaultLifecycleActions({
   blockOpenVaultIdsRef,
   onStorageReset,
   onOutsideBackups,
-  onSessionsEnded,
+  reloadVaults,
 }: UseVaultLifecycleActionsOptions) {
   const vaultService = useVaultService();
   const fs = useVaultFileSystemService();
@@ -360,12 +363,6 @@ export function useVaultLifecycleActions({
       cancelled = true;
     };
   }, [placeVaultId]);
-  const [heldPrompt, setHeldPrompt] = useState<{
-    vaultId: string;
-    count: number;
-    paths: string[];
-  } | null>(null);
-  const [heldSubmitting, setHeldSubmitting] = useState(false);
   const [recoveryLeftover, setRecoveryLeftover] = useState<PlainLeftover | null | undefined>(null);
 
   useEffect(() => {
@@ -395,28 +392,12 @@ export function useVaultLifecycleActions({
     };
   }, [recoveryVaultId, showError]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      const openPlain = vaultsRef.current.filter(
-        (vault) =>
-          storageModeIsPlaintext(vault.storageMode) && resolveVaultDisplayStatus(vault) === "open",
-      );
-      for (const vault of openPlain) {
-        void rpcVaultPlainHeld(vault.id)
-          .then((status) => {
-            if (status.heldCount > 0) {
-              setHeldPrompt({
-                vaultId: vault.id,
-                count: status.heldCount,
-                paths: status.heldDeletions,
-              });
-            }
-          })
-          .catch(() => undefined);
-      }
-    }, 20_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const plainFolders = usePlainFolderWatch(vaults, {
+    status: rpcVaultPlainStatus,
+    answer: rpcVaultPlainHeldAnswer,
+    onMissing: (name) => showToast(t("plain.missing", { name }), PLAIN_TOAST_MS),
+    onUnanswerable: (error) => showError(error, "error.unexpected"),
+  });
 
   const vaultOpenHeld = useCallback(
     (vaultId: string) =>
@@ -586,9 +567,9 @@ export function useVaultLifecycleActions({
         releaseClosedSession(vaultId);
         setVaultRuntimeState(vaultId, { session: "recovery", autoClosed: false });
       }
-      onSessionsEnded();
+      reloadVaults();
     },
-    [closingHold, onSessionsEnded, releaseClosedSession, setVaultRuntimeState],
+    [closingHold, reloadVaults, releaseClosedSession, setVaultRuntimeState],
   );
 
   const askEndedSessions = useEndedSessions(vaultService, settingsOnDisk, vaults, {
@@ -1219,6 +1200,8 @@ export function useVaultLifecycleActions({
               } else {
                 revealClosed(vault.id, source === "auto_close");
               }
+              // Its folder is still on record: the row says where it is.
+              if (summary?.folderMissing) reloadVaults();
               // Report a skipped record and backup even during Close all.
               if (backupReason?.persistenceSkipped) {
                 showToast(
@@ -1258,14 +1241,9 @@ export function useVaultLifecycleActions({
                 );
                 return;
               }
-              if (summary && summary.kept > 0) {
-                showToast(
-                  t("plain.close.kept", {
-                    name: vault.displayName,
-                    count: String(summary.kept),
-                  }),
-                  8000,
-                );
+              const plainToast = plainCloseToast(vault.displayName, summary);
+              if (plainToast) {
+                showToast(t(plainToast.key, plainToast.params), PLAIN_TOAST_MS);
                 return;
               }
               // A Close all stays quiet about why each vault backed up.
@@ -1333,6 +1311,7 @@ export function useVaultLifecycleActions({
       onOutsideBackups,
       pipeline,
       releaseClosedSession,
+      reloadVaults,
       revealClosed,
       revertCloseFailure,
       lifecycleService,
@@ -1933,19 +1912,6 @@ export function useVaultLifecycleActions({
     [closingHold, lifecycleService, purgeForVaultClose],
   );
 
-  const settleHeld = useCallback(
-    (apply: boolean) => {
-      if (!heldPrompt) return;
-      const vaultId = heldPrompt.vaultId;
-      setHeldSubmitting(true);
-      void rpcVaultPlainDeletions(vaultId, apply)
-        .then(() => setHeldPrompt(null))
-        .catch((error) => showError(error, "error.unexpected"))
-        .finally(() => setHeldSubmitting(false));
-    },
-    [heldPrompt, showError],
-  );
-
   const placeVault = vaults.find((vault) => vault.id === placeVaultId) ?? null;
   const closeNowVault =
     vaults.find(
@@ -2032,12 +1998,7 @@ export function useVaultLifecycleActions({
     onPlaceContinue: (choice: PlainPlaceChoice, path: string) => {
       void applyPlace(choice, path);
     },
-    heldOpen: heldPrompt !== null,
-    heldCount: heldPrompt?.count ?? 0,
-    heldPaths: heldPrompt?.paths ?? [],
-    heldSubmitting,
-    onHeldApply: () => settleHeld(true),
-    onHeldRestore: () => settleHeld(false),
+    plainFolders,
     driverPromptVaultName: driverPrompt ? vaultName(driverPrompt.vaultId) : null,
     driverKind: here?.system === "windows" ? ("winfsp" as const) : ("fuse" as const),
     driverInstalling,
