@@ -706,9 +706,7 @@ fn close_backup_need(
             CloseBackupNeed::Write(None)
         };
     };
-    // A drive that is back takes the zip its stand-in has.
-    let due_here = due.keep_current || zips.back;
-    if !due_here || zips.kept_in_use() || zips.away {
+    if !due.keep_current || zips.kept_in_use() || zips.away {
         return CloseBackupNeed::Skip;
     }
     CloseBackupNeed::Write(Some(if zips.recorded_in_use() {

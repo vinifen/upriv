@@ -1435,9 +1435,6 @@ pub(super) struct ZipsOfTree<'a> {
     /// A folder above the one in use has a record of one, and its drive is
     /// away: it holds the vault as it is once that drive is back.
     pub(super) away: bool,
-    /// The folder in use is the first of the list again, after another one
-    /// stood in for it.
-    pub(super) back: bool,
     /// The folder in use has a zip of that tree that holds a part of it
     /// damaged the vault holds whole.
     pub(super) incomplete: bool,
@@ -1481,16 +1478,11 @@ impl<'a> ZipsOfTree<'a> {
                 .iter()
                 .any(|written| holds(written) && is_in(written, target))
         });
-        let back = in_use.away.is_empty()
-            && saved
-                .this_device_stand_in(VaultList::Backup)
-                .is_some_and(|stand_in| stand_in.first == in_use.target.place.key());
         Self {
             newest,
             incomplete,
             elsewhere: others.iter().any(holds),
             away,
-            back,
             here,
             in_use,
         }
@@ -6285,6 +6277,30 @@ mode = "encrypted"
         }
         let closed = lock_unchanged(&root);
         assert_eq!(closed.backup_reason, Some(CloseBackupReason::Missing));
+        assert_eq!(zips_in(&dir).len(), 1);
+    }
+
+    /// Off, unchanged files get no zip, on a drive that is back either: the
+    /// next change goes there.
+    #[test]
+    fn with_keep_current_off_a_drive_that_is_back_waits_for_a_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (drive, away) = (tmp.path().join("drive"), tmp.path().join("away"));
+        crate::host_fs::create_dir_all(&away).unwrap();
+        let (_keep, root) = vault_with_rows(&[&drive], 9);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        config.backup.keep_current = false;
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        lock_with(&root, b"one");
+        assert_eq!(zips_in(&data_folder(&root)).len(), 1);
+
+        crate::host_fs::rename(&away, &drive).unwrap();
+        let dir = drive.join("upriv-notes-backups");
+        assert_no_backup(&lock_unchanged(&root));
+        assert!(zips_in(&dir).is_empty());
+        let closed = lock_with(&root, b"two");
+        assert_eq!(closed.backup_switched.expect("told").to, row_named(1));
         assert_eq!(zips_in(&dir).len(), 1);
     }
 
