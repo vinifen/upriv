@@ -28,19 +28,14 @@ import {
   isVaultSessionGone,
   shouldBumpDataFolderEpoch,
   BACKUP_CLOSE_TOAST_MS,
-  backupCloseFailureToastKey,
-  closeBackupReasonToastKey,
-  persistenceSkippedToastKey,
+  closeToast,
   PLAIN_TOAST_MS,
-  plainCloseToast,
-  type BackupFailureReason,
   type CloseVaultOutcome,
   touchVaultLastAccessed,
   isVaultOpenJobPending,
   newJobId,
   type CreateEnding,
   type FolderSwitch,
-  type PlainCloseSummary,
   type DeviceGroups,
   type PlainLeftover,
   type PlainPlaceChoice,
@@ -292,22 +287,6 @@ export function useVaultLifecycle({
     };
   }, [placeVaultId]);
   const [recoveryLeftover, setRecoveryLeftover] = useState<PlainLeftover | null | undefined>(null);
-  const plainCloseRef = useRef<Map<string, PlainCloseSummary | null>>(new Map());
-  const backupFailureRef = useRef<Map<string, BackupFailureReason>>(new Map());
-  const backupSwitchedRef = useRef<Map<string, FolderSwitch>>(new Map());
-  /**
-   * Why each close backed up files that did not change, where the zip went,
-   * what it kept, and whether it left the records as they were.
-   */
-  const backupReasonRef = useRef<
-    Map<
-      string,
-      Pick<
-        CloseVaultOutcome,
-        "backupStopped" | "backupReason" | "backupFolder" | "backupKept" | "persistenceSkipped"
-      >
-    >
-  >(new Map());
 
   /** A vault's name for a toast, by id. */
   const vaultName = useCallback(
@@ -820,6 +799,7 @@ export function useVaultLifecycle({
       const vault = vaultsRef.current.find((item) => item.id === vaultId);
       closeStartedWhileOpenRef.current.set(vaultId, vault?.session === "open");
       const waiting = pipeline.isRunningNow();
+      let outcome: CloseVaultOutcome | null = null;
       const started = pipeline.start({
         vaultId,
         kind: "close",
@@ -831,7 +811,7 @@ export function useVaultLifecycle({
           closingHold.begin(vaultId);
           setVaultRuntimeState(vaultId, { session: "closing" });
           await onFlushWorkspace?.(id);
-          const outcome = await lifecycleService.runClosingPipeline(
+          outcome = await lifecycleService.runClosingPipeline(
             id,
             onStep,
             opts?.now || closeNowAskedRef.current.has(id)
@@ -841,15 +821,6 @@ export function useVaultLifecycle({
                 : "user",
           );
           if (outcome.outsideBackups !== null) onOutsideBackups(id, outcome.outsideBackups);
-          plainCloseRef.current.set(id, outcome.plain);
-          if (outcome.backupFailed) {
-            backupFailureRef.current.set(id, outcome.backupFailure ?? "other");
-          } else {
-            backupFailureRef.current.delete(id);
-          }
-          if (outcome.backupSwitched) backupSwitchedRef.current.set(id, outcome.backupSwitched);
-          else backupSwitchedRef.current.delete(id);
-          backupReasonRef.current.set(id, outcome);
         },
         onComplete: () => {
           const immediate = forgetCloseNow(vaultId) || opts?.now === true;
@@ -862,15 +833,8 @@ export function useVaultLifecycle({
           }
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
           releaseClosedSession(vaultId);
-          const summary = plainCloseRef.current.get(vaultId) ?? null;
-          plainCloseRef.current.delete(vaultId);
-          const backupFailure = backupFailureRef.current.get(vaultId) ?? null;
-          backupFailureRef.current.delete(vaultId);
-          const backupSwitched = backupSwitchedRef.current.get(vaultId) ?? null;
-          backupSwitchedRef.current.delete(vaultId);
-          const backupReason = backupReasonRef.current.get(vaultId) ?? null;
-          backupReasonRef.current.delete(vaultId);
-          const reportedWithCloseAll = settleCloseAllBackup(vaultId, backupSwitched);
+          const summary = outcome?.plain;
+          const inCloseAll = settleCloseAllBackup(vaultId, outcome?.backupSwitched ?? null);
           const name = vault?.displayName ?? vaultId;
           closingHold.settle(
             vaultId,
@@ -887,62 +851,14 @@ export function useVaultLifecycle({
               }
               // Its folder is still on record: the row says where it is.
               if (summary?.folderMissing) reloadVaults();
-              // Report a skipped record and backup even during Close all.
-              if (backupReason?.persistenceSkipped) {
-                showToast(
-                  t(persistenceSkippedToastKey(backupReason.persistenceSkipped), { name }),
-                  BACKUP_CLOSE_TOAST_MS,
-                );
-                return;
-              }
-              if (backupFailure) {
-                showToast(
-                  t(backupCloseFailureToastKey(backupFailure), { name }),
-                  BACKUP_CLOSE_TOAST_MS,
-                );
-                return;
-              }
-              if (backupReason?.backupStopped) {
-                showToast(t("toast.lock_backup_stopped", { name }), BACKUP_CLOSE_TOAST_MS);
-                return;
-              }
-              // Data lost on the disk is told even in a Close all.
-              if (backupReason && backupReason.backupKept > 0) {
-                showToast(
-                  t("toast.backup_on_lock.kept_lost_data", { name }),
-                  BACKUP_CLOSE_TOAST_MS,
-                );
-                return;
-              }
-              if (backupSwitched && !reportedWithCloseAll) {
-                showToast(switchMessage(backupSwitched, t, name), BACKUP_CLOSE_TOAST_MS);
-                return;
-              }
-              const plainToast = plainCloseToast(name, summary);
-              if (plainToast) {
-                showToast(t(plainToast.key, plainToast.params), PLAIN_TOAST_MS);
-                return;
-              }
-              // A Close all stays quiet about why each vault backed up.
-              if (backupReason?.backupReason && !reportedWithCloseAll) {
-                showToast(
-                  t(closeBackupReasonToastKey(backupReason.backupReason), {
-                    name,
-                    folder: shownPath(backupReason.backupFolder ?? ""),
-                  }),
-                  BACKUP_CLOSE_TOAST_MS,
-                );
-                return;
-              }
-              if (summary?.backupPinned) showToast(t("plain.close.pinned"));
+              const toast = outcome && closeToast(name, outcome, t, { inCloseAll, shownPath });
+              if (toast) showToast(toast.message, toast.durationMs);
             },
             { immediate },
           );
         },
         onError: (errorI18nKey, error) => {
           forgetCloseNow(vaultId);
-          backupSwitchedRef.current.delete(vaultId);
-          backupReasonRef.current.delete(vaultId);
           settleCloseAllBackup(vaultId, null);
           if (isCredentialVerifying(vaultId)) {
             clearCredentialVerify(vaultId);

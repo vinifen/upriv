@@ -22,17 +22,10 @@ export type {
 export type {
   VaultLifecycleService,
   CloseVaultOutcome,
-  BackupFailureReason,
-  CloseBackupReason,
   VaultCloseReason,
 } from "./lifecycle/VaultLifecycleService";
-export {
-  BACKUP_CLOSE_TOAST_MS,
-  backupCloseFailureToastKey,
-  closeBackupReasonToastKey,
-  parseCloseVaultOutcome,
-  persistenceSkippedToastKey,
-} from "./lifecycle/VaultLifecycleService";
+export { BACKUP_CLOSE_TOAST_MS, parseCloseVaultOutcome } from "./lifecycle/VaultLifecycleService";
+export { closeToast, type CloseToast } from "./lifecycle/closeToast";
 export type { LogService } from "./logs/LogService";
 export type { PickedFolderGrants } from "./picked-folders/PickedFolderGrants";
 export type {

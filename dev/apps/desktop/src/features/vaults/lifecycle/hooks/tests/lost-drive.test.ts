@@ -182,12 +182,12 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
     expect(messages()).toEqual([]);
   });
 
-  it("reads the rows again when a Lock could not reach the plain-text folder", async () => {
+  it("reads the rows again after a Lock could not reach the folder, and says so before its backup", async () => {
     const { hook, setVaultRuntimeState, messages, reloadVaults } = setup([NOTES]);
     await settle();
     mocks.lifecycleService.runClosingPipeline.mockResolvedValueOnce({
-      backupFailed: false,
-      backupFailure: null,
+      backupFailed: true,
+      backupFailure: "disk_full",
       backupSwitched: null,
       backupReason: null,
       backupFolder: null,
@@ -213,6 +213,8 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
       expect.objectContaining({ session: null }),
     );
     expect(reloadVaults).toHaveBeenCalledTimes(1);
-    expect(messages()).toEqual(["plain.close.missing Notes"]);
+    expect(messages()).toEqual([
+      "plain.close.missing Notes toast.backup_on_lock_failed.disk_full Notes",
+    ]);
   });
 });
