@@ -254,6 +254,7 @@ function appendMockLogEvent(event: string, level: "INFO" | "WARN" | "ERROR" = "I
  * Paths use `content://upriv.mock/...` stubs (SAF-shaped), not desktop FS paths.
  */
 export function createMobileMockServices(): AppServices {
+  const sessionPicks = new Map<string, import("@upriv/shared").SessionPick>();
   const extraCreatedVaults: VaultListItem[] = [];
 
   async function mockRename(vaultId: string, displayName: string): Promise<VaultRenameResult> {
@@ -632,6 +633,14 @@ export function createMobileMockServices(): AppServices {
     },
 
     folderLists: {
+      async session(list, vault, set) {
+        const key = JSON.stringify([list, vault]);
+        if (set) {
+          if (set.choice === set.order[0]) sessionPicks.delete(key);
+          else sessionPicks.set(key, set);
+        }
+        return sessionPicks.get(key) ?? null;
+      },
       async status() {
         return { state: "ok", foundAt: null, details: null };
       },

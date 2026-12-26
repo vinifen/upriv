@@ -162,7 +162,9 @@ impl BackupTarget {
 
 /// The folders this vault's backups may go to on this device, first to last.
 pub(super) fn targets(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Vec<BackupTarget> {
-    let lists = backup_lists(root, vault_dir);
+    let mut lists = backup_lists(root, vault_dir);
+    crate::folder_list::session::prioritize(root.root(), None, &mut lists.app.devices);
+    crate::folder_list::session::prioritize(root.root(), Some(vault_id), &mut lists.vault);
     targets_of(&lists.app, &lists.vault, vault_id, vault_dir)
 }
 

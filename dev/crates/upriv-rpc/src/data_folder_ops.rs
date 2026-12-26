@@ -48,6 +48,7 @@ pub(super) fn list() -> RpcResponse {
     ok(json!({
         "list": view.list,
         "inUse": view.in_use,
+        "sessionOnly": view.session_only,
         "defaultFolder": default_folder,
         "explicit": explicit,
     }))

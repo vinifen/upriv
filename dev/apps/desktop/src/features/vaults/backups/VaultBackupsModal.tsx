@@ -7,6 +7,7 @@ import { RevealPathButton, useRevealFolder } from "@/components/RevealPathButton
 import {
   Button,
   DropdownMenu,
+  rowMenuEvents,
   IconButton,
   JobProgressBar,
   JobStopButton,
@@ -1343,6 +1344,7 @@ function BackupRow({
 
   return (
     <li
+      {...(selectionDisabled ? {} : rowMenuEvents)}
       className={[
         "rounded-xl border border-transparent transition-colors",
         "bg-surface-container-high/50",
@@ -1444,6 +1446,7 @@ function BackupRow({
             aboveModal
             trigger={
               <IconButton
+                data-row-menu-trigger
                 label={t("action.row_options", { name: title })}
                 size="row"
                 variant="row-action"

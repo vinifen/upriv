@@ -1,3 +1,4 @@
+import { FolderSessionDraft, useFolderSessionDraft } from "@upriv/shared/react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Button,
@@ -262,10 +263,15 @@ export function VaultSettingsModal({
   const pendingGroupName = normalizeStoredName(newGroupName);
   const groupDirty = pendingGroupName.length > 0 || selectedGroupId !== baselineGroupId;
 
-  const preferencesDirty = useMemo(
+  const sessionDraft = useFolderSessionDraft(activeArea === "preferences" ? vaultId : null, () => {
+    setSaveConfirmOpen(false);
+    setDiscardConfirmOpen(false);
+  });
+  const settingsDirty = useMemo(
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
     [draft, baseline],
   );
+  const preferencesDirty = settingsDirty || sessionDraft.dirty;
   const displayNameTakenByAnother = Boolean(
     draft &&
     baseline &&
@@ -460,7 +466,7 @@ export function VaultSettingsModal({
           }
         }
         const otherDirty = !vaultSettingsEqualIgnoringIdentity(baseline, toSave);
-        if (!nameDirty && !otherDirty) return;
+        if (!nameDirty && !otherDirty && !sessionDraft.dirty) return;
         let left: string | null = null;
         if (otherDirty) {
           // This device's unlocked folder group keeps its rows while the vault is not quiet.
@@ -475,6 +481,7 @@ export function VaultSettingsModal({
             toSave = (await vaultService.getSettings(toSave.vault.id)) ?? toSave;
           }
         }
+        await sessionDraft.commit(toSave.vault.id);
         onVaultSettingsSaved?.(fromId, vaultSettingsToListPatch(toSave));
         if (generation !== sectionBusyGenRef.current) {
           if (left) notice(left);
@@ -512,6 +519,7 @@ export function VaultSettingsModal({
       }
     },
     [
+      sessionDraft,
       reloadSettings,
       vaultId,
       baseline,
@@ -898,7 +906,7 @@ export function VaultSettingsModal({
       </div>
     ) : undefined;
 
-  return (
+  const modal = (
     <Modal
       open={open}
       title={modalTitle}
@@ -1101,6 +1109,7 @@ export function VaultSettingsModal({
       </div>
     </Modal>
   );
+  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
 }
 
 function renderPreferenceSection(

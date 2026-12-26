@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::marker;
 use super::volume;
-use crate::config::{load_app_settings_at, VaultConfig};
+use crate::config::VaultConfig;
 use crate::device::this_device;
 use crate::error::{PlainDestinationReason, Result, UprivError};
 use crate::folder_list::unlocked::{self, UnlockedPlace};
@@ -48,8 +48,8 @@ impl Destination {
 /// The places of a vault's folder on this device, first to last.
 /// [`UprivError::UnlockedFolderUnset`] when its lists name none.
 pub(super) fn places(root: &DataFolder, config: &VaultConfig) -> Result<Vec<UnlockedPlace>> {
-    let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
-    let chain = unlocked::chain(&app, &config.unlocked_folder, this_device());
+    let (app, selected) = crate::vault::unlocked_folder::session_lists(root, config)?;
+    let chain = unlocked::chain(&app, &selected, this_device());
     if chain.is_empty() {
         return Err(UprivError::UnlockedFolderUnset);
     }

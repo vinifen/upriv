@@ -61,8 +61,8 @@ interface DataFolderListSectionProps {
   onExportPanelChange?: (open: boolean) => void;
   exportControls?: DataFolderExportControls;
   exportDestination?: DataFolderExportDestination;
-  /** Open this choice's data folder until Upriv closes. Only the Data folder window passes it. */
-  onOpenNow?: (choice: Choice<DataFolderChoice>) => void;
+  /** Stage the choice until Apply or Continue. */
+  onSelectSession?: (choice: Choice<DataFolderChoice>) => void;
   stagedDeletes: readonly StagedDataFolderDelete[];
   onStageDelete: (staged: StagedDataFolderDelete) => void;
   onUnstageDelete: (row: number | null) => void;
@@ -78,7 +78,7 @@ interface ChoicePanel {
  * The data folder list as Setup and the Data folder window show it on a
  * phone: this device's picked folders and Default (Documents/Upriv) in their
  * order, each with its status, inline delete staging, sequential delete queue
- * progress, Open this time and Export in each data folder's menu (the Data
+ * progress, Select and Export in each data folder's menu (the Data
  * folder window), other devices, and the step the first folder still misses.
  */
 export function DataFolderListSection({
@@ -95,7 +95,7 @@ export function DataFolderListSection({
   onExportPanelChange,
   exportControls,
   exportDestination,
-  onOpenNow,
+  onSelectSession,
   stagedDeletes,
   onStageDelete,
   onUnstageDelete,
@@ -278,22 +278,20 @@ export function DataFolderListSection({
         ]
       : [];
 
-  const openAction = (choice: Choice<DataFolderChoice>): DropdownMenuItem[] =>
-    onOpenNow && choice !== inUse
-      ? [
-          {
-            id: "open_now",
-            label: t("modal.data_folder.open_now"),
-            icon: "folder",
-            // An apply sends the list it was asked with, so its draft waits.
-            disabled: disabled || applyBusy || deleteQueueBusy || list.dirty,
-            description: t(
-              list.dirty ? "modal.data_folder.open_now_unsaved" : "modal.data_folder.open_now_hint",
-            ),
-            onSelect: () => onOpenNow(choice),
-          },
-        ]
-      : [];
+  const canSelectSession = (choice: Choice<DataFolderChoice>) => {
+    const status = statusOf(choice);
+    return (
+      !listTooNew &&
+      view.explicit === null &&
+      savedChoice(choice) &&
+      !applyBusy &&
+      !deleteQueueBusy &&
+      !isDeletingChoice(choice) &&
+      !stagedFor(choice) &&
+      status?.state === "ok" &&
+      status.content === "valid"
+    );
+  };
 
   const choiceActions = (choice: Choice<DataFolderChoice>): DropdownMenuItem[] => {
     if (listTooNew || view.explicit !== null) return [];
@@ -351,7 +349,7 @@ export function DataFolderListSection({
       return [];
     const resume = status.content === "deleting";
     return [
-      ...(resume ? [] : [...openAction(choice), ...exportAction(choice)]),
+      ...(resume ? [] : exportAction(choice)),
       {
         id: resume ? "continue_delete_data_folder" : "delete_data_folder",
         label: t(
@@ -546,12 +544,23 @@ export function DataFolderListSection({
         folderGone={(path) => list.rowStatus(path)?.state === "upriv_folder_gone"}
         firstAttention={gate.attention || opensStaged}
         firstFooter={firstFooter}
+        canSelectSession={canSelectSession}
+        onSession={
+          onSelectSession
+            ? (choice) => {
+                onEdit?.();
+                onSelectSession(choice);
+              }
+            : undefined
+        }
+        sessionOnly={list.sessionOnly}
+        pendingSession={list.pending}
         used={inUse}
         confirmRemove={confirmRemove}
         pickFolder={pickFolder}
         pickedChoice={(picked) => (isAndroidDocumentsDefaultGrant(picked) ? "default" : null)}
-        onChange={(groups) => {
-          list.setDraft(groups);
+        onChange={(groups, moving) => {
+          list.setDraft(groups, moving);
           onEdit?.();
         }}
       />

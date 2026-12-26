@@ -639,6 +639,11 @@ export function AppSettingsBackupsSection({
         fixedFolders={here ? appBackupFixedFolders(here.system, dataFolderPath) : []}
         renderStatus={list.renderStatus}
         folderGone={list.folderGone}
+        sessionOnly={list.sessionOnly}
+        pendingSession={list.pendingSession}
+        sessionFailed={list.sessionFailed}
+        onReorder={list.preserveSession}
+        onSession={list.selectSession}
         used={list.used}
         pickFolder={pickFolder}
         onChange={(devices) => onChange({ devices })}
@@ -756,6 +761,11 @@ export function AppSettingsUnlockedFoldersSection({
           fixedFolders={here ? appUnlockedFixedFolders(here.system, dataFolderPath) : []}
           renderStatus={list.renderStatus}
           folderGone={list.folderGone}
+          sessionOnly={list.sessionOnly}
+          pendingSession={list.pendingSession}
+          sessionFailed={list.sessionFailed}
+          onReorder={list.preserveSession}
+          onSession={list.selectSession}
           used={list.used}
           usedBadge="next_unlock"
           pickFolder={pickFolder}

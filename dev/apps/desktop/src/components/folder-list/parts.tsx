@@ -26,10 +26,12 @@ export function PlaceMark({ place }: { place: number | null }) {
   return (
     <span
       className={[
-        "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums text-on-surface-variant",
+        "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums",
         place === null
           ? "border border-dashed border-outline-variant"
-          : "bg-surface-container-highest",
+          : place === 1
+            ? "bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-accent"
+            : "bg-surface-container-highest text-on-surface-variant",
       ].join(" ")}
     >
       {place === null ? null : (
@@ -154,6 +156,7 @@ export function RowMenu({ name, items }: { name: string; items: DropdownMenuItem
       aboveModal
       trigger={
         <IconButton
+          data-row-menu-trigger
           label={t("action.row_options", { name })}
           variant="ghost"
           className="-my-2 -mr-2"

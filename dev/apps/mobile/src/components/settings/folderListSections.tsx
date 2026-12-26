@@ -177,6 +177,11 @@ export function AppUnlockedFoldersSection({
           ]}
           renderStatus={list.renderStatus}
           folderGone={list.folderGone}
+          sessionOnly={list.sessionOnly}
+          pendingSession={list.pendingSession}
+          sessionFailed={list.sessionFailed}
+          onReorder={list.preserveSession}
+          onSession={list.selectSession}
           used={list.used}
           usedBadge="next_unlock"
           pickFolder={pickFolder}
@@ -228,6 +233,11 @@ export function AppBackupsSection({
         ]}
         renderStatus={list.renderStatus}
         folderGone={list.folderGone}
+        sessionOnly={list.sessionOnly}
+        pendingSession={list.pendingSession}
+        sessionFailed={list.sessionFailed}
+        onReorder={list.preserveSession}
+        onSession={list.selectSession}
         used={list.used}
         pickFolder={pickFolder}
         onChange={(devices) => onChange({ devices })}
@@ -340,6 +350,11 @@ export function VaultUnlockedFolderSection({
           renderStatus={list.renderStatus}
           folderGone={list.folderGone}
           // A phone mounts no encrypted vault's folder, so only a plain-text vault uses one.
+          sessionOnly={list.sessionOnly}
+          pendingSession={list.pendingSession}
+          sessionFailed={list.sessionFailed}
+          onReorder={list.preserveSession}
+          onSession={list.selectSession}
           used={plaintext ? list.used : null}
           usedBadge="next_unlock"
           markUnsaved={vaultId !== null}
@@ -419,6 +434,11 @@ export function VaultBackupFolderField({
         ]}
         renderStatus={list.renderStatus}
         folderGone={list.folderGone}
+        sessionOnly={list.sessionOnly}
+        pendingSession={list.pendingSession}
+        sessionFailed={list.sessionFailed}
+        onReorder={list.preserveSession}
+        onSession={list.selectSession}
         used={list.used}
         markUnsaved={vaultId !== null}
         pickFolder={pickFolder}

@@ -309,6 +309,45 @@ mod tests {
         Choice::Fixed(VaultBackupChoice::DefaultPath);
 
     #[test]
+    fn session_priority_preserves_the_remaining_order_and_is_scoped_to_the_list() {
+        use crate::folder_list::session::{preference, prioritize, Member, Preference};
+        let here = crate::device::this_device();
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app_with(
+            here,
+            vec![row(1, "/one"), row(2, "/two")],
+            vec![
+                Choice::Row(1),
+                Choice::Fixed(AppBackupChoice::DefaultPath),
+                Choice::Row(2),
+            ],
+        );
+        let original = app.devices.order_here(here);
+        let mut pick = Preference {
+            choice: Member::Row(2),
+            order: vec![
+                Member::Row(1),
+                Member::Fixed("default_path".into()),
+                Member::Row(2),
+            ],
+            path: Some("/two".into()),
+        };
+        preference(root.path(), ListKind::Backup, None, Some(pick.clone()));
+        prioritize(root.path(), Some("vault"), &mut app.devices);
+        assert_eq!(app.devices.order_here(here), original);
+        let mut runtime = app.clone();
+        prioritize(root.path(), None, &mut runtime.devices);
+        assert_eq!(
+            runtime.devices.order_here(here),
+            [original[2], original[0], original[1]]
+        );
+        pick.choice = Member::Row(1);
+        preference(root.path(), ListKind::Backup, None, Some(pick));
+        prioritize(root.path(), None, &mut app.devices);
+        assert_eq!(app.devices.order_here(here), original);
+    }
+
+    #[test]
     fn a_device_with_no_group_backs_up_into_the_data_folder() {
         assert_eq!(
             chain(

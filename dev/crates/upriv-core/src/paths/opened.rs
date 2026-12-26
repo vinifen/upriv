@@ -16,6 +16,8 @@ use crate::session::lock_table;
 #[derive(Debug, Clone)]
 pub(crate) struct OpenedChoice {
     pub home: PathBuf,
+    /// Explicit choice to retry before the saved order after a drive loss.
+    pub preferred: Option<DataFolderPlace>,
     pub place: DataFolderPlace,
     /// Where the row's folder is, when its drive has another letter or mount
     /// point than its saved path.

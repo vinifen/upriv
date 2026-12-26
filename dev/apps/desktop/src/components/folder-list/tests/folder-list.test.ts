@@ -107,7 +107,7 @@ function order(): string[] {
 }
 
 function alwaysButton(label: string): HTMLButtonElement {
-  return screen.getByRole("button", { name: `folder_list.action.use_always: ${label}` });
+  return item(openMenu(label), "folder_list.action.use_always");
 }
 
 /**
@@ -180,6 +180,63 @@ describe("FolderList", () => {
     expect(within(card("Data folder")).getByText("folder_list.badge.next_unlock")).toBeDefined();
   });
 
+  it("opens the same path menu on right-click without selecting the row", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, onSession }));
+    expect(fireEvent.contextMenu(screen.getByText("/media/second"))).toBe(false);
+    expect(onSession).not.toHaveBeenCalled();
+    const trigger = screen.getByRole("button", { name: "action.row_options Second" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    fireEvent.click(item(menu, "folder_list.action.edit"));
+    const field = within(card("Second")).getByLabelText("folder_list.field.name");
+    expect(fireEvent.contextMenu(field)).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("selects a saved path or fixed choice for the session without reordering it", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, onSession }));
+    fireEvent.click(screen.getByText("/media/second"));
+    fireEvent.click(screen.getByText("Data folder"));
+    fireEvent.click(screen.getByText("First"));
+    openMenu("Second");
+    expect(onSession.mock.calls).toEqual([[2], ["default_path"], [1]]);
+    expect(order()).toEqual(["First", "Second", "Data folder"]);
+  });
+
+  it("keeps a selected row on click and deselects to the first choice from its menu", () => {
+    const onSession = vi.fn();
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        used: 2,
+        pendingSession: "default_path",
+        onSession,
+      }),
+    );
+    fireEvent.click(screen.getByText("Data folder"));
+    expect(onSession).not.toHaveBeenCalled();
+    choose("Data folder", "folder_list.action.deselect");
+    expect(onSession).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("never offers Deselect on the first choice", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, used: 1, onSession }));
+    fireEvent.click(screen.getByText("First"));
+    expect(onSession).not.toHaveBeenCalled();
+    expect(entries(openMenu("First"))).not.toContain("folder_list.action.deselect");
+  });
+
+  it("offers Select on the first choice when another choice is pending", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, used: 1, pendingSession: 2, onSession }));
+    choose("First", "folder_list.action.select");
+    expect(onSession).toHaveBeenCalledExactlyOnceWith(1);
+    expect(order()).toEqual(["First", "Second", "Data folder"]);
+  });
+
   it("puts a folder first with Use always, which the first one has no need of", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     expect(
@@ -195,16 +252,26 @@ describe("FolderList", () => {
     render(
       createElement(Harness, { initial: HERE_ONLY, choiceDisabled: (choice) => choice === 2 }),
     );
-    expect(alwaysButton("Second").disabled).toBe(true);
+    const menu = openMenu("Second");
+    pressMoreOptions(menu);
+    expect(item(menu, "folder_list.action.use_always").disabled).toBe(true);
     expect(alwaysButton("Data folder").disabled).toBe(false);
   });
 
   it("moves the default folder from its menu, which offers neither an edit nor a removal", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     const menu = openMenu("Data folder");
-    expect(entries(menu)).toEqual(["folder_list.action.move_up", "app.menu.more"]);
+    expect(entries(menu)).toEqual([
+      "folder_list.action.use_always",
+      "folder_list.action.move_up",
+      "app.menu.more",
+    ]);
     pressMoreOptions(menu);
-    expect(entries(menu)).toEqual(["folder_list.action.move_up", "folder_list.action.move_down"]);
+    expect(entries(menu)).toEqual([
+      "folder_list.action.use_always",
+      "folder_list.action.move_up",
+      "folder_list.action.move_down",
+    ]);
     fireEvent.click(item(menu, "folder_list.action.move_up"));
     expect(order()).toEqual(["First", "Data folder", "Second"]);
   });
@@ -215,7 +282,7 @@ describe("FolderList", () => {
     choose("Second", "folder_list.action.edit");
     expect(within(card("Second")).getByLabelText("folder_list.field.name")).toBeDefined();
 
-    choose("Second", "folder_list.action.move_up");
+    choose("Second", "folder_list.action.use_always");
     expect(order()).toEqual(["Second", "First", "Data folder"]);
 
     chooseMore("Second", "folder_list.action.remove");
@@ -317,13 +384,17 @@ describe("FolderList", () => {
     expect(item(first, "folder_list.action.remove").disabled).toBe(false);
   });
 
-  it("marks a new or edited row as not saved, and a moved one not", () => {
+  it("marks both swapped choices until their order is restored and keeps field edits marked", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     const badge = (label: string) =>
       within(card(label)).queryByText("folder_list.badge.unsaved") !== null;
     expect(badge("First") || badge("Second")).toBe(false);
 
     choose("Second", "folder_list.action.move_up");
+    expect(badge("First")).toBe(true);
+    expect(badge("Second")).toBe(true);
+    expect(badge("Data folder")).toBe(false);
+    choose("Second", "folder_list.action.move_down");
     expect(badge("First") || badge("Second")).toBe(false);
 
     choose("First", "folder_list.action.edit");
@@ -471,6 +542,7 @@ describe("OtherDevices", () => {
     // Only the device itself says what it uses.
     expect(others.queryByRole("button", { name: /use_always/ })).toBeNull();
     choose("folder_list.choice.default_path", "folder_list.action.move_up");
+    expect(others.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
     expect(theirs()).toEqual([
       expect.stringContaining("folder_list.choice.default_path"),
       expect.stringContaining("Drive"),

@@ -49,11 +49,15 @@ export interface DataFolderListDraft {
   reload: () => void;
   saved: DeviceGroups<DataFolderChoice>;
   draft: DeviceGroups<DataFolderChoice>;
-  setDraft: (groups: DeviceGroups<DataFolderChoice>) => void;
+  setDraft: (groups: DeviceGroups<DataFolderChoice>, moveOnly?: boolean) => void;
+  openChoice: Choice<DataFolderChoice> | null;
+  sessionOnly: boolean;
   /** Back to the list as loaded. */
   reset: () => void;
   /** The first choice of the draft on this device: what a launch opens while it answers. */
   first: Choice<DataFolderChoice>;
+  pending: Choice<DataFolderChoice> | null;
+  selectSession: (choice: Choice<DataFolderChoice>) => void;
   /** The choice whose data folder is in use; `null` while there is none. */
   inUse: Choice<DataFolderChoice> | null;
   /** The folder Default names here, which no row may repeat: the list marks what Apply waits for. */
@@ -125,6 +129,8 @@ export function useDataFolderList({
   const [view, setView] = useState<DataFolderListView | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [draft, setDraft] = useState<DeviceGroups<DataFolderChoice>>(EMPTY);
+  const [moveOnly, setMoveOnly] = useState(false);
+  const [pending, setPending] = useState<Choice<DataFolderChoice> | null>(null);
   const [loadRound, setLoadRound] = useState(0);
   const loadTicketRef = useRef(0);
   const activeRef = useRef(active);
@@ -132,6 +138,8 @@ export function useDataFolderList({
   const hereId = here?.id ?? null;
 
   useEffect(() => {
+    setMoveOnly(false);
+    setPending(null);
     const ticket = ++loadTicketRef.current;
     if (!active) {
       setView(null);
@@ -171,7 +179,7 @@ export function useDataFolderList({
   );
   const { statuses, retry } = useFolderStatuses(keys, check, active && view !== null);
 
-  const first = firstHere(draft, hereId, DATA_FOLDER_LIST) ?? "default";
+  const first = pending ?? firstHere(draft, hereId, DATA_FOLDER_LIST) ?? "default";
   const firstPath = rowPathOf(draft, hereId, first);
   const firstStatus = statuses.get(firstPath ?? DEFAULT_KEY) ?? null;
   const inUse = view?.inUse ?? null;
@@ -186,10 +194,11 @@ export function useDataFolderList({
   // it in the list and leaves the first place alone.
   const keepsInUse = inUse === null || asSaved(inUse);
   const sameFirst = first === firstHere(saved, hereId, DATA_FOLDER_LIST) && asSaved(first);
+  const keepCurrent = moveOnly && !opening && keepsInUse && !sameFirst && inUse !== null;
   const switching =
     view !== null &&
     view.explicit === null &&
-    (opening || !keepsInUse || (!sameFirst && first !== inUse));
+    (pending !== null || opening || !keepsInUse || (!keepCurrent && !sameFirst && first !== inUse));
   const changes = useMemo(() => listChanges(saved, draft, DATA_FOLDER_LIST), [draft, saved]);
   const system = here?.system ?? null;
   const defaultFolder = view?.defaultFolder ?? null;
@@ -213,14 +222,16 @@ export function useDataFolderList({
       typeof first === "number" &&
       hereId !== null &&
       draft[hereId]?.start_over?.includes(first) === true,
-    mayWait: !opening && inUse !== null && keepsInUse && asSaved(first),
+    mayWait: pending === null && !opening && inUse !== null && keepsInUse && asSaved(first),
     primaryAction,
   });
-  const dirty = !isEmptyListChanges(changes);
+  const dirty = pending !== null || !isEmptyListChanges(changes);
 
   const syncAfterRowDeleted = useCallback(
     (rowNumber: number | null) => {
       if (!activeRef.current) return;
+      setMoveOnly(false);
+      setPending(null);
       if (rowNumber === null) {
         retry();
         return;
@@ -249,8 +260,20 @@ export function useDataFolderList({
     reload: useCallback(() => setLoadRound((round) => round + 1), []),
     saved,
     draft,
-    setDraft,
-    reset: useCallback(() => setDraft(view?.groups ?? EMPTY), [view]),
+    setDraft: (groups, moving = false) => {
+      setMoveOnly(moving);
+      if (!moving) setPending(null);
+      setDraft(groups);
+    },
+    pending,
+    sessionOnly: keepCurrent || view?.sessionOnly === true,
+    openChoice: pending ?? (keepCurrent ? inUse : null),
+    selectSession: (choice) => setPending(!opening && choice === inUse ? null : choice),
+    reset: useCallback(() => {
+      setMoveOnly(false);
+      setPending(null);
+      setDraft(view?.groups ?? EMPTY);
+    }, [view]),
     first,
     inUse,
     fixedHere,

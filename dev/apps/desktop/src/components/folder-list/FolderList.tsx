@@ -15,7 +15,7 @@ import { useDeviceRegistry, useFolderListEditor, type FolderListCard } from "@up
 import { Icon } from "@/components/icons";
 import { useCopyPath } from "@/components/CopyPathButton";
 import { useRevealFolder } from "@/components/RevealPathButton";
-import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
+import { Button, Collapse, rowMenuEvents, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { DeviceHeading } from "./DeviceName";
 import {
@@ -104,6 +104,12 @@ export interface FolderListProps<F extends string> {
   choiceBadge?: (choice: Choice<F>) => ReactNode;
   /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
   choiceFooter?: (choice: Choice<F>) => ReactNode;
+  sessionOnly?: boolean;
+  pendingSession?: Choice<F> | null;
+  sessionFailed?: boolean;
+  canSelectSession?: (choice: Choice<F>) => boolean;
+  onReorder?: (next: DeviceGroups<F>, restored: boolean) => void;
+  onSession?: (choice: Choice<F>) => void;
   /** Extra ⋯ menu items for this device's choices, after the list's own. */
   choiceActions?: (choice: Choice<F>) => DropdownMenuItem[];
   /** Choice currently showing the caller's inline panel under its card (`null` when none). */
@@ -115,7 +121,7 @@ export interface FolderListProps<F extends string> {
   /** Where the folder picker starts. */
   pickStart?: string | null;
   pickFolder: (start: string | null) => Promise<string | null>;
-  onChange: (groups: DeviceGroups<F>) => void;
+  onChange: (groups: DeviceGroups<F>, moving?: boolean) => void;
 }
 
 const PROBLEM_KEYS: Record<RowProblem, I18nKey> = {
@@ -175,31 +181,32 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     confirmRemove: props.confirmRemove,
     otherPanelOpen: openChoicePanel !== null,
     onPanelOpen: onRowPanelOpen,
+    onReorder: props.onReorder,
     onChange,
   });
   const unlisted = fixed.find((option) => option.choice === editor.unlisted) ?? null;
 
-  const moveItems = (card: FolderListCard<F>): DropdownMenuItem[] =>
-    card.first && card.last
-      ? []
-      : [
-          {
-            id: "up",
-            label: t("folder_list.action.move_up"),
-            icon: <Icon name="arrow-up" size={16} />,
-            disabled: locked || card.blocked !== null || card.first,
-            description: card.blocked ?? undefined,
-            onSelect: () => editor.move(card.choice, -1),
-          },
-          {
-            id: "down",
-            label: t("folder_list.action.move_down"),
-            icon: <Icon name="arrow-down" size={16} />,
-            disabled: locked || card.blocked !== null || card.last,
-            description: card.blocked ?? undefined,
-            onSelect: () => editor.move(card.choice, 1),
-          },
-        ];
+  const moveItems = (card: FolderListCard<F>): DropdownMenuItem[] => {
+    if (card.first && card.last) return [];
+    const items: DropdownMenuItem[] = [];
+    items.push({
+      id: "up",
+      label: t("folder_list.action.move_up"),
+      icon: <Icon name="arrow-up" size={16} />,
+      disabled: locked || card.blocked !== null || card.first,
+      description: card.blocked ?? undefined,
+      onSelect: () => editor.move(card.choice, -1),
+    });
+    items.push({
+      id: "down",
+      label: t("folder_list.action.move_down"),
+      icon: <Icon name="arrow-down" size={16} />,
+      disabled: locked || card.blocked !== null || card.last,
+      description: card.blocked ?? undefined,
+      onSelect: () => editor.move(card.choice, 1),
+    });
+    return items;
+  };
 
   const rowItems = (card: FolderListCard<F>, row: FolderRow): DropdownMenuItem[] => {
     const { held, blocked } = card;
@@ -265,6 +272,11 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 
   return (
     <div className="space-y-2.5">
+      {props.sessionFailed ? (
+        <p role="alert" className="text-xs text-on-error-container">
+          {t("folder_list.session_failed")}
+        </p>
+      ) : null}
       {!here ? (
         <p className="text-xs leading-relaxed text-on-surface-variant" role="status">
           {t("folder_list.device_unknown")}
@@ -414,21 +426,68 @@ function ChoiceCard<F extends string>({
   const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
   const shown = row ? folderShownName(row.path) : null;
   const used = list.used === choice;
+  const selected = (list.pendingSession ?? list.used) === choice;
+  const sessionHint =
+    selected && !card.first && (list.pendingSession === choice || list.sessionOnly)
+      ? t("folder_list.session_only")
+      : undefined;
   const footer = list.choiceFooter?.(choice) ?? null;
-  const menu = [...items, ...(list.choiceActions?.(choice) ?? [])];
+  const menu: DropdownMenuItem[] = [];
+  if (!card.first)
+    menu.push({
+      id: "use_always",
+      icon: <Icon name="star" size={16} />,
+      label: t("folder_list.action.use_always"),
+      disabled: !card.canLead,
+      onSelect: () => editor.lead(choice),
+    });
+  const { onSession } = list;
+  const target = selected ? editor.cards.find((item) => item.first) : card;
+  const action =
+    onSession &&
+    target &&
+    target.canLead &&
+    !target.problem &&
+    target.canSelect &&
+    (list.canSelectSession?.(target.choice) ?? true)
+      ? () => onSession(target.choice)
+      : undefined;
+  const select = selected ? undefined : action;
+  const selectLabel = t("folder_list.action.select");
+  if (onSession && (!selected || !card.first)) {
+    menu.push({
+      id: selected ? "deselect" : "select",
+      label: selected ? t("folder_list.action.deselect") : selectLabel,
+      icon: <Icon name={selected ? "close" : "check"} size={16} />,
+      disabled: !action,
+      onSelect: () => action?.(),
+    });
+  }
+  menu.push(...items, ...(list.choiceActions?.(choice) ?? []));
+  const label = select ? `${selectLabel}: ${title}` : undefined;
   const attention =
     problem !== null || missing !== null || (card.first && list.firstAttention === true);
   return (
-    <li className={rowCardClass(used, attention)}>
+    <li {...rowMenuEvents} className={rowCardClass(selected, attention)}>
       <div className="flex items-center gap-2">
-        <div className="flex min-w-0 flex-1 gap-2.5 sm:gap-3">
+        <button
+          type="button"
+          disabled={!select}
+          onClick={select}
+          aria-pressed={selected}
+          aria-label={label}
+          title={label}
+          className="flex min-w-0 flex-1 gap-2.5 text-left enabled:cursor-pointer sm:gap-3"
+        >
           <PlaceMark place={card.place} />
           <RowText
             title={title}
             badges={
               <>
                 {used ? <ListBadge kind={usedBadge} /> : null}
-                {list.markUnsaved !== false && card.unsaved ? <ListBadge kind="unsaved" /> : null}
+                {list.pendingSession === choice || (list.markUnsaved !== false && card.unsaved) ? (
+                  <ListBadge kind="unsaved" />
+                ) : null}
                 {list.choiceBadge?.(choice)}
               </>
             }
@@ -447,20 +506,16 @@ function ChoiceCard<F extends string>({
             ) : (
               option?.status
             )}
+            {sessionHint ? (
+              <span
+                className="mt-1.5 block text-xs leading-relaxed text-on-surface-variant"
+                role="status"
+              >
+                {sessionHint}
+              </span>
+            ) : null}
           </RowText>
-        </div>
-        {card.first ? null : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0"
-            disabled={!card.canLead}
-            aria-label={`${t("folder_list.action.use_always")}: ${title}`}
-            onClick={() => editor.lead(choice)}
-          >
-            {t("folder_list.action.use_always")}
-          </Button>
-        )}
+        </button>
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </div>
       {row && !problem && (card.startsOver || list.folderGone?.(row.path)) ? (

@@ -35,7 +35,13 @@ import {
 import { useDeviceEditor, useDeviceRegistry } from "@upriv/shared/react";
 import { useCopyPath } from "@/components/CopyPathButton";
 import { Icon } from "@/components/icons";
-import { Button, Collapse, DisclosureChevron, type DropdownMenuItem } from "@/components/ui";
+import {
+  Button,
+  Collapse,
+  DisclosureChevron,
+  rowMenuEvents,
+  type DropdownMenuItem,
+} from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { DeviceNameInput } from "./DeviceName";
 import { problemKey } from "./FolderList";
@@ -281,7 +287,7 @@ function OtherDevice<F extends string>({
           <DeviceNameInput edit={rename} device={device} />
         </div>
       ) : (
-        <div className="flex items-center gap-2 pr-3">
+        <div {...rowMenuEvents} className="flex items-center gap-2 pr-3">
           <button
             type="button"
             aria-expanded={open}
@@ -316,14 +322,24 @@ function OtherDevice<F extends string>({
           <ol className="space-y-1.5">
             {visible.map(({ choice, row, removed }) => {
               const place = removed ? null : group.order.indexOf(choice) + 1;
+              const badge =
+                markUnsaved &&
+                place !== null &&
+                (saved[id]?.order[place - 1] !== choice || (row && rowUnsaved(saved[id], row))) ? (
+                  <ListBadge kind="unsaved" />
+                ) : null;
               if (!row) {
                 const title = fixedChoiceLabel(String(choice), t);
                 const items = fixedItems(choice);
                 return (
-                  <li key={choice} className="rounded-lg bg-surface-container-high p-2.5">
+                  <li
+                    {...rowMenuEvents}
+                    key={choice}
+                    className="rounded-lg bg-surface-container-high p-2.5"
+                  >
                     <div className="flex items-center gap-2">
                       <PlaceMark place={place} />
-                      <RowText title={title} />
+                      <RowText title={title} badges={badge} />
                       {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                     </div>
                   </li>
@@ -357,6 +373,7 @@ function OtherDevice<F extends string>({
               return (
                 <li
                   key={row.number}
+                  {...rowMenuEvents}
                   className={[
                     "rounded-lg bg-surface-container-high p-2.5",
                     problem ? "border-2 border-[var(--vault-status-recovery)]" : "",
@@ -366,11 +383,7 @@ function OtherDevice<F extends string>({
                     <PlaceMark place={place} />
                     <RowText
                       title={rowLabel(row, t)}
-                      badges={
-                        markUnsaved && rowUnsaved(saved[id], row) ? (
-                          <ListBadge kind="unsaved" />
-                        ) : null
-                      }
+                      badges={badge}
                       folder={folderShownName(row.path) || t("folder_list.row.no_path")}
                       fullFolder={row.path.trim()}
                     >

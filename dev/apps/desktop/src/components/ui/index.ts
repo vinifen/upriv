@@ -2,6 +2,7 @@ export { AnchoredPopover } from "./AnchoredPopover";
 export { menuItemClass, menuPanelClass } from "./menuStyles";
 export { Button, type ButtonProps } from "./Button";
 export { ContextMenu, type ContextMenuItem } from "./ContextMenu";
+export { rowMenuEvents } from "./rowMenuEvents";
 export { DropdownMenu, type DropdownMenuItem } from "./DropdownMenu";
 export { DropdownPanel, MenuPanelGroup, MenuPanelOption } from "./DropdownPanel";
 export { MenuPanelHeader } from "./MenuPanelHeader";

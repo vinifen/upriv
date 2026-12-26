@@ -15,6 +15,8 @@ export const CORE_RPC_COMMANDS = {
    * write, then what it holds. Each row is its own call, with its own limit.
    */
   FOLDER_STATUS: "folder_status",
+  /** Read or set the choice to try first during this run. */
+  FOLDER_SESSION: "folder_session",
   APP_SETTINGS_GET: "app_settings_get",
   APP_SETTINGS_SAVE: "app_settings_save",
   LOG_LIST: "log_list",

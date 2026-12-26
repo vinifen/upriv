@@ -755,6 +755,16 @@ describe("VaultBackupsModal delete", () => {
     );
   });
 
+  it("opens the backup's ⋯ menu on right-click without toggling its checkbox", async () => {
+    await show();
+    const checkbox = within(row(PLAIN)).getByRole("checkbox") as HTMLInputElement;
+    const checked = checkbox.checked;
+    expect(fireEvent.contextMenu(screen.getByText(PLAIN.fileName))).toBe(false);
+    expect(rowButton(PLAIN, "action.row_options").getAttribute("aria-expanded")).toBe("true");
+    expect(checkbox.checked).toBe(checked);
+    expect(screen.getByText("modal.backup.rename")).toBeDefined();
+  });
+
   it("keeps a row to its ⋯ menu, then Save at its end, and the menu opens the folder", async () => {
     await show();
     const buttons = within(row(PLAIN)).getAllByRole("button");

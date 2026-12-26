@@ -1580,3 +1580,9 @@ export async function rpcFolderPathPreview(path: string) {
     resolved: typeof result.resolved === "string" ? result.resolved : null,
   };
 }
+
+export const rpcFolderSession: NonNullable<
+  import("@upriv/shared").FolderListService["session"]
+> = async (list, vault, set) =>
+  (await nativeInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
+    import("@upriv/shared").SessionPick | null;

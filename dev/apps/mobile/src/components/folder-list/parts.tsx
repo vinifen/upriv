@@ -52,10 +52,18 @@ export function PlaceMark({ place }: { place: number | null }) {
     return <View style={[styles.place, styles.dashed, { borderColor: colors.outlineVariant }]} />;
   }
   return (
-    <View style={[styles.place, { backgroundColor: colors.surfaceContainerHighest }]}>
+    <View
+      style={[
+        styles.place,
+        {
+          backgroundColor:
+            place === 1 ? colorAlpha(colors.accent, 0.22) : colors.surfaceContainerHighest,
+        },
+      ]}
+    >
       <Text
         accessibilityLabel={t("folder_list.position", { number: place })}
-        style={[styles.placeText, { color: colors.onSurfaceVariant }]}
+        style={[styles.placeText, { color: place === 1 ? colors.accent : colors.onSurfaceVariant }]}
       >
         {place}
       </Text>

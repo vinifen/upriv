@@ -10,6 +10,7 @@ pub mod folder_id;
 pub mod model;
 pub(crate) mod moved;
 pub mod path_rules;
+pub mod session;
 pub mod unlocked;
 
 use std::path::PathBuf;

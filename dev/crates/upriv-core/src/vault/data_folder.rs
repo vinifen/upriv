@@ -68,6 +68,7 @@ pub struct DataFolderView {
     pub list: DataFolderList,
     /// The choice this run opened.
     pub in_use: Option<ChoiceName>,
+    pub session_only: bool,
     /// Default's folder on a computer. `None` on a phone, where Default is
     /// Documents/Upriv.
     pub default_folder: Option<PathBuf>,
@@ -79,12 +80,15 @@ pub struct DataFolderView {
 pub fn data_folder_view() -> Result<DataFolderView> {
     let home = app_home_dir()?;
     let list = data_folder_list_in_use(&home)?;
-    let in_use = opened_choice(&home)
-        .filter(|_| explicit_data_folder().is_none())
-        .map(|opened| {
-            let choice = opened.place.choice();
-            list.devices.choice_name(this_device(), choice)
-        });
+    let opened = opened_choice(&home).filter(|_| explicit_data_folder().is_none());
+    let session_only = opened.as_ref().is_some_and(|o| {
+        o.preferred.as_ref().is_some_and(|p| p.is(&o.place))
+            && !first_place(&list, this_device()).is(&o.place)
+    });
+    let in_use = opened.map(|opened| {
+        let choice = opened.place.choice();
+        list.devices.choice_name(this_device(), choice)
+    });
     let default_folder = match DeviceSystem::current() {
         DeviceSystem::Android => None,
         _ => Some(default_data_folder()?),
@@ -92,6 +96,7 @@ pub fn data_folder_view() -> Result<DataFolderView> {
     Ok(DataFolderView {
         list,
         in_use,
+        session_only,
         default_folder,
         explicit: explicit_data_folder(),
     })
@@ -718,6 +723,12 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
     };
     if let Some(in_use) = in_use.as_ref().filter(|in_use| in_use.place.is(&place)) {
         let kept = stay(in_use);
+        if kept.is_ok() && request.open.is_some() {
+            let mut selected = in_use.clone();
+            selected.preferred = Some(selected.place.clone());
+            selected.away.clear();
+            set_opened_choice(selected);
+        }
         // One lost while Upriv runs opens again, or starts over, only when
         // the person asks for it by name, as the Gate's screens do.
         if kept.is_ok() || request.open.is_none() {
@@ -812,10 +823,12 @@ fn open_place(
             return Err(error);
         }
     };
+    let saved_place = place_of(&list, device, place.choice()).unwrap_or_else(|| place.clone());
     set_opened_choice(OpenedChoice {
+        preferred: request.open.map(|_| saved_place.clone()),
         home: home.to_path_buf(),
         // The row as the apply saved it.
-        place: place_of(&list, device, place.choice()).unwrap_or_else(|| place.clone()),
+        place: saved_place,
         found_at,
         away: Vec::new(),
     });
@@ -1164,7 +1177,14 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
         });
     }
     let home = app_home_dir()?;
-    let places = chain(&data_folder_list_in_use(&home)?, device);
+    let mut places = chain(&data_folder_list_in_use(&home)?, device);
+    let preferred = opened_choice(&home).and_then(|opened| opened.preferred);
+    if let Some(at) = preferred
+        .as_ref()
+        .and_then(|pick| places.iter().position(|p| p.is(pick)))
+    {
+        places[..=at].rotate_right(1);
+    }
     let default = default_data_folder()?;
     let (sender, receiver) = mpsc::channel();
     for (index, place) in places.iter().cloned().enumerate() {
@@ -1226,6 +1246,7 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
         found: Some(place.choice_name()),
         switch: stay_on(
             OpenedChoice {
+                preferred,
                 home,
                 place,
                 found_at,
@@ -1272,6 +1293,7 @@ pub fn enter_choice(place: &DataFolderPlace) -> Option<DataFolderSwitch> {
         return None;
     }
     let opened = OpenedChoice {
+        preferred: None,
         home,
         place: place.clone(),
         found_at: None,
@@ -2188,6 +2210,37 @@ mod tests {
     }
 
     #[test]
+    fn a_session_choice_is_retried_after_falling_back_to_the_saved_first() {
+        let home = Home::new();
+        let drives = tempfile::tempdir().unwrap();
+        let first = drives.path().join("first");
+        let second = drives.path().join("second");
+        for folder in [&first, &second] {
+            std::fs::create_dir(folder).unwrap();
+            initialize_data_folder(folder).unwrap();
+        }
+        save_list(
+            home.path(),
+            vec![row(1, &first), row(2, &second)],
+            Choice::Row(1),
+        );
+        launch();
+        apply_data_folder(&DataFolderApply {
+            open: Some(Choice::Row(2)),
+            ..request(ListChanges::default())
+        })
+        .unwrap();
+        let away = drives.path().join("away");
+        std::fs::rename(&second, &away).unwrap();
+        assert_eq!(search_now().found, Some(row_named(1)));
+        assert!(!data_folder_view().unwrap().session_only);
+        std::fs::rename(&away, &second).unwrap();
+        assert_eq!(returned_data_folder().unwrap().choice, Some(row_named(2)));
+        assert_eq!(search_now().found, Some(row_named(2)));
+        assert_eq!(launch().0, Some(row_named(1)));
+    }
+
+    #[test]
     fn open_opens_a_choice_below_for_this_run_and_the_next_launch_starts_from_the_top() {
         let home = Home::new();
         let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -2206,6 +2259,7 @@ mod tests {
         assert_eq!(applied.root.root(), second.path().canonicalize().unwrap());
         assert_eq!(saved_rows(home.path()), rows);
         assert!(!waits_for_data_folder(), "the person left the first");
+        assert!(data_folder_view().unwrap().session_only);
 
         // Another edit of the list keeps the one in use.
         let mut named = rows.clone();

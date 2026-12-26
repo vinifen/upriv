@@ -711,7 +711,8 @@ describe("DataFolderModal with the first folder marked for deletion", () => {
     await waitFor(() =>
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
-    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.use_always: USB" }));
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
+    fireEvent.click(screen.getByText("folder_list.action.use_always"));
     const applyButton = () => screen.getByRole("button", { name: "action.apply" });
     await waitFor(() => expect(applyButton()).toHaveProperty("disabled", false));
 
@@ -725,9 +726,10 @@ describe("DataFolderModal with the first folder marked for deletion", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "folder_list.action.use_always: folder_list.choice.default",
+        name: 'action.row_options:{"name":"folder_list.choice.default"}',
       }),
     );
+    fireEvent.click(screen.getByText("folder_list.action.use_always"));
     expect(screen.queryByText("modal.data_folder.staged_first")).toBeNull();
     expect(applyButton()).toHaveProperty("disabled", false);
   });
@@ -883,14 +885,14 @@ describe("DataFolderSetupModal inline staged delete", () => {
     await waitFor(() =>
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
-    // Setup opens the first one with Continue, and exports none.
+    // Setup can open a saved choice for this run and offers no export.
     const defaultMenu = screen.getByRole("button", {
       name: 'action.row_options:{"name":"folder_list.choice.default"}',
     });
     fireEvent.click(defaultMenu);
     pressMoreOptions();
     expect(screen.getByText("modal.data_folder_delete.action")).toBeDefined();
-    expect(screen.queryByText("modal.data_folder.open_now")).toBeNull();
+    expect(screen.getByText("folder_list.action.select")).toBeDefined();
     expect(screen.queryByText("modal.data_folder_export.action")).toBeNull();
     fireEvent.click(defaultMenu);
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());

@@ -11,6 +11,7 @@ import {
 import { disarmRowButton } from "@upriv/shared/react";
 import { useRowArmingDismiss } from "@/hooks/useRowArmingDismiss";
 import { VaultBlockCard } from "../VaultBlockCard";
+import { VaultGroupRow } from "../VaultGroupRow";
 import { VaultRow } from "../VaultRow";
 
 const VAULT: VaultListItem = {
@@ -128,6 +129,58 @@ beforeEach(() => {
 afterEach(() => {
   disarmRowButton();
   cleanup();
+});
+
+describe("row context menus", () => {
+  it.each(["row", "block"] as const)("opens More on the vault %s without unlocking", (variant) => {
+    const { article, handlers } = renderRow({}, variant);
+    expect(fireEvent.contextMenu(article)).toBe(false);
+    expect(
+      screen.getByRole("button", { name: "app.menu.more" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "action.settings" }).getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(handlers.onUnlockVault).not.toHaveBeenCalled();
+  });
+
+  it.each(["default", "compact", "large", "blocks"] as const)(
+    "opens the group menu without toggling it in %s view",
+    (viewMode) => {
+      const onToggleCollapsed = vi.fn();
+      render(
+        createElement(VaultGroupRow, {
+          group: {
+            id: "work",
+            displayName: "Work",
+            order: 1,
+            collapsed: true,
+            hidden: false,
+            vaults: [],
+            vaultSort: "order",
+            vaultSortDirection: "asc",
+          },
+          groupedVaultCount: 0,
+          viewMode,
+          dragDisabled: true,
+          isDragging: false,
+          expanded: false,
+          dropKey: "group:work",
+          pointerDrag,
+          onToggleCollapsed,
+          onOpenSettings: vi.fn(),
+          onOpenDelete: vi.fn(),
+        }),
+      );
+      expect(fireEvent.contextMenu(screen.getByText("Work"))).toBe(false);
+      expect(
+        screen
+          .getByRole("button", { name: "vault.group.open_settings" })
+          .getAttribute("aria-expanded"),
+      ).toBe("true");
+      expect(onToggleCollapsed).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("VaultRow click while work runs", () => {

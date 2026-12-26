@@ -209,7 +209,7 @@ export function DataFolderSetupModal({
   };
 
   const commitContinue = () => {
-    if (busy || continueBlocked || submitLock.current) return;
+    if (busy || submitLock.current || continueBlocked) return;
     stopSearch();
     if (hasStagedDeletes) {
       const toDelete = [...stagedDeletes];
@@ -333,6 +333,9 @@ export function DataFolderSetupModal({
           list={list}
           here={here}
           showInUse={false}
+          onSelectSession={
+            hasStagedDeletes || confirmOpen || dataFolderDeleting ? undefined : list.selectSession
+          }
           disabled={busy}
           applyBusy={busy}
           fromGate

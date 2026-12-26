@@ -593,6 +593,11 @@ export function VaultSettingsUnlockedFolderSection({
           renderStatus={list.renderStatus}
           folderGone={list.folderGone}
           // A vault whose folder is off uses none of them.
+          sessionOnly={list.sessionOnly}
+          pendingSession={list.pendingSession}
+          sessionFailed={list.sessionFailed}
+          onReorder={list.preserveSession}
+          onSession={list.selectSession}
           used={plaintext || folderWanted ? list.used : null}
           usedBadge="next_unlock"
           rowInUse={rowInUse}
@@ -878,6 +883,11 @@ export function VaultSettingsBackupSection({
           ]}
           renderStatus={list.renderStatus}
           folderGone={list.folderGone}
+          sessionOnly={list.sessionOnly}
+          pendingSession={list.pendingSession}
+          sessionFailed={list.sessionFailed}
+          onReorder={list.preserveSession}
+          onSession={list.selectSession}
           used={list.used}
           markUnsaved={vaultId !== null}
           pickFolder={pickFolder}

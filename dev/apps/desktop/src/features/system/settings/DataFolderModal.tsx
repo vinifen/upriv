@@ -4,10 +4,8 @@ import { useTranslation } from "@/i18n";
 import {
   choiceLabel,
   choiceNameLabel,
-  type Choice,
   type DataFolderApplied,
   type DataFolderApplyRequest,
-  type DataFolderChoice,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -52,7 +50,7 @@ interface DataFolderModalProps {
  * their order, with the one in use. Apply saves the list and, when the first
  * place changed, opens the first one, in one `data_folder_apply`. Not part
  * of System settings Save. The ⋯ menu of each choice that holds a data
- * folder, Default included, opens it until Upriv closes (Open this time) and
+ * folder, Default included, stages it for this run and
  * exports it in a panel in that choice's card; the footer holds Apply alone.
  * The export's folder stays while the vault list is up.
  */
@@ -229,7 +227,8 @@ export function DataFolderModal({
   const requestApply = () => {
     if (busy || applyBlocked || confirmOpen) return;
     setDiscardConfirmOpen(false);
-    setConfirmOpen(true);
+    if (hasStagedDeletes || list.gate.confirmNotes?.length) setConfirmOpen(true);
+    else commitApply();
   };
 
   /** One `data_folder_apply`: what it did goes to `done`, and a failure stays in the window. */
@@ -267,17 +266,6 @@ export function DataFolderModal({
       });
   };
 
-  /** Open this time: that data folder until Upriv closes, with the list as it is. */
-  const openNow = (choice: Choice<DataFolderChoice>) => {
-    if (submitLock.current || busy) return;
-    const folder = choiceLabel(choice, here ? list.saved[here.id] : undefined, t);
-    apply({ changes: { groups: {} }, open: choice }, async () => {
-      if (openRef.current) onClose();
-      onNotice?.(t("folder_list.switch.data_folder_opened", { folder }));
-      await adoptDataFolder();
-    });
-  };
-
   const commitApply = () => {
     if (submitLock.current || busy || applyBlocked) return;
     const toDelete = [...stagedDeletes];
@@ -292,30 +280,37 @@ export function DataFolderModal({
       return;
     }
 
-    apply({ changes: list.changes }, async ({ switched, firstAway }) => {
-      const notice = firstAway
-        ? t("modal.data_folder.first_away", {
-            first: choiceNameLabel(firstAway.choice, t),
-            reason: t(`folder_list.status.${firstAway.reason}`),
-          })
-        : t("toast.data_folder_applied");
-      if (toDelete.length > 0) {
+    apply(
+      { changes: list.changes, ...(list.openChoice !== null ? { open: list.openChoice } : {}) },
+      async ({ switched, firstAway }) => {
+        const notice = firstAway
+          ? t("modal.data_folder.first_away", {
+              first: choiceNameLabel(firstAway.choice, t),
+              reason: t(`folder_list.status.${firstAway.reason}`),
+            })
+          : list.pending !== null
+            ? t("folder_list.switch.data_folder_opened", {
+                folder: choiceLabel(list.pending, here ? list.saved[here.id] : undefined, t),
+              })
+            : t("toast.data_folder_applied");
+        if (toDelete.length > 0) {
+          if (switched) await adoptDataFolder();
+          setConfirmOpen(false);
+          setStagedDeletes(EMPTY_STAGED);
+          list.reload();
+          const started = enqueueDataFolderDelete(toDelete);
+          const takesOver = started && toDelete.some((item) => item.target.inUse);
+          if (takesOver) onClose();
+          if (firstAway || (!takesOver && !openRef.current)) onNotice?.(notice);
+          return;
+        }
+        // Close before the new data folder's settings load, so its theme and
+        // language never flash in this window.
+        if (openRef.current) onClose();
+        onNotice?.(notice);
         if (switched) await adoptDataFolder();
-        setConfirmOpen(false);
-        setStagedDeletes(EMPTY_STAGED);
-        list.reload();
-        const started = enqueueDataFolderDelete(toDelete);
-        const takesOver = started && toDelete.some((item) => item.target.inUse);
-        if (takesOver) onClose();
-        if (firstAway || (!takesOver && !openRef.current)) onNotice?.(notice);
-        return;
-      }
-      // Close before the new data folder's settings load, so its theme and
-      // language never flash in this window.
-      if (openRef.current) onClose();
-      onNotice?.(notice);
-      if (switched) await adoptDataFolder();
-    });
+      },
+    );
   };
 
   // A running export explains its own hold, so the activity notice waits until it ends.
@@ -412,7 +407,7 @@ export function DataFolderModal({
           onExportPanelChange={setExportOpen}
           exportControls={exportControls}
           exportDestination={exportDestination}
-          onOpenNow={openNow}
+          onSelectSession={list.selectSession}
           stagedDeletes={stagedDeletes}
           onStageDelete={stageDelete}
           onUnstageDelete={unstageDelete}

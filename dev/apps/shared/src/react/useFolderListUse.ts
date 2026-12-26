@@ -1,4 +1,6 @@
-import { useCallback } from "react";
+import type { SessionPick } from "../services/folder-lists/FolderListService";
+import { FolderSessionDraft } from "./useFolderSessionDraft";
+import { useContext, useCallback, useEffect, useRef, useState } from "react";
 import {
   folderWorks,
   listUse,
@@ -41,6 +43,11 @@ export interface FolderListUse<F extends string, A extends string> {
   openIn: (path: string) => readonly string[];
   /** The choice in use now; `null` while a check runs, or no folder works. */
   used: Choice<F> | null;
+  pendingSession: Choice<F> | null;
+  sessionOnly: boolean;
+  sessionFailed: boolean;
+  preserveSession?: (next: DeviceGroups<F>, restored: boolean) => void;
+  selectSession?: (choice: Choice<F>) => void;
   /** The app's choice in use, behind As System settings. */
   appUsed: Choice<A> | null;
 }
@@ -63,23 +70,68 @@ export function useFolderListUse<F extends string, A extends string = never>({
   app = { groups: NO_GROUPS, policy: NO_CHOICES },
 }: UseFolderListUseOptions<F, A>): FolderListUse<F, A> {
   const hereId = here?.id ?? null;
+  const draft = useContext(FolderSessionDraft);
   const own = useRowStatuses(service, list, rowsHere(groups, hereId), vaultId);
   const behind = useRowStatuses(service, list, rowsHere(app.groups, hereId), null);
-  const appUse = listUse(
-    orderHere(app.groups, hereId, app.policy),
-    rowsHere(app.groups, hereId),
-    (path) => folderWorks(behind.get(path), user),
+  const inherited = useSessionOrder(service, list, null, app, hereId, app.policy !== NO_CHOICES);
+  const current = useSessionOrder(
+    service,
+    list,
+    vaultId,
+    { groups, policy },
+    hereId,
+    app.policy === NO_CHOICES || vaultId !== null,
+  );
+  const appUse = listUse(inherited.order, rowsHere(app.groups, hereId), (path) =>
+    folderWorks(behind.get(path), user),
   );
   const use = listUse(
-    orderHere(groups, hereId, policy),
+    current.order,
     rowsHere(groups, hereId),
     (path) => folderWorks(own.get(path), user),
     appUse,
   );
+  const entry = draft?.entries[list];
+  const kept = current.order.find((c) => c === entry?.retained);
+  const used = kept ?? found(use);
+  const session = service.session;
+  const editable = draft && session && (app.policy === NO_CHOICES || vaultId !== null);
   return {
     statusOf: (path) => own.get(path.trim()),
     openIn: (path) => own.get(path.trim())?.details?.openVaults ?? [],
-    used: found(use),
+    sessionOnly: kept !== undefined || (used !== null && used === current.preferred),
+    sessionFailed: current.failed || inherited.failed,
+    pendingSession: current.order.find((c) => c === entry?.pick.choice && c !== kept) ?? null,
+    preserveSession: editable
+      ? (next, restored) => {
+          const retained = kept ?? used ?? current.order[0];
+          const choice = entry?.pick.choice ?? retained;
+          if (choice === undefined || (restored && choice === retained)) {
+            draft.stage(list, undefined);
+            return;
+          }
+          const path = rowsHere(next, hereId).find((row) => row.number === choice)?.path ?? null;
+          draft.stage(list, {
+            session,
+            retained: restored ? undefined : retained,
+            pick: { choice, path, order: orderHere(next, hereId, policy) },
+          });
+        }
+      : undefined,
+    selectSession: editable
+      ? (choice) => {
+          if (choice === (entry?.pick.choice ?? used)) return;
+          const target = choice === used ? kept : choice;
+          if (target === undefined || (kept === undefined && target === current.order[0])) {
+            draft.stage(list, undefined);
+            return;
+          }
+          const path = rowsHere(groups, hereId).find((row) => row.number === target)?.path ?? null;
+          const order = orderHere(groups, hereId, policy);
+          draft.stage(list, { session, retained: kept, pick: { choice: target, path, order } });
+        }
+      : undefined,
+    used,
     appUsed: found(appUse),
   };
 }
@@ -106,4 +158,48 @@ function useRowStatuses(
     rows.map((row) => row.path),
     check,
   ).statuses;
+}
+
+function useSessionOrder<F extends string>(
+  service: FolderListService,
+  list: FolderStatusList,
+  vault: string | null,
+  { groups, policy }: ListOfDevices<F>,
+  hereId: string | null,
+  enabled: boolean,
+) {
+  const [pick, setPick] = useState<SessionPick | null>(null);
+  const [failed, setFailed] = useState(false);
+  const generation = useRef(0);
+  const session = enabled ? service.session : undefined;
+  useEffect(() => {
+    const token = ++generation.current;
+    setPick(null);
+    setFailed(false);
+    void session?.(list, vault)
+      .then((value) => {
+        if (token === generation.current) setPick(value);
+      })
+      .catch(() => {
+        if (token === generation.current) setFailed(true);
+      });
+    return () => {
+      generation.current++;
+    };
+  }, [list, vault, session]);
+  const order = orderHere(groups, hereId, policy);
+  const path = (choice: string | number) =>
+    rowsHere(groups, hereId).find((row) => row.number === choice)?.path ?? null;
+  const preferred =
+    pick &&
+    pick.order.length === order.length &&
+    order.every((c, i) => c === pick.order[i]) &&
+    pick.path === path(pick.choice)
+      ? order.find((c) => c === pick.choice)
+      : undefined;
+  return {
+    preferred,
+    order: preferred === undefined ? order : [preferred, ...order.filter((c) => c !== preferred)],
+    failed,
+  };
 }

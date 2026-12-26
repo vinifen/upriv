@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   deviceName,
   rowLabel,
@@ -97,6 +97,12 @@ export interface FolderListProps<F extends string> {
   choiceBadge?: (choice: Choice<F>) => ReactNode;
   /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
   choiceFooter?: (choice: Choice<F>) => ReactNode;
+  sessionOnly?: boolean;
+  pendingSession?: Choice<F> | null;
+  sessionFailed?: boolean;
+  canSelectSession?: (choice: Choice<F>) => boolean;
+  onReorder?: (next: DeviceGroups<F>, restored: boolean) => void;
+  onSession?: (choice: Choice<F>) => void;
   /** Extra ⋯ menu items for this device's choices, after the list's own. */
   choiceActions?: (choice: Choice<F>) => DropdownMenuItem[];
   /** Choice currently showing the caller's inline panel under its card (`null` when none). */
@@ -109,7 +115,7 @@ export interface FolderListProps<F extends string> {
   pickFolder: (initial?: string) => Promise<string | null>;
   /** A picked folder that is a fixed choice's own folder puts that choice first. */
   pickedChoice?: (picked: string) => F | null;
-  onChange: (groups: DeviceGroups<F>) => void;
+  onChange: (groups: DeviceGroups<F>, moving?: boolean) => void;
 }
 
 /** Opens the storage picker on `initial`, then hands the folder picked to `apply`. */
@@ -161,6 +167,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     confirmRemove: props.confirmRemove,
     otherPanelOpen: openChoicePanel !== null,
     onPanelOpen: onRowPanelOpen,
+    onReorder: props.onReorder,
     onChange,
   });
   const unlisted = fixed.find((option) => option.choice === editor.unlisted) ?? null;
@@ -184,27 +191,27 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     });
   };
 
-  const moveItems = (card: FolderListCard<F>): DropdownMenuItem[] =>
-    card.first && card.last
-      ? []
-      : [
-          {
-            id: "up",
-            label: t("folder_list.action.move_up"),
-            icon: "arrow-up",
-            disabled: locked || card.blocked !== null || card.first,
-            description: card.blocked ?? undefined,
-            onSelect: () => editor.move(card.choice, -1),
-          },
-          {
-            id: "down",
-            label: t("folder_list.action.move_down"),
-            icon: "arrow-down",
-            disabled: locked || card.blocked !== null || card.last,
-            description: card.blocked ?? undefined,
-            onSelect: () => editor.move(card.choice, 1),
-          },
-        ];
+  const moveItems = (card: FolderListCard<F>): DropdownMenuItem[] => {
+    if (card.first && card.last) return [];
+    const items: DropdownMenuItem[] = [];
+    items.push({
+      id: "up",
+      label: t("folder_list.action.move_up"),
+      icon: "arrow-up",
+      disabled: locked || card.blocked !== null || card.first,
+      description: card.blocked ?? undefined,
+      onSelect: () => editor.move(card.choice, -1),
+    });
+    items.push({
+      id: "down",
+      label: t("folder_list.action.move_down"),
+      icon: "arrow-down",
+      disabled: locked || card.blocked !== null || card.last,
+      description: card.blocked ?? undefined,
+      onSelect: () => editor.move(card.choice, 1),
+    });
+    return items;
+  };
 
   const rowItems = (card: FolderListCard<F>, row: FolderRow): DropdownMenuItem[] => {
     const { held, blocked } = card;
@@ -259,6 +266,14 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 
   return (
     <View style={styles.list}>
+      {props.sessionFailed ? (
+        <Text
+          accessibilityRole="alert"
+          style={[typography.caption, { color: colors.onErrorContainer }]}
+        >
+          {t("folder_list.session_failed")}
+        </Text>
+      ) : null}
       {!here ? (
         <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
           {t("folder_list.device_unknown")}
@@ -414,20 +429,67 @@ function ChoiceCard<F extends string>({
   const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
   const shown = row ? shownPath(row.path) : null;
   const used = list.used === choice;
+  const selected = (list.pendingSession ?? list.used) === choice;
+  const sessionHint =
+    selected && !card.first && (list.pendingSession === choice || list.sessionOnly)
+      ? t("folder_list.session_only")
+      : undefined;
   const footer = list.choiceFooter?.(choice) ?? null;
-  const menu = [...items, ...(list.choiceActions?.(choice) ?? [])];
+  const menu: DropdownMenuItem[] = [];
+  if (!card.first)
+    menu.push({
+      id: "use_always",
+      icon: "star",
+      label: t("folder_list.action.use_always"),
+      disabled: !card.canLead,
+      onSelect: () => editor.lead(choice),
+    });
+  const { onSession } = list;
+  const target = selected ? editor.cards.find((item) => item.first) : card;
+  const action =
+    onSession &&
+    target &&
+    target.canLead &&
+    !target.problem &&
+    target.canSelect &&
+    (list.canSelectSession?.(target.choice) ?? true)
+      ? () => onSession(target.choice)
+      : undefined;
+  const select = selected ? undefined : action;
+  const selectLabel = t("folder_list.action.select");
+  if (onSession && (!selected || !card.first)) {
+    menu.push({
+      id: selected ? "deselect" : "select",
+      label: selected ? t("folder_list.action.deselect") : selectLabel,
+      icon: selected ? "close" : "check",
+      disabled: !action,
+      onSelect: () => action?.(),
+    });
+  }
+  menu.push(...items, ...(list.choiceActions?.(choice) ?? []));
+  const label = select ? `${selectLabel}: ${title}` : undefined;
   const attention = problem !== null || (card.first && list.firstAttention === true);
   return (
-    <View style={rowCardStyle(colors, used, attention, locked)}>
+    <View style={rowCardStyle(colors, selected, attention, locked)}>
       <View style={styles.top}>
-        <View style={[styles.choice, styles.fill]}>
+        <Pressable
+          style={[styles.choice, styles.fill]}
+          disabled={!select}
+          onPress={select}
+          accessibilityState={{ selected, disabled: !select }}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          accessibilityHint={sessionHint}
+        >
           <PlaceMark place={card.place} />
           <RowText
             title={title}
             badges={
               <>
                 {used ? <ListBadge kind={usedBadge} /> : null}
-                {list.markUnsaved !== false && card.unsaved ? <ListBadge kind="unsaved" /> : null}
+                {list.pendingSession === choice || (list.markUnsaved !== false && card.unsaved) ? (
+                  <ListBadge kind="unsaved" />
+                ) : null}
                 {list.choiceBadge?.(choice)}
               </>
             }
@@ -448,21 +510,20 @@ function ChoiceCard<F extends string>({
             ) : (
               option?.status
             )}
+            {sessionHint ? (
+              <Text
+                style={[
+                  typography.caption,
+                  { marginTop: spacing.xs, color: colors.onSurfaceVariant },
+                ]}
+              >
+                {sessionHint}
+              </Text>
+            ) : null}
           </RowText>
-        </View>
+        </Pressable>
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </View>
-      {card.first ? null : (
-        <Button
-          label={t("folder_list.action.use_always")}
-          accessibilityLabel={`${t("folder_list.action.use_always")}: ${title}`}
-          size="sm"
-          variant="ghost"
-          disabled={!card.canLead}
-          onPress={() => editor.lead(choice)}
-          style={[styles.end, styles.below]}
-        />
-      )}
       {row && !problem && (card.startsOver || list.folderGone?.(row.path)) ? (
         <StartOver
           marked={card.startsOver}
@@ -584,5 +645,4 @@ const styles = StyleSheet.create({
   firstFooter: { paddingTop: spacing.md, gap: spacing.sm },
   choiceFooter: { paddingTop: spacing.md },
   end: { alignSelf: "flex-end" },
-  below: { marginTop: spacing.sm },
 });

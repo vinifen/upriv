@@ -246,3 +246,5 @@ export type { CoreJob } from "./useCoreJob";
 export { useBackupMoveJob, type BackupMoveJob, type BackupMoveJobEvents } from "./useBackupMoveJob";
 export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep";
 export { useBackupScopeOptions } from "./useBackupPreview";
+
+export { FolderSessionDraft, useFolderSessionDraft } from "./useFolderSessionDraft";

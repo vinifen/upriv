@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { FolderSessionDraft } from "./useFolderSessionDraft";
+import { useContext, useEffect, useState } from "react";
 import {
   addOptional,
   addRow,
@@ -6,6 +7,7 @@ import {
   groupHere,
   hasOtherDevices,
   moveChoice,
+  orderHere,
   putFirst,
   removeOptional,
   removeRow,
@@ -50,7 +52,8 @@ export interface UseFolderListEditorOptions<F extends string> {
   otherPanelOpen: boolean;
   /** The list's own panel opens, so the caller's closes. */
   onPanelOpen?: () => void;
-  onChange: (groups: DeviceGroups<F>) => void;
+  onReorder?: (next: DeviceGroups<F>, restored: boolean) => void;
+  onChange: (groups: DeviceGroups<F>, moving?: boolean) => void;
 }
 
 /** One choice of this device, as its card shows it. */
@@ -66,7 +69,7 @@ export interface FolderListCard<F extends string> {
   last: boolean;
   /** Why core would refuse the row; `null` when it would not. */
   problem: RowProblem | null;
-  /** A save would write the row. */
+  /** The choice has unsaved fields or a different position. */
   unsaved: boolean;
   held: boolean;
   blocked: string | null;
@@ -74,6 +77,7 @@ export interface FolderListCard<F extends string> {
   startsOver: boolean;
   /** Use always may put it first. */
   canLead: boolean;
+  canSelect: boolean;
 }
 
 /** The list's own panel in a row's card: its fields, or the question of its removal. */
@@ -101,8 +105,15 @@ export function useFolderListEditor<F extends string>({
   confirmRemove,
   otherPanelOpen,
   onPanelOpen,
-  onChange,
+  onReorder,
+  onChange: update,
 }: UseFolderListEditorOptions<F>) {
+  const session = useContext(FolderSessionDraft);
+  const onChange = (next: DeviceGroups<F>) => {
+    if (policy.kind !== "data_folder" && session?.entries[policy.kind])
+      session.stage(policy.kind, undefined);
+    update(next);
+  };
   const [panel, setPanel] = useState<RowPanel | null>(null);
   const hereId = here?.id ?? null;
   const savedHere = hereId ? saved[hereId] : undefined;
@@ -116,9 +127,13 @@ export function useFolderListEditor<F extends string>({
     ? rowProblems(savedHere, group, policy, fixedFolders, landsAt)
     : new Map<number, RowProblem>();
   const order = group?.order ?? policy.fixed.filter((choice) => choice !== policy.optional);
+  const savedOrder = orderHere(saved, hereId, policy);
+  const sameChoices =
+    savedOrder.length === order.length && order.every((choice) => savedOrder.includes(choice));
   const cards = displayChoices(savedHere, { order, rows: group?.rows ?? [] }).map(
     ({ choice, row, removed }): FolderListCard<F> => {
       const place = removed ? null : order.indexOf(choice) + 1;
+      const edited = row !== null && rowUnsaved(savedHere, row);
       const blocked = row ? (rowEditBlocked?.(row) ?? null) : null;
       return {
         choice,
@@ -128,10 +143,11 @@ export function useFolderListEditor<F extends string>({
         first: place === 1,
         last: place === order.length,
         problem: row && !removed ? (problems.get(row.number) ?? null) : null,
-        unsaved: row !== null && !removed && rowUnsaved(savedHere, row),
+        unsaved: place !== null && (edited || savedOrder[place - 1] !== choice),
         held: row !== null && (rowInUse?.(row) ?? false),
         blocked,
         startsOver: row !== null && (group?.start_over?.includes(row.number) ?? false),
+        canSelect: sameChoices && !removed && !edited,
         canLead: !locked && blocked === null && !(choiceDisabled?.(choice) ?? false),
       };
     },
@@ -177,7 +193,15 @@ export function useFolderListEditor<F extends string>({
       if (here && !locked) onChange(putFirst(groups, here, choice, policy));
     },
     move: (choice: Choice<F>, by: -1 | 1) => {
-      if (here && !locked) onChange(moveChoice(groups, here, choice, by, policy));
+      if (!here || locked) return;
+      const next = moveChoice(groups, here, choice, by, policy);
+      if (!onReorder) return update(next, true);
+      const moved = orderHere(next, hereId, policy);
+      onReorder(
+        next,
+        moved.length === savedOrder.length && moved.every((c, i) => c === savedOrder[i]),
+      );
+      update(next);
     },
     /** Remove from the list, asking first when the caller has a question for the row. */
     requestRemove: (row: FolderRow) => {

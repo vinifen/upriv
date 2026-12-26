@@ -99,10 +99,19 @@ describe("dataFolderGate", () => {
     ).toEqual([{ key: "modal.data_folder.apply_confirm_note.create_folder", params: { folder } }]);
   });
 
-  it("says which data folder Apply opens; Setup always opens one", () => {
+  it("applies a valid folder directly and confirms a cloud folder", () => {
     const valid = { switching: true, status: ok("valid"), folder: "/mnt/usb/Upriv" };
     expect(dataFolderGate(valid)).toEqual(DATA_FOLDER_CHOICE_GATE_IDLE);
-    expect(dataFolderGate({ ...valid, primaryAction: "apply" })).toEqual({
+    expect(dataFolderGate({ ...valid, primaryAction: "apply" })).toEqual(
+      DATA_FOLDER_CHOICE_GATE_IDLE,
+    );
+    expect(
+      dataFolderGate({
+        ...valid,
+        status: { ...valid.status, class: "cloud" },
+        primaryAction: "apply",
+      }),
+    ).toEqual({
       blocksPrimary: false,
       attention: false,
       confirmNotes: [

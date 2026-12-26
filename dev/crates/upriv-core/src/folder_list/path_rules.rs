@@ -16,7 +16,7 @@ pub const SHARED_BACKUPS_CONTAINER: &str = "upriv-backups";
 
 /// Which list a row belongs to: each keeps out of the folders Upriv makes
 /// for the others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ListKind {
     DataFolder,
     Unlocked,

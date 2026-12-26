@@ -2,11 +2,11 @@
  * The primary action of Setup (Continue) and of the Data folder window
  * (Apply): what the first data folder of the list still needs before it may
  * run, read from that folder's status (`folder_status` of the data folder
- * list). Disk changes happen only on confirm, in one `data_folder_apply`.
+ * list). Apply confirms warnings and deletions before one `data_folder_apply`.
  */
 
 import type { I18nKey } from "../../i18n/catalog";
-import { isAway, type DataFolderStatus } from "../folder-lists";
+import { dataFolderVolumeWarning, isAway, type DataFolderStatus } from "../folder-lists";
 
 /** Continue (Setup) vs Apply (Data folder window). */
 export type DataFolderConfirmAction = "continue" | "apply";
@@ -95,8 +95,7 @@ export function dataFolderGate(args: {
     case "empty":
       return noted(status.lands?.newFolder ? notes.newFolder : notes.inFolder, folder);
     default:
-      // Setup always opens one; Apply says so, since a change of order may.
-      return primaryAction === "apply"
+      return primaryAction === "apply" && dataFolderVolumeWarning(status)
         ? noted("modal.data_folder.apply_confirm_note.open", folder)
         : DATA_FOLDER_CHOICE_GATE_IDLE;
   }

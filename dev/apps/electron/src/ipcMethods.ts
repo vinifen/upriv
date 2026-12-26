@@ -22,6 +22,7 @@ export const ELECTRON_IPC_METHODS = [
   "device_rename",
   "folder_path_preview",
   "folder_status",
+  "folder_session",
   "app_settings_get",
   "app_settings_save",
   "log_list",

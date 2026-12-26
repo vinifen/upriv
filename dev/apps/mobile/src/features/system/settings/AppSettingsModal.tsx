@@ -1,3 +1,4 @@
+import { FolderSessionDraft, useFolderSessionDraft } from "@upriv/shared/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
@@ -128,12 +129,17 @@ export function AppSettingsModal({
   const pendingSaveRef = useRef(pendingSave);
   pendingSaveRef.current = pendingSave;
 
-  const isDirty = useMemo(
+  const sessionDraft = useFolderSessionDraft(open ? "app" : null, () => {
+    setSaveConfirmOpen(false);
+    setDiscardConfirmOpen(false);
+  });
+  const settingsDirty = useMemo(
     () =>
       Boolean(draft && !appSettingsEqual(draft, baseline ?? settings)) ||
       draftShowHiddenVaultsSession !== showHiddenVaultsSession,
     [baseline, draft, draftShowHiddenVaultsSession, settings, showHiddenVaultsSession],
   );
+  const isDirty = settingsDirty || sessionDraft.dirty;
 
   useEffect(() => {
     onDirtyChange?.(open && isDirty);
@@ -343,6 +349,8 @@ export function AppSettingsModal({
           }
         }
         if (generation !== saveBusyGen.current) return;
+        await sessionDraft.commit(null);
+        if (generation !== saveBusyGen.current) return;
         setShowHiddenVaultsSession(showHidden);
         if (openRef.current) onClose();
         const done = inSaved("modal.app_settings.saved_closed");
@@ -431,7 +439,7 @@ export function AppSettingsModal({
     </View>
   );
 
-  return (
+  const modal = (
     <Modal
       open={open}
       title={t("modal.app_settings.title")}
@@ -520,6 +528,7 @@ export function AppSettingsModal({
       </View>
     </Modal>
   );
+  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
 }
 
 function LanguageFields({

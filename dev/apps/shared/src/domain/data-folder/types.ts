@@ -81,6 +81,7 @@ export interface DataFolderListView {
   groups: DeviceGroups<DataFolderChoice>;
   /** The choice this run opened. `null` while none is in use, or the environment sets it. */
   inUse: Choice<DataFolderChoice> | null;
+  sessionOnly?: boolean;
   /** Default's folder on a computer. `null` on a phone, where Default is Documents/Upriv. */
   defaultFolder: string | null;
   /** The data folder the environment sets (`UPRIV_DATA_FOLDER`): it wins over the list. */

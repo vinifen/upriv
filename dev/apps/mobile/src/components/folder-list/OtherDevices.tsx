@@ -350,6 +350,13 @@ function OtherDevice<F extends string>({
             <View style={styles.rows}>
               {visible.map(({ choice, row, removed }) => {
                 const place = removed ? null : group.order.indexOf(choice) + 1;
+                const badge =
+                  markUnsaved &&
+                  place !== null &&
+                  (saved[id]?.order[place - 1] !== choice ||
+                    (row && rowUnsaved(saved[id], row))) ? (
+                    <ListBadge kind="unsaved" />
+                  ) : null;
                 if (!row) {
                   const title = fixedChoiceLabel(String(choice), t);
                   const items = fixedItems(choice);
@@ -363,7 +370,7 @@ function OtherDevice<F extends string>({
                       ]}
                     >
                       <PlaceMark place={place} />
-                      <RowText title={title} />
+                      <RowText title={title} badges={badge} />
                       {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                     </View>
                   );
@@ -411,11 +418,7 @@ function OtherDevice<F extends string>({
                       <PlaceMark place={place} />
                       <RowText
                         title={rowName}
-                        badges={
-                          markUnsaved && rowUnsaved(saved[id], row) ? (
-                            <ListBadge kind="unsaved" />
-                          ) : null
-                        }
+                        badges={badge}
                         folder={shown || t("folder_list.row.no_path")}
                       >
                         {accountMarker(group.system, row.path) ? (

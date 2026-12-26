@@ -319,6 +319,7 @@ export function VaultRowActions({
           onOpen={recheckOsFolder}
           trigger={
             <IconButton
+              data-row-menu-trigger
               label={t("app.menu.more")}
               {...actionBtnProps}
               disabled={controls.moreMenuBlocked && !closeNowOffered && !deleteNowOffered}

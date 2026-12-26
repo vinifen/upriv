@@ -1,5 +1,5 @@
 import { Icon } from "@/components/icons";
-import { DropdownMenu, IconButton } from "@/components/ui";
+import { DropdownMenu, IconButton, rowMenuEvents } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import type { VaultGroup, VaultListViewMode } from "@upriv/shared";
@@ -53,6 +53,7 @@ export function VaultGroupRow({
 
   return (
     <article
+      {...rowMenuEvents}
       className={[
         // Vertical pad on toggle/sides — article `py-*` leaves dead bands in large mode.
         "flex items-stretch justify-between gap-3 bg-transparent px-3 sm:pr-4",
@@ -135,7 +136,7 @@ export function VaultGroupRow({
             label={t("vault.group.open_settings")}
             align="right"
             trigger={
-              <IconButton label={t("vault.group.open_settings")} size="sm">
+              <IconButton data-row-menu-trigger label={t("vault.group.open_settings")} size="sm">
                 <Icon name="settings" size={18} />
               </IconButton>
             }

@@ -222,8 +222,8 @@ fn attach(
         );
         return Ok(AttachAnswer::Off);
     }
-    let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
-    let vault = &config.unlocked_folder;
+    let (app, selected) = session_lists(root, &config)?;
+    let vault = &selected;
     let _ = with_open_session(vault_dir, |session| {
         if unlocked_trust::prune_for_this_device(root, &mut session.index, &app, vault) {
             let _ = super::fs::commit(session);
@@ -421,8 +421,8 @@ pub(crate) fn mount_destination(
     if !DeviceSystem::current().mounts_folders() {
         return Ok(UnlockedDestination::Off);
     }
-    let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
-    let vault = &config.unlocked_folder;
+    let (app, selected) = session_lists(root, config)?;
+    let vault = &selected;
     if !encrypted_folder_on(&app, vault) {
         return Ok(UnlockedDestination::Off);
     }
@@ -797,7 +797,7 @@ pub struct UnlockedFolderInfo {
 pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<UnlockedFolderInfo> {
     let vault_dir = root.vault_dir(vault_id)?;
     let config = load_vault_config(&vault_dir)?;
-    let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
+    let (app, selected) = session_lists(root, &config)?;
     let device = this_device();
     let in_use = with_open_session(&vault_dir, |session| {
         let mount = session.mount.as_ref().map(MountedVault::mount_point);
@@ -808,15 +808,30 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
     .flatten();
     let mounted = in_use.is_some();
     let path = in_use.or_else(|| {
-        let chain = unlocked::chain(&app, &config.unlocked_folder, device);
+        let chain = unlocked::chain(&app, &selected, device);
         let first = chain.first()?;
         Some(first.vault_folder(root.root(), &config.vault.display_name))
     });
     Ok(UnlockedFolderInfo {
-        choice: unlocked::vault_choice_name(&config.unlocked_folder, device),
+        choice: unlocked::vault_choice_name(&selected, device),
         path: path.map(|path| path.display().to_string()),
         mounted,
     })
+}
+
+pub(crate) fn session_lists(
+    root: &DataFolder,
+    config: &VaultConfig,
+) -> Result<(unlocked::AppUnlockedFolders, unlocked::VaultUnlockedFolder)> {
+    let mut app = load_app_settings_at(root.root())?.settings.unlocked_folders;
+    let mut selected = config.unlocked_folder.clone();
+    crate::folder_list::session::prioritize(root.root(), None, &mut app.devices);
+    crate::folder_list::session::prioritize(
+        root.root(),
+        Some(&config.vault.id),
+        &mut selected.devices,
+    );
+    Ok((app, selected))
 }
 
 #[cfg(test)]

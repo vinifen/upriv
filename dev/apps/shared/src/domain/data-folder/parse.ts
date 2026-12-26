@@ -137,6 +137,7 @@ export function parseDataFolderList(raw: unknown): DataFolderListView {
   return {
     groups: parseDeviceGroups(list.devices, DATA_FOLDER_LIST),
     inUse: inUse && choiceOfName(inUse, DATA_FOLDER_LIST),
+    sessionOnly: record.sessionOnly === true,
     defaultFolder: typeof record.defaultFolder === "string" ? record.defaultFolder : null,
     explicit: typeof record.explicit === "string" ? record.explicit : null,
   };

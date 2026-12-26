@@ -1,5 +1,5 @@
 import { isSafContentUri, type FolderListService } from "@upriv/shared";
-import { rpcFolderStatus, rpcVaultUnlockedFolderInfo } from "@/lib/rpc";
+import { rpcFolderSession, rpcFolderStatus, rpcVaultUnlockedFolderInfo } from "@/lib/rpc";
 import { mountTree } from "./safDataFolder";
 
 /**
@@ -11,5 +11,6 @@ export const nativeFolderListService: FolderListService = {
     if (isSafContentUri(path)) mountTree(path);
     return rpcFolderStatus(list, path, vaultId);
   },
+  session: rpcFolderSession,
   unlockedFolderInfo: (vaultId) => rpcVaultUnlockedFolderInfo(vaultId),
 };
