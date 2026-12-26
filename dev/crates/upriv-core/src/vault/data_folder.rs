@@ -499,9 +499,10 @@ pub(crate) fn data_folder_target(
                         {
                             return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
                         }
-                        land_row(path)
-                            .map_err(|e| UprivError::DataFolderUnavailable(land_error_state(&e)))?
-                            .folder
+                        folder_of_saved(&Row {
+                            path: path.to_string(),
+                            ..found.clone()
+                        })?
                     }
                 };
                 (
@@ -569,6 +570,24 @@ pub(crate) fn data_folder_target(
         row_number,
         row_path,
     })
+}
+
+/// Where the data folder of `row`, a saved row that is not in use, is: where
+/// its path lands, or where the ID its `.upriv` had finds it once nothing
+/// is left there.
+fn folder_of_saved(row: &Row) -> Result<PathBuf> {
+    let landing = land_row(&row.path);
+    let holds_one = landing
+        .as_ref()
+        .is_ok_and(|landing| inspect_data_folder_at(&landing.folder) != DataFolderContent::Empty);
+    if !holds_one {
+        if let Some(found) = found_elsewhere(row, SlowDrives::Later) {
+            return Ok(found);
+        }
+    }
+    landing
+        .map(|landing| landing.folder)
+        .map_err(|error| UprivError::DataFolderUnavailable(land_error_state(&error)))
 }
 
 /// What a `data_folder_apply` asks for.
@@ -2319,6 +2338,52 @@ mod tests {
         initialize_data_folder(&saved).unwrap();
         launch();
         assert_eq!(root_now(), saved.canonicalize().unwrap());
+    }
+
+    /// Export and Delete act on the data folder the window shows, wherever its
+    /// drive is now.
+    #[test]
+    fn a_data_folder_not_in_use_is_reached_where_its_drive_is_now() {
+        let home = Home::new();
+        let drives = tempfile::tempdir().unwrap();
+        let (old, new) = (drives.path().join("old"), drives.path().join("new"));
+        let (saved, other) = (old.join("Data"), drives.path().join("other"));
+        for folder in [&saved, &other] {
+            std::fs::create_dir_all(folder).unwrap();
+            initialize_data_folder(folder).unwrap();
+        }
+        save_list(
+            home.path(),
+            vec![row(1, &saved), row(2, &other)],
+            Choice::Row(1),
+        );
+        launch();
+        apply_data_folder(&DataFolderApply {
+            open: Some(Choice::Row(2)),
+            ..request(ListChanges::default())
+        })
+        .unwrap();
+        let target = || data_folder_target(Some(1), || UprivError::DataFolderDeleteBusy);
+        assert_eq!(target().unwrap().folder, saved.canonicalize().unwrap());
+
+        std::fs::rename(&old, &new).unwrap();
+        assert!(matches!(
+            target(),
+            Err(UprivError::DataFolderUnavailable(FolderState::Missing))
+        ));
+        pretend_drive(&new);
+        let found = new.join("Data").canonicalize().unwrap();
+        // Also past the empty folder an unplugged drive leaves behind.
+        for _ in 0..2 {
+            let target = target().unwrap();
+            assert_eq!(target.folder, found);
+            assert!(!target.in_use);
+            assert_eq!(target.row_path.as_deref(), saved.to_str());
+            std::fs::create_dir_all(&saved).unwrap();
+        }
+        // Another data folder at the saved path is the row's.
+        initialize_data_folder(&saved).unwrap();
+        assert_eq!(target().unwrap().folder, saved.canonicalize().unwrap());
     }
 
     /// The empty folder an unplugged drive leaves behind is not the drive: a
