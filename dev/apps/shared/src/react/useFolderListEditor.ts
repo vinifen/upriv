@@ -13,6 +13,7 @@ import {
   rowProblems,
   rowUnsaved,
   startOver,
+  unlistedChoice,
   updateRow,
   type Choice,
   type DeviceGroups,
@@ -154,8 +155,7 @@ export function useFolderListEditor<F extends string>({
   return {
     cards,
     /** The list's optional fixed choice while it is not in the order. */
-    unlisted:
-      policy.optional !== undefined && !order.includes(policy.optional) ? policy.optional : null,
+    unlisted: unlistedChoice(order, policy),
     /** Another device has a group in the list, saved or in the draft. */
     showDevices: hasOtherDevices({ ...saved, ...groups }, hereId),
     isEditing: (number: number) => isOpen("edit", number),

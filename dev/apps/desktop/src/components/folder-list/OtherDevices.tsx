@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import {
   accountMarker,
+  addOptional,
   appendRow,
   choiceLabel,
   deviceName,
@@ -21,6 +22,7 @@ import {
   rowLabel,
   rowProblems,
   rowUnsaved,
+  unlistedChoice,
   updateRow,
   type Choice,
   type DeviceGroup,
@@ -46,9 +48,10 @@ import { RowEditor } from "./RowEditor";
  * place and removes it. Opened, a device shows its choices in the order it
  * tries them, each with its ⋯ menu: moves, Copy path, and text edits checked
  * against that device's own system. No status: only that device can check
- * its folders. A removed row, and a removed device, stay marked until Save,
- * with Undo; Remove device takes only this list's setting for it, and that
- * device keeps working with the list's own order.
+ * its folders. A choice its list leaves out waits below them, with Add to the
+ * list. A removed row, and a removed device, stay marked until Save, with
+ * Undo; Remove device takes only this list's setting for it, and that device
+ * keeps working with the list's own order.
  */
 export function OtherDevices<F extends string>({
   policy,
@@ -170,6 +173,7 @@ function OtherDevice<F extends string>({
   const phone = isPhoneSystem(group.system);
   const visible = displayChoices(saved[id], group);
   const problems = rowProblems(saved[id], group, policy);
+  const unlisted = unlistedChoice(group.order, policy);
 
   const deviceItems: DropdownMenuItem[] = [
     ...(rename.canEdit
@@ -410,6 +414,22 @@ function OtherDevice<F extends string>({
               );
             })}
           </ol>
+          {unlisted ? (
+            <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-dashed border-outline-variant p-2.5">
+              <PlaceMark place={null} />
+              <RowText
+                title={fixedChoiceLabel(unlisted, t)}
+                description={t("folder_list.choice.not_listed")}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onChange(addOptional(groups, device, policy))}
+              >
+                {t("folder_list.action.add_choice")}
+              </Button>
+            </div>
+          ) : null}
           {phone ? (
             <p className="pt-2.5 text-xs leading-relaxed text-on-surface-variant">
               {t("folder_list.phone_typed_hint")}

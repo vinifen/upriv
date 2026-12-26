@@ -64,6 +64,7 @@ export {
   restoreGroup,
   restoreRow,
   startOver,
+  unlistedChoice,
   updateRow,
 } from "./edits";
 export type { DisplayChoice, HereDevice, OtherGroup } from "./edits";

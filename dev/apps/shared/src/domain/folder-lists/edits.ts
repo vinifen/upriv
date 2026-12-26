@@ -238,6 +238,14 @@ export function putFirst<F extends string>(
   return withGroup(groups, here.id, { ...group, order }, policy);
 }
 
+/** The list's optional fixed choice while `order` leaves it out; `null` otherwise. */
+export function unlistedChoice<F extends string>(
+  order: readonly Choice<F>[],
+  { optional }: FolderListPolicy<F>,
+): F | null {
+  return optional !== undefined && !order.includes(optional) ? optional : null;
+}
+
 /** Put the list's optional fixed choice in the order, after every other: Upriv may use it. */
 export function addOptional<F extends string>(
   groups: DeviceGroups<F>,
@@ -245,9 +253,9 @@ export function addOptional<F extends string>(
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
   const group = groupHere(groups, here, policy);
-  const { optional } = policy;
-  if (optional === undefined || group.order.includes(optional)) return groups;
-  return withGroup(groups, here.id, { ...group, order: [...group.order, optional] }, policy);
+  const unlisted = unlistedChoice(group.order, policy);
+  if (unlisted === null) return groups;
+  return withGroup(groups, here.id, { ...group, order: [...group.order, unlisted] }, policy);
 }
 
 /** Take the list's optional fixed choice out of the order: Upriv stops using it. */

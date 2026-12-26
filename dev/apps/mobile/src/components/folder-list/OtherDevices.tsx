@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   accountMarker,
+  addOptional,
   appendRow,
   choiceLabel,
   deviceName,
@@ -21,6 +22,7 @@ import {
   rowLabel,
   rowProblems,
   rowUnsaved,
+  unlistedChoice,
   updateRow,
   type Choice,
   type DeviceGroup,
@@ -48,9 +50,10 @@ import { shownPath } from "./shownPath";
  * card's ⋯ menu renames the device in place and removes it. Opened, a device
  * shows its choices in the order it tries them, each with its ⋯ menu: moves,
  * Copy path for a computer's folder, and text edits checked against that
- * device's own system. A removed row, and a removed device, stay marked
- * until Save, with Undo; Remove device takes only this list's setting for
- * it, and that device keeps working with the list's own order.
+ * device's own system. A choice its list leaves out waits below them, with
+ * Add to the list. A removed row, and a removed device, stay marked until
+ * Save, with Undo; Remove device takes only this list's setting for it, and
+ * that device keeps working with the list's own order.
  */
 export function OtherDevices<F extends string>({
   policy,
@@ -199,6 +202,7 @@ function OtherDevice<F extends string>({
       ? t("folder_list.first_there", { choice: choiceLabel(group.order[0], group, t) })
       : t("folder_list.empty_there");
   const problems = rowProblems(saved[id], group, policy);
+  const unlisted = unlistedChoice(group.order, policy);
   const divider = { borderTopColor: colors.outlineVariant };
 
   const deviceItems: DropdownMenuItem[] = [
@@ -468,6 +472,31 @@ function OtherDevice<F extends string>({
               {t("folder_list.device_no_folders")}
             </Text>
           )}
+          {unlisted ? (
+            <View
+              style={[
+                styles.row,
+                styles.removed,
+                styles.unlisted,
+                { borderColor: colors.outlineVariant },
+              ]}
+            >
+              <View style={styles.top}>
+                <PlaceMark place={null} />
+                <RowText
+                  title={fixedChoiceLabel(unlisted, t)}
+                  description={t("folder_list.choice.not_listed")}
+                />
+              </View>
+              <Button
+                label={t("folder_list.action.add_choice")}
+                size="sm"
+                variant="secondary"
+                onPress={() => onChange(addOptional(groups, device, policy))}
+                style={styles.end}
+              />
+            </View>
+          ) : null}
           {phone ? (
             <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
               {t("folder_list.phone_typed_hint")}
@@ -532,6 +561,8 @@ const styles = StyleSheet.create({
   // A row card inside the device's card (desktop `p-2.5`).
   row: { borderRadius: radii.sm, padding: 10 },
   top: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  unlisted: { gap: spacing.sm, marginBottom: spacing.sm },
+  end: { alignSelf: "flex-end" },
   footer: {
     flexDirection: "row",
     flexWrap: "wrap",

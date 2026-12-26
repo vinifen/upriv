@@ -547,6 +547,40 @@ describe("OtherDevices", () => {
     expect(screen.getByText("Drive")).toBeDefined();
   });
 
+  it("puts back a choice taken off another device's list", () => {
+    const saved: DeviceGroups<AppUnlockedChoice> = {
+      [DESK]: {
+        system: "windows",
+        order: ["beside_data_folder"],
+        next_number: 1,
+        rows: [],
+      },
+    };
+    function Unlocked() {
+      const [groups, setGroups] = useState(saved);
+      return createElement(FolderList<AppUnlockedChoice>, {
+        label: "Unlocked folders",
+        policy: APP_UNLOCKED_LIST,
+        groups,
+        saved,
+        here: HERE,
+        fixed: [],
+        pickFolder: async () => null,
+        onChange: setGroups,
+      });
+    }
+    render(createElement(Unlocked));
+    expand(/bbbbb/);
+    const beside = "folder_list.choice.beside_data_folder";
+    expect(screen.queryByText("folder_list.choice.not_listed")).toBeNull();
+    choose(beside, "folder_list.action.stop_using");
+    expect(screen.getByText("folder_list.device_no_folders")).toBeDefined();
+    expect(screen.getByText("folder_list.choice.not_listed")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add_choice" }));
+    expect(screen.queryByText("folder_list.choice.not_listed")).toBeNull();
+    expect(screen.getByRole("button", { name: `action.row_options ${beside}` })).toBeDefined();
+  });
+
   it("keeps Remove device under More options once the card also renames it", () => {
     render(
       createElement(DeviceNamesProvider, {
