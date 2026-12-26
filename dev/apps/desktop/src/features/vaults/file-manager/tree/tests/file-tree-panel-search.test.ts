@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createElement, useReducer } from "react";
+import { createElement, useLayoutEffect, useReducer } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createDefaultWorkspaceState,
@@ -45,10 +45,20 @@ let latest = createDefaultWorkspaceState();
 /** The file the layout would save right now. */
 const savedLayout = () => serializeWorkspaceSnapshot(workspaceSnapshotFromState(latest));
 
-function Panel({ workspace: initial }: { workspace: VaultWorkspaceState }) {
+interface PanelProps {
+  workspace: VaultWorkspaceState;
+  /** Open the search as soon as the panel is on screen, before its effects ran. */
+  openAtOnce?: boolean;
+}
+
+function Panel({ workspace: initial, openAtOnce = false }: PanelProps) {
   const [workspace, dispatch] = useReducer(vaultWorkspaceReducer, initial);
   latest = workspace;
   const explorerSearch = useExplorerSearch(workspace, dispatch);
+  const { show } = explorerSearch;
+  useLayoutEffect(() => {
+    if (openAtOnce) show(true);
+  }, [openAtOnce, show]);
   const explorerProblems = useExplorerProblems(
     FS,
     "notes",
@@ -175,6 +185,20 @@ describe("FileTreePanel search", () => {
     await renderPanel();
     fireEvent.click(toggle());
     expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("is ready to type when opened the moment the explorer appears", async () => {
+    render(
+      createElement(I18nProvider, {
+        locale: "en",
+        children: createElement(Panel, {
+          workspace: createDefaultWorkspaceState(),
+          openAtOnce: true,
+        }),
+      }),
+    );
+    await waitFor(() => expect(field()).not.toBeNull());
     expect(document.activeElement).toBe(field());
   });
 

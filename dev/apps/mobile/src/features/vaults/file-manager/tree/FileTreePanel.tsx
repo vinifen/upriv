@@ -266,8 +266,9 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const { focusRef: searchFocusRef, focusTick: searchFocusTick } = fm.explorerSearch;
   // Also on mount: the empty editor's Find files shows a hidden explorer with its bar open.
   useEffect(() => {
-    if (searchOpen && searchFocusRef.current) searchInputRef.current?.focus();
+    if (!searchOpen || !searchFocusRef.current) return;
     searchFocusRef.current = false;
+    searchInputRef.current?.focus();
   }, [searchFocusRef, searchFocusTick, searchOpen]);
 
   // A new file is named in its own row, so it stays in the results whatever its name.

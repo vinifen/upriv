@@ -1063,8 +1063,9 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
   const { focusRef: searchFocusRef, focusTick: searchFocusTick } = fm.explorerSearch;
   // Also on mount: the empty editor's Find files shows a hidden explorer with its bar open.
   useEffect(() => {
-    if (searchOpen && searchFocusRef.current) searchInputRef.current?.focus();
+    if (!searchOpen || !searchFocusRef.current) return;
     searchFocusRef.current = false;
+    searchInputRef.current?.focus();
   }, [searchFocusRef, searchFocusTick, searchOpen]);
   const extent = `${splitPercent}%`;
   const paneStyle: CSSProperties = {
