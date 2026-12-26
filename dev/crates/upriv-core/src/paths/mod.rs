@@ -274,6 +274,26 @@ pub(crate) fn sync_dir_durable(path: &Path) -> Result<()> {
     sync_handle(&file)
 }
 
+/// On FAT and exFAT, flush the file just renamed to `path` once more.
+///
+/// The Linux FAT driver writes the size and the first cluster of a renamed
+/// file into its new folder entry only when that file is written back, about
+/// 30 seconds later, and a flush of the folder does not bring it forward.
+/// Until then the entry on the drive describes the file it replaced, whose
+/// clusters are free already, so a drive unplugged after a finished write
+/// would hold neither.
+#[cfg(target_os = "linux")]
+fn flush_renamed_on_fat(path: &Path) -> Result<()> {
+    if crate::host_fs::is_bridge_path(path) {
+        return Ok(());
+    }
+    let file = open_nofollow(path, NofollowMode::Read)?;
+    if file.as_local().is_some_and(crate::folder_probe::is_on_fat) {
+        sync_file_durable(path)?;
+    }
+    Ok(())
+}
+
 fn sync_handle(file: &crate::host_fs::File) -> Result<()> {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
@@ -305,7 +325,8 @@ pub(crate) enum AtomicWriteError {
     /// power cut may still bring the previous file back. The flush is not
     /// tried again: after a failed `fsync` a second one can report success
     /// for data that never reached the disk. Writing the file again is the
-    /// way back. Only Unix flushes a folder, so only Unix reports it.
+    /// way back. On FAT the file itself is flushed after the rename too, and
+    /// counts the same. Only Unix flushes either, so only Unix reports it.
     #[cfg_attr(not(any(unix, test)), allow(dead_code))]
     Unflushed(UprivError),
 }
@@ -692,6 +713,8 @@ fn write_bytes_atomic_placing(
     }
     // The file body is durable before the rename. The directory entry is not,
     // until the parent is synced, so a failure here is reported, not ignored.
+    #[cfg(target_os = "linux")]
+    flush_renamed_on_fat(path).map_err(AtomicWriteError::Unflushed)?;
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
         sync_dir_durable(parent).map_err(AtomicWriteError::Unflushed)?;
@@ -1218,6 +1241,28 @@ pub(crate) fn quarantine_corrupt_file(
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
+
+    /// The file goes to the drive again under its new name there: a rename
+    /// alone leaves the folder entry describing the file it replaced.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_write_on_fat_flushes_the_file_again_after_its_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        write_bytes_atomic(&path, b"first").unwrap();
+
+        fail_file_flushes(1);
+        write_bytes_atomic_reporting(&path, b"second").unwrap();
+        assert!(take_failed_file_flush(), "no other drive needs that flush");
+
+        fail_file_flushes(1);
+        let written =
+            crate::folder_probe::as_on_fat(|| write_bytes_atomic_reporting(&path, b"third"));
+        assert!(matches!(written, Err(AtomicWriteError::Unflushed(_))));
+        assert_eq!(std::fs::read(&path).unwrap(), b"third");
+        crate::folder_probe::as_on_fat(|| write_bytes_atomic(&path, b"fourth")).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"fourth");
+    }
 
     use crate::test_support::{data_folder_with, VaultSpec};
 

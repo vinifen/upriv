@@ -382,10 +382,29 @@ pub(crate) fn is_on_fat(file: &std::fs::File) -> bool {
     use std::os::fd::AsRawFd;
     /// `EXFAT_SUPER_MAGIC`.
     const EXFAT_MAGIC: i64 = 0x2011_bab0;
+    #[cfg(test)]
+    if ON_FAT.with(std::cell::Cell::get) {
+        return true;
+    }
     // SAFETY: the descriptor is open for the life of `file`, and the call
     // writes `st`.
     let magic = file_system_magic(|st| unsafe { libc::fstatfs(file.as_raw_fd(), st) });
     matches!(magic, Some(FAT_MAGIC | EXFAT_MAGIC))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// [`is_on_fat`] answers yes on this thread.
+    static ON_FAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `work` with every file of this thread's taken as on FAT.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn as_on_fat<T>(work: impl FnOnce() -> T) -> T {
+    ON_FAT.with(|on| on.set(true));
+    let done = work();
+    ON_FAT.with(|on| on.set(false));
+    done
 }
 
 /// The number of the file system that `ask` asks about, by `statfs` or
