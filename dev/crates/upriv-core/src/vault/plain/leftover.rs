@@ -27,7 +27,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, remove_if_only_id, IdFile};
 use crate::folder_list::unlocked;
 use crate::folder_list::UNLOCKED_CONTAINER;
-use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
+use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord, RuntimeState};
 use crate::session::{Job, JobKind};
@@ -113,9 +113,17 @@ fn inspect_record(
     let vault_id = vault_id.to_string();
     let record = record.clone();
     let key = container.clone();
+    // Every vault's folder sits in one `upriv-unlocked`.
+    let kind = CheckKind::of(
+        "plain_record",
+        format!(
+            "{folder:?} {vault_id} {} {}",
+            record.token, record.unlocked_id
+        ),
+    );
     within_limit(
         &key,
-        "plain_record",
+        kind,
         FOLDER_STATUS_CHECK_LIMIT,
         move || match check_marker_with(&folder, &vault_id, &record.token, read) {
             MarkerCheck::Ours(_) => PlainRecordState::Leftover,
@@ -483,17 +491,13 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
                             let probe = folder.clone();
                             let id = vault_id.clone();
                             let token = record.token.clone();
-                            within_limit(
-                                folder,
-                                "plain_follow",
-                                FOLDER_STATUS_CHECK_LIMIT,
-                                move || {
-                                    matches!(
-                                        check_marker_with(&probe, &id, &token, marker::read_quiet),
-                                        MarkerCheck::Ours(_)
-                                    )
-                                },
-                            )
+                            let kind = CheckKind::of("plain_follow", format!("{id} {token}"));
+                            within_limit(folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
+                                matches!(
+                                    check_marker_with(&probe, &id, &token, marker::read_quiet),
+                                    MarkerCheck::Ours(_)
+                                )
+                            })
                             .unwrap_or(false)
                         })
                     } else {
@@ -716,7 +720,8 @@ fn orphan_at(
     let container = dest.container(root);
     let vault_id = vault_id.to_string();
     let key = container.clone();
-    within_limit(&key, "plain_orphan", FOLDER_STATUS_CHECK_LIMIT, move || {
+    let kind = CheckKind::of("plain_orphan", format!("{folder:?} {vault_id}"));
+    within_limit(&key, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
         if !is_real_folder(&folder) {
             return OrphanScan::None;
         }
@@ -759,12 +764,10 @@ pub(crate) fn follow_records(root: &DataFolder, vaults: &[crate::vault::VaultLis
             let vault_id = id.to_string();
             let token = record.token.clone();
             let probe = folder.clone();
-            let here = within_limit(
-                &folder,
-                "plain_follow",
-                FOLDER_STATUS_CHECK_LIMIT,
-                move || verified_marker(&probe, &vault_id, &token).is_some(),
-            )
+            let kind = CheckKind::of("plain_follow", format!("{vault_id} {token}"));
+            let here = within_limit(&folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
+                verified_marker(&probe, &vault_id, &token).is_some()
+            })
             .unwrap_or(false);
             if here && runtime_state::follow_plain_record(root, id, &record.token).is_ok() {
                 crate::logging::log_event(
@@ -1192,6 +1195,33 @@ mod tests {
         assert_eq!(remove_leftover(&root).unwrap(), PlainWipe::default());
         assert!(plain_leftover(&root, "notes").unwrap().is_none());
         assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"secret a");
+    }
+
+    /// Every vault's folder sits in one `upriv-unlocked`: a look at a folder
+    /// that is gone never answers for one that still holds its files.
+    #[test]
+    fn a_look_at_one_vaults_folder_never_answers_for_another_vaults() {
+        static LOOKING: std::sync::Barrier = std::sync::Barrier::new(2);
+        static ANSWERED: std::sync::Barrier = std::sync::Barrier::new(2);
+        fn slow_read(folder: &Path) -> std::io::Result<Option<Marker>> {
+            LOOKING.wait();
+            ANSWERED.wait();
+            marker::read(folder)
+        }
+        let (tmp, root) = plain_root();
+        let (notes, id) = notes_folder(&tmp);
+        let work = notes.with_file_name("Work");
+        leftover(&notes, "notes", "someone-else");
+        leftover(&work, "work", "t2");
+        let (gone, kept) = (record(&notes, "t1", &id), record(&work, "t2", &id));
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| inspect_record(&root, "notes", &gone, slow_read));
+            LOOKING.wait();
+            let second = inspect_record(&root, "work", &kept, marker::read);
+            ANSWERED.wait();
+            assert_eq!(second, PlainRecordState::Leftover);
+            assert_eq!(first.join().unwrap(), PlainRecordState::Gone);
+        });
     }
 
     #[test]

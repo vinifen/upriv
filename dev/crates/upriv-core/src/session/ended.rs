@@ -19,7 +19,7 @@ use super::{
     SessionEntry,
 };
 use crate::error::{Result, UprivError};
-use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
+use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::logging::{log_event, LogLevel};
 use crate::store::StoreAnchor;
 
@@ -248,7 +248,10 @@ fn take_ended_under(folder: &Path) -> Vec<EndedVault> {
     for (vault_dir, anchor, session) in open {
         let store = anchor.store().to_path_buf();
         let checked = Arc::clone(&anchor);
-        let lost = within_limit(&store, "store", FOLDER_STATUS_CHECK_LIMIT, move || {
+        // A session's own: the vault may open again while a look at its last
+        // one still waits for the drive.
+        let kind = CheckKind::of("store", format!("{:p}", Arc::as_ptr(&anchor)));
+        let lost = within_limit(&store, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
             drive_is_lost(&checked, &session)
         });
         if lost == Some(true) {

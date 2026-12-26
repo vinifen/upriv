@@ -19,7 +19,7 @@ use crate::folder_list::folder_id::{claim_folder_id, folder_id, remove_if_only_i
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{DeviceGroups, ListKind, Row};
 use crate::folder_probe::{
-    probe_writable, room_for, within_limit, within_limit_unless, FolderState,
+    probe_writable, room_for, within_limit, within_limit_unless, CheckKind, FolderState,
     FOLDER_STATUS_CHECK_LIMIT,
 };
 use crate::host_fs::HostFsQuery;
@@ -287,7 +287,12 @@ pub(super) fn check_target(
     }
     let made_before = target.container.clone().filter(|_| target.id().is_some());
     let (base, dir) = (target.base.clone(), target.dir.clone());
-    within_limit_unless(&target.base, "backup_target", limit, stopped, move || {
+    // One row takes the zips of several vaults, each of its own size.
+    let kind = CheckKind::of(
+        "backup_target",
+        format!("{dir:?} {made_before:?} {needed:?}"),
+    );
+    within_limit_unless(&target.base, kind, limit, stopped, move || {
         // A writable probe itself creates a file, so validate the chain first.
         if super::backup::check_backup_dirs(&dir).is_err() {
             return FolderState::Refused;
@@ -367,9 +372,10 @@ pub(super) fn follow_moved_folders(saved: &mut VaultPersistence) -> HashMap<Stri
 /// answer, or whose ID does not read, says nothing.
 pub(super) fn away_or_another(container: &Path, id: &str) -> bool {
     let (at, id) = (container.to_path_buf(), id.to_string());
+    let kind = CheckKind::of("backup_container", id.as_str());
     within_limit(
         container,
-        "backup_container",
+        kind,
         FOLDER_STATUS_CHECK_LIMIT,
         move || match folder_id(&at, IdFile::Backups) {
             Ok(found) => found.is_some_and(|found| found != id),
@@ -515,6 +521,40 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let target = row_target(tmp.path(), tmp.path());
         assert_eq!(check(&target, Some(u64::MAX)), FolderState::NoRoom);
+    }
+
+    /// One row takes the zips of several vaults, asked about at the same time.
+    #[test]
+    fn a_vault_with_no_room_in_a_row_says_nothing_for_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = row_target(tmp.path(), tmp.path());
+        std::thread::scope(|scope| {
+            for (needed, state) in [(u64::MAX, FolderState::NoRoom), (1, FolderState::Ok)] {
+                let target = &target;
+                scope.spawn(move || {
+                    for _ in 0..50 {
+                        assert_eq!(check(target, Some(needed)), state);
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_folder_asked_about_by_two_ids_answers_each() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = claim_folder_id(tmp.path(), IdFile::Backups, None, &[]).unwrap();
+        let other = "0".repeat(32);
+        std::thread::scope(|scope| {
+            for (asked, another) in [(id.as_str(), false), (other.as_str(), true)] {
+                let folder = tmp.path();
+                scope.spawn(move || {
+                    for _ in 0..200 {
+                        assert_eq!(away_or_another(folder, asked), another);
+                    }
+                });
+            }
+        });
     }
 
     #[test]

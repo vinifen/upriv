@@ -9,7 +9,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
-use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
+use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 
 /// Hex characters of a folder ID: 16 random bytes.
@@ -138,7 +138,8 @@ pub(crate) fn claim_folder_id(
 /// Whether `other` answers, is not `folder` itself, and has the ID `id`.
 fn holds_same_id(other: &Path, folder: &Path, file: IdFile, id: &str) -> bool {
     let (at, folder, id) = (other.to_path_buf(), folder.to_path_buf(), id.to_string());
-    within_limit(other, "folder_copy", FOLDER_STATUS_CHECK_LIMIT, move || {
+    let kind = CheckKind::of("folder_copy", format!("{folder:?} {id}"));
+    within_limit(other, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
         folder_id(&at, file).ok().flatten() == Some(id)
             && crate::host_fs::folder_identity(&at).ok()
                 != crate::host_fs::folder_identity(&folder).ok()

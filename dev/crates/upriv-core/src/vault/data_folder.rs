@@ -43,7 +43,8 @@ use crate::folder_list::{
     ChoiceName, IdFile, ListChanges, ListKind, ListName, Row, Skipped, Switch, Try, Walk,
 };
 use crate::folder_probe::{
-    probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
+    probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
+    FOLDER_SWITCH_CHECK_LIMIT,
 };
 use crate::paths::opened::{opened_choice, set_opened_choice, stop_waiting_for, OpenedChoice};
 use crate::paths::{
@@ -350,10 +351,9 @@ fn picked_name(path: &str) -> Option<String> {
 
 fn check_within(folder: &Path, may_make: bool, limit: Duration) -> DataFolderCheck {
     let at = folder.to_path_buf();
-    within_limit(folder, "data_folder", limit, move || {
-        check_folder(&at, may_make)
-    })
-    .unwrap_or(DataFolderCheck::failed(FolderState::NotResponding))
+    let kind = CheckKind::of("data_folder", if may_make { "may_make" } else { "there" });
+    within_limit(folder, kind, limit, move || check_folder(&at, may_make))
+        .unwrap_or(DataFolderCheck::failed(FolderState::NotResponding))
 }
 
 /// `may_make`: the folder may not exist yet, since choosing it makes it.
