@@ -31,6 +31,7 @@ import {
   persistenceSkippedToastKey,
   PLAIN_TOAST_MS,
   plainCloseToast,
+  attachMessage,
   switchMessage,
   switchesMessage,
   ENDED_SESSIONS_TOAST_MS,
@@ -684,37 +685,23 @@ export function useVaultLifecycleActions({
    */
   const reportAttach = useCallback(
     (vaultId: string, answer: AttachAnswer, plain = false) => {
-      const name = vaultName(vaultId);
-      switch (answer.outcome) {
-        case "mounted":
-          if (answer.switched) showToast(switchMessage(answer.switched, t, name));
-          return;
-        case "off":
-          return;
-        case "driver_missing":
-          setDriverPrompt({ vaultId });
-          return;
-        case "needs_confirmation":
-          setFolderConfirms((waiting) =>
-            withFolderConfirm(waiting, {
-              vaultId,
-              path: answer.path,
-              folderClass: answer.class,
-              plain,
-            }),
-          );
-          return;
-        case "unavailable":
-          showToast(
-            `${t("unlocked_folder.none.unavailable", { name })} ${t(`folder_list.status.${answer.reason}`)}.`,
-          );
-          return;
-        case "unset":
-          showToast(t("unlocked_folder.none.unset", { name }));
-          return;
-        case "failed":
-          showToast(t("unlocked_folder.none.failed", { name }));
+      if (answer.outcome === "driver_missing") {
+        setDriverPrompt({ vaultId });
+        return;
       }
+      if (answer.outcome === "needs_confirmation") {
+        setFolderConfirms((waiting) =>
+          withFolderConfirm(waiting, {
+            vaultId,
+            path: answer.path,
+            folderClass: answer.class,
+            plain,
+          }),
+        );
+        return;
+      }
+      const message = attachMessage(answer, t, vaultName(vaultId));
+      if (message) showToast(message);
     },
     [showToast, t, vaultName],
   );

@@ -1,5 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import { formatBytes } from "../format/bytes";
+import type { AttachAnswer } from "./attach";
 import { choiceNameLabel, type ListTranslate } from "./labels";
 import { UPRIV_FOLDER_NAME, type DataFolderStatus, type FolderStatus } from "./status";
 import type { FolderSwitch } from "./switches";
@@ -177,6 +178,26 @@ export function switchMessage(change: FolderSwitch, t: ListTranslate, vaults = "
   ];
   if (foundAt) parts.push(t("folder_list.switch.found_at", { folder, path: foundAt }));
   return parts.join(" ");
+}
+
+/**
+ * What a toast says of an attach's answer, for the vault named `name`: `null`
+ * when nothing is to tell, or a window asks about it.
+ */
+export function attachMessage(answer: AttachAnswer, t: ListTranslate, name: string): string | null {
+  switch (answer.outcome) {
+    case "mounted":
+      return answer.switched ? switchMessage(answer.switched, t, name) : null;
+    case "unavailable":
+      return `${t("unlocked_folder.none.unavailable", { name })} ${t(`folder_list.status.${answer.reason}`)}.`;
+    case "unset":
+    case "driver_missing":
+    case "failed":
+      return t(`unlocked_folder.none.${answer.outcome}`, { name });
+    case "off":
+    case "needs_confirmation":
+      return null;
+  }
 }
 
 /**

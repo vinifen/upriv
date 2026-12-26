@@ -20,6 +20,7 @@ import {
   resolveVaultDisplayStatus,
   storageModeIsPlaintext,
   storageResetToastKey,
+  attachMessage,
   switchMessage,
   switchesMessage,
   ENDED_SESSIONS_TOAST_MS,
@@ -1728,10 +1729,7 @@ export function useVaultLifecycle({
         (answer) => {
           setFolderConfirmBusy(false);
           setFolderConfirms((waiting) => withoutFolderConfirm(waiting, prompt.vaultId));
-          const name = vaultName(prompt.vaultId);
-          if (answer.outcome === "mounted" && answer.switched) {
-            showToast(switchMessage(answer.switched, t, name));
-          } else if (answer.outcome === "needs_confirmation") {
+          if (answer.outcome === "needs_confirmation") {
             // The folder of the prompt went away: another one answers.
             setFolderConfirms((waiting) =>
               withFolderConfirm(waiting, {
@@ -1740,9 +1738,10 @@ export function useVaultLifecycle({
                 folderClass: answer.class,
               }),
             );
-          } else if (answer.outcome === "failed") {
-            showToast(t("unlocked_folder.none.failed", { name }));
+            return;
           }
+          const message = attachMessage(answer, t, vaultName(prompt.vaultId));
+          if (message) showToast(message);
         },
         (error: unknown) => {
           setFolderConfirmBusy(false);

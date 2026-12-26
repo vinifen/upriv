@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { landedFolderShown, parseDataFolderStatus, parseFolderStatus } from "../status";
+import type { AttachAnswer } from "../attach";
 import {
+  attachMessage,
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   folderStatusLine,
@@ -208,6 +210,27 @@ describe("the toast of a folder switch", () => {
     expect(switchMessage(back, t, "Notes")).toBe(
       `folder_list.switch.backup_back ${JSON.stringify({ vaults: "Notes", folder: "USB" })} ` +
         `folder_list.switch.found_at ${JSON.stringify({ folder: "USB", path: "/media/me/USB2" })}`,
+    );
+  });
+
+  it("says why a vault got no unlocked folder, and nothing where a window asks", () => {
+    const said = (answer: AttachAnswer) => attachMessage(answer, t, "Notes");
+    const name = JSON.stringify({ name: "Notes" });
+    for (const outcome of ["unset", "driver_missing", "failed"] as const) {
+      expect(said({ outcome })).toBe(`unlocked_folder.none.${outcome} ${name}`);
+    }
+    expect(said({ outcome: "unavailable", path: "/x", reason: "missing" })).toBe(
+      `unlocked_folder.none.unavailable ${name} folder_list.status.missing.`,
+    );
+    expect(said({ outcome: "off" })).toBeNull();
+    expect(said({ outcome: "needs_confirmation", path: "/x", class: null })).toBeNull();
+  });
+
+  it("tells of a mounted folder only when it is another one than last time", () => {
+    const mounted = { outcome: "mounted", path: "/x", switched: null } as const;
+    expect(attachMessage(mounted, t, "Notes")).toBeNull();
+    expect(attachMessage({ ...mounted, switched: away }, t, "Notes")).toBe(
+      switchMessage(away, t, "Notes"),
     );
   });
 

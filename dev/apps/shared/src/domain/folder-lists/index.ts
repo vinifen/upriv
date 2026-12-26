@@ -136,6 +136,7 @@ export {
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   folderStatusLine,
+  attachMessage,
   switchMessage,
   switchesMessage,
 } from "./statusText";
