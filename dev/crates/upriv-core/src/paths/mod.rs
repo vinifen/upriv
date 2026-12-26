@@ -1,7 +1,8 @@
 //! Data folder path contract (PRD §5 / SDD §3).
 //!
 //! - [`DataFolder`] — paths under an opened root
-//! - [`resolve_data_folder`] — launch discovery (explicit → the first choice of this device's data folder list)
+//! - [`resolve_data_folder`] — launch discovery (explicit → the first choice of
+//!   this device's data folder list)
 //! - [`initialize_data_folder`] — create default `.upriv/` layout
 //!
 //! App settings TOML (`.upriv/settings.toml`) lives in [`crate::config`]. The

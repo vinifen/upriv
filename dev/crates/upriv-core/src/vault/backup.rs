@@ -6246,8 +6246,9 @@ mode = "encrypted"
         assert_no_backup(&lock_unchanged(&root));
     }
 
-    /// A drive that is away cannot tell, so its zip counts. One gone from a drive that is there does not, and neither does
-    /// another backup under its name.
+    /// A drive that is away cannot tell, so its zip counts. One gone from a
+    /// drive that is there does not, and neither does another backup under its
+    /// name.
     #[test]
     fn an_unchanged_vault_misses_a_zip_only_where_it_can_look() {
         use crate::vault::CloseBackupReason;
