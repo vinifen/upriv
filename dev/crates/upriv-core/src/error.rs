@@ -152,6 +152,13 @@ pub enum UprivError {
     #[error("work on this open vault failed, and its session cannot be used again")]
     VaultSessionBroken,
 
+    /// The store Upriv works on is gone from its path, or another one is
+    /// there: its drive went away while the vault was open or a job changed
+    /// it. Nothing more is written, an open vault's session ends as after a
+    /// crash, and the next open recovers the vault.
+    #[error("the drive of this vault went away while Upriv was using it")]
+    VaultDriveLost,
+
     /// `store/` header/index unreadable, unknown version, or AEAD fail after a good wrap.
     #[error("vault store invalid at {path}: {detail}")]
     VaultStoreInvalid { path: PathBuf, detail: String },
@@ -575,6 +582,14 @@ pub enum ImportBlockReason {
     Locked,
     /// Its data in the archive is damaged, or was packed after a damaged part.
     Damaged,
+}
+
+impl UprivError {
+    /// The open vault this work ran on has no session: it closed under the
+    /// work, or core ended it with its drive.
+    pub(crate) fn is_session_gone(&self) -> bool {
+        matches!(self, Self::VaultNotOpen(_) | Self::VaultDriveLost)
+    }
 }
 
 impl ImportBlockReason {

@@ -43,6 +43,8 @@ export function fileNoticeToast(notice: FileNotice): FileNoticeToast | null {
       return { key: "toast.state_record_unreadable", params: {} };
     case "disk_error":
       return notice.file === "blob" ? { key: "toast.vault_disk_error", params: { vault } } : null;
+    case "changes_lost":
+      return notice.file === "blob" ? { key: "toast.vault_changes_lost", params: { vault } } : null;
   }
 }
 

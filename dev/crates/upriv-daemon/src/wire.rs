@@ -136,22 +136,24 @@ pub fn is_pack_io_method(method: &str) -> bool {
 }
 
 /// The calls that reach a folder of a list: the status of a row, the search
-/// for a data folder that answers, the look at those that were away, where an unlock would put a vault's files,
+/// for a data folder that answers, the look at those that were away, the look
+/// at the drive of each open vault, where an unlock would put a vault's files,
 /// an encrypted vault's unlocked folder after its open, and listing, pinning,
 /// naming, and forgetting backups; the sizes Info measures by walking every
 /// file of a vault or of the data folder, and the files renamed aside it
 /// lists there, and the room an import needs on the data folder's drive.
-/// A folder can be a sleeping or dead drive, and a walk
-/// of many files takes long on a slow one, so they stay off stdin, where a
-/// stop and Close now arrive, on a lane of several threads, so the rows of a
-/// list check side by side. The backups themselves run on the close and pack
-/// lanes, and their deletes on the delete lane.
+/// A folder can be a sleeping or dead drive, and a walk of many files takes
+/// long on a slow one, so they stay off stdin, where a stop and Close now
+/// arrive, on a lane of several threads, so the rows of a list check side by
+/// side. The backups themselves run on the close and pack lanes, and their
+/// deletes on the delete lane.
 pub fn is_folder_method(method: &str) -> bool {
     matches!(
         method,
         "folder_status"
             | "data_folder_search"
             | "data_folder_returned"
+            | "vault_sessions_ended"
             | "vault_unlocked_destination"
             | "vault_unlocked_folder_attach"
             | "backup_list"
@@ -391,6 +393,7 @@ mod tests {
             "folder_status",
             "data_folder_search",
             "data_folder_returned",
+            "vault_sessions_ended",
             "vault_unlocked_destination",
             "vault_unlocked_folder_attach",
             "backup_list",

@@ -20,6 +20,7 @@ import {
   rpcVaultFinishImport,
   rpcVaultList,
   rpcVaultRename,
+  rpcVaultSessionsEnded,
   rpcVaultUnfinishedSweep,
 } from "@/lib/rpc";
 import {
@@ -75,6 +76,11 @@ export const nativeVaultService = createLiveVaultService({
     nativeFileNoticeFeed.push(fileNotices);
     nativeTooNewStore.set(tooNew);
     lastTakenIds = takenIds;
+    return vaults;
+  },
+  async endedSessions() {
+    const { vaults, fileNotices } = await rpcVaultSessionsEnded();
+    nativeFileNoticeFeed.push(fileNotices);
     return vaults;
   },
   takenIds() {

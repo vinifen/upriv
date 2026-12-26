@@ -168,6 +168,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_group_reorder" => vault_group_reorder(req.params),
         "vault_group_reorder_vaults" => vault_group_reorder_vaults(req.params),
         "vault_list" => vault_list(),
+        "vault_sessions_ended" => vault_sessions_ended(),
         "vault_create" => vault_create(req.params),
         "vault_open" => plain_ops::vault_open(req.params),
         "vault_unlocked_destination" => folder_ops::vault_unlocked_destination(req.params),
@@ -1015,6 +1016,19 @@ fn vault_list() -> RpcResponse {
     }
 }
 
+/// The open vaults core ended by itself since the last call, because their
+/// drive went away, came back without something they had written, or gave its
+/// place to another one. The screens ask while a vault is open. With the data
+/// folder itself lost the answer is that failure: the Gate resolves again, and
+/// the resolve names the vaults that ended.
+fn vault_sessions_ended() -> RpcResponse {
+    if let Err(response) = optional_data_folder() {
+        return response;
+    }
+    let vaults = upriv_core::take_ended_vaults();
+    ok(json!({ "vaults": vaults, "fileNotices": file_notices() }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultCreateParams {
@@ -1698,7 +1712,8 @@ fn rpc_error_log_level(code: &str) -> LogLevel {
         | "import_unpacks_large"
         | "import_archive_invalid"
         | "vault_path_not_found"
-        | "vault_path_exists" => LogLevel::Warn,
+        | "vault_path_exists"
+        | "vault_drive_lost" => LogLevel::Warn,
         _ => LogLevel::Error,
     }
 }
@@ -1811,6 +1826,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             ("vault_store_invalid", Some(path.as_path()))
         }
         upriv_core::UprivError::VaultSessionBroken => ("vault_session_broken", None),
+        upriv_core::UprivError::VaultDriveLost => ("vault_drive_lost", None),
         upriv_core::UprivError::PlainDestinationInvalid { path, .. } => {
             ("plain_destination_invalid", Some(path.as_path()))
         }
@@ -2368,6 +2384,7 @@ mod contract_tests {
         "vault_group_reorder",
         "vault_group_reorder_vaults",
         "vault_list",
+        "vault_sessions_ended",
         "vault_create",
         "vault_open",
         "vault_unlocked_destination",

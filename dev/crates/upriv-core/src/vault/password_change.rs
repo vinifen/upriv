@@ -379,6 +379,7 @@ fn begin_change(
         change: Some(change.block().clone()),
         ..store.header.clone()
     };
+    store.anchor.ensure_index()?;
     let written = crate::store::save_header(store.store_dir(), &pending);
     store.record(CommitRecord::Hash);
     if let Err(error) = written {

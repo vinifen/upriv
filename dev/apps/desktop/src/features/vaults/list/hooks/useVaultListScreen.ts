@@ -970,7 +970,7 @@ export function useVaultListScreen() {
     blockOpenVaultIdsRef,
     onStorageReset: (vaultId) => updateVaultStorageMode(vaultId, "encrypted"),
     onOutsideBackups: updateVaultOutsideBackups,
-    onSessionBroken: reloadVaults,
+    onSessionsEnded: reloadVaults,
   });
   const closeBackup = lifecycle.pipeline.closeBackup;
   const closeBackupVaultId = closeBackup?.vaultId ?? null;

@@ -380,6 +380,7 @@ fn same_failure(error: &UprivError) -> UprivError {
     match error {
         UprivError::JobStopped => UprivError::JobStopped,
         UprivError::VaultNotOpen(vault) => UprivError::VaultNotOpen(vault.clone()),
+        UprivError::VaultDriveLost => UprivError::VaultDriveLost,
         UprivError::VaultStoreInvalid { path, detail } => UprivError::VaultStoreInvalid {
             path: path.clone(),
             detail: detail.clone(),

@@ -7,9 +7,8 @@ const FILE_NOTICE_TOAST_MS = 12_000;
 
 /**
  * Toast what core did on its own to a file it could not read, as the
- * answers that carry it land (`fileNotices` of `data_folder_resolve` and
- * `vault_list`). Mounted once, above the Gate, so a notice shows whoever
- * asked and whatever screen is up.
+ * answers that carry it land (`FileNoticeFeed`). Mounted once, above the
+ * Gate, so a notice shows whoever asked and whatever screen is up.
  */
 export function useFileNoticeToasts(
   feed: FileNoticeFeed,

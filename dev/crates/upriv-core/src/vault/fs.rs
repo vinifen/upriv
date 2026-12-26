@@ -24,7 +24,9 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
-use crate::session::{with_open_session, AttachState, DeferredWrites, Job, JobKind, OpenSession};
+use crate::session::{
+    vault_gone, with_open_session, AttachState, DeferredWrites, Job, JobKind, OpenSession,
+};
 use crate::store::{
     blobs_need_pack, child_logical_path, delete_empty_directory, delete_logical_path,
     ensure_folder, file_name, first_free, flush_index_parts, from_ui_path, is_meta_folder,
@@ -43,12 +45,13 @@ use crate::sys_memory::mem_available_bytes;
 
 use super::erase::DeleteMode;
 use super::import_slots::in_import_slot;
+use super::lost_writes::{ensure_written, keep_saved_entries};
 use super::new_files::{flush_files, start_writing, ClosedTogether, GoOn};
 use super::release::{overwrite_mode, take_out_released};
 use super::wipe::PreviousCopies;
 
 fn store_dir(session: &OpenSession) -> std::path::PathBuf {
-    session.vault_dir.join(crate::paths::STORE_DIR_NAME)
+    session.anchor.store().to_path_buf()
 }
 
 /// Seal the index. An open plaintext folder is told the store changed, so the
@@ -186,7 +189,7 @@ fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
     // go.
     let mode = overwrite_mode(&session.vault_dir);
     let sealed = match flush_index_parts(
-        store_dir(session),
+        &session.anchor,
         &session.keys,
         &mut session.index,
         PreviousCopies::of(mode),
@@ -218,14 +221,17 @@ fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
 /// ([`StagedBlobs`]); a close asks for every record still `due`. The files of
 /// a blob whose flush failed are first copied to a new blob, so the seal
 /// names bytes a flush of their own covers; a file the copy finds unreadable
-/// is marked instead. Returns that copy: undo it when the seal fails
-/// ([`undo_copy`]); the seal lists the old blobs it drops in `released`.
+/// is marked instead. A file whose staged pieces are gone goes back to its
+/// saved entry first ([`keep_saved_entries`]). Returns that copy: undo it when
+/// the seal fails ([`undo_copy`]); the seal lists the old blobs it drops in
+/// `released`.
 ///
 /// [`StagedBlobs`]: crate::store::StagedBlobs
 pub(crate) fn sync_staged(
     session: &mut OpenSession,
     due: RecordsDue,
 ) -> Result<Option<ChunkBlobMutation>> {
+    keep_saved_entries(session)?;
     let failed = session.staged_blobs.failed_ids();
     let copied = if failed.is_empty() {
         None
@@ -277,8 +283,13 @@ pub(crate) fn take_out(session: &mut OpenSession, mode: DeleteMode, job: &Job) {
     if !session.index.has_released_to_take_out() {
         return;
     }
-    let store = store_dir(session);
-    take_out_released(&store, &mut session.index, &session.keys, mode, job);
+    take_out_released(
+        &session.anchor,
+        &mut session.index,
+        &session.keys,
+        mode,
+        job,
+    );
 }
 
 /// The released entries of the blobs `retired` holds.
@@ -397,7 +408,8 @@ fn commit_releasing(
 ///
 /// Its blobs are flushed with the session's staged ones, so a blob that is
 /// also staged and fails to flush here is copied before the next seal, not
-/// flushed again.
+/// flushed again. One that is gone already fails the change
+/// ([`ensure_written`]).
 fn commit_mutation(
     session: &mut OpenSession,
     before: VaultIndex,
@@ -408,7 +420,7 @@ fn commit_mutation(
     let mut dropped = mutation.superseded_entries();
     dropped.extend(released(retired));
     session.index.list_released(dropped);
-    match commit(session) {
+    match ensure_written(session, &mutation).and_then(|()| commit(session)) {
         Ok(sealed) => {
             if sealed == Sealed::Flushed {
                 pack_sealed_waste(session, &mutation_blob_ids(&mutation));
@@ -538,7 +550,7 @@ fn seal_packed(session: &mut OpenSession, packed: &ChunkBlobMutation) -> Result<
 pub(super) fn require_open(root: &DataFolder, vault_id: &str) -> Result<std::path::PathBuf> {
     let dir = root.vault_dir(vault_id)?;
     if !dir.host_is_dir() {
-        return Err(UprivError::VaultNotFound(dir));
+        return Err(vault_gone(&dir));
     }
     Ok(dir)
 }
@@ -2782,7 +2794,7 @@ pub fn fs_unclaimed_delete(
         with_open_session(&dir, |session| {
             let unclaimed = session.index.unclaimed.len();
             let deleted = super::release::delete_unclaimed(
-                &store_dir(session),
+                &session.anchor,
                 &mut session.index,
                 &session.keys,
                 names,
@@ -5877,7 +5889,16 @@ mode = "encrypted"
         fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
         let old_blob = blob_of(&root, "a.txt");
         let index_dir = root.vault_store_dir("notes").unwrap().join("index");
-        let old_index = crate::host_fs::read(index_dir.join("root.idx.enc")).unwrap();
+        let index_files = || {
+            ["root.idx.enc", "root.idx.enc.copy"]
+                .map(|name| crate::host_fs::read(index_dir.join(name)).unwrap())
+        };
+        let put_index_files = |files: &[Vec<u8>; 2]| {
+            for (name, bytes) in ["root.idx.enc", "root.idx.enc.copy"].iter().zip(files) {
+                crate::host_fs::write(index_dir.join(name), bytes).unwrap();
+            }
+        };
+        let old_index = index_files();
 
         // Both index files are put in place, then written again with the blob
         // the save let go of; their folder never flushes.
@@ -5892,9 +5913,10 @@ mode = "encrypted"
         assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), b"second");
 
         // A power cut that brings the previous index back still finds its file.
-        crate::host_fs::write(index_dir.join("root.idx.enc"), &old_index).unwrap();
-        crate::host_fs::write(index_dir.join("root.idx.enc.copy"), &old_index).unwrap();
+        let new_index = index_files();
+        put_index_files(&old_index);
         assert_eq!(sealed_bytes(&root, "a.txt"), b"first");
+        put_index_files(&new_index);
 
         // The next seal flushes, and only then does the previous generation go.
         fs_write_file(&root, "notes", "/b.txt", b"other").unwrap();

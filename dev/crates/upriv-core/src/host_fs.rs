@@ -648,20 +648,35 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path)?;
-        Ok([meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat())
+        Ok(unix_identity(&std::fs::metadata(path)?))
     }
     #[cfg(windows)]
     {
-        let file = windows_open_attributes(&std::fs::canonicalize(path)?)?;
-        let info = windows_file_info(&file)?;
+        opened_identity(&windows_open_attributes(&std::fs::canonicalize(path)?)?)
+    }
+}
+
+/// [`directory_identity`] of a local folder that is open.
+pub(crate) fn opened_identity(folder: &std::fs::File) -> io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        Ok(unix_identity(&folder.metadata()?))
+    }
+    #[cfg(windows)]
+    {
+        let info = windows_file_info(folder)?;
         Ok([
             u64::from(info.volume_serial).to_le_bytes(),
             info.index.to_le_bytes(),
         ]
         .concat())
     }
+}
+
+#[cfg(unix)]
+fn unix_identity(meta: &std::fs::Metadata) -> Vec<u8> {
+    use std::os::unix::fs::MetadataExt;
+    [meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat()
 }
 
 /// The address a storage-access folder is known by: its document's URI, a
@@ -974,6 +989,16 @@ pub fn create_dir_private<P: AsRef<Path>>(path: P) -> io::Result<()> {
     match route(path)? {
         Route::Local => private_dir_builder().create(path),
         Route::Bridge { .. } => create_dir(path),
+    }
+}
+
+/// [`create_dir_private`] for a folder that may be there already. The folder
+/// above it is never made: a store that is gone from its path is not begun
+/// again there.
+pub(crate) fn ensure_dir_private(path: &Path) -> io::Result<()> {
+    match create_dir_private(path) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.host_is_dir() => Ok(()),
+        made => made,
     }
 }
 

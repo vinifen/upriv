@@ -231,7 +231,7 @@ fn run_loop(weak: Weak<Worker>) {
         }
         match worker.pass(sync::PassMode::Scheduled) {
             Ok(_) => {}
-            Err(UprivError::VaultNotOpen(_)) => return,
+            Err(error) if error.is_session_gone() => return,
             Err(_) => log_event(
                 LogLevel::Warn,
                 "vault_plain_sync_failed",

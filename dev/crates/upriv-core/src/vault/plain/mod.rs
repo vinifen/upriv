@@ -723,9 +723,9 @@ pub(crate) fn before_close(vault_dir: &Path, hurry: &AtomicBool) -> Option<Plain
     closing.ok().flatten()
 }
 
-/// Stop the sync of a vault whose data folder Upriv left: no pass may save
-/// into its store anymore. Nothing of its plain-text folder is touched, as
-/// after a crash.
+/// Stop the sync of a vault whose session core ended: no pass may save into
+/// its store anymore. Nothing of its plain-text folder is touched, as after a
+/// crash. Not for the sync's own thread, which this waits for.
 pub(crate) fn stop_sync(vault_dir: &Path) {
     worker::stop(vault_dir);
 }

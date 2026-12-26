@@ -460,6 +460,10 @@ export function createMobileMockServices(): AppServices {
       async exportCapabilities() {
         return { sevenZip: true };
       },
+      // The sample vaults live in memory: no drive holds them.
+      async endedSessions() {
+        return [];
+      },
       async sweepUnfinished() {
         return { needsReview: false, removedVaults: [], unconfirmedBackups: [] };
       },

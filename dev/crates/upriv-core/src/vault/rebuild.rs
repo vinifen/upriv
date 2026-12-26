@@ -51,8 +51,8 @@ use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind};
 use crate::store::{
     flush_index_parts, index_file_hash, index_logical_hash, key_copy_opens, newest_key_copy,
-    open_index_under, restore_header, save_header, Kek, Keyring, RebuildSources, Unlock,
-    VaultHeader, VaultIndex, VaultStorage,
+    open_index_under, restore_header, save_header, Kek, Keyring, RebuildSources, StoreAnchor,
+    Unlock, VaultHeader, VaultIndex, VaultStorage,
 };
 
 use super::backup::{copy_before_rebuild, BackupSkip, CopyBefore};
@@ -237,7 +237,7 @@ fn from_key_copies(vault_dir: &Path, vault_id: &str, password: &[u8]) -> Result<
 fn finish_header_only(mut store: ClosedStore) -> Result<VaultRebuild> {
     let overwrites = note_rewritten(&store.vault_dir, &mut store.index);
     let committed = commit_header(
-        &store.vault_dir,
+        &store.anchor,
         &store.vault_id,
         &store.header,
         &store.keys,
@@ -285,6 +285,7 @@ fn tree_step(
     job: &Job,
 ) -> Result<VaultRebuild> {
     let store_dir = vault_dir.join(crate::paths::STORE_DIR_NAME);
+    let anchor = StoreAnchor::open(&store_dir);
     let rewritten = tree.from != HeaderFrom::Disk;
     if rewritten {
         save_header(&store_dir, &tree.header)?;
@@ -324,7 +325,7 @@ fn tree_step(
     job.final_step()?;
     let index_hash = if rewritten {
         commit_header(
-            vault_dir,
+            &anchor,
             vault_id,
             &tree.header,
             &tree.keys,
@@ -335,7 +336,7 @@ fn tree_step(
         .index_hash
     } else {
         let (sealed, _) = flush_index_parts(
-            &store_dir,
+            &anchor,
             &tree.keys,
             &mut rebuilt.index,
             PreviousCopies::Keep,

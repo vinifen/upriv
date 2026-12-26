@@ -55,8 +55,9 @@ export interface AppServices {
   /** Sensitive password clipboard and expiration checks. */
   clipboard: ClipboardService;
   /**
-   * What core did on its own to a file it could not read: `dataFolder.resolve`
-   * and `vault.listVaults` hand each notice here, and one place toasts it.
+   * What core did on its own to a file it could not read: `dataFolder.resolve`,
+   * `vault.listVaults`, and `vault.endedSessions` hand each notice here, and
+   * one place toasts it.
    */
   fileNotices: FileNoticeFeed;
   /**

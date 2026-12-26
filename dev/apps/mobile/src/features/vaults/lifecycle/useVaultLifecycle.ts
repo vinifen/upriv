@@ -22,6 +22,10 @@ import {
   storageResetToastKey,
   switchMessage,
   switchesMessage,
+  ENDED_SESSIONS_TOAST_MS,
+  endedSessionsText,
+  isVaultSessionGone,
+  shouldBumpDataFolderEpoch,
   BACKUP_CLOSE_TOAST_MS,
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
@@ -75,6 +79,7 @@ import {
   useVaultFileSystemService,
   useVaultLifecycleService,
   useVaultSecurityService,
+  useVaultService,
 } from "@/platform/services";
 import {
   TOAST_DEFAULT_MS,
@@ -82,6 +87,7 @@ import {
   useBlobsUpdateAfterOpen,
   useClosingDisplayHold,
   useDeviceInfo,
+  useEndedSessions,
   usePlainLeftoverRemoveJob,
   useVaultPipelineRun,
 } from "@upriv/shared/react";
@@ -124,8 +130,8 @@ interface UseVaultLifecycleOptions {
    * folder: the row follows, so Delete vault's switch is right with no reload.
    */
   onOutsideBackups: (vaultId: string, outsideBackups: boolean) => void;
-  /** A close ended a session that broke in core: the rows are read again. */
-  onSessionBroken: () => void;
+  /** Core ended sessions with nothing more saved: the rows are read again. */
+  onSessionsEnded: () => void;
 }
 
 export function useVaultLifecycle({
@@ -142,11 +148,19 @@ export function useVaultLifecycle({
   blockOpenVaultIdsRef,
   onStorageReset,
   onOutsideBackups,
-  onSessionBroken,
+  onSessionsEnded,
 }: UseVaultLifecycleOptions) {
   const { t } = useTranslation();
-  const { settings, patchSettings, replaceSettings, getSettingsSnapshot } = useAppSettingsContext();
+  const {
+    settings,
+    settingsOnDisk,
+    patchSettings,
+    replaceSettings,
+    getSettingsSnapshot,
+    reportDataFolderIntegrityFailure,
+  } = useAppSettingsContext();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
+  const vaultService = useVaultService();
   const lifecycleService = useVaultLifecycleService();
   const fs = useVaultFileSystemService();
   const jobs = useJobService();
@@ -409,22 +423,41 @@ export function useVaultLifecycle({
     [lifecycleService],
   );
 
-  /** The close ended a session that broke in core, with nothing saved: the vault is in recovery. */
-  const endBrokenSession = useCallback(
-    (vaultId: string) => {
-      closingHold.cancel(vaultId);
-      closeStartedWhileOpenRef.current.delete(vaultId);
-      releaseClosedSession(vaultId);
-      setVaultRuntimeState(vaultId, { session: "recovery", autoClosed: false });
-      onSessionBroken();
+  /** Core ended these sessions with nothing more saved: the vaults are in recovery. */
+  const endSessions = useCallback(
+    (vaultIds: readonly string[]) => {
+      for (const vaultId of vaultIds) {
+        closingHold.cancel(vaultId);
+        closeStartedWhileOpenRef.current.delete(vaultId);
+        releaseClosedSession(vaultId);
+        setVaultRuntimeState(vaultId, { session: "recovery", autoClosed: false });
+      }
+      onSessionsEnded();
     },
-    [closingHold, onSessionBroken, releaseClosedSession, setVaultRuntimeState],
+    [closingHold, onSessionsEnded, releaseClosedSession, setVaultRuntimeState],
   );
 
+  const askEndedSessions = useEndedSessions(vaultService, settingsOnDisk, vaults, {
+    onEnded: (ended) => {
+      endSessions(ended.map((vault) => vault.id));
+      showToast(endedSessionsText(ended, t), ENDED_SESSIONS_TOAST_MS);
+    },
+    onFailed: (error) => {
+      if (shouldBumpDataFolderEpoch(error)) void reportDataFolderIntegrityFailure(error);
+    },
+  });
+
   const handlePipelineError = useCallback(
-    (vaultId: string, kind: VaultPipelineKind, errorI18nKey: I18nKey) => {
+    (vaultId: string, kind: VaultPipelineKind, errorI18nKey: I18nKey, error: unknown) => {
       const wasBackground = pipelineBackgroundRef.current;
       pipelineBackgroundRef.current = false;
+      if (kind === "close" && isVaultSessionGone(error)) {
+        // One toast names every vault that ended with its drive.
+        endSessions([vaultId]);
+        askEndedSessions();
+        if (wasBackground) pipeline.dismissFailure();
+        return;
+      }
       dismissToast();
       const broken = kind === "close" && errorI18nKey === "error.vault_session_broken";
       showToast(
@@ -434,15 +467,16 @@ export function useVaultLifecycle({
       if (kind === "open") {
         lifecycleService.clearPasswordInSession(vaultId);
       }
-      if (broken) endBrokenSession(vaultId);
+      if (broken) endSessions([vaultId]);
       else if (kind === "close") revertCloseFailure(vaultId);
       if (wasBackground) {
         pipeline.dismissFailure();
       }
     },
     [
+      askEndedSessions,
       dismissToast,
-      endBrokenSession,
+      endSessions,
       lifecycleService,
       pipeline,
       revertCloseFailure,
@@ -602,7 +636,7 @@ export function useVaultLifecycle({
             setCredentialError(null);
           }
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
-          handlePipelineError(vaultId, "open", errorI18nKey);
+          handlePipelineError(vaultId, "open", errorI18nKey, error);
         },
         onStopped: () => {
           // The vault stays closed; the typed password goes with the attempt.
@@ -949,7 +983,7 @@ export function useVaultLifecycle({
             setCredentialError(null);
           }
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
-          handlePipelineError(vaultId, "close", errorI18nKey);
+          handlePipelineError(vaultId, "close", errorI18nKey, error);
           if (source === "auto_close") reportIdleCloseFailureRef.current(vaultId);
         },
       });

@@ -19,6 +19,7 @@ use zip::ZipArchive;
 
 use crate::config::{save_vault_config, taken_vault_ids, VaultConfig};
 use crate::error::{ImportBlockReason, Result, UprivError};
+use crate::held_folder::HeldFolder;
 use crate::host_fs::{folder_identity, File, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
@@ -301,7 +302,7 @@ fn make_vault<S: VaultSource>(
     let id = prepare_imported_id(root, &mut config)?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
-    let _preparing = claim_new_vault_dir(root, &dest)?;
+    let (folder, _preparing) = claim_new_vault_dir(root, &dest)?;
     let imported = with_vault_dir_lock(&dest, || {
         // Where the backups wait, with the token of this import.
         let mut waiting: Option<(BackupPlace, String)> = None;
@@ -310,7 +311,7 @@ fn make_vault<S: VaultSource>(
             let token = record_import(root, &id, &dest)?;
             save_vault_config(&dest, &config)?;
             let store = dest.join(STORE_DIR_NAME);
-            let damaged = copy_store(source, &files.store, &store, job)?;
+            let damaged = copy_store(source, &files.store, &folder, &store, job)?;
             ensure_danger_notice(&store)?;
             inspect_header_versions(&store)?;
             if vault_identity(&store).is_none() {
@@ -325,6 +326,7 @@ fn make_vault<S: VaultSource>(
                         stage_carried_backups(source, files, &store, &place.staging, token, job)?;
                 }
             }
+            folder.ensure_same()?;
             job.final_step()?;
             let name = config.vault.display_name.clone();
             let hash = content_hash_hex(&store).ok();
@@ -354,8 +356,7 @@ fn make_vault<S: VaultSource>(
                 let _ = remove_staged(&place.staging, token);
             }
         }
-        let folder_gone = created.is_ok() || crate::host_fs::remove_dir_all(&dest).is_ok();
-        if folder_gone {
+        if created.is_ok() || folder.remove() {
             forget_import(root, &id, &dest);
         }
         created
@@ -387,10 +388,12 @@ struct DamagedParts {
 /// Copy `files` of `source` into the new `store`, and put them on the disk
 /// with the folders that name them. A part that is damaged comes in as far as
 /// it reads, whatever its checksum: the rest of its file may still open, and
-/// the part's own tags fail where it does not.
+/// the part's own tags fail where it does not. `vault` is the new vault's
+/// folder: nothing goes into another that takes its path meanwhile.
 fn copy_store<S: VaultSource>(
     source: &mut S,
     files: &[SourceFile<S::Place>],
+    vault: &HeldFolder,
     store: &Path,
     job: &Job,
 ) -> Result<DamagedParts> {
@@ -400,6 +403,7 @@ fn copy_store<S: VaultSource>(
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     for file in files {
         job.ensure_running()?;
+        vault.ensure_same()?;
         let inside: PathBuf = file.name.split('/').collect();
         let path = store.join(&inside);
         let folder = path.parent().expect("a file of store/ is in a folder");
@@ -989,6 +993,34 @@ mod tests {
         }
         let copied = copy_watched(&root, Cursor::new(&zip.0), len, &test_job_id());
         assert_eq!(copied.unwrap(), whole("copy"));
+    }
+
+    /// A drive that takes the new vault's path while it is copied, with a
+    /// vault of its own under the same id: that vault stays as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_that_takes_the_place_of_the_copy_is_left_alone() {
+        use crate::test_support::{copy_dir, dir_bytes};
+        let (_other, other) = data_folder_with(&[]);
+        create_vault(&other, quiet_config("copy", "Theirs"), PW, FAST_KDF).unwrap();
+        let theirs = other.vault_dir("copy").unwrap();
+
+        let (tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        let zip = exported(&root, StoreExportInclude::default());
+        let blob = zip.data(&blob_of(&root, "a.txt")) as u64;
+        let dest = root.vault_dir("copy").unwrap();
+        let swapped = WatchedSource::new(&zip, blob..blob + 1, || {
+            std::fs::rename(&dest, tmp.path().join("aside"))?;
+            copy_dir(&theirs, &dest);
+            Ok(())
+        });
+        let copied = copy_watched(&root, swapped, zip.0.len() as u64, &test_job_id());
+        assert!(
+            matches!(copied, Err(UprivError::VaultDriveLost)),
+            "{copied:?}"
+        );
+        assert_eq!(dir_bytes(&dest), dir_bytes(&theirs));
     }
 
     #[test]

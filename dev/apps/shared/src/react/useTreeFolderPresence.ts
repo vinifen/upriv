@@ -1,10 +1,9 @@
 import { useEffect, useMemo } from "react";
 import {
-  isRpcError,
+  isVaultSessionGone,
   joinPath,
   loadedFolderPresence,
   nodePresence,
-  VAULT_ERROR_CODES,
   type FileTreeNode,
   type FolderPresence,
 } from "../domain";
@@ -18,8 +17,9 @@ const FOLDER_POLL_MS = 2000;
  * explorer has from core: the loaded tree, and the search results when
  * `searchTree` is given. Null for any other vault. While it applies,
  * `syncTree` runs on a timer so the marks follow the folder. A poll that
- * fails waits for the next one. Once core says the vault is not open (a close
- * took its session, while the row still shows it closing), polling ends.
+ * fails waits for the next one. Once core holds no session of the vault (a
+ * close took it, while the row still shows it closing, or it ended with its
+ * drive), polling ends.
  */
 export function useTreeFolderPresence(
   tree: FileTreeNode,
@@ -38,7 +38,7 @@ export function useTreeFolderPresence(
     if (!chosenFiles) return;
     const stop = scheduleInterval(() => {
       syncTree().catch((error: unknown) => {
-        if (isRpcError(error) && error.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN) stop();
+        if (isVaultSessionGone(error)) stop();
       });
     }, FOLDER_POLL_MS);
     return stop;

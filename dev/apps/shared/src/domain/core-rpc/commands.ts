@@ -75,6 +75,8 @@ export const CORE_RPC_COMMANDS = {
   VAULT_GROUP_REORDER: "vault_group_reorder",
   VAULT_GROUP_REORDER_VAULTS: "vault_group_reorder_vaults",
   VAULT_LIST: "vault_list",
+  /** The open vaults core ended by itself with their drive; asked while a vault is open. */
+  VAULT_SESSIONS_ENDED: "vault_sessions_ended",
   VAULT_CREATE: "vault_create",
   VAULT_OPEN: "vault_open",
   /** Where an unlock would put a vault's files on this device, found before the password. */

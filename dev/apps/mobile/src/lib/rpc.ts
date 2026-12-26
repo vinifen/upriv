@@ -28,6 +28,7 @@ import {
   parseDataFolderStatus,
   parseDeviceInfo,
   parseDeviceRegistry,
+  parseEndedSessions,
   parseFolderStatus,
   parseListsSaved,
   parseOsFolderAnswer,
@@ -130,6 +131,7 @@ import {
   type VaultGroupUpdateInput,
   type FolderRemoval,
   type FsDeleted,
+  type EndedSessionsAnswer,
   type VaultListAnswer,
   type VaultListItem,
   type VaultListChanges,
@@ -586,6 +588,11 @@ export async function rpcVaultGroupReorderVaults(
 
 export async function rpcVaultList(): Promise<VaultListAnswer> {
   return parseVaultListResult(await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_LIST));
+}
+
+/** The open vaults core ended by itself since the last call. */
+export async function rpcVaultSessionsEnded(): Promise<EndedSessionsAnswer> {
+  return parseEndedSessions(await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_SESSIONS_ENDED));
 }
 
 /**

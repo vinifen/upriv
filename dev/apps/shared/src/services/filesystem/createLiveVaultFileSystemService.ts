@@ -3,6 +3,7 @@ import {
   FilePreviewTooLargeError,
   isJobStopped,
   isRpcError,
+  isVaultSessionGone,
   imageDataUrlFromBase64,
   isInternalVaultPath,
   isMediaLanguage,
@@ -442,7 +443,7 @@ export function createLiveVaultFileSystemService(
       try {
         await rpc.plainSync(vaultId);
       } catch (error) {
-        if (isRpcError(error) && error.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN) return;
+        if (isVaultSessionGone(error)) return;
         throw error;
       }
     },

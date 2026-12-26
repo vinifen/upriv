@@ -1380,3 +1380,51 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
         assert_eq!(next["switch"], Value::Null, "the one used last is gone");
     });
 }
+
+/// A vault whose `store/` gave its place to a copy ended by itself: the next
+/// save says so, the screen is told its name once, and the list shows it in
+/// recovery. With the data folder gone the answer is that, and nothing is
+/// taken from the list its resolve names.
+#[test]
+fn stdio_a_vault_whose_drive_changed_under_it_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut child, stdin, stdout, _stderr) = daemon_with_open_vault(dir.path());
+    let mut call = caller(stdin, stdout);
+    let resolve = json!({ "bootstrap": { "locale": "en" } });
+    assert_eq!(
+        call("data_folder_resolve", resolve)["result"]["status"],
+        "found"
+    );
+    let quiet = json!({ "vaults": [], "fileNotices": [] });
+    assert_eq!(call("vault_sessions_ended", json!({}))["result"], quiet);
+
+    let upriv = dir.path().join(".upriv");
+    let away = dir.path().join("away");
+    std::fs::rename(&upriv, &away).unwrap();
+    let lost = call("vault_sessions_ended", json!({}));
+    assert_eq!(lost["error"]["code"], "data_folder_not_found", "{lost}");
+    std::fs::rename(&away, &upriv).unwrap();
+
+    let vault = upriv.join("vaults/left-open");
+    std::fs::rename(vault.join("store"), vault.join("taken")).unwrap();
+    std::fs::create_dir(vault.join("store")).unwrap();
+    let write = json!({ "id": "left-open", "path": "/more.txt", "contentB64": "aGVsbG8=" });
+    let refused = call("vault_fs_write", write);
+    assert_eq!(refused["error"]["code"], "vault_drive_lost", "{refused}");
+    let told = call("vault_sessions_ended", json!({}));
+    assert_eq!(
+        told["result"],
+        json!({
+            "vaults": [{ "id": "left-open", "displayName": "Left Open" }],
+            "fileNotices": [],
+        })
+    );
+    assert_eq!(call("vault_sessions_ended", json!({}))["result"], quiet);
+
+    std::fs::remove_dir(vault.join("store")).unwrap();
+    std::fs::rename(vault.join("taken"), vault.join("store")).unwrap();
+    let list = call("vault_list", json!({}));
+    assert_eq!(list["result"]["vaults"][0]["session"], "recovery", "{list}");
+    child.kill().unwrap();
+    child.wait().unwrap();
+}

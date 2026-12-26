@@ -1201,6 +1201,13 @@ mod tests {
     }
 
     #[test]
+    fn a_drive_lost_under_an_import_is_the_answer_over_a_stop() {
+        let job = Job::stopped_by(Arc::new(AtomicBool::new(true)));
+        let lost = job.import_write::<()>(Err(UprivError::VaultDriveLost));
+        assert!(matches!(job.settle(lost), Err(UprivError::VaultDriveLost)));
+    }
+
+    #[test]
     fn a_session_closed_under_an_import_reads_as_the_stop_that_came_with_it() {
         let gone = || UprivError::VaultNotOpen("notes".into());
         let job = Job::stopped_by(Arc::new(AtomicBool::new(true)));

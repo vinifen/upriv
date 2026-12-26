@@ -45,6 +45,13 @@ export {
   OPENING_PIPELINE_STEP_KEYS,
   lifecycleBusyLabelKey,
 } from "./pipelineSteps";
+export {
+  ENDED_SESSIONS_TOAST_MS,
+  endedSessionsText,
+  parseEndedSessions,
+  type EndedSessionsAnswer,
+  type EndedVault,
+} from "./endedSessions";
 export { isVaultOpenJobPending } from "./openPending";
 export { vaultRecoveryCase, type VaultRecoveryCase } from "./recoveryCase";
 export {

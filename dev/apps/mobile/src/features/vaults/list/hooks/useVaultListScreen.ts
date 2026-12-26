@@ -439,7 +439,7 @@ export function useVaultListScreen() {
     blockOpenVaultIdsRef,
     onStorageReset: (vaultId) => setVaultStorageMode(vaultId, "encrypted"),
     onOutsideBackups: setVaultOutsideBackups,
-    onSessionBroken: () => void reload().catch(() => undefined),
+    onSessionsEnded: () => void reload().catch(() => undefined),
   });
 
   /** Reloads in flight: `refreshing` stays on until the last one settles. */

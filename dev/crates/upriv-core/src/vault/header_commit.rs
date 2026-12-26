@@ -25,7 +25,7 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::store::{
     header_bytes, index_file_hash, index_logical_hash, read_header_files, sealed_index_bytes,
-    Keyring, Sealed, VaultHeader, VaultIndex, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME,
+    Keyring, Sealed, StoreAnchor, VaultHeader, VaultIndex, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME,
     INDEX_FILE_NAME, INDEX_FILE_PART,
 };
 
@@ -100,17 +100,22 @@ pub(crate) fn seal_commit(
 /// stands. A file in place whose folder did not flush counts as written. The
 /// files the writes replaced go as `previous` says
 /// ([`PreviousCopies::settle`]), also when a step fails: an old header file
-/// holds the keys under the password it had.
+/// holds the keys under the password it had. A store that is no longer the one
+/// `anchor` holds is never written: found so before a step, the commit ends
+/// there with that error.
 pub(crate) fn commit_files(
-    store: &Path,
+    anchor: &StoreAnchor,
     sealed: &SealedCommit,
     through: HeaderCommitStep,
     previous: PreviousCopies,
 ) -> Result<Sealed> {
+    let store = anchor.store();
+    anchor.ensure_index()?;
     let mut replaced = Vec::new();
     let mut unflushed = 0;
     let mut tail_failed = false;
     for step in HeaderCommitStep::ALL {
+        anchor.ensure(true)?;
         let (path, bytes, part) = match step {
             HeaderCommitStep::IndexCopy => (
                 store.join(INDEX_DIR_NAME).join(INDEX_COPY_FILE_NAME),
@@ -131,6 +136,9 @@ pub(crate) fn commit_files(
                 INDEX_FILE_PART,
             ),
         };
+        if step == HeaderCommitStep::IndexPrimary {
+            anchor.writing_index(bytes);
+        }
         match previous.write(&path, bytes) {
             Ok(old) => replaced.extend(old.into_iter().map(|one| (one, part))),
             Err(crate::paths::AtomicWriteError::Unflushed(_)) => {
@@ -149,6 +157,9 @@ pub(crate) fn commit_files(
         if step == through {
             break;
         }
+    }
+    if through == HeaderCommitStep::IndexPrimary && !tail_failed {
+        anchor.wrote_index(&sealed.index);
     }
     previous.settle(store, replaced, unflushed);
     Ok(if unflushed == 0 && !tail_failed {
@@ -214,7 +225,7 @@ pub(crate) struct Committed {
 /// the primary index file as it was. A record that cannot be written is
 /// logged.
 pub(crate) fn commit_header(
-    vault_dir: &Path,
+    anchor: &StoreAnchor,
     vault_id: &str,
     previous: &VaultHeader,
     keys: &Keyring,
@@ -222,11 +233,10 @@ pub(crate) fn commit_header(
     record: CommitRecord,
     copies: PreviousCopies,
 ) -> Result<Committed> {
-    let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
     let (header, sealed) = seal_commit(previous, keys, index)?;
-    let flushed = commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, copies)?;
+    let flushed = commit_files(anchor, &sealed, HeaderCommitStep::IndexPrimary, copies)?;
     let tree = index_logical_hash(index, keys);
-    record_commit(vault_dir, vault_id, record, Some(tree));
+    record_commit(anchor.vault_dir(), vault_id, record, Some(tree));
     Ok(Committed {
         header,
         sealed: flushed,
@@ -340,7 +350,13 @@ mod tests {
         for through in HeaderCommitStep::ALL {
             let copy = tmp.path().join(through.as_str());
             copy_tree(&store, &copy);
-            commit_files(&copy, &sealed, through, PreviousCopies::Keep).unwrap();
+            commit_files(
+                &StoreAnchor::open(&copy),
+                &sealed,
+                through,
+                PreviousCopies::Keep,
+            )
+            .unwrap();
             let reopened = open_store(&copy, OLD).unwrap();
             let expected = if through == HeaderCommitStep::IndexCopy {
                 FAST_KDF
@@ -366,7 +382,7 @@ mod tests {
         let kept = [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
             .map(|file| crate::test_support::keep_file(&file));
         let flushed = commit_files(
-            &store,
+            &StoreAnchor::open(&store),
             &sealed,
             HeaderCommitStep::IndexPrimary,
             PreviousCopies::Erase,
@@ -397,7 +413,7 @@ mod tests {
         crate::paths::write_aside(true);
         crate::paths::fail_aside_place_after(2);
         let flushed = commit_files(
-            &store,
+            &StoreAnchor::open(&store),
             &sealed,
             HeaderCommitStep::IndexPrimary,
             PreviousCopies::Erase,

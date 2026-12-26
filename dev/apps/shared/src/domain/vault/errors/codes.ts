@@ -45,6 +45,12 @@ export const VAULT_ERROR_CODES = {
    * is in recovery.
    */
   VAULT_SESSION_BROKEN: "vault_session_broken",
+  /**
+   * The folder the work was in is not there anymore: its drive went away, came
+   * back without something Upriv had written, or gave its place to another
+   * one. Core ended the vault's session with nothing more written.
+   */
+  VAULT_DRIVE_LOST: "vault_drive_lost",
   /** A group change core refuses as it is: the window reads the groups again. */
   GROUPS_INVALID: "vault_groups_invalid",
   GROUP_NOT_FOUND: "vault_group_not_found",

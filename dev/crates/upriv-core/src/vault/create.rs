@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::config::{save_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
+use crate::held_folder::HeldFolder;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{
@@ -133,7 +134,7 @@ pub(super) fn create_vault_with_welcome(
     )?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
-    let _preparing = claim_new_vault_dir(root, &dest)?;
+    let (folder, _preparing) = claim_new_vault_dir(root, &dest)?;
     with_vault_dir_lock(&dest, || {
         let created: Result<()> = (|| {
             // A crash before the vault is complete leaves the creating marker
@@ -173,11 +174,11 @@ pub(super) fn create_vault_with_welcome(
                 .map(|(_, bytes)| bytes.len() as u64)
                 .fold(0, u64::saturating_add);
             persistence.files_bytes = Some(recorded_files_bytes(files, config.security.hide_sizes));
+            folder.ensure_same()?;
             save_vault_persistence(&dest, &persistence)?;
             Ok(())
         })();
-        let folder_gone = created.is_ok() || crate::host_fs::remove_dir_all(&dest).is_ok();
-        if folder_gone {
+        if created.is_ok() || folder.remove() {
             forget_import(root, &id, &dest);
         }
         created
@@ -197,14 +198,20 @@ pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
         && crate::host_fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
 }
 
-/// Make `vaults/<id>/` and mark it preparing in one registry section. The
-/// registry lock covers only that, so Argon2 does not block rename. A
-/// data-folder export takes the same section: it either sees this vault on
-/// its way in, or this create refuses while the export runs. An id whose
-/// folder holds a vault, or whose backups beside `.upriv`
+/// Make `vaults/<id>/`, hold it open, and mark it preparing, in one registry
+/// section. The registry lock covers only that, so Argon2 does not block
+/// rename. A data-folder export takes the same section: it either sees this
+/// vault on its way in, or this create refuses while the export runs. An id
+/// whose folder holds a vault, or whose backups beside `.upriv`
 /// (`upriv-backups/<id>/`) are there, is taken (`VaultAlreadyExists`), so a
 /// new vault never lands on another's backups.
-pub(super) fn claim_new_vault_dir(root: &DataFolder, dest: &Path) -> Result<PreparingGuard> {
+///
+/// A create that fails removes the folder it holds, never the vault of
+/// another drive that took its place meanwhile ([`HeldFolder::remove`]).
+pub(super) fn claim_new_vault_dir(
+    root: &DataFolder,
+    dest: &Path,
+) -> Result<(HeldFolder, PreparingGuard)> {
     with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let backups = crate::paths::default_backup_path(dest);
@@ -224,7 +231,7 @@ pub(super) fn claim_new_vault_dir(root: &DataFolder, dest: &Path) -> Result<Prep
             Err(error) => Err(error.into()),
         })?;
         // The mark makes `rename_vault` of this id refuse during Argon2 seed.
-        Ok(PreparingGuard::enter(dest))
+        Ok((HeldFolder::open(dest)?, PreparingGuard::enter(dest)))
     })
 }
 
@@ -252,6 +259,35 @@ mod tests {
             crate::host_fs::read(backups.join("theirs.zip")).unwrap(),
             b"zip"
         );
+    }
+
+    /// A drive that takes the new vault's path while it is made, with a vault
+    /// of its own under the same id: that vault stays as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_that_takes_the_place_of_the_one_being_made_is_left_alone() {
+        use crate::test_support::{copy_dir, dir_bytes};
+        let (_other, other) = data_folder_with(&[]);
+        create_vault(&other, quiet_config("notes", "Theirs"), PW, FAST_KDF).unwrap();
+        let theirs = other.vault_dir("notes").unwrap();
+
+        let (tmp, root) = data_folder_with(&[]);
+        let dest = root.vault_dir("notes").unwrap();
+        let (making, aside, from) = (dest.clone(), tmp.path().join("aside"), theirs.clone());
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            if crate::config::vault_config_path(&making).exists() && !aside.exists() {
+                std::fs::rename(&making, &aside).unwrap();
+                copy_dir(&from, &making);
+            }
+        })));
+        let made = create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF);
+        crate::paths::observe_atomic_writes(None);
+        assert!(
+            matches!(made, Err(UprivError::VaultAlreadyExists(_))),
+            "{made:?}"
+        );
+        assert!(tmp.path().join("aside").exists());
+        assert_eq!(dir_bytes(&dest), dir_bytes(&theirs));
     }
 
     #[test]

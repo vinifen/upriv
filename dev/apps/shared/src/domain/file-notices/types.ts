@@ -27,11 +27,16 @@ export type FileNoticeKind =
    * The disk could not read part of a vault's encrypted files; a copy or a
    * backup kept the rest.
    */
-  | "disk_error";
+  | "disk_error"
+  /**
+   * The newest changes to files of an open vault were gone from the disk
+   * before they were saved; those files are as they were at their last save.
+   */
+  | "changes_lost";
 
 /**
- * One notice, carried once by `data_folder_resolve` or `vault_list`
- * (`fileNotices`). The Gate and the vault list toast each one.
+ * One notice, carried once by `data_folder_resolve`, `vault_list`, or
+ * `vault_sessions_ended` (`fileNotices`), and toasted once.
  */
 export interface FileNotice {
   kind: FileNoticeKind;

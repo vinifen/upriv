@@ -38,6 +38,7 @@ import type {
   VaultGroup,
   VaultGroupCreateInput,
   VaultGroupUpdateInput,
+  EndedSessionsAnswer,
   VaultListAnswer,
   VaultListItem,
   VaultRebuildResult,
@@ -71,6 +72,7 @@ import {
   parseDataFolderSize,
   parseDataFolderSearch,
   parseDataFolderStatus,
+  parseEndedSessions,
   parseFolderStatus,
   parseQuarantinedFiles,
   parseListsSaved,
@@ -579,6 +581,11 @@ export async function rpcVaultGroupReorder(
 
 export async function rpcVaultList(): Promise<VaultListAnswer> {
   return parseVaultListResult(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_LIST));
+}
+
+/** The open vaults core ended by itself since the last call. */
+export async function rpcVaultSessionsEnded(): Promise<EndedSessionsAnswer> {
+  return parseEndedSessions(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_SESSIONS_ENDED));
 }
 
 /** Create the vault as the job `job`; a stop removes it. */

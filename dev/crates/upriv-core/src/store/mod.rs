@@ -10,6 +10,7 @@
 
 use crate::host_fs::HostFsQuery;
 mod aead;
+mod anchor;
 mod chunk;
 mod erasing;
 mod footprint;
@@ -35,16 +36,18 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, UprivError};
+use crate::held_folder::HeldFolder;
 use crate::vault::wipe::PreviousCopies;
 
+pub(crate) use anchor::StoreAnchor;
 pub(crate) use chunk::imported_node;
 pub(crate) use chunk::{
     blob_file_id, blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files,
     convert_unclaimed_blob, dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids,
-    pack_blob_waste, read_file_chunks_keeping, read_logical_range_keeping, record_imported_file,
-    recorded_ranges, seal_import_chunk, slot_ranges, slot_runs, BlobPackMode, BlobSpans,
-    ChunkBlobMutation, DeadSpans, ImportBlob, KnownShards, PendingChunkWrites, RecordsDue,
-    StagedBlobs, BLOB_FILE_SUFFIX,
+    new_pieces_read, pack_blob_waste, pieces_end, read_file_chunks_keeping,
+    read_logical_range_keeping, record_imported_file, recorded_ranges, seal_import_chunk,
+    slot_ranges, slot_runs, BlobPackMode, BlobSpans, ChunkBlobMutation, DeadSpans, ImportBlob,
+    KnownShards, PendingChunkWrites, RecordsDue, StagedBlobs, BLOB_FILE_SUFFIX,
 };
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,
@@ -159,7 +162,19 @@ fn create_store_core(
 ) -> Result<(VaultHeader, Keyring)> {
     crate::host_fs::create_dir_all_private(store_dir.join(INDEX_DIR_NAME))?;
     crate::host_fs::create_dir_all_private(store_dir.join(DATA_DIR_NAME))?;
+    let folder = HeldFolder::open(store_dir)?;
     let (header, keys) = create_header(password, cost)?;
+    // The derive takes a while, and another drive may have taken the path
+    // meanwhile. A vault it holds there keeps its header.
+    folder.ensure_same()?;
+    for header in [
+        VaultHeader::path(store_dir),
+        VaultHeader::copy_path(store_dir),
+    ] {
+        if crate::host_fs::symlink_metadata(header).is_ok() {
+            return Err(UprivError::VaultAlreadyExists(store_dir.to_path_buf()));
+        }
+    }
     save_header(store_dir, &header)?;
     Ok((header, keys))
 }
@@ -338,7 +353,7 @@ pub fn probe_header(store_dir: impl AsRef<Path>) -> Result<Option<HeaderProbe>> 
 #[cfg(test)]
 pub fn flush_index(store_dir: impl AsRef<Path>, store: &mut OpenedStore) -> Result<()> {
     let (_, sealed) = flush_index_parts(
-        store_dir,
+        &StoreAnchor::open(store_dir.as_ref()),
         &store.keys,
         &mut store.index,
         PreviousCopies::Keep,
@@ -362,17 +377,17 @@ pub fn sealed_index_contains(store_dir: &Path, keys: &Keyring, logical_path: &st
 /// is flushed. The seal counts one more save in `index`
 /// ([`VaultIndex::saves`]). An error leaves the previous primary in place. A
 /// seal that does not flush is logged (`vault_index_unflushed`). The index
-/// files it replaces go as `previous` says.
+/// files it replaces go as `previous` says. A store that is no longer the one
+/// `anchor` holds is never written ([`StoreAnchor::ensure_index`]).
 pub(crate) fn flush_index_parts(
-    store_dir: impl AsRef<Path>,
+    anchor: &StoreAnchor,
     keys: &Keyring,
     index: &mut Index,
     previous: PreviousCopies,
 ) -> Result<(Vec<u8>, Sealed)> {
-    let store_dir = store_dir.as_ref();
-    let (bytes, sealed) = save_sealed_index(store_dir, keys, index, previous)?;
+    let (bytes, sealed) = save_sealed_index(anchor, keys, index, previous)?;
     if sealed == Sealed::Unflushed {
-        index::log_index_unflushed(store_dir);
+        index::log_index_unflushed(anchor.store());
     }
     Ok((bytes, sealed))
 }
@@ -558,8 +573,13 @@ mod tests {
         create_empty_store(&dir, b"correct-horse", FAST_KDF).expect("create");
         let mut opened = open_store(&dir, b"correct-horse").expect("open");
         opened.index.push(VaultNode::dir("docs"));
-        let (sealed, flushed) =
-            flush_index_parts(&dir, &opened.keys, &mut opened.index, PreviousCopies::Keep).unwrap();
+        let (sealed, flushed) = flush_index_parts(
+            &StoreAnchor::open(&dir),
+            &opened.keys,
+            &mut opened.index,
+            PreviousCopies::Keep,
+        )
+        .unwrap();
         assert_eq!(flushed, Sealed::Flushed);
         assert_eq!(
             content_hash_with_index(&dir, &sealed).unwrap(),

@@ -183,7 +183,8 @@ impl OpenBlob {
     /// blob a password change copies stays in `unclaimed/`.
     fn create_at(path: PathBuf, file_id: &str, keys: &Keyring) -> Result<Self> {
         if let Some(shard) = path.parent() {
-            crate::host_fs::create_dir_all_private(shard)?;
+            // Never `data/` above it: a store that lost it is another one.
+            crate::host_fs::ensure_dir_private(shard)?;
         }
         Self::create_in(path, file_id, keys)
     }
@@ -449,6 +450,22 @@ pub(crate) fn chunk_layout(node: &VaultNode) -> Option<BlobLayout> {
         runs,
         filler_at: node.filler_at,
     })
+}
+
+/// The bytes the blob of the file `node` holds up to the end of its last
+/// piece; zero for a folder or an empty file.
+pub(crate) fn pieces_end(node: &VaultNode) -> u64 {
+    let size = node.as_file().map_or(0, |(_, size, _)| size);
+    let offsets = node.chunk_offsets().unwrap_or_default();
+    offsets
+        .iter()
+        .enumerate()
+        .map(|(at, offset)| {
+            let plain = chunk_plain_len(size, at as u32, CHUNK_SIZE);
+            offset.saturating_add(cipher_len(plain) as u64)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// The chunk offsets `layout` holds, in chunk order. `None` when its runs do
@@ -806,7 +823,7 @@ pub(crate) fn flush_made_blob(path: &Path) -> Result<()> {
         created: vec![path.to_path_buf()],
         ..ChunkBlobMutation::default()
     });
-    staged.flush()
+    staged.flush(|_| true)
 }
 
 impl ChunkBlobMutation {
@@ -1105,13 +1122,14 @@ impl StagedBlobs {
         }
     }
 
+    /// The file ids of the blobs written since the last seal and not flushed.
+    pub(crate) fn written_ids(&self) -> Vec<String> {
+        ids_of(&self.written)
+    }
+
     /// The file ids of the blobs whose flush failed since the last seal.
     pub(crate) fn failed_ids(&self) -> Vec<String> {
-        self.failed
-            .iter()
-            .filter_map(|path| blob_file_id(path))
-            .map(str::to_string)
-            .collect()
+        ids_of(&self.failed)
     }
 
     /// A copy of the failed blobs could not be flushed either: on a disk
@@ -1127,11 +1145,7 @@ impl StagedBlobs {
 
     /// The file ids of the blobs whose record the last sync could not write.
     pub(crate) fn unrecorded_ids(&self) -> Vec<String> {
-        self.unrecorded
-            .iter()
-            .filter_map(|path| blob_file_id(path))
-            .map(str::to_string)
-            .collect()
+        ids_of(&self.unrecorded)
     }
 
     /// After a seal: everything staged is on disk or was copied. The blobs
@@ -1178,6 +1192,11 @@ impl StagedBlobs {
                 Err(error)
             }
         }
+    }
+
+    /// Blobs are written and not flushed.
+    pub(crate) fn has_written(&self) -> bool {
+        !self.written.is_empty()
     }
 
     /// The blob at `path` could not be written where it is: the next seal
@@ -1240,7 +1259,16 @@ impl StagedBlobs {
         if records.index.key_copies_due {
             self.write_key_copies(records.keys);
         }
-        let flushed = self.flush();
+        let index = &*records.index;
+        let flushed = self.flush(|blob| {
+            let id = blob_file_id(blob);
+            index
+                .nodes()
+                .iter()
+                .filter(|node| node.problem.is_none())
+                .filter_map(VaultNode::as_file)
+                .any(|(file_id, size, _)| size > 0 && Some(file_id) == id)
+        });
         if swap_failed {
             flushed?;
             return Err(std::io::Error::other("a record swap did not reach the disk").into());
@@ -1278,23 +1306,28 @@ impl StagedBlobs {
     /// moves write nothing to a blob, so they owe no record.
     pub(crate) fn sync_moves(&mut self) -> Result<()> {
         debug_assert!(self.written.is_empty(), "a written blob is recorded");
-        self.flush()
+        self.flush(|_| true)
     }
 
-    /// Flush every staged blob, then [`Self::folders`]. A blob or folder that
-    /// went away meanwhile holds nothing to flush: the file that names it reads
-    /// as missing, and every other change still seals. A blob whose flush
-    /// fails moves to the failed set, and the error is returned once every
-    /// other blob is flushed. A folder whose flush fails moves every blob
-    /// staged under it to the failed set. Once every folder is flushed, each
-    /// shard folder among them is known to be named on the disk.
-    fn flush(&mut self) -> Result<()> {
+    /// Flush every staged blob, then [`Self::folders`]. A blob that is gone
+    /// and that no whole file names (`named`) holds nothing to flush; one that
+    /// a whole file names fails like any flush, so no index is sealed over it.
+    /// A blob whose flush fails moves to the failed set, and the error is
+    /// returned once every other blob is flushed. A folder whose flush fails
+    /// moves every blob staged under it to the failed set. Once every folder
+    /// is flushed, each shard folder among them is known to be named on the
+    /// disk.
+    fn flush(&mut self, named: impl Fn(&Path) -> bool) -> Result<()> {
         let mut first_error = None;
         for path in &self.written {
-            if let Err(error) = flush_present(crate::paths::sync_file_durable(path)) {
-                self.failed.insert(path.clone());
-                first_error.get_or_insert(error);
+            let Err(error) = crate::paths::sync_file_durable(path) else {
+                continue;
+            };
+            if is_gone(&error) && !named(path) {
+                continue;
             }
+            self.failed.insert(path.clone());
+            first_error.get_or_insert(error);
         }
         self.written.retain(|path| !self.failed.contains(path));
         if let Some(error) = first_error {
@@ -1356,6 +1389,14 @@ impl StagedBlobs {
     }
 }
 
+fn ids_of<'a>(blobs: impl IntoIterator<Item = &'a PathBuf>) -> Vec<String> {
+    blobs
+        .into_iter()
+        .filter_map(|path| blob_file_id(path))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Flush one folder that names staged blobs.
 #[cfg(unix)]
 fn flush_folder(folder: &Path) -> Result<()> {
@@ -1375,10 +1416,14 @@ fn check_folder_flush(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+fn is_gone(error: &UprivError) -> bool {
+    matches!(error, UprivError::Io(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// A path that went away holds nothing to flush.
 fn flush_present(flushed: Result<()>) -> Result<()> {
     match flushed {
-        Err(UprivError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if is_gone(&error) => Ok(()),
         other => other,
     }
 }
@@ -1643,6 +1688,30 @@ pub(crate) fn read_file_chunks_keeping(
     sink: impl FnMut(Zeroizing<Vec<u8>>) -> Result<()>,
 ) -> Result<Option<FileProblem>> {
     read_chunks(store_dir, keys, node, Unreadable::Keep, sink)
+}
+
+/// Whether every piece of the file `node` that `before`, the entry of the same
+/// blob in an older tree, does not hold still opens. With no `before`, every
+/// piece counts.
+pub(crate) fn new_pieces_read(
+    store_dir: &Path,
+    keys: &Keyring,
+    node: &VaultNode,
+    before: Option<&VaultNode>,
+) -> Result<bool> {
+    let held = before.and_then(VaultNode::chunks).unwrap_or_default();
+    let Some(mut reader) = ChunkReader::open(store_dir, keys, node, Unreadable::Keep)? else {
+        return Ok(true);
+    };
+    for index in 0..reader.count() {
+        let at = index as usize;
+        let is_new = held.offsets.get(at) != reader.chunks.offsets.get(at)
+            || held.versions.get(at) != reader.chunks.versions.get(at);
+        if is_new && reader.try_chunk(index)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Each chunk of `node` in order, as its length in the index says, so the
@@ -2447,7 +2516,6 @@ impl PendingChunkWrites {
 
     /// Drop and zeroize buffered writes and close any cached blob handle for
     /// `file_id` without writing to disk.
-    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     pub(crate) fn discard_file(&mut self, file_id: &str) {
         if let Some(pos) = self
             .files
@@ -3694,7 +3762,7 @@ mod tests {
     fn flush_knowing(shards: &KnownShards, mutation: &ChunkBlobMutation) -> Result<()> {
         let mut staged = StagedBlobs::knowing(shards);
         staged.add(mutation);
-        staged.flush()
+        staged.flush(|_| true)
     }
 
     #[cfg(unix)]

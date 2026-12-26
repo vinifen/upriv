@@ -216,7 +216,7 @@ const HOST: FuseHost = FuseHost {
 fn io_errno(error: &UprivError) -> i32 {
     match error {
         UprivError::VaultPathNotFound(_) => libc::ENOENT,
-        UprivError::VaultNotOpen(_) => libc::ENOTCONN,
+        UprivError::VaultNotOpen(_) | UprivError::VaultDriveLost => libc::ENOTCONN,
         UprivError::VaultPathExists(_) => libc::EEXIST,
         UprivError::VaultFileTooLarge { .. } => libc::EFBIG,
         UprivError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => libc::ENOSPC,
@@ -761,10 +761,12 @@ mod tests {
             io_errno(&UprivError::VaultPathNotFound("missing.txt".into())),
             libc::ENOENT
         );
-        assert_eq!(
-            io_errno(&UprivError::VaultNotOpen("vault".into())),
-            libc::ENOTCONN
-        );
+        for ended in [
+            UprivError::VaultNotOpen("vault".into()),
+            UprivError::VaultDriveLost,
+        ] {
+            assert_eq!(io_errno(&ended), libc::ENOTCONN);
+        }
         assert_eq!(
             io_errno(&UprivError::VaultStoreInvalid {
                 path: Path::new("store").into(),

@@ -36,6 +36,7 @@ mod kdf_change;
 mod key_pass;
 mod lost_data;
 mod lost_sessions;
+mod lost_writes;
 pub use lost_sessions::activation;
 mod meta_folder;
 pub(crate) mod new_files;
@@ -153,7 +154,9 @@ pub use password_change::{
 pub(crate) use persistence::forget_device_records;
 pub use persistence::{load_vault_persistence, PersistenceSkipped, VaultPersistence};
 pub(crate) use persistence::{persistence_path, PERSISTENCE_FORMAT_VERSION};
-pub(crate) use plain::{ensure_no_leftover, purge_recent_async, PlainSession};
+pub(crate) use plain::{
+    ensure_no_leftover, purge_recent_async, stop_sync as stop_plain_sync, PlainSession,
+};
 pub use plain::{
     plain_deletions, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, set_plain_observer, PlainCloseSummary, PlainFolderClass,

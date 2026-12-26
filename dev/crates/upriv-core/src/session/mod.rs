@@ -11,10 +11,14 @@ use std::time::{Duration, Instant};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::{Result, UprivError};
-use crate::store::{Keyring, OpenedStore, VaultHeader, VaultIndex};
+use crate::store::{Keyring, OpenedStore, StoreAnchor, VaultHeader, VaultIndex};
 
+mod ended;
 mod jobs;
 
+use ended::{end_session, is_ended};
+pub(crate) use ended::{end_sessions_under, end_taken_session, vault_gone, wait_let_go};
+pub use ended::{take_ended_vaults, EndedVault};
 pub(crate) use jobs::{
     active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader, STOP_POLL,
 };
@@ -37,6 +41,9 @@ pub struct OpenSession {
     pub vault_dir: PathBuf,
     #[zeroize(skip)]
     pub header: VaultHeader,
+    /// The store the unlock opened, told apart from any other at its path.
+    #[zeroize(skip)]
+    pub(crate) anchor: Arc<StoreAnchor>,
     /// The keys of the header's top block. Wiped when the session drops.
     #[zeroize(skip)]
     pub keys: Keyring,
@@ -140,24 +147,24 @@ pub struct DeferredWrites {
 }
 
 impl OpenSession {
-    pub fn from_opened(
+    pub(crate) fn from_opened(
         vault_id: String,
         display_name: String,
         vault_dir: PathBuf,
         opened: OpenedStore,
+        anchor: Arc<StoreAnchor>,
     ) -> Self {
         let clip = crate::clipboard::ClipHold::new(vault_dir.clone());
         let staged_blobs = crate::store::StagedBlobs::default();
         #[cfg(target_os = "linux")]
-        staged_blobs.shards().bind_data(
-            &vault_dir
-                .join(crate::paths::STORE_DIR_NAME)
-                .join(crate::store::DATA_DIR_NAME),
-        );
+        staged_blobs
+            .shards()
+            .bind_data(&anchor.store().join(crate::store::DATA_DIR_NAME));
         Self {
             vault_id,
             display_name,
             vault_dir,
+            anchor,
             header: opened.header,
             keys: opened.keys,
             index: opened.index,
@@ -198,6 +205,12 @@ impl OpenSession {
         }
     }
 
+    /// Blobs were written since the last seal and are not flushed: a drive
+    /// that went away and came back may lack them.
+    pub(crate) fn has_unflushed(&self) -> bool {
+        self.staged_blobs.has_written()
+    }
+
     /// Record and flush the staged blobs ([`crate::store::StagedBlobs::sync`])
     /// for the seal of the tree as it is now.
     pub(crate) fn sync_staged_blobs(&mut self, due: crate::store::RecordsDue) -> Result<()> {
@@ -220,6 +233,7 @@ struct UnlockThrottle {
 struct SessionEntry {
     vault_id: String,
     display_name: String,
+    anchor: Arc<StoreAnchor>,
     session: Arc<Mutex<OpenSession>>,
 }
 
@@ -407,25 +421,6 @@ pub(crate) fn open_session_ids_under(vaults_dir: &Path) -> Vec<String> {
         .iter()
         .filter(|(dir, _)| dir.starts_with(vaults_dir))
         .map(|(_, open)| open.vault_id.clone())
-        .collect()
-}
-
-/// An open session as a check of its folder needs it.
-pub(crate) struct OpenSessionName {
-    pub vault_dir: PathBuf,
-    pub vault_id: String,
-    pub display_name: String,
-}
-
-/// Every open session's folder, id, and name.
-pub(crate) fn open_session_names() -> Vec<OpenSessionName> {
-    lock_sessions()
-        .iter()
-        .map(|(dir, open)| OpenSessionName {
-            vault_dir: dir.clone(),
-            vault_id: open.vault_id.clone(),
-            display_name: open.display_name.clone(),
-        })
         .collect()
 }
 
@@ -987,26 +982,41 @@ pub fn insert_session(session: OpenSession) -> Result<()> {
     if guard.contains_key(&session.vault_dir) {
         return Err(UprivError::VaultAlreadyOpen(session.vault_id.clone()));
     }
+    ended::forget(&session.vault_dir);
     guard.insert(
         session.vault_dir.clone(),
         SessionEntry {
             vault_id: session.vault_id.clone(),
             display_name: session.display_name.clone(),
+            anchor: Arc::clone(&session.anchor),
             session: Arc::new(Mutex::new(session)),
         },
     );
     Ok(())
 }
 
+/// The error for a vault with no session in the table: closed, or ended by
+/// core with its drive ([`ended`]).
+fn not_open(vault_dir: &Path) -> UprivError {
+    if is_ended(vault_dir) {
+        UprivError::VaultDriveLost
+    } else {
+        UprivError::VaultNotOpen(vault_dir.display().to_string())
+    }
+}
+
 pub fn take_session(vault_dir: &Path) -> Result<OpenSession> {
-    let open = lock_sessions()
-        .remove(vault_dir)
-        .ok_or_else(|| UprivError::VaultNotOpen(vault_dir.display().to_string()))?;
+    let open = lock_sessions().remove(vault_dir);
+    let open = open.ok_or_else(|| not_open(vault_dir))?;
     let mutex = wait_unique_session(open.session)?;
     mutex
         .into_inner()
         .map_err(|_| UprivError::VaultSessionBroken)
 }
+
+/// How often a close that took a session looks whether the work that still
+/// holds it let go. Work holds it for a moment more than its lock.
+const SESSION_HELD_POLL: Duration = Duration::from_millis(1);
 
 fn wait_unique_session(mut arc: Arc<Mutex<OpenSession>>) -> Result<Mutex<OpenSession>> {
     loop {
@@ -1019,23 +1029,38 @@ fn wait_unique_session(mut arc: Arc<Mutex<OpenSession>>) -> Result<Mutex<OpenSes
                         .map_err(|_| UprivError::VaultSessionBroken)?,
                 );
                 arc = remaining;
-                std::thread::yield_now();
+                std::thread::sleep(SESSION_HELD_POLL);
             }
         }
     }
 }
 
-/// Run `f` against the open session without removing it from the map.
+/// Run `f` against the open session without removing it from the map. A
+/// session whose store is no longer the one it opened ends, before `f` or
+/// after the error `f` met there, and the answer is
+/// [`UprivError::VaultDriveLost`].
 pub fn with_open_session<T>(
     vault_dir: &Path,
     f: impl FnOnce(&mut OpenSession) -> Result<T>,
 ) -> Result<T> {
-    let arc = lock_sessions()
+    let open = lock_sessions()
         .get(vault_dir)
-        .map(|open| Arc::clone(&open.session))
-        .ok_or_else(|| UprivError::VaultNotOpen(vault_dir.display().to_string()))?;
-    let mut session = arc.lock().map_err(|_| UprivError::VaultSessionBroken)?;
-    f(&mut session)
+        .map(|open| (Arc::clone(&open.session), Arc::clone(&open.anchor)));
+    let (arc, anchor) = open.ok_or_else(|| not_open(vault_dir))?;
+    let answer = {
+        let mut session = arc.lock().map_err(|_| UprivError::VaultSessionBroken)?;
+        let unflushed = session.has_unflushed();
+        anchor
+            .recheck(unflushed)
+            .and_then(|()| f(&mut session))
+            .inspect_err(|error| anchor.look_after(error, session.has_unflushed()))
+    };
+    drop(arc);
+    if anchor.is_lost() {
+        end_session(vault_dir, Some(&anchor));
+        return Err(UprivError::VaultDriveLost);
+    }
+    answer
 }
 
 /// Fail closed if this vault is in the 60 s block window.

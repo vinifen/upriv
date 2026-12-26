@@ -42,6 +42,7 @@ export const ELECTRON_IPC_METHODS = [
   "vault_group_reorder",
   "vault_group_reorder_vaults",
   "vault_list",
+  "vault_sessions_ended",
   "vault_create",
   "vault_open",
   "vault_unlocked_destination",

@@ -11,6 +11,7 @@ export { disarmRowButton, useArmedRowButton, useRowArming } from "./useRowArming
 export { useSecondPress } from "./useSecondPress";
 export { useOperationLimit } from "./useOperationLimit";
 export { useIntegerDraft, type UseIntegerDraftOptions } from "./useIntegerDraft";
+export { ENDED_SESSIONS_POLL_MS, useEndedSessions } from "./useEndedSessions";
 export { useUnfinishedSweep } from "./useUnfinishedSweep";
 export { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "./useRefreshWhileImporting";
 export { useReloadAfterCopies } from "./useReloadAfterCopies";

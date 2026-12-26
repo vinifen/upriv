@@ -676,7 +676,7 @@ mode = "encrypted"
         let mut opened_store = open_store(&store_dir, b"pass-word-ok").unwrap();
         opened_store.index.unlocked_folders.clear();
         crate::store::flush_index_parts(
-            &store_dir,
+            &crate::store::StoreAnchor::open(&store_dir),
             &opened_store.keys,
             &mut opened_store.index,
             crate::vault::wipe::PreviousCopies::Keep,
@@ -724,7 +724,7 @@ mode = "encrypted"
         let mut opened_store = open_store(&store_dir, b"pass-word-ok").unwrap();
         opened_store.index.unlocked_folders.clear();
         crate::store::flush_index_parts(
-            &store_dir,
+            &crate::store::StoreAnchor::open(&store_dir),
             &opened_store.keys,
             &mut opened_store.index,
             crate::vault::wipe::PreviousCopies::Keep,
@@ -767,7 +767,7 @@ mode = "encrypted"
         assert!(!reopened_store.index.confirm_changes);
         reopened_store.index.unlocked_folders.clear();
         crate::store::flush_index_parts(
-            &store_dir,
+            &crate::store::StoreAnchor::open(&store_dir),
             &reopened_store.keys,
             &mut reopened_store.index,
             crate::vault::wipe::PreviousCopies::Keep,

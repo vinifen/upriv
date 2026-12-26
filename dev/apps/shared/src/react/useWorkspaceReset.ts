@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  isRpcError,
+  isVaultSessionGone,
   resolveVaultListStatus,
   UPRIV_WORKSPACE_PATH,
-  VAULT_ERROR_CODES,
   workspaceSnapshotTooNew,
   type VaultListItem,
   type VaultPipelineListStatus,
@@ -75,7 +74,7 @@ export function useWorkspaceReset(
       },
       (err: unknown) => {
         if (cancelled) return;
-        if (isRpcError(err) && err.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN) {
+        if (isVaultSessionGone(err)) {
           setCheck({ checking: false, tooNew: false, readClosed: true });
           return;
         }
@@ -107,7 +106,7 @@ export function useWorkspaceReset(
     try {
       return await resetWorkspace(vaultId);
     } catch (err: unknown) {
-      if (isRpcError(err) && err.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN) {
+      if (isVaultSessionGone(err)) {
         setCheck((prev) => ({ ...prev, checking: false, readClosed: true }));
       } else {
         setError(err);

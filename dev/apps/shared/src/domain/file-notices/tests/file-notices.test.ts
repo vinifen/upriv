@@ -10,6 +10,7 @@ describe("parseFileNotices", () => {
         { kind: "missing", file: "config", vaultId: "notes", vaultName: "Notes" },
         { kind: "record_unreadable", file: "state" },
         { kind: "disk_error", file: "blob", vaultId: "notes" },
+        { kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" },
         { kind: "rewritten", file: "settings" },
         { kind: "missing", file: "header" },
         "notes",
@@ -19,6 +20,7 @@ describe("parseFileNotices", () => {
       { kind: "missing", file: "config", vaultId: "notes", vaultName: "Notes" },
       { kind: "record_unreadable", file: "state" },
       { kind: "disk_error", file: "blob", vaultId: "notes" },
+      { kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" },
     ]);
   });
 
@@ -71,6 +73,13 @@ describe("fileNoticeToast", () => {
       fileNoticeToast({ kind: "disk_error", file: "blob", vaultId: "notes", vaultName: "Notes" }),
     ).toEqual({ key: "toast.vault_disk_error", params: { vault: "Notes" } });
     expect(fileNoticeToast({ kind: "quarantined", file: "blob" })).toBeNull();
+  });
+
+  it("names the open vault whose newest changes were gone from the disk", () => {
+    expect(
+      fileNoticeToast({ kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" }),
+    ).toEqual({ key: "toast.vault_changes_lost", params: { vault: "Notes" } });
+    expect(fileNoticeToast({ kind: "changes_lost", file: "config" })).toBeNull();
   });
 
   it("says a record of unfinished work is left as it is", () => {

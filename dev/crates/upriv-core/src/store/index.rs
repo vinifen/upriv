@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 use super::aead::{open_index, seal_index, AES_SIV_NONCE_LEN, AES_SIV_TAG_LEN, INDEX_KEY_LEN};
+use super::anchor::StoreAnchor;
 use super::chunk::validate_logical_path;
 use super::header::index_aad;
 use super::keys::{KeyId, Keyring};
@@ -1301,12 +1302,9 @@ impl VaultIndex {
             return Vec::new();
         }
         let named: HashSet<String> = self
-            .nodes
-            .iter()
-            .filter_map(VaultNode::as_file)
-            .filter(|(_, size, _)| *size > 0)
-            .map(|(file_id, _, _)| file_id.to_string())
-            .chain(self.unclaimed.iter().map(|entry| entry.name.clone()))
+            .named_blobs()
+            .chain(self.unclaimed.iter().map(|entry| entry.name.as_str()))
+            .map(str::to_string)
             .collect();
         let mut taken = Vec::new();
         let mut kept = Vec::new();
@@ -1321,6 +1319,15 @@ impl VaultIndex {
         }
         self.released = kept;
         taken
+    }
+
+    /// The blobs of `data/` the files with data name, by file id.
+    pub(crate) fn named_blobs(&self) -> impl Iterator<Item = &str> {
+        self.nodes
+            .iter()
+            .filter_map(VaultNode::as_file)
+            .filter(|(_, size, _)| *size > 0)
+            .map(|(file_id, _, _)| file_id)
     }
 
     /// True when the released list holds an entry the next take-out looks
@@ -1441,9 +1448,10 @@ const INDEX_MAGIC: [u8; 4] = *b"UPRI";
 /// Bytes of an index file before its nonce.
 const INDEX_PREFIX_LEN: usize = 8;
 
-/// Bytes a seal adds to the index's plaintext: the magic and the number,
+/// Bytes a seal adds in front of the sealed tree: the magic and the number,
 /// AES-SIV's nonce, and its synthetic IV.
-const SEALED_INDEX_OVERHEAD: u64 = (INDEX_PREFIX_LEN + AES_SIV_NONCE_LEN + AES_SIV_TAG_LEN) as u64;
+pub(super) const INDEX_FILE_HEAD_LEN: usize =
+    INDEX_PREFIX_LEN + AES_SIV_NONCE_LEN + AES_SIV_TAG_LEN;
 
 /// An index file's bytes: the magic, the store's number, then `sealed` (the
 /// nonce and the sealed tree).
@@ -1494,7 +1502,7 @@ pub fn encode_index(index: &VaultIndex) -> Result<Vec<u8>> {
     if !index.hide_sizes {
         return Ok(json);
     }
-    let len = padded_len(json.len() as u64, SEALED_INDEX_OVERHEAD) as usize;
+    let len = padded_len(json.len() as u64, INDEX_FILE_HEAD_LEN as u64) as usize;
     // A buffer of its own, sized once: growing `json` could leave a copy of
     // the tree behind in memory freed unwiped.
     let mut padded = Vec::with_capacity(len);
@@ -1568,17 +1576,16 @@ pub(crate) const INDEX_FILE_PART: CopyPart = CopyPart::Head(4096);
 /// ([`log_index_unflushed`]), since only it knows whether this is a save or
 /// the index written again right after one. The index files it replaced go
 /// as `previous` says ([`PreviousCopies::settle`]), also when a write fails.
+/// Nothing is written to a store that is no longer the one `anchor` holds.
 pub(crate) fn save_sealed_index(
-    store_dir: impl AsRef<Path>,
+    anchor: &StoreAnchor,
     keys: &Keyring,
     index: &mut VaultIndex,
     previous: PreviousCopies,
 ) -> Result<(Vec<u8>, Sealed)> {
-    let store_dir = store_dir.as_ref();
-    let path = index_path(store_dir);
-    if let Some(parent) = path.parent() {
-        crate::host_fs::create_dir_all_private(parent)?;
-    }
+    let store_dir = anchor.store();
+    anchor.ensure_index()?;
+    crate::host_fs::ensure_dir_private(&store_dir.join(INDEX_DIR_NAME))?;
     index.next_save();
     let sealed = sealed_index_bytes(keys, index)?;
     // Copy first. The primary file is the commit, so a crash before that write
@@ -1587,8 +1594,13 @@ pub(crate) fn save_sealed_index(
     // whole seal is unflushed.
     let mut replaced = Vec::new();
     let mut unflushed = 0;
-    for target in [index_copy_path(store_dir), path] {
-        match previous.write(&target, &sealed) {
+    for slot in [IndexSlot::Copy, IndexSlot::Primary] {
+        // A slow drive can go away during the first write.
+        anchor.ensure(true)?;
+        if slot == IndexSlot::Primary {
+            anchor.writing_index(&sealed);
+        }
+        match previous.write(&slot.path(store_dir), &sealed) {
             Ok(old) => replaced.extend(old.into_iter().map(|one| (one, INDEX_FILE_PART))),
             Err(paths::AtomicWriteError::Unflushed(_)) => unflushed += 1,
             Err(paths::AtomicWriteError::NotWritten(error)) => {
@@ -1597,6 +1609,7 @@ pub(crate) fn save_sealed_index(
             }
         }
     }
+    anchor.wrote_index(&sealed);
     previous.settle(store_dir, replaced, unflushed);
     if unflushed == 0 {
         return Ok((sealed, Sealed::Flushed));
@@ -1611,7 +1624,12 @@ pub(crate) fn save_new_sealed_index(
     keys: &Keyring,
     index: &mut VaultIndex,
 ) -> Result<Vec<u8>> {
-    match save_sealed_index(store_dir, keys, index, PreviousCopies::Keep)? {
+    match save_sealed_index(
+        &StoreAnchor::open(store_dir),
+        keys,
+        index,
+        PreviousCopies::Keep,
+    )? {
         (sealed, Sealed::Flushed) => Ok(sealed),
         (_, Sealed::Unflushed) => {
             Err(std::io::Error::other("the index folder could not be flushed").into())
@@ -1893,8 +1911,13 @@ mod tests {
 
         // The copy and the primary are put in place; neither folder flush lands.
         crate::paths::fail_folder_flushes(2);
-        let (sealed, flushed) =
-            save_sealed_index(&dir, &opened.keys, &mut index, PreviousCopies::Keep).unwrap();
+        let (sealed, flushed) = save_sealed_index(
+            &StoreAnchor::open(&dir),
+            &opened.keys,
+            &mut index,
+            PreviousCopies::Keep,
+        )
+        .unwrap();
         crate::paths::fail_folder_flushes(0);
         assert_eq!(flushed, Sealed::Unflushed);
         assert_eq!(crate::host_fs::read(index_path(&dir)).unwrap(), sealed);
@@ -1903,8 +1926,13 @@ mod tests {
         // Only the copy's flush fails: the primary's flush of the same folder
         // that follows proves nothing.
         crate::paths::fail_folder_flushes(1);
-        let (_, flushed) =
-            save_sealed_index(&dir, &opened.keys, &mut index, PreviousCopies::Keep).unwrap();
+        let (_, flushed) = save_sealed_index(
+            &StoreAnchor::open(&dir),
+            &opened.keys,
+            &mut index,
+            PreviousCopies::Keep,
+        )
+        .unwrap();
         crate::paths::fail_folder_flushes(0);
         assert_eq!(flushed, Sealed::Unflushed);
 
@@ -2283,7 +2311,13 @@ mod tests {
             .unwrap();
         let mut opened = super::super::open_store(&dir, b"storage-ok").unwrap();
         opened.index.storage.mode = super::super::VaultStorageMode::PlainText;
-        save_sealed_index(&dir, &opened.keys, &mut opened.index, PreviousCopies::Keep).unwrap();
+        save_sealed_index(
+            &StoreAnchor::open(&dir),
+            &opened.keys,
+            &mut opened.index,
+            PreviousCopies::Keep,
+        )
+        .unwrap();
         let again = super::super::open_store(&dir, b"storage-ok").unwrap();
         assert!(again.index.storage.is_plain());
     }
@@ -2516,7 +2550,7 @@ mod tests {
 
             fn save(&mut self, previous: PreviousCopies) -> Result<Sealed> {
                 save_sealed_index(
-                    &self.dir,
+                    &StoreAnchor::open(&self.dir),
                     &self.opened.keys,
                     &mut self.opened.index,
                     previous,

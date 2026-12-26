@@ -121,6 +121,7 @@ pub(crate) fn pass_closed(store: &mut ClosedStore, job: &Job) -> Result<KeyCopie
             log_pass_left(&store.vault_id, "stopped");
             return Ok(KeyCopies::Waiting);
         }
+        store.anchor.recheck(true)?;
         let flushed = match pass_one(target, &store.keys) {
             Ok(PassStep::Wrote) => staged.flush_now(&target.path).is_ok(),
             Ok(PassStep::Good | PassStep::Skipped) => true,
@@ -291,7 +292,7 @@ fn run_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Result
         })
     });
     match ended {
-        Err(UprivError::VaultNotOpen(_)) => Ok(KeyCopies::Waiting),
+        Err(error) if error.is_session_gone() => Ok(KeyCopies::Waiting),
         other => other,
     }
 }
@@ -391,7 +392,7 @@ fn run_sizes(vault_dir: &Path, targets: &[SizeTarget], job: &Job) -> Result<Size
         }
         match with_open_session(vault_dir, |session| Ok(fit_size(session, target))) {
             Ok(done) => changed |= done,
-            Err(UprivError::VaultNotOpen(_)) => return Ok(Sizes::Waiting),
+            Err(error) if error.is_session_gone() => return Ok(Sizes::Waiting),
             Err(error) => return Err(error),
         }
         job.advance(KEY_COPY_LEN);
@@ -408,7 +409,7 @@ fn run_sizes(vault_dir: &Path, targets: &[SizeTarget], job: &Job) -> Result<Size
         })
     });
     match ended {
-        Err(UprivError::VaultNotOpen(_)) => Ok(Sizes::Waiting),
+        Err(error) if error.is_session_gone() => Ok(Sizes::Waiting),
         other => other,
     }
 }
@@ -531,7 +532,7 @@ fn run_checks(
                     job.advance(target.size - offset);
                     break;
                 }
-                Err(UprivError::VaultNotOpen(_)) => return Ok(Checks::Waiting),
+                Err(error) if error.is_session_gone() => return Ok(Checks::Waiting),
                 Err(error) => return Err(error),
             }
         }
@@ -546,7 +547,7 @@ fn run_checks(
     });
     match forgot {
         Ok(()) => {}
-        Err(UprivError::VaultNotOpen(_)) => return Ok(Checks::Waiting),
+        Err(error) if error.is_session_gone() => return Ok(Checks::Waiting),
         Err(error) => return Err(error),
     }
     log_event(
@@ -587,7 +588,7 @@ pub fn vault_key_status(root: &DataFolder, vault_id: &str) -> Result<Option<KeyS
     });
     match status {
         Ok(status) => Ok(Some(status)),
-        Err(UprivError::VaultNotOpen(_)) => Ok(None),
+        Err(error) if error.is_session_gone() => Ok(None),
         Err(error) => Err(error),
     }
 }

@@ -18,6 +18,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   insufficient_ram_import: "error.insufficient_ram_import",
   vault_store_invalid: "error.vault_store_invalid",
   vault_session_broken: "error.vault_session_broken",
+  vault_drive_lost: "error.vault_drive_lost",
   vault_groups_invalid: "error.vault_groups_invalid",
   vault_group_not_found: "error.vault_group_not_found",
   plain_destination_invalid: "error.plain_destination_invalid",

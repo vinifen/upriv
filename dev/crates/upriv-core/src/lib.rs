@@ -14,6 +14,7 @@ pub mod error;
 mod failure;
 pub mod folder_list;
 pub mod folder_probe;
+mod held_folder;
 pub mod host_fs;
 pub mod lockfile;
 pub mod logging;
@@ -68,8 +69,8 @@ pub use paths::{
 pub use runtime_state::{sweep_stale_mount_leaves, vault_held_elsewhere};
 pub use session::{
     hurry_job, is_data_folder_delete_running, is_data_folder_export_running, is_unlock_in_flight,
-    job_status, open_session_ids, skip_job_backup, stop_all_jobs, stop_job,
-    vault_activity_blocks_root_switch, ClosePhase, JobStatus, JobStop,
+    job_status, open_session_ids, skip_job_backup, stop_all_jobs, stop_job, take_ended_vaults,
+    vault_activity_blocks_root_switch, ClosePhase, EndedVault, JobStatus, JobStop,
 };
 pub use store::{
     harden_process_memory, KdfCost, PasswordChangeState, VaultPlainFiles, VaultStorage,

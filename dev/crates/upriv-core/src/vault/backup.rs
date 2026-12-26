@@ -27,6 +27,7 @@
 use crate::host_fs::HostFsQuery;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -72,7 +73,7 @@ use crate::session::{
     ensure_backups_not_read, ensure_data_folder_idle, try_with_vault_dir_lock, with_vault_dir_lock,
     BackupReadGuard, Job, JobKind,
 };
-use crate::store::{load_header, portable_name, KdfCost, KeyId, VaultHeader};
+use crate::store::{load_header, portable_name, KdfCost, KeyId, StoreAnchor, VaultHeader};
 use crate::time::{filename_stamp_at, filename_stamp_to_time, utc_filename_stamp};
 
 pub(super) const SAVES_DIR: &str = "saves";
@@ -1558,6 +1559,20 @@ pub(crate) struct CopiedStore {
     /// The blobs of its tree the vault marks as missing or damaged, by file
     /// id. A copy made with no key open knows of none.
     pub(crate) damaged: Vec<String>,
+    /// The store a close sealed. A zip of another one that took its path is
+    /// no backup of this vault, and it rotates none away.
+    pub(crate) anchor: Option<Arc<StoreAnchor>>,
+}
+
+impl CopiedStore {
+    /// Fails with [`UprivError::VaultDriveLost`] once the path leads to
+    /// another store than the one to copy, or to none.
+    pub(crate) fn ensure_there(&self) -> Result<()> {
+        match &self.anchor {
+            Some(anchor) => anchor.ensure(false),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Write this vault's close backup where its backups go, then rotate that
@@ -1587,6 +1602,7 @@ pub(crate) fn backup_on_close(
         Err(_) if skipped => return Err(UprivError::JobStopped),
         other => job.settle(other)?,
     };
+    store.ensure_there()?;
     let _ = with_vault_dir_lock(&vault_dir, || {
         written.keep_folder_id(root, &vault_dir);
         Ok(())
@@ -1700,6 +1716,7 @@ fn write_backup(
     store: &CopiedStore,
     job: &Job,
 ) -> Result<WrittenBackup> {
+    store.ensure_there()?;
     let chain = targets(root, vault_id, vault_dir);
     let needed = zip_bytes_of(vault_dir, vault_id);
     let before = load_vault_persistence(vault_dir)?;
@@ -1806,6 +1823,8 @@ fn write_to(
         Err(_) if job.halted() => Try::Stop(UprivError::JobStopped),
         Err(UprivError::JobStopped) => Try::Stop(UprivError::JobStopped),
         Err(error) if target.is_default_path() => Try::Stop(error),
+        // No other folder can take a zip of a store that is gone.
+        Err(_) if store.ensure_there().is_err() => Try::Stop(UprivError::VaultDriveLost),
         Err(error) => {
             let reason = FolderState::of_failure(&error);
             log_event(
@@ -2263,6 +2282,7 @@ fn write_backup_zip(
         } else {
             super::zip_io::verify_store_zip_entries(&partial, job)?;
         }
+        copied.ensure_there()?;
         if into.whole_job() {
             job.final_step()
         } else {

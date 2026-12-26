@@ -445,7 +445,7 @@ internal object CoreLanes {
     "backup_move", "backup_export" -> pack
     "data_folder_export" -> dataFolder
     "folder_status", "data_folder_search", "data_folder_returned", "vault_unlocked_destination",
-    "vault_unlocked_folder_attach", "backup_list",
+    "vault_unlocked_folder_attach", "vault_sessions_ended", "backup_list",
     "backup_preview", "backup_destinations", "backup_save", "backup_rename", "backup_folder_forget",
     "vault_disk_usage", "data_folder_size", "quarantined_file_list", "import_room",
     "clipboard_check_expired", "data_folder_delete_probe", "data_folder_backup_trees" -> folder
