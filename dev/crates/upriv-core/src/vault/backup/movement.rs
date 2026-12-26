@@ -213,9 +213,17 @@ pub(super) fn begin_copy<'a>(
         partial,
     };
     let written_at = copy.written_at.clone();
-    let held = tree_of_zip(vault, &copy.key, &copy.source_dir, &written_at)
-        .and_then(|tree| {
-            list_written_zip(vault, id, destination, &name, written_at, tree, &copy.proof)
+    let held = held_by_zip(vault, &copy.key, &copy.source_dir, &written_at)
+        .and_then(|holds| {
+            list_written_zip(
+                vault,
+                id,
+                destination,
+                &name,
+                written_at,
+                holds,
+                &copy.proof,
+            )
         })
         .and_then(|()| BackupReadGuard::enter(vault, vec![src.to_owned(), copy.partial.clone()]));
     match held {
@@ -230,25 +238,25 @@ pub(super) fn begin_copy<'a>(
     }
 }
 
-/// The tree the record of the backup `key`, a zip of `source_dir` written at
+/// What the record of the backup `key`, a zip of `source_dir` written at
 /// `written_at`, says it holds: its copy holds the same.
-fn tree_of_zip(
+fn held_by_zip(
     vault: &Path,
     key: &BackupKey<'_>,
     source_dir: &Path,
     written_at: &str,
-) -> Result<Option<String>> {
+) -> Result<ZipHolds> {
     let Some(saved) = load_vault_persistence(vault)? else {
-        return Ok(None);
+        return Ok(ZipHolds::default());
     };
     let refs = folder_refs(vault, Some(&saved), key.folder, source_dir);
-    Ok(saved
-        .backups_written
-        .into_iter()
-        .find(|zip| {
-            zip.name == key.file && zip.written_at == written_at && refs.contains(&zip.folder)
-        })
-        .and_then(|zip| zip.index_hash))
+    let recorded = saved.backups_written.into_iter().find(|zip| {
+        zip.name == key.file && zip.written_at == written_at && refs.contains(&zip.folder)
+    });
+    Ok(recorded.map_or_else(ZipHolds::default, |zip| ZipHolds {
+        tree: zip.index_hash,
+        damaged: zip.damaged,
+    }))
 }
 
 impl Copy<'_> {

@@ -36,7 +36,7 @@ use crate::store::{
 
 use super::backup::{
     backup_on_close, discard_unfinished_backups, list_backups, note_last_backup, save_backup,
-    ZipsOfTree,
+    CopiedStore, SealedVault, ZipsOfTree,
 };
 use super::closed_store::{steady, unlock_counted, ClosedStore};
 use super::erase::{erase_dead_spans, erase_waiting, DeleteMode};
@@ -597,6 +597,9 @@ pub enum CloseBackupReason {
     Moved,
     /// The zips that held it are gone.
     Missing,
+    /// The zips of it in the folder in use hold parts of its files damaged
+    /// that the vault holds whole now: a disk that reads them again.
+    Incomplete,
     /// This device has written no zip of the vault yet: its first close since
     /// its first open here, a new vault's among them.
     First,
@@ -619,6 +622,9 @@ fn pin_newest_backup(root: &DataFolder, vault_id: &str) -> bool {
 struct BackupDue {
     /// The contents id of the tree the close sealed.
     tree: String,
+    /// The blobs of that tree the vault marks as missing or damaged, by file
+    /// id.
+    damaged: Vec<String>,
     /// `[backup] skip_unchanged`: unchanged files may skip their zip.
     skip_unchanged: bool,
     /// `[backup] keep_current`: unchanged files still get a zip while no
@@ -675,7 +681,16 @@ fn close_backup_need(
     let Some(saved) = load_vault_persistence(vault_dir).ok().flatten() else {
         return CloseBackupNeed::Write(None);
     };
-    let zips = ZipsOfTree::of(root, vault_id, vault_dir, &saved, &due.tree);
+    let sealed = SealedVault {
+        tree: &due.tree,
+        damaged: &due
+            .damaged
+            .iter()
+            .chain(&saved.changed_blobs)
+            .map(String::as_str)
+            .collect(),
+    };
+    let zips = ZipsOfTree::of(root, vault_id, vault_dir, &saved, &sealed);
     let Some(device) = saved
         .this_device_record()
         .filter(|record| record.index_hash.as_ref() == Some(&due.tree))
@@ -691,6 +706,8 @@ fn close_backup_need(
     }
     CloseBackupNeed::Write(Some(if zips.recorded_in_use() {
         CloseBackupReason::Missing
+    } else if zips.incomplete {
+        CloseBackupReason::Incomplete
     } else if device.rewritten && !zips.elsewhere {
         CloseBackupReason::Rewritten
     } else if !device.backed_up {
@@ -714,7 +731,7 @@ fn write_close_backup(
     closing: &ClosingGuard,
     due: BackupDue,
     config: std::result::Result<&VaultConfig, &UprivError>,
-    leave_out: &HashSet<PathBuf>,
+    leave_out: HashSet<PathBuf>,
 ) -> CloseBackupReport {
     if closing.backup_job().backup_skipped() {
         return CloseBackupReport::default();
@@ -727,14 +744,13 @@ fn write_close_backup(
         Err(error) => return backup_failed(vault_id, error),
     };
     closing.set_phase(ClosePhase::Backup);
-    match backup_on_close(
-        root,
-        vault_id,
-        config,
+    let store = CopiedStore {
         leave_out,
-        closing.backup_job(),
-        || closing.set_phase(ClosePhase::Rotate),
-    ) {
+        damaged: due.damaged,
+    };
+    match backup_on_close(root, vault_id, config, &store, closing.backup_job(), || {
+        closing.set_phase(ClosePhase::Rotate)
+    }) {
         Ok(written) => CloseBackupReport {
             stopped: false,
             failure: None,
@@ -812,6 +828,16 @@ fn released_in_data(store: &Path, index: &VaultIndex) -> HashSet<PathBuf> {
         .filter(|entry| !index.released_unflushed.contains(&entry.name))
         .filter_map(|entry| blob_path(store, &entry.name).ok())
         .filter_map(|blob| blob.strip_prefix(store).ok().map(Path::to_path_buf))
+        .collect()
+}
+
+/// The blobs of the files `index` marks as missing or damaged, by file id.
+fn marked_blobs(index: &VaultIndex) -> Vec<String> {
+    index
+        .nodes()
+        .iter()
+        .filter(|node| node.problem.is_some())
+        .filter_map(|node| Some(node.as_file()?.0.to_string()))
         .collect()
 }
 
@@ -1218,8 +1244,9 @@ fn close_vault_inner(
             backup_pinned = pin_newest_backup(root, vault_id);
         }
         Ok(Flushed {
-            backup_due: (!skip_backup && (forced || !backups_off)).then_some(BackupDue {
+            backup_due: (!skip_backup && (forced || !backups_off)).then(|| BackupDue {
                 tree,
+                damaged: marked_blobs(&session.index),
                 skip_unchanged,
                 keep_current,
                 forced,
@@ -1295,7 +1322,7 @@ fn close_vault_inner(
             &closing,
             due,
             config.as_ref(),
-            &leave_out,
+            leave_out,
         ),
         _ => CloseBackupReport::default(),
     };

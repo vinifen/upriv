@@ -62,6 +62,7 @@ impl FileShape for VaultConfig {
                 fixes.fixed(mark);
             }
         }
+        keep_every_backup_unless_chosen(tree, fixes);
     }
 
     fn sanitize(&mut self, fixes: &mut Fixes) {
@@ -91,6 +92,34 @@ impl FileShape for VaultConfig {
             self.importing = importing;
             fixes.fixed("importing");
         }
+    }
+}
+
+/// Rotation deletes backups by `[backup] retention` and `keep_last`, so a
+/// file that does not say both keeps every backup until a save says them
+/// again: a damaged line never deletes one.
+fn keep_every_backup_unless_chosen(tree: &mut toml::Table, fixes: &mut Fixes) {
+    let backup = tree
+        .entry("backup")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if !backup.is_table() {
+        *backup = toml::Value::Table(toml::Table::new());
+    }
+    let Some(backup) = backup.as_table_mut() else {
+        return;
+    };
+    let says = |key: &str, reads: fn(&toml::Value) -> bool| backup.get(key).is_some_and(reads);
+    let chosen = says("retention", |value| {
+        value.clone().try_into::<VaultBackupRetention>().is_ok()
+    }) && says("keep_last", |value| {
+        value
+            .as_integer()
+            .is_some_and(|count| (1..=i64::from(u32::MAX)).contains(&count))
+    });
+    if !chosen {
+        let keep_all = toml::Value::try_from(VaultBackupRetention::KeepAll);
+        backup.extend(keep_all.map(|value| ("retention".to_string(), value)));
+        fixes.fixed("backup.retention");
     }
 }
 
@@ -250,8 +279,8 @@ pub(crate) fn marks_in_text(
 }
 
 /// The `config.toml` written for a vault folder whose own is missing or does
-/// not parse: `encrypted`, its unlocked folder off, every other setting
-/// at its default.
+/// not parse: `encrypted`, its unlocked folder off, every backup kept, every
+/// other setting at its default.
 pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
     let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
         when_encrypted: crate::folder_list::unlocked::EncryptedSwitch::Off,
@@ -266,7 +295,10 @@ pub(crate) fn default_recovered_config(id: String, display_name: String) -> Vaul
         },
         storage: crate::store::VaultStorage::default(),
         unlocked_folder,
-        backup: VaultBackupSection::default(),
+        backup: VaultBackupSection {
+            retention: VaultBackupRetention::KeepAll,
+            ..VaultBackupSection::default()
+        },
         security: VaultSecuritySection::default(),
         auto_close: VaultAutoCloseSection::default(),
         clipboard: VaultClipboardSection::default(),
@@ -573,6 +605,47 @@ display_name = "X"
             FileRead::Read(config) => config,
             other => panic!("{raw}: {other:?}"),
         }
+    }
+
+    /// Rotation goes by these two lines: whatever a damaged disk or a cut
+    /// write leaves of them, nothing it cannot read deletes a backup.
+    #[test]
+    fn a_backup_section_that_does_not_say_how_many_keeps_every_backup() {
+        let whole = "[vault]\nid = \"notes\"\n[backup]\nenabled = true\n\
+                     retention = \"keep_last\"\nkeep_last = 5\n";
+        let kept = |raw: &str| {
+            let backup = parse(raw).backup;
+            (backup.retention, backup.keep_last)
+        };
+        assert_eq!(kept(whole), (VaultBackupRetention::KeepLast, 5));
+        for (from, to) in [
+            ("keep_last = 5", "keep_lost = 5"),
+            ("keep_last = 5", "keep_last ? 5"),
+            ("keep_last = 5", "keep_last = 5\u{1}"),
+            ("keep_last = 5", "keep_last = u"),
+            ("keep_last = 5", "keep_last = 0"),
+            ("keep_last = 5", "keep_last = -5"),
+            ("keep_last = 5", "keep_last = 5000000000"),
+            ("keep_last = 5\n", ""),
+            ("\"keep_last\"", "\"kaep_last\""),
+            ("retention = \"keep_last\"\n", ""),
+            ("[backup]", "Kbackup]"),
+            ("[backup]", "[bacjup]"),
+        ] {
+            let damaged = whole.replacen(from, to, 1);
+            assert_ne!(damaged, whole);
+            assert_eq!(kept(&damaged).0, VaultBackupRetention::KeepAll, "{damaged}");
+        }
+        assert_eq!(
+            kept("backup = 1\n[vault]\nid = \"notes\"\n").0,
+            VaultBackupRetention::KeepAll
+        );
+        assert_eq!(
+            default_recovered_config("notes".into(), "Notes".into())
+                .backup
+                .retention,
+            VaultBackupRetention::KeepAll
+        );
     }
 
     #[test]

@@ -812,6 +812,9 @@ mod tests {
         let other = root.vault_config_path("other").unwrap();
         std::fs::write(&other, "foo = 1").unwrap();
         let clean = root.vault_config_path("clean").unwrap();
+        let config =
+            crate::config::vault_config::default_recovered_config("clean".into(), "Clean".into());
+        crate::config::save_vault_config(root.vault_dir("clean").unwrap(), &config).unwrap();
         let before = std::fs::read(&clean).unwrap();
         let notes = root.vault_config_path("notes").unwrap();
         let groups = vault_groups_path(&root);

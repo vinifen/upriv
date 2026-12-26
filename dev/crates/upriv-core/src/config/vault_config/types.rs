@@ -8,7 +8,9 @@ use crate::folder_list::DeviceGroups;
 use crate::store::{VaultStorage, VaultStorageMode};
 use crate::vault::DeleteMode;
 
-/// `[backup] retention`.
+/// `[backup] retention`. The default is a new vault's; a file that does not
+/// say it, or how many to keep, reads as `KeepAll`
+/// (`VaultConfig::prepare`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum VaultBackupRetention {

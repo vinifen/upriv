@@ -27,7 +27,7 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 - An I/O error is not a parse error: nothing is quarantined, and the error stays an I/O error.
 - A file with no key at all (empty, or only comments) counts as missing.
 - Log corrections only for a successful read, once per launch per file (`file_read_corrected`). Report counts including `lines` and Upriv's own field paths. Never log a value, a dropped line or the name of an unknown key. A data folder switch resets correction and record notices.
-- A default never lands on the side that does less: with no `index_hash` on the zips' records the next close backs up, with no `spans_overwritten_save` that close overwrites every dead span, with no Overwriting mode the mode is `keys`.
+- A default never lands on the side that does less: a `config.toml` that does not say both `[backup] retention` and `keep_last` keeps every backup (`keep_all`) until a save says them again, with no `index_hash` on the zips' records the next close backs up, with no `spans_overwritten_save` that close overwrites every dead span, with no Overwriting mode the mode is `keys`.
 - An unreadable file moved aside is "quarantined" in code and logs, and "renamed" in toasts. A missing settings file written again with its defaults is "missing". Suppress only the first recreation notice after quarantine. Leave unrecognized files untouched.
 
 ## The warning

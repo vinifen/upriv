@@ -1047,6 +1047,7 @@ mod tests {
                 folder: DEFAULT_PATH_REF.into(),
                 pending: Some(proof),
                 index_hash: None,
+                damaged: Vec::new(),
             });
         })
         .unwrap();

@@ -81,6 +81,7 @@ describe("close backup toasts", () => {
   it("names a toast for each reason and each failure", () => {
     expect(closeBackupReasonToastKey("rewritten")).toBe("toast.backup_on_lock.rewritten");
     expect(closeBackupReasonToastKey("missing")).toBe("toast.backup_on_lock.missing");
+    expect(closeBackupReasonToastKey("incomplete")).toBe("toast.backup_on_lock.incomplete");
     expect(closeBackupReasonToastKey("first")).toBe("toast.backup_on_lock.first");
     expect(backupCloseFailureToastKey(null)).toBe("toast.backup_on_lock_failed");
     expect(backupCloseFailureToastKey("disk_full")).toBe("toast.backup_on_lock_failed.disk_full");

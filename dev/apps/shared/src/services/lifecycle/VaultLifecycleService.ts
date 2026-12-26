@@ -30,9 +30,11 @@ export type BackupFailureReason = "disk_full" | "permission" | "other";
  * backup, or its first open of the vault. No backup in the folder in use holds
  * the vault as it is: the store was rewritten (a password change, an Unlock
  * effort change, a rebuild), the zips that hold it are in another folder, the
- * ones that held it are gone, or this device has written none yet.
+ * ones that held it are gone or hold parts of its files damaged that read
+ * again, or this device has written none yet.
  */
-export type CloseBackupReason = "rewritten" | "moved" | "missing" | "first";
+const CLOSE_BACKUP_REASONS = ["rewritten", "moved", "missing", "incomplete", "first"] as const;
+export type CloseBackupReason = (typeof CLOSE_BACKUP_REASONS)[number];
 
 /**
  * Why a close left the vault's records as they were and wrote no backup: a
@@ -74,10 +76,7 @@ function parseBackupFailure(value: unknown): BackupFailureReason | null {
 }
 
 function parseCloseBackupReason(value: unknown): CloseBackupReason | null {
-  if (value === "rewritten" || value === "moved" || value === "missing" || value === "first") {
-    return value;
-  }
-  return null;
+  return CLOSE_BACKUP_REASONS.find((reason) => reason === value) ?? null;
 }
 
 /** `vault_close`'s answer. Anything unexpected reads as a close with nothing to report. */
@@ -133,6 +132,7 @@ export function closeBackupReasonToastKey(
   | "toast.backup_on_lock.rewritten"
   | "toast.backup_on_lock.moved"
   | "toast.backup_on_lock.missing"
+  | "toast.backup_on_lock.incomplete"
   | "toast.backup_on_lock.first" {
   return `toast.backup_on_lock.${reason}`;
 }

@@ -128,6 +128,22 @@ pub struct WrittenZip {
     /// rewrote the store: it does not hold the vault as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index_hash: Option<String>,
+    /// The blobs of that tree it is known not to hold whole, by file id,
+    /// sorted: what the disk did not read while it was written, and what the
+    /// vault had marked, or was still to read through, by then. Rotation
+    /// removes no older zip that holds one of them better
+    /// (`super::lost_data`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub damaged: Vec<String>,
+}
+
+impl WrittenZip {
+    /// Note the blobs `file_ids` as ones this zip does not hold whole.
+    pub(super) fn note_damaged(&mut self, file_ids: impl IntoIterator<Item = String>) {
+        self.damaged.extend(file_ids);
+        self.damaged.sort_unstable();
+        self.damaged.dedup();
+    }
 }
 
 /// A zip of this vault whose delete started and did not finish. It sits in
@@ -794,6 +810,7 @@ mod tests {
             name: name.into(),
             folder: folder.into(),
             index_hash: None,
+            damaged: Vec::new(),
         }
     }
 
@@ -1139,6 +1156,7 @@ mod tests {
             name: "20260102000000-notes.zip".into(),
             folder: reference.clone(),
             index_hash: None,
+            damaged: Vec::new(),
         }];
         assert!(!saved.has_outside_backups(), "a pending write is no backup");
         saved.backups_written = vec![written("20260102000000-notes.zip", &reference)];

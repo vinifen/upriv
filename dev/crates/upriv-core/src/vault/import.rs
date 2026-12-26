@@ -526,6 +526,7 @@ impl BackupPlace {
                 name,
                 folder: folder.clone(),
                 index_hash: None,
+                damaged: Vec::new(),
             });
         }
         Ok(())
