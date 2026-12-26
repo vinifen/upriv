@@ -19,10 +19,11 @@ See `dev/docs/ARCHITECTURE.md` and `dev/docs/sdd.md` §4.
 | `folder_list/` | Per-device folder lists: model and order, path rules, the walk to the first folder that works, folder IDs and the look on other drives, the data folder list file, unlocked folder and backup layouts |
 | `volumes` | The other drives mounted now, and which of them can hold a caller up |
 | `folder_probe` | Time-limited folder checks, one thread per stuck folder |
+| `held_folder` | A folder held open, told apart from any other that takes its path |
 | `vault/` | List / create / open / close / rename / delete, in-app file manager (`fs`), export / import, backups, password and Unlock effort rewrap, `plain/` (`plain_text` folders and their records), unlocked folder attach, data folder apply and search, in-RAM `.7z`, data-folder export |
 | `store/` | At-rest ciphertext: header (Argon2id wrap on 4 lanes, the Unlock effort in `kdf.rs`), sealed index (AES-SIV names), XChaCha20-Poly1305 chunks |
 | `sys_memory` | The free RAM the system reports, checked before an Argon2id derive and an in-RAM `.7z` |
-| `session/` | Open session keys in RAM, unlock throttle |
+| `session/` | Open session keys in RAM, unlock throttle, the sessions core ends when their drive goes away |
 | `clipboard` | The sensitive clipboard: the bridge the daemon or the phone sets, and each open vault's last copy, cleared at its close while still in place |
 | `mount/` | Linux FUSE host, Windows WinFsp |
 | `paths/` | Layout, launch resolution of the data folder, reserved paths, `initialize_data_folder` |
