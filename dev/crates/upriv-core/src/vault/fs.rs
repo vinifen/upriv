@@ -1069,7 +1069,7 @@ const DEFERRED_SEAL_BYTES: u64 = 64 * 1024 * 1024;
 /// wait longer, so a slow machine does not seal a batch while a test still
 /// expects it pending.
 const DEFERRED_SEAL_AFTER: Duration = if cfg!(test) {
-    Duration::from_secs(30)
+    Duration::from_secs(600)
 } else {
     Duration::from_secs(2)
 };
