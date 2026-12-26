@@ -3,12 +3,13 @@ import {
   DATA_FOLDER_LIST,
   dataFolderFixedFolders,
   dataFolderGate,
+  firstHere,
   isEmptyListChanges,
   landedFolderShown,
   listChanges,
   listDraftBlocks,
   removeRow,
-  selectionHere,
+  type Choice,
   type DataFolderChoice,
   type DataFolderChoiceGate,
   type DataFolderListView,
@@ -18,10 +19,10 @@ import {
   type HereDevice,
   type LandsAt,
   type ListChanges,
-  type Selection,
   type DataFolderConfirmAction,
 } from "../domain";
 import type { DataFolderService } from "../services";
+import type { StagedDataFolderDelete } from "./DataFolderDeleteContext";
 import { useFolderStatuses } from "./useFolderStatuses";
 
 /** The status key of Default, which has no row path. No absolute path or URI starts with `:`. */
@@ -33,8 +34,8 @@ export interface UseDataFolderListOptions {
   /** Load while true. Turning it off drops the draft. */
   active: boolean;
   /**
-   * No data folder is in use (Setup, the Gate's screens): the folder the
-   * list selects is always opened, so it is always checked.
+   * No data folder is in use (Setup, the Gate's screens): the first folder
+   * of the list is always opened, so it is always checked.
    */
   opening: boolean;
   primaryAction: DataFolderConfirmAction;
@@ -51,8 +52,10 @@ export interface DataFolderListDraft {
   setDraft: (groups: DeviceGroups<DataFolderChoice>) => void;
   /** Back to the list as loaded. */
   reset: () => void;
-  /** What this device selects in the draft. */
-  selection: Selection<DataFolderChoice>;
+  /** The first choice of the draft on this device: what a launch opens while it answers. */
+  first: Choice<DataFolderChoice>;
+  /** The choice whose data folder is in use; `null` while there is none. */
+  inUse: Choice<DataFolderChoice> | null;
   /** The folder Default names here, which no row may repeat: the list marks what Apply waits for. */
   fixedHere: string[];
   /**
@@ -72,9 +75,9 @@ export interface DataFolderListDraft {
    * when Default was deleted to refresh statuses without touching rows.
    */
   syncAfterRowDeleted: (rowNumber: number | null) => void;
-  /** What the selected folder still needs before the primary action. */
+  /** What the first folder still needs before the primary action. */
   gate: DataFolderChoiceGate;
-  /** The primary action would open a folder other than the one in use. */
+  /** The primary action opens the first folder, which is not the one in use. */
   switching: boolean;
   /** The draft differs from the list as loaded. */
   dirty: boolean;
@@ -84,18 +87,24 @@ export interface DataFolderListDraft {
   blocksPrimary: boolean;
 }
 
-/** The folder a selection names: Default, or a row's path. */
-function selectedFolderKey(
+/** The list's draft would open a data folder marked for deletion: Apply waits. */
+export function opensStagedDelete(
+  { first, switching }: Pick<DataFolderListDraft, "first" | "switching">,
+  staged: readonly StagedDataFolderDelete[],
+): boolean {
+  return (
+    switching && staged.some(({ target }) => !target.inUse && (target.row ?? "default") === first)
+  );
+}
+
+/** The path of the row `choice` names on this device; `null` for Default and a row not there. */
+function rowPathOf(
   groups: DeviceGroups<DataFolderChoice>,
   hereId: DeviceId | null,
-): string {
-  const selection = selectionHere(groups, hereId, DATA_FOLDER_LIST);
-  if (typeof selection !== "number") return selection;
-  const row = hereId
-    ? groups[hereId]?.rows.find((candidate) => candidate.number === selection)
-    : undefined;
-  // Edits keep the selection on a row of the group; Default otherwise.
-  return row ? `row:${row.path.trim()}` : "default";
+  choice: Choice<DataFolderChoice>,
+): string | null {
+  const rows = hereId ? groups[hereId]?.rows : undefined;
+  return rows?.find((row) => row.number === choice)?.path.trim() ?? null;
 }
 
 const EMPTY: DeviceGroups<DataFolderChoice> = {};
@@ -151,8 +160,8 @@ export function useDataFolderList({
   const rows = (hereId ? draft[hereId]?.rows : undefined) ?? [];
   // `useFolderStatuses` follows the paths themselves, not this array.
   const keys = view ? [DEFAULT_KEY, ...rows.map((row) => row.path)] : [];
-  // A check that could not run is a folder that cannot be used now: the
-  // selection's gate holds the action and offers Retry.
+  // A check that could not run is a folder that cannot be used now: the gate
+  // holds the action and offers Retry.
   const check = useCallback(
     (key: string) =>
       service
@@ -162,18 +171,25 @@ export function useDataFolderList({
   );
   const { statuses, retry } = useFolderStatuses(keys, check, active && view !== null);
 
-  const selection = selectionHere(draft, hereId, DATA_FOLDER_LIST);
-  const selectedKey = selectedFolderKey(draft, hereId);
+  const first = firstHere(draft, hereId, DATA_FOLDER_LIST) ?? "default";
+  const firstPath = rowPathOf(draft, hereId, first);
+  const firstStatus = statuses.get(firstPath ?? DEFAULT_KEY) ?? null;
+  const inUse = view?.inUse ?? null;
+  /** The list holds `choice` as saved: the same row with the same path, or Default. */
+  const asSaved = (choice: Choice<DataFolderChoice>) => {
+    const path = rowPathOf(draft, hereId, choice);
+    return (
+      typeof choice !== "number" || (path !== null && path === rowPathOf(saved, hereId, choice))
+    );
+  };
+  // As core's apply decides it: the one in use stays while the change keeps
+  // it in the list and leaves the first place alone.
+  const keepsInUse = inUse === null || asSaved(inUse);
+  const sameFirst = first === firstHere(saved, hereId, DATA_FOLDER_LIST) && asSaved(first);
   const switching =
     view !== null &&
     view.explicit === null &&
-    (opening || selectedKey !== selectedFolderKey(saved, hereId));
-  const selectedStatus =
-    selection === "default"
-      ? (statuses.get(DEFAULT_KEY) ?? null)
-      : selectedKey.startsWith("row:")
-        ? (statuses.get(selectedKey.slice("row:".length)) ?? null)
-        : null;
+    (opening || !keepsInUse || (!sameFirst && first !== inUse));
   const changes = useMemo(() => listChanges(saved, draft, DATA_FOLDER_LIST), [draft, saved]);
   const system = here?.system ?? null;
   const defaultFolder = view?.defaultFolder ?? null;
@@ -186,13 +202,18 @@ export function useDataFolderList({
     [statuses, system],
   );
   const rowsBlocked = listDraftBlocks(saved, draft, DATA_FOLDER_LIST, hereId, fixedHere, landsAt);
-  const selectedRow = selectedKey.startsWith("row:") ? selectedKey.slice("row:".length) : null;
   const gate = dataFolderGate({
     switching,
-    status: selectedStatus,
+    status: firstStatus,
     folder: system
-      ? landedFolderShown(system, selectedRow, defaultFolder, selectedStatus?.lands)
+      ? (firstStatus?.foundAt ??
+        landedFolderShown(system, firstPath, defaultFolder, firstStatus?.lands))
       : null,
+    startsOver:
+      typeof first === "number" &&
+      hereId !== null &&
+      draft[hereId]?.start_over?.includes(first) === true,
+    mayWait: !opening && inUse !== null && keepsInUse && asSaved(first),
     primaryAction,
   });
   const dirty = !isEmptyListChanges(changes);
@@ -230,7 +251,8 @@ export function useDataFolderList({
     draft,
     setDraft,
     reset: useCallback(() => setDraft(view?.groups ?? EMPTY), [view]),
-    selection,
+    first,
+    inUse,
     fixedHere,
     landsAt,
     rowStatus: (path) => statuses.get(path.trim()) ?? null,

@@ -27,9 +27,9 @@ export const CORE_RPC_COMMANDS = {
   LOG_EVENT: "log_event",
   /**
    * The data folder this device uses: `found`, `needs_setup` (the first run),
-   * or `selected_failed` (the selected choice did not answer, at launch or
-   * once the one in use was lost; `data_folder_search` looks for one that
-   * does). Finding the one in use lost ends the vaults still open there,
+   * or `choice_failed` (the choice to open did not answer, at launch or once
+   * the one in use was lost; `data_folder_search` looks for one that does).
+   * Finding the one in use lost ends the vaults still open there,
    * and both answers name them (`ended`).
    */
   DATA_FOLDER_RESOLVE: "data_folder_resolve",
@@ -50,17 +50,23 @@ export const CORE_RPC_COMMANDS = {
    */
   QUARANTINED_FILE_LIST: "quarantined_file_list",
   /**
-   * Save the data folder list and open the folder it selects, making a data
-   * folder there when it has none. After the data folder in use was lost,
+   * Save the data folder list and open the choice asked for, or the first one
+   * once the change put another there or took the one in use off the list. A
+   * folder that holds none gets a data folder. After the data folder in use was lost,
    * it ends any vault still open there first; then it needs every vault idle.
    */
   DATA_FOLDER_APPLY: "data_folder_apply",
   /**
-   * A job: look for a data folder that answers after the selected one did
-   * not (at launch, or once the one in use was lost). One that answers
-   * becomes the selection, once no close or open of the lost one runs.
+   * A job: open the first data folder of the list that answers after the one
+   * to open did not (at launch, or once the one in use was lost), once no
+   * close or open of the lost one runs. The list stays as it is.
    */
   DATA_FOLDER_SEARCH: "data_folder_search",
+  /**
+   * Whether a data folder above the one in use, which did not answer when
+   * Upriv opened, is back. Core runs it on the folder lane.
+   */
+  DATA_FOLDER_RETURNED: "data_folder_returned",
   VAULT_GROUP_LIST: "vault_group_list",
   VAULT_GROUP_CREATE: "vault_group_create",
   VAULT_GROUP_UPDATE: "vault_group_update",

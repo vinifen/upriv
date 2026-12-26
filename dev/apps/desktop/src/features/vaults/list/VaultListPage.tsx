@@ -24,6 +24,7 @@ import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { ResetWorkspaceModal } from "./modals/ResetWorkspaceModal";
 import { VaultDeleteModal } from "./modals/VaultDeleteModal";
 import { VaultList } from "./row/VaultList";
+import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
 import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
 import { useVaultListScreen } from "./hooks/useVaultListScreen";
 
@@ -85,6 +86,7 @@ export function VaultListPage() {
           onSearchChange={list.onSearchChange}
           onNewVault={list.onNewVault}
         />
+        <VaultListDataFolderNotice />
         <VaultListTooNewNotices groupsUnavailable={list.groupsUnavailable} />
         <VaultList
           rows={list.displayRows}

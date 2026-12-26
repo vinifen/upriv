@@ -444,7 +444,7 @@ internal object CoreLanes {
     "backup_write",
     "backup_move", "backup_export" -> pack
     "data_folder_export" -> dataFolder
-    "folder_status", "data_folder_search", "vault_unlocked_destination",
+    "folder_status", "data_folder_search", "data_folder_returned", "vault_unlocked_destination",
     "vault_unlocked_folder_attach", "backup_list",
     "backup_preview", "backup_destinations", "backup_save", "backup_rename", "backup_folder_forget",
     "vault_disk_usage", "data_folder_size", "quarantined_file_list", "import_room",
@@ -457,7 +457,7 @@ internal object CoreLanes {
 
   /**
    * [dispatcher], except an apply that copies the private data folder into the
-   * folder it selects: that copy is a job, so it runs on the data folder lane
+   * folder it opens: that copy is a job, so it runs on the data folder lane
    * and its stop still reaches the light lane. Same rule as `wire.rs`.
    */
   fun laneFor(method: String, paramsJson: String): CoroutineDispatcher =

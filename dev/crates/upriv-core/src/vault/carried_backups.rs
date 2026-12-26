@@ -186,18 +186,21 @@ pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path
         return false;
     };
     let Some(first) = record.backups_written.first() else {
-        return record.backup_folder_id.is_none();
+        return record.backup_folders.is_empty();
     };
     // All saves of one import share a destination. Never probe another
     // location just because a persistence record names it.
-    let target = super::backup_folder::targets(root, id, vault).selected;
     let recorded = record
         .folder(&first.folder)
         .and_then(|folder| folder.candidate());
-    if target.is_default_path()
-        || recorded.as_ref() != Some(&target.dir)
-        || super::backup::check_backup_dirs(&target.dir).is_err()
-    {
+    let Some(target) = super::backup_folder::targets(root, id, vault)
+        .into_iter()
+        .filter(|target| !target.is_default_path())
+        .find(|target| recorded.as_ref() == Some(&target.dir))
+    else {
+        return false;
+    };
+    if super::backup::check_backup_dirs(&target.dir).is_err() {
         return false;
     }
     let store = vault.join(crate::paths::STORE_DIR_NAME);
@@ -214,9 +217,12 @@ pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path
 pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result<()> {
     let dir = root.vault_dir(id)?;
     if dir.join("config.toml").host_is_file() {
-        let target = super::backup_folder::targets(root, id, &dir).selected;
-        if !target.is_default_path() {
-            super::backup::check_backup_dirs(&target.dir)?;
+        let targets = super::backup_folder::targets(root, id, &dir);
+        for target in targets.iter().filter(|target| !target.is_default_path()) {
+            // An import stages nothing behind a link.
+            if super::backup::check_backup_dirs(&target.dir).is_err() {
+                continue;
+            }
             let staging = target.dir.join(format!(".{id}.importing"));
             if real_directory(&target.dir)? && owned(&staging, token)? {
                 if let Some(record) = super::persistence::load_vault_persistence_readonly(&dir)? {

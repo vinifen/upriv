@@ -141,7 +141,7 @@ fn ensure_standard_dirs(dir: &Path) -> Result<()> {
 
 /// Take back the data folder that [`open_or_initialize_data_folder`] made in
 /// `dir` when the work that made it then fails: its empty folders, its
-/// `settings.toml`, then `.upriv`, and the README beside it while it holds
+/// `settings.toml`, its ID file, then `.upriv`, and the README beside it while it holds
 /// Upriv's text. A folder that holds anything else stays, and so does
 /// everything above it.
 pub(crate) fn take_back_new_data_folder(dir: &Path) {
@@ -152,6 +152,8 @@ pub(crate) fn take_back_new_data_folder(dir: &Path) {
     if !STANDARD_DIRS.into_iter().all(gone) {
         return;
     }
+    let id = crate::folder_list::IdFile::DataFolder.name();
+    let _ = crate::host_fs::remove_file(dir.join(".upriv").join(id));
     let _ = crate::host_fs::remove_file(dir.join(DATA_FOLDER_SETTINGS_REL));
     if crate::host_fs::remove_dir(dir.join(".upriv")).is_err() {
         return;

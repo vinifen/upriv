@@ -1,10 +1,16 @@
-import type { DataFolderChoice, DataFolderStatus, ListChanges } from "../../domain/folder-lists";
+import type {
+  Choice,
+  DataFolderChoice,
+  DataFolderStatus,
+  ListChanges,
+} from "../../domain/folder-lists";
 import type {
   DataFolderApplied,
   DataFolderDeleteOutcome,
   DataFolderDeleteProbe,
   DataFolderDeleteRequest,
   DataFolderListView,
+  DataFolderReturned,
   DataFolderSearchResult,
   DataFolderBootstrapPrefs,
   DataFolderResolveResult,
@@ -12,13 +18,19 @@ import type {
 
 /** What `apply` sends. */
 export interface DataFolderApplyRequest {
-  /** What the person changed in the list. Empty uses the selection as it is. */
+  /** What the person changed in the list. Empty leaves it as it is. */
   changes: ListChanges<DataFolderChoice>;
   /** What new settings start with. A data folder whose settings read keeps them. */
   bootstrap: DataFolderBootstrapPrefs;
   /**
+   * The choice to open until Upriv closes, wherever it is in the list. Left
+   * out, the first one opens when the change put another there or took the
+   * one in use off the list; the one in use stays otherwise.
+   */
+  open?: Choice<DataFolderChoice>;
+  /**
    * A phone: the copy of the private app-folder `.upriv` into the folder the
-   * list selects runs as this core job. It has no deadline; Stop leaves the
+   * apply opens runs as this core job. It has no deadline; Stop leaves the
    * original where it was (`job_stopped`). Desktop leaves it out.
    */
   job?: string;
@@ -26,7 +38,7 @@ export interface DataFolderApplyRequest {
 
 /**
  * The data folder: which one this device uses (`resolve`), its list, and the
- * apply that saves the list and opens the folder it selects. Desktop → daemon
+ * apply that saves the list and opens a folder of it. Desktop → daemon
  * RPC; phone → in-process core, with the storage-access trees mounted first.
  *
  * `apply` is the only call that changes the data folder in use. Setup, the
@@ -70,10 +82,16 @@ export interface DataFolderService {
   apply(request: DataFolderApplyRequest): Promise<DataFolderApplied>;
 
   /**
-   * After the selected folder did not answer at launch: look for one that
-   * does, as the job `job`. One that answers becomes the selection.
+   * After the data folder to open did not answer: open the first of the list
+   * that does, as the job `job`. The list stays as it is.
    */
   search(job: string): Promise<DataFolderSearchResult>;
+
+  /**
+   * Whether a data folder above the one in use, which did not answer when
+   * Upriv opened, is back. Each is told once.
+   */
+  returned(): Promise<DataFolderReturned>;
 
   /** Where Add folder's picker starts on desktop (`~/Documents/Upriv`). */
   suggestedPath(): Promise<string>;

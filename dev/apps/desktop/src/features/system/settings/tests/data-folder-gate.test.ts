@@ -5,13 +5,20 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   RpcError,
   createDefaultAppSettings,
-  type FolderSwitch,
+  dataFolderNoticeText,
+  type DataFolderApplied,
   type DataFolderResolveResult,
+  type DataFolderReturned,
+  type DataFolderSwitch,
 } from "@upriv/shared";
+import { DATA_FOLDER_RETURNED_POLL_MS, useDataFolderNotice } from "@upriv/shared/react";
 import type { SetupScreen } from "../DataFolderSetupModal";
 import { DataFolderGate } from "../DataFolderGate";
 
 const resolve = vi.fn<(options: unknown) => Promise<DataFolderResolveResult>>();
+const apply = vi.fn<(request: unknown) => Promise<DataFolderApplied>>();
+const returned = vi.fn<() => Promise<DataFolderReturned>>();
+const adoptDataFolder = vi.fn(async () => {});
 let dataFolderEpoch = 0;
 
 vi.mock("@/i18n", () => ({
@@ -30,24 +37,24 @@ vi.mock("../AppSettingsContext", () => ({
       return dataFolderEpoch;
     },
     reloadSettings: async () => {},
+    adoptDataFolder,
   }),
 }));
 
-vi.mock("@/platform/services", () => ({
-  useDataFolderService: () => ({ resolve }),
-}));
+const service = { resolve, apply, returned };
+vi.mock("@/platform/services", () => ({ useDataFolderService: () => service }));
 
 /**
  * Setup as a button that says which screen it shows; a click lands a data
  * folder with `change`, naming the vaults the resolve said ended.
  */
-let change: FolderSwitch | null = null;
+let change: DataFolderSwitch | null = null;
 vi.mock("../DataFolderSetupModal", () => ({
   DataFolderSetupModal: (props: {
     open: boolean;
     screen: SetupScreen | null;
     ended: readonly string[];
-    onConfigured: (change: FolderSwitch | null, ended: readonly string[]) => void;
+    onConfigured: (change: DataFolderSwitch | null, ended: readonly string[]) => void;
   }) =>
     props.open && props.screen
       ? createElement(
@@ -67,7 +74,7 @@ const firstRun: DataFolderResolveResult = {
 };
 
 const usbFailed = {
-  status: "selected_failed",
+  status: "choice_failed",
   choice: { kind: "row", number: 2, name: "USB" },
   reason: "missing",
   ended: [],
@@ -75,13 +82,37 @@ const usbFailed = {
   tooNew: [],
 } satisfies DataFolderResolveResult;
 
-const found: DataFolderResolveResult = {
+const found = {
   status: "found",
   rootPath: "/home/Music",
   source: "row",
+  switch: null,
+  awaiting: false,
   fileNotices: [],
   tooNew: [],
+} satisfies DataFolderResolveResult;
+
+const USB = { kind: "row", number: 2, name: "USB" } as const;
+
+/** The first folder is back, so Upriv opened it; the USB drive was used last time. */
+const openedDefault: DataFolderSwitch = {
+  list: "data_folder",
+  to: { kind: "fixed", choice: "default" },
+  skipped: null,
+  last: USB,
 };
+
+/** What the vault list draws of the notice. */
+function Notice() {
+  const { notice, open, dismiss } = useDataFolderNotice();
+  if (!notice) return null;
+  const text = dataFolderNoticeText(notice, (key) => key);
+  return createElement("div", null, [
+    createElement("p", { key: "text" }, text),
+    createElement("button", { key: "open", onClick: open }, "open"),
+    createElement("button", { key: "dismiss", onClick: dismiss }, "dismiss"),
+  ]);
+}
 
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -94,7 +125,9 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
-  resolve.mockReset();
+  vi.useRealTimers();
+  for (const mock of [resolve, apply, returned]) mock.mockReset();
+  adoptDataFolder.mockClear();
   dataFolderEpoch = 0;
   change = null;
 });
@@ -112,27 +145,70 @@ describe("DataFolderGate", () => {
     expect(screen.queryByText("first_run")).toBeNull();
   });
 
-  it("shows the list with the search when the selected choice did not answer", async () => {
+  it("shows the list with the search when the choice to open did not answer", async () => {
     resolve.mockResolvedValue(usbFailed);
     render(createElement(DataFolderGate, null, createElement("main")));
-    expect(await screen.findByText("selected_failed")).toBeDefined();
+    expect(await screen.findByText("choice_failed")).toBeDefined();
   });
 
-  it("toasts the switch a search made", async () => {
+  it("says which data folder a search opened, and opens the last one from there", async () => {
     resolve.mockResolvedValue(usbFailed);
-    render(createElement(DataFolderGate, null, createElement("main")));
-    const setup = await screen.findByText("selected_failed");
-    change = {
-      list: "data_folder",
-      level: "app",
-      from: { kind: "row", number: 2, name: "USB" },
-      to: { kind: "fixed", choice: "default" },
-      reason: "missing",
-      saved: true,
-    };
+    render(createElement(DataFolderGate, null, createElement(Notice)));
+    const setup = await screen.findByText("choice_failed");
+    change = openedDefault;
     resolve.mockResolvedValue(found);
     await act(async () => setup.click());
-    expect(screen.getByText("folder_list.switch.data_folder_app")).toBeDefined();
+    expect(
+      screen.getByText(/data_folder_opened folder_list\.switch\.data_folder_last/),
+    ).toBeDefined();
+
+    apply.mockResolvedValue({
+      rootPath: "/usb/Upriv",
+      source: "row",
+      switched: true,
+      firstAway: null,
+      ended: [],
+    });
+    await act(async () => screen.getByText("open").click());
+    // The list stays as the person ordered it.
+    expect(apply).toHaveBeenCalledWith({
+      changes: { groups: {} },
+      open: 2,
+      bootstrap: { locale: createDefaultAppSettings().ui.locale },
+    });
+    expect(adoptDataFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why the offered data folder did not open, and keeps the notice", async () => {
+    resolve.mockResolvedValue({ ...found, switch: openedDefault });
+    apply.mockRejectedValue(new RpcError("data_folder_switch_busy", "busy"));
+    render(createElement(DataFolderGate, null, createElement(Notice)));
+    const open = await screen.findByText("open");
+    await act(async () => open.click());
+    expect(screen.getByText("modal.data_folder.blocked_vault_activity")).toBeDefined();
+    expect(adoptDataFolder).not.toHaveBeenCalled();
+    await act(async () => screen.getByText("dismiss").click());
+    expect(screen.queryByText("open")).toBeNull();
+  });
+
+  it("offers a data folder that is back, without opening it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    resolve.mockResolvedValue({ ...found, awaiting: true });
+    returned.mockResolvedValue({ choice: null, waiting: true });
+    render(createElement(DataFolderGate, null, createElement(Notice)));
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalled());
+    await act(async () => vi.advanceTimersByTimeAsync(DATA_FOLDER_RETURNED_POLL_MS));
+    expect(returned).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("open")).toBeNull();
+
+    returned.mockResolvedValue({ choice: USB, waiting: false });
+    await act(async () => vi.advanceTimersByTimeAsync(DATA_FOLDER_RETURNED_POLL_MS));
+    expect(screen.getByText("modal.data_folder.returned")).toBeDefined();
+    expect(apply).not.toHaveBeenCalled();
+
+    // Nothing is left to wait for.
+    await act(async () => vi.advanceTimersByTimeAsync(3 * DATA_FOLDER_RETURNED_POLL_MS));
+    expect(returned).toHaveBeenCalledTimes(2);
   });
 
   it("sends the UI locale with each resolve, for a settings file it writes new", async () => {
@@ -150,7 +226,7 @@ describe("DataFolderGate", () => {
     render(createElement(DataFolderGate, null, createElement("main")));
     const retry = await screen.findByText("action.retry");
     expect(screen.queryByText("first_run")).toBeNull();
-    expect(screen.queryByText("selected_failed")).toBeNull();
+    expect(screen.queryByText("choice_failed")).toBeNull();
 
     resolve.mockResolvedValue(firstRun);
     await act(async () => retry.click());
@@ -164,14 +240,14 @@ describe("DataFolderGate", () => {
     );
     expect(await screen.findByText("app-content")).toBeDefined();
 
-    // The selection stays: the next resolve finds it failing, as at launch,
+    // The list stays: the next resolve finds the folder failing, as at launch,
     // and names the vault that ended with it.
     resolve.mockResolvedValue({ ...usbFailed, ended: ["Notes"] });
     dataFolderEpoch = 1;
     await act(async () => {
       rerender(createElement(DataFolderGate, null, createElement("main", null, "app-content")));
     });
-    const setup = await screen.findByText("selected_failed");
+    const setup = await screen.findByText("choice_failed");
     const main = screen.getByText("app-content");
     expect(main.parentElement?.getAttribute("aria-hidden")).toBe("true");
 

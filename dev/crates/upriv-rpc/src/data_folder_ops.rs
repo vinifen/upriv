@@ -1,7 +1,8 @@
 //! Data folder RPC handlers: the data folder list (`data_folder_list`), the
-//! apply that saves it and opens the folder it selects, the search for a
-//! folder that answers after the selected one did not at launch, and the zip
-//! and the delete of any data folder of the list. The search, the export, and
+//! apply that saves it and opens a folder of it, the search for a folder that
+//! answers after the one to open did not, the look at those above the one in
+//! use that were away (`data_folder_returned`), and the zip and the delete of
+//! any data folder of the list. The search, the export, and
 //! the delete are jobs: their progress and stop are `job_status`,
 //! `job_stop`, and `job_hurry`.
 
@@ -10,13 +11,13 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use upriv_core::folder_list::data_folder::DataFolderChoice;
-use upriv_core::folder_list::ListChanges;
+use upriv_core::folder_list::{Choice, ListChanges};
 use upriv_core::host_fs::HostFsQuery;
 use upriv_core::logging::session_logger;
 use upriv_core::{
     apply_data_folder, data_folder_backup_trees, data_folder_delete_probe, data_folder_view,
-    delete_data_folder, export_data_folder, search_data_folder, DataFolderApply,
-    DataFolderExportInclude, DeleteMode, UprivDirRelocate,
+    delete_data_folder, export_data_folder, returned_data_folder, search_data_folder,
+    DataFolderApply, DataFolderExportInclude, DeleteMode, UprivDirRelocate,
 };
 
 use super::{
@@ -28,8 +29,9 @@ fn optional_path(path: Option<PathBuf>) -> Result<Option<String>, RpcResponse> {
     path.map(|path| path_utf8(&path)).transpose()
 }
 
-/// Every device's group of the list, Default's folder on a computer, and
-/// the data folder the environment sets, which wins over the list.
+/// Every device's group of the list, the choice this run opened, Default's
+/// folder on a computer, and the data folder the environment sets, which wins
+/// over the list.
 pub(super) fn list() -> RpcResponse {
     let view = match data_folder_view() {
         Ok(view) => view,
@@ -45,6 +47,7 @@ pub(super) fn list() -> RpcResponse {
     };
     ok(json!({
         "list": view.list,
+        "inUse": view.in_use,
         "defaultFolder": default_folder,
         "explicit": explicit,
     }))
@@ -53,11 +56,14 @@ pub(super) fn list() -> RpcResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ApplyParams {
-    /// What the person changed in the list. Empty uses the selection as it is.
+    /// What the person changed in the list.
     #[serde(default)]
     changes: ListChanges<DataFolderChoice>,
+    /// Open this choice until Upriv closes, wherever it is in the list.
+    #[serde(default)]
+    open: Option<Choice<DataFolderChoice>>,
     bootstrap: Option<BootstrapPrefsParams>,
-    /// A phone: copy its private data folder into the folder it selects
+    /// A phone: copy its private data folder into the folder it opens
     /// first. Desktop omits it.
     #[serde(default)]
     adopt_private_root: bool,
@@ -75,7 +81,7 @@ fn private_root_str(relocate: UprivDirRelocate) -> &'static str {
     }
 }
 
-/// Save the person's edits of the list and open the folder it selects.
+/// Save the person's edits of the list and open the data folder they lead to.
 pub(super) fn apply(params: Value) -> RpcResponse {
     let parsed: ApplyParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -107,6 +113,7 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     let prev_logger = session_logger();
     let applied = match apply_data_folder(&DataFolderApply {
         changes: parsed.changes,
+        open: parsed.open,
         bootstrap,
         adopt_private,
     }) {
@@ -138,6 +145,7 @@ pub(super) fn apply(params: Value) -> RpcResponse {
         "rootPath": root_path,
         "source": source,
         "switched": applied.switched,
+        "firstAway": applied.first_away,
         "ended": ended,
     });
     if let Some(relocate) = applied.private_root {
@@ -153,8 +161,8 @@ struct SearchParams {
     job: String,
 }
 
-/// Look for a data folder that answers, the selected one first. A folder
-/// found becomes the selection; the caller resolves again.
+/// Look for a data folder that answers, in the order of the list. The one
+/// found is what the next resolve opens; the list stays as it is.
 pub(super) fn search(params: Value) -> RpcResponse {
     let parsed: SearchParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -162,6 +170,15 @@ pub(super) fn search(params: Value) -> RpcResponse {
     };
     match search_data_folder(&parsed.job) {
         Ok(found) => ok(serde_json::to_value(found).unwrap_or(json!(null))),
+        Err(error) => map_core_err(error),
+    }
+}
+
+/// Whether a data folder above the one in use, away when that one was opened,
+/// answers again. Nothing is opened.
+pub(super) fn returned() -> RpcResponse {
+    match returned_data_folder() {
+        Ok(answer) => ok(serde_json::to_value(answer).unwrap_or(json!(null))),
         Err(error) => map_core_err(error),
     }
 }

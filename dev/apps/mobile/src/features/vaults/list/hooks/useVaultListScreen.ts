@@ -836,7 +836,7 @@ export function useVaultListScreen() {
   const importInto = useImportIntoJob(vaultService, lifecycleService, jobs, {
     onImported: (result, target) => {
       if (result.storageReset) setVaultStorageMode(target.vaultId, "encrypted");
-      show(importedIntoText(result, target.vaultName, t, vaultName), 8000);
+      show(importedIntoText(result, target.vaultName, t), 8000);
       const leftOut = leftOutReport(target.vaultName, result);
       if (leftOut) setLeftOutImports((waiting) => [...waiting, leftOut]);
       importIntoEnded(target.vaultId);

@@ -4,8 +4,8 @@ import {
   addRow,
   appUnlockedFixedFolders,
   listChanges,
+  putFirst,
   rowProblems,
-  selectHere,
   type AppUnlockedChoice,
   type DeviceGroups,
   type HereDevice,
@@ -16,11 +16,11 @@ import {
 
 /** "Where should the files go?": what the person chose before the password. */
 export type PlainPlaceChoice =
-  /** Beside the data folder, selected in the app's list on this device. */
+  /** Beside the data folder, first in the app's list on this device. */
   | "beside_data_folder"
-  /** A folder added to the app's list and selected: every vault that follows the app's goes there. */
+  /** A folder added first to the app's list: every vault that follows the app's goes there. */
   | "app_folder"
-  /** A folder added to this vault's own list and selected. */
+  /** A folder added first to this vault's own list. */
   | "vault_folder";
 
 /** The list change the choice saves: one of the two lists. */
@@ -43,7 +43,7 @@ export function plainPlaceChanges(input: {
   const path = input.path.trim();
   switch (choice) {
     case "beside_data_folder": {
-      const after = selectHere(appUnlocked, here, APP_UNLOCKED_LIST, "beside_data_folder");
+      const after = putFirst(appUnlocked, here, "beside_data_folder", APP_UNLOCKED_LIST);
       return { list: "app", changes: listChanges(appUnlocked, after, APP_UNLOCKED_LIST) };
     }
     case "app_folder": {

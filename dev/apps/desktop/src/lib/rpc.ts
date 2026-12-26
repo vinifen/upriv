@@ -43,6 +43,7 @@ import type {
   VaultRebuildResult,
   DataFolderBootstrapPrefs,
   DataFolderResolveResult,
+  DataFolderReturned,
   VaultRenameResult,
   VaultSettingsConfig,
   VaultBackupListing,
@@ -97,6 +98,7 @@ import {
   parseVaultRebuildResult,
   parseVaultRenameResult,
   parseDataFolderResolve,
+  parseDataFolderReturned,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parsePathWriteResult,
@@ -318,7 +320,11 @@ export async function rpcQuarantinedFileList(vaultId?: string): Promise<string[]
 export async function rpcDataFolderApply(
   request: DataFolderApplyRequest,
 ): Promise<DataFolderApplied> {
-  const params = { changes: request.changes, bootstrap: request.bootstrap };
+  const params = {
+    changes: request.changes,
+    bootstrap: request.bootstrap,
+    ...(request.open === undefined ? {} : { open: request.open }),
+  };
   return parseDataFolderApplied(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_APPLY, params),
   );
@@ -359,6 +365,10 @@ export async function rpcDataFolderStatus(path: string | null): Promise<DataFold
       ...(path === null ? {} : { path }),
     }),
   );
+}
+
+export async function rpcDataFolderReturned(): Promise<DataFolderReturned> {
+  return parseDataFolderReturned(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED));
 }
 
 export async function rpcFolderStatus(
@@ -587,9 +597,9 @@ export async function rpcVaultCreate(input: CreateVaultInput, job: string): Prom
 }
 
 /**
- * Unlock as the job `job`; a stop leaves the vault closed. Resolves with the
- * unlocked folder switches a plain-text open made, and whether the open reset
- * the vault's storage value.
+ * Unlock as the job `job`; a stop leaves the vault closed. Resolves with what
+ * it did beyond the unlock: another folder than last time for a plain-text
+ * vault, a storage value it reset.
  */
 export async function rpcVaultOpen(
   id: string,

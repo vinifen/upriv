@@ -263,57 +263,17 @@ pub fn quiet_config(id: &str, name: &str) -> crate::config::VaultConfig {
     config
 }
 
-/// This device's unlocked folder rows for `config`, one per parent, the
-/// first selected.
+/// This device's unlocked folder rows for `config`, one per parent, first to
+/// last.
 pub fn unlocked_rows(config: &mut crate::config::VaultConfig, parents: &[&Path]) {
-    use crate::folder_list::{DeviceGroup, Row, Selection};
-    let device = crate::device::this_device();
-    let id = device.id.clone().expect("tests need this device's ID");
-    let rows: Vec<Row> = parents
-        .iter()
-        .zip(1..)
-        .map(|(parent, number)| Row {
-            number,
-            name: String::new(),
-            path: parent.display().to_string(),
-        })
-        .collect();
-    let next_number = rows.len() as u32 + 1;
-    config.unlocked_folder.devices.0.insert(
-        id,
-        DeviceGroup {
-            rows,
-            selected: Selection::Row(1),
-            next_number,
-            ..DeviceGroup::for_device(device)
-        },
-    );
+    let group = crate::folder_list::DeviceGroup::with_rows(parents);
+    config.unlocked_folder.devices.set_here(group);
 }
 
-/// This device's backup rows for `config`, one per folder, the first selected.
+/// This device's backup rows for `config`, one per folder, first to last.
 pub fn backup_rows(config: &mut crate::config::VaultConfig, folders: &[&Path]) {
-    use crate::folder_list::{DeviceGroup, Row, Selection};
-    let device = crate::device::this_device();
-    let id = device.id.clone().expect("tests need this device's ID");
-    let rows: Vec<Row> = folders
-        .iter()
-        .zip(1..)
-        .map(|(folder, number)| Row {
-            number,
-            name: String::new(),
-            path: folder.display().to_string(),
-        })
-        .collect();
-    let next_number = rows.len() as u32 + 1;
-    config.backup.devices.0.insert(
-        id,
-        DeviceGroup {
-            rows,
-            selected: Selection::Row(1),
-            next_number,
-            ..DeviceGroup::for_device(device)
-        },
-    );
+    let group = crate::folder_list::DeviceGroup::with_rows(folders);
+    config.backup.devices.set_here(group);
 }
 
 /// The paths of the files the open vault `vault_id` holds, as a person sees

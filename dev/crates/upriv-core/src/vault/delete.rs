@@ -42,6 +42,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::config::list_saves::{release_rows, LeavingRows};
 use crate::config::vault_config::VaultDeletingSection;
 use crate::config::{
     load_app_settings_at, load_vault_config, remove_vault_from_groups, save_vault_config,
@@ -223,7 +224,9 @@ fn delete_as(
             .identity
             .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
         refuse_newer_data_folder_backups(&vault_dir)?;
-        let outside = outside_zips(&vault_dir, choice.outside_backups)?;
+        let outside = outside_zips(root, &vault_dir, choice.outside_backups)?;
+        let rows = LeavingRows::of_vault(&config);
+        let folder_id = super::backup_folder::backup_folder_id(&vault_dir, vault_id);
         mark_deleting(&vault_dir, config, choice)?;
         super::plain::clear_for_delete(root, vault_id)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
@@ -240,6 +243,7 @@ fn delete_as(
         }
         let _ = remove_vault_from_groups(root, vault_id);
         let _ = clear_last_opened(root, vault_id);
+        release_rows(root, &rows, &folder_id);
         log_event(
             LogLevel::Info,
             "vault_deleted",
@@ -931,12 +935,13 @@ mod tests {
                 crate::folder_list::DeviceGroup {
                     membership: None,
                     system: crate::device::DeviceSystem::Linux,
-                    selected: crate::folder_list::Selection::Row(1),
+                    order: vec![crate::folder_list::Choice::Row(1)],
                     next_number: 2,
                     rows: vec![crate::folder_list::Row {
                         number: 1,
                         name: "USB".into(),
                         path: "/mnt/private-drive".into(),
+                        id: None,
                     }],
                 },
             );
@@ -1158,6 +1163,29 @@ mod tests {
 
     /// The mark records the vault's identity, read before anything is
     /// erased, in every mode, also in the file a mode that overwrites leaves.
+    /// The folder Upriv made in a row of the vault's own goes with it, once
+    /// nothing but its ID is in it and no other row leads there.
+    #[test]
+    fn the_empty_folders_of_the_vaults_own_rows_go_with_it() {
+        let (tmp, root) = notes();
+        let (own, shared) = (tmp.path().join("own"), tmp.path().join("shared"));
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        crate::test_support::unlocked_rows(&mut config, &[&own, &shared]);
+        save_vault_config(&vault_dir, &config).unwrap();
+        let container = |row: &Path| row.join(crate::folder_list::UNLOCKED_CONTAINER);
+        for row in [&own, &shared] {
+            std::fs::create_dir(row).unwrap();
+            crate::folder_list::unlocked::ensure_container(&container(row)).unwrap();
+        }
+        let mut other = crate::test_support::quiet_config("other", "Other");
+        crate::test_support::unlocked_rows(&mut other, &[&shared]);
+        create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
+        delete(&root, DeleteMode::Keys, false).unwrap();
+        assert!(own.is_dir() && !container(&own).exists());
+        assert!(container(&shared).is_dir());
+    }
+
     #[test]
     fn the_mark_records_the_identity_in_every_mode() {
         for mode in [DeleteMode::None, DeleteMode::Keys, DeleteMode::All] {

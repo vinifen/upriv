@@ -166,8 +166,7 @@ pub enum BackupScope {
 /// always carries its settings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StoreExportInclude {
-    /// Backups from the selected folders, in
-    /// `upriv-backups/` beside the vault folder.
+    /// The backups that go along, in `upriv-backups/` beside the vault folder.
     pub backups: BackupScope,
 }
 
@@ -1280,25 +1279,10 @@ mode = "encrypted"
 
     #[test]
     fn individual_exports_omit_folder_lists() {
-        use crate::device::this_device;
-        use crate::folder_list::{DeviceGroup, Row, Selection};
         let (_tmp, root) = notes_root();
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
-        let here = this_device();
-        let mut group = DeviceGroup::for_device(here);
-        group.rows.push(Row {
-            number: 1,
-            name: "usb".into(),
-            path: "/media/usb/upriv".into(),
-        });
-        group.next_number = 2;
-        group.selected = Selection::Row(1);
-        config
-            .backup
-            .devices
-            .0
-            .insert(here.id.clone().unwrap(), group);
+        crate::test_support::backup_rows(&mut config, &[Path::new("/media/usb/upriv")]);
         crate::config::save_vault_config(&vault_dir, &config).unwrap();
         let store_lists = || {
             let out = tempfile::tempdir().unwrap();

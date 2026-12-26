@@ -470,8 +470,8 @@ pub enum UprivError {
     #[error("a vault is open in {path}")]
     FolderInUse { path: String },
 
-    /// A plain-text vault with no unlocked folder selected on this device.
-    #[error("no unlocked folder is selected on this device")]
+    /// A plain-text vault with no unlocked folder in its list on this device.
+    #[error("this device has no unlocked folder for the vault")]
     UnlockedFolderUnset,
 
     /// No choice of the unlocked folder chain can take the vault's folder.
@@ -488,7 +488,7 @@ pub enum UprivError {
     MountUnsupported(PathBuf),
 
     /// No folder of the backup chain could take the zip, the data folder
-    /// included. The reason is the selected folder's.
+    /// included. The reason is the first folder's.
     #[error("no backup folder can take a zip now: {}", .0.as_str())]
     BackupUnavailable(crate::folder_probe::FolderState),
 

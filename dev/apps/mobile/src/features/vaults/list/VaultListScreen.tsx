@@ -125,6 +125,7 @@ import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
 import { VaultListEmptyState } from "./VaultListEmptyState";
 import { VaultListSearch } from "./VaultListSearch";
+import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
 import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
 import { vaultListTitleFits } from "./lib/headerRoom";
 import { VaultRow } from "./VaultRow";
@@ -1169,6 +1170,7 @@ export function VaultListScreen() {
                     </View>
                   ) : null}
                 </View>
+                <VaultListDataFolderNotice />
                 <VaultListTooNewNotices groupsUnavailable={groupsUnavailable} />
               </>
             }

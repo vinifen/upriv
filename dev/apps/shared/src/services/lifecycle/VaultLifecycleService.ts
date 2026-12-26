@@ -1,5 +1,5 @@
 import {
-  parseSwitches,
+  parseSwitch,
   type AttachAnswer,
   type AttachDecision,
   type FolderSwitch,
@@ -47,8 +47,8 @@ export interface CloseVaultOutcome {
   backupStopped?: boolean;
   /** Why the close backup was not written. Null when it succeeded or was skipped. */
   backupFailure: BackupFailureReason | null;
-  /** The backup folder selections this close's backup switched because a folder failed. */
-  backupSwitches: FolderSwitch[];
+  /** The close's zip went to another folder than the last one. */
+  backupSwitched: FolderSwitch | null;
   /** Why unchanged files got a zip; null for changed files, or no zip. */
   backupReason: CloseBackupReason | null;
   /** The folder the close's zip went to; null when it wrote none. */
@@ -85,7 +85,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupFailed?: unknown;
     backupStopped?: unknown;
     backupFailure?: unknown;
-    backupSwitches?: unknown;
+    backupSwitched?: unknown;
     backupReason?: unknown;
     backupFolder?: unknown;
     backupKept?: unknown;
@@ -98,7 +98,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupFailed,
     ...(body.backupStopped === true ? { backupStopped: true } : {}),
     backupFailure: backupFailed ? (parseBackupFailure(body.backupFailure) ?? "other") : null,
-    backupSwitches: parseSwitches(body.backupSwitches),
+    backupSwitched: parseSwitch(body.backupSwitched),
     backupReason: parseCloseBackupReason(body.backupReason),
     backupFolder: typeof body.backupFolder === "string" ? body.backupFolder : null,
     backupKept:
@@ -159,8 +159,8 @@ export interface VaultLifecycleService {
   /**
    * Unlock as the job `job`. A stop rejects with `job_stopped` and leaves the
    * vault closed (a plaintext folder already being filled is wiped). Resolves
-   * with the unlocked folder selections a plain-text open switched, and
-   * whether the open reset the vault's storage value.
+   * with the unlocked folder a plain-text open used when it is not the one
+   * of last time, and whether the open reset the vault's storage value.
    */
   runOpeningPipeline(
     vaultId: string,

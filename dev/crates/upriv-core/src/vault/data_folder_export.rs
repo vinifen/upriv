@@ -30,7 +30,7 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 use crate::device::DeviceSystem;
 use crate::error::{Result, UprivError};
-use crate::folder_list::SHARED_BACKUPS_CONTAINER;
+use crate::folder_list::{IdFile, SHARED_BACKUPS_CONTAINER};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata};
 use crate::logging::{log_event, LogLevel};
@@ -566,6 +566,12 @@ struct DataFolderTree<'a> {
 }
 
 impl DataFolderTree<'_> {
+    /// `leaf` of `dir` stays out of the zip: a file no copy keeps, or the ID
+    /// that tells this data folder from its copies.
+    fn leaves_out_file(&self, dir: &Path, leaf: &str) -> bool {
+        is_transient_file(leaf) || (dir == self.upriv && leaf == IdFile::DataFolder.name())
+    }
+
     /// `dir` goes into the zip with nothing in it.
     fn keeps_only_the_folder(&self, dir: &Path) -> bool {
         dir == self.runtime || (!self.include.logs && dir == self.logs)
@@ -648,7 +654,7 @@ impl DataFolderTree<'_> {
                     self.walk_dir(&path, &child, &meta, sink)?;
                 }
             } else if file_type.host_is_file() {
-                if !is_transient_file(&leaf) {
+                if !self.leaves_out_file(dir, &leaf) {
                     let snapshot = if dir == self.upriv && leaf == "state.json" {
                         let Some(bytes) = self.snapshot else { continue };
                         Some(bytes)
@@ -1171,6 +1177,7 @@ mod tests {
             (upriv.join("runtime/notes.lock"), "lock"),
             (upriv.join("logs/session.log"), "private"),
             (upriv.join("state.json"), "{\"format_version\":1}"),
+            (upriv.join(IdFile::DataFolder.name()), "its own ID"),
             (upriv.join("settings.toml.tmp.41.7"), "half"),
             (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
             (upriv.join("other/kept.txt"), "kept"),
@@ -1222,6 +1229,7 @@ mod tests {
         for name in &names {
             assert!(!name.ends_with(".log"));
             assert!(!name.ends_with(".lock"), "{name}");
+            assert!(!name.ends_with(IdFile::DataFolder.name()), "{name}");
             assert!(!name.contains(".tmp"), "{name}");
             assert!(!name.ends_with(".partial"), "{name}");
             assert!(!name.ends_with(".deleting"), "{name}");
@@ -1244,7 +1252,7 @@ mod tests {
             device: "desk".into(),
             system: DeviceSystem::Linux,
             path: path.into(),
-            recreate_folder: false,
+            id: None,
         };
         let written = |name: &str, folder: &str| WrittenZip {
             written_at: "2026-01-01T00:00:00.000Z".into(),

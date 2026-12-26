@@ -10,7 +10,7 @@ import {
   SettingsFormGrid,
   UnlockedFolderDriverNotice,
   usePickFolder,
-  useRowStatuses,
+  useListOnScreen,
   useUnlockedFolderDriver,
 } from "@/components/settings";
 import { useTranslation } from "@/i18n";
@@ -607,7 +607,13 @@ export function AppSettingsBackupsSection({
   dataFolderPath,
 }: AppSettingsBackupsSectionProps) {
   const { t } = useTranslation();
-  const { renderStatus } = useRowStatuses("backup", config.devices, here, null);
+  const list = useListOnScreen({
+    list: "backup",
+    groups: config.devices,
+    policy: APP_BACKUP_LIST,
+    here,
+    vaultId: null,
+  });
   const pickFolder = usePickFolder();
   const dataFolderBackups =
     here && dataFolderPath ? dataFolderBackupsFolder(here.system, dataFolderPath, null) : null;
@@ -631,7 +637,9 @@ export function AppSettingsBackupsSection({
           },
         ]}
         fixedFolders={here ? appBackupFixedFolders(here.system, dataFolderPath) : []}
-        renderStatus={renderStatus}
+        renderStatus={list.renderStatus}
+        folderGone={list.folderGone}
+        used={list.used}
         pickFolder={pickFolder}
         onChange={(devices) => onChange({ devices })}
       />
@@ -663,7 +671,14 @@ export function AppSettingsUnlockedFoldersSection({
 }: AppSettingsUnlockedFoldersSectionProps) {
   const { t } = useTranslation();
   const driver = useUnlockedFolderDriver();
-  const { renderStatus } = useRowStatuses("unlocked", config.devices, here, null);
+  const list = useListOnScreen({
+    list: "unlocked",
+    groups: config.devices,
+    policy: APP_UNLOCKED_LIST,
+    here,
+    vaultId: null,
+    user: config.when_encrypted ? "any" : "plain",
+  });
   const pickFolder = usePickFolder();
   const phone = here ? isPhoneSystem(here.system) : false;
   const encryptedGroup = useId();
@@ -725,7 +740,7 @@ export function AppSettingsUnlockedFoldersSection({
           saved={saved.devices}
           here={here}
           lockedHint={lockedHint}
-          selectionMissing={
+          missing={
             encryptedFolderUnchosen(config, null, here)
               ? t("modal.app_settings.field.unlocked_folders.unchosen")
               : null
@@ -739,7 +754,10 @@ export function AppSettingsUnlockedFoldersSection({
             },
           ]}
           fixedFolders={here ? appUnlockedFixedFolders(here.system, dataFolderPath) : []}
-          renderStatus={renderStatus}
+          renderStatus={list.renderStatus}
+          folderGone={list.folderGone}
+          used={list.used}
+          usedBadge="next_unlock"
           pickFolder={pickFolder}
           onChange={(devices) => onChange({ devices })}
         />

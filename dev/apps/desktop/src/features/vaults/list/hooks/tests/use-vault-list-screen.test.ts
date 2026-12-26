@@ -654,7 +654,7 @@ describe("useVaultListScreen: backups outside the data folder", () => {
   it("follows Back up now's answer on the row", async () => {
     mocks.backupService.saveNow.mockResolvedValueOnce({
       backup: backupEntry("20260101000000"),
-      switches: [],
+      switched: null,
       outsideBackups: true,
     });
     const hook = await renderScreen([NOTES]);

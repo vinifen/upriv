@@ -2692,7 +2692,7 @@ mod tests {
     #[test]
     fn a_phone_row_whose_tree_is_not_mounted_fails_and_is_found_once_mounted() {
         use crate::folder_list::data_folder::{save_data_folder_list, DataFolderList};
-        use crate::folder_list::{DeviceGroup, Row, Selection};
+        use crate::folder_list::{Choice, DeviceGroup, Row};
         use crate::paths::{resolve_data_folder, ResolveDataFolder, ResolveDataFolderOptions};
 
         let _env = crate::paths::ENV_LOCK
@@ -2716,8 +2716,9 @@ mod tests {
                     name: String::new(),
                     path: "content://com.android.externalstorage.documents/tree/1234-5678%3AUpriv"
                         .into(),
+                    id: None,
                 }],
-                selected: Selection::Row(1),
+                order: vec![Choice::Row(1)],
                 next_number: 2,
                 system: crate::device::DeviceSystem::Android,
             },
@@ -2727,7 +2728,7 @@ mod tests {
         assert!(crate::config::discover_bootstrap_root().unwrap().is_none());
         assert!(matches!(
             resolve_data_folder(ResolveDataFolderOptions::default()).unwrap(),
-            ResolveDataFolder::SelectedFailed { .. }
+            ResolveDataFolder::ChoiceFailed { .. }
         ));
 
         let _mounted = Mounted::new();

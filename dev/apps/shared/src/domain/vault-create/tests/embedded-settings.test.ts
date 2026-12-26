@@ -133,7 +133,7 @@ describe("applyEmbeddedVaultSettings", () => {
     const devices = {
       ["b".repeat(32)]: {
         system: "windows" as const,
-        selected: 1,
+        order: [1],
         next_number: 2,
         rows: [{ number: 1, name: "", path: "D:\\Backups" }],
       },

@@ -18,7 +18,7 @@
 
 ## ✨ What it does
 
-- 📁 **Folder lists** — each device keeps its own list of data, unlocked, and backup folders; a folder that fails hands over to the next one, with a notice; repair if a data folder is incomplete
+- 📁 **Folder lists** — each device keeps its own ordered list of data, unlocked, and backup folders, and Upriv uses the first one that works, so a drive that comes back is used again by itself; repair if a data folder is incomplete
 - 🗂️ **Vault list** — create, group, sort, search, hide, open / lock
 - 🔑 **Unlock** — Argon2id + AEAD at rest
 - 📦 **Export** — `.zip` of `store/` (envelope only), `.7z` (weaker offline guessing), or a plain-text `.zip` (not encrypted, clearly marked)

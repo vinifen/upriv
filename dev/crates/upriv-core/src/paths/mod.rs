@@ -1,7 +1,7 @@
 //! Data folder path contract (PRD §5 / SDD §3).
 //!
 //! - [`DataFolder`] — paths under an opened root
-//! - [`resolve_data_folder`] — launch discovery (explicit → this device's choice in the data folder list)
+//! - [`resolve_data_folder`] — launch discovery (explicit → the first choice of this device's data folder list)
 //! - [`initialize_data_folder`] — create default `.upriv/` layout
 //!
 //! App settings TOML (`.upriv/settings.toml`) lives in [`crate::config`]. The
@@ -13,6 +13,7 @@ mod distribution;
 pub(crate) mod fs_env;
 mod init;
 mod landing;
+pub(crate) mod opened;
 mod relocate;
 pub(crate) mod reserved;
 mod resolve;
@@ -44,7 +45,7 @@ pub use resolve::{
     ResolveDataFolderOptions,
 };
 pub(crate) use resolve::{
-    chosen_data_folder, data_folder_in_use, default_data_folder, selected_folder,
+    choice_folder, chosen_data_folder, data_folder_of_row, default_data_folder,
 };
 pub use slug_alloc::display_name_to_vault_id;
 

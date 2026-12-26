@@ -23,6 +23,7 @@ import {
   parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSize,
+  parseDataFolderReturned,
   parseDataFolderSearch,
   parseDataFolderStatus,
   parseDeviceInfo,
@@ -109,6 +110,7 @@ import {
   type DataFolderDeleteProbe,
   type DataFolderDeleteRequest,
   type DataFolderListView,
+  type DataFolderReturned,
   type DataFolderSearchResult,
   type DataFolderStatus,
   type DeviceInfo,
@@ -338,7 +340,7 @@ export async function rpcQuarantinedFileList(vaultId?: string): Promise<string[]
 }
 
 /**
- * Save the list and open the folder it selects, which the caller mounted at
+ * Save the list and open the folder it leads to, which the caller mounted at
  * the data folder root. With `job`, the phone's private data folder is copied
  * into it first, as that job.
  */
@@ -352,6 +354,7 @@ export async function rpcDataFolderApply(
       {
         changes: request.changes,
         bootstrap: request.bootstrap,
+        ...(request.open === undefined ? {} : { open: request.open }),
         ...(adoptPrivateRoot ? { adoptPrivateRoot, job: request.job } : {}),
       },
       dataFolderApplyTimeoutMs({ adoptPrivateRoot }),
@@ -363,6 +366,10 @@ export async function rpcDataFolderSearch(job: string): Promise<DataFolderSearch
   return parseDataFolderSearch(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SEARCH, { job }),
   );
+}
+
+export async function rpcDataFolderReturned(): Promise<DataFolderReturned> {
+  return parseDataFolderReturned(await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED, {}));
 }
 
 export async function rpcDataFolderDeleteProbe(row: number | null): Promise<DataFolderDeleteProbe> {
@@ -607,8 +614,8 @@ export async function rpcVaultCreate(
 
 /**
  * Unlock as the job `job`; a stop leaves the vault closed. Resolves with the
- * unlocked folder switches a plain-text open made, and whether the open reset
- * the vault's storage value.
+ * unlocked folder a plain-text open used when it is not the one of last time,
+ * and whether the open reset the vault's storage value.
  */
 export async function rpcVaultOpen(
   id: string,

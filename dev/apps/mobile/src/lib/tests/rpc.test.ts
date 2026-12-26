@@ -63,7 +63,7 @@ describe("folder lists on a phone", () => {
     const settings = createDefaultAppSettings();
     const lists = {
       unlockedFolders: { groups: {} },
-      backups: { groups: { ["a".repeat(32)]: { selected: "default_path" as const } } },
+      backups: { groups: { ["a".repeat(32)]: { order: ["default_path" as const] } } },
     };
     const { rpcAppSettingsSave } = await import("../rpc");
 
@@ -75,6 +75,27 @@ describe("folder lists on a phone", () => {
     const [method, params] = native.invoke.mock.calls[0];
     expect(method).toBe("app_settings_save");
     expect(JSON.parse(params).lists).toEqual(lists);
+  });
+
+  it("names the data folder to open only when the person asked for one", async () => {
+    const applied = {
+      rootPath: "/upriv-saf-root",
+      source: "row",
+      switched: true,
+      firstAway: null,
+      ended: [],
+    };
+    native.invoke.mockResolvedValue(JSON.stringify({ ok: true, result: applied }));
+    const request = { changes: { groups: {} }, bootstrap: { locale: "en" } };
+    const { rpcDataFolderApply } = await import("../rpc");
+
+    await rpcDataFolderApply(request);
+    await rpcDataFolderApply({ ...request, open: "default", job: "job-1" });
+    const sent = native.invoke.mock.calls.map(([method, params]) => [method, JSON.parse(params)]);
+    expect(sent).toEqual([
+      ["data_folder_apply", request],
+      ["data_folder_apply", { ...request, open: "default", adoptPrivateRoot: true, job: "job-1" }],
+    ]);
   });
 
   it("sends the mode, the outside backups choice, Delete now, and the job with a delete", async () => {
@@ -253,7 +274,7 @@ describe("job rpc", () => {
               sizeBytes: 10,
               saved: true,
             },
-            switches: [],
+            switched: null,
           },
         }),
       );
@@ -318,19 +339,19 @@ describe("storage rpc", () => {
   it("reads an open's storage reset, and none when the open sends none", async () => {
     native.invoke
       .mockResolvedValueOnce(
-        JSON.stringify({ ok: true, result: { switches: [], storageReset: "unsaved" } }),
+        JSON.stringify({ ok: true, result: { switched: null, storageReset: "unsaved" } }),
       )
-      .mockResolvedValueOnce(JSON.stringify({ ok: true, result: { switches: [] } }));
+      .mockResolvedValueOnce(JSON.stringify({ ok: true, result: { switched: null } }));
     const { rpcVaultOpen } = await import("../rpc");
 
     await expect(rpcVaultOpen("notes", "pw", "job-1")).resolves.toEqual({
-      switches: [],
+      switched: null,
       storageReset: "unsaved",
       importKept: false,
       unlockedFolderConfirm: null,
     });
     await expect(rpcVaultOpen("notes", "pw", "job-2")).resolves.toEqual({
-      switches: [],
+      switched: null,
       storageReset: null,
       importKept: false,
       unlockedFolderConfirm: null,
@@ -345,7 +366,7 @@ describe("storage rpc", () => {
           result: {
             outcome: "folder",
             path: "/upriv-saf-tree/k/upriv-unlocked/Notes",
-            switches: [],
+            switched: null,
           },
         }),
       )

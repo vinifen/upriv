@@ -980,8 +980,8 @@ fn zip_overhead_for_len(len: usize) -> u64 {
 /// backup of `store` in `envelope`: its files, what each entry adds, and
 /// [`ZIP_SLACK`].
 pub(super) fn store_zip_bytes(store: &Path, envelope: &StoreEnvelope) -> Result<u64> {
-    // Destination checks can block or fail over. Count without retaining a
-    // sorted snapshot that could go stale before the actual write.
+    // Destination checks can wait, or go on to another folder. Count without
+    // retaining a sorted snapshot that could go stale before the actual write.
     fn count(dir: &Path, prefix_len: usize) -> Result<u64> {
         let mut bytes = 0u64;
         for entry in crate::host_fs::read_dir(dir)? {

@@ -36,13 +36,17 @@ pub const PROBE_FILE_PREFIX: &str = ".upriv-check-";
 const PROBE_LEFTOVER_AGE: Duration = Duration::from_secs(2 * 60);
 
 /// What a folder can do right now. Every state but `Ok` is a failure of the
-/// folder itself, the kind that hands a selection over.
+/// folder itself, the kind that moves Upriv on to the list's next choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderState {
     Ok,
-    /// The folder, or the part of it Upriv uses, is gone.
+    /// The folder is gone.
     Missing,
+    /// The row's folder answers, and the folder Upriv made in it is gone: its
+    /// drive is away and left its empty mount point, or somebody deleted the
+    /// folder. Upriv makes none in its place until the person says so.
+    UprivFolderGone,
     NotResponding,
     NoPermission,
     NoRoom,
@@ -55,7 +59,7 @@ pub enum FolderState {
     NamesUnsupported,
     /// A path the list's rules refuse.
     Refused,
-    /// The selected data folder holds a `.upriv/deleting.json` mark from an
+    /// The data folder holds a `.upriv/deleting.json` mark from an
     /// unfinished delete.
     Deleting,
     Other,
@@ -66,6 +70,7 @@ impl FolderState {
         match self {
             Self::Ok => "ok",
             Self::Missing => "missing",
+            Self::UprivFolderGone => "upriv_folder_gone",
             Self::NotResponding => "not_responding",
             Self::NoPermission => "no_permission",
             Self::NoRoom => "no_room",
@@ -80,6 +85,15 @@ impl FolderState {
 
     pub fn is_ok(self) -> bool {
         self == Self::Ok
+    }
+
+    /// The folder does not answer, so nothing says what it holds: its drive
+    /// is away, or stuck.
+    pub(crate) fn is_away(self) -> bool {
+        matches!(
+            self,
+            Self::Missing | Self::UprivFolderGone | Self::NotResponding
+        )
     }
 
     /// Why a write into the folder failed.
@@ -486,6 +500,9 @@ struct Probe {
 
 type ProbeKey = (PathBuf, &'static str);
 
+/// How often a wait asks whether the person stopped it.
+const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+
 static PROBES: LazyLock<Mutex<HashMap<ProbeKey, Arc<Probe>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -510,6 +527,21 @@ pub fn within_limit<T>(
     folder: &Path,
     kind: &'static str,
     limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T>
+where
+    T: Clone + Send + Sync + 'static,
+{
+    within_limit_unless(folder, kind, limit, &|| false, work)
+}
+
+/// [`within_limit`] for work the person can stop: the wait also ends, with
+/// `None`, soon after `stopped` says so.
+pub(crate) fn within_limit_unless<T>(
+    folder: &Path,
+    kind: &'static str,
+    limit: Duration,
+    stopped: &dyn Fn() -> bool,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T>
 where
@@ -553,12 +585,19 @@ where
             return None;
         }
     }
-    let remaining = limit.saturating_sub(probe.started.elapsed());
-    let result = lock_table(&probe.result);
-    let (result, _) = probe
-        .done
-        .wait_timeout_while(result, remaining, |value| value.is_none())
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut result = lock_table(&probe.result);
+    loop {
+        let remaining = limit.saturating_sub(probe.started.elapsed());
+        if result.is_some() || remaining.is_zero() || stopped() {
+            break;
+        }
+        (result, _) = probe
+            .done
+            .wait_timeout_while(result, remaining.min(STOP_CHECK_INTERVAL), |value| {
+                value.is_none()
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+    }
     result
         .as_ref()
         .and_then(|value| value.downcast_ref::<T>().cloned())

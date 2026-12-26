@@ -4,6 +4,8 @@ use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use serde_json::{json, Value};
+
 fn spawn_daemon() -> std::process::Child {
     spawn_daemon_with_env(&[])
 }
@@ -1228,7 +1230,6 @@ fn stdio_an_open_waiting_for_another_process_leaves_other_vaults_free() {
 /// Deleting the active folder requires the entire process to be idle.
 #[test]
 fn stdio_delete_active_default_leaves_no_logs_and_allows_setup_again() {
-    use serde_json::{json, Value};
     let home = tempfile::tempdir().unwrap();
     let root = upriv_core::initialize_data_folder(home.path()).unwrap();
     let anchor = home.path().to_str().unwrap();
@@ -1275,4 +1276,107 @@ fn stdio_delete_active_default_leaves_no_logs_and_allows_setup_again() {
     assert!(home.path().join("Upriv/.upriv/settings.toml").is_file());
     child.kill().unwrap();
     child.wait().unwrap();
+}
+
+/// One launch of the daemon with its app home at `home`: `run` calls it, and
+/// it is stopped after.
+fn launch(home: &std::path::Path, run: impl FnOnce(&mut dyn FnMut(&str, Value) -> Value)) {
+    let mut child = spawn_daemon_with_env(&[
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.to_str().unwrap()),
+        ("UPRIV_DISTRIBUTION", "portable"),
+        ("UPRIV_DATA_FOLDER", ""),
+    ]);
+    let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+    let _ready = read_line(&mut stdout);
+    let _event = read_line(&mut stdout);
+    let mut call = caller(child.stdin.take().unwrap(), stdout);
+    run(&mut |method, params| {
+        let answer = call(method, params);
+        assert_eq!(answer["ok"], true, "{method}: {answer}");
+        answer["result"].clone()
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+/// The list's order is what a launch follows: with the first data folder away
+/// the next one opens, says so, and says when the first is back; the launch
+/// after that opens the first again. A delete of the one in use leaves the
+/// next one with nothing to say.
+#[test]
+fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let (home, first, second) = (base.join("home"), base.join("first"), base.join("second"));
+    for folder in [&home, &first, &second] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    for folder in [&first, &second] {
+        upriv_core::initialize_data_folder(folder).unwrap();
+    }
+    let away = base.join("first-away");
+    let path = |folder: &std::path::Path| folder.to_str().unwrap().to_owned();
+    let row = |number: u32, name: &str| json!({ "kind": "row", "number": number, "name": name });
+    let resolve = || json!({ "bootstrap": { "locale": "en" } });
+
+    launch(&home, |call| {
+        let device = call("device_info", json!({}))["id"].clone();
+        let device = device.as_str().unwrap();
+        let mut params = resolve();
+        params["changes"] = json!({ "groups": { device: {
+            "rows": [
+                { "number": 1, "name": "First", "path": path(&first) },
+                { "number": 2, "name": "Second", "path": path(&second) },
+            ],
+            "order": [1, 2, "default"],
+            "next_number": 3,
+        }}});
+        let applied = call("data_folder_apply", params);
+        assert_eq!(applied["rootPath"], path(&first));
+        assert_eq!(applied["firstAway"], Value::Null);
+    });
+
+    std::fs::rename(&first, &away).unwrap();
+    launch(&home, |call| {
+        let failed = call("data_folder_resolve", resolve());
+        assert_eq!(failed["status"], "choice_failed", "{failed}");
+        let search = call("data_folder_search", json!({ "job": "stdio-search" }));
+        assert_eq!(search["found"], row(2, "Second"));
+        assert_eq!(search["switch"]["to"], row(2, "Second"));
+        assert_eq!(search["switch"]["last"], row(1, "First"));
+        assert_eq!(search["switch"]["skipped"]["choice"], row(1, "First"));
+        let found = call("data_folder_resolve", resolve());
+        assert_eq!(found["rootPath"], path(&second));
+        assert_eq!(found["switch"], Value::Null, "the search told it");
+        assert_eq!(found["awaiting"], true);
+        let still_away = call("data_folder_returned", json!({}));
+        assert_eq!(still_away, json!({ "choice": null, "waiting": true }));
+
+        std::fs::rename(&away, &first).unwrap();
+        let back = call("data_folder_returned", json!({}));
+        assert_eq!(back, json!({ "choice": row(1, "First"), "waiting": false }));
+        let list = call("data_folder_list", json!({}));
+        assert_eq!(list["inUse"], row(2, "Second"), "Upriv stays where it is");
+    });
+
+    launch(&home, |call| {
+        let found = call("data_folder_resolve", resolve());
+        assert_eq!(found["rootPath"], path(&first));
+        assert_eq!(found["switch"]["to"], row(1, "First"));
+        assert_eq!(found["switch"]["last"], row(2, "Second"));
+        assert_eq!(found["awaiting"], false);
+
+        let probe = call("data_folder_delete_probe", json!({ "row": 1 }));
+        let deleted = call(
+            "data_folder_delete",
+            json!({
+                "row": 1, "confirmation": probe["confirmation"], "mode": "none",
+                "job": "stdio-delete-first",
+            }),
+        );
+        assert_eq!(deleted["inUse"], true);
+        let next = call("data_folder_resolve", resolve());
+        assert_eq!(next["rootPath"], path(&second));
+        assert_eq!(next["switch"], Value::Null, "the one used last is gone");
+    });
 }

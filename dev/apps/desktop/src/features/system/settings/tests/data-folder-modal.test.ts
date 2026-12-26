@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   createDefaultAppSettings,
   type DataFolderApplied,
+  type DataFolderApplyRequest,
   type DataFolderExportInclude,
   type DataFolderExportTarget,
   type DataFolderListView,
@@ -19,20 +20,21 @@ import { DataFolderModal } from "../DataFolderModal";
 
 const HERE = "a".repeat(32);
 const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<string | null>>();
-const apply = vi.fn<() => Promise<DataFolderApplied>>();
+const apply = vi.fn<(request: DataFolderApplyRequest) => Promise<DataFolderApplied>>();
 const adoptDataFolder = vi.fn(async () => undefined);
 
-/** This device keeps one row, `Other`; `selected` is the data folder in use. */
-function view(selected: 1 | "default"): DataFolderListView {
+/** This device keeps Default and one row, `Other`; `first` leads and is the one in use. */
+function view(first: 1 | "default"): DataFolderListView {
   return {
     groups: {
       [HERE]: {
         system: "linux",
-        selected,
+        order: first === 1 ? [1, "default"] : ["default", 1],
         next_number: 2,
         rows: [{ number: 1, name: "Other", path: "/data/other" }],
       },
     },
+    inUse: first,
     defaultFolder: "/app",
     explicit: null,
   };
@@ -55,7 +57,7 @@ vi.mock("@/platform/services", () => {
     pickFolder: (initial: string | null, title: string) => pickFolder(initial, title),
     list: async () => listed,
     status: async () => VALID,
-    apply: () => apply(),
+    apply: (request: DataFolderApplyRequest) => apply(request),
     deleteProbe: async () => ({
       name: "Upriv",
       vaults: 0,
@@ -91,7 +93,12 @@ vi.mock("@/platform/services", () => {
 const DEFAULT_TITLE = "folder_list.choice.default";
 const ROW_TITLE = "Other";
 const EXPORT = "modal.data_folder_export.action";
+const OPEN_NOW = "modal.data_folder.open_now";
 const NAME_LABEL = "modal.data_folder_export.name_label";
+
+function alwaysButton(title: string): string {
+  return `folder_list.action.use_always: ${title}`;
+}
 
 function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExportControls {
   return {
@@ -122,8 +129,9 @@ function DeleteProviderWrapper({ children }: { children: ReactNode }) {
     size: async () => 0,
     quarantinedFiles: async () => [],
     status: async () => VALID,
-    apply: () => apply(),
-    search: async () => ({ found: false, switch: null, ended: [] }),
+    apply: (request: DataFolderApplyRequest) => apply(request),
+    search: async () => ({ found: null, switch: null, ended: [] }),
+    returned: async () => ({ choice: null, waiting: false }),
     deleteProbe: async () => ({
       name: "Upriv",
       vaults: 0,
@@ -194,6 +202,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  adoptDataFolder.mockClear();
   pickFolder.mockReset();
   apply.mockReset();
   listed = view("default");
@@ -213,7 +222,7 @@ const IN_USE: DataFolderExportTarget = { row: null, inUse: true };
 const OTHER: DataFolderExportTarget = { row: 1, inUse: false };
 const ALL: DataFolderExportInclude = { backups: "none" as const, logs: false };
 
-/** Opens a choice's ⋯ menu (Default first, then the rows). */
+/** Opens a choice's ⋯ menu, by its place in the list. */
 async function openChoiceMenu(index: 0 | 1) {
   await screen.findByText(ROW_TITLE);
   await waitFor(() => expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2));
@@ -243,13 +252,18 @@ describe("the ⋯ menu of a data folder", () => {
   it("keeps what takes a row away, Copy path, and what it cannot do under More options", async () => {
     show(controls());
     await openChoiceMenu(1);
-    const inSight = ["folder_list.action.edit", "action.open_folder", EXPORT];
+    const inSight = [
+      "folder_list.action.edit",
+      "action.open_folder",
+      "folder_list.action.move_up",
+      `${OPEN_NOW}modal.data_folder.open_now_hint`,
+      EXPORT,
+    ];
     expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
-    // The only row has nowhere to move.
+    // The last choice has nowhere to go down.
     expect(entries()).toEqual([
       ...inSight,
-      "folder_list.action.move_up",
       "folder_list.action.move_down",
       "folder_list.action.copy_path",
       "folder_list.action.remove",
@@ -260,9 +274,14 @@ describe("the ⋯ menu of a data folder", () => {
   it("shows Export copy on Default, and its delete under More options", async () => {
     show(controls());
     await openChoiceMenu(0);
-    expect(entries()).toEqual([EXPORT, "app.menu.more"]);
+    const inSight = ["folder_list.action.move_down", EXPORT];
+    expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
-    expect(entries()).toEqual([EXPORT, "modal.data_folder_delete.action"]);
+    expect(entries()).toEqual([
+      ...inSight,
+      "folder_list.action.move_up",
+      "modal.data_folder_delete.action",
+    ]);
   });
 });
 
@@ -277,9 +296,9 @@ describe("DataFolderModal export", () => {
     expect(exportButton().disabled).toBe(true);
   });
 
-  it("preserves a pending folder choice through an independent export", async () => {
+  it("keeps a pending change of the list through an independent export", async () => {
     const view = show(controls());
-    fireEvent.click(await screen.findByText(ROW_TITLE));
+    fireEvent.click(await screen.findByRole("button", { name: alwaysButton(ROW_TITLE) }));
     await waitFor(() => expect(footerButton("action.apply")).toHaveProperty("disabled", false));
     const props = { open: true, onClose: () => {} };
     view.rerender(
@@ -330,6 +349,7 @@ describe("DataFolderModal export", () => {
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
     fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[0]);
+    pressMoreOptions();
     expect(menuItem(EXPORT).disabled).toBe(true);
   });
 
@@ -460,9 +480,10 @@ describe("DataFolderModal export", () => {
 
     const stop = await screen.findByRole("button", { name: "modal.data_folder_export.stop" });
     expect(screen.getByText("modal.data_folder_export.hold_note_other")).toBeDefined();
-    expect(
-      screen.getAllByRole("radio").find((radio) => !radio.matches(":disabled")) ?? null,
-    ).toBeNull();
+    expect(screen.getByRole("button", { name: alwaysButton(ROW_TITLE) })).toHaveProperty(
+      "disabled",
+      true,
+    );
     act(() => pressStop(stop));
     expect(exportControls.onStop).toHaveBeenCalledTimes(1);
   });
@@ -496,22 +517,32 @@ describe("DataFolderModal export", () => {
 });
 
 describe("DataFolderModal apply", () => {
-  /** Apply Default while the row is in use; the apply waits for `finish`. */
-  async function applyDefault(onClose: () => void, onNotice: (message: string) => void) {
+  /** Put Default first while the row is in use, and apply; the apply waits for `finish`. */
+  async function applyDefault(
+    onClose: () => void,
+    onNotice: (message: string) => void,
+    firstAway: DataFolderApplied["firstAway"] = null,
+  ) {
     listed = view(1);
     let finish: () => void = () => undefined;
     apply.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finish = () =>
-            resolve({ rootPath: "/app", source: "default", switched: true, ended: [] });
+            resolve({
+              rootPath: "/app",
+              source: "default",
+              switched: firstAway === null,
+              firstAway,
+              ended: [],
+            });
         }),
     );
     const props = { open: true, onClose, onNotice, exportControls: controls() };
     const rendered = render(createElement(DataFolderModal, props), {
       wrapper: DeleteProviderWrapper,
     });
-    fireEvent.click(await screen.findByText(DEFAULT_TITLE));
+    fireEvent.click(await screen.findByRole("button", { name: alwaysButton(DEFAULT_TITLE) }));
     // Default's check settles first; Apply waits for it.
     await waitFor(() => {
       const button = footerButton("action.apply");
@@ -549,6 +580,58 @@ describe("DataFolderModal apply", () => {
     expect(adoptDataFolder).toHaveBeenCalled();
   });
 
+  it("says why the first folder is not open yet, once the list is saved", async () => {
+    const onNotice = vi.fn();
+    const { finish } = await applyDefault(vi.fn(), onNotice, {
+      choice: { kind: "fixed", choice: "default" },
+      reason: "missing",
+    });
+    await act(async () => finish());
+    expect(onNotice).toHaveBeenCalledWith("modal.data_folder.first_away");
+    // The data folder in use stays.
+    expect(adoptDataFolder).not.toHaveBeenCalled();
+  });
+
+  it("opens a data folder this time, with the list as it is", async () => {
+    apply.mockResolvedValue({
+      rootPath: "/data/other",
+      source: "row",
+      switched: true,
+      firstAway: null,
+      ended: [],
+    });
+    const onClose = vi.fn();
+    const onNotice = vi.fn();
+    render(
+      createElement(DataFolderModal, {
+        open: true,
+        onClose,
+        onNotice,
+        exportControls: controls(),
+      }),
+      { wrapper: DeleteProviderWrapper },
+    );
+    await openChoiceMenu(1);
+    await act(async () => menuItem(OPEN_NOW).click());
+    expect(apply).toHaveBeenCalledWith({
+      changes: { groups: {} },
+      open: 1,
+      bootstrap: { locale: createDefaultAppSettings().ui.locale },
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenCalledWith("folder_list.switch.data_folder_opened");
+    expect(adoptDataFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds Open this time while the list has changes, and says why", async () => {
+    show(controls());
+    fireEvent.click(await screen.findByRole("button", { name: alwaysButton(ROW_TITLE) }));
+    await openChoiceMenu(0);
+    pressMoreOptions();
+    expect(menuItem(OPEN_NOW).disabled).toBe(true);
+    expect(screen.getByText("modal.data_folder.open_now_unsaved")).toBeDefined();
+  });
+
   it("holds Apply until the list changes", async () => {
     show(controls());
     await screen.findByText(ROW_TITLE);
@@ -559,7 +642,9 @@ describe("DataFolderModal apply", () => {
     tooNew = [{ file: "data_folder_list", formatVersion: 2, readsUpTo: 1 }];
     show(controls());
     expect(await screen.findByText("modal.data_folder.list_too_new")).toBeDefined();
-    const radio = screen.getByText(DEFAULT_TITLE).closest("label")?.querySelector("input");
-    expect(radio).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "folder_list.action.add" })).toHaveProperty(
+      "disabled",
+      true,
+    );
   });
 });

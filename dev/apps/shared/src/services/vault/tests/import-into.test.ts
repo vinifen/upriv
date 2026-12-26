@@ -8,8 +8,6 @@ function t(key: I18nKey, params?: I18nParams): string {
   return params ? `${key}${JSON.stringify(params)}` : key;
 }
 
-const nameOf = (vaultId: string) => vaultId.toUpperCase();
-
 describe("parseImportedInto", () => {
   it("reads where it landed, what came in, what was left out, and its close", () => {
     const result = parseImportedInto({
@@ -28,7 +26,7 @@ describe("parseImportedInto", () => {
       unreadable: { count: 2, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
       stopped: false,
       storageReset: "saved",
-      close: { backupFailed: true, backupFailure: "disk_full", backupSwitches: [] },
+      close: { backupFailed: true, backupFailure: "disk_full", backupSwitched: null },
     });
   });
 
@@ -40,7 +38,7 @@ describe("parseImportedInto", () => {
       unreadable: { count: 0, items: [] },
       stopped: false,
       storageReset: null,
-      close: { backupFailed: false, backupSwitches: [] },
+      close: { backupFailed: false, backupSwitched: null },
     });
     expect(parseImportedInto(null).imported).toBe(0);
   });
@@ -50,10 +48,10 @@ describe("importedIntoText", () => {
   const whole = parseImportedInto({ name: "Photos", imported: 3 });
 
   it("names where it landed and how many files came in", () => {
-    expect(importedIntoText(whole, "Notes", t, nameOf)).toBe(
+    expect(importedIntoText(whole, "Notes", t)).toBe(
       'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"}',
     );
-    expect(importedIntoText({ ...whole, imported: 1 }, "Notes", t, nameOf)).toBe(
+    expect(importedIntoText({ ...whole, imported: 1 }, "Notes", t)).toBe(
       'toast.import_into_done_one{"name":"Notes","landed":"Photos"}',
     );
   });
@@ -65,7 +63,7 @@ describe("importedIntoText", () => {
       leftOut: 1,
       unreadable: { count: 2, items: [] },
     });
-    expect(importedIntoText(leftOut, "Notes", t, nameOf)).toContain(
+    expect(importedIntoText(leftOut, "Notes", t)).toContain(
       'toast.import_into_left_out{"count":"3"}',
     );
   });
@@ -73,7 +71,7 @@ describe("importedIntoText", () => {
   it("ends with how many names core made portable", () => {
     const renamed = parseImportedInto({ name: "Photos", imported: 3, leftOut: 1, renamed: 2 });
     expect(renamed.renamed).toBe(2);
-    expect(importedIntoText(renamed, "Notes", t, nameOf)).toBe(
+    expect(importedIntoText(renamed, "Notes", t)).toBe(
       'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"} toast.import_into_left_out_one toast.import_renamed{"count":"2"}',
     );
     expect(parseImportedInto({ renamed: "2" }).renamed).toBe(0);
@@ -81,10 +79,10 @@ describe("importedIntoText", () => {
 
   it("says a stop kept what got in, or that nothing did", () => {
     const stopped = parseImportedInto({ name: "Photos", imported: 2, stopped: true });
-    expect(importedIntoText(stopped, "Notes", t, nameOf)).toBe(
+    expect(importedIntoText(stopped, "Notes", t)).toBe(
       'toast.import_into_stopped{"name":"Notes","landed":"Photos"}',
     );
-    expect(importedIntoText({ ...stopped, imported: 0 }, "Notes", t, nameOf)).toBe(
+    expect(importedIntoText({ ...stopped, imported: 0 }, "Notes", t)).toBe(
       'toast.import_into_stopped_nothing{"name":"Notes"}',
     );
   });
@@ -98,7 +96,7 @@ describe("importedIntoText", () => {
       unreadable: { count: 1, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
     });
     expect(stopped.notReached).toBe(6);
-    expect(importedIntoText(stopped, "Notes", t, nameOf)).toBe(
+    expect(importedIntoText(stopped, "Notes", t)).toBe(
       'toast.import_into_stopped{"name":"Notes","landed":"Photos"} toast.import_not_in{"count":"7"}',
     );
   });
@@ -110,7 +108,7 @@ describe("importedIntoText", () => {
       storageReset: "unsaved",
       close: { backupFailed: true, backupFailure: "permission" },
     });
-    const text = importedIntoText(failed, "Notes", t, nameOf);
+    const text = importedIntoText(failed, "Notes", t);
     expect(text).toContain('toast.backup_on_lock_failed.permission{"name":"Notes"}');
     expect(text).toContain("toast.import_into_storage_reset.unsaved");
 
@@ -119,8 +117,24 @@ describe("importedIntoText", () => {
       imported: 3,
       close: { backupFailed: false, backupKept: 1 },
     });
-    expect(importedIntoText(kept, "Notes", t, nameOf)).toContain(
+    expect(importedIntoText(kept, "Notes", t)).toContain(
       'toast.backup_on_lock.kept_lost_data{"name":"Notes"}',
+    );
+
+    const elsewhere = parseImportedInto({
+      name: "Photos",
+      imported: 3,
+      close: {
+        backupSwitched: {
+          list: "backup",
+          vault: "notes",
+          to: { kind: "fixed", choice: "default_path" },
+          skipped: { choice: { kind: "row", number: 1, name: "USB" }, reason: "missing" },
+        },
+      },
+    });
+    expect(importedIntoText(elsewhere, "Notes", t)).toContain(
+      'folder_list.switch.backup_away{"vaults":"Notes"',
     );
   });
 });

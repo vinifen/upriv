@@ -23,7 +23,7 @@ function deferred<T>() {
 
 const saved: VaultBackupWritten = {
   backup: backupEntry("20260101000000", { saved: true }),
-  switches: [],
+  switched: null,
   outsideBackups: false,
 };
 

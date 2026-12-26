@@ -37,7 +37,7 @@ pub(crate) fn data_folder_entered(root: &Path) -> bool {
 pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
     let vaults = DataFolder::new(root).vaults_dir();
     let tree = if root == Path::new(crate::host_fs::SAF_DATA_FOLDER) {
-        crate::paths::selected_folder()
+        crate::paths::choice_folder()
             .ok()
             .and_then(|path| path.to_str().map(crate::host_fs::tree_root))
     } else {

@@ -4,7 +4,7 @@ import { getUprivCoreNative, type SafDocument, type UprivCoreNativeModule } from
 /**
  * SAF (Android Storage Access Framework) surface used by mobile services.
  *
- * The data folder the list selects is mounted at Rust `/upriv-saf-root`
+ * The data folder in use is mounted at Rust `/upriv-saf-root`
  * (`mountSafRoot`): a row's picked tree, or Default's Documents grant. Every
  * other picked folder (a row of another list, an export's folder) is a tree
  * Rust reaches at its own root (`mountTree`).

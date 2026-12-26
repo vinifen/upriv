@@ -3,28 +3,29 @@
 //!
 //! The open never waits for it. Once the vault is open, the desktop asks for
 //! it with [`attach_unlocked_folder`], a job of its own that walks the
-//! unlocked folder chain, mounts, and saves a switch when the selected folder
-//! failed. A close stops it, and none starts once a close has begun.
+//! vault's unlocked folders on this device and mounts in the first one that
+//! works. A close stops it, and none starts once a close has begun.
 
 use crate::host_fs::HostFsQuery;
-use std::collections::HashSet;
-use std::convert::Infallible;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::persistence::{note_folder_in_use, VaultList};
 use super::plain::PlainFolderClass;
 use super::unlocked_destination::UnlockedDestination;
 use super::unlocked_trust;
-use crate::config::list_saves::save_unlocked_switch;
+use crate::config::list_saves::keep_row_id;
 use crate::config::{load_app_settings_at, load_vault_config, save_vault_config, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
+use crate::folder_list::folder_id::{folder_id, holds_only_id, remove_if_only_id, IdFile};
+use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::unlocked::{
-    self, encrypted_folder_on, ensure_container, remove_container_if_empty, EncryptedSwitch,
-    UnlockedPlace,
+    self, encrypted_folder_on, ensure_container, EncryptedSwitch, UnlockedPlace, UnlockedRow,
 };
-use crate::folder_list::{fail_over, path_issue, Failover, ListKind, Switch, Try};
+use crate::folder_list::{first_that_works, ListKind, ListName, Row, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
     probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
 };
@@ -38,16 +39,18 @@ use crate::session::{
 };
 use crate::store::VaultStorageMode;
 
-/// User's explicit answer to an [`AttachAnswer::NeedsConfirmation`] prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// The person's answer to an [`AttachAnswer::NeedsConfirmation`] prompt. An
+/// approval is for the folder the prompt showed: when a drive came or went
+/// meanwhile and the files would go somewhere else, the prompt shows again.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "answer", rename_all = "snake_case")]
 pub enum AttachDecision {
-    /// Approve the destination inside the encrypted index and attach now.
-    Approve,
-    /// Approve the destination, disable future unlocked-folder confirmation
-    /// prompts for this vault across all devices (sealed in the encrypted
-    /// index), and attach now.
-    ApproveAlways,
+    /// Approve `path` inside the encrypted index and attach now.
+    Approve { path: String },
+    /// Approve `path`, disable future unlocked-folder confirmation prompts for
+    /// this vault across all devices (sealed in the encrypted index), and
+    /// attach now.
+    ApproveAlways { path: String },
     /// Decline the destination without touching disk; turn off this vault's
     /// mount switch (or reset its vault-level override) and keep the vault open
     /// in the in-app file manager.
@@ -55,12 +58,17 @@ pub enum AttachDecision {
 }
 
 impl AttachDecision {
-    fn is_approve(self) -> bool {
-        matches!(self, Self::Approve | Self::ApproveAlways)
+    fn approves(&self, folder: &Path) -> bool {
+        match self {
+            Self::Approve { path } | Self::ApproveAlways { path } => {
+                *path == folder.display().to_string()
+            }
+            Self::Reject => false,
+        }
     }
 
-    fn trust_always(self) -> bool {
-        matches!(self, Self::ApproveAlways)
+    fn trust_always(&self) -> bool {
+        matches!(self, Self::ApproveAlways { .. })
     }
 }
 
@@ -68,11 +76,13 @@ impl AttachDecision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum AttachAnswer {
-    /// The folder the selection names is mounted.
-    Mounted { path: String },
-    /// The selected folder failed, and the vault's folder is mounted in the
-    /// first choice of the chain that works.
-    Switched { path: String, switches: Vec<Switch> },
+    /// The vault's files are at `path`, in the first folder of its list that
+    /// works. `switched` when that is not the one used last time.
+    Mounted {
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        switched: Option<Switch>,
+    },
     /// The vault's switch is off, or this device mounts no folder.
     Off,
     /// The unlocked-folder switch or resolved path is not yet approved inside
@@ -84,10 +94,9 @@ pub enum AttachAnswer {
     },
     /// FUSE or WinFsp is not installed.
     DriverMissing,
-    /// Nothing is selected on this device.
+    /// This device's lists name no folder.
     Unset,
-    /// No folder of the chain works, and the selection stays. `reason` is the
-    /// selected folder's.
+    /// No folder of the list works. `path` and `reason` are the first one's.
     Unavailable { path: String, reason: FolderState },
     /// The mount failed for a reason that is not the folder's.
     Failed,
@@ -131,7 +140,10 @@ pub fn attach_unlocked_folder_with_decision(
         Some(vault_id),
         |job| {
             if let Some(path) = begin(&vault_dir, job)? {
-                return Ok(AttachAnswer::Mounted { path });
+                return Ok(AttachAnswer::Mounted {
+                    path,
+                    switched: None,
+                });
             }
             let answer = attach(root, vault_id, &vault_dir, decision, job);
             let _ = with_open_session(&vault_dir, |session| {
@@ -221,23 +233,18 @@ fn attach(
     if !encrypted_folder_on(&app, vault) {
         return Ok(AttachAnswer::Off);
     }
-    let device = this_device();
-    let Some(selected) = unlocked::selected_place(&app, vault, device) else {
-        return Ok(AttachAnswer::Unset);
-    };
-    let chain = unlocked::chain(&app, vault, device);
+    let chain = unlocked::chain(&app, vault, this_device());
     let display_name = config.vault.display_name.as_str();
-    // Consume `Approve` once so failover onto a second untrusted place still prompts.
-    let mut pending_decision = decision;
-    let outcome = fail_over(&selected, &chain, |place| {
+    let walk = first_that_works(&chain, |place| {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
             return Try::Stop(Stop::Cancelled);
         }
         // Check reachability without creating `upriv-unlocked` before trust is confirmed.
-        let state = check_place(root, place, FOLDER_SWITCH_CHECK_LIMIT, false);
+        let (place, state) = reach_place(root, &chain, place, FOLDER_SWITCH_CHECK_LIMIT);
         if !state.is_ok() {
             return Try::Fails(state);
         }
+        let place = &place;
         let trusted = with_open_session(vault_dir, |session| {
             Ok(unlocked_trust::is_encrypted_place_trusted(
                 root,
@@ -248,15 +255,15 @@ fn attach(
         .unwrap_or(false);
         if !trusted {
             let folder = place.vault_folder(root.root(), display_name);
-            let chosen = pending_decision.take();
-            if !chosen.is_some_and(AttachDecision::is_approve) {
+            let approval = decision.as_ref().filter(|it| it.approves(&folder));
+            let Some(approval) = approval else {
                 let class = super::plain::classify_folder(&folder);
                 return Try::Stop(Stop::NeedsConfirmation {
                     path: folder.display().to_string(),
                     class,
                 });
-            }
-            let trust_always = chosen.is_some_and(AttachDecision::trust_always);
+            };
+            let trust_always = approval.trust_always();
             let approved = with_open_session(vault_dir, |session| {
                 let prev_folders = session.index.unlocked_folders.clone();
                 let prev_confirm = session.index.confirm_changes;
@@ -289,41 +296,36 @@ fn attach(
         }
         try_mount(root, vault_id, vault_dir, place, display_name, job)
     });
-    match outcome {
-        Failover::Kept(mounted) => install(root, vault_id, vault_dir, mounted, job)
-            .map(|path| AttachAnswer::Mounted { path }),
-        Failover::Switched {
-            link,
-            value,
-            reason,
+    match walk {
+        Walk::Works {
+            value: (place, mounted),
+            skipped,
+            ..
         } => {
-            let path = install(root, vault_id, vault_dir, value, job)?;
-            let taking = unlocked::selections_taking(&app, vault, device, link);
-            let mut switches = unlocked::switches(&app, vault, device, vault_id, taking, reason);
-            let saved = with_vault_dir_lock(vault_dir, || {
-                Ok(save_unlocked_switch(root, vault_dir, taking))
+            let path = install(root, vault_id, vault_dir, mounted, job)?;
+            let switched = with_vault_dir_lock(vault_dir, || {
+                Ok(note_place_in_use(
+                    root, vault_id, vault_dir, &chain, &place, skipped,
+                ))
             })
-            .unwrap_or(false);
-            for switch in &mut switches {
-                switch.saved = saved;
-                switch.log();
-            }
-            Ok(AttachAnswer::Switched { path, switches })
+            .unwrap_or_default();
+            Ok(AttachAnswer::Mounted { path, switched })
         }
-        Failover::Stopped(Stop::NeedsConfirmation { path, class }) => {
+        Walk::Stopped(Stop::NeedsConfirmation { path, class }) => {
             Ok(AttachAnswer::NeedsConfirmation { path, class })
         }
-        Failover::Stopped(Stop::Driver) => Ok(AttachAnswer::DriverMissing),
-        Failover::Stopped(Stop::Cancelled) => Err(UprivError::JobStopped),
-        Failover::Stopped(Stop::Failed) => Ok(AttachAnswer::Failed),
-        Failover::Unavailable(reason) => {
+        Walk::Stopped(Stop::Driver) => Ok(AttachAnswer::DriverMissing),
+        Walk::Stopped(Stop::Cancelled) => Err(UprivError::JobStopped),
+        Walk::Stopped(Stop::Failed) => Ok(AttachAnswer::Failed),
+        Walk::Unavailable(None) => Ok(AttachAnswer::Unset),
+        Walk::Unavailable(Some(reason)) => {
             log_event(
                 LogLevel::Warn,
                 "unlocked_folder_unavailable",
                 &[("id", vault_id), ("reason", reason.as_str())],
             );
             Ok(AttachAnswer::Unavailable {
-                path: selected.container(root.root()).display().to_string(),
+                path: chain[0].container(root.root()).display().to_string(),
                 reason,
             })
         }
@@ -362,13 +364,13 @@ fn attach_plain(
         ))
     })?;
     if !trusted {
-        if !decision.is_some_and(AttachDecision::is_approve) {
+        let Some(approval) = decision.filter(|it| it.approves(&folder)) else {
             return Ok(AttachAnswer::NeedsConfirmation {
                 path: folder.display().to_string(),
                 class,
             });
-        }
-        let trust_always = decision.is_some_and(AttachDecision::trust_always);
+        };
+        let trust_always = approval.trust_always();
         with_open_session(vault_dir, |session| {
             let prev_folders = session.index.unlocked_folders.clone();
             let prev_confirm = session.index.confirm_changes;
@@ -396,7 +398,9 @@ fn attach_plain(
             &[("id", vault_id)],
         );
     }
-    let switches = super::plain::activate(root, vault_id, vault_dir, job)?;
+    let switched = with_vault_dir_lock(vault_dir, || {
+        super::plain::activate(root, vault_id, vault_dir, job)
+    })?;
     let path = with_open_session(vault_dir, |session| {
         Ok(session
             .plain
@@ -404,11 +408,7 @@ fn attach_plain(
             .map(|plain| plain.folder().display().to_string())
             .unwrap_or_else(|| folder.display().to_string()))
     })?;
-    if switches.is_empty() {
-        Ok(AttachAnswer::Mounted { path })
-    } else {
-        Ok(AttachAnswer::Switched { path, switches })
-    }
+    Ok(AttachAnswer::Mounted { path, switched })
 }
 
 /// The encrypted half of [`crate::vault::unlocked_destination`]: the folder
@@ -416,7 +416,6 @@ fn attach_plain(
 /// attach checks it, with nothing made.
 pub(crate) fn mount_destination(
     root: &DataFolder,
-    vault_id: &str,
     config: &VaultConfig,
 ) -> Result<UnlockedDestination> {
     if !DeviceSystem::current().mounts_folders() {
@@ -427,61 +426,37 @@ pub(crate) fn mount_destination(
     if !encrypted_folder_on(&app, vault) {
         return Ok(UnlockedDestination::Off);
     }
-    let device = this_device();
-    let Some(selected) = unlocked::selected_place(&app, vault, device) else {
-        return Ok(UnlockedDestination::Unset);
-    };
-    let chain = unlocked::chain(&app, vault, device);
+    let chain = unlocked::chain(&app, vault, this_device());
     let display_name = config.vault.display_name.as_str();
-    let outcome = fail_over(&selected, &chain, |place| {
-        let state = check_place(root, place, FOLDER_SWITCH_CHECK_LIMIT, false);
+    let walk = first_that_works(&chain, |place| {
+        let (place, state) = reach_place(root, &chain, place, FOLDER_SWITCH_CHECK_LIMIT);
         if state.is_ok() {
-            Try::<PathBuf, Infallible>::Works(place.vault_folder(root.root(), display_name))
+            Try::<PathBuf, UprivError>::Works(place.vault_folder(root.root(), display_name))
         } else {
             Try::Fails(state)
         }
     });
-    let (path, switches) = match outcome {
-        Failover::Kept(path) => (path, Vec::new()),
-        Failover::Switched {
-            link,
-            value,
-            reason,
-        } => {
-            let taking = unlocked::selections_taking(&app, vault, device, link);
-            let switches = unlocked::switches(&app, vault, device, vault_id, taking, reason);
-            (value, switches)
-        }
-        Failover::Stopped(never) => match never {},
-        Failover::Unavailable(reason) => {
-            return Ok(UnlockedDestination::Unavailable {
-                path: selected.container(root.root()).display().to_string(),
-                reason,
-            })
-        }
-    };
-    let class = Some(super::plain::classify_folder(&path));
-    Ok(UnlockedDestination::Folder {
-        path: path.display().to_string(),
-        class,
-        switches,
-    })
+    UnlockedDestination::of(root, &chain, walk)
 }
 
-/// Whether `place` can hold an unlocked folder now: its folder answers and
-/// takes a write. With `make`, `upriv-unlocked` is made there with its folder
-/// ID file. Within `limit`; the folder of the row is never made.
-pub(crate) fn check_place(
-    root: &DataFolder,
-    place: &UnlockedPlace,
-    limit: std::time::Duration,
-    make: bool,
-) -> FolderState {
-    if place
-        .row_path()
-        .is_some_and(|path| path_issue(DeviceSystem::current(), ListKind::Unlocked, path).is_some())
-    {
-        return FolderState::Refused;
+/// What looking at a place gave.
+#[derive(Clone, Copy)]
+struct PlaceLook {
+    state: FolderState,
+    /// Its `upriv-unlocked` is there.
+    made: bool,
+}
+
+/// Look at `place` where it is: whether its folder answers and takes a
+/// write. With `make`, `upriv-unlocked` is made there with its folder ID
+/// file. Within `limit`; the folder of the row is never made.
+fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool) -> PlaceLook {
+    let row = place.row();
+    if row.is_some_and(|row| !row.usable(this_device(), ListKind::Unlocked)) {
+        return PlaceLook {
+            state: FolderState::Refused,
+            made: false,
+        };
     }
     let container = place.container(root.root());
     let base = place.base(root.root());
@@ -492,21 +467,122 @@ pub(crate) fn check_place(
         "unlocked_place"
     };
     within_limit(&key, kind, limit, move || {
-        let target = if container.host_is_dir() {
-            &container
-        } else {
-            &base
-        };
-        let state = probe_writable(target);
+        let made = container.host_is_dir();
+        let state = probe_writable(if made { &container } else { &base });
         if !state.is_ok() || !make {
-            return state;
+            return PlaceLook { state, made };
         }
         match ensure_container(&container) {
-            Ok(_) => FolderState::Ok,
-            Err(error) => FolderState::of_failure(&error),
+            Ok(_) => PlaceLook { state, made: true },
+            Err(error) => PlaceLook {
+                state: FolderState::of_failure(&error),
+                made,
+            },
         }
     })
-    .unwrap_or(FolderState::NotResponding)
+    .unwrap_or(PlaceLook {
+        state: FolderState::NotResponding,
+        made: false,
+    })
+}
+
+/// Whether `place`, where [`reach_place`] found it, can hold an unlocked
+/// folder now, with its `upriv-unlocked` made there.
+pub(crate) fn make_place(root: &DataFolder, place: &UnlockedPlace, limit: Duration) -> FolderState {
+    look_at(root, place, limit, true).state
+}
+
+/// `place`, one of `chain`, where its `upriv-unlocked` is now, and whether
+/// it can hold an unlocked folder. Nothing is made. The saved path comes
+/// first, whatever its folder holds; once nothing of Upriv's is there, the ID
+/// its row kept finds the folder on another drive letter or mount point.
+pub(crate) fn reach_place(
+    root: &DataFolder,
+    chain: &[UnlockedPlace],
+    place: &UnlockedPlace,
+    limit: Duration,
+) -> (UnlockedPlace, FolderState) {
+    let look = look_at(root, place, limit, false);
+    let may_be_elsewhere = match look.state {
+        FolderState::Missing => true,
+        FolderState::Ok => !look.made,
+        _ => false,
+    };
+    if may_be_elsewhere {
+        if let Some(found) = found_elsewhere(root, chain, place) {
+            let state = look_at(root, &found, limit, false).state;
+            if state.is_ok() || !look.state.is_ok() {
+                return (found, state);
+            }
+        }
+    }
+    (place.clone(), look.state)
+}
+
+fn found_elsewhere(
+    root: &DataFolder,
+    chain: &[UnlockedPlace],
+    place: &UnlockedPlace,
+) -> Option<UnlockedPlace> {
+    let id = place.row()?.id.as_deref()?;
+    let container = place.container(root.root());
+    if crate::host_fs::is_bridge_path(&container) {
+        return None;
+    }
+    let taken: Vec<PathBuf> = chain
+        .iter()
+        .filter(|other| other.key() != place.key())
+        .map(|other| other.container(root.root()))
+        .collect();
+    let sought = Sought {
+        path: &container.to_string_lossy(),
+        system: DeviceSystem::current(),
+        id,
+        file: IdFile::Unlocked,
+    };
+    find_moved(&sought, &taken, SlowDrives::Later).map(|found| place.found_at(found))
+}
+
+/// `used`, one of `chain`, holds the vault's files now. Its row keeps the ID
+/// of its folder, and the answer is what the person is told when it is not
+/// the one used last time. `skipped` is why the first one is not used. The
+/// caller holds the vault's directory lock.
+pub(crate) fn note_place_in_use(
+    root: &DataFolder,
+    vault_id: &str,
+    vault_dir: &Path,
+    chain: &[UnlockedPlace],
+    used: &UnlockedPlace,
+    skipped: Option<FolderState>,
+) -> Option<Switch> {
+    let container = used.container(root.root());
+    if let Some(row) = used.listed() {
+        if !crate::host_fs::is_bridge_path(&container) {
+            if let Ok(Some(id)) = folder_id(&container, IdFile::Unlocked) {
+                keep_row_id(root, vault_dir, ListKind::Unlocked, row, &id);
+            }
+        }
+    }
+    let first = chain.first()?;
+    let (first_key, used_key) = (first.key(), used.key());
+    let list = VaultList::Unlocked;
+    if !note_folder_in_use(vault_dir, vault_id, list, &first_key, &used_key) {
+        return None;
+    }
+    let switched = Switch {
+        list: ListName::UnlockedFolder,
+        vault: Some(vault_id.to_string()),
+        to: used.choice_name(),
+        skipped: skipped.map(|reason| Skipped {
+            choice: first.choice_name(),
+            reason,
+        }),
+        found_at: used
+            .found()
+            .map(|_| used.base(root.root()).display().to_string()),
+    };
+    switched.log();
+    Some(switched)
 }
 
 fn try_mount(
@@ -516,11 +592,11 @@ fn try_mount(
     place: &UnlockedPlace,
     display_name: &str,
     job: &Job,
-) -> Try<MountedVault, Stop> {
+) -> Try<(UnlockedPlace, MountedVault), Stop> {
     if job.is_stopped() || is_vault_closing_at(vault_dir) {
         return Try::Stop(Stop::Cancelled);
     }
-    let state = check_place(root, place, FOLDER_SWITCH_CHECK_LIMIT, true);
+    let state = make_place(root, place, FOLDER_SWITCH_CHECK_LIMIT);
     if !state.is_ok() {
         return Try::Fails(state);
     }
@@ -536,10 +612,13 @@ fn try_mount(
         crate::runtime_state::release_recorded_mount(root, vault_id);
     }
     match result {
-        Ok(mounted) => Try::Works(mounted),
+        Ok(mounted) => Try::Works((place.clone(), mounted)),
         Err(UprivError::MountDriverMissing) => Try::Stop(Stop::Driver),
         Err(UprivError::MountUnsupported(_)) => {
-            remove_container_if_empty(&place.container(root.root()));
+            // One that held a folder before keeps its `upriv-unlocked`.
+            if place.row().is_none_or(|row| row.id.is_none()) {
+                remove_if_only_id(&place.container(root.root()), IdFile::Unlocked);
+            }
             Try::Fails(FolderState::Unsupported)
         }
         Err(error) => {
@@ -659,50 +738,45 @@ pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]
     Ok(())
 }
 
-/// Every `upriv-unlocked` this device's lists name: Beside the data folder,
-/// the app's rows, and each vault's rows.
-pub(crate) fn unlocked_containers_named(root: &DataFolder) -> HashSet<PathBuf> {
+/// Whether a row of this device's unlocked folder lists, the app's or a
+/// vault's, leads to `container`: by its path, or by the ID in it.
+pub(crate) fn row_leads_to(root: &DataFolder, container: &Path) -> bool {
+    let id = folder_id(container, IdFile::Unlocked).ok().flatten();
+    let leads = |rows: &[Row]| {
+        rows.iter().any(|row| {
+            let place = UnlockedPlace::AppRow(UnlockedRow::new(row.clone(), None));
+            (id.is_some() && row.id == id) || place.container(root.root()) == container
+        })
+    };
     let device = this_device();
-    let mut named = HashSet::new();
-    named.insert(UnlockedPlace::Beside.container(root.root()));
-    if let Ok(loaded) = load_app_settings_at(root.root()) {
-        for row in loaded
-            .settings
-            .unlocked_folders
-            .devices
-            .rows_here(device)
+    load_app_settings_at(root.root())
+        .is_ok_and(|loaded| leads(loaded.settings.unlocked_folders.devices.rows_here(device)))
+        || crate::config::known_vault_ids(root)
+            .unwrap_or_default()
             .iter()
-            .filter(|row| row.usable(device, crate::folder_list::ListKind::Unlocked))
-        {
-            named.insert(UnlockedPlace::AppRow(row.clone(), None).container(root.root()));
-        }
-    }
-    for id in crate::config::known_vault_ids(root).unwrap_or_default() {
-        let Ok(config) = root.vault_dir(&id).and_then(load_vault_config) else {
-            continue;
-        };
-        for row in config
-            .unlocked_folder
-            .devices
-            .rows_here(device)
-            .iter()
-            .filter(|row| row.usable(device, crate::folder_list::ListKind::Unlocked))
-        {
-            named.insert(UnlockedPlace::VaultRow(row.clone(), None).container(root.root()));
-        }
-    }
-    named
+            .filter_map(|id| root.vault_dir(id).and_then(load_vault_config).ok())
+            .any(|config| leads(config.unlocked_folder.devices.rows_here(device)))
 }
 
-/// Remove `container` when it holds nothing but its folder ID file. This
+/// Remove `container` when it holds nothing but its folder ID file and no
+/// row leads to it. A row keeps its folder: the ID in it finds it again on
+/// another drive letter or mount point. True when it is gone.
+pub(crate) fn remove_unused_container(root: &DataFolder, container: &Path) -> bool {
+    if holds_only_id(container, IdFile::Unlocked) && row_leads_to(root, container) {
+        return false;
+    }
+    remove_if_only_id(container, IdFile::Unlocked)
+}
+
+/// [`remove_unused_container`], within [`FOLDER_STATUS_CHECK_LIMIT`]. This
 /// device's records of plain-text folders under it that are gone are dropped
-/// first, while that is still provable. True when it is gone.
+/// first, while that is still provable.
 pub(crate) fn release_unlocked_container(root: &DataFolder, container: &Path) -> bool {
     let root = root.clone();
     let target = container.to_path_buf();
     within_limit(container, "release", FOLDER_STATUS_CHECK_LIMIT, move || {
         super::plain::forget_gone_records_under(&root, &target);
-        remove_container_if_empty(&target)
+        remove_unused_container(&root, &target)
     })
     .unwrap_or(false)
 }
@@ -711,9 +785,10 @@ pub(crate) fn release_unlocked_container(root: &DataFolder, container: &Path) ->
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnlockedFolderInfo {
-    /// The vault's own choice: a row, or the app's.
+    /// The first choice of the vault's own list: a row, or the app's list.
     pub choice: crate::folder_list::ChoiceName,
-    /// The vault's folder there, when something is selected.
+    /// Where its files are now, or while they are nowhere, its folder in the
+    /// first choice of its list.
     pub path: Option<String>,
     pub mounted: bool,
 }
@@ -724,19 +799,22 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
     let config = load_vault_config(&vault_dir)?;
     let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
     let device = this_device();
-    let path = unlocked::selected_place(&app, &config.unlocked_folder, device).map(|place| {
-        place
-            .vault_folder(root.root(), &config.vault.display_name)
-            .display()
-            .to_string()
-    });
-    let mounted = with_open_session(&vault_dir, |session| {
-        Ok(session.mount.is_some() || session.plain.is_some())
+    let in_use = with_open_session(&vault_dir, |session| {
+        let mount = session.mount.as_ref().map(MountedVault::mount_point);
+        let plain = session.plain.as_ref().map(|plain| plain.folder());
+        Ok(mount.or(plain).map(Path::to_path_buf))
     })
-    .unwrap_or(false);
+    .ok()
+    .flatten();
+    let mounted = in_use.is_some();
+    let path = in_use.or_else(|| {
+        let chain = unlocked::chain(&app, &config.unlocked_folder, device);
+        let first = chain.first()?;
+        Some(first.vault_folder(root.root(), &config.vault.display_name))
+    });
     Ok(UnlockedFolderInfo {
         choice: unlocked::vault_choice_name(&config.unlocked_folder, device),
-        path,
+        path: path.map(|path| path.display().to_string()),
         mounted,
     })
 }
@@ -744,19 +822,61 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder_list::unlocked::UNLOCKED_ID_FILE;
-    use crate::folder_list::Row;
+    use crate::folder_list::moved::tests::pretend_drive;
+    use crate::folder_list::Choice;
     use crate::test_support::data_folder_with;
 
-    fn row(path: &Path) -> UnlockedPlace {
-        UnlockedPlace::AppRow(
-            Row {
-                number: 1,
-                name: String::new(),
-                path: path.display().to_string(),
-            },
-            None,
-        )
+    const LIMIT: Duration = FOLDER_STATUS_CHECK_LIMIT;
+
+    fn row(path: &Path, id: Option<&str>) -> UnlockedPlace {
+        let row = Row {
+            number: 1,
+            name: String::new(),
+            path: path.display().to_string(),
+            id: id.map(str::to_string),
+        };
+        UnlockedPlace::AppRow(UnlockedRow::new(row, None))
+    }
+
+    #[test]
+    fn a_folder_is_found_again_on_another_drive_letter() {
+        let (tmp, root) = data_folder_with(&[]);
+        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        let container = new.join("Vaults/upriv-unlocked");
+        std::fs::create_dir_all(new.join("Vaults")).unwrap();
+        let id = ensure_container(&container).unwrap();
+        pretend_drive(&new);
+
+        let place = row(&old.join("Vaults"), Some(&id));
+        let chain = [place.clone()];
+        let (found, state) = reach_place(&root, &chain, &place, LIMIT);
+        assert_eq!(state, FolderState::Ok);
+        assert_eq!(found.container(root.root()), container);
+        assert_eq!(
+            reach_place(&root, &chain, &row(&old, None), LIMIT).1,
+            FolderState::Missing,
+            "a row with no ID"
+        );
+
+        // The empty folder a drive leaves behind is not the drive.
+        std::fs::create_dir_all(old.join("Vaults")).unwrap();
+        let (found, _) = reach_place(&root, &chain, &place, LIMIT);
+        assert_eq!(found.container(root.root()), container);
+
+        // What is at the path the person chose is used, whatever its ID.
+        ensure_container(&old.join("Vaults/upriv-unlocked")).unwrap();
+        assert_eq!(
+            reach_place(&root, &chain, &place, LIMIT),
+            (place.clone(), FolderState::Ok)
+        );
+        std::fs::remove_dir_all(&old).unwrap();
+        std::fs::remove_dir_all(&new).unwrap();
+        std::fs::create_dir_all(old.join("Vaults")).unwrap();
+        assert_eq!(
+            reach_place(&root, &chain, &place, LIMIT),
+            (place, FolderState::Ok),
+            "a folder that is nowhere is made again"
+        );
     }
 
     #[test]
@@ -765,12 +885,12 @@ mod tests {
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         assert_eq!(
-            check_place(&root, &row(&drive), FOLDER_STATUS_CHECK_LIMIT, true),
+            make_place(&root, &row(&drive, None), LIMIT),
             FolderState::Ok
         );
         assert!(drive
             .join("upriv-unlocked")
-            .join(UNLOCKED_ID_FILE)
+            .join(IdFile::Unlocked.name())
             .is_file());
     }
 
@@ -779,7 +899,7 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("unplugged");
         assert_eq!(
-            check_place(&root, &row(&drive), FOLDER_STATUS_CHECK_LIMIT, true),
+            make_place(&root, &row(&drive, None), LIMIT),
             FolderState::Missing
         );
         assert!(!drive.exists());
@@ -790,19 +910,40 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let inside = tmp.path().join("x").join("upriv-backups").join("notes");
         assert_eq!(
-            check_place(&root, &row(&inside), FOLDER_STATUS_CHECK_LIMIT, true),
+            make_place(&root, &row(&inside, None), LIMIT),
             FolderState::Refused
         );
     }
 
     #[test]
-    fn an_empty_container_goes_and_the_row_folder_stays() {
+    fn an_empty_container_stays_while_a_row_leads_to_it() {
         let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
-        let place = row(&drive);
-        check_place(&root, &place, FOLDER_STATUS_CHECK_LIMIT, true);
+        let place = row(&drive, None);
+        make_place(&root, &place, LIMIT);
         let container = place.container(root.root());
+        let list = |path: &Path, id: Option<String>| {
+            crate::config::app_settings::update_app_settings(root.root(), |settings| {
+                let devices = &mut settings.unlocked_folders.devices;
+                devices.0.clear();
+                devices.use_always_here(this_device(), Choice::Row(1));
+                let group = devices.0.values_mut().next().unwrap();
+                group.rows = vec![Row {
+                    number: 1,
+                    name: String::new(),
+                    path: path.display().to_string(),
+                    id,
+                }];
+            })
+            .unwrap();
+        };
+        list(&drive, None);
+        assert!(!release_unlocked_container(&root, &container));
+        let id = folder_id(&container, IdFile::Unlocked).unwrap();
+        list(&tmp.path().join("old letter"), id);
+        assert!(!release_unlocked_container(&root, &container));
+        list(&tmp.path().join("other"), None);
         assert!(release_unlocked_container(&root, &container));
         assert!(!container.exists());
         assert!(drive.exists());

@@ -136,7 +136,7 @@ pub fn is_pack_io_method(method: &str) -> bool {
 }
 
 /// The calls that reach a folder of a list: the status of a row, the search
-/// for a data folder that answers, where an unlock would put a vault's files,
+/// for a data folder that answers, the look at those that were away, where an unlock would put a vault's files,
 /// an encrypted vault's unlocked folder after its open, and listing, pinning,
 /// naming, and forgetting backups; the sizes Info measures by walking every
 /// file of a vault or of the data folder, and the files renamed aside it
@@ -151,6 +151,7 @@ pub fn is_folder_method(method: &str) -> bool {
         method,
         "folder_status"
             | "data_folder_search"
+            | "data_folder_returned"
             | "vault_unlocked_destination"
             | "vault_unlocked_folder_attach"
             | "backup_list"
@@ -389,6 +390,7 @@ mod tests {
         for method in [
             "folder_status",
             "data_folder_search",
+            "data_folder_returned",
             "vault_unlocked_destination",
             "vault_unlocked_folder_attach",
             "backup_list",

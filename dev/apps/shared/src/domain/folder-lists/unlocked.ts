@@ -1,8 +1,8 @@
 import { isPhoneSystem } from "../device";
-import { selectionHere, type HereDevice } from "./edits";
+import type { HereDevice } from "./edits";
+import { orderHere } from "./order";
 import {
   APP_UNLOCKED_LIST,
-  NOTHING_SELECTED,
   VAULT_UNLOCKED_LIST,
   type AppUnlockedFolders,
   type VaultUnlockedFolder,
@@ -22,10 +22,10 @@ export function encryptedFolderOn(
 
 /**
  * On this device an encrypted vault should get an unlocked folder, and no
- * folder is chosen: its own list uses the app's, and the app's selects
- * nothing, so the vault opens in Upriv only (core answers `unset`). `vault`
- * is `null` for a vault that follows the app. Never on a phone, which mounts
- * no encrypted vault's folder.
+ * list names one: its own holds only the app's, which is empty, so the vault
+ * opens in Upriv only (core answers `unset`). `vault` is `null` for a vault
+ * that follows the app. Never on a phone, which mounts no encrypted vault's
+ * folder.
  */
 export function encryptedFolderUnchosen(
   app: AppUnlockedFolders,
@@ -33,8 +33,9 @@ export function encryptedFolderUnchosen(
   here: HereDevice | null,
 ): boolean {
   if (!here || isPhoneSystem(here.system) || !encryptedFolderOn(app, vault)) return false;
-  if (vault && typeof selectionHere(vault.devices, here.id, VAULT_UNLOCKED_LIST) === "number") {
-    return false;
-  }
-  return selectionHere(app.devices, here.id, APP_UNLOCKED_LIST) === NOTHING_SELECTED;
+  const own = vault ? orderHere(vault.devices, here.id, VAULT_UNLOCKED_LIST) : ["inherit"];
+  return (
+    own.every((choice) => choice === "inherit") &&
+    orderHere(app.devices, here.id, APP_UNLOCKED_LIST).length === 0
+  );
 }

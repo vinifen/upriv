@@ -15,8 +15,8 @@ export interface DataFolderCopy {
 
 /**
  * An apply on a phone copies the data folder kept in the private app folder,
- * when there is one, into the folder the list selects, which takes as long as
- * that folder is big. Core runs that copy as a job with no time limit; once it
+ * when there is one, into the folder it opens, which takes as long as that
+ * folder is big. Core runs that copy as a job with no time limit; once it
  * is seen copying, the footer shows Stop and the elapsed time in place of the
  * button that started it. An apply with nothing to copy ends before it shows.
  */

@@ -9,8 +9,7 @@ use crate::paths::{DataFolder, DATA_FOLDER_SETTINGS_REL};
 use super::toml::{read_settings_or_quarantine, write_settings_toml_only};
 use super::types::{AppSettings, LoadedAppSettings, PasswordSettings};
 use crate::config::list_saves::{
-    apply_app_lists, release_unlocked_rows, reuse_selected_backup_folders, selects_here,
-    AppListChanges, DeviceRemovals, ListsSaved,
+    apply_app_lists, release_rows, AppListChanges, DeviceRemovals, ListsSaved,
 };
 
 /// Serializes load-modify-save of settings.toml (UniFFI may dispatch RPCs concurrently).
@@ -33,7 +32,7 @@ pub(crate) fn clean_settings(root: &Path) {
 
 /// The data folder this device uses: the explicit one, or its choice in the
 /// data folder list. `None` while that choice holds no data folder that
-/// answers (the first run, a selected choice that does not answer).
+/// answers (the first run, a choice that does not answer).
 pub fn discover_bootstrap_root() -> Result<Option<DataFolder>> {
     crate::paths::chosen_data_folder()
 }
@@ -121,7 +120,7 @@ pub(crate) fn write_missing_settings(
 }
 
 /// Change `settings.toml` at `root` from a fresh read, under the settings
-/// write lock. For core's own writes: a pointer, a switch. A file a newer
+/// write lock. For core's own writes: a pointer, a folder's ID. A file a newer
 /// Upriv wrote is [`UprivError::FileTooNew`], and stays as it is.
 pub(crate) fn update_app_settings(
     root: &Path,
@@ -135,8 +134,8 @@ pub(crate) fn update_app_settings(
 
 /// Write settings.toml at `root` from `settings`, with `lists` applied to the
 /// lists as the file holds them now. The settings lock is let go before any
-/// vault's file is written, so a vault that saves a switch meanwhile never
-/// waits on this save.
+/// vault's file is written, so a vault that keeps a folder's ID meanwhile
+/// never waits on this save.
 pub fn save_app_settings_at(
     root: &Path,
     settings: &AppSettings,
@@ -154,17 +153,14 @@ pub fn save_app_settings_at(
         write_settings_toml_only(root, &after)?;
         leaving
     };
-    if selects_here(&lists.backups) {
-        let ids = crate::config::known_vault_ids(&data_folder).unwrap_or_default();
-        reuse_selected_backup_folders(&data_folder, &ids);
-    }
     let unchanged_vaults = removals.carry();
     let device_registry_pending = (!lists.backups.is_empty() || !lists.unlocked_folders.is_empty())
         && !super::reconcile_devices(&data_folder);
     Ok(ListsSaved {
         device_registry_pending,
         unchanged_vaults,
-        kept_folders: release_unlocked_rows(&data_folder, &leaving),
+        // An app row's folder is the same for every vault.
+        kept_folders: release_rows(&data_folder, &leaving, ""),
     })
 }
 
@@ -391,21 +387,19 @@ mod tests {
     }
 
     /// A change of this device's group in the app's unlocked folders: one row
-    /// on `drive`, selected.
+    /// on `drive`.
     fn ssd_row_here(id: &crate::device::DeviceId, drive: &Path) -> AppListChanges {
         let mut lists = AppListChanges::default();
         lists.unlocked_folders.groups.insert(
             id.clone(),
             crate::folder_list::GroupChange {
-                membership: None,
-                remove: false,
                 rows: Some(vec![crate::folder_list::Row {
                     number: 1,
                     name: "SSD".into(),
                     path: drive.display().to_string(),
+                    id: None,
                 }]),
-                next_number: None,
-                selected: Some(crate::folder_list::Selection::Row(1)),
+                ..crate::folder_list::GroupChange::default()
             },
         );
         lists
@@ -429,7 +423,7 @@ mod tests {
         assert_eq!(saved.ui.locale, "es");
         let group = saved.unlocked_folders.devices.here(device).unwrap();
         assert_eq!(group.rows[0].name, "SSD");
-        assert_eq!(group.selected, crate::folder_list::Selection::Row(1));
+        assert_eq!(group.order, [crate::folder_list::Choice::Row(1)]);
 
         // A save that changes no list keeps the rows.
         save_app_settings_at(root.root(), &settings, &AppListChanges::default()).unwrap();
@@ -472,15 +466,13 @@ mod tests {
         lists.backups.groups.insert(
             id,
             crate::folder_list::GroupChange {
-                membership: None,
-                remove: false,
                 rows: Some(vec![crate::folder_list::Row {
                     number: 1,
                     name: String::new(),
                     path: root.root().join(".upriv/mine").display().to_string(),
+                    id: None,
                 }]),
-                next_number: None,
-                selected: None,
+                ..crate::folder_list::GroupChange::default()
             },
         );
         let settings = load_app_settings_at(root.root()).unwrap().settings;

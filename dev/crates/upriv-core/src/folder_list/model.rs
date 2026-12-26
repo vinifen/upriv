@@ -1,16 +1,18 @@
-//! The model every folder list shares: device groups of numbered rows, a
-//! selection per group, and the changes a save carries. Pure: no I/O.
+//! The model every folder list shares: device groups of numbered rows, the
+//! order of each group's choices, and the changes a save carries. Pure: no
+//! I/O.
 //!
-//! A list keeps one group per device under its feature's table. On the
-//! current device one choice is selected: a row, a fixed choice of that list,
-//! or nothing. Rows come first in the person's order, then the fixed
-//! choices, which never move. A row's number is given when it is made and is
-//! never reused while its group exists.
+//! A list keeps one group per device under its feature's table. Its choices
+//! are the rows and the fixed choices of that list, in the person's order:
+//! Upriv uses the first one that works. The order is the person's alone, so
+//! a folder that is away keeps its place and is used again once it is back.
+//! A row's number is given when it is made and is never reused while its
+//! group exists.
 //!
 //! A group is made the first time a device's list differs from the defaults
 //! and stays until another device removes it (Remove device): deleting its
-//! rows or selecting the default again keeps it. Removing it takes only that
-//! list's setting for the device, which then uses the list's default.
+//! rows or putting the default order back keeps it. Removing it takes only
+//! that list's setting for the device, which then uses the list's default.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,6 +21,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::chain::ChoiceName;
+use super::folder_id::is_folder_id;
 use super::path_rules::{path_issue, same_path, ListKind};
 use crate::config::tolerant::Fixes;
 use crate::device::{this_device, DeviceId, DeviceSystem, ThisDevice};
@@ -31,12 +34,14 @@ pub const ROW_NAME_MAX_CHARS: usize = 80;
 pub trait FixedChoice: Copy + Eq + fmt::Debug + Send + Sync + 'static {
     /// Which paths the list's rows may hold.
     const LIST: ListKind;
-    /// The list's fixed choices, in priority order after the rows.
+    /// The list's fixed choices, in the order they take after the rows.
     const ALL: &'static [Self];
-    /// What a device group that sets nothing uses.
-    const DEFAULT: Selection<Self>;
-    /// Whether "nothing selected" is a state the list can hold.
-    const ALLOWS_NOTHING: bool;
+
+    /// A choice the order may leave out, so it is never used. Every other
+    /// fixed choice always has a place in the order.
+    fn optional(self) -> bool {
+        false
+    }
 
     fn as_str(self) -> &'static str;
 
@@ -48,46 +53,29 @@ pub trait FixedChoice: Copy + Eq + fmt::Debug + Send + Sync + 'static {
     }
 }
 
-/// The choice a device uses: a row by number, a fixed choice, or nothing.
-/// Stored as the row number, the fixed choice's name, or `none`.
+/// One choice of a list: a row by number, or a fixed choice. Stored as the
+/// row number or the fixed choice's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Selection<F> {
-    Nothing,
+pub enum Choice<F> {
     Fixed(F),
     Row(u32),
 }
 
-/// Spelling of [`Selection::Nothing`] on disk and on the wire.
-const NOTHING: &str = "none";
-
-impl<F: FixedChoice> Default for Selection<F> {
-    fn default() -> Self {
-        F::DEFAULT
-    }
-}
-
-impl<F: FixedChoice> Selection<F> {
-    pub fn is_default(&self) -> bool {
-        *self == F::DEFAULT
-    }
-}
-
-impl<F: FixedChoice> Serialize for Selection<F> {
+impl<F: FixedChoice> Serialize for Choice<F> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         match self {
-            Self::Nothing => serializer.serialize_str(NOTHING),
             Self::Fixed(choice) => serializer.serialize_str(choice.as_str()),
             Self::Row(number) => serializer.serialize_u32(*number),
         }
     }
 }
 
-impl<'de, F: FixedChoice> Deserialize<'de> for Selection<F> {
+impl<'de, F: FixedChoice> Deserialize<'de> for Choice<F> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct SelectionVisitor<F>(std::marker::PhantomData<F>);
+        struct ChoiceVisitor<F>(std::marker::PhantomData<F>);
 
-        impl<F: FixedChoice> Visitor<'_> for SelectionVisitor<F> {
-            type Value = Selection<F>;
+        impl<F: FixedChoice> Visitor<'_> for ChoiceVisitor<F> {
+            type Value = Choice<F>;
 
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
                 f.write_str("a row number or the name of a fixed choice")
@@ -97,7 +85,7 @@ impl<'de, F: FixedChoice> Deserialize<'de> for Selection<F> {
                 u32::try_from(value)
                     .ok()
                     .filter(|number| *number > 0)
-                    .map(Selection::Row)
+                    .map(Choice::Row)
                     .ok_or_else(|| E::custom(format!("{value} is not a row number")))
             }
 
@@ -108,17 +96,51 @@ impl<'de, F: FixedChoice> Deserialize<'de> for Selection<F> {
             }
 
             fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<Self::Value, E> {
-                if value == NOTHING && F::ALLOWS_NOTHING {
-                    return Ok(Selection::Nothing);
-                }
                 F::parse(value)
-                    .map(Selection::Fixed)
+                    .map(Choice::Fixed)
                     .ok_or_else(|| E::custom(format!("{value} is not a choice of this list")))
             }
         }
 
-        deserializer.deserialize_any(SelectionVisitor(std::marker::PhantomData))
+        deserializer.deserialize_any(ChoiceVisitor(std::marker::PhantomData))
     }
+}
+
+/// `order` with every choice of the list in its place: the first of each
+/// choice it names, then every row it does not name after its last row (at
+/// the top when it names none), then every fixed choice that always has a
+/// place at the end. A row that is not in `rows` goes.
+///
+/// The cases are shared with TypeScript (`list-order-cases.json`).
+fn settled_order<F: FixedChoice>(order: &[Choice<F>], rows: &[Row]) -> Vec<Choice<F>> {
+    let mut settled: Vec<Choice<F>> = Vec::new();
+    for choice in order {
+        let known = match choice {
+            Choice::Row(number) => rows.iter().any(|row| row.number == *number),
+            Choice::Fixed(_) => true,
+        };
+        if known && !settled.contains(choice) {
+            settled.push(*choice);
+        }
+    }
+    let unplaced: Vec<Choice<F>> = rows
+        .iter()
+        .map(|row| Choice::Row(row.number))
+        .filter(|row| !settled.contains(row))
+        .collect();
+    let after_the_rows = settled
+        .iter()
+        .rposition(|choice| matches!(choice, Choice::Row(_)))
+        .map_or(0, |last| last + 1);
+    settled.splice(after_the_rows..after_the_rows, unplaced);
+    for fixed in F::ALL {
+        let fixed = Choice::Fixed(*fixed);
+        if !settled.contains(&fixed) && !matches!(fixed, Choice::Fixed(choice) if choice.optional())
+        {
+            settled.push(fixed);
+        }
+    }
+    settled
 }
 
 /// A folder the person added to a device group. A row read from a file
@@ -131,12 +153,52 @@ pub struct Row {
     #[serde(default)]
     pub name: String,
     pub path: String,
+    /// The ID of the folder Upriv made in it ([`super::folder_id`]), kept
+    /// from its first use: it finds the folder again when its drive has
+    /// another letter or mount point. Core's alone: a save never sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 impl Row {
     pub(crate) fn usable(&self, device: &ThisDevice, kind: ListKind) -> bool {
         crate::paths::stored::marker(device.system, self.path.trim()).is_none()
             && path_issue(device.system, kind, &self.path).is_none()
+    }
+}
+
+/// A row of this device's, in the app's list of a feature or in a vault's own.
+/// Each list numbers its own rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedRow<'a> {
+    App(&'a Row),
+    Vault(&'a Row),
+}
+
+const APP_ROW_KEY: &str = "app-";
+const VAULT_ROW_KEY: &str = "vault-";
+
+impl<'a> ListedRow<'a> {
+    pub fn row(self) -> &'a Row {
+        match self {
+            Self::App(row) | Self::Vault(row) => row,
+        }
+    }
+
+    /// Names the row across the two lists: in a record ([`super::StandIn`]),
+    /// and in the key of a zip in a folder no record names.
+    pub fn key(self) -> String {
+        match self {
+            Self::App(row) => format!("{APP_ROW_KEY}{}", row.number),
+            Self::Vault(row) => format!("{VAULT_ROW_KEY}{}", row.number),
+        }
+    }
+
+    /// Whether `key` is one [`Self::key`] gives.
+    pub fn is_key(key: &str) -> bool {
+        key.strip_prefix(APP_ROW_KEY)
+            .or_else(|| key.strip_prefix(VAULT_ROW_KEY))
+            .is_some_and(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == number))
     }
 }
 
@@ -152,8 +214,11 @@ pub struct DeviceGroup<F: FixedChoice> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub membership: Option<uuid::Uuid>,
     pub system: DeviceSystem,
-    #[serde(default, skip_serializing_if = "Selection::is_default")]
-    pub selected: Selection<F>,
+    /// Every choice this device may use, first to last. A list read from a
+    /// file or changed by a save holds each of its rows once, and each fixed
+    /// choice that always has a place ([`DeviceGroup::settle`]).
+    #[serde(default)]
+    pub order: Vec<Choice<F>>,
     #[serde(default)]
     pub next_number: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -166,20 +231,56 @@ impl<F: FixedChoice> DeviceGroup<F> {
         Self {
             membership: (F::LIST != ListKind::DataFolder).then(uuid::Uuid::new_v4),
             system: device.system,
-            selected: F::DEFAULT,
+            order: settled_order(&[], &[]),
             next_number: 1,
             rows: Vec::new(),
         }
+    }
+
+    /// Give every choice its place in the order, and keep the rows in it.
+    fn settle(&mut self) {
+        self.order = settled_order(&self.order, &self.rows);
+        let order = &self.order;
+        self.rows
+            .sort_by_key(|row| order.iter().position(|c| *c == Choice::Row(row.number)));
+    }
+
+    /// This device's group with a row for each of `folders`, first to last,
+    /// above the fixed choices.
+    #[cfg(test)]
+    pub(crate) fn with_rows(folders: &[&std::path::Path]) -> Self {
+        let mut group = Self::for_device(this_device());
+        group.rows = (1..)
+            .zip(folders)
+            .map(|(number, folder)| Row {
+                number,
+                name: String::new(),
+                path: folder.display().to_string(),
+                id: None,
+            })
+            .collect();
+        group.next_number = folders.len() as u32 + 1;
+        group.settle();
+        group
+    }
+
+    /// This group with `choice` first, as Use always puts it.
+    #[cfg(test)]
+    pub(crate) fn with_first(mut self, choice: Choice<F>) -> Self {
+        self.order.retain(|other| *other != choice);
+        self.order.insert(0, choice);
+        self.settle();
+        self
     }
 
     pub fn row(&self, number: u32) -> Option<&Row> {
         self.rows.iter().find(|row| row.number == number)
     }
 
-    /// A group holds something while it has rows or selects other than the
+    /// A group holds something while it has rows or another order than the
     /// list's default. A group is made only to hold something.
     pub fn holds_something(&self) -> bool {
-        !self.rows.is_empty() || !self.selected.is_default()
+        !self.rows.is_empty() || self.order != settled_order(&[], &[])
     }
 }
 
@@ -221,59 +322,59 @@ impl<F: FixedChoice> DeviceGroups<F> {
         self.here(device)?.row(number)
     }
 
-    /// `selection` as a switch names it on this device.
-    pub fn choice_name(&self, device: &ThisDevice, selection: Selection<F>) -> ChoiceName {
-        match selection {
-            Selection::Row(number) => ChoiceName::Row {
+    /// `choice` as the UI and the log name it on this device.
+    pub fn choice_name(&self, device: &ThisDevice, choice: Choice<F>) -> ChoiceName {
+        match choice {
+            Choice::Row(number) => ChoiceName::Row {
                 number,
                 name: self
                     .row_here(device, number)
                     .map(|row| row.name.clone())
                     .unwrap_or_default(),
             },
-            Selection::Fixed(choice) => ChoiceName::Fixed {
+            Choice::Fixed(choice) => ChoiceName::Fixed {
                 choice: choice.as_str(),
             },
-            Selection::Nothing => ChoiceName::Nothing,
         }
     }
 
-    /// What this device uses: its group's selection, or the list's default.
-    pub fn selection_here(&self, device: &ThisDevice) -> Selection<F> {
-        self.here(device).map_or(F::DEFAULT, |group| group.selected)
+    /// The choices this device may use, first to last: its group's order, or
+    /// the list's default.
+    pub fn order_here(&self, device: &ThisDevice) -> Vec<Choice<F>> {
+        self.here(device)
+            .map_or_else(|| settled_order(&[], &[]), |group| group.order.clone())
     }
 
-    /// Set this device's selection, making its group when it has none and
-    /// the selection is not the default. An unknown device changes nothing.
-    pub fn select_here(&mut self, device: &ThisDevice, selection: Selection<F>) {
-        let Some(id) = device.id.clone() else {
-            return;
-        };
-        match self.0.get_mut(&id) {
-            Some(group) => group.selected = selection,
-            None if selection.is_default() => {}
-            None => {
-                self.0.insert(
-                    id,
-                    DeviceGroup {
-                        selected: selection,
-                        ..DeviceGroup::for_device(device)
-                    },
-                );
-            }
-        }
+    /// Put `choice` at the top of this device's order, as Use always does,
+    /// making the group when it has none.
+    #[cfg(test)]
+    pub(crate) fn use_always_here(&mut self, device: &ThisDevice, choice: Choice<F>) {
+        let group = self.here(device).cloned();
+        let group = group.unwrap_or_else(|| DeviceGroup::for_device(device));
+        let id = device.id.clone().expect("tests need the device's ID");
+        self.0.insert(id, group.with_first(choice));
     }
 
-    /// Set the path of this device's row `number`, when there is one.
-    pub(crate) fn set_row_path_here(&mut self, device: &ThisDevice, number: u32, path: String) {
-        let row = device
+    /// Make `group` this device's.
+    #[cfg(test)]
+    pub(crate) fn set_here(&mut self, group: DeviceGroup<F>) {
+        let id = this_device()
             .id
-            .as_ref()
-            .and_then(|id| self.0.get_mut(id))
-            .and_then(|group| group.rows.iter_mut().find(|row| row.number == number));
-        if let Some(row) = row {
-            row.path = path;
-        }
+            .clone()
+            .expect("tests need this device's ID");
+        self.0.insert(id, group);
+    }
+
+    /// This device's row `number`, to change it.
+    pub(crate) fn row_here_mut(&mut self, device: &ThisDevice, number: u32) -> Option<&mut Row> {
+        let group = self.0.get_mut(device.id.as_ref()?)?;
+        group.rows.iter_mut().find(|row| row.number == number)
+    }
+
+    /// Forget the ID of every row's folder: the next use of each makes one.
+    pub(crate) fn forget_row_ids(&mut self) {
+        let rows = self.0.values_mut().flat_map(|group| &mut group.rows);
+        rows.for_each(|row| row.id = None);
     }
 
     /// The groups of the other devices.
@@ -303,9 +404,9 @@ impl<F: FixedChoice> DeviceGroups<F> {
 
     /// Fix a list read from a file, whose table is `field` there: a row
     /// number that is zero or used again takes the next free number, a name
-    /// past [`ROW_NAME_MAX_CHARS`] is cut, a selection that names no row
-    /// reads as the list's default, and the next number rises above every
-    /// row. A path the rules refuse stays: its row shows the problem.
+    /// past [`ROW_NAME_MAX_CHARS`] is cut, every choice takes its place in
+    /// the order, and the next number rises above every row. A path the rules
+    /// refuse stays: its row shows the problem.
     pub fn sanitize(&mut self, field: &str, fixes: &mut Fixes) {
         let device = crate::device::this_device();
         for (id, group) in &mut self.0 {
@@ -325,17 +426,21 @@ impl<F: FixedChoice> DeviceGroups<F> {
                 }
             }
             // A manually edited counter can leave no space even to repair
-            // duplicates. Compact that group only, retaining the selected row.
+            // duplicates. Compact that group only, keeping its order.
             let highest = highest_number(&group.rows);
             let remaining = u32::MAX - highest.max(group.next_number);
             if remaining as usize <= group.rows.len().saturating_add(1) {
-                if let Selection::Row(number) = group.selected {
-                    group.selected = group
-                        .rows
-                        .iter()
-                        .position(|row| row.number == number)
-                        .map_or(F::DEFAULT, |index| Selection::Row(index as u32 + 1));
-                }
+                group.order = std::mem::take(&mut group.order)
+                    .into_iter()
+                    .filter_map(|choice| match choice {
+                        Choice::Row(number) => group
+                            .rows
+                            .iter()
+                            .position(|row| row.number == number)
+                            .map(|index| Choice::Row(index as u32 + 1)),
+                        fixed => Some(fixed),
+                    })
+                    .collect();
                 for (index, row) in group.rows.iter_mut().enumerate() {
                     row.number = index as u32 + 1;
                 }
@@ -355,11 +460,16 @@ impl<F: FixedChoice> DeviceGroups<F> {
                     row.name = row.name.trim().chars().take(ROW_NAME_MAX_CHARS).collect();
                     fixes.fixed(&format!("{field}.*.rows.*.name"));
                 }
+                if row.id.as_deref().is_some_and(|id| !is_folder_id(id)) {
+                    row.id = None;
+                    fixes.fixed(&format!("{field}.*.rows.*.id"));
+                }
             }
             group.next_number = next;
-            if check_selection(group).is_err() {
-                group.selected = F::DEFAULT;
-                fixes.fixed(&format!("{field}.*.selected"));
+            let read = group.order.clone();
+            group.settle();
+            if !read.is_empty() && read != group.order {
+                fixes.fixed(&format!("{field}.*.order"));
             }
         }
     }
@@ -427,16 +537,6 @@ fn check_rows(rows: &[Row]) -> std::result::Result<(), String> {
     Ok(())
 }
 
-fn check_selection<F: FixedChoice>(group: &DeviceGroup<F>) -> std::result::Result<(), String> {
-    match group.selected {
-        Selection::Row(number) if group.row(number).is_none() => {
-            Err("the selection names no row of the group".into())
-        }
-        Selection::Nothing if !F::ALLOWS_NOTHING => Err("this list always has a choice".into()),
-        _ => Ok(()),
-    }
-}
-
 /// What a save changes in one device group. A part left out did not change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -451,13 +551,31 @@ pub struct GroupChange<F: FixedChoice> {
     /// removed from the current device.
     #[serde(default)]
     pub remove: bool,
-    /// Every row of the group, in order. The group's next number follows.
+    /// Every row of the group. The group's next number follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<Row>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_number: Option<u32>,
+    /// Every choice of the group, first to last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected: Option<Selection<F>>,
+    pub order: Option<Vec<Choice<F>>>,
+    /// Rows whose folder the person says is gone for good: its ID is
+    /// forgotten, so the next use makes a new folder there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_over: Vec<u32>,
+}
+
+impl<F: FixedChoice> Default for GroupChange<F> {
+    fn default() -> Self {
+        Self {
+            membership: None,
+            remove: false,
+            rows: None,
+            next_number: None,
+            order: None,
+            start_over: Vec::new(),
+        }
+    }
 }
 
 /// What a save changes in one list, per device group.
@@ -500,8 +618,8 @@ fn invalid(detail: impl Into<String>) -> UprivError {
 }
 
 /// Apply `changes` to `groups`, read again from disk. Only the parts a change
-/// carries are written, so what core switched meanwhile in another part
-/// stays. A group of this device is made when a change leaves it holding
+/// carries are written, so what another window saved meanwhile in another
+/// part stays. A group of this device is made when a change leaves it holding
 /// something; a group goes only by its `remove`.
 ///
 /// A row whose path is new or changed is checked against its group's system;
@@ -575,6 +693,10 @@ fn apply_group_change<F: FixedChoice>(
                 number: row.number,
                 name: row.name.trim().to_string(),
                 path: row.path.trim().to_string(),
+                id: group
+                    .row(row.number)
+                    .filter(|before| before.path == row.path.trim())
+                    .and_then(|before| before.id.clone()),
             })
             .collect();
         for row in &rows {
@@ -601,10 +723,22 @@ fn apply_group_change<F: FixedChoice>(
     group.next_number = asked
         .max(group.next_number)
         .max(highest_number(&group.rows) + 1);
-    if let Some(selected) = change.selected {
-        group.selected = selected;
+    if let Some(order) = &change.order {
+        let unknown = order
+            .iter()
+            .any(|choice| matches!(choice, Choice::Row(number) if group.row(*number).is_none()));
+        if unknown {
+            return Err(invalid("the order names no row of the group"));
+        }
+        group.order.clone_from(order);
     }
-    check_selection(group).map_err(invalid)
+    for row in &mut group.rows {
+        if change.start_over.contains(&row.number) {
+            row.id = None;
+        }
+    }
+    group.settle();
+    Ok(())
 }
 
 /// Paths repeat neither inside a group nor against a fixed choice's folder.
@@ -632,22 +766,31 @@ pub(crate) fn refuse_duplicates(
 pub(crate) mod tests {
     use super::*;
 
-    /// A list with one fixed choice and nothing as its default.
+    /// A list with a choice that always has a place and one that may have none.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Spot {
+        Usual,
         Beside,
     }
 
     impl FixedChoice for Spot {
         const LIST: ListKind = ListKind::Unlocked;
-        const ALL: &'static [Self] = &[Self::Beside];
-        const DEFAULT: Selection<Self> = Selection::Nothing;
-        const ALLOWS_NOTHING: bool = true;
+        const ALL: &'static [Self] = &[Self::Usual, Self::Beside];
+
+        fn optional(self) -> bool {
+            self == Self::Beside
+        }
 
         fn as_str(self) -> &'static str {
-            "beside_data_folder"
+            match self {
+                Self::Usual => "usual",
+                Self::Beside => "beside_data_folder",
+            }
         }
     }
+
+    const USUAL: Choice<Spot> = Choice::Fixed(Spot::Usual);
+    const BESIDE: Choice<Spot> = Choice::Fixed(Spot::Beside);
 
     pub(crate) fn device(machine: &[u8]) -> ThisDevice {
         ThisDevice {
@@ -662,16 +805,15 @@ pub(crate) mod tests {
             number,
             name: String::new(),
             path: path.into(),
+            id: None,
         }
     }
 
-    fn rows_change(rows: Vec<Row>, selected: Option<Selection<Spot>>) -> GroupChange<Spot> {
+    fn rows_change(rows: Vec<Row>, order: Option<Vec<Choice<Spot>>>) -> GroupChange<Spot> {
         GroupChange {
-            membership: None,
-            remove: false,
             rows: Some(rows),
-            next_number: None,
-            selected,
+            order,
+            ..GroupChange::default()
         }
     }
 
@@ -682,30 +824,64 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_selection_is_a_row_number_a_fixed_name_or_none() {
-        let groups: DeviceGroup<Spot> = toml::from_str(
-            "system = \"linux\"\nselected = 2\nnext_number = 3\n\
+    fn a_choice_is_a_row_number_or_a_fixed_name() {
+        let group: DeviceGroup<Spot> = toml::from_str(
+            "system = \"linux\"\norder = [2, \"usual\"]\nnext_number = 3\n\
              [[rows]]\nnumber = 2\npath = \"/mnt/a\"\n",
         )
         .unwrap();
-        assert_eq!(groups.selected, Selection::Row(2));
-        let fixed: Selection<Spot> = serde_json::from_str("\"beside_data_folder\"").unwrap();
-        assert_eq!(fixed, Selection::Fixed(Spot::Beside));
-        let nothing: Selection<Spot> = serde_json::from_str("\"none\"").unwrap();
-        assert_eq!(nothing, Selection::Nothing);
-        assert!(serde_json::from_str::<Selection<Spot>>("\"elsewhere\"").is_err());
-        assert!(serde_json::from_str::<Selection<Spot>>("0").is_err());
+        assert_eq!(group.order, [Choice::Row(2), USUAL]);
+        let fixed: Choice<Spot> = serde_json::from_str("\"beside_data_folder\"").unwrap();
+        assert_eq!(fixed, BESIDE);
+        assert!(serde_json::from_str::<Choice<Spot>>("\"elsewhere\"").is_err());
+        assert!(serde_json::from_str::<Choice<Spot>>("0").is_err());
+    }
+
+    /// The order a list settles on, in the words of the shared cases.
+    fn settled_as_text<F: FixedChoice>(order: &serde_json::Value, rows: &[Row]) -> String {
+        let order: Vec<Choice<F>> = serde_json::from_value(order.clone()).unwrap();
+        serde_json::to_string(&settled_order(&order, rows)).unwrap()
     }
 
     #[test]
-    fn a_corrupt_counter_cannot_wrap_or_redirect_a_selection() {
+    fn the_order_settles_as_the_shared_cases_say() {
+        use crate::folder_list::backup::{AppBackupChoice, VaultBackupChoice};
+        use crate::folder_list::data_folder::DataFolderChoice;
+        use crate::folder_list::unlocked::{AppUnlockedChoice, VaultUnlockedChoice};
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../apps/shared/src/domain/folder-lists/list-order-cases.json"
+        ))
+        .expect("list-order-cases.json");
+        assert!(!cases.is_empty());
+        for case in &cases {
+            let rows: Vec<Row> = case["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|number| row(number.as_u64().unwrap() as u32, "/mnt/a"))
+                .collect();
+            let order = &case["order"];
+            let settled = match case["list"].as_str().unwrap() {
+                "data_folder" => settled_as_text::<DataFolderChoice>(order, &rows),
+                "app_unlocked" => settled_as_text::<AppUnlockedChoice>(order, &rows),
+                "vault_unlocked" => settled_as_text::<VaultUnlockedChoice>(order, &rows),
+                "app_backup" => settled_as_text::<AppBackupChoice>(order, &rows),
+                "vault_backup" => settled_as_text::<VaultBackupChoice>(order, &rows),
+                other => panic!("{other}"),
+            };
+            assert_eq!(settled, case["settled"].to_string(), "{}", case["what"]);
+        }
+    }
+
+    #[test]
+    fn a_corrupt_counter_cannot_wrap_or_change_the_order() {
         let here = device(b"desk");
         let mut groups = DeviceGroups::<Spot>::default();
         groups.0.insert(
             here.id.clone().unwrap(),
             DeviceGroup {
                 rows: vec![row(2, "/mnt/a"), row(u32::MAX, "/mnt/b")],
-                selected: Selection::Row(u32::MAX),
+                order: vec![Choice::Row(u32::MAX), USUAL, Choice::Row(2)],
                 next_number: u32::MAX,
                 ..DeviceGroup::for_device(&here)
             },
@@ -713,16 +889,9 @@ pub(crate) mod tests {
         groups.sanitize("devices", &mut Fixes::default());
         let group = groups.here(&here).unwrap();
         assert_eq!(group.next_number, 3);
-        assert_eq!(group.selected, Selection::Row(2));
+        assert_eq!(group.order, [Choice::Row(2), USUAL, Choice::Row(1)]);
         assert_eq!(group.row(2).unwrap().path, "/mnt/b");
-    }
-
-    #[test]
-    fn the_default_selection_is_not_written() {
-        let group = DeviceGroup::<Spot>::for_device(&device(b"desk"));
-        let text = toml::to_string(&group).unwrap();
-        assert!(!text.contains("selected"), "{text}");
-        assert!(!text.contains("rows"), "{text}");
+        assert_eq!(group.rows[0].path, "/mnt/b", "rows follow the order");
     }
 
     #[test]
@@ -740,10 +909,7 @@ pub(crate) mod tests {
         let mut groups = DeviceGroups::<Spot>::default();
         apply_changes(
             &mut groups,
-            &changes_for(
-                &here,
-                rows_change(vec![row(1, "/mnt/a")], Some(Selection::Row(1))),
-            ),
+            &changes_for(&here, rows_change(vec![row(1, "/mnt/a")], None)),
             &here,
             &[],
         )
@@ -751,10 +917,10 @@ pub(crate) mod tests {
         let group = groups.here(&here).unwrap();
         assert_eq!(group.system, DeviceSystem::Linux);
         assert_eq!(group.next_number, 2);
-        assert_eq!(group.selected, Selection::Row(1));
+        assert_eq!(group.order, [Choice::Row(1), USUAL]);
 
-        // Core switched the selection meanwhile; a save of the rows keeps it.
-        groups.select_here(&here, Selection::Fixed(Spot::Beside));
+        // Another window moved a choice meanwhile; a save of the rows keeps it.
+        groups.use_always_here(&here, BESIDE);
         apply_changes(
             &mut groups,
             &changes_for(
@@ -766,8 +932,81 @@ pub(crate) mod tests {
         )
         .unwrap();
         let group = groups.here(&here).unwrap();
-        assert_eq!(group.selected, Selection::Fixed(Spot::Beside));
+        assert_eq!(group.order, [BESIDE, Choice::Row(1), Choice::Row(2), USUAL]);
         assert_eq!(group.next_number, 3);
+    }
+
+    #[test]
+    fn a_change_of_the_order_moves_the_rows_with_it() {
+        let here = device(b"desk");
+        let mut groups = DeviceGroups::<Spot>::default();
+        apply_changes(
+            &mut groups,
+            &changes_for(
+                &here,
+                rows_change(vec![row(1, "/mnt/a"), row(2, "/mnt/b")], None),
+            ),
+            &here,
+            &[],
+        )
+        .unwrap();
+        let mut moved = rows_change(Vec::new(), Some(vec![Choice::Row(2), USUAL]));
+        moved.rows = None;
+        apply_changes(&mut groups, &changes_for(&here, moved), &here, &[]).unwrap();
+        let group = groups.here(&here).unwrap();
+        assert_eq!(group.order, [Choice::Row(2), Choice::Row(1), USUAL]);
+        let numbers: Vec<u32> = group.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, [2, 1]);
+    }
+
+    #[test]
+    fn a_folder_id_stays_with_its_path_and_only_core_sets_it() {
+        let here = device(b"desk");
+        let mut groups = DeviceGroups::<Spot>::default();
+        let known = "a".repeat(32);
+        let mut sent = row(1, "/mnt/a");
+        sent.id = Some("b".repeat(32));
+        let rows = vec![sent, row(2, "/mnt/b")];
+        apply_changes(
+            &mut groups,
+            &changes_for(&here, rows_change(rows.clone(), None)),
+            &here,
+            &[],
+        )
+        .unwrap();
+        assert!(groups.rows_here(&here).iter().all(|row| row.id.is_none()));
+        for number in [1, 2] {
+            groups.row_here_mut(&here, number).unwrap().id = Some(known.clone());
+        }
+
+        let mut named = rows.clone();
+        named[0].name = "HD".into();
+        named[1].path = "/mnt/c".into();
+        apply_changes(
+            &mut groups,
+            &changes_for(&here, rows_change(named, None)),
+            &here,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(groups.row_here(&here, 1).unwrap().id, Some(known.clone()));
+        assert_eq!(
+            groups.row_here(&here, 2).unwrap().id,
+            None,
+            "another path is another folder"
+        );
+
+        let mut over = rows_change(Vec::new(), None);
+        over.rows = None;
+        over.start_over = vec![1];
+        apply_changes(&mut groups, &changes_for(&here, over), &here, &[]).unwrap();
+        assert_eq!(groups.row_here(&here, 1).unwrap().id, None);
+
+        groups.row_here_mut(&here, 1).unwrap().id = Some("not an id".into());
+        let mut fixes = Fixes::default();
+        groups.sanitize("devices", &mut fixes);
+        assert_eq!(groups.row_here(&here, 1).unwrap().id, None);
+        assert!(!fixes.is_empty());
     }
 
     #[test]
@@ -788,10 +1027,7 @@ pub(crate) mod tests {
         let mut groups = DeviceGroups::<Spot>::default();
         apply_changes(
             &mut groups,
-            &changes_for(
-                &here,
-                rows_change(vec![row(1, "/a"), row(2, "/b")], Some(Selection::Row(2))),
-            ),
+            &changes_for(&here, rows_change(vec![row(1, "/a"), row(2, "/b")], None)),
             &here,
             &[],
         )
@@ -816,7 +1052,7 @@ pub(crate) mod tests {
                 owner.id.clone().unwrap(),
                 DeviceGroup {
                     rows: vec![row(1, "/a")],
-                    selected: Selection::Row(1),
+                    order: vec![Choice::Row(1), USUAL],
                     next_number: 2,
                     ..DeviceGroup::for_device(owner)
                 },
@@ -825,13 +1061,14 @@ pub(crate) mod tests {
         for owner in [&here, &other] {
             apply_changes(
                 &mut groups,
-                &changes_for(owner, rows_change(Vec::new(), Some(Selection::Nothing))),
+                &changes_for(owner, rows_change(Vec::new(), None)),
                 &here,
                 &[],
             )
             .unwrap();
             let group = groups.group(owner.id.as_ref().unwrap()).unwrap();
             assert!(group.rows.is_empty());
+            assert_eq!(group.order, [USUAL]);
             assert_eq!(group.next_number, 2);
         }
         let mut fixes = Fixes::default();
@@ -846,29 +1083,35 @@ pub(crate) mod tests {
         let mut groups = DeviceGroups::<Spot>::default();
         apply_changes(
             &mut groups,
-            &changes_for(&here, rows_change(Vec::new(), Some(Selection::Nothing))),
+            &changes_for(&here, rows_change(Vec::new(), Some(vec![USUAL]))),
             &here,
             &[],
         )
         .unwrap();
         assert!(groups.is_empty());
-        groups.select_here(&here, Selection::Nothing);
-        assert!(groups.is_empty());
-        groups.select_here(&here, Selection::Fixed(Spot::Beside));
-        groups.select_here(&here, Selection::Nothing);
-        assert_eq!(groups.selection_here(&here), Selection::Nothing);
+        assert_eq!(groups.order_here(&here), [USUAL]);
+        for order in [vec![BESIDE, USUAL], vec![USUAL]] {
+            apply_changes(
+                &mut groups,
+                &changes_for(&here, rows_change(Vec::new(), Some(order.clone()))),
+                &here,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(groups.order_here(&here), order);
+        }
         assert!(groups.here(&here).is_some());
     }
 
     #[test]
-    fn a_selection_must_name_a_row_of_the_group() {
+    fn an_order_must_name_rows_of_the_group() {
         let here = device(b"desk");
         let mut groups = DeviceGroups::<Spot>::default();
         let refused = apply_changes(
             &mut groups,
             &changes_for(
                 &here,
-                rows_change(vec![row(1, "/a")], Some(Selection::Row(7))),
+                rows_change(vec![row(1, "/a")], Some(vec![Choice::Row(7)])),
             ),
             &here,
             &[],
@@ -891,11 +1134,8 @@ pub(crate) mod tests {
             );
         }
         let remove = GroupChange {
-            membership: None,
             remove: true,
-            rows: None,
-            next_number: None,
-            selected: None,
+            ..GroupChange::default()
         };
         assert!(
             apply_changes(&mut groups, &changes_for(&here, remove.clone()), &here, &[]).is_err()
@@ -912,8 +1152,6 @@ pub(crate) mod tests {
             ..device(b"desk")
         };
         let mut groups = DeviceGroups::<Spot>::default();
-        groups.select_here(&unknown, Selection::Fixed(Spot::Beside));
-        assert!(groups.is_empty());
         let mut changes = ListChanges::default();
         changes.groups.insert(
             DeviceId::from_machine_id(b"x"),
@@ -1029,7 +1267,7 @@ pub(crate) mod tests {
                     },
                 ],
                 next_number: 1,
-                selected: Selection::Row(4),
+                order: vec![Choice::Row(9), Choice::Row(4), Choice::Row(4)],
                 ..DeviceGroup::for_device(&here)
             },
         );
@@ -1039,22 +1277,20 @@ pub(crate) mod tests {
         let numbers: Vec<u32> = group.rows.iter().map(|row| row.number).collect();
         assert_eq!(numbers, [4, 5, 6, 2]);
         assert_eq!(group.next_number, 7);
-        assert_eq!(group.selected, Selection::Row(4));
+        assert_eq!(
+            group.order,
+            [4, 5, 6, 2]
+                .map(Choice::Row)
+                .into_iter()
+                .chain([USUAL])
+                .collect::<Vec<_>>()
+        );
         assert_eq!(group.rows[3].name.chars().count(), ROW_NAME_MAX_CHARS);
         assert_eq!(group.rows[3].path, "relative", "a refused path stays");
         assert!(!fixes.is_empty());
-
-        groups
-            .0
-            .get_mut(here.id.as_ref().unwrap())
-            .unwrap()
-            .selected = Selection::Row(9);
-        groups.sanitize("devices", &mut Fixes::default());
-        assert_eq!(
-            groups.here(&here).unwrap().selected,
-            Spot::DEFAULT,
-            "a selection that names no row reads as the default"
-        );
+        let mut again = Fixes::default();
+        groups.sanitize("devices", &mut again);
+        assert!(again.is_empty(), "{again:?}");
     }
 
     #[test]

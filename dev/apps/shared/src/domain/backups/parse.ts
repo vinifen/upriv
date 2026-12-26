@@ -1,7 +1,7 @@
 import { RpcError } from "../core-rpc/errors";
 import { parseDeleteMode } from "../delete-mode";
 import { parseDeviceRef } from "../device";
-import { parseChoiceName, parseFolderState, parseSwitches } from "../folder-lists";
+import { parseChoiceName, parseFolderState, parseSwitch } from "../folder-lists";
 import type {
   BackupDeleteOutcome,
   BackupDestination,
@@ -149,7 +149,7 @@ export function parseBackupWritten(raw: unknown): VaultBackupWritten {
   const record = asRecord(raw, "backup_write");
   return {
     backup: parseBackupEntry(record.backup),
-    switches: parseSwitches(record.switches),
+    switched: parseSwitch(record.switched),
     outsideBackups: record.outsideBackups === true,
   };
 }

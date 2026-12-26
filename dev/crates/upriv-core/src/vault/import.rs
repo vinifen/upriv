@@ -113,7 +113,7 @@ impl ChosenZip {
 /// folder, or a backup's locator ([`parse_backup_import_path`]), as the job
 /// `job_id`. `name` is a folder's, when its path does not end in it
 /// ([`ChosenItem::name`]). With `keep_backups`, the backups it carries join
-/// `saves/` in the new vault's selected backup folder.
+/// `saves/` in the first of the new vault's backup folders that answers.
 pub fn import_store(
     root: &DataFolder,
     config: VaultConfig,
@@ -319,7 +319,7 @@ fn make_vault<S: VaultSource>(
             let mut staged = 0;
             if !files.backups.is_empty() {
                 // A folder that cannot take them leaves them all out.
-                if let Ok(place) = BackupPlace::chosen(root, &config, &id, &dest) {
+                if let Ok(place) = BackupPlace::first(root, &config, &id, &dest) {
                     let (place, token) = waiting.insert((place, token));
                     staged =
                         stage_carried_backups(source, files, &store, &place.staging, token, job)?;
@@ -464,49 +464,52 @@ struct BackupPlace {
     staging: PathBuf,
     /// The folder is a row's, outside the data folder.
     external: bool,
+    /// The ID of the folder Upriv made in that row.
+    folder_id: Option<String>,
 }
 
 impl BackupPlace {
-    /// The folder the wizard chose for the vault `id` at `vault`. Automatic
-    /// failover must never redirect an import to a folder nobody chose.
-    fn chosen(root: &DataFolder, config: &VaultConfig, id: &str, vault: &Path) -> Result<Self> {
+    /// The first folder that can take a zip now, of the lists the wizard set
+    /// for the vault `id` at `vault`.
+    fn first(root: &DataFolder, config: &VaultConfig, id: &str, vault: &Path) -> Result<Self> {
         use super::backup::check_backup_dirs;
-        use super::backup_folder::{check_target, BackupTarget};
-        use crate::folder_list::{backup, Selection};
+        use super::backup_folder::{reach, ready_container, targets_of};
         use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
-        let device = crate::device::this_device();
-        let list = &config.backup.devices;
-        let app = match list.selection_here(device) {
-            Selection::Fixed(backup::VaultBackupChoice::Inherit) | Selection::Nothing => {
-                crate::config::load_app_settings_at(root.root())?
-                    .settings
-                    .backups
+        let app = crate::config::load_app_settings_at(root.root())?
+            .settings
+            .backups;
+        let chain = targets_of(&app, &config.backup.devices, id, vault);
+        let mut first = FolderState::Refused;
+        for at in 0..chain.len() {
+            let limit = FOLDER_STATUS_CHECK_LIMIT;
+            let (target, state) = reach(&chain, at, None, limit, &|| false);
+            if at == 0 {
+                first = state;
             }
-            _ => Default::default(),
-        };
-        let place = backup::checked_selection(&app, list, device)
-            .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
-        let target = BackupTarget::of(place, vault, id);
-        if target.is_default_path() {
+            if !state.is_ok() {
+                continue;
+            }
+            if target.is_default_path() {
+                return Ok(Self {
+                    backups: root.backups_dir(id)?,
+                    staging: staging_dir(root, id)?,
+                    external: false,
+                    folder_id: None,
+                });
+            }
+            let folder_id = ready_container(&target, &chain);
+            let backups = target.dir;
+            check_backup_dirs(&backups)?;
+            crate::host_fs::create_dir_all_private(&backups)?;
+            check_backup_dirs(&backups)?;
             return Ok(Self {
-                backups: root.backups_dir(id)?,
-                staging: staging_dir(root, id)?,
-                external: false,
+                staging: backups.join(format!(".{id}.importing")),
+                backups,
+                external: true,
+                folder_id,
             });
         }
-        let state = check_target(vault, &target, None, FOLDER_STATUS_CHECK_LIMIT);
-        if !state.is_ok() {
-            return Err(UprivError::BackupUnavailable(state));
-        }
-        let backups = target.dir;
-        check_backup_dirs(&backups)?;
-        crate::host_fs::create_dir_all_private(&backups)?;
-        check_backup_dirs(&backups)?;
-        Ok(Self {
-            staging: backups.join(format!(".{id}.importing")),
-            backups,
-            external: true,
-        })
+        Err(UprivError::BackupUnavailable(first))
     }
 
     /// Name each staged save in `record`, the new vault `id`'s, when the
@@ -516,7 +519,7 @@ impl BackupPlace {
             return Ok(());
         }
         record.backup_folder_id = Some(id.to_string());
-        let folder = record.folder_ref_for(&self.backups.to_string_lossy());
+        let folder = record.folder_ref_for(&self.backups, self.folder_id.as_deref());
         for name in prepare_external_saves(&self.staging, &self.backups)? {
             let staged = self.staging.join(SAVES_DIR).join(&name);
             record.backups_written.push(WrittenZip {
@@ -619,8 +622,8 @@ mod tests {
             Some(("notes".into(), "data/notes.zip".into()))
         );
         assert_eq!(
-            parse_backup_import_path("backup:notes/use/20260528120000-notes.zip"),
-            Some(("notes".into(), "use/20260528120000-notes.zip".into()))
+            parse_backup_import_path("backup:notes/app-2/20260528120000-notes.zip"),
+            Some(("notes".into(), "app-2/20260528120000-notes.zip".into()))
         );
         // A name whose id was cut to fit its folder.
         assert_eq!(

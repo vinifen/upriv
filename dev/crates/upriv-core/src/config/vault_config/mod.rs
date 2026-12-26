@@ -874,7 +874,7 @@ display_name = "X"
     }
 
     #[test]
-    fn a_list_whose_selection_names_no_row_reads_as_its_default_choice() {
+    fn an_order_that_names_no_row_reads_as_the_lists_default() {
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = vault_dir_under_root(tmp.path());
         crate::host_fs::write(
@@ -885,7 +885,7 @@ id = "notes"
 display_name = "Notes"
 [unlocked_folder.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
-selected = 3
+order = [3]
 next_number = 1
 "#,
         )
@@ -893,10 +893,10 @@ next_number = 1
         let cfg = load_vault_config(&vault_dir).unwrap();
         let group = cfg.unlocked_folder.devices.0.values().next().unwrap();
         assert_eq!(
-            group.selected,
-            crate::folder_list::model::Selection::Fixed(
+            group.order,
+            [crate::folder_list::Choice::Fixed(
                 crate::folder_list::unlocked::VaultUnlockedChoice::Inherit
-            )
+            )]
         );
         assert_eq!(group.next_number, 1);
     }
@@ -913,7 +913,7 @@ id = "notes"
 display_name = "Notes"
 [backup.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
-selected = 1
+order = [1]
 next_number = 2
 [[backup.devices.3e301fc022fc5185e12822bc2a251f64.rows]]
 number = 1

@@ -24,17 +24,16 @@ pub struct BackupDestination {
 }
 
 /// The folders this device's lists offer for `id`'s backups, in the order a
-/// failover tries them, each once.
+/// backup tries them, each once.
 pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<BackupDestination>> {
     let vault = root.vault_dir(id)?;
     let mut seen = HashSet::new();
-    Ok(targets(root, id, &vault)
-        .chain
+    Ok(reachable_targets(root, id, &vault)
         .into_iter()
-        .filter(|target| seen.insert(target.dir.clone()))
-        .map(|target| BackupDestination {
+        .filter(|(target, _)| seen.insert(target.dir.clone()))
+        .map(|(target, _)| BackupDestination {
             choice: target.place.choice_name(),
-            folder: target.place.row_path().map(str::to_owned),
+            folder: (!target.is_default_path()).then(|| target.base.to_string_lossy().into_owned()),
             path: target.dir,
         })
         .collect())
@@ -141,10 +140,9 @@ pub(super) fn begin_copy<'a>(
     src: &Path,
     destination: &'a Path,
 ) -> Result<Option<Copy<'a>>> {
-    let target = targets(root, id, vault)
-        .chain
+    let (target, _) = reachable_targets(root, id, vault)
         .into_iter()
-        .find(|t| t.dir == destination)
+        .find(|(target, _)| target.dir == destination)
         .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
     let parsed = parse_backup_key(key)?;
     let source_parent = src.parent().expect("located backup");
@@ -171,21 +169,24 @@ pub(super) fn begin_copy<'a>(
     let (input, metadata) =
         crate::paths::open_nofollow_with_metadata(src, PartialIdentity::identity_mode(src))?;
     let status = check_target(
-        vault,
         &target,
         Some(metadata.len()),
         FOLDER_STATUS_CHECK_LIMIT,
+        &|| false,
     );
     if !status.is_ok() {
         return Err(UprivError::BackupUnavailable(status));
     }
     check_backup_dirs(destination)?;
-    let base = target
-        .place
-        .row_folder()
-        .unwrap_or_else(|| root.root().to_owned());
+    let base = target.base.clone();
     if !out.starts_with(&base) {
         return Err(UprivError::BackupUnavailable(FolderState::Refused));
+    }
+    let folder_id = ready_container(&target, &targets(root, id, vault));
+    if let Some(folder_id) = &folder_id {
+        if let Some(row) = target.place.listed() {
+            keep_row_id(root, vault, ListKind::Backup, row, folder_id);
+        }
     }
     fs::create_dir_all_private(&out)?;
     check_backup_dirs(destination)?;
@@ -218,7 +219,10 @@ pub(super) fn begin_copy<'a>(
             list_written_zip(
                 vault,
                 id,
-                destination,
+                &ZipPlace {
+                    backups: destination,
+                    folder_id: folder_id.as_deref(),
+                },
                 &name,
                 written_at,
                 holds,

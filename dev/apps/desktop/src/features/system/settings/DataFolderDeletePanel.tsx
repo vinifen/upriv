@@ -20,15 +20,15 @@ interface DataFolderDeletePanelProps {
   canDeleteInUse: boolean;
   /** True while a data folder export is running. */
   dataFolderExporting: boolean;
-  /** True when the list draft already switches away from the active data folder. */
-  selectionSwitching?: boolean;
+  /** True when the list's draft opens another data folder. */
+  listSwitching?: boolean;
   /** Stages the confirmed deletion on this choice until Apply / Continue runs the queue. */
   onStage: (staged: StagedDataFolderDelete) => void;
   onClose: () => void;
 }
 
 /**
- * Inline Delete data folder panel nested inside the choice's own radio card.
+ * Inline Delete data folder panel nested inside the choice's own card.
  * Probes the target folder read-only, shows warnings for newer files and
  * plain-text folders that stay readable, lets the user pick overwrite mode and
  * outside-backup deletion, and stages the deletion (or Continue) for Apply / Continue.
@@ -38,7 +38,7 @@ export function DataFolderDeletePanel({
   initial = null,
   canDeleteInUse,
   dataFolderExporting,
-  selectionSwitching = false,
+  listSwitching = false,
   onStage,
   onClose,
 }: DataFolderDeletePanelProps) {
@@ -70,7 +70,7 @@ export function DataFolderDeletePanel({
     idle: canDeleteInUse,
     requireIdle: false,
     dataFolderExporting,
-    selectionSwitching,
+    listSwitching,
     onStage,
   });
   const probeErrorText =

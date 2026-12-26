@@ -24,6 +24,7 @@ use crate::config::tolerant::{
 };
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
+use crate::folder_list::folder_id::{folder_id, IdFile};
 use crate::paths::{self, DataFolder};
 
 /// The layout of `state.json` this Upriv writes, and the highest it reads.
@@ -699,7 +700,7 @@ fn mark_session_open_locked(
         entry.mount_container = mount_point
             .as_deref()
             .and_then(|p| Path::new(p).parent())
-            .map(crate::folder_list::unlocked::container_id)
+            .map(|container| folder_id(container, IdFile::Unlocked))
             .transpose()?
             .flatten();
         entry.mount_device = mount_point.as_ref().map(|_| this_device().record_key());
@@ -746,9 +747,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<std::path::Pat
     {
         return None;
     }
-    if crate::folder_list::unlocked::container_id(parent).ok()??
-        != *entry.mount_container.as_ref()?
-    {
+    if folder_id(parent, IdFile::Unlocked).ok()?? != *entry.mount_container.as_ref()? {
         return None;
     }
     Some(path)

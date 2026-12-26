@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  plainPlaceChanges,
   plainPlaceProblem,
   type AppUnlockedChoice,
   type DeviceGroups,
   type HereDevice,
+  type PlainPlaceChoice,
   type VaultUnlockedChoice,
 } from "../..";
 
@@ -12,7 +14,7 @@ const HERE: HereDevice = { id: "a".repeat(32), system: "linux" };
 const APP: DeviceGroups<AppUnlockedChoice> = {
   [HERE.id]: {
     system: "linux",
-    selected: "none",
+    order: [1],
     next_number: 2,
     rows: [{ number: 1, name: "", path: "/mnt/ssd" }],
   },
@@ -21,7 +23,7 @@ const APP: DeviceGroups<AppUnlockedChoice> = {
 const VAULT: DeviceGroups<VaultUnlockedChoice> = {
   [HERE.id]: {
     system: "linux",
-    selected: "inherit",
+    order: [1, "inherit"],
     next_number: 2,
     rows: [{ number: 1, name: "", path: "/media/usb" }],
   },
@@ -37,6 +39,26 @@ function problem(choice: "app_folder" | "vault_folder", path: string) {
     dataFolder: "/home/me/Upriv",
   });
 }
+
+describe("plainPlaceChanges", () => {
+  const change = (choice: PlainPlaceChoice, path = "") =>
+    plainPlaceChanges({ choice, path, here: HERE, appUnlocked: APP, vaultUnlocked: VAULT });
+
+  it("puts the place chosen first in its list, and keeps the others below it", () => {
+    expect(change("beside_data_folder")).toEqual({
+      list: "app",
+      changes: { groups: { [HERE.id]: { order: ["beside_data_folder", 1] } } },
+    });
+    expect(change("app_folder", " /home/me/Plain ")).toMatchObject({
+      list: "app",
+      changes: { groups: { [HERE.id]: { order: [2, 1], next_number: 3 } } },
+    });
+    expect(change("vault_folder", "/home/me/Plain")).toMatchObject({
+      list: "vault",
+      changes: { groups: { [HERE.id]: { order: [2, 1, "inherit"] } } },
+    });
+  });
+});
 
 describe("plainPlaceProblem", () => {
   it("lets a new folder through on either list", () => {

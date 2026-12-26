@@ -24,12 +24,12 @@ function lists(
   return { here, appUnlocked };
 }
 
-/** This device's group with one selected row at `path`. */
+/** This device's group with one row at `path`, first in its order. */
 function rowsHere<F extends string>(path: string): DeviceGroups<F> {
   return {
     [HERE]: {
       system: "linux",
-      selected: 1,
+      order: [1],
       next_number: 2,
       rows: [{ number: 1, name: "", path }],
     },
@@ -523,7 +523,7 @@ describe("canSubmitCreateVault", () => {
     ]);
     expect(canSubmitCreateVault(on, [], [], lists())).toBe(false);
 
-    // A row of its own, or a folder the app chose here, gives it one.
+    // A row of its own, or a folder of the app's list here, gives it one.
     const withRow = createVaultDraftFixture([], {
       unlocked_folder: {
         when_encrypted: "on",
@@ -535,7 +535,7 @@ describe("canSubmitCreateVault", () => {
     const beside: AppUnlockedFolders = {
       when_encrypted: false,
       devices: {
-        [HERE]: { system: "linux", selected: "beside_data_folder", next_number: 1, rows: [] },
+        [HERE]: { system: "linux", order: ["beside_data_folder"], next_number: 1, rows: [] },
       },
     };
     expect(validateCreateVaultStep("settings", on, [], [], lists(beside))).toEqual([]);

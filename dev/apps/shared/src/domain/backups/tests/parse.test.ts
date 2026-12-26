@@ -149,29 +149,24 @@ describe("parseBackupDestinations", () => {
 });
 
 describe("parseBackupWritten", () => {
-  it("keeps the switches the folder needed", () => {
+  it("says when the backup went to another folder than the last one", () => {
     const saved = parseBackupWritten({
       backup: WIRE_ENTRY,
-      switches: [
-        {
-          list: "backup",
-          level: "vault",
-          vault: "notes",
-          from: { kind: "row", number: 1, name: "USB" },
-          to: { kind: "fixed", choice: "default_path" },
-          reason: "missing",
-          saved: true,
-        },
-      ],
+      switched: {
+        list: "backup",
+        vault: "notes",
+        to: { kind: "fixed", choice: "default_path" },
+        skipped: { choice: { kind: "row", number: 1, name: "USB" }, reason: "missing" },
+      },
     });
     expect(saved.backup.key).toBe(WIRE_ENTRY.key);
-    expect(saved.switches).toHaveLength(1);
-    expect(saved.switches[0].to).toEqual({ kind: "fixed", choice: "default_path" });
+    expect(saved.switched?.to).toEqual({ kind: "fixed", choice: "default_path" });
+    expect(saved.switched?.skipped?.reason).toBe("missing");
     expect(saved.outsideBackups).toBe(false);
   });
 
   it("says when zips of the vault are recorded outside the data folder", () => {
-    const saved = parseBackupWritten({ backup: WIRE_ENTRY, switches: [], outsideBackups: true });
+    const saved = parseBackupWritten({ backup: WIRE_ENTRY, switched: null, outsideBackups: true });
     expect(saved.outsideBackups).toBe(true);
     expect(parseBackupWritten({ backup: WIRE_ENTRY, outsideBackups: "yes" }).outsideBackups).toBe(
       false,

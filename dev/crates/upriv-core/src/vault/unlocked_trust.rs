@@ -3,7 +3,9 @@
 //! `config.toml` and `settings.toml` are unauthenticated, so an edit outside
 //! Upriv could enable an encrypted vault's unlocked folder or point an
 //! unlocked folder at a cloud-synced directory. This module compares the
-//! resolved destination against what is sealed inside the encrypted index:
+//! resolved destination against what is sealed inside the encrypted index. An
+//! approval is for a path: a row's folder found on another drive letter or
+//! mount point asks once there.
 //!
 //! - **Automatic prune (shrink only):** paths removed from this device's lists
 //!   and a `when_encrypted` switch turned off are pruned from this device's
@@ -22,10 +24,14 @@ use crate::device::{this_device, ThisDevice};
 use crate::folder_list::unlocked::{
     self, encrypted_folder_on, AppUnlockedFolders, UnlockedPlace, VaultUnlockedFolder,
 };
+use crate::folder_list::ListKind;
 use crate::paths::DataFolder;
 use crate::store::{TrustedUnlockedFolders, VaultIndex};
 
 use super::plain::PlainFolderClass;
+
+/// The approval of the folder beside the data folder.
+const BESIDE_KEY: &str = "beside_data_folder";
 
 /// Destination waiting for the user's explicit confirmation after unlock
 /// before Upriv mounts it or writes plain-text files into it.
@@ -36,55 +42,94 @@ pub struct UnlockedFolderConfirm {
     pub class: PlainFolderClass,
 }
 
-/// Moving the data folder preserves Beside. Explicit destinations bind the
-/// effective container to a particular list and lifetime of that group.
+/// The sealed name of `place`. Moving the data folder preserves Beside. A
+/// row is bound to its list, to the lifetime of its device group, and to the
+/// path of its container. A row found on another drive letter or mount point
+/// is bound to its folder ID too: its approval goes with the row.
 fn place_trust_key(
     entry: &TrustedUnlockedFolders,
     data_folder: &Path,
     place: &UnlockedPlace,
 ) -> String {
-    use hmac::{Hmac, KeyInit, Mac};
-    let (scope, membership) = match place {
-        UnlockedPlace::Beside => return "beside_data_folder".into(),
-        UnlockedPlace::AppRow(_, id) => (b'A', id),
-        UnlockedPlace::VaultRow(_, id) => (b'V', id),
+    let Some(group) = group_binding(place) else {
+        return BESIDE_KEY.into();
     };
+    let path = place.container(data_folder);
+    let at = keyed_tag(entry, "path", &group, path.as_os_str().as_encoded_bytes());
+    match place.found().and(folder_binding(entry, place)) {
+        Some(folder) => format!("{folder}{at}"),
+        None => format!("{group}{at}"),
+    }
+}
+
+/// How each approval of `place` found away from its saved path begins.
+fn folder_binding(entry: &TrustedUnlockedFolders, place: &UnlockedPlace) -> Option<String> {
+    let group = group_binding(place)?;
+    let id = place.row()?.id.as_deref()?;
+    let folder = keyed_tag(entry, "folder", &group, id.as_bytes());
+    Some(format!("{group}{folder}:"))
+}
+
+/// How each approval of a row begins: its list and its device group.
+fn group_binding(place: &UnlockedPlace) -> Option<String> {
+    let (scope, row) = match place {
+        UnlockedPlace::Beside => return None,
+        UnlockedPlace::AppRow(row) => ('A', row),
+        UnlockedPlace::VaultRow(row) => ('V', row),
+    };
+    Some(format!("{scope}:{}:", row.membership.unwrap_or_default()))
+}
+
+fn keyed_tag(entry: &TrustedUnlockedFolders, what: &str, group: &str, value: &[u8]) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
     let mut mac =
         Hmac::<sha2::Sha256>::new_from_slice(&entry.key).expect("HMAC accepts any key length");
-    mac.update(b"upriv/unlocked-folder/v1");
-    mac.update(&[scope]);
-    mac.update(membership.unwrap_or_default().as_bytes());
-    mac.update(place.container(data_folder).as_os_str().as_encoded_bytes());
-    let tag: String = mac
-        .finalize()
+    mac.update(format!("upriv/unlocked-folder/{what}/v1:{group}").as_bytes());
+    mac.update(value);
+    mac.finalize()
         .into_bytes()
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect();
-    format!(
-        "{}:{}:{tag}",
-        char::from(scope),
-        membership.unwrap_or_default()
-    )
+        .collect()
 }
 
-/// Every unlocked-folder trust key currently configured for `device` across
-/// `app` and `vault` (selected place plus failover chain).
-fn configured_trust_keys(
-    entry: &TrustedUnlockedFolders,
-    data_folder: &Path,
-    app: &AppUnlockedFolders,
-    vault: &VaultUnlockedFolder,
-    device: &ThisDevice,
-) -> BTreeSet<String> {
-    let mut keys = BTreeSet::new();
-    if let Some(selected) = unlocked::selected_place(app, vault, device) {
-        keys.insert(place_trust_key(entry, data_folder, &selected));
+/// The approvals this device's lists still stand for: the places `app` and
+/// `vault` name, and what the approvals of their folders found on another
+/// drive letter begin with.
+struct Configured {
+    keys: BTreeSet<String>,
+    found: Vec<String>,
+}
+
+impl Configured {
+    fn of(
+        entry: &TrustedUnlockedFolders,
+        data_folder: &Path,
+        app: &AppUnlockedFolders,
+        vault: &VaultUnlockedFolder,
+        device: &ThisDevice,
+    ) -> Self {
+        let mut chain = unlocked::chain(app, vault, device);
+        chain.retain(|place| {
+            place
+                .row()
+                .is_none_or(|row| row.usable(device, ListKind::Unlocked))
+        });
+        Self {
+            keys: chain
+                .iter()
+                .map(|place| place_trust_key(entry, data_folder, place))
+                .collect(),
+            found: chain
+                .iter()
+                .filter_map(|place| folder_binding(entry, place))
+                .collect(),
+        }
     }
-    for place in unlocked::chain(app, vault, device) {
-        keys.insert(place_trust_key(entry, data_folder, &place));
+
+    fn stands_for(&self, key: &str) -> bool {
+        self.keys.contains(key) || self.found.iter().any(|folder| key.starts_with(folder))
     }
-    keys
 }
 
 /// Initial sealed trust map for a brand-new vault created on this device.
@@ -99,7 +144,7 @@ pub(crate) fn initial_trust_on_create(
     let encrypted = encrypted_folder_on(&app, &config.unlocked_folder);
     let mut entry = TrustedUnlockedFolders::default();
     entry.encrypted = encrypted;
-    entry.paths = configured_trust_keys(&entry, root.root(), &app, &config.unlocked_folder, device);
+    entry.paths = Configured::of(&entry, root.root(), &app, &config.unlocked_folder, device).keys;
     let mut map = BTreeMap::new();
     if !entry.is_empty() {
         map.insert(device.record_key(), entry);
@@ -123,8 +168,8 @@ pub(crate) fn approve_current_plain(
         .unlocked_folders
         .entry(device.record_key())
         .or_default();
-    let paths = configured_trust_keys(entry, root.root(), &app, &config.unlocked_folder, device);
-    entry.paths.extend(paths);
+    let configured = Configured::of(entry, root.root(), &app, &config.unlocked_folder, device);
+    entry.paths.extend(configured.keys);
 }
 
 /// The group UUID is safe to compare without expanding another account's
@@ -145,7 +190,7 @@ fn prune_removed_groups(
         };
         let before = entry.paths.len();
         entry.paths.retain(|binding| {
-            if binding == "beside_data_folder" {
+            if binding == BESIDE_KEY {
                 return true;
             }
             let mut parts = binding.split(':');
@@ -176,9 +221,9 @@ pub(crate) fn prune_for_this_device(
     let Some(entry) = index.unlocked_folders.get_mut(&device_key) else {
         return remote_changed;
     };
-    let configured = configured_trust_keys(entry, root.root(), app, vault, device);
+    let configured = Configured::of(entry, root.root(), app, vault, device);
     let before = entry.clone();
-    entry.paths.retain(|key| configured.contains(key));
+    entry.paths.retain(|key| configured.stands_for(key));
     if !encrypted_folder_on(app, vault) {
         entry.encrypted = false;
     }
@@ -291,9 +336,9 @@ mod tests {
     use crate::config::{
         load_app_settings_at, load_vault_config, save_vault_config, serialize_settings_toml_str,
     };
-    use crate::folder_list::model::{DeviceGroup, Row};
+    use crate::folder_list::moved::tests::pretend_drive;
     use crate::folder_list::unlocked::{AppUnlockedChoice, EncryptedSwitch};
-    use crate::folder_list::Selection;
+    use crate::folder_list::{Choice, DeviceGroup};
     use crate::host_fs::HostFsQuery;
     use crate::store::{open_store, VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::FAST_KDF;
@@ -325,9 +370,9 @@ mode = "encrypted"
     fn set_app_beside(root: &DataFolder, when_encrypted: bool) {
         let mut app = load_app_settings_at(root.root()).unwrap();
         app.settings.unlocked_folders.when_encrypted = when_encrypted;
-        app.settings.unlocked_folders.devices.select_here(
+        app.settings.unlocked_folders.devices.use_always_here(
             this_device(),
-            Selection::Fixed(AppUnlockedChoice::BesideDataFolder),
+            Choice::Fixed(AppUnlockedChoice::BesideDataFolder),
         );
         let raw = serialize_settings_toml_str(&app.settings).unwrap();
         crate::host_fs::write(root.settings_path(), raw.as_bytes()).unwrap();
@@ -336,21 +381,8 @@ mode = "encrypted"
     fn set_app_row(root: &DataFolder, path: &Path, when_encrypted: bool) {
         let mut app = load_app_settings_at(root.root()).unwrap();
         app.settings.unlocked_folders.when_encrypted = when_encrypted;
-        let device = this_device();
-        let id = device.id.clone().expect("test device id");
-        app.settings.unlocked_folders.devices.0.insert(
-            id,
-            DeviceGroup {
-                selected: Selection::Row(1),
-                next_number: 2,
-                rows: vec![Row {
-                    number: 1,
-                    name: "Target".into(),
-                    path: path.display().to_string(),
-                }],
-                ..DeviceGroup::for_device(device)
-            },
-        );
+        let group = DeviceGroup::with_rows(&[path]);
+        app.settings.unlocked_folders.devices.set_here(group);
         let raw = serialize_settings_toml_str(&app.settings).unwrap();
         crate::host_fs::write(root.settings_path(), raw.as_bytes()).unwrap();
     }
@@ -429,12 +461,24 @@ mode = "encrypted"
         // Zero plaintext or container directory created on disk.
         assert!(!evil.join("upriv-unlocked").host_exists());
 
+        // An approval of another folder than the one shown asks again.
+        let elsewhere = AttachDecision::Approve {
+            path: tmp.path().join("elsewhere").display().to_string(),
+        };
+        let asked =
+            attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), Some(elsewhere));
+        assert!(matches!(
+            asked.unwrap(),
+            AttachAnswer::NeedsConfirmation { path, .. } if path == confirm.path
+        ));
+        assert!(!evil.join("upriv-unlocked").host_exists());
+
         // Approving seals the new path inside the index and extracts the plain folder.
         let attached = attach_unlocked_folder_with_decision(
             &root,
             "notes",
             &test_job_id(),
-            Some(AttachDecision::Approve),
+            Some(AttachDecision::Approve { path: confirm.path }),
         )
         .unwrap();
         assert!(matches!(attached, AttachAnswer::Mounted { .. }));
@@ -463,21 +507,8 @@ mode = "encrypted"
         let other = tmp.path().join("OneDrive");
         crate::host_fs::create_dir_all(&other).unwrap();
         let mut config = load_vault_config(&vault_dir).unwrap();
-        let device = this_device();
-        let id = device.id.clone().unwrap();
-        config.unlocked_folder.devices.0.insert(
-            id,
-            DeviceGroup {
-                selected: Selection::Row(1),
-                next_number: 2,
-                rows: vec![Row {
-                    number: 1,
-                    name: "Override".into(),
-                    path: other.display().to_string(),
-                }],
-                ..DeviceGroup::for_device(device)
-            },
-        );
+        crate::test_support::unlocked_rows(&mut config, &[&other]);
+        let listed = config.unlocked_folder.devices.clone();
         save_vault_config(&vault_dir, &config).unwrap();
 
         let opened = open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -509,10 +540,7 @@ mode = "encrypted"
         assert!(!other.join("upriv-unlocked").host_exists());
         // `config.toml` was not silently rewritten.
         let saved = load_vault_config(&vault_dir).unwrap();
-        assert_eq!(
-            saved.unlocked_folder.devices.selection_here(device),
-            Selection::Row(1)
-        );
+        assert_eq!(saved.unlocked_folder.devices, listed);
     }
 
     #[test]
@@ -541,12 +569,12 @@ mode = "encrypted"
         let vault = VaultUnlockedFolder::default();
         let here = index.unlocked_folders.entry(here_key.clone()).or_default();
         here.encrypted = true;
-        let place = unlocked::selected_place(&app, &vault, this_device()).unwrap();
+        let place = unlocked::chain(&app, &vault, this_device()).remove(0);
         let key = place_trust_key(here, root.root(), &place);
         assert!(!key.contains("Keep"));
         let mut recreated = place.clone();
-        if let UnlockedPlace::AppRow(_, id) = &mut recreated {
-            *id = Some(uuid::Uuid::new_v4());
+        if let UnlockedPlace::AppRow(row) = &mut recreated {
+            row.membership = Some(uuid::Uuid::new_v4());
         }
         assert_ne!(key, place_trust_key(here, root.root(), &recreated));
         here.paths = BTreeSet::from([key.clone(), "removed".into()]);
@@ -591,6 +619,46 @@ mode = "encrypted"
         assert!(index.unlocked_folders.is_empty());
     }
 
+    /// The drive took another letter or mount point: its folder is found
+    /// there, asked about once, and both paths stay approved.
+    #[test]
+    fn a_folder_found_on_another_drive_letter_is_asked_about_once() {
+        let (tmp, root) = data_folder_with(&[]);
+        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        crate::host_fs::create_dir_all(old.join("Open")).unwrap();
+        set_app_row(&root, &old.join("Open"), false);
+        create_vault(
+            &root,
+            sample_config("notes", VaultStorageMode::PlainText),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        let open = || {
+            let opened = open_vault(&root, "notes", b"pass-word-ok").unwrap();
+            opened.unlocked_folder_confirm.map(|confirm| confirm.path)
+        };
+        assert_eq!(open(), None);
+        close_vault(&root, "notes").unwrap();
+
+        std::fs::rename(&old, &new).unwrap();
+        pretend_drive(&new);
+        let path = open().expect("another path asks");
+        let folder = new.join("Open/upriv-unlocked/Notes");
+        assert_eq!(path, folder.display().to_string());
+        let decision = Some(AttachDecision::Approve { path });
+        attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), decision).unwrap();
+        assert!(folder.host_is_dir());
+        close_vault(&root, "notes").unwrap();
+        assert_eq!(open(), None);
+        close_vault(&root, "notes").unwrap();
+
+        std::fs::rename(&new, &old).unwrap();
+        assert_eq!(open(), None);
+        assert!(old.join("Open/upriv-unlocked/Notes").host_is_dir());
+        close_vault(&root, "notes").unwrap();
+    }
+
     #[test]
     fn vault_without_sealed_trust_prompts_and_seals_after_approval() {
         let (_tmp, root) = data_folder_with(&[]);
@@ -616,12 +684,12 @@ mode = "encrypted"
         .unwrap();
 
         let opened = open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        assert!(opened.unlocked_folder_confirm.is_some());
+        let path = opened.unlocked_folder_confirm.unwrap().path;
         let attached = attach_unlocked_folder_with_decision(
             &root,
             "notes",
             &test_job_id(),
-            Some(AttachDecision::Approve),
+            Some(AttachDecision::Approve { path }),
         )
         .unwrap();
         assert!(matches!(attached, AttachAnswer::Mounted { .. }));
@@ -667,7 +735,7 @@ mode = "encrypted"
         save_vault_config(&vault_dir, &tampered).unwrap();
 
         let opened = open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        assert!(opened.unlocked_folder_confirm.is_some());
+        let path = opened.unlocked_folder_confirm.unwrap().path;
         assert!(
             load_vault_config(&vault_dir)
                 .unwrap()
@@ -681,7 +749,7 @@ mode = "encrypted"
             &root,
             "notes",
             &test_job_id(),
-            Some(AttachDecision::ApproveAlways),
+            Some(AttachDecision::ApproveAlways { path }),
         )
         .unwrap();
         assert!(matches!(attached, AttachAnswer::Mounted { .. }));

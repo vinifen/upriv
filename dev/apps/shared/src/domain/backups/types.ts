@@ -61,7 +61,7 @@ export type BackupSectionKind =
   | "default_path"
   /** The folder this device writes to now, when it is not the default path. */
   | "in_use"
-  /** A folder Upriv no longer writes to or deletes from on its own. */
+  /** A folder that is not in use: Upriv writes nothing there, and deletes nothing on its own. */
   | "other";
 
 /** One folder's backups, and what that folder can do now. */
@@ -124,10 +124,11 @@ export interface BackupDestination {
   folder: string | null;
 }
 
-/** A finished Back up now, and the switches its folder needed. */
+/** A finished Back up now. */
 export interface VaultBackupWritten {
   backup: VaultBackupEntry;
-  switches: FolderSwitch[];
+  /** The folder it went to is not the last backup's. */
+  switched: FolderSwitch | null;
   /**
    * Zips of the vault are recorded outside the default path once this one is,
    * as `vault_list` reads it: the row follows it with no reload.

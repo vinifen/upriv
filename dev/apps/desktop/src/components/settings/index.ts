@@ -15,7 +15,7 @@ export {
   SettingsFormGrid,
   DisplayNameFieldError,
   usePickFolder,
-  useRowStatuses,
+  useListOnScreen,
   VaultSettingsBackupSection,
   VaultSettingsClipboardSection,
   VaultSettingsCloseSection,

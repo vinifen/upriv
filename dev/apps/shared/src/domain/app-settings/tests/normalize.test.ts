@@ -34,8 +34,8 @@ describe("normalizeAppSettings", () => {
     } as unknown as Parameters<typeof normalizeAppSettings>[0];
     const settings = normalizeAppSettings(wire);
     expect(settings.unlocked_folders.when_encrypted).toBe(true);
-    // The app's unlocked folders select nothing unless the group says so.
-    expect(settings.unlocked_folders.devices[id].selected).toBe("none");
+    // Beside the data folder is in the app's list only when its order names it.
+    expect(settings.unlocked_folders.devices[id].order).toEqual([1]);
     expect(settings.backups).toEqual({ devices: {} });
   });
 

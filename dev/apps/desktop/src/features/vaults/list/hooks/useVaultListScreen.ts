@@ -60,7 +60,7 @@ import {
   filterVaultListRowsBySearch,
   shouldBumpDataFolderEpoch,
   isDataFolderGoneError,
-  switchesMessage,
+  switchMessage,
   shouldRecordVaultHidden,
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
@@ -602,9 +602,9 @@ export function useVaultListScreen() {
   const backupJob = useVaultBackupJob(backupService, jobs, {
     onSaved: (vaultId, saved) => {
       updateVaultOutsideBackups(vaultId, saved.outsideBackups);
-      const done = t("toast.backup_now_saved", { name: vaultName(vaultId) });
-      const switched = switchesMessage(saved.switches, t, vaultName);
-      showToast(switched ? `${done} ${switched}` : done);
+      const name = vaultName(vaultId);
+      const done = t("toast.backup_now_saved", { name });
+      showToast(saved.switched ? `${done} ${switchMessage(saved.switched, t, name)}` : done);
       setBackupListRefresh((token) => token + 1);
     },
     onFailed: (_vaultId, error) => showError(error, "toast.backup_now_failed"),
@@ -729,7 +729,7 @@ export function useVaultListScreen() {
   const importInto = useImportIntoJob(vaultService, lifecycleService, jobs, {
     onImported: (result, target) => {
       if (result.storageReset) updateVaultStorageMode(target.vaultId, "encrypted");
-      showToast(importedIntoText(result, target.vaultName, t, vaultName), 8000);
+      showToast(importedIntoText(result, target.vaultName, t), 8000);
       const leftOut = leftOutReport(target.vaultName, result);
       if (leftOut) setLeftOutImports((waiting) => [...waiting, leftOut]);
       importIntoEnded(target.vaultId);

@@ -32,10 +32,10 @@ interface DeleteFormOptions {
   requireIdle: boolean;
   dataFolderExporting: boolean;
   /**
-   * True when the draft already switches away from the active data folder,
-   * which conflicts with marking that active folder for deletion in the same Apply.
+   * True when the list's draft opens another data folder, which conflicts
+   * with marking the one in use for deletion in the same Apply.
    */
-  selectionSwitching?: boolean;
+  listSwitching?: boolean;
   /** Called when the user confirms the form inside the card, staging it for Apply / Continue. */
   onStage: (staged: StagedDataFolderDelete) => void;
   /** How the app names a path core answered: a phone names a folder by where it is. */
@@ -58,7 +58,7 @@ export function useDataFolderDeleteForm({
   idle,
   requireIdle,
   dataFolderExporting,
-  selectionSwitching = false,
+  listSwitching = false,
   onStage,
   shownPath = (path) => path,
 }: DeleteFormOptions) {
@@ -115,7 +115,7 @@ export function useDataFolderDeleteForm({
       ? "modal.data_folder_delete.hold_job"
       : !idle && (requireIdle || probe?.inUse)
         ? "modal.data_folder_delete.hold_busy"
-        : probe?.inUse && selectionSwitching
+        : probe?.inUse && listSwitching
           ? "modal.data_folder_delete.hold_switch"
           : null;
 

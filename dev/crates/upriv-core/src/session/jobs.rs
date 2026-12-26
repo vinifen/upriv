@@ -80,7 +80,7 @@ pub(crate) enum JobKind {
     PlainLeftoverRemove,
     /// An open encrypted vault's unlocked folder, mounted after the open.
     UnlockedFolderAttach,
-    /// The search for a data folder that answers, after the selected one did
+    /// The search for a data folder that answers, after the one to open did
     /// not at launch.
     DataFolderSearch,
 }

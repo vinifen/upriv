@@ -11,7 +11,15 @@ describe("dataFolderPathOf", () => {
   it("uses found rootPath (data folder, not .upriv)", () => {
     expect(
       dataFolderPathOf(
-        { status: "found", rootPath: "/data", source: "default", fileNotices: [], tooNew: [] },
+        {
+          status: "found",
+          rootPath: "/data",
+          source: "default",
+          switch: null,
+          awaiting: false,
+          fileNotices: [],
+          tooNew: [],
+        },
         "/mock",
       ),
     ).toBe("/data");

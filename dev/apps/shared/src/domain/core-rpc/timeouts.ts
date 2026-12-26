@@ -35,6 +35,7 @@ export const CORE_RPC_TIMEOUT_MS = {
   /** A phone's copy of its private data folder is a job: see `dataFolderApplyTimeoutMs`. */
   [CORE_RPC_COMMANDS.DATA_FOLDER_APPLY]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.DATA_FOLDER_SEARCH]: NO_DEADLINE_MS,
+  [CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_GROUP_LIST]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_GROUP_CREATE]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_GROUP_UPDATE]: OPERATION_LIMIT_MS,
@@ -148,7 +149,7 @@ export function vaultImportProbeTimeoutMs(params: {
     : NO_DEADLINE_MS;
 }
 
-/** An apply that copies a phone's private data folder into the folder it selects is a job. */
+/** An apply that copies a phone's private data folder into the one it opens is a job. */
 export function dataFolderApplyTimeoutMs(params: { adoptPrivateRoot?: boolean }): number {
   return params.adoptPrivateRoot ? NO_DEADLINE_MS : OPERATION_LIMIT_MS;
 }

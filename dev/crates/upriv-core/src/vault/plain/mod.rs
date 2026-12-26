@@ -10,8 +10,7 @@
 //! closing pass and removes the files without overwriting them; what other apps
 //! changed since the last pass is lost.
 //!
-//! Open order: the vault's unlocked folder chain is walked, each place
-//! checked, the folder recorded in `state.json`, made and marked, then
+//! Open order: the vault's unlocked folders are walked, each place checked, the folder recorded in `state.json`, made and marked, then
 //! filled. A place that fails before the first byte hands over to the next;
 //! one that fails after it is wiped first, and hands over only when that
 //! wipe finishes.
@@ -41,13 +40,15 @@ use self::sweep::Visit;
 use self::sync::Synced;
 use crate::config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
-use crate::folder_list::{fail_over, Failover, Switch, Try};
-use crate::folder_probe::FolderState;
+use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::folder_list::{first_that_works, Switch, Try, Walk};
+use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{is_vault_closing_at, with_open_session, Job};
 use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
+use crate::vault::unlocked_folder::{make_place, note_place_in_use};
 
 pub(crate) use dest::{plain_destination, preview_place};
 pub(crate) use leftover::{
@@ -258,26 +259,15 @@ pub(crate) fn require_known_device() -> Result<()> {
 }
 
 /// Before the unlock of a vault whose copy says plain text: an unknown
-/// device, nothing selected, or no place of the chain that can take the
-/// folder stops the open before the key is derived. A leftover folder is
+/// device, lists that name no folder, or no place that can take the folder
+/// stops the open before the key is derived. A leftover folder is
 /// checked for every open, whatever the mode ([`ensure_no_leftover`]).
 pub(crate) fn check_before_unlock(
     root: &DataFolder,
     vault_id: &str,
     config: &VaultConfig,
 ) -> Result<()> {
-    require_known_device()?;
-    let places = dest::places(root, config)?;
-    let display_name = config.vault.display_name.as_str();
-    match fail_over(&places.selected, &places.chain, |place| {
-        dest::try_place(root, vault_id, place, display_name, false)
-    }) {
-        Failover::Kept(_) | Failover::Switched { .. } => Ok(()),
-        Failover::Stopped(error) => Err(error),
-        Failover::Unavailable(_) => Err(UprivError::UnlockedFolderUnavailable(
-            places.selected.container(root.root()),
-        )),
-    }
+    dest::preview_place(root, vault_id, config).map(|_| ())
 }
 
 /// What the store gives a fill: its size and helper names.
@@ -287,10 +277,10 @@ struct FillPlan {
     helpers: Vec<String>,
 }
 
-/// Fill the folder of a vault that was just unlocked: the first place of its
-/// unlocked folder chain that takes it. Returns the switches made when the
-/// selected place failed, saved in the lists (the caller holds the vault's
-/// directory lock).
+/// Fill the folder of a vault that was just unlocked: the first of its
+/// unlocked folders that takes it. Returns what the person is told when that
+/// is not the one used last time. The caller holds the vault's directory
+/// lock.
 ///
 /// On failure, or a stop of `job`, the caller drops the session. What was
 /// written is wiped first; when that wipe falls short, the record stays and
@@ -300,10 +290,10 @@ pub(crate) fn activate(
     vault_id: &str,
     vault_dir: &Path,
     job: &Job,
-) -> Result<Vec<Switch>> {
+) -> Result<Option<Switch>> {
     require_known_device()?;
     let config = load_vault_config(vault_dir)?;
-    let places = dest::places(root, &config)?;
+    let chain = dest::places(root, &config)?;
     let whole = config.storage.plain_files == VaultPlainFiles::Whole;
     let (bytes, helpers) = with_open_session(vault_dir, |session| {
         // Chosen files are checked as they are sent.
@@ -320,57 +310,47 @@ pub(crate) fn activate(
         helpers,
     };
     let display_name = config.vault.display_name.as_str();
-    let outcome = fail_over(&places.selected, &places.chain, |place| {
+    let walk = first_that_works(&chain, |place| {
         if job.is_stopped() {
             return Try::Stop(UprivError::JobStopped);
         }
-        // Never fail over into a destination not yet sealed in `VaultIndex`.
+        let dest = match dest::try_place(root, vault_id, &chain, place, display_name) {
+            Try::Works(dest) => dest,
+            Try::Fails(state) => return Try::Fails(state),
+            Try::Stop(error) => return Try::Stop(error),
+        };
+        // Never fill a destination not yet sealed in `VaultIndex`.
         let trusted = with_open_session(vault_dir, |session| {
             Ok(super::unlocked_trust::is_plain_place_trusted(
                 root,
                 &session.index,
-                place,
+                &dest.place,
             ))
         })
         .unwrap_or(false);
         if !trusted {
             return Try::Fails(FolderState::Refused);
         }
-        match dest::try_place(root, vault_id, place, display_name, true) {
-            Try::Works(dest) => fill_place(root, vault_id, vault_dir, &dest, &plan, job),
+        let state = make_place(root, &dest.place, FOLDER_SWITCH_CHECK_LIMIT);
+        if !state.is_ok() {
+            return Try::Fails(state);
+        }
+        match fill_place(root, vault_id, vault_dir, &dest, &plan, job) {
+            Try::Works(()) => Try::Works(dest.place),
             Try::Fails(state) => Try::Fails(state),
             Try::Stop(error) => Try::Stop(error),
         }
     });
-    let device = crate::device::this_device();
-    match outcome {
-        Failover::Kept(()) => Ok(Vec::new()),
-        Failover::Switched { link, reason, .. } => {
-            let taking = crate::folder_list::unlocked::selections_taking(
-                &places.app,
-                &config.unlocked_folder,
-                device,
-                link,
-            );
-            let mut switches = crate::folder_list::unlocked::switches(
-                &places.app,
-                &config.unlocked_folder,
-                device,
-                vault_id,
-                taking,
-                reason,
-            );
-            let saved = crate::config::list_saves::save_unlocked_switch(root, vault_dir, taking);
-            for switch in &mut switches {
-                switch.saved = saved;
-                switch.log();
-            }
-            Ok(switches)
-        }
-        Failover::Stopped(error) => Err(error),
-        Failover::Unavailable(_) => Err(UprivError::UnlockedFolderUnavailable(
-            places.selected.container(root.root()),
+    match walk {
+        Walk::Works {
+            value: place,
+            skipped,
+            ..
+        } => Ok(note_place_in_use(
+            root, vault_id, vault_dir, &chain, &place, skipped,
         )),
+        Walk::Stopped(error) => Err(error),
+        Walk::Unavailable(_) => Err(dest::unavailable(root, &chain)),
     }
 }
 
@@ -406,7 +386,7 @@ fn fill_place(
         Err(UprivError::Io(error)) => return Try::Fails(FolderState::of_io(&error)),
         Err(error) => return Try::Stop(error),
     };
-    let unlocked_id = match crate::folder_list::unlocked::container_id(&dest.container(root)) {
+    let unlocked_id = match folder_id(&dest.container(root), IdFile::Unlocked) {
         Ok(Some(id)) => id,
         Ok(None) => return Try::Fails(FolderState::Missing),
         Err(error) => return Try::Fails(FolderState::of_failure(&error)),

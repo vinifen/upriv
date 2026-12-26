@@ -1,4 +1,4 @@
-import { parseFolderState, parseSwitches } from "../folder-lists";
+import { parseFolderState, parseSkipped } from "../folder-lists";
 import { parseFolderClass } from "../vault-plain/parse";
 import type { UnlockedDestination } from "./types";
 
@@ -16,7 +16,7 @@ export function parseUnlockedDestination(raw: unknown): UnlockedDestination | nu
         outcome: "folder",
         path: body.path,
         class: parseFolderClass(body.class),
-        switches: parseSwitches(body.switches),
+        skipped: parseSkipped(body.skipped),
       };
     case "unavailable":
       if (typeof body.path !== "string") return null;

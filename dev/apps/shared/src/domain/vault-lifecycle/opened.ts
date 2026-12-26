@@ -1,5 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
-import { parseSwitches, type FolderSwitch } from "../folder-lists";
+import { parseSwitch, type FolderSwitch } from "../folder-lists";
 import { parseFolderClass, type PlainFolderClass } from "../vault-plain";
 
 /**
@@ -18,8 +18,8 @@ export interface UnlockedFolderConfirm {
 
 /** What an open did beyond the unlock (core `VaultOpened`). */
 export interface VaultOpened {
-  /** The unlocked folder selections a plain-text open switched. */
-  switches: FolderSwitch[];
+  /** A plain-text vault's files are in another folder than last time. */
+  switched: FolderSwitch | null;
   storageReset: StorageReset | null;
   /**
    * The vault's import had been cut off, and this unlock kept what got in:
@@ -48,7 +48,7 @@ export function parseVaultOpened(raw: unknown): VaultOpened {
   const body = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
   const reset = body.storageReset;
   return {
-    switches: parseSwitches(body.switches),
+    switched: parseSwitch(body.switched),
     storageReset: reset === "saved" || reset === "unsaved" ? reset : null,
     importKept: body.importKept === true,
     unlockedFolderConfirm: parseUnlockedFolderConfirm(body.unlockedFolderConfirm),

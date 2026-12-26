@@ -155,6 +155,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "data_folder_list" => data_folder_ops::list(),
         "data_folder_apply" => data_folder_ops::apply(req.params),
         "data_folder_search" => data_folder_ops::search(req.params),
+        "data_folder_returned" => data_folder_ops::returned(),
         "log_list" => log_list(),
         "log_get" => log_get(req.params),
         "log_delete" => log_delete(req.params),
@@ -331,12 +332,17 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
         binary_dir,
     };
     match resolve_data_folder(options) {
-        Ok(ResolveDataFolder::Found { root, source }) => {
+        Ok(ResolveDataFolder::Found {
+            root,
+            source,
+            place,
+        }) => {
             let root_path = match path_utf8(root.root()) {
                 Ok(p) => p,
                 Err(response) => return response,
             };
             let source = source.as_str();
+            let switch = place.as_ref().and_then(upriv_core::enter_choice);
             upriv_core::config::enter_data_folder(&root, false);
             log_app_started("data_folder_resolve");
             log_data_folder_ready(source);
@@ -350,6 +356,8 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "status": "found",
                 "rootPath": root_path,
                 "source": source,
+                "switch": switch,
+                "awaiting": upriv_core::waits_for_data_folder(),
                 "fileNotices": file_notices(),
                 "tooNew": too_new(Some(root.root())),
             })))
@@ -364,10 +372,10 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "tooNew": too_new(None),
             })))
         }
-        Ok(ResolveDataFolder::SelectedFailed { place, reason }) => {
+        Ok(ResolveDataFolder::ChoiceFailed { place, reason }) => {
             let ended = leave_lost_data_folder();
             ok(with_relocate_notice(json!({
-                "status": "selected_failed",
+                "status": "choice_failed",
                 "choice": place.choice_name(),
                 "reason": reason,
                 "ended": ended,
@@ -407,7 +415,7 @@ fn leave_no_data_folder() {
     reset_data_folder_ready();
 }
 
-/// The selected choice holds no data folder that answers: the one in use,
+/// The choice to open holds no data folder that answers: the one in use,
 /// if any, is lost, and every vault still open in it ends. Returns the names
 /// of the vaults that ended with it.
 fn leave_lost_data_folder() -> Vec<String> {
@@ -1353,7 +1361,7 @@ pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Val
         "backupFailed": outcome.backup_failed,
         "backupStopped": outcome.backup_stopped,
         "backupFailure": outcome.backup_failure,
-        "backupSwitches": outcome.backup_switches,
+        "backupSwitched": outcome.backup_switched,
         "backupReason": outcome.backup_reason,
         "backupFolder": outcome.backup_folder,
         "backupKept": outcome.backup_kept,
@@ -2347,6 +2355,7 @@ mod contract_tests {
         "data_folder_list",
         "data_folder_apply",
         "data_folder_search",
+        "data_folder_returned",
         "log_list",
         "log_get",
         "log_delete",

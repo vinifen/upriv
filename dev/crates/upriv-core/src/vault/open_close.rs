@@ -124,8 +124,9 @@ fn vault_dir_or_not_found(root: &DataFolder, vault_id: &str) -> Result<std::path
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultOpened {
-    /// Selections a plain-text vault's open switched because a folder failed.
-    pub switches: Vec<Switch>,
+    /// Set when a plain-text vault's files went to another folder than the last
+    /// time.
+    pub switched: Option<Switch>,
     /// The sealed storage value and its copy disagreed: the vault opened
     /// encrypted with no unlocked folder, and both values went back to the
     /// default ([`StorageReset`]).
@@ -454,7 +455,7 @@ fn open_unlocked_session(
                     })?;
                     if trusted {
                         match super::plain::activate(root, vault_id, &vault_dir, job) {
-                            Ok(switches) => opened.switches = switches,
+                            Ok(switched) => opened.switched = switched,
                             Err(error) => {
                                 drop_unfinished_session(root, vault_id, &vault_dir);
                                 return Err(error);
@@ -560,8 +561,8 @@ pub struct CloseVaultOutcome {
     pub backup_stopped: bool,
     /// `disk_full`, `permission`, or `other` when the close backup was not written.
     pub backup_failure: Option<&'static str>,
-    /// Selections the close backup switched because a backup folder failed.
-    pub backup_switches: Vec<Switch>,
+    /// The backup went to another folder than the last one ([`Switch`]).
+    pub backup_switched: Option<Switch>,
     /// Why a vault whose files did not change still got a zip, so the person
     /// is told; `None` for a zip of changed files, a first one, or none.
     pub backup_reason: Option<CloseBackupReason>,
@@ -640,7 +641,7 @@ struct BackupDue {
 struct CloseBackupReport {
     stopped: bool,
     failure: Option<&'static str>,
-    switches: Vec<Switch>,
+    switched: Option<Switch>,
     /// Why files that did not change got a zip.
     reason: Option<CloseBackupReason>,
     /// The folder the zip went to.
@@ -674,6 +675,7 @@ fn close_backup_need(
     vault_id: &str,
     vault_dir: &Path,
     due: &BackupDue,
+    stopped: &dyn Fn() -> bool,
 ) -> CloseBackupNeed {
     if due.forced || !due.skip_unchanged {
         return CloseBackupNeed::Write(None);
@@ -690,7 +692,7 @@ fn close_backup_need(
             .map(String::as_str)
             .collect(),
     };
-    let zips = ZipsOfTree::of(root, vault_id, vault_dir, &saved, &sealed);
+    let zips = ZipsOfTree::of(root, vault_id, vault_dir, &saved, &sealed, stopped);
     let Some(device) = saved
         .this_device_record()
         .filter(|record| record.index_hash.as_ref() == Some(&due.tree))
@@ -701,7 +703,9 @@ fn close_backup_need(
             CloseBackupNeed::Write(None)
         };
     };
-    if !due.keep_current || zips.kept_in_use() {
+    // A drive that is back takes the zip its stand-in has.
+    let due_here = due.keep_current || zips.back;
+    if !due_here || zips.kept_in_use() || zips.away {
         return CloseBackupNeed::Skip;
     }
     CloseBackupNeed::Write(Some(if zips.recorded_in_use() {
@@ -736,7 +740,11 @@ fn write_close_backup(
     if closing.backup_job().backup_skipped() {
         return CloseBackupReport::default();
     }
-    let CloseBackupNeed::Write(reason) = close_backup_need(root, vault_id, vault_dir, &due) else {
+    let job = closing.backup_job();
+    let stopped = || job.is_stopped() || job.backup_skipped();
+    let CloseBackupNeed::Write(reason) =
+        close_backup_need(root, vault_id, vault_dir, &due, &stopped)
+    else {
         return CloseBackupReport::default();
     };
     let config = match config {
@@ -759,7 +767,7 @@ fn write_close_backup(
                 .path
                 .parent()
                 .map(|folder| folder.to_string_lossy().into_owned()),
-            switches: written.switches,
+            switched: written.switched,
             reason,
             kept: written.kept,
         },
@@ -1020,7 +1028,8 @@ fn close_vault_inner(
             .and_then(Path::parent)
             .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
         {
-            // `upriv-unlocked` goes with its last vault folder.
+            // `upriv-unlocked` goes with its last vault folder when no row
+            // leads to it.
             super::release_unlocked_container(root, container);
         }
         let _ = mark_session_open(root, vault_id, None);
@@ -1336,7 +1345,7 @@ fn close_vault_inner(
         backup_failed: report.failure.is_some(),
         backup_stopped: report.stopped,
         backup_failure: report.failure,
-        backup_switches: report.switches,
+        backup_switched: report.switched,
         backup_reason: report.reason,
         backup_folder: report.folder,
         backup_kept: report.kept,

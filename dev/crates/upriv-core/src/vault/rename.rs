@@ -18,6 +18,8 @@ use crate::session::{
     with_vault_dir_lock, with_vault_dir_locks, with_vault_registry_lock,
 };
 
+use super::backup::MovedBackups;
+use super::backup_folder::remove_idle_containers;
 use super::persistence::{load_vault_persistence, save_vault_persistence, VaultPersistence};
 
 /// Result of [`rename_vault`].
@@ -122,18 +124,6 @@ pub(super) fn patch_last_opened(root: &DataFolder, old_id: &str, new_id: &str) -
     Ok(true)
 }
 
-/// Move the vault's backups beside `.upriv`, `upriv-backups/<old>`, to
-/// `upriv-backups/<new>`, which no folder holds: its id was free of them.
-/// Whether there was one to move.
-fn move_backups_folder(root: &DataFolder, old_id: &str, new_id: &str) -> Result<bool> {
-    let from = root.backups_dir(old_id)?;
-    if !from.host_is_dir() {
-        return Ok(false);
-    }
-    crate::host_fs::rename_no_replace(&from, &root.backups_dir(new_id)?)?;
-    Ok(true)
-}
-
 fn rollback_error(old_dir: &Path, parts: Vec<String>) -> UprivError {
     UprivError::VaultStoreInvalid {
         path: old_dir.to_path_buf(),
@@ -149,8 +139,9 @@ struct RenameRollback<'a> {
     new_dir: &'a Path,
     prior_config: &'a VaultConfig,
     prior_persistence: &'a Option<VaultPersistence>,
-    /// `upriv-backups/<old>` went to `upriv-backups/<new>`.
-    backups_moved: bool,
+    /// The backups that went from `upriv-backups/<old>` to
+    /// `upriv-backups/<new>`.
+    backups: Option<MovedBackups>,
     groups_remapped: bool,
     last_opened_patched: bool,
 }
@@ -165,7 +156,7 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
         new_dir,
         prior_config,
         prior_persistence,
-        backups_moved,
+        backups,
         groups_remapped,
         last_opened_patched,
     } = ctx;
@@ -180,14 +171,8 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
             errors.push(format!("groups: {error}"));
         }
     }
-    if backups_moved {
-        let moved = crate::host_fs::rename_no_replace(
-            &root.backups_dir(new_id)?,
-            &root.backups_dir(old_id)?,
-        );
-        if let Err(error) = moved {
-            errors.push(format!("backups: {error}"));
-        }
+    if let Some(Err(error)) = backups.map(MovedBackups::undo) {
+        errors.push(format!("backups: {error}"));
     }
     if new_dir.host_is_dir() {
         if let Err(error) = save_vault_config(new_dir, prior_config) {
@@ -221,6 +206,10 @@ fn combine_migrate_and_rollback(
 }
 
 /// Rename a closed vault's display name; migrate folder/`id` when the slug changes.
+///
+/// Its folder in a backup row keeps the id it was made with while the vault
+/// has a backup recorded outside the data folder. With none there, the
+/// next backup makes one under the new id.
 pub fn rename_vault(
     root: &DataFolder,
     old_id: &str,
@@ -251,7 +240,7 @@ pub fn rename_vault(
             return Err(UprivError::VaultAlreadyExists(new_dir));
         }
 
-        with_vault_dir_locks(&old_dir, &new_dir, || {
+        let idle = with_vault_dir_locks(&old_dir, &new_dir, || {
             refuse_if_busy(&old_dir)?;
             let prior_config = load_vault_config(&old_dir)?;
             if prior_config.vault.id.trim() != old_id {
@@ -270,6 +259,16 @@ pub fn rename_vault(
             let mut next_config = prior_config.clone();
             next_config.vault.id = new_id.clone();
             next_config.vault.display_name = display_name.clone();
+            let folder_id = prior_persistence
+                .as_ref()
+                .and_then(|saved| saved.backup_folder_id.clone())
+                .unwrap_or_else(|| old_id.to_string());
+            let outside = prior_persistence
+                .as_ref()
+                .is_some_and(|saved| !saved.backup_folders.is_empty());
+            if !outside {
+                next_config.backup.devices.forget_row_ids();
+            }
 
             match crate::host_fs::rename(&old_dir, &new_dir) {
                 Ok(()) => {}
@@ -279,16 +278,20 @@ pub fn rename_vault(
                 Err(error) => return Err(error.into()),
             }
 
-            let mut backups_moved = false;
+            let mut backups = None;
             let mut groups_remapped = false;
             let mut last_opened_patched = false;
             let migrated: Result<()> = (|| {
-                backups_moved = move_backups_folder(root, old_id, &new_id)?;
+                let (from, to) = (root.backups_dir(old_id)?, root.backups_dir(&new_id)?);
+                backups = Some(MovedBackups::follow(&new_dir, &from, &to)?);
                 maybe_fail("after_backups")?;
                 save_vault_config(&new_dir, &next_config)?;
                 if let Some(mut persistence) = prior_persistence.clone() {
                     persistence.vault_id = new_id.clone();
                     persistence.display_name = display_name.clone();
+                    if !outside {
+                        persistence.backup_folder_id = None;
+                    }
                     save_vault_persistence(&new_dir, &persistence)?;
                 } else if let Some(mut persistence) = load_vault_persistence(&new_dir)? {
                     persistence.vault_id = new_id.clone();
@@ -311,7 +314,7 @@ pub fn rename_vault(
                     new_dir: &new_dir,
                     prior_config: &prior_config,
                     prior_persistence: &prior_persistence,
-                    backups_moved,
+                    backups,
                     groups_remapped,
                     last_opened_patched,
                 }) {
@@ -321,8 +324,11 @@ pub fn rename_vault(
             }
             super::persistence::move_skipped_hash(&old_dir, &new_dir);
             log_vault_renamed(old_id, &new_id, &prior_display, &display_name);
-            Ok(())
+            Ok((!outside).then_some((prior_config.backup.devices, folder_id)))
         })?;
+        if let Some((rows, folder_id)) = idle {
+            remove_idle_containers(&rows, &folder_id);
+        }
 
         Ok(VaultRenameResult {
             previous_id: old_id.to_string(),
@@ -496,6 +502,80 @@ mode = "encrypted"
         );
     }
 
+    /// `upriv-backups/<id>/` can hold the backups of another vault of the same
+    /// id: a row of another data folder that leads here, or files put there
+    /// by hand. A rename takes only this vault's.
+    #[test]
+    fn a_rename_leaves_another_vaults_backups_under_the_old_id() {
+        let close_notes = |root: &DataFolder| {
+            create_vault(
+                root,
+                sample_config("notes", "Notes"),
+                b"pass-word-ok",
+                FAST_KDF,
+            )
+            .unwrap();
+            open_vault(root, "notes", b"pass-word-ok").unwrap();
+            close_vault(root, "notes").unwrap();
+            let listed = crate::vault::list_backups(root, "notes").unwrap();
+            listed[0].path.clone()
+        };
+        let (_a, other) = data_folder_with(&[]);
+        let theirs = close_notes(&other);
+        let (_b, root) = data_folder_with(&[]);
+        let ours = close_notes(&root);
+        let old = root.backups_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(old.join("saves")).unwrap();
+        crate::host_fs::copy(&ours, old.join("saves/Ours.zip")).unwrap();
+        crate::host_fs::copy(&theirs, old.join("Theirs.zip")).unwrap();
+
+        set_rename_fail_at(Some("after_backups"));
+        assert!(rename_vault(&root, "notes", "Work").is_err());
+        assert!(ours.host_is_file() && old.join("saves/Ours.zip").host_is_file());
+        assert!(!root.backups_dir("work").unwrap().host_exists());
+
+        rename_vault(&root, "notes", "Work").unwrap();
+        let new = root.backups_dir("work").unwrap();
+        assert!(new.join(ours.file_name().unwrap()).host_is_file());
+        assert!(new.join("saves/Ours.zip").host_is_file());
+        let left = crate::host_fs::read_dir(&old).unwrap();
+        let left: Vec<_> = left.flatten().map(|entry| entry.file_name()).collect();
+        assert_eq!(left, ["Theirs.zip"]);
+        assert_eq!(crate::vault::list_backups(&root, "work").unwrap().len(), 2);
+    }
+
+    /// A vault keeps the folder of its own row through a rename while its
+    /// backups are there. With none, the empty folder goes and the next
+    /// backup makes one under the new id.
+    #[test]
+    fn a_row_folder_keeps_its_name_only_while_it_holds_backups() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = data_folder_with(&[]);
+        let mut config = sample_config("notes", "Notes");
+        crate::test_support::backup_rows(&mut config, &[drive.path()]);
+        config.backup.skip_unchanged = false;
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let close = |id: &str| {
+            open_vault(&root, id, b"pass-word-ok").unwrap();
+            let closed = close_vault(&root, id).unwrap();
+            assert_eq!(closed.backup_switched, None);
+            closed.backup_folder.unwrap()
+        };
+        let first = drive.path().join("upriv-notes-backups");
+        assert_eq!(close("notes"), first.display().to_string());
+        rename_vault(&root, "notes", "Work").unwrap();
+        assert_eq!(close("work"), first.display().to_string());
+
+        let listed = crate::vault::list_backups(&root, "work").unwrap();
+        let keys: Vec<String> = listed.into_iter().map(|entry| entry.key).collect();
+        let job = crate::test_support::test_job_id();
+        crate::vault::delete_backups(&root, "work", &keys, false, &job).unwrap();
+        rename_vault(&root, "work", "Travel").unwrap();
+        assert!(!first.host_exists());
+        let next = drive.path().join("upriv-travel-backups");
+        assert_eq!(close("travel"), next.display().to_string());
+    }
+
     #[test]
     fn a_new_id_skips_backups_another_vault_left() {
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
@@ -631,7 +711,7 @@ mode = "encrypted"
             new_dir: &new_dir,
             prior_config: &prior,
             prior_persistence: &None,
-            backups_moved: false,
+            backups: None,
             groups_remapped: false,
             last_opened_patched: false,
         })

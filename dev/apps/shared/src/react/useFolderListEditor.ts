@@ -1,0 +1,207 @@
+import { useEffect, useState } from "react";
+import {
+  addOptional,
+  addRow,
+  displayChoices,
+  groupHere,
+  hasOtherDevices,
+  moveChoice,
+  putFirst,
+  removeOptional,
+  removeRow,
+  restoreRow,
+  rowProblems,
+  rowUnsaved,
+  startOver,
+  updateRow,
+  type Choice,
+  type DeviceGroups,
+  type FolderListPolicy,
+  type FolderRow,
+  type HereDevice,
+  type LandsAt,
+  type RowProblem,
+} from "../domain";
+
+export interface UseFolderListEditorOptions<F extends string> {
+  policy: FolderListPolicy<F>;
+  /** The draft. */
+  groups: DeviceGroups<F>;
+  /** As loaded: a row loaded as it is keeps its path unchecked. */
+  saved: DeviceGroups<F>;
+  /** The current device; `null` while it has no ID, and its folders cannot change. */
+  here: HereDevice | null;
+  /** Folders of this device's fixed choices, which no row may repeat. */
+  fixedFolders?: readonly string[];
+  /** The folder a row's path opens, for the repeats (the data folder list's landing). */
+  landsAt?: LandsAt;
+  /** Nothing in this device's group changes now. */
+  locked: boolean;
+  /** An open vault keeps the row in the list, with its path, until it closes. */
+  rowInUse?: (row: FolderRow) => boolean;
+  /** Why a row cannot be edited, moved, or removed now; `null` when it can. */
+  rowEditBlocked?: (row: FolderRow) => string | null;
+  /** A choice that cannot go first now (marked for deletion). */
+  choiceDisabled?: (choice: Choice<F>) => boolean;
+  /** A row whose removal asks first, and the question. */
+  confirmRemove?: (row: FolderRow) => string | null;
+  /** The caller shows a panel of its own in a card: the list's own closes. */
+  otherPanelOpen: boolean;
+  /** The list's own panel opens, so the caller's closes. */
+  onPanelOpen?: () => void;
+  onChange: (groups: DeviceGroups<F>) => void;
+}
+
+/** One choice of this device, as its card shows it. */
+export interface FolderListCard<F extends string> {
+  choice: Choice<F>;
+  /** The row it names; `null` for a fixed choice. */
+  row: FolderRow | null;
+  /** A saved row the draft took off: it goes with Save, and Undo brings it back. */
+  removed: boolean;
+  /** Its place in the order, from 1; `null` for a removed row. */
+  place: number | null;
+  first: boolean;
+  last: boolean;
+  /** Why core would refuse the row; `null` when it would not. */
+  problem: RowProblem | null;
+  /** A save would write the row. */
+  unsaved: boolean;
+  held: boolean;
+  blocked: string | null;
+  /** Save lets Upriv make a new folder in the row's. */
+  startsOver: boolean;
+  /** Use always may put it first. */
+  canLead: boolean;
+}
+
+/** The list's own panel in a row's card: its fields, or the question of its removal. */
+interface RowPanel {
+  kind: "edit" | "remove";
+  number: number;
+}
+
+/**
+ * This device's group of one folder list as its cards show and edit it, the
+ * same on desktop and phone. Every edit goes to the draft at once, and the
+ * window's own Save, Apply, or Continue writes it.
+ */
+export function useFolderListEditor<F extends string>({
+  policy,
+  groups,
+  saved,
+  here,
+  fixedFolders = [],
+  landsAt,
+  locked,
+  rowInUse,
+  rowEditBlocked,
+  choiceDisabled,
+  confirmRemove,
+  otherPanelOpen,
+  onPanelOpen,
+  onChange,
+}: UseFolderListEditorOptions<F>) {
+  const [panel, setPanel] = useState<RowPanel | null>(null);
+  const hereId = here?.id ?? null;
+  const savedHere = hereId ? saved[hereId] : undefined;
+  const group = here ? groupHere(groups, here, policy) : null;
+
+  useEffect(() => {
+    if (otherPanelOpen) setPanel(null);
+  }, [otherPanelOpen]);
+
+  const problems = group
+    ? rowProblems(savedHere, group, policy, fixedFolders, landsAt)
+    : new Map<number, RowProblem>();
+  const order = group?.order ?? policy.fixed.filter((choice) => choice !== policy.optional);
+  const cards = displayChoices(savedHere, { order, rows: group?.rows ?? [] }).map(
+    ({ choice, row, removed }): FolderListCard<F> => {
+      const place = removed ? null : order.indexOf(choice) + 1;
+      const blocked = row ? (rowEditBlocked?.(row) ?? null) : null;
+      return {
+        choice,
+        row,
+        removed,
+        place,
+        first: place === 1,
+        last: place === order.length,
+        problem: row && !removed ? (problems.get(row.number) ?? null) : null,
+        unsaved: row !== null && !removed && rowUnsaved(savedHere, row),
+        held: row !== null && (rowInUse?.(row) ?? false),
+        blocked,
+        startsOver: row !== null && (group?.start_over?.includes(row.number) ?? false),
+        canLead: !locked && blocked === null && !(choiceDisabled?.(choice) ?? false),
+      };
+    },
+  );
+
+  const openPanel = (next: RowPanel) => {
+    setPanel(next);
+    onPanelOpen?.();
+  };
+  const isOpen = (kind: RowPanel["kind"], number: number) =>
+    panel?.kind === kind && panel.number === number;
+  const closePanelOf = (number: number) =>
+    setPanel((current) => (current?.number === number ? null : current));
+
+  const remove = (row: FolderRow) => {
+    if (!hereId) return;
+    closePanelOf(row.number);
+    onChange(removeRow(groups, hereId, row.number, policy));
+  };
+
+  return {
+    cards,
+    /** The list's optional fixed choice while it is not in the order. */
+    unlisted:
+      policy.optional !== undefined && !order.includes(policy.optional) ? policy.optional : null,
+    /** Another device has a group in the list, saved or in the draft. */
+    showDevices: hasOtherDevices({ ...saved, ...groups }, hereId),
+    isEditing: (number: number) => isOpen("edit", number),
+    isAsking: (number: number) => isOpen("remove", number),
+    toggleEdit: (number: number) => {
+      if (isOpen("edit", number)) setPanel(null);
+      else openPanel({ kind: "edit", number });
+    },
+    cancelRemove: () => setPanel(null),
+    /** A new row, first in the order. `edit` opens its fields. */
+    add: (path: string, edit: boolean) => {
+      if (!here || locked) return;
+      const added = addRow(groups, here, policy, path);
+      onChange(added.groups);
+      if (edit) openPanel({ kind: "edit", number: added.number });
+    },
+    /** Use always. */
+    lead: (choice: Choice<F>) => {
+      if (here && !locked) onChange(putFirst(groups, here, choice, policy));
+    },
+    move: (choice: Choice<F>, by: -1 | 1) => {
+      if (here && !locked) onChange(moveChoice(groups, here, choice, by, policy));
+    },
+    /** Remove from the list, asking first when the caller has a question for the row. */
+    requestRemove: (row: FolderRow) => {
+      if (confirmRemove?.(row)) openPanel({ kind: "remove", number: row.number });
+      else remove(row);
+    },
+    remove,
+    restore: (row: FolderRow) => {
+      if (hereId) onChange(restoreRow(groups, saved, hereId, row.number, policy));
+    },
+    rename: (row: FolderRow, name: string) => {
+      if (hereId) onChange(updateRow(groups, hereId, row.number, { name }, policy));
+    },
+    setPath: (row: FolderRow, path: string) => {
+      if (hereId) onChange(updateRow(groups, hereId, row.number, { path }, policy));
+    },
+    setStartOver: (row: FolderRow, marked: boolean) => {
+      if (hereId) onChange(startOver(groups, hereId, row.number, marked, policy));
+    },
+    list: () => {
+      if (here && !locked) onChange(addOptional(groups, here, policy));
+    },
+    unlist: () => {
+      if (here && !locked) onChange(removeOptional(groups, here, policy));
+    },
+  };
+}

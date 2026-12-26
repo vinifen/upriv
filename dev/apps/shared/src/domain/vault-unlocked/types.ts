@@ -1,4 +1,4 @@
-import type { FolderState, FolderSwitch } from "../folder-lists";
+import type { FolderState, SkippedChoice } from "../folder-lists";
 import type { PlainFolderClass } from "../vault-plain";
 
 /**
@@ -9,17 +9,17 @@ import type { PlainFolderClass } from "../vault-plain";
 export type UnlockedDestination =
   /** No folder is wanted: an encrypted vault whose folder is off, or a device that mounts none. */
   | { outcome: "off" }
-  /** A folder is wanted and none is chosen on this device. */
+  /** A folder is wanted and this device's lists name none. */
   | { outcome: "unset" }
   /**
-   * The folder the walk lands on. `class` comes for plain text, whose files
-   * are written there; `switches` are the selections the unlock would hand over.
+   * The first folder of the list that works. `class` says where it
+   * physically is, and `skipped` why the first of the list is not used.
    */
   | {
       outcome: "folder";
       path: string;
       class: PlainFolderClass | null;
-      switches: FolderSwitch[];
+      skipped: SkippedChoice | null;
     }
-  /** No choice of the chain answers; `path` and `reason` are the selected folder's. */
+  /** No folder of the list works; `path` and `reason` are the first one's. */
   | { outcome: "unavailable"; path: string; reason: FolderState };

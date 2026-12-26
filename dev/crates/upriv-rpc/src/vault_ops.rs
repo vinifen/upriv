@@ -883,7 +883,7 @@ pub(super) fn vault_fs_os_path(params: Value) -> RpcResponse {
         Err(response) => return response,
     };
     // The vault row and the in-app file manager ask to show their folder
-    // actions. No OS folder is normal: the switch is off, nothing is selected,
+    // actions. No OS folder is normal: the switch is off, no folder is listed,
     // or this is a phone; the UI then offers none.
     match fs_os_path(&root, parsed.id.trim(), &parsed.path) {
         Ok(OsFolder::Path(path)) => match path_utf8(&path) {
@@ -1574,7 +1574,7 @@ pub(super) fn backup_list(params: Value) -> RpcResponse {
 }
 
 /// Zip the closed vault into `saves/` where its backups go, now. Returns the
-/// new save and the switches its folder needed, or `job_stopped` when
+/// new save, the folder it went to when that changed, or `job_stopped` when
 /// `job_stop` stopped it first.
 pub(super) fn backup_write(params: Value) -> RpcResponse {
     let parsed: BackupWriteParams = match serde_json::from_value(params) {
@@ -1588,7 +1588,7 @@ pub(super) fn backup_write(params: Value) -> RpcResponse {
     match save_backup_now(&root, parsed.id.trim(), &parsed.job) {
         Ok(saved) => ok(json!({
             "backup": saved.entry,
-            "switches": saved.switches,
+            "switched": saved.switched,
             "outsideBackups": saved.outside_backups,
         })),
         Err(error) => map_core_err(error),

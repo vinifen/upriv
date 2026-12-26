@@ -1,0 +1,72 @@
+[
+  {
+    "what": "a list with nothing in it holds its fixed choices",
+    "list": "vault_backup",
+    "rows": [],
+    "order": [],
+    "settled": ["inherit", "default_path"]
+  },
+  {
+    "what": "an optional choice has a place only when the order names it",
+    "list": "app_unlocked",
+    "rows": [],
+    "order": [],
+    "settled": []
+  },
+  {
+    "what": "an optional choice keeps the place the order gives it",
+    "list": "app_unlocked",
+    "rows": [1, 2],
+    "order": [2, "beside_data_folder", 1],
+    "settled": [2, "beside_data_folder", 1]
+  },
+  {
+    "what": "rows with no order come first, as they are",
+    "list": "app_backup",
+    "rows": [2, 1],
+    "order": [],
+    "settled": [2, 1, "default_path"]
+  },
+  {
+    "what": "a fixed choice may come before the rows",
+    "list": "data_folder",
+    "rows": [1, 2],
+    "order": ["default", 2, 1],
+    "settled": ["default", 2, 1]
+  },
+  {
+    "what": "a row the order does not name comes after the last row it names",
+    "list": "vault_backup",
+    "rows": [1, 2, 3],
+    "order": [2, "inherit", 1, "default_path"],
+    "settled": [2, "inherit", 1, 3, "default_path"]
+  },
+  {
+    "what": "rows come first when the order names none",
+    "list": "app_backup",
+    "rows": [1, 2],
+    "order": ["default_path"],
+    "settled": [1, 2, "default_path"]
+  },
+  {
+    "what": "a row that is gone leaves the order",
+    "list": "app_backup",
+    "rows": [2],
+    "order": [1, 2, "default_path"],
+    "settled": [2, "default_path"]
+  },
+  {
+    "what": "a choice named twice keeps its first place",
+    "list": "vault_unlocked",
+    "rows": [1],
+    "order": ["inherit", 1, "inherit", 1],
+    "settled": ["inherit", 1]
+  },
+  {
+    "what": "fixed choices the order leaves out come last, in the list's own order",
+    "list": "vault_backup",
+    "rows": [1],
+    "order": [1],
+    "settled": [1, "inherit", "default_path"]
+  }
+]

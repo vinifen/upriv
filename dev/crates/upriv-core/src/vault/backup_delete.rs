@@ -34,6 +34,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
+use crate::folder_list::ListedRow;
 use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
@@ -42,7 +43,7 @@ use crate::session::{ensure_backups_not_read, ensure_data_folder_idle, Job, JobK
 
 use super::backup::{
     key_dir, locate_backup_zip, parse_backup_key, record_gone, record_places, set_aside_name,
-    sync_dir, with_backups_settled, BackupKey, IN_USE_KEY, SAVES_DIR,
+    sync_dir, with_backups_settled, BackupKey, SAVES_DIR,
 };
 use super::backup_folder::check_readable;
 use super::erase::{DeleteMode, Eraser, Reach};
@@ -253,12 +254,12 @@ fn resolve(
 
 /// Step 2, in the one write of `persistence.json` it makes: record every new
 /// zip of `targets` in `persistence` and take it off the list of zips Upriv
-/// wrote. A record whose folder is `use` gets the folder in use's reference.
+/// wrote. A record whose folder is a row's gets a reference to that folder.
 pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [Target]) {
     for target in targets.iter_mut().filter(|target| target.new) {
         let record = &mut target.record;
-        if record.folder == IN_USE_KEY {
-            record.folder = persistence.folder_ref_for(&target.base.to_string_lossy());
+        if ListedRow::is_key(&record.folder) {
+            record.folder = persistence.folder_ref_for(&target.base, None);
         }
         // The list of written zips names a zip by its folder, in it or in its
         // `saves/`.
@@ -956,11 +957,8 @@ mod tests {
         assert!(records(&root).is_empty());
         assert!(deleting_rows(&root).is_empty());
         let away = tmp.path().join("away").join("upriv-notes-backups");
-        assert_eq!(
-            crate::host_fs::read_dir(&away).unwrap().count(),
-            1,
-            "the set-aside file stays"
-        );
+        let name = written.path.file_name().unwrap().to_str().unwrap();
+        assert!(away.join(set_aside_name(name)).host_is_file());
     }
 
     #[test]
@@ -982,7 +980,7 @@ mod tests {
             .into_iter()
             .find(|section| section.path == dir)
             .unwrap();
-        assert_eq!(in_use.folder, IN_USE_KEY);
+        assert_eq!(in_use.folder, "vault-1");
         let use_key = in_use.entries[0].key.clone();
 
         cut_short(
@@ -992,7 +990,7 @@ mod tests {
         );
         let recorded = records(&root);
         assert_eq!(recorded.len(), 1);
-        assert_ne!(recorded[0].folder, IN_USE_KEY);
+        assert_ne!(recorded[0].folder, in_use.folder);
         let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
             .unwrap()
             .unwrap();

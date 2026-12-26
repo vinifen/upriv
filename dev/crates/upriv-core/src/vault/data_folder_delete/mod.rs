@@ -36,7 +36,8 @@
 //! 7. Once `left` is empty, `deleting.json` and `.upriv` are removed (through
 //!    a `.upriv` link its contents go and the link goes, leaving the target
 //!    folder empty). Then, each only when it is Upriv's and empty: the
-//!    folder's `README.md`, `upriv-unlocked` (holding only its ID file), each
+//!    folder's `README.md`, `upriv-unlocked` (holding only its ID file; the
+//!    ones in this device's rows go too), each
 //!    vault's folder of `upriv-backups/` with its `saves/`, `upriv-backups/`,
 //!    and the folder itself when it is named Upriv. The target row leaves
 //!    `.upriv-data-folders.toml`, and an in-use folder leaves via
@@ -53,18 +54,20 @@ use serde::Serialize;
 use crate::config::app_settings::{read_settings_readonly, DeviceRegistry};
 use crate::config::tolerant::read_toml_readonly;
 use crate::config::vault_config::load_vault_config_readonly;
-use crate::config::{vault_config_path, vault_groups_path, VaultGroupsFile};
+use crate::config::{vault_config_path, vault_groups_path, AppSettings, VaultGroupsFile};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{DataFolderDeleteRefusal, Result, UprivError};
 use crate::folder_list::data_folder::{
     load_data_folder_list, lock_data_folder_list, save_data_folder_list, DataFolderChoice,
 };
-use crate::folder_list::unlocked::remove_container_if_empty;
-use crate::folder_list::{Selection, UNLOCKED_CONTAINER};
+use crate::folder_list::folder_id::{remove_if_only_id, IdFile};
+use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
+use crate::folder_list::{Choice, UNLOCKED_CONTAINER};
 use crate::folder_probe::{within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, VaultLock};
 use crate::logging::{clear_logging_session, log_event, reset_data_folder_ready, LogLevel};
+use crate::paths::opened::forget_opened_choice;
 use crate::paths::{app_home_dir, DataFolder, STORE_DIR_NAME};
 use crate::runtime_state::{load_runtime_state_readonly, release_recorded_mount};
 use crate::session::{record_unlock_success, with_vault_dir_lock, DataFolderJob, Job, JobKind};
@@ -498,6 +501,7 @@ fn delete_as(
         });
     }
 
+    let unlocked_containers = row_unlocked_containers(&root, settings.as_ref(), &plain_vaults);
     let plain_plan = inspect_plain_for_data_folder_delete(
         &root,
         &plain_vaults,
@@ -695,10 +699,19 @@ fn delete_as(
 
     remove_upriv_folder_leftovers(&target.folder);
 
-    // Drop this device's row from `.upriv-data-folders.toml` if its path
-    // still matches what the delete began with.
-    if let (Some(number), Some(orig_path)) = (target.row_number, target.row_path.as_deref()) {
-        remove_deleted_row(number, orig_path);
+    for container in unlocked_containers {
+        let at = container.clone();
+        within_limit(
+            &container,
+            "release",
+            FOLDER_STATUS_CHECK_LIMIT,
+            move || remove_if_only_id(&at, IdFile::Unlocked),
+        );
+    }
+
+    forget_in_list(&target);
+    if target.in_use {
+        forget_opened_choice();
     }
 
     // Leave the in-use folder before logging.
@@ -743,7 +756,7 @@ fn remove_upriv_folder_leftovers(folder: &Path) {
     if crate::paths::is_upriv_readme(&readme) {
         leave_if_failed("readme", crate::host_fs::remove_file(&readme));
     }
-    remove_container_if_empty(&folder.join(UNLOCKED_CONTAINER));
+    remove_if_only_id(&folder.join(UNLOCKED_CONTAINER), IdFile::Unlocked);
     let container = folder.join(crate::folder_list::SHARED_BACKUPS_CONTAINER);
     if matches!(
         crate::host_fs::entry_kind(&container),
@@ -820,7 +833,10 @@ fn finish_delete(
     Ok(())
 }
 
-fn remove_deleted_row(number: u32, orig_path: &str) {
+/// Take the deleted choice out of the data folder list: its row, when it still
+/// holds the path the delete began with, and the note that this device used it
+/// last.
+fn forget_in_list(target: &DataFolderTarget) {
     let Ok(home) = app_home_dir() else {
         return;
     };
@@ -832,37 +848,61 @@ fn remove_deleted_row(number: u32, orig_path: &str) {
     let Ok(mut list) = load_data_folder_list(&home) else {
         return;
     };
-    let Some(group) = list.devices.0.get_mut(device_id) else {
-        return;
+    let before = list.clone();
+    let deleted = match (target.row_number, target.row_path.as_deref()) {
+        (Some(number), Some(path)) => {
+            let Some(group) = list.devices.0.get_mut(device_id) else {
+                return;
+            };
+            let choice = Choice::Row(number);
+            if group.row(number).is_none_or(|row| row.path != path) {
+                return;
+            }
+            group.rows.retain(|row| row.number != number);
+            group.order.retain(|other| *other != choice);
+            if !group.holds_something() {
+                list.devices.0.remove(device_id);
+            }
+            choice
+        }
+        _ => Choice::Fixed(DataFolderChoice::Default),
     };
-    let Some(pos) = group
-        .rows
+    if list.last_used.get(device_id) == Some(&deleted) {
+        list.last_used.remove(device_id);
+    }
+    if list != before {
+        let _ = save_data_folder_list(&home, &list);
+    }
+}
+
+/// The `upriv-unlocked` folders of this device's rows, the app's and each
+/// vault's.
+fn row_unlocked_containers(
+    root: &DataFolder,
+    settings: Option<&AppSettings>,
+    vaults: &[PlainVaultInfo],
+) -> Vec<PathBuf> {
+    let device = this_device();
+    let app = settings.map(|settings| settings.unlocked_folders.devices.rows_here(device));
+    let own = vaults
         .iter()
-        .position(|item| item.number == number && item.path == orig_path)
-    else {
-        return;
-    };
-    group.rows.remove(pos);
-    if group.selected == Selection::Row(number) {
-        group.selected = group
-            .rows
-            .first()
-            .map(|first| Selection::Row(first.number))
-            .unwrap_or(Selection::Fixed(DataFolderChoice::Default));
-    }
-    if !group.holds_something() {
-        list.devices.0.remove(device_id);
-    }
-    let _ = save_data_folder_list(&home, &list);
+        .filter_map(|vault| vault.config.as_ref())
+        .map(|config| config.unlocked_folder.devices.rows_here(device));
+    app.into_iter()
+        .chain(own)
+        .flatten()
+        .map(|row| UnlockedPlace::AppRow(UnlockedRow::new(row.clone(), None)))
+        .map(|place| place.container(root.root()))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::folder_list::data_folder::{
-        list_path, save_data_folder_list, selected_place, DataFolderList, DataFolderPlace,
+        list_path, save_data_folder_list, DataFolderChoice, DataFolderList, DataFolderPlace,
     };
-    use crate::folder_list::{DeviceGroup, Row};
+    use crate::folder_list::DeviceGroup;
     use crate::paths::{
         content_of, initialize_data_folder, open_or_initialize_data_folder, resolve_data_folder,
         DataFolderContent, EnvGuard, ResolveDataFolder, ResolveDataFolderOptions,
@@ -926,20 +966,20 @@ mod tests {
         }
     }
 
-    fn save_rows(home: &Path, rows: Vec<Row>, selected: Selection<DataFolderChoice>) {
-        let device = this_device();
+    fn save_group(home: &Path, group: DeviceGroup<DataFolderChoice>) {
         let mut list = DataFolderList::default();
-        list.devices.0.insert(
-            device.id.clone().unwrap(),
-            DeviceGroup {
-                membership: None,
-                system: DeviceSystem::current(),
-                next_number: rows.iter().map(|r| r.number).max().unwrap_or(0) + 1,
-                rows,
-                selected,
-            },
-        );
+        list.devices.set_here(group);
         save_data_folder_list(home, &list).unwrap();
+    }
+
+    /// `folder` as this device's row 1, first in the list.
+    fn save_row(home: &Path, folder: &Path) {
+        save_group(home, DeviceGroup::with_rows(&[folder]));
+    }
+
+    fn save_row_below_default(home: &Path, folder: &Path) {
+        let first = Choice::Fixed(DataFolderChoice::Default);
+        save_group(home, DeviceGroup::with_rows(&[folder]).with_first(first));
     }
 
     fn make_vault(root: &DataFolder, id: &str, name: &str, hidden: bool) {
@@ -996,15 +1036,7 @@ mod tests {
         let second = tempfile::tempdir().unwrap();
         let select = |path: &Path| {
             initialize_data_folder(path).unwrap();
-            save_rows(
-                home.path(),
-                vec![Row {
-                    number: 1,
-                    name: "Drive".into(),
-                    path: path.display().to_string(),
-                }],
-                Selection::Fixed(DataFolderChoice::Default),
-            );
+            save_row_below_default(home.path(), path);
         };
         select(first.path());
         let preview = data_folder_delete_probe(Some(1)).unwrap();
@@ -1158,15 +1190,7 @@ mod tests {
             if foreign {
                 std::fs::write(folder.join("mine.txt"), b"mine").unwrap();
             }
-            save_rows(
-                home.path(),
-                vec![Row {
-                    number: 1,
-                    name: String::new(),
-                    path: folder.display().to_string(),
-                }],
-                Selection::Row(1),
-            );
+            save_row(home.path(), &folder);
             delete_confirmed(Some(1), DeleteMode::Keys, false, false, &test_job_id()).unwrap();
             if foreign {
                 let left: Vec<_> = std::fs::read_dir(&folder)
@@ -1203,15 +1227,7 @@ mod tests {
             .path;
         let copied = ours.with_file_name("theirs.zip");
         std::fs::copy(&theirs, &copied).unwrap();
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: String::new(),
-                path: outside.path().display().to_string(),
-            }],
-            Selection::Row(1),
-        );
+        save_row(home.path(), outside.path());
         let store = target.vault_store_dir("notes").unwrap();
         let identity = crate::store::vault_identity(&store).unwrap();
         let mark = DataFolderDeleteMark {
@@ -1271,6 +1287,29 @@ mod tests {
         assert_eq!(std::fs::read(list).unwrap(), b"[broken");
     }
 
+    /// The folder Upriv made on a drive for the vaults of a data folder goes
+    /// with it once it holds only its ID, and the drive stays as it was.
+    #[test]
+    fn a_delete_takes_the_empty_unlocked_folders_of_its_vaults() {
+        let home = TestHome::new();
+        data_folder_entered(initialize_data_folder(home.path()).unwrap().root());
+        let drives = tempfile::tempdir().unwrap();
+        let (gone, drive) = (drives.path().join("gone"), drives.path().join("drive"));
+        std::fs::create_dir(&gone).unwrap();
+        std::fs::create_dir(&drive).unwrap();
+        let root = initialize_data_folder(&gone).unwrap();
+        save_row_below_default(home.path(), &gone);
+        make_vault(&root, "notes", "Notes", false);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
+        crate::test_support::unlocked_rows(&mut config, &[&drive]);
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        crate::folder_list::unlocked::ensure_container(&drive.join(UNLOCKED_CONTAINER)).unwrap();
+
+        delete_confirmed(Some(1), DeleteMode::None, false, false, &test_job_id()).unwrap();
+        assert_eq!(std::fs::read_dir(&drive).unwrap().count(), 0);
+    }
+
     #[test]
     fn deletes_data_folder_in_each_mode_and_removes_row_while_keeping_holding_dir() {
         for mode in [DeleteMode::None, DeleteMode::Keys, DeleteMode::All] {
@@ -1292,15 +1331,7 @@ mod tests {
             #[cfg(unix)]
             std::os::unix::fs::symlink(&outside_file, other.vaults_dir().join("link-out")).unwrap();
 
-            save_rows(
-                home.path(),
-                vec![Row {
-                    number: 1,
-                    name: "Other".into(),
-                    path: other_dir.path().display().to_string(),
-                }],
-                Selection::Fixed(DataFolderChoice::Default),
-            );
+            save_row_below_default(home.path(), other_dir.path());
 
             let probe = data_folder_delete_probe(Some(1)).unwrap();
             assert_eq!(probe.vaults, 2);
@@ -1357,28 +1388,21 @@ mod tests {
             Err(UprivError::DataFolderDeleting(_))
         ));
 
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Marked".into(),
-                path: target_dir.path().display().to_string(),
-            }],
-            Selection::Row(1),
-        );
+        save_row(home.path(), target_dir.path());
         match resolve_data_folder(ResolveDataFolderOptions::default()).unwrap() {
-            ResolveDataFolder::SelectedFailed {
+            ResolveDataFolder::ChoiceFailed {
                 place: DataFolderPlace::Row(row),
                 reason,
             } => {
                 assert_eq!(row.number, 1);
                 assert_eq!(reason, FolderState::Deleting);
             }
-            other => panic!("expected SelectedFailed(Deleting), got {other:?}"),
+            other => panic!("expected ChoiceFailed(Deleting), got {other:?}"),
         }
 
         let applied = apply_data_folder(&DataFolderApply {
             changes: Default::default(),
+            open: None,
             bootstrap: Default::default(),
             adopt_private: None,
         });
@@ -1386,7 +1410,7 @@ mod tests {
 
         // Search skips marked folders.
         let found = search_data_folder(&test_job_id()).unwrap();
-        assert!(!found.found);
+        assert_eq!(found.found, None);
 
         // Probe reads recorded mode + outside_backups, and Continue uses them.
         let probe = data_folder_delete_probe(Some(1)).unwrap();
@@ -1397,8 +1421,8 @@ mod tests {
         assert!(!target_dir.path().join(".upriv").exists());
         let list = load_data_folder_list(home.path()).unwrap();
         assert_eq!(
-            selected_place(&list, this_device()),
-            DataFolderPlace::Default
+            list.devices.order_here(this_device()),
+            [Choice::Fixed(DataFolderChoice::Default)]
         );
     }
 
@@ -1413,11 +1437,11 @@ mod tests {
         .unwrap();
 
         match resolve_data_folder(ResolveDataFolderOptions::default()).unwrap() {
-            ResolveDataFolder::SelectedFailed {
+            ResolveDataFolder::ChoiceFailed {
                 place: DataFolderPlace::Default,
                 reason,
             } => assert_eq!(reason, FolderState::Deleting),
-            other => panic!("expected Default SelectedFailed(Deleting), got {other:?}"),
+            other => panic!("expected Default ChoiceFailed(Deleting), got {other:?}"),
         }
 
         std::env::set_var("UPRIV_DATA_FOLDER", home.path());
@@ -1438,15 +1462,7 @@ mod tests {
         let target = initialize_data_folder(target_dir.path()).unwrap();
         make_vault(&target, "alpha", "Alpha Vault", false);
 
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Target".into(),
-                path: target_dir.path().display().to_string(),
-            }],
-            Selection::Fixed(DataFolderChoice::Default),
-        );
+        save_row_below_default(home.path(), target_dir.path());
 
         let container = target.root().join(UNLOCKED_CONTAINER);
         crate::folder_list::unlocked::ensure_container(&container).unwrap();
@@ -1505,15 +1521,7 @@ mod tests {
         .unwrap();
         let _ = std::fs::remove_dir_all(target.vault_dir("broken").unwrap().join("store/header"));
 
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Target".into(),
-                path: target_dir.path().display().to_string(),
-            }],
-            Selection::Fixed(DataFolderChoice::Default),
-        );
+        save_row_below_default(home.path(), target_dir.path());
 
         // Probe must report `too_new` and must NOT quarantine or modify any file.
         let probe = data_folder_delete_probe(Some(1)).unwrap();
@@ -1541,15 +1549,7 @@ mod tests {
         let root = initialize_data_folder(holder.path()).unwrap();
         make_vault(&root, "linked", "Linked", false);
 
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Linked".into(),
-                path: holder.path().display().to_string(),
-            }],
-            Selection::Fixed(DataFolderChoice::Default),
-        );
+        save_row_below_default(home.path(), holder.path());
 
         delete_confirmed(Some(1), DeleteMode::Keys, false, false, &test_job_id()).unwrap();
         assert!(
@@ -1575,15 +1575,7 @@ mod tests {
         let alias = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(active.root().join(".upriv"), alias.path().join(".upriv"))
             .unwrap();
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Alias".into(),
-                path: alias.path().display().to_string(),
-            }],
-            Selection::Fixed(DataFolderChoice::Default),
-        );
+        save_row_below_default(home.path(), alias.path());
 
         let probe = data_folder_delete_probe(Some(1)).unwrap();
         assert!(probe.in_use);
@@ -1615,15 +1607,7 @@ mod tests {
             return;
         }
 
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Stuck".into(),
-                path: target_dir.path().display().to_string(),
-            }],
-            Selection::Fixed(DataFolderChoice::Default),
-        );
+        save_row_below_default(home.path(), target_dir.path());
 
         let err =
             delete_confirmed(Some(1), DeleteMode::Keys, false, false, &test_job_id()).unwrap_err();
@@ -1668,15 +1652,7 @@ mod tests {
         make_vault(&target, "first", "First", false);
         make_vault(&target, "second", "Second", false);
 
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Two".into(),
-                path: target_dir.path().display().to_string(),
-            }],
-            Selection::Fixed(DataFolderChoice::Default),
-        );
+        save_row_below_default(home.path(), target_dir.path());
 
         crate::vault::wipe::overwrite_with_zeros();
         super::super::erase::after_first_pass(|| true);
@@ -1749,15 +1725,7 @@ mod tests {
         )
         .unwrap();
 
-        save_rows(
-            home.path(),
-            vec![Row {
-                number: 1,
-                name: "Plain".into(),
-                path: target_dir.path().display().to_string(),
-            }],
-            Selection::Fixed(DataFolderChoice::Default),
-        );
+        save_row_below_default(home.path(), target_dir.path());
 
         let probe = data_folder_delete_probe(Some(1)).unwrap();
         assert_eq!(probe.plain_kept.len(), 3);
@@ -1794,34 +1762,13 @@ mod tests {
                  [backup]\nenabled = true\n",
             )
             .unwrap();
-            config.backup.devices.0.insert(
-                this_device().id.clone().unwrap(),
-                DeviceGroup {
-                    membership: Some(uuid::Uuid::new_v4()),
-                    system: DeviceSystem::current(),
-                    selected: Selection::Row(1),
-                    next_number: 2,
-                    rows: vec![Row {
-                        number: 1,
-                        name: "External".into(),
-                        path: ext_dir.path().display().to_string(),
-                    }],
-                },
-            );
+            crate::test_support::backup_rows(&mut config, &[ext_dir.path()]);
             create_vault(&target, config, b"pass-word-ok", FAST_KDF).unwrap();
             let saved = crate::vault::save_backup_now(&target, "notes", &test_job_id()).unwrap();
             let zip_path = saved.entry.path;
             assert!(zip_path.is_file());
 
-            save_rows(
-                home.path(),
-                vec![Row {
-                    number: 1,
-                    name: "Backups".into(),
-                    path: target_dir.path().display().to_string(),
-                }],
-                Selection::Fixed(DataFolderChoice::Default),
-            );
+            save_row_below_default(home.path(), target_dir.path());
 
             let probe = data_folder_delete_probe(Some(1)).unwrap();
             assert!(probe.has_outside_backups);

@@ -3,37 +3,59 @@ import { Icon } from "@/components/icons";
 import { Button, DropdownMenu, IconButton, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 
-/** A row's card: the accent border when selected, the attention border while it misses a step. */
-export function rowCardClass(checked: boolean, attention: boolean): string {
+/** A choice's card: the accent border while in use, the attention border while it misses a step. */
+export function rowCardClass(used: boolean, attention: boolean): string {
   const border = attention
     ? "border-2 border-[var(--vault-status-recovery)]"
-    : checked
+    : used
       ? "border-2 border-[var(--accent)]"
       : "border border-outline-variant";
   return ["rounded-xl bg-surface-container p-2.5 transition-colors sm:p-3", border].join(" ");
 }
 
-/** Where what belongs to a row starts under it: past the radio, under its text. */
-export const ROW_INSET_CLASS = "pl-[1.625rem] sm:pl-7";
+/** A card that is no part of the order: a row Save takes off, a choice not in the list. */
+export const LOOSE_CARD_CLASS =
+  "rounded-xl border border-dashed border-outline-variant bg-surface-container p-2.5 transition-colors sm:p-3";
 
-type BadgeKind = "in_use" | "default" | "unsaved" | "selected_there" | "removing" | "deleting";
+/** Where what belongs to a choice starts under it: past its place, under its text. */
+export const ROW_INSET_CLASS = "pl-[1.875rem] sm:pl-8";
+
+/** A choice's place in the order; an empty mark for one that has none. */
+export function PlaceMark({ place }: { place: number | null }) {
+  const { t } = useTranslation();
+  return (
+    <span
+      className={[
+        "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums text-on-surface-variant",
+        place === null
+          ? "border border-dashed border-outline-variant"
+          : "bg-surface-container-highest",
+      ].join(" ")}
+    >
+      {place === null ? null : (
+        <>
+          <span aria-hidden>{place}</span>
+          <span className="sr-only">{t("folder_list.position", { number: place })}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+type BadgeKind = "in_use" | "next_unlock" | "unsaved" | "removing" | "deleting";
 
 const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
   in_use: {
     key: "folder_list.badge.in_use",
     className: "bg-[color-mix(in_srgb,var(--vault-status-open)_20%,transparent)] text-vault-open",
   },
-  default: {
-    key: "modal.settings.badge.default",
-    className: "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-accent",
+  next_unlock: {
+    key: "folder_list.badge.next_unlock",
+    className: "bg-[color-mix(in_srgb,var(--vault-status-open)_20%,transparent)] text-vault-open",
   },
   unsaved: {
     key: "folder_list.badge.unsaved",
     className: "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--accent)]",
-  },
-  selected_there: {
-    key: "folder_list.badge.selected_there",
-    className: "bg-surface-container-highest text-on-surface-variant",
   },
   removing: {
     key: "folder_list.badge.removing",
@@ -46,10 +68,9 @@ const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
 };
 
 /**
- * A word beside a choice's name: In use (the data folder open now), Default
- * (what a device with nothing chosen uses), Not saved (a row a save would
- * write: new, or with another name or path), or Chosen there (another
- * device's selection).
+ * A word beside a choice's name: In use (the folder Upriv uses now), Next
+ * unlock (the one the next unlock would use), Not saved (a row a save would
+ * write: new, or with another name or path), or what Save does to it.
  */
 export function ListBadge({ kind }: { kind: BadgeKind }) {
   const { t } = useTranslation();
@@ -122,9 +143,8 @@ export function RowText({
 }
 
 /**
- * A row's actions, behind one ⋯ button at its end: outside the radio, so
- * none of them selects the row. Labelled items, the reason a disabled one
- * waits under it.
+ * A choice's actions, behind one ⋯ button at its end. Labelled items, the
+ * reason a disabled one waits under it.
  */
 export function RowMenu({ name, items }: { name: string; items: DropdownMenuItem[] }) {
   const { t } = useTranslation();

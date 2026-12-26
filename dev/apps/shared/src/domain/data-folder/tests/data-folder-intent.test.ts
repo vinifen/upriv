@@ -31,6 +31,34 @@ describe("dataFolderGate", () => {
     expect(gate.problem).toBe("folder_list.status.missing");
   });
 
+  it("lets the list save while the first folder is away and another data folder is in use", () => {
+    const status = { state: "not_responding" as const, content: null, details: null };
+    const folder = "/mnt/usb/Upriv";
+    const base = { switching: true, status, folder, primaryAction: "apply" as const };
+    expect(dataFolderGate({ ...base, mayWait: true })).toEqual({
+      blocksPrimary: false,
+      attention: false,
+      confirmNotes: [{ key: "modal.data_folder.apply_confirm_note.away", params: { folder } }],
+    });
+    // One that answers and refuses is no drive to wait for.
+    const refused = { ...status, state: "no_permission" as const };
+    expect(dataFolderGate({ ...base, status: refused, mayWait: true }).blocksPrimary).toBe(true);
+  });
+
+  it("makes a data folder where the person says the last one is gone for good", () => {
+    const status = { state: "upriv_folder_gone" as const, content: null, details: null };
+    const folder = "/mnt/usb/Upriv";
+    expect(dataFolderGate({ switching: true, status, folder }).problem).toBe(
+      "folder_list.status.upriv_folder_gone",
+    );
+    expect(dataFolderGate({ switching: true, status, folder, startsOver: true })).toMatchObject({
+      blocksPrimary: false,
+      confirmNotes: [
+        { key: "modal.data_folder_gate.continue_confirm_note.create", params: { folder } },
+      ],
+    });
+  });
+
   it("waits with attention for a .upriv that is not a folder, as for one that cannot be read", () => {
     expect(dataFolderGate({ switching: true, status: ok("unrecognized"), folder: null })).toEqual({
       blocksPrimary: true,
@@ -69,8 +97,17 @@ describe("dataFolderGate", () => {
       dataFolderGate({ switching: true, status: made, folder, primaryAction: "apply" })
         .confirmNotes,
     ).toEqual([{ key: "modal.data_folder.apply_confirm_note.create_folder", params: { folder } }]);
-    expect(dataFolderGate({ switching: true, status: ok("valid"), folder: null })).toEqual(
-      DATA_FOLDER_CHOICE_GATE_IDLE,
-    );
+  });
+
+  it("says which data folder Apply opens; Setup always opens one", () => {
+    const valid = { switching: true, status: ok("valid"), folder: "/mnt/usb/Upriv" };
+    expect(dataFolderGate(valid)).toEqual(DATA_FOLDER_CHOICE_GATE_IDLE);
+    expect(dataFolderGate({ ...valid, primaryAction: "apply" })).toEqual({
+      blocksPrimary: false,
+      attention: false,
+      confirmNotes: [
+        { key: "modal.data_folder.apply_confirm_note.open", params: { folder: "/mnt/usb/Upriv" } },
+      ],
+    });
   });
 });

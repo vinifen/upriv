@@ -4,11 +4,10 @@ import type { ChoiceName } from "./switches";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
-  NOTHING_SELECTED,
+  type Choice,
   type DeviceGroup,
   type FolderListPolicy,
   type FolderRow,
-  type Selection,
 } from "./types";
 
 /** Any `t` of the UI. */
@@ -32,30 +31,20 @@ export function fixedChoiceLabel(choice: string, t: ListTranslate): string {
   return key ? t(key) : choice;
 }
 
-/** A choice as a switch or Info names it. */
+/** A choice as core names it. */
 export function choiceNameLabel(choice: ChoiceName, t: ListTranslate): string {
-  switch (choice.kind) {
-    case "row":
-      return rowLabel(choice, t);
-    case "fixed":
-      return fixedChoiceLabel(choice.choice, t);
-    case "nothing":
-      return t("folder_list.choice.none");
-  }
+  return choice.kind === "row" ? rowLabel(choice, t) : fixedChoiceLabel(choice.choice, t);
 }
 
-/** What `selection` names in `group`: a row's label, a fixed choice, or nothing. */
-export function selectionLabel<F extends string>(
-  selection: Selection<F>,
+/** A choice of `group`: a row's label, or a fixed choice's. */
+export function choiceLabel<F extends string>(
+  choice: Choice<F>,
   group: DeviceGroup<F> | undefined,
   t: ListTranslate,
 ): string {
-  if (selection === NOTHING_SELECTED) return t("folder_list.choice.none");
-  if (typeof selection === "number") {
-    const row = group?.rows.find((candidate) => candidate.number === selection);
-    return row ? rowLabel(row, t) : t("folder_list.row.unnamed", { number: selection });
-  }
-  return fixedChoiceLabel(selection, t);
+  if (typeof choice !== "number") return fixedChoiceLabel(choice, t);
+  const row = group?.rows.find((candidate) => candidate.number === choice);
+  return rowLabel(row ?? { number: choice, name: "" }, t);
 }
 
 /** The app's lists: removing a device there also removes it from every vault's list of that kind. */
@@ -64,7 +53,7 @@ const APP_LISTS: readonly FolderListPolicy<string>[] = [APP_UNLOCKED_LIST, APP_B
 /**
  * The line under a device Remove device marked: what Save takes. Only the
  * setting for that device goes, never the device: it keeps working with the
- * list's default.
+ * list's own order.
  */
 export function removeDeviceLine<F extends string>(
   policy: FolderListPolicy<F>,

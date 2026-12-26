@@ -341,12 +341,11 @@ mod tests {
     }
 
     #[test]
-    fn a_data_folder_lost_after_ready_stays_selected_and_fails_again() {
+    fn a_data_folder_lost_after_ready_keeps_its_place_and_fails_again() {
         use crate::folder_list::data_folder::{
-            load_data_folder_list, save_data_folder_list, selected_place, DataFolderList,
-            DataFolderPlace,
+            load_data_folder_list, save_data_folder_list, DataFolderList,
         };
-        use crate::folder_list::{DeviceGroup, Row, Selection};
+        use crate::folder_list::DeviceGroup;
         use crate::paths::{resolve_data_folder, ResolveDataFolder, ResolveDataFolderOptions};
 
         let _guard = ENV_LOCK.lock().unwrap();
@@ -357,21 +356,9 @@ mod tests {
         std::env::remove_var("APPIMAGE");
         std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
         initialize_data_folder(usb.path()).unwrap();
-        let device = crate::device::this_device();
         let mut list = DataFolderList::default();
-        list.devices.0.insert(
-            device.id.clone().expect("tests need this device's ID"),
-            DeviceGroup {
-                rows: vec![Row {
-                    number: 1,
-                    name: String::new(),
-                    path: usb.path().display().to_string(),
-                }],
-                selected: Selection::Row(1),
-                next_number: 2,
-                ..DeviceGroup::for_device(device)
-            },
-        );
+        let group = DeviceGroup::with_rows(&[usb.path()]);
+        list.devices.set_here(group);
         save_data_folder_list(home.path(), &list).unwrap();
         log_data_folder_ready("test");
 
@@ -382,13 +369,10 @@ mod tests {
             matches!(err, UprivError::DataFolderNotFound(_)),
             "expected DataFolderNotFound after deleting .upriv, got {err:?}"
         );
-        let kept = load_data_folder_list(home.path()).unwrap();
-        assert!(
-            matches!(selected_place(&kept, device), DataFolderPlace::Row(row) if row.number == 1)
-        );
+        assert_eq!(load_data_folder_list(home.path()).unwrap(), list);
         assert!(matches!(
             resolve_data_folder(ResolveDataFolderOptions::default()).unwrap(),
-            ResolveDataFolder::SelectedFailed { .. }
+            ResolveDataFolder::ChoiceFailed { .. }
         ));
 
         reset_data_folder_ready();

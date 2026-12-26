@@ -56,7 +56,7 @@ export function backupServiceStub(overrides: Partial<BackupService> = {}): Backu
     forgetFolder: async () => undefined,
     saveNow: async () => ({
       backup: backupEntry("20260101000000", { saved: true }),
-      switches: [],
+      switched: null,
       outsideBackups: false,
     }),
     exportTo: async (_vaultId, _keys, destDir) => ({ path: destDir, size: 0 }),

@@ -15,16 +15,25 @@ function snapshot(overrides: Partial<SystemInfoSnapshot> = {}): SystemInfoSnapsh
     app: { version: "0.1.0-beta", distribution: "dev", versionOffline: true },
     device: { id: HERE, system: "linux" },
     deviceRegistry: { [HERE]: { system: "linux", number: 1, name: "Notebook" } },
-    root: { status: "found", rootPath: "/data", source: "row", fileNotices: [], tooNew: [] },
+    root: {
+      status: "found",
+      rootPath: "/data",
+      source: "row",
+      switch: null,
+      awaiting: false,
+      fileNotices: [],
+      tooNew: [],
+    },
     dataFolderList: {
       groups: {
         [HERE]: {
           system: "linux",
-          selected: 1,
+          order: ["default", 1],
           next_number: 2,
           rows: [{ number: 1, name: "USB", path: "/data" }],
         },
       },
+      inUse: 1,
       defaultFolder: "/app",
       explicit: null,
     },
@@ -40,7 +49,7 @@ function snapshot(overrides: Partial<SystemInfoSnapshot> = {}): SystemInfoSnapsh
       devices: {
         [HERE]: {
           system: "linux",
-          selected: "beside_data_folder",
+          order: ["beside_data_folder"],
           next_number: 1,
           rows: [],
         },
@@ -117,6 +126,8 @@ describe("buildSystemInfoSections", () => {
             status: "found",
             rootPath: "/env",
             source: "explicit",
+            switch: null,
+            awaiting: false,
             fileNotices: [],
             tooNew: [],
           },
@@ -127,11 +138,11 @@ describe("buildSystemInfoSections", () => {
     expect(byId.data_folder_in_use.value).toBe("modal.info.value.data_folder_source.explicit");
   });
 
-  it("names the unlocked and backup folders in use", () => {
+  it("names the first unlocked and backup folders of this device's lists", () => {
     const byId = fields(buildSystemInfoSections(snapshot(), t));
-    expect(byId.unlocked_folder_in_use.value).toBe("folder_list.choice.beside_data_folder");
+    expect(byId.unlocked_folder_first.value).toBe("folder_list.choice.beside_data_folder");
     expect(byId.unlocked_folders_when_encrypted.value).toBe("modal.info.value.yes");
-    expect(byId.backup_folder_in_use.value).toBe("folder_list.choice.default_path");
+    expect(byId.backup_folder_first.value).toBe("folder_list.choice.default_path");
   });
 
   it("leaves out the encrypted vaults switch and the WinFsp notice where they do not apply", () => {
@@ -202,7 +213,7 @@ describe("buildSystemInfoSections", () => {
       "data_folder_in_use",
       "data_folder_status",
       "rows_here",
-      "unlocked_folder_in_use",
+      "unlocked_folder_first",
       "app_home",
       "logs_path",
     ]) {

@@ -8,14 +8,14 @@ import {
   holdsTooNew,
   jobStepCopy,
   rowLabel,
-  selectionHere,
+  type Choice,
   type DataFolderChoice,
   type DataFolderConfirmAction,
   type FolderRow,
   type HereDevice,
-  type Selection,
 } from "@upriv/shared";
 import {
+  opensStagedDelete,
   useDataFolderDelete,
   type DataFolderListDraft,
   type StagedDataFolderDelete,
@@ -61,7 +61,8 @@ interface DataFolderListSectionProps {
   onExportPanelChange?: (open: boolean) => void;
   exportControls?: DataFolderExportControls;
   exportDestination?: DataFolderExportDestination;
-  selectionSwitching?: boolean;
+  /** Open this choice's data folder until Upriv closes. Only the Data folder window passes it. */
+  onOpenNow?: (choice: Choice<DataFolderChoice>) => void;
   stagedDeletes: readonly StagedDataFolderDelete[];
   onStageDelete: (staged: StagedDataFolderDelete) => void;
   onUnstageDelete: (row: number | null) => void;
@@ -70,15 +71,15 @@ interface DataFolderListSectionProps {
 /** A panel open inside a choice's card: its delete, or its export. One at a time. */
 interface ChoicePanel {
   kind: "delete" | "export";
-  choice: Selection<DataFolderChoice>;
+  choice: Choice<DataFolderChoice>;
 }
 
 /**
  * The data folder list as Setup and the Data folder window show it on a
- * phone: this device's picked folders with Default (Documents/Upriv) above
- * them, each with its status, inline delete staging, sequential delete queue
- * progress, Export in each data folder's menu (the Data folder window), other
- * devices, and the step the selected folder still misses.
+ * phone: this device's picked folders and Default (Documents/Upriv) in their
+ * order, each with its status, inline delete staging, sequential delete queue
+ * progress, Open this time and Export in each data folder's menu (the Data
+ * folder window), other devices, and the step the first folder still misses.
  */
 export function DataFolderListSection({
   list,
@@ -94,7 +95,7 @@ export function DataFolderListSection({
   onExportPanelChange,
   exportControls,
   exportDestination,
-  selectionSwitching = false,
+  onOpenNow,
   stagedDeletes,
   onStageDelete,
   onUnstageDelete,
@@ -116,7 +117,7 @@ export function DataFolderListSection({
     cancelQueued,
   } = useDataFolderDelete();
   const runningExport = exportControls?.job ?? null;
-  const runningExportChoice: Selection<DataFolderChoice> | null = runningExport
+  const runningExportChoice: Choice<DataFolderChoice> | null = runningExport
     ? (runningExport.target.row ?? "default")
     : null;
   const dataFolderExporting = runningExportChoice !== null;
@@ -125,10 +126,10 @@ export function DataFolderListSection({
     runningExportChoice === null ? null : { kind: "export", choice: runningExportChoice },
   );
   const deleteSeqRef = useRef(0);
-  const deleteSeqByChoiceRef = useRef(new Map<Selection<DataFolderChoice>, number>());
+  const deleteSeqByChoiceRef = useRef(new Map<Choice<DataFolderChoice>, number>());
   const [confirmDeleteNow, setConfirmDeleteNow] = useState(false);
   /** A row as it is saved: its number names it in core. */
-  const savedChoice = (choice: Selection<DataFolderChoice>) => {
+  const savedChoice = (choice: Choice<DataFolderChoice>) => {
     if (choice === "default") return true;
     const savedRow = savedHere?.rows.find((row) => row.number === choice);
     const draftRow = draftHere?.rows.find((row) => row.number === choice);
@@ -169,7 +170,7 @@ export function DataFolderListSection({
   }, [exportFailed, runningExportChoice]);
 
   // What each card showed last, so a closing card keeps its panel while it folds.
-  const panelKindRef = useRef(new Map<Selection<DataFolderChoice>, ChoicePanel["kind"]>());
+  const panelKindRef = useRef(new Map<Choice<DataFolderChoice>, ChoicePanel["kind"]>());
   useEffect(() => {
     if (openPanel) panelKindRef.current.set(openPanel.choice, openPanel.kind);
   }, [openPanel]);
@@ -197,32 +198,26 @@ export function DataFolderListSection({
     return <Text style={typography.bodyMuted}>{t("modal.data_folder.loading")}</Text>;
   }
 
-  const inUse =
-    showInUse && !view.explicit ? selectionHere(list.saved, hereId, DATA_FOLDER_LIST) : null;
-  const selectedRow =
-    typeof list.selection === "number"
-      ? (list.draft[hereId ?? ""]?.rows.find((row) => row.number === list.selection) ?? null)
-      : null;
-  const selectedStatus =
-    list.selection === "default"
-      ? list.defaultStatus
-      : selectedRow
-        ? list.rowStatus(selectedRow.path)
-        : null;
-  const volumeWarning = dataFolderVolumeWarning(selectedStatus);
+  const inUse = showInUse ? list.inUse : null;
+  const statusOf = (choice: Choice<DataFolderChoice>) => {
+    if (choice === "default") return list.defaultStatus;
+    const path = draftHere?.rows.find((row) => row.number === choice)?.path;
+    return path ? list.rowStatus(path) : null;
+  };
+  const volumeWarning = dataFolderVolumeWarning(statusOf(list.first));
   const anyInUseStaged = stagedDeletes.some((item) => item.target.inUse);
 
-  const rowOf = (choice: Selection<DataFolderChoice>): number | null =>
+  const rowOf = (choice: Choice<DataFolderChoice>): number | null =>
     typeof choice === "number" ? choice : null;
-  const stagedFor = (choice: Selection<DataFolderChoice>): StagedDataFolderDelete | null => {
+  const stagedFor = (choice: Choice<DataFolderChoice>): StagedDataFolderDelete | null => {
     const rowNum = rowOf(choice);
     return stagedDeletes.find((item) => item.target.row === rowNum) ?? null;
   };
-  const queuedFor = (choice: Selection<DataFolderChoice>) => {
+  const queuedFor = (choice: Choice<DataFolderChoice>) => {
     const rowNum = rowOf(choice);
     return deleteWaiting.find((item) => item.target.row === rowNum) ?? null;
   };
-  const isDeletingChoice = (choice: Selection<DataFolderChoice>) =>
+  const isDeletingChoice = (choice: Choice<DataFolderChoice>) =>
     deleteRunning !== null && deleteRunning.target.row === rowOf(choice);
 
   const confirmRemove = (row: FolderRow) =>
@@ -235,7 +230,7 @@ export function DataFolderListSection({
       ? t("folder_list.row.staged_delete")
       : null;
 
-  const choiceDisabled = (choice: Selection<DataFolderChoice>): boolean => {
+  const choiceDisabled = (choice: Choice<DataFolderChoice>): boolean => {
     if (isDeletingChoice(choice) || queuedFor(choice) !== null) return true;
     const staged = stagedFor(choice);
     if (staged && !staged.target.inUse) return true;
@@ -243,15 +238,15 @@ export function DataFolderListSection({
     return false;
   };
 
-  const choiceBadge = (choice: Selection<DataFolderChoice>) =>
+  const choiceBadge = (choice: Choice<DataFolderChoice>) =>
     stagedFor(choice) ? <ListBadge kind="deleting" /> : null;
 
-  const panelOpen = (kind: ChoicePanel["kind"], choice: Selection<DataFolderChoice>) =>
+  const panelOpen = (kind: ChoicePanel["kind"], choice: Choice<DataFolderChoice>) =>
     openPanel?.kind === kind && openPanel.choice === choice;
-  const closePanel = (choice: Selection<DataFolderChoice>) =>
+  const closePanel = (choice: Choice<DataFolderChoice>) =>
     setOpenPanel((current) => (current?.choice === choice ? null : current));
 
-  const toggleDeleteChoice = (choice: Selection<DataFolderChoice>) => {
+  const toggleDeleteChoice = (choice: Choice<DataFolderChoice>) => {
     if (panelOpen("delete", choice)) {
       setOpenPanel(null);
       return;
@@ -262,13 +257,13 @@ export function DataFolderListSection({
     setOpenPanel({ kind: "delete", choice });
   };
 
-  const toggleExportChoice = (choice: Selection<DataFolderChoice>) => {
+  const toggleExportChoice = (choice: Choice<DataFolderChoice>) => {
     setOpenPanel(panelOpen("export", choice) ? null : { kind: "export", choice });
   };
 
   const deleteQueueBusy = deleteRunning !== null || deleteWaiting.length > 0;
   // A phone holds every vault while any data folder exports: `canStart` gates each choice.
-  const exportAction = (choice: Selection<DataFolderChoice>): DropdownMenuItem[] =>
+  const exportAction = (choice: Choice<DataFolderChoice>): DropdownMenuItem[] =>
     exportControls
       ? [
           {
@@ -283,16 +278,28 @@ export function DataFolderListSection({
         ]
       : [];
 
-  const choiceActions = (choice: Selection<DataFolderChoice>): DropdownMenuItem[] => {
+  const openAction = (choice: Choice<DataFolderChoice>): DropdownMenuItem[] =>
+    onOpenNow && choice !== inUse
+      ? [
+          {
+            id: "open_now",
+            label: t("modal.data_folder.open_now"),
+            icon: "folder",
+            // An apply sends the list it was asked with, so its draft waits.
+            disabled: disabled || applyBusy || deleteQueueBusy || list.dirty,
+            description: t(
+              list.dirty ? "modal.data_folder.open_now_unsaved" : "modal.data_folder.open_now_hint",
+            ),
+            onSelect: () => onOpenNow(choice),
+          },
+        ]
+      : [];
+
+  const choiceActions = (choice: Choice<DataFolderChoice>): DropdownMenuItem[] => {
     if (listTooNew || view.explicit !== null) return [];
+    if (!savedChoice(choice)) return [];
     const rowNum = rowOf(choice);
-    let status = list.defaultStatus;
-    if (rowNum !== null) {
-      const savedRow = savedHere?.rows.find((row) => row.number === rowNum);
-      const draftRow = draftHere?.rows.find((row) => row.number === rowNum);
-      if (!savedRow || !draftRow || savedRow.path.trim() !== draftRow.path.trim()) return [];
-      status = list.rowStatus(draftRow.path);
-    }
+    const status = statusOf(choice);
     if (isDeletingChoice(choice)) {
       return deleteNowOffered
         ? [
@@ -344,7 +351,7 @@ export function DataFolderListSection({
       return [];
     const resume = status.content === "deleting";
     return [
-      ...(resume ? [] : exportAction(choice)),
+      ...(resume ? [] : [...openAction(choice), ...exportAction(choice)]),
       {
         id: resume ? "continue_delete_data_folder" : "delete_data_folder",
         label: t(
@@ -360,7 +367,7 @@ export function DataFolderListSection({
     ];
   };
 
-  const choiceFooter = (choice: Selection<DataFolderChoice>) => {
+  const choiceFooter = (choice: Choice<DataFolderChoice>) => {
     if (isDeletingChoice(choice) && deleteRunning && !deleteRunning.target.inUse) {
       return (
         <View style={[styles.footerBlock, { borderTopColor: colors.outlineVariant }]}>
@@ -427,7 +434,7 @@ export function DataFolderListSection({
     return null;
   };
 
-  const renderChoicePanel = (choice: Selection<DataFolderChoice>) => {
+  const renderChoicePanel = (choice: Choice<DataFolderChoice>) => {
     if (listTooNew || view.explicit !== null || !savedChoice(choice)) return null;
     const kind = openPanel?.choice === choice ? openPanel.kind : panelKindRef.current.get(choice);
     if (kind === undefined) return null;
@@ -454,7 +461,7 @@ export function DataFolderListSection({
         initial={stagedFor(choice)}
         canDelete={canDelete}
         dataFolderExporting={dataFolderExporting}
-        selectionSwitching={selectionSwitching}
+        listSwitching={list.dirty && list.switching}
         onStage={(staged) => {
           onStageDelete(staged);
           setOpenPanel(null);
@@ -473,12 +480,21 @@ export function DataFolderListSection({
     (list.defaultStatus.content !== null || list.defaultStatus.state !== "ok") ? (
       <StatusLine line={dataFolderStatusLine(list.defaultStatus, t)} />
     ) : null;
-  // What the chosen folder still needs, inside its card under the status that
+  // What the first folder still needs, inside its card under the status that
   // names the problem (desktop parity): Retry for a folder whose check
   // failed. A path the rules refuse says why on its row, and checking it
-  // again changes nothing.
+  // again changes nothing. Setup deletes before it opens one, so only Apply
+  // waits for a folder marked for deletion.
+  const opensStaged = primaryAction === "apply" && opensStagedDelete(list, stagedDeletes);
   const retryable = gate.problem !== undefined && gate.problem !== "folder_list.status.refused";
-  const selectedFooter = retryable ? (
+  const firstFooter = opensStaged ? (
+    <Text
+      accessibilityRole="alert"
+      style={[typography.caption, { color: colors.onErrorContainer }]}
+    >
+      {t("modal.data_folder.staged_first")}
+    </Text>
+  ) : retryable ? (
     <Button
       label={t("action.retry")}
       variant="secondary"
@@ -527,9 +543,10 @@ export function DataFolderListSection({
             <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
           )
         }
-        selectionAttention={gate.attention}
-        selectedFooter={selectedFooter}
-        inUse={inUse}
+        folderGone={(path) => list.rowStatus(path)?.state === "upriv_folder_gone"}
+        firstAttention={gate.attention || opensStaged}
+        firstFooter={firstFooter}
+        used={inUse}
         confirmRemove={confirmRemove}
         pickFolder={pickFolder}
         pickedChoice={(picked) => (isAndroidDocumentsDefaultGrant(picked) ? "default" : null)}
@@ -539,7 +556,7 @@ export function DataFolderListSection({
         }}
       />
       {volumeWarning ? <Text style={typography.caption}>{t(volumeWarning)}</Text> : null}
-      {list.selection === "default" && list.defaultStatus?.content === "empty" ? (
+      {list.first === "default" && list.defaultStatus?.content === "empty" ? (
         <Text style={typography.caption}>{t("modal.data_folder.android_documents_note")}</Text>
       ) : null}
       <DeleteNowModal

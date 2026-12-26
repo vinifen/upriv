@@ -1,12 +1,6 @@
 import { parseDeviceSystem } from "../device";
-import {
-  NOTHING_SELECTED,
-  type DeviceGroup,
-  type DeviceGroups,
-  type FolderListPolicy,
-  type FolderRow,
-  type Selection,
-} from "./types";
+import { settleGroup } from "./order";
+import type { Choice, DeviceGroup, DeviceGroups, FolderListPolicy, FolderRow } from "./types";
 
 /** Read one list's device groups from core's wire. A group that cannot be read is left out. */
 export function parseDeviceGroups<F extends string>(
@@ -33,13 +27,18 @@ function parseGroup<F extends string>(
   const rows = Array.isArray(body.rows) ? body.rows.flatMap(parseRow) : [];
   const highest = rows.reduce((top, row) => Math.max(top, row.number), 0);
   const next = typeof body.next_number === "number" ? body.next_number : 1;
-  return {
-    system,
-    ...(typeof body.membership === "string" ? { membership: body.membership } : {}),
-    selected: parseSelection(body.selected, policy, rows),
-    next_number: Math.max(next, highest + 1),
-    rows,
-  };
+  return settleGroup(
+    {
+      system,
+      ...(typeof body.membership === "string" ? { membership: body.membership } : {}),
+      order: Array.isArray(body.order)
+        ? body.order.flatMap((choice) => parseChoice(choice, policy) ?? [])
+        : [],
+      next_number: Math.max(next, highest + 1),
+      rows,
+    },
+    policy,
+  );
 }
 
 function parseRow(raw: unknown): FolderRow[] {
@@ -51,18 +50,10 @@ function parseRow(raw: unknown): FolderRow[] {
   ];
 }
 
-/** A missing selection is the list's default; one that names nothing it knows is too. */
-export function parseSelection<F extends string>(
+function parseChoice<F extends string>(
   raw: unknown,
   policy: FolderListPolicy<F>,
-  rows: readonly FolderRow[],
-): Selection<F> {
-  if (typeof raw === "number") {
-    return rows.some((row) => row.number === raw) ? raw : policy.fallback;
-  }
-  if (raw === NOTHING_SELECTED && policy.allowsNothing) return NOTHING_SELECTED;
-  if (typeof raw === "string" && (policy.fixed as readonly string[]).includes(raw)) {
-    return raw as F;
-  }
-  return policy.fallback;
+): Choice<F> | null {
+  if (typeof raw === "number") return raw;
+  return policy.fixed.find((choice) => choice === raw) ?? null;
 }

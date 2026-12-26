@@ -2,33 +2,37 @@ import { parseFolderClass, type PlainFolderClass } from "../vault-plain";
 import {
   parseChoiceName,
   parseFolderState,
-  parseSwitches,
+  parseSwitch,
   type ChoiceName,
   type FolderState,
   type FolderSwitch,
 } from "./switches";
 
-/** Explicit user answer to a `needs_confirmation` attach prompt. */
-export type AttachDecision = "approve" | "approve_always" | "reject";
+/**
+ * The person's answer to `needs_confirmation`, for the folder that was shown:
+ * core approves no other one.
+ */
+export interface AttachDecision {
+  answer: "approve" | "approve_always" | "reject";
+  path: string;
+}
 
 /**
  * What `vault_unlocked_folder_attach` did for an encrypted vault right after
  * its open (or after confirming/declining a pending unlocked folder).
  */
 export type AttachAnswer =
-  /** The folder the selection names is mounted. */
-  | { outcome: "mounted"; path: string }
-  /** The selected folder failed; the vault's folder is mounted in the first choice that works. */
-  | { outcome: "switched"; path: string; switches: FolderSwitch[] }
+  /** Mounted in the first folder of its list that works; `switched` when it is not last time's. */
+  | { outcome: "mounted"; path: string; switched: FolderSwitch | null }
   /** The vault's switch is off, or this device mounts no folder. */
   | { outcome: "off" }
-  /** The unlocked-folder switch or path is not yet approved inside the vault's encrypted index. */
+  /** The folder is not yet approved inside the vault's encrypted index. */
   | { outcome: "needs_confirmation"; path: string; class: PlainFolderClass | null }
   /** FUSE or WinFsp is not installed. */
   | { outcome: "driver_missing" }
-  /** Nothing is selected on this device. */
+  /** This device's lists name no folder. */
   | { outcome: "unset" }
-  /** No folder of the chain works; the selection stays. `reason` is the selected folder's. */
+  /** No folder of the list works. `path` and `reason` are the first one's. */
   | { outcome: "unavailable"; path: string; reason: FolderState }
   /** The mount failed for a reason that is not the folder's. */
   | { outcome: "failed" };
@@ -38,9 +42,7 @@ export function parseAttachAnswer(raw: unknown): AttachAnswer {
   const path = typeof body.path === "string" ? body.path : "";
   switch (body.outcome) {
     case "mounted":
-      return { outcome: "mounted", path };
-    case "switched":
-      return { outcome: "switched", path, switches: parseSwitches(body.switches) };
+      return { outcome: "mounted", path, switched: parseSwitch(body.switched) };
     case "needs_confirmation":
       return {
         outcome: "needs_confirmation",
@@ -60,9 +62,9 @@ export function parseAttachAnswer(raw: unknown): AttachAnswer {
 
 /** A vault's unlocked folder on this device, for its Info window. */
 export interface UnlockedFolderInfo {
-  /** The vault's own choice: a row, or the app's. */
+  /** The first choice of the vault's own list: a row, or the app's list. */
   choice: ChoiceName;
-  /** The vault's folder there, when something is selected. */
+  /** Where its files are now; while they are nowhere, its folder in the first choice. */
   path: string | null;
   mounted: boolean;
 }
@@ -70,7 +72,7 @@ export interface UnlockedFolderInfo {
 export function parseUnlockedFolderInfo(raw: unknown): UnlockedFolderInfo {
   const body = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   return {
-    choice: parseChoiceName(body.choice) ?? { kind: "nothing" },
+    choice: parseChoiceName(body.choice) ?? { kind: "fixed", choice: "inherit" },
     path: typeof body.path === "string" ? body.path : null,
     mounted: body.mounted === true,
   };

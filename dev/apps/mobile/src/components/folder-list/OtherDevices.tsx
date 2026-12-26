@@ -3,23 +3,26 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   accountMarker,
   appendRow,
+  choiceLabel,
   deviceName,
-  displayFolderRows,
+  displayChoices,
+  fixedChoiceLabel,
   isPhoneSystem,
-  moveRow,
+  moveChoice,
   otherGroups,
   phoneFolderAddress,
   phoneFolderInput,
   removeDeviceLine,
   removeGroup,
+  removeOptional,
   removeRow,
   restoreGroup,
   restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
-  selectionLabel,
   updateRow,
+  type Choice,
   type DeviceGroup,
   type DeviceGroups,
   type DeviceId,
@@ -34,20 +37,20 @@ import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 import { DeviceNameInput } from "./DeviceName";
-import { ListBadge, ListOverline, RowMenu, RowText } from "./parts";
+import { ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
 import { problemKey } from "./problems";
 import { RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
 /**
  * The other devices of a list, one collapsed card each, named by the device
- * and what it selects (desktop `OtherDevices` parity). The card's ⋯ menu
- * renames the device in place and removes it. Opened, a device shows its
- * rows, the one it selects marked, each with its ⋯ menu: Copy path for a
- * computer's folder, and text edits checked against that device's own
- * system. A removed row, and a removed device, stay marked until Save, with
- * Undo; Remove device takes only this list's setting for it, and that
- * device keeps working with the list's default.
+ * and the first choice of its order (desktop `OtherDevices` parity). The
+ * card's ⋯ menu renames the device in place and removes it. Opened, a device
+ * shows its choices in the order it tries them, each with its ⋯ menu: moves,
+ * Copy path for a computer's folder, and text edits checked against that
+ * device's own system. A removed row, and a removed device, stay marked
+ * until Save, with Undo; Remove device takes only this list's setting for
+ * it, and that device keeps working with the list's own order.
  */
 export function OtherDevices<F extends string>({
   policy,
@@ -189,11 +192,12 @@ function OtherDevice<F extends string>({
   const device = { id, system: group.system, kind: policy.kind };
   const rename = useDeviceEditor(device);
   const phone = isPhoneSystem(group.system);
-  const visible = displayFolderRows(saved[id]?.rows ?? [], group.rows);
+  const visible = displayChoices(saved[id], group);
   const name = deviceName(id, group.system, deviceRegistry, t);
-  const summary = t("folder_list.selected_there", {
-    choice: selectionLabel(group.selected, group, t),
-  });
+  const summary =
+    group.order.length > 0
+      ? t("folder_list.first_there", { choice: choiceLabel(group.order[0], group, t) })
+      : t("folder_list.empty_there");
   const problems = rowProblems(saved[id], group, policy);
   const divider = { borderTopColor: colors.outlineVariant };
 
@@ -220,7 +224,41 @@ function OtherDevice<F extends string>({
     },
   ];
 
-  const rowItems = (row: FolderRow, index: number): DropdownMenuItem[] => [
+  const moveItems = (choice: Choice<F>): DropdownMenuItem[] =>
+    group.order.length < 2
+      ? []
+      : [
+          {
+            id: "up",
+            label: t("folder_list.action.move_up"),
+            icon: "arrow-up",
+            disabled: group.order[0] === choice,
+            onSelect: () => onChange(moveChoice(groups, device, choice, -1, policy)),
+          },
+          {
+            id: "down",
+            label: t("folder_list.action.move_down"),
+            icon: "arrow-down",
+            disabled: group.order[group.order.length - 1] === choice,
+            onSelect: () => onChange(moveChoice(groups, device, choice, 1, policy)),
+          },
+        ];
+
+  const fixedItems = (choice: Choice<F>): DropdownMenuItem[] => [
+    ...moveItems(choice),
+    ...(choice === policy.optional
+      ? [
+          {
+            id: "stop_using",
+            label: t("folder_list.action.stop_using"),
+            icon: "remove" as const,
+            onSelect: () => onChange(removeOptional(groups, device, policy)),
+          },
+        ]
+      : []),
+  ];
+
+  const rowItems = (row: FolderRow): DropdownMenuItem[] => [
     {
       id: "edit",
       label: t("folder_list.action.edit"),
@@ -228,20 +266,7 @@ function OtherDevice<F extends string>({
       checked: editing === row.number,
       onSelect: () => setEditing(editing === row.number ? null : row.number),
     },
-    {
-      id: "up",
-      label: t("folder_list.action.move_up"),
-      icon: "arrow-up",
-      disabled: index === 0,
-      onSelect: () => onChange(moveRow(groups, id, row.number, -1, policy)),
-    },
-    {
-      id: "down",
-      label: t("folder_list.action.move_down"),
-      icon: "arrow-down",
-      disabled: index === group.rows.length - 1,
-      onSelect: () => onChange(moveRow(groups, id, row.number, 1, policy)),
-    },
+    ...moveItems(row.number),
     // A phone's folder is a storage-access address no app can use as text.
     ...(!phone && row.path.trim()
       ? [
@@ -319,8 +344,26 @@ function OtherDevice<F extends string>({
         <View style={[styles.deviceBody, divider]}>
           {visible.length > 0 ? (
             <View style={styles.rows}>
-              {visible.map(({ row, removed }) => {
-                const index = group.rows.findIndex((item) => item.number === row.number);
+              {visible.map(({ choice, row, removed }) => {
+                const place = removed ? null : group.order.indexOf(choice) + 1;
+                if (!row) {
+                  const title = fixedChoiceLabel(String(choice), t);
+                  const items = fixedItems(choice);
+                  return (
+                    <View
+                      key={choice}
+                      style={[
+                        styles.row,
+                        styles.top,
+                        { backgroundColor: colors.surfaceContainerHigh },
+                      ]}
+                    >
+                      <PlaceMark place={place} />
+                      <RowText title={title} />
+                      {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
+                    </View>
+                  );
+                }
                 const restore = () => onChange(restoreRow(groups, saved, id, row.number, policy));
                 if (removed)
                   return (
@@ -333,6 +376,7 @@ function OtherDevice<F extends string>({
                         { borderColor: colors.outlineVariant },
                       ]}
                     >
+                      <PlaceMark place={place} />
                       <RowText
                         title={rowLabel(row, t)}
                         strikethrough
@@ -360,17 +404,13 @@ function OtherDevice<F extends string>({
                     ]}
                   >
                     <View style={styles.top}>
+                      <PlaceMark place={place} />
                       <RowText
                         title={rowName}
                         badges={
-                          <>
-                            {group.selected === row.number ? (
-                              <ListBadge kind="selected_there" />
-                            ) : null}
-                            {markUnsaved && rowUnsaved(saved[id], row) ? (
-                              <ListBadge kind="unsaved" />
-                            ) : null}
-                          </>
+                          markUnsaved && rowUnsaved(saved[id], row) ? (
+                            <ListBadge kind="unsaved" />
+                          ) : null
                         }
                         folder={shown || t("folder_list.row.no_path")}
                       >
@@ -392,7 +432,7 @@ function OtherDevice<F extends string>({
                           </Text>
                         ) : null}
                       </RowText>
-                      <RowMenu name={rowName} items={rowItems(row, index)} />
+                      <RowMenu name={rowName} items={rowItems(row)} />
                     </View>
                     <Collapse open={editing === row.number}>
                       <RowEditor

@@ -3,6 +3,7 @@ export type {
   AppBackupFolders,
   AppUnlockedChoice,
   AppUnlockedFolders,
+  Choice,
   DataFolderChoice,
   DeviceGroup,
   DeviceGroups,
@@ -14,7 +15,6 @@ export type {
   FolderRow,
   GroupChange,
   ListChanges,
-  Selection,
   VaultBackupChoice,
   VaultUnlockedChoice,
   VaultUnlockedFolder,
@@ -24,7 +24,6 @@ export {
   APP_UNLOCKED_LIST,
   DATA_FOLDER_LIST,
   ENCRYPTED_FOLDER_SWITCHES,
-  NOTHING_SELECTED,
   ROW_NAME_MAX_CHARS,
   SHARED_BACKUPS_CONTAINER,
   UNLOCKED_CONTAINER,
@@ -44,26 +43,30 @@ export {
   joinFolder,
   sameFolderPath,
 } from "./paths";
-export { parseDeviceGroups, parseSelection } from "./normalize";
+export { parseDeviceGroups } from "./normalize";
+export { firstHere, orderHere, settleGroup, settledOrder, usedChoice } from "./order";
+export type { UsedChoice } from "./order";
 export {
+  addOptional,
   addRow,
   appendRow,
-  displayFolderRows,
+  displayChoices,
   groupHere,
   hasOtherDevices,
-  moveRow,
+  moveChoice,
   normalizeRowName,
   otherGroups,
+  putFirst,
   removeGroup,
+  removeOptional,
   removeRow,
   removedGroups,
   restoreGroup,
   restoreRow,
-  selectHere,
-  selectionHere,
+  startOver,
   updateRow,
 } from "./edits";
-export type { DisplayFolderRow, HereDevice, OtherGroup } from "./edits";
+export type { DisplayChoice, HereDevice, OtherGroup } from "./edits";
 export {
   isEmptyListChanges,
   listChanges,
@@ -72,24 +75,26 @@ export {
   rowUnsaved,
 } from "./changes";
 export { encryptedFolderOn, encryptedFolderUnchosen } from "./unlocked";
+export { folderWorks, inheritedUse, listUse } from "./use";
+export type { FolderUser, InheritedUse } from "./use";
 export {
   appBackupFixedFolders,
   appUnlockedFixedFolders,
   besideFolder,
+  choiceFolder,
   dataFolderBackupsFolder,
   dataFolderFixedFolders,
-  selectionFolder,
 } from "./fixed";
 export type { LandsAt, RowProblem } from "./changes";
 export {
+  choiceOfName,
+  isAway,
   parseChoiceName,
   parseFolderState,
-  parseOneSwitch,
-  parseSwitches,
-  switchKey,
-  uniqueSwitches,
+  parseSkipped,
+  parseSwitch,
 } from "./switches";
-export type { ChoiceName, FolderState, FolderSwitch, SwitchList } from "./switches";
+export type { ChoiceName, FolderState, FolderSwitch, SkippedChoice, SwitchList } from "./switches";
 export {
   PHONE_DEFAULT_DATA_FOLDER,
   UPRIV_FOLDER_NAME,
@@ -119,11 +124,11 @@ export type { AppListChanges, ListLocks, ListsSaved, VaultListChanges } from "./
 export { parseAttachAnswer, parseOsFolderAnswer, parseUnlockedFolderInfo } from "./attach";
 export type { AttachAnswer, AttachDecision, OsFolderAnswer, UnlockedFolderInfo } from "./attach";
 export {
+  choiceLabel,
   choiceNameLabel,
   fixedChoiceLabel,
   removeDeviceLine,
   rowLabel,
-  selectionLabel,
 } from "./labels";
 export type { ListTranslate } from "./labels";
 export { FOLDER_PATH_CHECK_DELAY_MS } from "./types";

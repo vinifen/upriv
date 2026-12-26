@@ -1,12 +1,15 @@
-//! The order Upriv tries a list's choices in when the folder in use fails,
-//! and the walk down it. Pure: the caller tries each folder.
+//! The walk down a list's choices to the first folder that works, and what
+//! the person is told about it. Pure: the caller tries each folder.
 //!
-//! Each list builds its own chain (rows first, then what its fixed choices
-//! lead to). Only a failure of the folder itself moves the walk on; anything
-//! else stops it where it is, and the selection stays.
+//! Each list builds its own chain from its order. The first folder that
+//! works is used for this one time; the order stays as the person left it,
+//! so a folder that was away is used again once it is back. Only a failure
+//! of the folder itself moves the walk on; anything else stops it where it
+//! is.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use super::model::Row;
 use crate::folder_probe::FolderState;
 use crate::logging::{log_event, LogLevel};
 
@@ -29,77 +32,111 @@ impl ListName {
     }
 }
 
-/// Whose selection a switch changes: the app's list or a vault's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Level {
-    App,
-    Vault,
-}
-
-impl Level {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::App => "app",
-            Self::Vault => "vault",
-        }
-    }
-}
-
-/// A choice as a switch names it.
+/// A choice as the UI names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChoiceName {
     Row { number: u32, name: String },
     Fixed { choice: &'static str },
-    Nothing,
 }
 
 impl ChoiceName {
+    pub(crate) fn of_row(row: &Row) -> Self {
+        Self::Row {
+            number: row.number,
+            name: row.name.clone(),
+        }
+    }
+
     /// The row number or the fixed choice, as the log names it: names are
     /// the person's words and stay out of the log.
     fn log_value(&self) -> String {
         match self {
             Self::Row { number, .. } => number.to_string(),
             Self::Fixed { choice } => (*choice).to_string(),
-            Self::Nothing => "none".to_string(),
         }
     }
 }
 
-/// A selection that changed because its folder failed.
+/// The first choice of a list, and why its folder is not the one used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Skipped {
+    pub choice: ChoiceName,
+    pub reason: FolderState,
+}
+
+/// The folder in use is not the one used last time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Switch {
     pub list: ListName,
-    pub level: Level,
-    /// The vault, for a vault's list.
+    /// The vault, for a folder of one vault.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault: Option<String>,
-    pub from: ChoiceName,
+    /// The choice in use now.
     pub to: ChoiceName,
-    pub reason: FolderState,
-    /// False when the switch holds for this run only: its file could not be
-    /// written.
-    pub saved: bool,
+    /// `None` when `to` is the first choice, in use again.
+    pub skipped: Option<Skipped>,
+    /// Where the folder of `to` is, when its drive has another letter or
+    /// mount point than the path saved for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found_at: Option<String>,
 }
 
 impl Switch {
-    /// `folder_switched`, one line per selection that changed.
+    /// `folder_switched`, one line per switch.
     pub(crate) fn log(&self) {
-        let from = self.from.log_value();
         let to = self.to.log_value();
-        let mut fields = vec![("list", self.list.as_str()), ("level", self.level.as_str())];
+        let first = self.skipped.as_ref().map(|s| s.choice.log_value());
+        let mut fields = vec![("list", self.list.as_str())];
         if let Some(vault) = self.vault.as_deref() {
             fields.push(("id", vault));
         }
-        fields.extend([
-            ("from", from.as_str()),
-            ("to", to.as_str()),
-            ("reason", self.reason.as_str()),
-            ("saved", if self.saved { "true" } else { "false" }),
-        ]);
-        log_event(LogLevel::Warn, "folder_switched", &fields);
+        fields.push(("to", to.as_str()));
+        if let (Some(first), Some(skipped)) = (first.as_deref(), &self.skipped) {
+            fields.extend([("first", first), ("reason", skipped.reason.as_str())]);
+        }
+        if self.found_at.is_some() {
+            fields.push(("found", "elsewhere"));
+        }
+        let level = if self.skipped.is_some() {
+            LogLevel::Warn
+        } else {
+            LogLevel::Info
+        };
+        log_event(level, "folder_switched", &fields);
+    }
+}
+
+/// The choice in use while the first one is away, as a record keeps it to
+/// tell a change from what the person already knows. The two name choices
+/// across the lists of one feature (`app-2`, `vault-1`, `default_path`), and
+/// no folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StandIn {
+    pub first: String,
+    pub used: String,
+}
+
+impl StandIn {
+    /// `None` when the first choice is the one used.
+    pub fn between(first: &str, used: &str) -> Option<Self> {
+        (first != used).then(|| Self {
+            first: first.to_string(),
+            used: used.to_string(),
+        })
+    }
+
+    /// Whether the person is told, going from `before` to `now`: a choice
+    /// stands in for the first one and did not last time, or the first one
+    /// is back. A new order is the person's own change, not news.
+    pub fn is_news(before: Option<&Self>, now: Option<&Self>, first: &str) -> bool {
+        match (before, now) {
+            (before, Some(now)) => before != Some(now),
+            (Some(before), None) => before.first == first,
+            (None, None) => false,
+        }
     }
 }
 
@@ -110,118 +147,126 @@ pub enum Try<T, E> {
     /// The folder itself failed: the walk goes on.
     Fails(FolderState),
     /// Something that is not the folder's failed (a vault read error, a
-    /// missing driver, a stop): the walk ends and nothing switches.
+    /// missing driver, a stop): the walk ends.
     Stop(E),
 }
 
-/// Where a failover ended.
-pub enum Failover<'a, L, T, E> {
-    /// The selected folder works.
-    Kept(T),
-    /// The selected folder failed for `reason`, and `link` works.
-    Switched {
-        link: &'a L,
+/// Where a walk ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Walk<T, E> {
+    /// The folder of the choice at `at` works. `skipped` is why the first
+    /// choice does not, when this is another one.
+    Works {
+        at: usize,
         value: T,
-        reason: FolderState,
+        skipped: Option<FolderState>,
     },
     Stopped(E),
-    /// No folder of the chain works. `reason` is the selected folder's.
-    Unavailable(FolderState),
+    /// No folder works: why the first choice does not, or `None` when the
+    /// chain names no folder.
+    Unavailable(Option<FolderState>),
 }
 
-/// Try `selected`, then walk `chain` from the top, skipping `selected`, until
-/// one folder works.
-pub fn fail_over<'a, L: PartialEq, T, E>(
-    selected: &'a L,
-    chain: &'a [L],
+/// Try each folder of `chain` from the top until one works.
+pub fn first_that_works<L, T, E>(
+    chain: &[L],
     mut attempt: impl FnMut(&L) -> Try<T, E>,
-) -> Failover<'a, L, T, E> {
-    let reason = match attempt(selected) {
-        Try::Works(value) => return Failover::Kept(value),
-        Try::Stop(error) => return Failover::Stopped(error),
-        Try::Fails(reason) => reason,
-    };
-    for link in chain.iter().filter(|link| *link != selected) {
+) -> Walk<T, E> {
+    let mut skipped = None;
+    for (at, link) in chain.iter().enumerate() {
         match attempt(link) {
-            Try::Works(value) => {
-                return Failover::Switched {
-                    link,
-                    value,
-                    reason,
-                }
+            Try::Works(value) => return Walk::Works { at, value, skipped },
+            Try::Fails(reason) => {
+                skipped.get_or_insert(reason);
             }
-            Try::Fails(_) => {}
-            Try::Stop(error) => return Failover::Stopped(error),
+            Try::Stop(error) => return Walk::Stopped(error),
         }
     }
-    Failover::Unavailable(reason)
+    Walk::Unavailable(skipped)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn answers(
-        tried: &mut Vec<u32>,
-        works: &[u32],
-        stops: &[u32],
-        link: u32,
-    ) -> Try<u32, &'static str> {
-        tried.push(link);
-        if stops.contains(&link) {
-            Try::Stop("driver")
-        } else if works.contains(&link) {
-            Try::Works(link * 10)
-        } else {
-            Try::Fails(FolderState::Missing)
-        }
-    }
-
-    #[test]
-    fn a_selected_folder_that_works_is_kept() {
+    fn walk(works: &[u32], stops: &[u32]) -> (Walk<u32, &'static str>, Vec<u32>) {
         let mut tried = Vec::new();
-        let chain = [1, 2, 3];
-        let outcome = fail_over(&2, &chain, |link| answers(&mut tried, &[2], &[], *link));
-        assert!(matches!(outcome, Failover::Kept(20)));
-        assert_eq!(tried, vec![2]);
-    }
-
-    #[test]
-    fn the_walk_starts_at_the_top_and_skips_the_selected_folder() {
-        let mut tried = Vec::new();
-        let chain = [1, 2, 3];
-        let outcome = fail_over(&2, &chain, |link| answers(&mut tried, &[3], &[], *link));
-        match outcome {
-            Failover::Switched {
-                link,
-                value,
-                reason,
-            } => {
-                assert_eq!((*link, value, reason), (3, 30, FolderState::Missing));
+        let walked = first_that_works(&[1, 2, 3], |link| {
+            tried.push(*link);
+            if stops.contains(link) {
+                Try::Stop("driver")
+            } else if works.contains(link) {
+                Try::Works(link * 10)
+            } else if *link == 1 {
+                Try::Fails(FolderState::Missing)
+            } else {
+                Try::Fails(FolderState::NoRoom)
             }
-            _ => panic!("expected a switch"),
-        }
-        assert_eq!(tried, vec![2, 1, 3]);
+        });
+        (walked, tried)
     }
 
     #[test]
-    fn a_failure_that_is_not_the_folders_switches_nothing() {
-        let mut tried = Vec::new();
-        let chain = [1, 2, 3];
-        let outcome = fail_over(&1, &chain, |link| answers(&mut tried, &[3], &[2], *link));
-        assert!(matches!(outcome, Failover::Stopped("driver")));
-        assert_eq!(tried, vec![1, 2]);
+    fn the_first_folder_is_used_while_it_works() {
+        let (walked, tried) = walk(&[1, 2, 3], &[]);
+        assert_eq!(
+            walked,
+            Walk::Works {
+                at: 0,
+                value: 10,
+                skipped: None
+            }
+        );
+        assert_eq!(tried, [1]);
     }
 
     #[test]
-    fn nothing_that_works_keeps_the_selection_with_its_reason() {
-        let mut tried = Vec::new();
-        let chain = [1, 2];
-        let outcome = fail_over(&1, &chain, |link| answers(&mut tried, &[], &[], *link));
-        assert!(matches!(
-            outcome,
-            Failover::Unavailable(FolderState::Missing)
-        ));
-        assert_eq!(tried, vec![1, 2]);
+    fn the_walk_goes_down_the_list_and_says_why_the_first_is_not_used() {
+        let (walked, tried) = walk(&[3], &[]);
+        assert_eq!(
+            walked,
+            Walk::Works {
+                at: 2,
+                value: 30,
+                skipped: Some(FolderState::Missing)
+            }
+        );
+        assert_eq!(tried, [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_failure_that_is_not_the_folders_ends_the_walk() {
+        let (walked, tried) = walk(&[3], &[2]);
+        assert_eq!(walked, Walk::Stopped("driver"));
+        assert_eq!(tried, [1, 2]);
+    }
+
+    #[test]
+    fn nothing_that_works_gives_the_reason_of_the_first() {
+        assert_eq!(
+            walk(&[], &[]).0,
+            Walk::Unavailable(Some(FolderState::Missing))
+        );
+        let none: [u32; 0] = [];
+        let walked: Walk<u32, ()> = first_that_works(&none, |_| Try::Stop(()));
+        assert_eq!(walked, Walk::Unavailable(None));
+    }
+
+    #[test]
+    fn a_stand_in_is_news_once_and_so_is_the_first_folder_coming_back() {
+        let news = |before: Option<&StandIn>, first: &str, used: &str| {
+            StandIn::is_news(before, StandIn::between(first, used).as_ref(), first)
+        };
+        assert!(!news(None, "app-1", "app-1"));
+        assert!(news(None, "app-1", "app-2"));
+        let second = StandIn::between("app-1", "app-2");
+        assert!(!news(second.as_ref(), "app-1", "app-2"));
+        assert!(news(second.as_ref(), "app-1", "default_path"));
+        assert!(news(second.as_ref(), "app-1", "app-1"));
+        assert!(
+            !news(second.as_ref(), "app-2", "app-2"),
+            "the person moved it to the top"
+        );
+        assert!(news(second.as_ref(), "app-3", "app-2"));
     }
 }

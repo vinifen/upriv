@@ -1,21 +1,24 @@
 //! Saved lists of folders, kept per device: the unlocked folders, the backup
 //! folders, and the data folder. Each list keeps one group per device under
-//! its feature's table; on the current device one choice is selected, and the
-//! order of the list is its priority when the selection fails.
+//! its feature's table; on the current device Upriv uses the first choice of
+//! the list that works.
 
 pub mod backup;
 pub mod chain;
 pub mod data_folder;
+pub mod folder_id;
 pub mod model;
+pub(crate) mod moved;
 pub mod path_rules;
 pub mod unlocked;
 
 use std::path::PathBuf;
 
-pub use chain::{fail_over, ChoiceName, Failover, Level, ListName, Switch, Try};
+pub use chain::{first_that_works, ChoiceName, ListName, Skipped, StandIn, Switch, Try, Walk};
+pub use folder_id::IdFile;
 pub use model::{
-    apply_changes, DeviceGroup, DeviceGroups, FixedChoice, GroupChange, ListChanges, Row,
-    Selection, ROW_NAME_MAX_CHARS,
+    apply_changes, Choice, DeviceGroup, DeviceGroups, FixedChoice, GroupChange, ListChanges,
+    ListedRow, Row, ROW_NAME_MAX_CHARS,
 };
 pub use path_rules::{
     address_folder_name, is_within, path_issue, same_path, ListKind, PathIssue,

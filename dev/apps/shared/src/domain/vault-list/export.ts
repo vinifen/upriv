@@ -35,8 +35,8 @@ export interface VaultExportInclude {
   /** The vault's settings (`config.toml`). */
   settings: boolean;
   /**
-   * A store zip carries backups from the selected folders,
-   * as they are, beside its vault folder. Read only on a store zip.
+   * The backups a store zip carries, as they are, beside its vault folder.
+   * Read only on a store zip.
    */
   backups: "none" | "in_use" | "all" | "available_in_use" | "available_all";
 }

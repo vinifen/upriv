@@ -27,6 +27,7 @@ pub mod store;
 mod sys_memory;
 pub mod time;
 pub mod vault;
+mod volumes;
 #[cfg(windows)]
 mod windows_security;
 
@@ -83,7 +84,7 @@ pub use vault::{
     create_vault, create_vault_as_job, data_folder_backup_preview, data_folder_backup_trees,
     data_folder_delete_probe, data_folder_quarantined_files, data_folder_size, data_folder_status,
     data_folder_view, delete_backups, delete_data_folder, delete_vault, device_trees,
-    end_lost_sessions, export_backups, export_data_folder, export_logical_seven_zip,
+    end_lost_sessions, enter_choice, export_backups, export_data_folder, export_logical_seven_zip,
     export_plain_zip, export_store_zip, finish_import_session, finish_password_change,
     folder_status, forget_backup_folder, fs_create_file, fs_create_folder, fs_delete,
     fs_ensure_folder, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
@@ -96,19 +97,20 @@ pub use vault::{
     open_import_session, open_vault, open_vault_as_job, plain_deletions, plain_leftover,
     plain_record_forget, plain_send, plain_status, plain_sync, plain_unsend, probe_import_folder,
     probe_import_zip, probe_logical_seven_zip_path, rebuild_vault, remove_plain_leftover,
-    rename_backup, rename_vault, save_backup, save_backup_now, search_data_folder,
-    set_plain_observer, seven_zip_export_available, sweep_unfinished, unlocked_destination,
-    unlocked_folder_info, update_blobs, vault_disk_usage, vault_key_status, vault_list_item,
-    vault_quarantined_files, wait_for_partials, wait_for_previous_app, ArchiveAnswers,
-    AttachAnswer, AttachDecision, BackupDeleteOutcome, BackupDeletingEntry, BackupDestination,
-    BackupEntry, BackupListing, BackupNameRoom, BackupPreview, BackupScope, BackupSection,
-    BackupSkip, BlobsUpdate, BlockedItems, CarriedSettings, Checks, ChosenItem, CloseState,
-    CloseVaultOutcome, DataFolderApplied, DataFolderApply, DataFolderDeleteOutcome,
-    DataFolderDeleteProbe, DataFolderDetails, DataFolderExport, DataFolderExportInclude,
-    DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode, EmbeddedVaultSettings,
-    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, ImportEnd,
-    ImportExtras, ImportNote, ImportProbe, ImportProbeKind, ImportUnreadable, ImportedInto,
-    ImportedStore, ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups,
+    rename_backup, rename_vault, returned_data_folder, save_backup, save_backup_now,
+    search_data_folder, set_plain_observer, seven_zip_export_available, sweep_unfinished,
+    unlocked_destination, unlocked_folder_info, update_blobs, vault_disk_usage, vault_key_status,
+    vault_list_item, vault_quarantined_files, wait_for_partials, wait_for_previous_app,
+    waits_for_data_folder, ArchiveAnswers, AttachAnswer, AttachDecision, BackupDeleteOutcome,
+    BackupDeletingEntry, BackupDestination, BackupEntry, BackupListing, BackupNameRoom,
+    BackupPreview, BackupScope, BackupSection, BackupSkip, BlobsUpdate, BlockedItems,
+    CarriedSettings, Checks, ChosenItem, CloseState, CloseVaultOutcome, DataFolderApplied,
+    DataFolderApply, DataFolderDeleteOutcome, DataFolderDeleteProbe, DataFolderDetails,
+    DataFolderExport, DataFolderExportInclude, DataFolderReturned, DataFolderSearch,
+    DataFolderStatus, DataFolderView, DeleteMode, EmbeddedVaultSettings, ExportInclude,
+    ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, ImportEnd, ImportExtras,
+    ImportNote, ImportProbe, ImportProbeKind, ImportUnreadable, ImportedInto, ImportedStore,
+    ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups,
     PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary, PlainFolderClass,
     PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver, PlainRecordState,
     PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend,

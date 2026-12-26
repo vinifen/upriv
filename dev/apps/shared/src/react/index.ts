@@ -41,6 +41,16 @@ export {
 } from "./useBackupExportStep";
 export { useVaultBackups } from "./useVaultBackups";
 export { useFolderStatuses } from "./useFolderStatuses";
+export {
+  useFolderListEditor,
+  type FolderListCard,
+  type UseFolderListEditorOptions,
+} from "./useFolderListEditor";
+export {
+  useFolderListUse,
+  type FolderListUse,
+  type UseFolderListUseOptions,
+} from "./useFolderListUse";
 export { useOsFolderReady } from "./useOsFolderReady";
 export {
   OS_FOLDER_SYNC_POLL_MS,
@@ -55,6 +65,14 @@ export {
   type StagedDataFolderDelete,
 } from "./DataFolderDeleteContext";
 export {
+  DATA_FOLDER_RETURNED_POLL_MS,
+  DataFolderNoticeProvider,
+  useDataFolderNotice,
+  useDataFolderNotices,
+  type DataFolderNoticeView,
+} from "./DataFolderNotice";
+export {
+  opensStagedDelete,
   useDataFolderList,
   type DataFolderListDraft,
   type UseDataFolderListOptions,

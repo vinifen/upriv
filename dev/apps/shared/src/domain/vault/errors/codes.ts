@@ -160,7 +160,7 @@ export const VAULT_ERROR_CODES = {
   EXPORT_FILE_TOO_LARGE: "export_file_too_large",
   /** Delete or pin of a backup a copy is reading (a backup export, a create from a backup). */
   BACKUP_IN_USE: "backup_in_use",
-  /** A folder list change core cannot apply as it is (a row number or a selection it does not know). */
+  /** A folder list change core cannot apply as it is (a row number or a choice it does not know). */
   FOLDER_LIST_INVALID: "folder_list_invalid",
   /** A row path this device's system cannot hold, or an empty one (`details.path`). */
   FOLDER_PATH_INVALID: "folder_path_invalid",
@@ -187,7 +187,7 @@ export const VAULT_ERROR_CODES = {
    * `details.formatVersion`). Nothing touched it.
    */
   FILE_TOO_NEW: "file_too_new",
-  /** A plain-text open with nothing selected on this device. */
+  /** A plain-text open with no unlocked folder in this device's lists. */
   UNLOCKED_FOLDER_UNSET: "unlocked_folder_unset",
   /** No choice of the unlocked folder chain can take this vault (`details.path`). */
   UNLOCKED_FOLDER_UNAVAILABLE: "unlocked_folder_unavailable",

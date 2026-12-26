@@ -1,25 +1,30 @@
 //! The status of one row of a folder list, for its settings window: whether
 //! the folder answers and takes a write, then what it holds. Each row is
 //! checked on its own, within its own limit, so one stuck drive never holds
-//! up another row.
+//! up another row. A saved row is looked for as a use looks for it: at its
+//! path, then by the ID of the folder Upriv made there.
 
 use crate::host_fs::HostFsQuery;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Serialize;
 
-use crate::config::{known_vault_ids, load_app_settings_at, load_vault_config};
+use crate::config::{known_vault_ids, load_app_settings_at, load_vault_config, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
-use crate::folder_list::backup::BackupPlace;
-use crate::folder_list::unlocked::UnlockedPlace;
-use crate::folder_list::{path_issue, row_folder, ListKind, Row, SHARED_BACKUPS_CONTAINER};
+use crate::folder_list::backup::{AppBackupFolders, BackupPlace};
+use crate::folder_list::unlocked::{
+    self, AppUnlockedFolders, UnlockedPlace, UnlockedRow, VaultUnlockedFolder,
+};
+use crate::folder_list::{path_issue, ListKind, Row};
 use crate::folder_probe::{
-    holds_unlocked_mount, probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT,
+    holds_unlocked_mount, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT,
 };
 use crate::paths::DataFolder;
 
-use super::backup_folder::{folder_id, zip_bytes_of};
+use super::backup_folder::{backup_folder_id, reach, targets_of, zip_bytes_of, BackupTarget};
+use super::plain::{classify_folder, PlainFolderClass};
+use super::unlocked_folder::reach_place;
 
 /// Which list a row belongs to, for its status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +51,9 @@ pub struct FolderDetails {
     pub zip_bytes: u64,
     /// Backups of a vault: the size of its next zip.
     pub next_zip_bytes: Option<u64>,
+    /// Backups: a cloud service syncs the folder, so a zip there is safe
+    /// from this device's loss only once that service uploaded it.
+    pub cloud: bool,
 }
 
 /// A row's status: its state, and its details once it answers.
@@ -53,6 +61,9 @@ pub struct FolderDetails {
 #[serde(rename_all = "camelCase")]
 pub struct FolderStatus {
     pub state: FolderState,
+    /// Where the row's folder is, when its drive has another letter or mount
+    /// point than its saved path.
+    pub found_at: Option<String>,
     pub details: Option<FolderDetails>,
 }
 
@@ -73,93 +84,135 @@ pub fn folder_status(
     if path_issue(DeviceSystem::current(), kind, path).is_some() {
         return FolderStatus {
             state: FolderState::Refused,
+            found_at: None,
             details: None,
         };
     }
-    let base = row_folder(path);
-    let probe = base.clone();
-    let state = within_limit(&base, "row_status", FOLDER_STATUS_CHECK_LIMIT, move || {
-        probe_writable(&probe)
-    })
-    .unwrap_or(FolderState::NotResponding);
-    if !state.is_ok() {
-        return FolderStatus {
-            state,
-            details: None,
-        };
+    match list {
+        StatusList::Unlocked => unlocked_status(root, path, vault_id),
+        StatusList::Backup => backup_status(root, path, vault_id),
     }
-    let row = Row {
+}
+
+/// A row not saved yet.
+fn new_row(path: &str) -> Row {
+    Row {
         number: 0,
         name: String::new(),
         path: path.to_string(),
-    };
-    let details = match list {
-        StatusList::Unlocked => unlocked_details(root, &row),
-        StatusList::Backup => backup_details(root, &row, vault_id),
-    };
-    FolderStatus { state, details }
+        id: None,
+    }
 }
 
-fn unlocked_details(root: &DataFolder, row: &Row) -> Option<FolderDetails> {
-    let container = UnlockedPlace::AppRow(row.clone(), None).container(root.root());
-    let base = row_folder(&row.path);
-    let open_vaults = super::unlocked_folder::open_vault_names_under(root, &container);
-    let plain_left = super::plain::records_left_under(root, &container);
-    within_limit(
-        &base.clone(),
-        "row_details",
-        FOLDER_STATUS_CHECK_LIMIT,
-        move || FolderDetails {
-            free_bytes: crate::host_fs::free_bytes(&base),
-            open_vaults,
-            plain_left,
-            no_encrypted_folder: !holds_unlocked_mount(&base),
-            ..FolderDetails::default()
-        },
-    )
-}
-
-fn backup_details(root: &DataFolder, row: &Row, vault_id: Option<&str>) -> Option<FolderDetails> {
-    let base = row_folder(&row.path);
-    let (dirs, next_zip_bytes) = match vault_id {
+fn unlocked_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> FolderStatus {
+    // The rows of the one list the window shows.
+    let chain = match vault_id {
         Some(id) => {
-            let vault_dir = root.vault_dir(id).ok()?;
-            let place = BackupPlace::VaultRow(row.clone());
-            let dir = place.dir(&vault_dir, &folder_id(&vault_dir, id));
-            (vec![dir], zip_bytes_of(&vault_dir, id))
+            let vault = vault_config(root, id).map(|config| config.unlocked_folder);
+            let app = AppUnlockedFolders::default();
+            unlocked::chain(&app, &vault.unwrap_or_default(), this_device())
         }
-        None => (vec![shared_container(&base)], None),
+        None => {
+            let app = load_app_settings_at(root.root());
+            let app = app.map(|loaded| loaded.settings.unlocked_folders);
+            let vault = VaultUnlockedFolder::default();
+            unlocked::chain(&app.unwrap_or_default(), &vault, this_device())
+        }
     };
-    let per_vault = vault_id.is_none();
-    within_limit(
-        &base.clone(),
-        "row_details",
-        FOLDER_STATUS_CHECK_LIMIT,
-        move || {
-            let (zips, zip_bytes) = dirs
-                .iter()
-                .map(|dir| count_zips(dir, per_vault))
-                .fold((0, 0), |(count, bytes), (more, size)| {
-                    (count + more, bytes + size)
-                });
+    let place = chain
+        .iter()
+        .find(|place| place.row().is_some_and(|row| row.path == path))
+        .cloned()
+        .unwrap_or_else(|| UnlockedPlace::AppRow(UnlockedRow::new(new_row(path), None)));
+    let (place, state) = reach_place(root, &chain, &place, FOLDER_STATUS_CHECK_LIMIT);
+    let base = place.base(root.root());
+    let found_at = place.found().map(|_| base.display().to_string());
+    let details = state.is_ok().then(|| {
+        let container = place.container(root.root());
+        let open_vaults = super::unlocked_folder::open_vault_names_under(root, &container);
+        let plain_left = super::plain::records_left_under(root, &container);
+        let at = base.clone();
+        within_limit(&base, "row_details", FOLDER_STATUS_CHECK_LIMIT, move || {
             FolderDetails {
-                free_bytes: crate::host_fs::free_bytes(&base),
-                zips,
-                zip_bytes,
-                next_zip_bytes,
+                free_bytes: crate::host_fs::free_bytes(&at),
+                open_vaults,
+                plain_left,
+                no_encrypted_folder: !holds_unlocked_mount(&at),
                 ..FolderDetails::default()
             }
-        },
-    )
+        })
+    });
+    FolderStatus {
+        state,
+        found_at,
+        details: details.flatten(),
+    }
 }
 
-/// `upriv-backups` in an app row, or the row when it already is one.
-fn shared_container(base: &Path) -> PathBuf {
-    if crate::folder_list::names_folder(base, SHARED_BACKUPS_CONTAINER) {
-        base.to_path_buf()
-    } else {
-        base.join(SHARED_BACKUPS_CONTAINER)
+fn backup_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> FolderStatus {
+    let app = AppBackupFolders::default();
+    let is_row = |target: &BackupTarget| target.place.row().is_some_and(|row| row.path == path);
+    let (mut chain, next_zip_bytes) = match vault_id {
+        Some(id) => {
+            let Ok(vault_dir) = root.vault_dir(id) else {
+                return FolderStatus {
+                    state: FolderState::Refused,
+                    found_at: None,
+                    details: None,
+                };
+            };
+            let vault = vault_config(root, id).map(|config| config.backup.devices);
+            let mut chain = targets_of(&app, &vault.unwrap_or_default(), id, &vault_dir);
+            if !chain.iter().any(is_row) {
+                let place = BackupPlace::VaultRow(new_row(path));
+                let folder_id = backup_folder_id(&vault_dir, id);
+                chain.push(BackupTarget::of(place, &vault_dir, &folder_id));
+            }
+            (chain, zip_bytes_of(&vault_dir, id))
+        }
+        None => {
+            let app = load_app_settings_at(root.root());
+            let app = app.map(|loaded| loaded.settings.backups);
+            let rows = app.unwrap_or_default().devices;
+            let rows = rows.rows_here(this_device()).iter().cloned();
+            (rows.map(BackupTarget::of_every_vault).collect(), None)
+        }
+    };
+    if !chain.iter().any(is_row) {
+        chain.push(BackupTarget::of_every_vault(new_row(path)));
     }
+    let at = chain.iter().position(is_row).unwrap_or(0);
+    let (target, state) = reach(&chain, at, None, FOLDER_STATUS_CHECK_LIMIT, &|| false);
+    let found_at = target.moved.then(|| target.base.display().to_string());
+    let per_vault = vault_id.is_none();
+    let details = state.is_ok().then(|| {
+        let (base, dir) = (target.base.clone(), target.dir.clone());
+        within_limit(
+            &target.base,
+            "row_details",
+            FOLDER_STATUS_CHECK_LIMIT,
+            move || {
+                let (zips, zip_bytes) = count_zips(&dir, per_vault);
+                FolderDetails {
+                    free_bytes: crate::host_fs::free_bytes(&base),
+                    zips,
+                    zip_bytes,
+                    next_zip_bytes,
+                    cloud: classify_folder(&base) == PlainFolderClass::Cloud,
+                    ..FolderDetails::default()
+                }
+            },
+        )
+    });
+    FolderStatus {
+        state,
+        found_at,
+        details: details.flatten(),
+    }
+}
+
+fn vault_config(root: &DataFolder, id: &str) -> Option<VaultConfig> {
+    root.vault_dir(id).and_then(load_vault_config).ok()
 }
 
 /// The zips in `dir` and its `saves/`, and in each vault's folder below it
@@ -241,6 +294,9 @@ pub fn device_trees(root: Option<&DataFolder>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder_list::folder_id::{ensure_folder_id, IdFile};
+    use crate::folder_list::moved::tests::pretend_drive;
+    use crate::folder_list::SHARED_BACKUPS_CONTAINER;
     use crate::test_support::{data_folder_with, VaultSpec};
 
     #[test]
@@ -270,6 +326,43 @@ mod tests {
         let status = folder_status(&root, StatusList::Unlocked, &gone, None);
         assert_eq!(status.state, FolderState::Missing);
         assert!(status.details.is_none());
+    }
+
+    /// The window shows where a drive is now, and tells a drive that is away
+    /// from a path that answers without the folder Upriv made there.
+    #[test]
+    fn a_saved_row_says_where_its_folder_is_and_when_it_is_gone() {
+        let (tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        let container = old.join("upriv-notes-backups");
+        std::fs::create_dir_all(&container).unwrap();
+        let id = ensure_folder_id(&container, IdFile::Backups).unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        crate::test_support::backup_rows(&mut config, &[&old]);
+        config
+            .backup
+            .devices
+            .row_here_mut(this_device(), 1)
+            .unwrap()
+            .id = Some(id);
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let status = || {
+            let path = old.display().to_string();
+            let status = folder_status(&root, StatusList::Backup, &path, Some("notes"));
+            (status.state, status.found_at)
+        };
+        assert_eq!(status(), (FolderState::Ok, None));
+
+        std::fs::rename(&old, &new).unwrap();
+        assert_eq!(status(), (FolderState::Missing, None));
+        pretend_drive(&new);
+        let found = Some(new.display().to_string());
+        assert_eq!(status(), (FolderState::Ok, found));
+
+        std::fs::remove_dir_all(&new).unwrap();
+        std::fs::create_dir(&old).unwrap();
+        assert_eq!(status(), (FolderState::UprivFolderGone, None));
     }
 
     #[test]
