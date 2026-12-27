@@ -1091,9 +1091,10 @@ mod tests {
         let after = open_store(store_of(&root), OLD).unwrap();
         assert!(after.header.change.is_none());
         let write = after.keys.write_id();
+        // The files of the first batch still carry the attempt's key copy.
         assert!(matches!(
             open_store(store_of(&root), NEW),
-            Err(UprivError::WrongPassword)
+            Err(UprivError::PasswordOutdated)
         ));
         drop(after);
         reads_whole(&root, OLD, &files);

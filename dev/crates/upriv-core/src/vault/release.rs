@@ -1220,7 +1220,12 @@ mod tests {
         crate::host_fs::create_dir_all(scratch).unwrap();
         let file = scratch.join(format!("{file_id}.blob"));
         crate::host_fs::write(&file, bytes).unwrap();
-        let key_copy = matches!(crate::store::key_copy_opens(&file, PW), Ok(true));
+        let key_copy = crate::store::read_key_copy(&file)
+            .unwrap()
+            .is_some_and(|copy| {
+                let kek = copy.prefix.kdf.derive_kek(PW).unwrap();
+                copy.open(&kek).is_ok()
+            });
         let pieces = crate::store::chunks_that_open(bytes, keys, node);
         let record = crate::store::read_record(&file, file_id, keys, true).is_some();
         (key_copy, pieces, record)

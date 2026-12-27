@@ -75,9 +75,9 @@ pub use index::{
     ReleasedBlob, Sealed, TrustedUnlockedFolders, UnclaimedBlob, VaultIndex, VaultNode,
     DATA_DIR_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
-#[cfg(test)]
-pub(crate) use kdf::flip_derived_keks;
 pub(crate) use kdf::passwords_equal;
+#[cfg(test)]
+pub(crate) use kdf::{derive_count, flip_derived_keks};
 pub use kdf::{KdfCost, Kek, ARGON2_LANES};
 pub(crate) use key_copy::KEY_COPY_LEN;
 #[cfg(test)]
@@ -120,7 +120,7 @@ pub(crate) use unclaimed::{
     unclaimed_dir, unclaimed_disk_bytes, undo_put_back, PutBackUnclaimed,
 };
 pub(crate) use unlock::{
-    key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, vault_identity,
+    open_index_under, refuse_header_behind_files, restore_header, unlock, vault_identity,
     OpenedHeader, PendingChange, PendingSide, Unlock,
 };
 
@@ -835,7 +835,7 @@ mod tests {
 
         crate::host_fs::write(&primary, &newer).unwrap();
         crate::host_fs::write(&copy, &newer).unwrap();
-        let derived = crate::store::kdf::derive_count();
+        let derived = crate::store::derive_count();
         let refused = |result: Result<OpenedStore>| {
             matches!(
                 result,
@@ -853,7 +853,7 @@ mod tests {
 
         crate::host_fs::write(&copy, &original).unwrap();
         assert!(refused(open_store(&dir, b"pw-ok-ok")));
-        assert_eq!(crate::store::kdf::derive_count(), derived);
+        assert_eq!(crate::store::derive_count(), derived);
         assert_eq!(crate::host_fs::read(&primary).unwrap(), newer);
         assert_eq!(crate::host_fs::read(&copy).unwrap(), original);
     }

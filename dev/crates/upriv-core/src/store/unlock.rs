@@ -16,19 +16,24 @@
 //! | What the password opens | Answer | Written |
 //! |---|---|---|
 //! | A block and an index | [`Unlock::Steady`] | The other header and index files, when they differ |
-//! | A block, no index, no sampled blob newer | `vault_index_unreadable` | Nothing |
-//! | A block, no index, a sampled blob newer, whose key copy the password opens | `vault_header_unreadable` | Nothing |
-//! | A block, no index, a sampled blob newer, the rest | `password_outdated` | Nothing |
-//! | No block, no sampled blob newer than both header files | `wrong_password` | Nothing |
-//! | No block and a newer sampled blob, or no header file reads | `vault_header_unreadable` | Nothing |
+//! | A block, no index, no sampled key copy newer | `vault_index_unreadable` | Nothing |
+//! | A block, no index, a newer sampled key copy, which the password opens | `vault_header_unreadable` | Nothing |
+//! | A block, no index, a newer sampled key copy, the rest | `password_outdated` | Nothing |
+//! | No block, a sampled key copy that says the header is damaged or older | `vault_header_unreadable` | Nothing |
+//! | No block, a sampled key copy behind the header | `password_outdated` | Nothing |
+//! | No block and no sampled key copy | `wrong_password` | Nothing |
+//! | No header file reads | `vault_header_unreadable` | Nothing |
 //!
-//! Only a failed unlock samples: the first 76 bytes of up to
-//! [`SAMPLED_BLOBS`] blobs of `data/` ([`super::key_copy`]). A sampled blob is
-//! newer when it carries this vault's content identity and a generation above
-//! the one compared; one a newer Upriv wrote answers
-//! [`crate::error::UprivError::FileTooNew`]. A pass that has not ended leaves key copies behind the
-//! header, never above it, so it never reads as a newer blob. Nothing is
-//! written before a header and an index open together.
+//! Only a failed unlock samples: up to [`SAMPLED_BLOBS`] blobs of `data/`
+//! that carry a key copy ([`super::key_copy`]). A key copy is newer when it
+//! carries this vault's content identity and a generation above the header's.
+//! A pass that has not ended leaves key copies behind the header, never above
+//! it. Nothing is written before a header and an index open together.
+//!
+//! The header says the store's number, so a key copy with another one is
+//! damaged. Only with both header files lost do the key copies say it: most
+//! of them at a higher number need a newer Upriv
+//! ([`UprivError::FileTooNew`]).
 
 use std::path::{Path, PathBuf};
 
@@ -121,9 +126,17 @@ struct Keks<'a> {
 }
 
 impl Keks<'_> {
+    /// The KEK already derived under the salt and cost of `kdf`.
+    fn derived(&self, kdf: &HeaderKdf) -> Option<&Kek> {
+        self.derived
+            .iter()
+            .find(|(seen, _)| seen.same_lock(kdf))
+            .map(|(_, kek)| kek)
+    }
+
     /// The KEK of `kdf`. `None` when its settings cannot derive one.
     fn of(&mut self, kdf: &HeaderKdf) -> Result<Option<Kek>> {
-        if let Some((_, kek)) = self.derived.iter().find(|(seen, _)| seen.same_lock(kdf)) {
+        if let Some(kek) = self.derived(kdf) {
             return Ok(Some(kek.clone()));
         }
         let kek = block_kek(kdf.derive_kek(self.password))?;
@@ -131,6 +144,17 @@ impl Keks<'_> {
             self.derived.push((kdf.clone(), kek.clone()));
         }
         Ok(kek)
+    }
+
+    /// The keyring of the key copy at the start of the blob at `path`, whose
+    /// prefix names `kdf`, and its KEK. `None` when the password does not
+    /// open it.
+    fn open_copy(&mut self, path: &Path, kdf: &HeaderKdf) -> Result<Option<(Keyring, Kek)>> {
+        let Some(kek) = self.of(kdf)? else {
+            return Ok(None);
+        };
+        let keys = read_key_copy(path)?.and_then(|copy| copy.open(&kek).ok());
+        Ok(keys.map(|keys| (keys, kek)))
     }
 }
 
@@ -246,17 +270,9 @@ pub(crate) fn unlock(
             }
         }
     }
-    let identity = parsed[0].2.content_identity;
     let Some((at, keys, kek, why)) = newest_opened else {
-        let newest = parsed
-            .iter()
-            .map(|(_, _, header)| header.newest_generation())
-            .max()
-            .unwrap_or(0);
-        return match sample_newer(store_dir, identity, newest)? {
-            Some(_) => Err(UprivError::VaultHeaderUnreadable),
-            None => Err(UprivError::WrongPassword),
-        };
+        let headers = parsed.iter().map(|(_, _, header)| *header);
+        return Err(no_block_opened(store_dir, headers, &mut keks)?);
     };
     let candidate = &candidates[at];
     if candidate.header.change.is_some() {
@@ -268,33 +284,98 @@ pub(crate) fn unlock(
             index: None,
         }));
     }
-    match sample_newer(store_dir, identity, candidate.block.generation)? {
-        None => Ok(Unlock::IndexLost(IndexLost {
-            header: candidate.header.clone(),
-            keys,
-            kek,
-            why,
-        })),
-        Some(newer) => {
-            // The header is older than the files. When the password opens
-            // their key copy it is the vault's current one, and the header
-            // can come back from the key copies; otherwise it is an earlier
-            // password of this vault.
-            let opens = read_key_copy(&newer)?
-                .map(|copy| -> Result<bool> {
-                    Ok(keks
-                        .of(&copy.prefix.kdf)?
-                        .is_some_and(|kek| copy.open(&kek).is_ok()))
-                })
-                .transpose()?
-                .unwrap_or(false);
-            Err(if opens {
-                UprivError::VaultHeaderUnreadable
-            } else {
+    refuse_older_header(candidate.header, sample(store_dir), &mut keks)?;
+    Ok(Unlock::IndexLost(IndexLost {
+        header: candidate.header.clone(),
+        keys,
+        kek,
+        why,
+    }))
+}
+
+/// The answer to a password that opened no block of `headers`. It may still
+/// open the key copy of a sampled blob. That key copy is behind the header,
+/// and the password an earlier one, when its generation is lower and neither
+/// its salt and cost nor the change its password dates from (`since`) are the
+/// header's. Otherwise the password is the vault's, and the header is damaged
+/// or older than the files. The key copies under a salt and cost already
+/// derived cost nothing. Of the others only the newest is tried, so an unlock
+/// that fails runs one derive more at most.
+fn no_block_opened<'a>(
+    store_dir: &Path,
+    headers: impl Iterator<Item = &'a VaultHeader> + Clone,
+    keks: &mut Keks<'_>,
+) -> Result<UprivError> {
+    let newest = headers.clone().map(VaultHeader::newest_generation).max();
+    let identity = headers.clone().next().map(|header| header.content_identity);
+    let (derived, others): (Vec<_>, Vec<_>) = of_this_vault(sample(store_dir), identity)
+        .into_iter()
+        .partition(|(_, prefix)| keks.derived(&prefix.kdf).is_some());
+    let other = others
+        .into_iter()
+        .max_by_key(|(_, prefix)| prefix.generation);
+    let derived = derived.into_iter().map(|copy| (true, copy));
+    for (same_lock, (path, prefix)) in derived.chain(other.map(|copy| (false, copy))) {
+        let behind = !same_lock && Some(prefix.generation) < newest;
+        let opened = match keks.open_copy(&path, &prefix.kdf) {
+            // The header asked for less RAM: this is not what the unlock lacks.
+            Err(UprivError::InsufficientRam { .. }) if behind => None,
+            opened => opened?,
+        };
+        if let Some((keys, _)) = opened {
+            let since = keys.since();
+            let same_password = headers.clone().any(|header| header.top.since == since);
+            return Ok(if behind && !same_password {
                 UprivError::PasswordOutdated
-            })
+            } else {
+                UprivError::VaultHeaderUnreadable
+            });
         }
     }
+    Ok(UprivError::WrongPassword)
+}
+
+/// Refuse `header`, whose top block the password opened, when one of `copies`
+/// is newer: [`UprivError::VaultHeaderUnreadable`] when the password opens
+/// that key copy, since the header can come back from it, and
+/// [`UprivError::PasswordOutdated`] when it does not. A key copy under the
+/// header's own salt and cost that stays shut is damaged, not newer.
+fn refuse_older_header(
+    header: &VaultHeader,
+    copies: Vec<(PathBuf, KeyCopyPrefix)>,
+    keks: &mut Keks<'_>,
+) -> Result<()> {
+    let mut newer: Vec<_> = copies
+        .into_iter()
+        .filter(|(_, prefix)| {
+            prefix.identity == header.content_identity && prefix.generation > header.top.generation
+        })
+        .collect();
+    newer.sort_by_key(|(_, prefix)| std::cmp::Reverse(prefix.generation));
+    for (path, prefix) in newer {
+        if keks.open_copy(&path, &prefix.kdf)?.is_some() {
+            return Err(UprivError::VaultHeaderUnreadable);
+        }
+        if !prefix.kdf.same_lock(&header.top.kdf) {
+            return Err(UprivError::PasswordOutdated);
+        }
+    }
+    Ok(())
+}
+
+/// Refuse the header of `lost` when a key copy of the store is newer
+/// ([`refuse_older_header`]). Every blob is read, not a sample: a rebuild must
+/// not seal a tree under a header older than one file.
+pub(crate) fn refuse_header_behind_files(
+    store_dir: &Path,
+    lost: &IndexLost,
+    password: &[u8],
+) -> Result<()> {
+    let mut keks = Keks {
+        password,
+        derived: vec![(lost.header.top.kdf.clone(), lost.kek.clone())],
+    };
+    refuse_older_header(&lost.header, key_copies(store_dir)?, &mut keks)
 }
 
 /// The index files under the pairs `candidate` may use: its own, and for a
@@ -345,27 +426,13 @@ fn repair_header_twin(
     Ok(true)
 }
 
-/// The newest of up to [`SAMPLED_BLOBS`] blobs of `data/` whose key copy is
-/// this vault's and above `generation`, by its path.
-fn sample_newer(
-    store_dir: &Path,
-    identity: uuid::Uuid,
-    generation: u32,
-) -> Result<Option<PathBuf>> {
-    Ok(sample(store_dir)?
-        .into_iter()
-        .filter(|(_, prefix)| prefix.identity == identity && prefix.generation > generation)
-        .max_by_key(|(_, prefix)| prefix.generation)
-        .map(|(path, _)| path))
-}
-
 /// The key copy prefixes of up to [`SAMPLED_BLOBS`] blobs of `data/`, each
-/// with its path. A blob whose first bytes are no key copy is skipped; one
-/// a newer Upriv wrote answers [`UprivError::FileTooNew`] (kind `blob`).
-fn sample(store_dir: &Path) -> Result<Vec<(PathBuf, KeyCopyPrefix)>> {
+/// with its path, for an unlock whose header parses. A blob whose first bytes
+/// are no key copy of this Upriv's number is skipped.
+fn sample(store_dir: &Path) -> Vec<(PathBuf, KeyCopyPrefix)> {
     let mut found = Vec::new();
     let Ok(shards) = crate::host_fs::read_dir(store_dir.join(DATA_DIR_NAME)) else {
-        return Ok(found);
+        return found;
     };
     for shard in shards.flatten() {
         let Ok(blobs) = crate::host_fs::read_dir(shard.path()) else {
@@ -376,15 +443,28 @@ fn sample(store_dir: &Path) -> Result<Vec<(PathBuf, KeyCopyPrefix)>> {
             if super::chunk::blob_file_id(&path).is_none() {
                 continue;
             }
-            if let Some(prefix) = read_prefix(&path)? {
+            if let Ok(Some(prefix)) = read_prefix(&path) {
                 found.push((path, prefix));
                 if found.len() == SAMPLED_BLOBS {
-                    return Ok(found);
+                    return found;
                 }
             }
         }
     }
-    Ok(found)
+    found
+}
+
+/// The key copies of `copies` that carry `identity`, the vault's as its header
+/// says it. When none does, that identity is damaged, and every one stays.
+fn of_this_vault(
+    mut copies: Vec<(PathBuf, KeyCopyPrefix)>,
+    identity: Option<uuid::Uuid>,
+) -> Vec<(PathBuf, KeyCopyPrefix)> {
+    let ours = |copy: &(PathBuf, KeyCopyPrefix)| Some(copy.1.identity) == identity;
+    if copies.iter().any(ours) {
+        copies.retain(ours);
+    }
+    copies
 }
 
 /// Most groups of key copies, by salt and cost, a header restore tries the
@@ -401,22 +481,26 @@ pub(crate) struct OpenedHeader {
 }
 
 /// The key copy prefix of every blob of `data/` that carries one, with its
-/// path. With `identity`, only that vault's. A key copy a newer Upriv wrote
-/// answers [`UprivError::FileTooNew`] (kind `blob`), so a rebuild over it
-/// writes nothing.
-fn key_copies(
-    store_dir: &Path,
-    identity: Option<uuid::Uuid>,
-) -> Result<Vec<(PathBuf, KeyCopyPrefix)>> {
+/// path. While a header file parses, a key copy at another number is damaged
+/// and skipped. With none, a store most of whose key copies are at a higher
+/// number is a newer Upriv's: [`UprivError::FileTooNew`] (kind `blob`), so a
+/// rebuild over it writes nothing.
+fn key_copies(store_dir: &Path) -> Result<Vec<(PathBuf, KeyCopyPrefix)>> {
     let mut copies = Vec::new();
+    let mut newer = Vec::new();
     for (path, _) in super::record::list_blobs(store_dir)? {
-        if let Some(prefix) = read_prefix(&path)? {
-            if identity.is_none_or(|identity| prefix.identity == identity) {
-                copies.push((path, prefix));
-            }
+        match read_prefix(&path) {
+            Ok(Some(prefix)) => copies.push((path, prefix)),
+            Ok(None) => {}
+            Err(too_new) => newer.push(too_new),
         }
     }
-    Ok(copies)
+    match newer.pop() {
+        Some(too_new) if newer.len() >= copies.len() && header_identity(store_dir).is_none() => {
+            Err(too_new)
+        }
+        _ => Ok(copies),
+    }
 }
 
 /// The vault's content identity, as a header file that parses gives it.
@@ -459,44 +543,18 @@ pub(crate) fn vault_identity(store_dir: &Path) -> Option<uuid::Uuid> {
     None
 }
 
-/// The newest key copy of a blob of this vault in `data/`, read in full: its
-/// generation and path. Every blob is read, not a sample: a rebuild must not
-/// seal a tree under a header older than one file.
-pub(crate) fn newest_key_copy(
-    store_dir: &Path,
-    identity: uuid::Uuid,
-) -> Result<Option<(u32, PathBuf)>> {
-    Ok(key_copies(store_dir, Some(identity))?
-        .into_iter()
-        .max_by_key(|(_, prefix)| prefix.generation)
-        .map(|(path, prefix)| (prefix.generation, path)))
-}
-
-/// True when `password` opens the key copy of the blob at `path`. A lack of
-/// RAM fails.
-pub(crate) fn key_copy_opens(path: &Path, password: &[u8]) -> Result<bool> {
-    let Some(copy) = read_key_copy(path)? else {
-        return Ok(false);
-    };
-    let mut keks = Keks {
-        password,
-        derived: Vec::new(),
-    };
-    Ok(keks
-        .of(&copy.prefix.kdf)?
-        .is_some_and(|kek| copy.open(&kek).is_ok()))
-}
-
 /// Read the vault's header back from the key copies its blobs carry, for a
-/// header that is lost or older than the files. The copies are grouped by
-/// salt and cost, and `password` is tried on the newest copy of each group,
-/// from the highest generation down, [`RESTORE_GROUPS`] at most: the first
-/// that opens holds the newest unlock settings the password opens, so a
-/// restore never lands on a cost the person replaced. The header takes a
-/// generation above every blob's and every header file's. Nothing is
-/// written. [`UprivError::WrongPassword`] when no group opens.
+/// header that is lost, damaged, or older than the files. The copies are
+/// those of the header's identity ([`of_this_vault`]), grouped by salt and
+/// cost, and `password` is tried on the newest copy of each group, those of
+/// the identity most blobs carry first, then from the highest generation
+/// down, [`RESTORE_GROUPS`] at most: the first that opens holds the newest
+/// unlock settings the password opens, so a restore never lands on a cost the
+/// person replaced. The header takes a generation above every blob's and
+/// every header file's. Nothing is written. [`UprivError::WrongPassword`]
+/// when no group opens.
 pub(crate) fn restore_header(store_dir: &Path, password: &[u8]) -> Result<OpenedHeader> {
-    let copies = key_copies(store_dir, header_identity(store_dir))?;
+    let copies = of_this_vault(key_copies(store_dir)?, header_identity(store_dir));
     let mut groups: Vec<&(PathBuf, KeyCopyPrefix)> = Vec::new();
     for copy in &copies {
         let prefix = &copy.1;
@@ -509,7 +567,15 @@ pub(crate) fn restore_header(store_dir: &Path, password: &[u8]) -> Result<Opened
             None => groups.push(copy),
         }
     }
-    groups.sort_by_key(|(_, prefix)| std::cmp::Reverse(prefix.generation));
+    let blobs_of = |identity| {
+        let same = copies
+            .iter()
+            .filter(|(_, prefix)| prefix.identity == identity);
+        same.count()
+    };
+    groups.sort_by_cached_key(|(_, prefix)| {
+        std::cmp::Reverse((blobs_of(prefix.identity), prefix.generation))
+    });
     let mut keks = Keks {
         password,
         derived: Vec::new(),
@@ -532,13 +598,7 @@ pub(crate) fn restore_header(store_dir: &Path, password: &[u8]) -> Result<Opened
         .unwrap_or(0)
         .max(on_disk);
     for (path, prefix) in groups.into_iter().take(RESTORE_GROUPS) {
-        let Some(kek) = keks.of(&prefix.kdf)? else {
-            continue;
-        };
-        let Some(copy) = read_key_copy(path)? else {
-            continue;
-        };
-        let Ok(found) = copy.open(&kek) else {
+        let Some((found, kek)) = keks.open_copy(path, &prefix.kdf)? else {
             continue;
         };
         let generation = newest
@@ -621,42 +681,11 @@ mod tests {
             write_logical_file(&dir, &opened.keys, &mut opened.index, &path, b"body").unwrap();
         }
         flush_index(&dir, &mut opened).unwrap();
-        assert_eq!(sample(&dir).unwrap().len(), SAMPLED_BLOBS);
+        assert_eq!(sample(&dir).len(), SAMPLED_BLOBS);
         assert!(matches!(
             unlock(&dir, b"wrong", PreviousCopies::Keep),
             Err(UprivError::WrongPassword)
         ));
-    }
-
-    /// A failed unlock whose sample meets a key copy a newer Upriv wrote, and
-    /// a header restore over one, need that Upriv, and write nothing.
-    #[test]
-    fn a_key_copy_at_a_higher_number_stops_the_sample_and_the_restore() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, FAST_KDF).unwrap();
-        let mut opened = open_store(&dir, PW).unwrap();
-        write_logical_file(&dir, &opened.keys, &mut opened.index, "a.txt", b"body").unwrap();
-        flush_index(&dir, &mut opened).unwrap();
-        let (blob, _) = crate::store::record::list_blobs(&dir).unwrap().remove(0);
-        let mut bytes = crate::host_fs::read(&blob).unwrap();
-        bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
-        crate::host_fs::write(&blob, &bytes).unwrap();
-
-        let too_new = |result: Result<()>| {
-            matches!(
-                result,
-                Err(UprivError::FileTooNew {
-                    file: crate::config::tolerant::FileKind::Blob,
-                    format_version: 2
-                })
-            )
-        };
-        assert!(too_new(
-            unlock(&dir, b"wrong", PreviousCopies::Keep).map(|_| ())
-        ));
-        assert!(too_new(restore_header(&dir, PW).map(|_| ())));
-        assert_eq!(crate::host_fs::read(&blob).unwrap(), bytes);
     }
 
     /// The identity comes from a header file that parses, else from the
