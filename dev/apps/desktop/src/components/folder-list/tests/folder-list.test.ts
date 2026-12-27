@@ -378,6 +378,9 @@ describe("FolderList", () => {
     vi.stubGlobal("requestAnimationFrame", (run: () => void) => frames.push(run));
     const cancelled = vi.fn();
     vi.stubGlobal("cancelAnimationFrame", cancelled);
+    // A frame scrolls by the time since the one before it.
+    let clock = 0;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => (clock += 16));
     const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
     const element = HTMLElement.prototype;
     element.setPointerCapture = () => undefined;
@@ -416,6 +419,7 @@ describe("FolderList", () => {
       expect(order()).toEqual(["Second", "Data folder", "First"]);
       expect(cancelled).toHaveBeenCalled();
     } finally {
+      now.mockRestore();
       rect.mockRestore();
       vi.unstubAllGlobals();
       Reflect.deleteProperty(element, "setPointerCapture");
