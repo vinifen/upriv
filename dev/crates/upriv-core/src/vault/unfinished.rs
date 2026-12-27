@@ -236,7 +236,8 @@ pub(super) fn partial_work(work: UnfinishedWork) -> PartialWork {
 /// What [`sweep_unfinished`] did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SweepOutcome {
-    /// A partial cannot be identified safely after a restart.
+    /// A partial cannot be identified safely after a restart. Its file stays
+    /// and its record goes, so it is told once.
     pub needs_review: bool,
     /// The vaults whose create or store copy never finished that it deleted,
     /// by id.
@@ -247,7 +248,8 @@ pub struct SweepOutcome {
 
 /// Clear what a crash left: delete each vault whose create or store copy
 /// never finished, then remove each unfinished file this computer recorded.
-/// Whatever cannot be removed keeps its record for the next launch.
+/// Whatever cannot be removed keeps its record for the next launch, except a
+/// file nothing proves is Upriv's: it stays, told once.
 pub fn sweep_unfinished(root: &DataFolder) -> Result<SweepOutcome> {
     let mut outcome = SweepOutcome::default();
     sweep_unfinished_vaults(root, &mut outcome)?;
@@ -338,6 +340,7 @@ fn sweep_files(root: &DataFolder) -> Result<bool> {
         }
         // Storage-access providers cannot prove the parent identity after restart.
         let Some(proof) = record.identity.as_ref().filter(|_| record.tree.is_none()) else {
+            remove_unfinished_file(root, &record)?;
             needs_review = true;
             continue;
         };
@@ -400,16 +403,17 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_without_durable_proof_stays_pending() {
+    fn a_partial_without_durable_proof_stays_and_is_told_once() {
         let (tmp, root) = data_folder_with(&[]);
         let path = tmp.path().join("copy.zip.upriv-part");
         std::fs::write(&path, b"zip").unwrap();
         let mut pending = record(&path, UnfinishedWork::VaultExport, None, "ended");
         pending.identity = None;
         add_unfinished_file(&root, pending).unwrap();
-        sweep_unfinished(&root).unwrap();
+        assert!(sweep_unfinished(&root).unwrap().needs_review);
         assert_eq!(std::fs::read(path).unwrap(), b"zip");
-        assert_eq!(unfinished_files_here(&root).unwrap().len(), 1);
+        assert!(unfinished_files_here(&root).unwrap().is_empty());
+        assert!(!sweep_unfinished(&root).unwrap().needs_review);
     }
 
     #[test]
@@ -564,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unverifiable_tree_needs_manual_review_and_keeps_its_records() {
+    fn files_in_an_unverifiable_tree_need_manual_review_once() {
         let (_tmp, root) = data_folder_with(&[]);
         let tree = "content://tree/primary%3ADownload";
         let first = crate::host_fs::tree_root(tree).join("A.zip.upriv-part");
@@ -580,10 +584,12 @@ mod tests {
         )
         .unwrap();
 
-        for _ in 0..2 {
-            assert!(sweep_unfinished(&root).unwrap().needs_review);
-        }
-        assert_eq!(load_runtime_state(&root).unwrap().unfinished_files.len(), 2);
+        assert!(sweep_unfinished(&root).unwrap().needs_review);
+        assert!(load_runtime_state(&root)
+            .unwrap()
+            .unfinished_files
+            .is_empty());
+        assert!(!sweep_unfinished(&root).unwrap().needs_review);
     }
 
     #[test]
