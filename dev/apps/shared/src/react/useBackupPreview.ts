@@ -60,15 +60,10 @@ function useBackupPreview(
 type Scope = VaultExportInclude["backups"];
 
 export interface BackupScopeOption {
-  /** Offer to look at the folders again. */
-  retry: boolean;
   /** Offer to go on without the folders that do not answer. */
   partial: { accepted: boolean } | null;
   /** Its step is still missing. */
   attention: boolean;
-  /** The button that shows or hides `lines`; `null` when the card already says it all. */
-  expandLabel: string | null;
-  lines: string[] | null;
 }
 
 /** `shownPath` names a path core answered: a phone names a folder by where it is. */
@@ -83,7 +78,6 @@ export function useBackupScopeOptions(
   shownPath: (path: string) => string = (path) => path,
 ) {
   const [attempt, retry] = useState(0);
-  const [expanded, expand] = useState(false);
   const preview = useBackupPreview(load, target, whole, attempt);
   const selected =
     scope === "available_all" ? "all" : scope === "available_in_use" ? "in_use" : scope;
@@ -106,60 +100,59 @@ export function useBackupScopeOptions(
     onChange(selected);
     retry((n) => n + 1);
   };
-  const line = (row: Preview) =>
-    [
-      whole ? row.vault : null,
-      shownPath(row.path),
+  const place = (row: Preview) =>
+    [whole ? row.vault : null, shownPath(row.path)].filter(Boolean).join(" · ");
+  const summary = (count: number, bytes: number) =>
+    t(count === 1 ? "backup.scope.summary_one" : "backup.scope.summary", {
+      count: String(count),
+      size: formatBytes(bytes),
+    });
+  function line(row: Preview) {
+    const state =
       row.availability === "ready"
-        ? t(row.count === 1 ? "backup.scope.summary_one" : "backup.scope.summary", {
-            count: String(row.count),
-            size: formatBytes(row.bytes),
-          })
-        : (issue([row]) ?? t("error.backup_unavailable")),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+        ? summary(row.count, row.bytes)
+        : t(row.availability === "too_new" ? "vault.status.too_new" : "folder_list.status.other");
+    return `${place(row)} · ${state}`;
+  }
 
-  /** What an option's card holds: its folders, and the step one that does not answer asks for. */
+  /** The step a folder that does not answer asks of an option; `null` when it needs none. */
   function option(value: Scope): BackupScopeOption | null {
-    const rows = rowsOf(value);
     const failed = isFailed(value);
-    if (value === "none" || (!failed && rows.length === 0)) return null;
     const missing = isMissing(value);
-    const chosen = value === selected;
-    const open = chosen && expanded;
+    if (value === "none" || (!failed && !missing)) return null;
+    const agreed = value === selected && accepted;
     return {
-      retry: missing || failed,
-      partial: missing && !failed ? { accepted: chosen && accepted } : null,
-      attention: failed || (missing && !(chosen && accepted)),
-      expandLabel:
-        preview && (whole || value === "all")
-          ? t(open ? "backup.scope.hide" : "backup.scope.details")
-          : null,
-      lines: open ? rows.map(line) : null,
+      partial: failed ? null : { accepted: agreed },
+      attention: failed || !agreed,
     };
   }
 
-  function details(scope: Scope) {
-    if (scope === "none") return "";
-    if (preview === undefined) return t("error.backup_unavailable");
+  /**
+   * What an option takes: its one folder and the total, or the total and then
+   * a line for each folder that holds a backup or does not answer.
+   */
+  function details(value: Scope) {
+    if (value === "none") return "";
+    if (preview === undefined) return t("backup.scope.refused");
     if (!preview) return t("modal.info.loading");
-    const rows = rowsOf(scope);
+    const rows = rowsOf(value);
+    const listed =
+      rows.length === 1
+        ? rows
+        : rows.filter((row) => row.count > 0 || row.availability !== "ready");
+    const only = listed.length === 1 ? listed[0] : null;
     const problem = issue(rows);
-    if (problem) return problem;
-    const count = rows.reduce((n, r) => n + r.count, 0);
-    const total = rows.reduce((n, r) => n + r.bytes, 0);
-    const summary = t(count === 1 ? "backup.scope.summary_one" : "backup.scope.summary", {
-      count: String(count),
-      size: formatBytes(total),
-    });
-    return [
-      !whole && scope === "in_use" && rows[0] ? shownPath(rows[0].path) : null,
-      summary,
-      rows.some((row) => row.availability === "skippable") && !(scope === selected && accepted)
+    const total =
+      problem ??
+      summary(
+        rows.reduce((n, row) => n + row.count, 0),
+        rows.reduce((n, row) => n + row.bytes, 0),
+      );
+    const note =
+      !problem && isMissing(value) && !(value === selected && accepted)
         ? t("backup.scope.unavailable")
-        : null,
-    ]
+        : null;
+    return [only && place(only), total, note, ...(only ? [] : listed.map(line))]
       .filter(Boolean)
       .join("\n");
   }
@@ -177,5 +170,5 @@ export function useBackupScopeOptions(
       preview.every((row) => row.availability === "ready")
     );
   }
-  return { selected, toggle, refresh, option, details, labels, expanded, expand, empty };
+  return { selected, toggle, refresh, option, details, labels, empty };
 }

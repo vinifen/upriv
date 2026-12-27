@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 
-function openRowMenu(event: MouseEvent<HTMLElement>) {
+/** The right button presses the row's menu button: it opens the menu, and the next press closes it. */
+function pressRowMenu(event: MouseEvent<HTMLElement>) {
   const row = event.currentTarget;
   const target = event.target;
   // Popovers bubble through React portals. Text fields keep their native menu.
@@ -12,10 +13,8 @@ function openRowMenu(event: MouseEvent<HTMLElement>) {
   if (!trigger || trigger.disabled) return;
   event.preventDefault();
   event.stopPropagation();
-  if (trigger.getAttribute("aria-expanded") !== "true") {
-    trigger.focus({ preventScroll: true });
-    trigger.click();
-  }
+  trigger.focus({ preventScroll: true });
+  trigger.click();
 }
 
-export const rowMenuEvents = { onContextMenu: openRowMenu };
+export const rowMenuEvents = { onContextMenu: pressRowMenu };

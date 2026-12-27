@@ -210,6 +210,43 @@ describe("VaultSettingsModal", () => {
     now.mockRestore();
   });
 
+  it("warns that a lower unlock effort makes the vault less secure, and asks twice", async () => {
+    const onChangeKdf = vi.fn(() => true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    render(
+      createElement(VaultSettingsModal, {
+        vault: { ...NOTES, kdf: { memoryMib: 256, passes: 8 } },
+        area: "kdf" as const,
+        open: true,
+        onClose: vi.fn(),
+        onNotice: vi.fn(),
+        onChangeKdf,
+      }),
+    );
+    fireEvent.change(await screen.findByLabelText("vault.change_kdf.current"), {
+      target: { value: "a lantern on the far shore" },
+    });
+    const risk = "vault.change_kdf.downgrade_warn";
+    const choose = (value: string) => fireEvent.click(screen.getByDisplayValue(value));
+    choose("1024");
+    press("vault.change_kdf.submit");
+    expect(screen.queryByText(risk)).toBeNull();
+
+    choose("128");
+    expect(screen.getAllByText(risk)).toHaveLength(1);
+    press("vault.change_kdf.submit");
+    expect(screen.getAllByText(risk)).toHaveLength(2);
+    expect(onChangeKdf).not.toHaveBeenCalled();
+
+    now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS);
+    press("modal.settings.change_confirm_action");
+    expect(onChangeKdf).toHaveBeenCalledExactlyOnceWith("notes", "a lantern on the far shore", {
+      memoryMib: 128,
+      passes: 8,
+    });
+    now.mockRestore();
+  });
+
   it("goes from field to field with Enter, then to the change", async () => {
     render(
       createElement(VaultSettingsModal, {

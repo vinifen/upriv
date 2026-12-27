@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "@/components/icons";
 import { placeAnchoredMenu } from "@upriv/shared";
@@ -27,8 +27,9 @@ interface ContextMenuProps {
 }
 
 /**
- * Right-click menu at the pointer. Selecting an item closes the menu first;
- * its More options row only shows the items that wait under it.
+ * Right-click menu at the pointer; the next right click closes it. Selecting
+ * an item closes the menu first; its More options row only shows the items
+ * that wait under it.
  */
 export function ContextMenu({ x, y, title, items, onClose }: ContextMenuProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -64,16 +65,17 @@ export function ContextMenu({ x, y, title, items, onClose }: ContextMenuProps) {
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [onClose]);
 
+  // The menu opens under the pointer, so a second right click lands on the
+  // menu itself as often as beside it.
+  const closeOnRightClick = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+  };
+
   return createPortal(
     <>
-      <div
-        className="fixed inset-0 z-[120]"
-        onClick={onClose}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          onClose();
-        }}
-      />
+      <div className="fixed inset-0 z-[120]" onClick={onClose} onContextMenu={closeOnRightClick} />
       <div
         ref={panelRef}
         className={[menuPanelClass, "fixed z-[121] w-max min-w-[12rem] max-w-[15rem] py-1"].join(
@@ -86,6 +88,7 @@ export function ContextMenu({ x, y, title, items, onClose }: ContextMenuProps) {
         }}
         role="menu"
         aria-label={title}
+        onContextMenu={closeOnRightClick}
       >
         <MenuPanelHeader title={title} onClose={onClose} />
         {more.rows.map((item) => (

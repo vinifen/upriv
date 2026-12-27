@@ -1,13 +1,12 @@
 import { useId } from "react";
 import {
   changeKdfFormCost,
-  changeKdfFormIsDowngrade,
   kdfCostsEqual,
   requireVaultConfigEditLockedI18nKey,
   type ChangeKdfFieldsState,
   type KdfCost,
 } from "@upriv/shared";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
 import { PasswordInput } from "@/components/ui";
 import { onEnterPress } from "@/lib/enterPress";
 import { KdfCostFields } from "./KdfCostFields";
@@ -19,6 +18,8 @@ interface VaultChangeKdfFieldsProps {
   /** Blocked when the vault is not strictly closed (`vault_closed` gate). */
   blocked: boolean;
   fields: ChangeKdfFieldsState;
+  /** The chosen effort is lower than the vault's. */
+  riskKey: I18nKey | null;
   onChange: (patch: Partial<ChangeKdfFieldsState>) => void;
   /** Wrong current password — ring and message on that field. */
   passwordFieldError?: string | null;
@@ -36,6 +37,7 @@ export function VaultChangeKdfFields({
   current,
   blocked,
   fields,
+  riskKey,
   onChange,
   passwordFieldError,
   error,
@@ -46,7 +48,6 @@ export function VaultChangeKdfFields({
 
   const next = changeKdfFormCost(fields);
   const changed = !kdfCostsEqual(next, current);
-  const downgrade = changeKdfFormIsDowngrade(current, next);
 
   return (
     <div className="space-y-3">
@@ -88,10 +89,8 @@ export function VaultChangeKdfFields({
         onChange={({ memory, passes }) => onChange({ memory, passes })}
       />
 
-      {downgrade ? (
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t("vault.change_kdf.downgrade_warn")}
-        </p>
+      {riskKey ? (
+        <p className="text-xs leading-relaxed text-on-error-container">{t(riskKey)}</p>
       ) : null}
       {!changed && fields.password.length > 0 ? (
         <p className="text-xs text-on-error-container">{t("vault.change_kdf.same_as_current")}</p>

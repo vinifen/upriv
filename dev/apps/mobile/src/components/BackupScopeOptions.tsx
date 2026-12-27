@@ -1,5 +1,4 @@
-import { View, Text } from "react-native";
-import { useTheme } from "@/theme";
+import { View } from "react-native";
 import { shownPath } from "@/components/folder-list";
 import { SwitchRow } from "@/components/settings";
 import { Button } from "@/components/ui";
@@ -27,19 +26,16 @@ export function BackupScopeOptions({
   whole?: boolean;
 }) {
   const { t } = useTranslation();
-
-  const { colors } = useTheme();
-  const { selected, toggle, refresh, option, details, labels, expanded, expand, empty } =
-    useBackupScopeOptions(
-      useBackupService().preview,
-      target,
-      whole,
-      scope,
-      onChange,
-      t,
-      onBlocked,
-      shownPath,
-    );
+  const { selected, toggle, refresh, option, details, labels, empty } = useBackupScopeOptions(
+    useBackupService().preview,
+    target,
+    whole,
+    scope,
+    onChange,
+    t,
+    onBlocked,
+    shownPath,
+  );
   return (
     <RadioGroup>
       <FieldLabel>{t("modal.backup.title")}</FieldLabel>
@@ -55,7 +51,7 @@ export function BackupScopeOptions({
             title={labels[value]}
             description={details(value)}
             footer={
-              shown && (shown.retry || shown.expandLabel) ? (
+              shown ? (
                 <View style={{ gap: 8 }}>
                   {shown.partial ? (
                     <SwitchRow
@@ -64,26 +60,11 @@ export function BackupScopeOptions({
                       onValueChange={toggle}
                     />
                   ) : null}
-                  {shown.retry ? (
-                    <Button variant="secondary" label={t("action.retry")} onPress={refresh} />
-                  ) : null}
-                  {shown.expandLabel ? (
-                    <Button
-                      variant="secondary"
-                      label={shown.expandLabel}
-                      onPress={() => expand(!expanded)}
-                    />
-                  ) : null}
-                  {shown.lines ? (
-                    <Text style={{ color: colors.onSurface }}>{shown.lines.join("\n")}</Text>
-                  ) : null}
+                  <Button variant="secondary" label={t("action.retry")} onPress={refresh} />
                 </View>
               ) : undefined
             }
-            onSelect={() => {
-              onChange(value);
-              expand(false);
-            }}
+            onSelect={() => onChange(value)}
           />
         );
       })}

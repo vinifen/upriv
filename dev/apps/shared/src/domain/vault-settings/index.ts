@@ -52,7 +52,6 @@ export {
   KDF_PASSES_OTHER_START,
   KDF_PASSES_RADIO_META,
   KDF_PASSES_RADIOS,
-  kdfCostIsWeaker,
   kdfCostLabel,
   kdfCostsEqual,
   kdfMemoryInRange,

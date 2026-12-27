@@ -64,14 +64,6 @@ export function kdfCostsEqual(a: KdfCost, b: KdfCost): boolean {
 }
 
 /**
- * True when a guess costs less against `next` than against `current` in
- * either number: less memory or fewer passes (core `KdfCost::weaker_than`).
- */
-export function kdfCostIsWeaker(next: KdfCost, current: KdfCost): boolean {
-  return next.memoryMib < current.memoryMib || next.passes < current.passes;
-}
-
-/**
  * The memory as the screens name it: MiB below 1 GiB, and from 1 GiB the GiB
  * value when it has at most two decimals (1 GiB, 1.5 GiB), MiB otherwise.
  */

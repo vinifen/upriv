@@ -144,6 +144,18 @@ describe("row context menus", () => {
     expect(handlers.onUnlockVault).not.toHaveBeenCalled();
   });
 
+  it.each(["beside", "on"])("closes the menu on a right-click %s it", (where) => {
+    const { article } = renderRow({});
+    const trigger = screen.getByRole("button", { name: "app.menu.more" });
+    fireEvent.contextMenu(article);
+    const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    const target = where === "on" ? menu : menu.previousElementSibling!;
+    expect(fireEvent.contextMenu(target)).toBe(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.contextMenu(article);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it.each(["default", "compact", "large", "blocks"] as const)(
     "opens the group menu without toggling it in %s view",
     (viewMode) => {

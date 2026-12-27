@@ -827,8 +827,11 @@ export function VaultSettingsModal({
     : activeArea === "group"
       ? t("modal.settings.area.group_save_confirm")
       : t("modal.settings.save_confirm");
-  /** What the confirmation says of the new password; the password screen's only. */
-  const confirmWeakness = activeArea === "password" ? passwordWeakness : null;
+  /** What the confirmation warns of: a new password that is easy to guess, or a lower effort. */
+  const confirmRiskKey =
+    activeArea === "password" && passwordWeakness
+      ? PASSWORD_WEAKNESS_I18N_KEYS[passwordWeakness]
+      : (changeScreen?.riskKey ?? null);
 
   const footer = (
     <View style={styles.footerCol}>
@@ -838,9 +841,9 @@ export function VaultSettingsModal({
         ) : saveConfirmOpen ? (
           <>
             <Text style={typography.bodyMuted}>{confirmCopy}</Text>
-            {confirmWeakness ? (
+            {confirmRiskKey ? (
               <Text style={[typography.caption, { color: colors.onErrorContainer }]}>
-                {t(PASSWORD_WEAKNESS_I18N_KEYS[confirmWeakness])}
+                {t(confirmRiskKey)}
               </Text>
             ) : null}
           </>
@@ -1079,6 +1082,7 @@ export function VaultSettingsModal({
                 current={kdfScreen.current}
                 blocked={changeBlocked}
                 fields={kdfScreen.fields}
+                riskKey={kdfScreen.riskKey}
                 passwordFieldError={kdfScreen.passwordFieldError}
                 onChange={kdfScreen.edit}
                 error={kdfScreen.formError}

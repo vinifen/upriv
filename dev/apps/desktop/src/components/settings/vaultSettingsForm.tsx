@@ -1233,7 +1233,7 @@ export function PolicyRadioOption({
             ))}
           </span>
           {description ? (
-            <span className="whitespace-pre-line mt-1.5 block text-xs leading-relaxed text-on-surface-variant">
+            <span className="mt-1.5 block whitespace-pre-line break-words text-xs leading-relaxed text-on-surface-variant">
               {description}
             </span>
           ) : null}

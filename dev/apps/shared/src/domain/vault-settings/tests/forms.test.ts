@@ -98,9 +98,13 @@ describe("the Unlock effort form", () => {
     );
   });
 
-  it("warns when either number goes down, even while the other goes up", () => {
-    expect(changeKdfFormIsDowngrade(current, { memoryMib: 128, passes: 8 })).toBe(true);
-    expect(changeKdfFormIsDowngrade(current, { memoryMib: 2048, passes: 4 })).toBe(true);
+  it("warns on less memory, and on fewer passes that more memory does not make up for", () => {
+    const from = { memoryMib: 256, passes: 8 };
+    expect(changeKdfFormIsDowngrade(from, { memoryMib: 128, passes: 8 })).toBe(true);
+    expect(changeKdfFormIsDowngrade(from, { memoryMib: 128, passes: 16 })).toBe(true);
+    expect(changeKdfFormIsDowngrade(from, { memoryMib: 256, passes: 4 })).toBe(true);
+    expect(changeKdfFormIsDowngrade(from, { memoryMib: 512, passes: 3 })).toBe(true);
+    expect(changeKdfFormIsDowngrade(from, { memoryMib: 1024, passes: 4 })).toBe(false);
     expect(changeKdfFormIsDowngrade(current, { memoryMib: 1024, passes: 8 })).toBe(false);
     expect(changeKdfFormIsDowngrade(current, { memoryMib: 256, passes: 16 })).toBe(false);
     expect(changeKdfFormIsDowngrade(current, current)).toBe(false);

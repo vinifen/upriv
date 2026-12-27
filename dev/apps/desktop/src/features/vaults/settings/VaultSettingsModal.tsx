@@ -804,8 +804,11 @@ export function VaultSettingsModal({
     : activeArea === "group"
       ? t("modal.settings.area.group_save_confirm")
       : t("modal.settings.save_confirm");
-  /** What the confirmation says of the new password; the password screen's only. */
-  const confirmWeakness = activeArea === "password" ? passwordWeakness : null;
+  /** What the confirmation warns of: a new password that is easy to guess, or a lower effort. */
+  const confirmRiskKey =
+    activeArea === "password" && passwordWeakness
+      ? PASSWORD_WEAKNESS_I18N_KEYS[passwordWeakness]
+      : (changeScreen?.riskKey ?? null);
 
   // While a change runs its progress takes the screen's place, as an export's
   // does, and the window shows it; once it ends, the list closes the window.
@@ -835,10 +838,8 @@ export function VaultSettingsModal({
           ) : saveConfirmOpen ? (
             <>
               <p className="text-on-surface-variant">{confirmCopy}</p>
-              {confirmWeakness ? (
-                <p className="text-on-error-container">
-                  {t(PASSWORD_WEAKNESS_I18N_KEYS[confirmWeakness])}
-                </p>
+              {confirmRiskKey ? (
+                <p className="text-on-error-container">{t(confirmRiskKey)}</p>
               ) : null}
             </>
           ) : sectionBusy && pendingSave !== null && submitLimit.visible ? (
@@ -1081,6 +1082,7 @@ export function VaultSettingsModal({
                   current={kdfScreen.current}
                   blocked={changeBlocked}
                   fields={kdfScreen.fields}
+                  riskKey={kdfScreen.riskKey}
                   passwordFieldError={kdfScreen.passwordFieldError}
                   onChange={kdfScreen.edit}
                   error={kdfScreen.formError}

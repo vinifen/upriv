@@ -1,14 +1,13 @@
 import { View } from "react-native";
 import {
   changeKdfFormCost,
-  changeKdfFormIsDowngrade,
   kdfCostsEqual,
   requireVaultConfigEditLockedI18nKey,
   type ChangeKdfFieldsState,
   type KdfCost,
 } from "@upriv/shared";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
 import { spacing } from "@/theme/tokens";
 import { KdfCostFields } from "./KdfCostFields";
 import { FieldHint, FieldLabel, PasswordInput, Warning } from "./settingsFields";
@@ -22,6 +21,7 @@ export function VaultChangeKdfFields({
   current,
   blocked,
   fields,
+  riskKey,
   onChange,
   passwordFieldError,
   error,
@@ -32,6 +32,8 @@ export function VaultChangeKdfFields({
   /** Blocked when the vault is not strictly closed (`vault_closed` gate). */
   blocked: boolean;
   fields: ChangeKdfFieldsState;
+  /** The chosen effort is lower than the vault's. */
+  riskKey: I18nKey | null;
   onChange: (patch: Partial<ChangeKdfFieldsState>) => void;
   passwordFieldError?: string | null;
   error?: string | null;
@@ -42,7 +44,6 @@ export function VaultChangeKdfFields({
   const passwordRef = useOpeningFocus(fields.password);
   const next = changeKdfFormCost(fields);
   const changed = !kdfCostsEqual(next, current);
-  const downgrade = changeKdfFormIsDowngrade(current, next);
 
   return (
     <View style={{ gap: spacing.md }}>
@@ -69,7 +70,7 @@ export function VaultChangeKdfFields({
         disabled={blocked}
         onChange={({ memory, passes }) => onChange({ memory, passes })}
       />
-      {downgrade ? <FieldHint>{t("vault.change_kdf.downgrade_warn")}</FieldHint> : null}
+      {riskKey ? <Warning>{t(riskKey)}</Warning> : null}
       {!changed && fields.password.length > 0 ? (
         <Warning>{t("vault.change_kdf.same_as_current")}</Warning>
       ) : null}

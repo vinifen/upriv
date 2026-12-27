@@ -97,6 +97,14 @@ export function FileManagerModal({
     };
   }, [open, mounted, visible]);
 
+  // Take the focus from the vault's row that opened this window: Escape would
+  // leave that row with a focus ring, and Enter would press it. A focus already
+  // in this window, or in one above it, stays.
+  useEffect(() => {
+    if (!open || collapsed || document.activeElement?.closest("[role='dialog']")) return;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [open, mounted, collapsed]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -183,6 +191,7 @@ export function FileManagerModal({
       >
         <div
           ref={panelRef}
+          tabIndex={-1}
           role={showChrome ? "dialog" : undefined}
           aria-modal={showChrome ? "true" : undefined}
           aria-labelledby={
@@ -191,7 +200,7 @@ export function FileManagerModal({
           className={
             showChrome
               ? [
-                  "pointer-events-auto flex h-full min-h-0 w-full flex-col overflow-hidden",
+                  "pointer-events-auto flex h-full min-h-0 w-full flex-col overflow-hidden outline-none",
                   "origin-center bg-surface-container-high shadow-modal transition-[opacity,transform] motion-reduce:!transition-none",
                   "rounded-none",
                   "sm:h-[calc(100vh-48px)] sm:max-h-[calc(100vh-48px)] sm:w-[calc(100vw-72px)] sm:max-w-[calc(100vw-72px)] sm:rounded-2xl",

@@ -259,6 +259,13 @@ export function AnchoredPopover({
     if (dx * dx + dy * dy <= 100) onCloseRef.current();
   };
 
+  /** The right button closes what it opened, wherever it is pressed. */
+  const dismissOnRightClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onCloseRef.current();
+  };
+
   if (!mounted || typeof document === "undefined") return null;
 
   const motionMs = visible ? MODAL_OPEN_MS : MODAL_CLOSE_MS;
@@ -271,6 +278,7 @@ export function AnchoredPopover({
         zIndex,
         pointerEvents: "none",
       }}
+      onContextMenu={dismissOnRightClick}
     >
       <div
         aria-hidden
