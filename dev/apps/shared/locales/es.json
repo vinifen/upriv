@@ -1319,6 +1319,7 @@
   "error.vault_store_invalid": "No se pudieron leer los datos cifrados de esta bóveda en disco.",
   "error.vault_session_broken": "Upriv tuvo un error interno mientras trabajaba en esta bóveda. Bloquea la bóveda y desbloquéala de nuevo.",
   "error.vault_drive_lost": "La unidad o la carpeta que guarda esta bóveda desapareció o cambió mientras Upriv trabajaba en ella. Upriv no cambió nada más allí. Conecta la unidad de nuevo e inténtalo otra vez.",
+  "error.disk_read_only": "Este disco es de solo lectura, así que Upriv no puede guardar nada en él. Si tu carpeta de datos está en él, copia esa carpeta a otro disco y ábrela desde allí.",
   "error.vault_groups_invalid": "Este cambio de grupos no se puede guardar así. Vuelve a abrir la ventana e inténtalo de nuevo.",
   "error.vault_group_not_found": "Ese grupo ya no existe.",
   "error.plain_destination_invalid": "Esa carpeta no puede guardar los archivos de esta bóveda.",

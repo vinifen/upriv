@@ -28,6 +28,7 @@ describe("shouldBumpDataFolderEpoch", () => {
       "wrong_password",
       "file_too_new",
       DATA_FOLDER_ERROR_CODES.IO_ERROR,
+      DATA_FOLDER_ERROR_CODES.DISK_READ_ONLY,
       DATA_FOLDER_ERROR_CODES.BUSY,
       DATA_FOLDER_ERROR_CODES.UNAVAILABLE,
       DATA_FOLDER_ERROR_CODES.UNRECOGNIZED,

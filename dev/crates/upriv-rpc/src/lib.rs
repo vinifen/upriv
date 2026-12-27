@@ -1688,7 +1688,8 @@ fn rpc_error_log_level(code: &str) -> LogLevel {
         | "import_archive_invalid"
         | "vault_path_not_found"
         | "vault_path_exists"
-        | "vault_drive_lost" => LogLevel::Warn,
+        | "vault_drive_lost"
+        | "disk_read_only" => LogLevel::Warn,
         _ => LogLevel::Error,
     }
 }
@@ -1911,6 +1912,10 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::Io(io) if upriv_core::host_fs::is_unreachable(io) => {
             ("data_folder_unreachable", None)
         }
+        // The disk refuses every write: only a copy on another disk helps.
+        upriv_core::UprivError::Io(io) if io.kind() == std::io::ErrorKind::ReadOnlyFilesystem => {
+            ("disk_read_only", None)
+        }
         upriv_core::UprivError::Io(_) => ("io_error", None),
     };
     let message = error.to_string();
@@ -2081,6 +2086,23 @@ mod log_redaction_tests {
 mod error_mapping_tests {
     use serde_json::{json, Value};
     use upriv_core::store::FileProblem;
+
+    /// The system's own code for a write on a read-only disk: `EROFS`, or
+    /// `ERROR_WRITE_PROTECT` on Windows.
+    #[test]
+    fn a_disk_that_refuses_writes_has_its_own_code_and_a_refused_file_does_not() {
+        let read_only = if cfg!(windows) { 19 } else { 30 };
+        let refused = if cfg!(windows) { 5 } else { 13 };
+        for (os_code, wire) in [(read_only, "disk_read_only"), (refused, "io_error")] {
+            let response = super::map_core_err_response(
+                upriv_core::UprivError::Io(std::io::Error::from_raw_os_error(os_code)),
+                false,
+            );
+            let error = response.error.unwrap();
+            assert_eq!(error.code, wire, "os error {os_code}");
+            assert_eq!(error.details, None);
+        }
+    }
 
     #[test]
     fn an_unreadable_file_carries_its_problem_and_no_path_in_details() {

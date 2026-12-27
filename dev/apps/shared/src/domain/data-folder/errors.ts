@@ -30,6 +30,8 @@ export const DATA_FOLDER_ERROR_CODES = {
   DELETE_REFUSED: "data_folder_delete_refused",
   /** Disk could not remove every item (`details.left`); mark stays for Continue. */
   DELETE_INCOMPLETE: "data_folder_delete_incomplete",
+  /** The disk takes no writes at all: the data folder's, or an export folder's. */
+  DISK_READ_ONLY: "disk_read_only",
   IO_ERROR: "io_error",
 } as const;
 
