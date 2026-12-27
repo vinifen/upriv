@@ -338,6 +338,7 @@ pub fn rename_vault(
                 };
             }
             super::persistence::move_skipped_hash(&old_dir, &new_dir);
+            crate::folder_list::session::vault_renamed(root.root(), old_id, &new_id);
             log_vault_renamed(old_id, &new_id, &prior_display, &display_name);
             Ok((!outside).then_some((prior_config.backup.devices, folder_id)))
         })?;
@@ -612,6 +613,33 @@ mode = "encrypted"
             crate::host_fs::read(left.join("theirs.zip")).unwrap(),
             b"zip"
         );
+    }
+
+    /// The folder picked for this run belongs to the vault: a new vault that
+    /// takes the id of a renamed or deleted one starts with none.
+    #[test]
+    fn the_folder_picked_for_this_run_follows_the_vault() {
+        use crate::folder_list::session::{preference, Member, Preference};
+        use crate::folder_list::ListKind::Backup;
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let order = ["inherit", "default_path"].map(|choice| Member::Fixed(choice.into()));
+        let pick = Preference {
+            choice: order[1].clone(),
+            order: order.to_vec(),
+            path: None,
+        };
+        let picked = |id: &str| preference(root.root(), Backup, Some(id), None);
+        preference(root.root(), Backup, Some("notes"), Some(pick.clone()));
+        rename_vault(&root, "notes", "Diary").unwrap();
+        assert_eq!((picked("notes"), picked("diary")), (None, Some(pick)));
+        let choice = crate::config::vault_config::VaultDeletingSection {
+            overwrite: crate::DeleteMode::None,
+            outside_backups: false,
+            identity: None,
+        };
+        let job = crate::test_support::test_job_id();
+        crate::vault::delete_vault(&root, "diary", choice, false, &job).unwrap();
+        assert_eq!(picked("diary"), None);
     }
 
     #[test]

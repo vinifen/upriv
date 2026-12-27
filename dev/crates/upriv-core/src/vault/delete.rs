@@ -243,6 +243,7 @@ fn delete_as(
         }
         let _ = remove_vault_from_groups(root, vault_id);
         let _ = clear_last_opened(root, vault_id);
+        crate::folder_list::session::vault_gone(root.root(), vault_id);
         release_rows(root, &rows, &folder_id);
         log_event(
             LogLevel::Info,

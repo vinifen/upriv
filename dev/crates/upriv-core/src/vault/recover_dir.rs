@@ -316,6 +316,7 @@ fn follow_id(root: &DataFolder, dir: &Path, from: &str, to: &str) {
         crate::runtime_state::move_vault_records(root, from, to),
         follow_backups(root, dir, from, to),
     ];
+    crate::folder_list::session::vault_renamed(root.root(), from, to);
     let failed = steps.iter().filter(|step| step.is_err()).count();
     log_event(
         LogLevel::Warn,
