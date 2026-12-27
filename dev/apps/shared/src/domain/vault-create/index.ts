@@ -65,6 +65,7 @@ export {
   leftOutReport,
   parseCreateEnding,
   parseImportBlocked,
+  parseImportedFile,
   parseImportEnding,
   withTooLarge,
   type CreateEnding,
@@ -74,7 +75,9 @@ export {
   type ImportBlockedItem,
   type ImportBlockedReport,
   type ImportBlockReason,
+  type ImportedFile,
   type ImportEnding,
+  type ImportNotes,
 } from "./importBlocked";
 export {
   createVaultPasswordIntro,

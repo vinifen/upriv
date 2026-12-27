@@ -58,6 +58,7 @@ import {
   parsePlainLeftover,
   parsePlainWipe,
   parseCloseVaultOutcome,
+  parseImportedFile,
   parseImportedInto,
   parseJobStatus,
   parseBlobsUpdate,
@@ -72,6 +73,7 @@ import {
   type ChangeVaultPasswordInput,
   type CloseVaultOutcome,
   type ImportClassification,
+  type ImportedFile,
   type ImportedInto,
   type ImportIntoInput,
   type ImportProbeRequest,
@@ -723,8 +725,9 @@ export async function rpcVaultDiscardImport(id: string): Promise<void> {
 
 /**
  * Stream one Android `content://` file into the open vault as `name` in the
- * folder `parentPath`, as the job `job`, and answer the path it took: core
- * makes the name portable and takes the first free one. A job has no
+ * folder `parentPath`, as the job `job`, and answer the path it took, for
+ * which core makes the name portable and takes the first free one, and whether
+ * another program wrote to the file meanwhile. A job has no
  * deadline: Stop ends it (`job_stop`).
  */
 export async function rpcImportContentUri(
@@ -733,7 +736,7 @@ export async function rpcImportContentUri(
   name: string,
   contentUri: string,
   job: string,
-): Promise<string> {
+): Promise<ImportedFile> {
   const native = getUprivCoreNative();
   if (!native) {
     throw new RpcError(BRIDGE.BRIDGE_INVOKE_FAILED, "UprivCore native module not loaded");
@@ -743,11 +746,7 @@ export async function rpcImportContentUri(
     NO_DEADLINE_MS,
     native.importContentUri(vaultId, parentPath, name, contentUri, job),
   );
-  const path = (raw as { path?: unknown } | null)?.path;
-  if (typeof path !== "string" || path === "") {
-    throw new RpcError(BRIDGE.BRIDGE_INVOKE_FAILED, "import_content_uri answered no path");
-  }
-  return path;
+  return requireImportedFile(raw, "import_content_uri");
 }
 
 export async function rpcVaultClose(
@@ -937,6 +936,12 @@ function requirePathRevision(raw: unknown, label: string): { path: string; revis
     throw new RpcError(BRIDGE.INVALID_RESPONSE, `${label}: expected path+revision`, raw);
   }
   return { path: record.path, revision: record.revision };
+}
+
+function requireImportedFile(raw: unknown, label: string): ImportedFile {
+  const file = parseImportedFile(raw);
+  if (!file) throw new RpcError(BRIDGE.INVALID_RESPONSE, `${label}: expected a path`, raw);
+  return file;
 }
 
 function parseVaultResult(raw: unknown, label: string): VaultListItem {
@@ -1261,8 +1266,8 @@ export async function rpcVaultFsImportOsFile(
   osPath: string,
   sourceFolder: string,
   job: string,
-): Promise<{ path: string; revision: number }> {
-  return requirePathRevision(
+): Promise<ImportedFile> {
+  return requireImportedFile(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_IMPORT_OS_FILE, {
       id,
       parentPath,

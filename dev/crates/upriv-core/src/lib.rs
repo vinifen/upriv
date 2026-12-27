@@ -94,7 +94,7 @@ pub use vault::{
     fs_tree_revision, fs_truncate, fs_unclaimed_delete, fs_unclaimed_list, fs_unclaimed_put_back,
     fs_write_file, fs_write_from_reader, fs_write_range, hurry_close, hurry_partials, hurry_quit,
     import_into_vault, import_logical_files_zip_path, import_logical_os_path,
-    import_logical_seven_zip_path, import_room, import_store, ingest_import_reader,
+    import_logical_seven_zip_path, import_room, import_store, ingest_import_file,
     leave_lost_data_folder, list_backups, list_vaults, load_vault_persistence, move_backups,
     open_import_session, open_vault, open_vault_as_job, plain_held_answer, plain_leftover,
     plain_record_forget, plain_send, plain_status, plain_sync, plain_unsend, probe_import_folder,

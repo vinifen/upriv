@@ -2,7 +2,7 @@ import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
 import {
   importLeftOutCount,
-  importRenamedText,
+  importNotesText,
   importStoppedOutCount,
   importStoppedOutText,
   type CreateEnding,
@@ -48,8 +48,8 @@ function copyShortText(
  * no file got in, says so. A stop that kept it says the vault keeps what got
  * in, and counts the files that did not. One that left items out counts them
  * all: those the person chose to, and those its copy could not read. Each that
- * kept the vault ends with how many names core made portable, when it made
- * any, and a copied vault with what it came short of.
+ * kept the vault ends with what to know of the files that got in
+ * ({@link importNotesText}), and a copied vault with what it came short of.
  */
 export function createdVaultText(
   name: string,
@@ -57,11 +57,11 @@ export function createdVaultText(
   t: (key: I18nKey, params?: I18nParams) => string,
 ): string {
   if (ending.removed) return t("toast.pipeline_complete_create_removed", { name });
-  const renamed = importRenamedText(ending.renamed, t);
+  const notes = importNotesText(ending, t);
   if (ending.stopped) {
     const stopped = t("toast.pipeline_complete_create_stopped", { name });
     const out = importStoppedOutText(importStoppedOutCount(ending), t);
-    return [stopped, out, renamed].filter(Boolean).join(" ");
+    return [stopped, out, notes].filter(Boolean).join(" ");
   }
   const leftOut = importLeftOutCount(ending);
   const ready =
@@ -70,19 +70,21 @@ export function createdVaultText(
       : leftOut > 1
         ? t("toast.pipeline_complete_create_left_out", { name, count: String(leftOut) })
         : null;
-  const more = [renamed, copyShortText(ending, t)].filter(Boolean).join(" ");
+  const more = [notes, copyShortText(ending, t)].filter(Boolean).join(" ");
   if (ready) return more ? `${ready} ${more}` : ready;
   if (more) return t("toast.pipeline_complete_create_then", { name, more });
   return t("toast.pipeline_complete_create", { name });
 }
 
 /**
- * How long that toast stays: longer for a stop, and for a copied vault that
- * came short of something, which no window lists. `undefined` is the usual time.
+ * How long that toast stays: longer for a stop, for what to know of the files
+ * that got in, and for a copied vault that came short of something, which no
+ * window lists. `undefined` is the usual time.
  */
 export function createdVaultToastMs(ending: CreateEnding): number | undefined {
-  const short = ending.partsDamaged > 0 || ending.backupsLeftOut > 0;
-  return ending.stopped || short ? 8000 : undefined;
+  const { stopped, renamed, changed, partsDamaged, backupsLeftOut } = ending;
+  const noted = renamed + changed + partsDamaged + backupsLeftOut > 0;
+  return stopped || noted ? 8000 : undefined;
 }
 
 /**

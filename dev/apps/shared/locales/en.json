@@ -1363,6 +1363,8 @@
   "toast.import_not_in": "{count} files were not imported.",
   "toast.import_renamed_one": "1 name was changed so that every system accepts it.",
   "toast.import_renamed": "{count} names were changed so that every system accepts them.",
+  "toast.import_changed_one": "1 file changed while it was being imported and may hold parts of two versions. Import what was in use again.",
+  "toast.import_changed": "{count} files changed while they were being imported and may hold parts of two versions. Import what was in use again.",
   "toast.import_into_storage_reset.saved": "Its sealed storage and its settings file disagreed, so plain text and its unlocked folder are off now; turn plain text on in Storage and the folder in vault settings.",
   "toast.import_into_storage_reset.unsaved": "Its sealed storage and its settings file disagreed. The fix could not be saved now; Upriv writes it at the next unlock.",
   "toast.import_into_busy": "An import into a vault is still running. Wait until it finishes before starting another.",

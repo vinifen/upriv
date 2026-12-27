@@ -49,7 +49,7 @@ use super::meta_folder::{
     meta_member, read_carried_effort, read_carried_layout, read_carried_settings, ImportExtras,
     MetaMember,
 };
-use super::os_import::{largest_importable, log_renamed, report_unreadable, Blocked};
+use super::os_import::{largest_importable, log_count, report_unreadable, Blocked};
 use super::package::{imported_vault_name, is_os_junk};
 use super::zip_io::buffered_zip_reader;
 
@@ -399,7 +399,7 @@ fn import_reader<R: Read + Seek>(
         extras.seal(root, id, layout)
     })?;
     plan.blocked.log_left_out();
-    log_renamed(plan.renamed);
+    log_count("import_renamed", plan.renamed);
     Ok(ImportedVault {
         left_out: plan.blocked.count(),
         renamed: plan.renamed,

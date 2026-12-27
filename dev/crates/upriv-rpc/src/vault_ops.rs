@@ -26,7 +26,7 @@ use super::{
     err, map_core_err, ok, optional_data_folder, path_utf8, require_data_folder, RpcResponse,
 };
 #[cfg(unix)]
-use upriv_core::ingest_import_reader;
+use upriv_core::ingest_import_file;
 
 // Use zeroize's bulk slice wipe for large file transfers. Keep partial
 // decodes covered on malformed input, including early returns from the RPC.
@@ -772,7 +772,11 @@ pub(super) fn vault_fs_import_os_file(params: Value) -> RpcResponse {
         source_folder,
         &parsed.job,
     ) {
-        Ok((path, revision)) => ok(json!({ "path": path, "revision": revision })),
+        Ok(file) => ok(json!({
+            "path": file.path,
+            "revision": file.revision,
+            "changed": file.changed,
+        })),
         Err(error) => map_core_err(error),
     }
 }
@@ -1046,7 +1050,8 @@ pub(super) fn vault_discard_import(params: Value) -> RpcResponse {
 
 /// Read one already-open file descriptor into the open vault, as the job
 /// `job`: under `name` made portable in the folder `parent_path`, or the first
-/// free name there. Answers `{ path }`, the path it took.
+/// free name there. Answers `{ path, changed }`: the path it took, and whether
+/// another program wrote to the document while it was read.
 ///
 /// The caller transferred ownership of `fd` (Android `detachFd`). Not a JSON
 /// RPC: a desktop daemon must not import an arbitrary process file descriptor.
@@ -1065,22 +1070,13 @@ pub fn ingest_content_fd(
         use std::fs::File;
         use std::os::unix::io::FromRawFd;
         // SAFETY: the caller moved this descriptor in and will not close it.
-        let mut file = unsafe { File::from_raw_fd(fd) };
-        let size_hint = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        let file = unsafe { File::from_raw_fd(fd) };
         let root = match require_data_folder() {
             Ok(root) => root,
             Err(response) => return response,
         };
-        match ingest_import_reader(
-            &root,
-            vault_id.trim(),
-            parent_path,
-            name,
-            &mut file,
-            size_hint,
-            job,
-        ) {
-            Ok(path) => ok(json!({ "path": path })),
+        match ingest_import_file(&root, vault_id.trim(), parent_path, name, file, job) {
+            Ok(file) => ok(json!({ "path": file.path, "changed": file.changed })),
             Err(error) => map_core_err(error),
         }
     }
@@ -1254,16 +1250,18 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
 
 /// The answer of an import that filled a new vault: the vault, `leftOut`
 /// (the items left out because they could not be imported), `renamed` (the
-/// names the vault made portable), `unreadable` (the files that could not be
-/// read once the copy began), `notReached` (how many files a stop kept out),
-/// and `stopped` (the person stopped it). `removed` is true when that stop
-/// deleted the vault because no file got in: the answer then has no vault.
+/// names the vault made portable), `changed` (the files that changed while
+/// they were read), `unreadable` (the files that could not be read once the
+/// copy began), `notReached` (how many files a stop kept out), and `stopped`
+/// (the person stopped it). `removed` is true when that stop deleted the
+/// vault because no file got in: the answer then has no vault.
 fn imported_vault_answer(root: &DataFolder, imported: ImportedVault) -> RpcResponse {
     match vault_list_item(root, &imported.id) {
         Ok(item) => ok(json!({
             "vault": super::vault_list_item_json(&item),
             "leftOut": imported.left_out,
             "renamed": imported.renamed,
+            "changed": imported.changed,
             "unreadable": super::unreadable_json(&imported.unreadable),
             "notReached": imported.not_reached,
             "stopped": imported.stopped,
@@ -1455,6 +1453,7 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
                 "imported": imported.imported,
                 "leftOut": imported.left_out,
                 "renamed": imported.renamed,
+                "changed": imported.changed,
                 "unreadable": super::unreadable_json(&imported.unreadable),
                 "notReached": imported.not_reached,
                 "stopped": imported.stopped,

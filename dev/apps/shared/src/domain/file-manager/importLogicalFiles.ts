@@ -14,6 +14,8 @@ import {
   type ImportBlocked,
   type ImportBlockedItem,
   type ImportBlockReason,
+  type ImportedFile,
+  type ImportNotes,
 } from "../vault-create/importBlocked";
 
 export interface ImportLogicalFile {
@@ -23,14 +25,10 @@ export interface ImportLogicalFile {
   osPath?: string;
 }
 
-export interface ImportLogicalResult {
+/** How a batch ended. Its notes count only what got in, as core counts an import's. */
+export interface ImportLogicalResult extends ImportNotes {
   importedPaths: string[];
   foldersToExpand: string[];
-  /**
-   * The folders and files that got in whose own name core made portable,
-   * each counted once, as core counts an import's.
-   */
-  renamed: number;
   /**
    * Files that could not be read on their way in, even when tried once more
    * after the rest, as the end window lists them. Each is dropped, and the
@@ -65,13 +63,13 @@ export interface ImportLogicalOptions<T extends ImportLogicalFile> {
     parentPath: string,
     name: string,
   ) => string | null | Promise<string | null>;
-  /** Stream one file's bytes in, answering the path it took. */
+  /** Stream one file's bytes in, answering the path it took and whether it changed meanwhile. */
   importFile: (
     vaultId: string,
     parentPath: string,
     fileName: string,
     file: T,
-  ) => string | null | Promise<string | null>;
+  ) => ImportedFile | null | Promise<ImportedFile | null>;
   /** Called after each successful store, before the next file. */
   onImported?: (path: string, relativePath: string, index: number) => void | Promise<void>;
   /** Called once the destination is known, immediately before the write. */
@@ -117,7 +115,7 @@ type FileOutcome =
   | { kind: "not-reached" }
   | { kind: "folder-gone" }
   | { kind: "skipped" }
-  | { kind: "imported"; path: string }
+  | { kind: "imported"; file: ImportedFile }
   | { kind: "left-out"; reason: ImportBlockReason }
   | { kind: "write-fail" }
   | { kind: "source-gone" };
@@ -237,9 +235,9 @@ async function importOne<T extends ImportLogicalFile>(
     options.onImportDropped?.(target, file.relativePath, index);
     return outcome;
   };
-  let path: string | null;
+  let imported: ImportedFile | null;
   try {
-    path = await options.importFile(
+    imported = await options.importFile(
       options.vaultId,
       destination.parentPath,
       destination.fileName,
@@ -253,9 +251,9 @@ async function importOne<T extends ImportLogicalFile>(
     // A write stopped with the rest of the batch is not a failure.
     return options.signal?.aborted ? { kind: "not-reached" } : { kind: "write-fail" };
   }
-  if (!path) return dropped({ kind: "folder-gone" });
-  await options.onImported?.(path, file.relativePath, index);
-  return { kind: "imported", path };
+  if (!imported) return dropped({ kind: "folder-gone" });
+  await options.onImported?.(imported.path, file.relativePath, index);
+  return { kind: "imported", file: imported };
 }
 
 /**
@@ -292,6 +290,7 @@ function summarize<T extends ImportLogicalFile>(
   for (const folder of folders) noteFolders(importPathSegments(folder));
   const failed: ImportBlockedItem[] = [];
   let renamedFiles = 0;
+  let changed = 0;
   let writeFailureName: string | null = null;
   let sourceGone = false;
   let notReached = 0;
@@ -311,8 +310,10 @@ function summarize<T extends ImportLogicalFile>(
         sourceGone = true;
         return;
       case "imported": {
-        importedPaths.push(outcome.path);
-        for (const folderPath of ancestorFoldersFrom(options.parentPath, outcome.path)) {
+        const { path } = outcome.file;
+        importedPaths.push(path);
+        if (outcome.file.changed) changed += 1;
+        for (const folderPath of ancestorFoldersFrom(options.parentPath, path)) {
           foldersToExpand.add(folderPath);
         }
         const segments = importPathSegments(file.relativePath);
@@ -329,6 +330,7 @@ function summarize<T extends ImportLogicalFile>(
     importedPaths,
     foldersToExpand: [...foldersToExpand],
     renamed: renamedFiles + renamedFolders.size,
+    changed,
     leftOut: importLeftOutList(
       files.map((file) => file.relativePath),
       failed,

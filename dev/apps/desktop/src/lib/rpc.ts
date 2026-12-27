@@ -93,6 +93,7 @@ import {
   parseVaultGroupWire,
   parseVaultListItemWire,
   parseCreateEnding,
+  parseImportedFile,
   parseImportedInto,
   parseVaultCloseHurry,
   parseVaultCloseState,
@@ -121,6 +122,7 @@ import {
   type BlobsUpdate,
   type ChangeVaultPasswordInput,
   type CloseVaultOutcome,
+  type ImportedFile,
   type ImportedInto,
   type ImportIntoInput,
   type PasswordChangeFinishResult,
@@ -870,6 +872,14 @@ function requirePathRevision(raw: unknown, label: string): { path: string; revis
   return { path: record.path, revision: record.revision };
 }
 
+function requireImportedFile(raw: unknown, label: string): ImportedFile {
+  const file = parseImportedFile(raw);
+  if (!file) {
+    throw new RpcError(BRIDGE_ERROR_CODES.INVALID_RESPONSE, `${label}: expected a path`, raw);
+  }
+  return file;
+}
+
 function parseVaultResult(raw: unknown, label: string): VaultListItem {
   const record = requireRecord(raw, label);
   return parseVaultListItemWire(record.vault);
@@ -1221,8 +1231,8 @@ export async function rpcVaultFsImportOsFile(
   osPath: string,
   sourceFolder: string,
   job: string,
-): Promise<{ path: string; revision: number }> {
-  return requirePathRevision(
+): Promise<ImportedFile> {
+  return requireImportedFile(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_IMPORT_OS_FILE, {
       id,
       parentPath,

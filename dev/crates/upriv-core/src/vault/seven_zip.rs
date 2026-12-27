@@ -78,7 +78,7 @@ use super::meta_folder::{
     ImportExtras, MetaMember,
 };
 use super::os_import::{
-    ensure_import_room, largest_importable, log_renamed, report_unreadable, Blocked,
+    ensure_import_room, largest_importable, log_count, report_unreadable, Blocked,
 };
 use super::package::{imported_vault_name, is_os_junk, Package};
 use super::seven_zip_pack::{sevenz_password, AesKeyWipe};
@@ -1063,7 +1063,7 @@ where
         extras.seal(root, id, layout)
     })?;
     plan.blocked.log_left_out();
-    log_renamed(plan.renamed);
+    log_count("import_renamed", plan.renamed);
     let files = plan.kept_files(archive, &members).map(|(raw, _)| raw);
     let lost: Vec<(&str, ImportBlockReason)> = lost
         .into_iter()

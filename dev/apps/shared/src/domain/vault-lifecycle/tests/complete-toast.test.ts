@@ -56,6 +56,15 @@ describe("createdVaultText", () => {
     );
   });
 
+  it("says how many files changed while they were read", () => {
+    expect(createdVaultText("Work", { ...leftOut(0), changed: 1 }, t)).toBe(
+      "toast.pipeline_complete_create_then Work toast.import_changed_one",
+    );
+    expect(createdVaultText("Work", { ...leftOut(1), renamed: 1, changed: 2 }, t)).toBe(
+      "toast.pipeline_complete_create_left_out_one Work toast.import_renamed_one toast.import_changed 2",
+    );
+  });
+
   it("says what a copied vault came short of: damaged parts, and backups left out", () => {
     const copied = (partsDamaged: number, backupsLeftOut: number) =>
       createdVaultText("Work", parseCreateEnding({ partsDamaged, backupsLeftOut }), t);
@@ -73,9 +82,10 @@ describe("createdVaultText", () => {
 });
 
 describe("createdVaultToastMs", () => {
-  it("keeps a stop and a copy that came short on screen longer", () => {
+  it("keeps a stop, a copy that came short, and what to know of the files longer", () => {
     expect(createdVaultToastMs(leftOut(2, 1))).toBeUndefined();
-    for (const more of [{ stopped: true }, { partsDamaged: 1 }, { backupsLeftOut: 1 }]) {
+    const noted = [{ partsDamaged: 1 }, { backupsLeftOut: 1 }, { renamed: 1 }, { changed: 1 }];
+    for (const more of [{ stopped: true }, ...noted]) {
       expect(createdVaultToastMs(parseCreateEnding(more))).toBe(8000);
     }
   });

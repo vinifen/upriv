@@ -10,6 +10,7 @@ import type {
   VaultFileLanguage,
 } from "../../domain/file-tree";
 import type { OsFolderAnswer } from "../../domain/folder-lists";
+import type { ImportedFile } from "../../domain/vault-create/importBlocked";
 import type { ImportRoomRequest } from "../../domain/vault-create/importRoom";
 
 /** Slice-only byte source so large files never sit in RAM as one buffer. */
@@ -81,7 +82,7 @@ export interface VaultFileSystemService {
     parentPath: string,
     fileName: string,
     source: VaultBinaryByteSource,
-  ): Promise<string | null>;
+  ): Promise<ImportedFile | null>;
   /**
    * Daemon/FFI streams `osPath` into `store/` (no renderer/JSON file bytes),
    * as the job `job`. The file is in the sealed index when this resolves; a
@@ -98,7 +99,7 @@ export interface VaultFileSystemService {
     osPath: string,
     sourceFolder: string,
     job: string,
-  ): Promise<string | null>;
+  ): Promise<ImportedFile | null>;
   /**
    * The room for a batch on the data folder's drive, before its first file:
    * the largest file a vault there takes when one of the files is above it,

@@ -17,6 +17,7 @@ import {
   vaultFileLanguageFromPath,
   VAULT_ERROR_CODES,
   type OsFolderAnswer,
+  type ImportedFile,
   type ImportRoomRequest,
   type MovedPath,
   type PreviewFit,
@@ -58,7 +59,7 @@ export interface LiveVaultFileSystemRpc {
     osPath: string,
     sourceFolder: string,
     job: string,
-  ): Promise<{ path: string; revision: number }>;
+  ): Promise<ImportedFile>;
   importRoom(request: ImportRoomRequest): Promise<number | null>;
   truncate(id: string, path: string, size: number): Promise<number>;
   createFile(
@@ -367,24 +368,15 @@ export function createLiveVaultFileSystemService(
       const created = await rpc.createFile(vaultId, parentPath, fileName);
       try {
         await writeAllBytesFromSource(rpc, vaultId, created.path, source);
-        return created.path;
+        return { path: created.path, changed: false };
       } catch (error) {
         await rpc.delete(vaultId, [created.path]).catch(() => undefined);
         throw error;
       }
     },
 
-    async importFileFromOsPath(vaultId, parentPath, fileName, osPath, sourceFolder, job) {
-      const created = await rpc.importOsFile(
-        vaultId,
-        parentPath,
-        fileName,
-        osPath,
-        sourceFolder,
-        job,
-      );
-      return created.path;
-    },
+    importFileFromOsPath: (vaultId, parentPath, fileName, osPath, sourceFolder, job) =>
+      rpc.importOsFile(vaultId, parentPath, fileName, osPath, sourceFolder, job),
 
     importRoom: (request) => rpc.importRoom(request),
 

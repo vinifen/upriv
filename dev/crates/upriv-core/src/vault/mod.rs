@@ -120,8 +120,8 @@ pub use fs::{
     fs_mkdir, fs_move, fs_os_path, fs_preview_fits, fs_problems, fs_read_file, fs_read_range,
     fs_rename, fs_search, fs_stat, fs_tree_revision, fs_truncate, fs_unclaimed_delete,
     fs_unclaimed_list, fs_unclaimed_put_back, fs_write_file, fs_write_from_reader, fs_write_range,
-    FsDeleted, FsListing, FsMoved, FsProblems, FsSearch, FsStat, OsFolder, PreviewFit, PreviewKind,
-    UnclaimedFile, UnclaimedItem,
+    FsDeleted, FsListing, FsMoved, FsProblems, FsSearch, FsStat, ImportedFile, OsFolder,
+    PreviewFit, PreviewKind, UnclaimedFile, UnclaimedItem,
 };
 pub use import::{import_store, ImportedStore};
 pub use import_into::{import_into_vault, ImportedInto};
@@ -143,9 +143,11 @@ pub use open_close::{
     close_vault_now, hurry_close, hurry_quit, open_vault, open_vault_as_job, wait_for_previous_app,
     CloseBackupReason, CloseState, CloseVaultOutcome, StorageReset, VaultOpened,
 };
+#[cfg(test)]
+pub(crate) use os_import::ingest_import_reader;
 pub use os_import::{
     abort_import_vault, finish_import_session, import_logical_os_path, import_room,
-    ingest_import_reader, open_import_session, BlockedItems, ChosenItem, ImportUnreadable,
+    ingest_import_file, open_import_session, BlockedItems, ChosenItem, ImportUnreadable,
 };
 pub use partial::{hurry_partials, saf_cleanup_pending, wait_for_partials};
 pub use password_change::{

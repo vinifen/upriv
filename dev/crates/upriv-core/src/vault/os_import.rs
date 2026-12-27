@@ -16,7 +16,8 @@
 //!    is left out, tried once more when the rest is written, and then named
 //!    ([`ImportUnreadable`]). The person's stop names the files already left
 //!    out and does not try them again, and counts the files it kept out,
-//!    naming none.
+//!    naming none. A file another program wrote to while it was read goes in
+//!    as it was read, and the answer counts it ([`SourceStamp`]).
 //! 4. The chosen item no longer answering ends the copy (`ImportSourceGone`),
 //!    and so does a write into the vault that fails. What got in stays. A
 //!    quit's stop leaves the vault as it is.
@@ -27,7 +28,7 @@
 //! link inside the folder is skipped. A phone's folder pick of a new vault
 //! has no filesystem path: the app creates the vault, opens an ingest session
 //! (no mount), makes each folder (`fs_ensure_folder`), and streams each
-//! content URI through [`ingest_import_reader`], which name them by the same
+//! content URI through [`ingest_import_file`], which name them by the same
 //! rule. A phone's import into a vault walks its picked folder here, at the
 //! tree's root the storage-access bridge mounts, under the name its picker
 //! gave ([`ChosenName::Kept`]). No path copies the source tree onto disk.
@@ -38,6 +39,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::SystemTime;
 
 use crate::config::VaultConfig;
 use crate::error::{ImportBlockReason, ImportBlockedItem, Result, UprivError};
@@ -52,6 +54,7 @@ use crate::store::{
 
 use super::fs::{
     fs_ensure_folder_path_staged, fs_import_reader, fs_seal_staged_imports, fs_seal_staged_wave,
+    ImportedFile,
 };
 use super::import_job::{close_filled_vault, fill_new_vault, ImportEnd, ImportedVault};
 use super::import_line::{confirm_in_groups, import_end, ImportLine};
@@ -144,6 +147,11 @@ impl PlannedOs {
     /// The chosen item's name made portable.
     pub(super) fn landing_name(&self) -> &str {
         &self.landing
+    }
+
+    /// How many files the plan holds.
+    pub(super) fn file_count(&self) -> usize {
+        self.files.len()
     }
 
     /// The folders and files the plan holds whose own name the rule changed.
@@ -594,6 +602,38 @@ pub(crate) fn open_source(path: &Path) -> std::result::Result<File, ImportBlockR
     })
 }
 
+/// The size of a file and when it was last written, asked of the handle a
+/// copy holds open: another pair after the copy means that a program wrote to
+/// the file while it was read, and the copy may hold parts of two versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SourceStamp(Option<(u64, SystemTime)>);
+
+impl SourceStamp {
+    pub(super) fn of(meta: std::io::Result<fs::Metadata>) -> Self {
+        let file = meta.ok().filter(fs::Metadata::is_file);
+        Self(file.and_then(|meta| Some((meta.len(), meta.modified().ok()?))))
+    }
+
+    /// Whether the file reads `now` other than when this was taken. What tells
+    /// no size and date (a phone's pipe, a drive that went away) did not
+    /// change.
+    pub(super) fn changed(self, now: std::io::Result<fs::Metadata>) -> bool {
+        matches!((self.0, Self::of(now).0), (Some(before), Some(now)) if before != now)
+    }
+}
+
+/// Open a chosen file for its copy ([`open_source`]), with what it reads
+/// before that copy.
+pub(super) fn open_to_copy(
+    path: &Path,
+) -> std::result::Result<(File, SourceStamp), ImportBlockReason> {
+    let file = open_source(path)?;
+    let before = SourceStamp::of(file.metadata());
+    #[cfg(test)]
+    note_copy_begins();
+    Ok((file, before))
+}
+
 /// A chosen file's reader that keeps why a read failed, so a failure of the
 /// file is told from one of the vault it is written into.
 struct SourceReader<R> {
@@ -734,9 +774,12 @@ pub fn import_room(root: &DataFolder, bytes: u64, files: u64, largest: u64) -> R
 /// names the files a worker had already failed to read, and none of them is
 /// tried again; `not_reached` counts the planned files the stop kept out,
 /// neither in nor named (not started, or cut short), and names none.
+/// `changed` counts the files that are in and that another program wrote to
+/// while they were read ([`SourceStamp`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Ingested {
     pub unreadable: ImportUnreadable,
+    pub changed: usize,
     pub stopped: bool,
     pub not_reached: usize,
 }
@@ -764,6 +807,27 @@ fn note_left_out(job: &Job) {
             hook(job);
         }
     });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test that writes to a file while its copy reads it.
+    static COPY_BEGINS_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `change` once this thread opened the next file for its copy, before
+/// the copy reads it.
+#[cfg(test)]
+pub(super) fn when_a_copy_begins(change: impl FnOnce() + 'static) {
+    COPY_BEGINS_HOOK.set(Some(Box::new(change)));
+}
+
+#[cfg(test)]
+fn note_copy_begins() {
+    if let Some(change) = COPY_BEGINS_HOOK.take() {
+        change();
+    }
 }
 
 /// Stage everything `planned` holds, under where it lands
@@ -818,9 +882,10 @@ pub(super) fn ingest_planned(
     if !stopped {
         job.import_write(fs_seal_staged_imports(root, vault_id))?;
     }
-    let in_or_named = copied.files + left_out.len();
+    let in_or_named = copied.taken.files + left_out.len();
     Ok(Ingested {
         unreadable: planned.unreadable(&left_out),
+        changed: copied.taken.changed,
         stopped,
         not_reached: planned.files.len().saturating_sub(in_or_named),
     })
@@ -985,17 +1050,23 @@ fn ingest_file(
     job: &Job,
 ) -> Result<Option<ImportBlockReason>> {
     job.ensure_running()?;
-    let reason = match open_source(&file.source) {
-        Ok(source) => {
+    let reason = match open_to_copy(&file.source) {
+        Ok((mut source, before)) => {
             let mut reader = SourceReader {
-                inner: job.progress_reader(source),
+                inner: job.progress_reader(&mut source),
                 failed: None,
             };
-            let written = line.write(&planned.target(&file.logical), &mut reader, file.size);
+            let written = line.write_blob(&planned.target(&file.logical), &mut reader, file.size);
             match reader.failed {
                 Some(_) if job.is_stopped() => return Err(UprivError::JobStopped),
                 Some(reason) => reason,
-                None => return job.import_write(written).map(|()| None),
+                None => {
+                    let pushed = written.and_then(|mut written| {
+                        written.changed = before.changed(source.metadata());
+                        line.push(written)
+                    });
+                    return job.import_write(pushed).map(|()| None);
+                }
             }
         }
         Err(reason) => reason,
@@ -1132,13 +1203,17 @@ pub fn import_logical_os_path(
         ready_to_copy(root, &mut planned, blocked_items)?;
         let renamed = planned.renamed();
         let mut unreadable = ImportUnreadable::default();
-        let mut not_reached = 0;
+        let mut changed = 0;
+        // A stop before the copy keeps every file out.
+        let mut not_reached = planned.file_count();
         let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
             let ingested = ingest_planned(root, id, &planned, import_slots(), job)?;
             // The stop answers through the unfinished fill, which keeps or
-            // removes the vault. The files already left out, and the count
-            // of those the stop kept out, ride on the answer.
+            // removes the vault. The files already left out, and the counts
+            // of those that changed and of those the stop kept out, ride on
+            // the answer.
             unreadable = ingested.unreadable;
+            changed = ingested.changed;
             not_reached = ingested.not_reached;
             if ingested.stopped {
                 return Err(UprivError::JobStopped);
@@ -1149,10 +1224,12 @@ pub fn import_logical_os_path(
             Ok(())
         })?;
         planned.blocked.log_left_out();
-        log_renamed(renamed);
+        log_count("import_renamed", renamed);
+        log_count("import_changed", changed);
         Ok(ImportedVault {
             left_out: planned.blocked.count(),
             renamed,
+            changed,
             unreadable,
             not_reached,
             ..filled
@@ -1160,14 +1237,14 @@ pub fn import_logical_os_path(
     })
 }
 
-/// How many names an import made portable, when any: the count only, never a
-/// name.
-pub(super) fn log_renamed(renamed: usize) {
-    if renamed > 0 {
+/// Log `event` for `count` files of an import, when any: the count only, never
+/// a name.
+pub(super) fn log_count(event: &str, count: usize) {
+    if count > 0 {
         log_event(
             LogLevel::Info,
-            "import_renamed",
-            &[("count", renamed.to_string().as_str())],
+            event,
+            &[("count", count.to_string().as_str())],
         );
     }
 }
@@ -1183,11 +1260,11 @@ pub fn open_import_session(root: &DataFolder, vault_id: &str, password: &[u8]) -
         .map_err(|error| super::create::new_vault_open_failure(root, vault_id, error))
 }
 
-/// Stream one document into the open vault (a phone's import session, or its
-/// file manager, which read it by its content URI), staged for the next index
-/// seal like every file import, as the job `job_id`. It lands under `name`
-/// made portable in the folder `parent_ui`, or under the first free name
-/// there, and the answer is the path it took. A stop leaves no file: the
+/// Stream `file`, one document, into the open vault (a phone's import
+/// session, or its file manager, which open it by its content URI), staged
+/// for the next index seal like every file import, as the job `job_id`. It
+/// lands under `name` made portable in the folder `parent_ui`, or under the
+/// first free name there, which the answer gives. A stop leaves no file: the
 /// document enters the index only once its blob is written, and a stop
 /// deletes that blob. A crash leaves it for the next open to move to
 /// `unclaimed/`.
@@ -1197,23 +1274,77 @@ pub fn open_import_session(root: &DataFolder, vault_id: &str, password: &[u8]) -
 /// deleted meanwhile refuses the document (`VaultPathNotFound`) and stays gone.
 /// A read of the document that fails is `ImportSourceUnreadable`, with why,
 /// so it is told from a failure of the vault.
-pub fn ingest_import_reader(
+pub fn ingest_import_file(
     root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     name: &str,
-    reader: &mut (impl Read + ?Sized),
+    mut file: std::fs::File,
+    job_id: &str,
+) -> Result<ImportedFile> {
+    let size_hint = file.metadata().map_or(0, |meta| meta.len());
+    let before = SourceStamp::of(file.metadata());
+    #[cfg(test)]
+    note_copy_begins();
+    ingest_reader(
+        root,
+        vault_id,
+        parent_ui,
+        name,
+        &mut file,
+        size_hint,
+        |file| before.changed(file.metadata()),
+        job_id,
+    )
+}
+
+/// [`ingest_import_file`], from what `reader` reads. `changed` tells, once it
+/// was read, whether another program wrote to it meanwhile.
+#[allow(clippy::too_many_arguments)]
+fn ingest_reader<R: Read>(
+    root: &DataFolder,
+    vault_id: &str,
+    parent_ui: &str,
+    name: &str,
+    reader: &mut R,
+    size_hint: u64,
+    changed: impl FnOnce(&R) -> bool,
+    job_id: &str,
+) -> Result<ImportedFile> {
+    Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
+        fs_import_reader(
+            root,
+            vault_id,
+            parent_ui,
+            name,
+            size_hint,
+            reader,
+            |reader| changed(reader),
+            job,
+        )
+        .or_else(|error| match error {
+            UprivError::ImportSourceUnreadable { .. } => Err(error),
+            _ => job.import_write(Err(error)),
+        })
+    })
+}
+
+/// [`ingest_import_file`] with a document in RAM. Answers the path it took.
+#[cfg(test)]
+pub(crate) fn ingest_import_reader(
+    root: &DataFolder,
+    vault_id: &str,
+    parent_ui: &str,
+    name: &str,
+    reader: &mut impl Read,
     size_hint: u64,
     job_id: &str,
 ) -> Result<String> {
-    Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
-        fs_import_reader(root, vault_id, parent_ui, name, size_hint, reader, job)
-            .map(|(path, _)| path)
-            .or_else(|error| match error {
-                UprivError::ImportSourceUnreadable { .. } => Err(error),
-                _ => job.import_write(Err(error)),
-            })
-    })
+    let changed = |_: &_| false;
+    ingest_reader(
+        root, vault_id, parent_ui, name, reader, size_hint, changed, job_id,
+    )
+    .map(|file| file.path)
 }
 
 /// Drop the import of a new vault that has not finished, without flushing a
@@ -1659,6 +1790,134 @@ mode = "encrypted"
         abort_import_vault(&root, "notes").unwrap();
     }
 
+    /// Write `body` over the file at `path` as another program would, leaving
+    /// it a later date.
+    fn write_over(path: &Path, body: &[u8]) {
+        let mut file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        std::io::Write::write_all(&mut file, body).unwrap();
+        let later = SystemTime::now() + std::time::Duration::from_secs(5);
+        file.set_modified(later).unwrap();
+    }
+
+    /// Each file another program wrote to while it was read is in, and
+    /// counted; the ones left alone are not.
+    #[test]
+    fn a_file_that_changes_while_it_is_read_goes_in_and_is_counted() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        let dir = _tmp.path().join("Album");
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["a.txt", "b.txt"] {
+            fs::write(dir.join(name), b"older").unwrap();
+        }
+        let planned = plan_os_path(&dir, ChosenName::Dropped).unwrap();
+        ingest_session(&root);
+        // The same length, so only the date tells.
+        let open = dir.join("a.txt");
+        when_a_copy_begins(move || write_over(&open, b"newer"));
+
+        let ingested = ingest_planned(&root, "notes", &planned, 1, &Job::untracked()).unwrap();
+        assert_eq!(ingested.changed, 1);
+        assert_eq!(ingested.unreadable.count, 0);
+        assert_eq!(open_vault_files(&root, "notes"), ["a.txt", "b.txt"]);
+        abort_import_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn the_answer_of_a_new_vault_counts_a_file_that_changed_while_it_was_read() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        let single = _tmp.path().join("mail.pst");
+        fs::write(&single, b"mail").unwrap();
+        let open = single.clone();
+        when_a_copy_begins(move || write_over(&open, b"mail, and more"));
+        let import = |id: &str| {
+            let mut config = config();
+            config.vault.id = id.into();
+            import_logical_os_path(
+                &root,
+                config,
+                b"pass-word-ok",
+                FAST_KDF,
+                &single,
+                None,
+                BlockedItems::Refuse,
+                &job(),
+            )
+            .unwrap()
+        };
+        assert_eq!(import("notes").changed, 1);
+        assert_eq!(import("again").changed, 0);
+    }
+
+    #[test]
+    fn a_document_tells_whether_it_changed_while_it_was_read() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        ingest_session(&root);
+        let source = _tmp.path().join("notes.db");
+        fs::write(&source, b"rows").unwrap();
+        let import = || {
+            let file = std::fs::File::open(&source).unwrap();
+            ingest_import_file(&root, "notes", "/", "notes.db", file, &job()).unwrap()
+        };
+        let whole = import();
+        assert_eq!((whole.path.as_str(), whole.changed), ("/notes.db", false));
+        let open = source.clone();
+        when_a_copy_begins(move || write_over(&open, b"more rows"));
+        assert!(import().changed);
+        abort_import_vault(&root, "notes").unwrap();
+    }
+
+    /// What tells no size and date never reads as changed.
+    #[test]
+    fn a_source_that_tells_no_size_and_date_did_not_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.txt");
+        fs::write(&path, b"a").unwrap();
+        let file = || fs::metadata(&path);
+        let gone = || Err(std::io::ErrorKind::NotFound.into());
+        assert!(!SourceStamp::of(file()).changed(file()));
+        assert!(!SourceStamp::of(gone()).changed(file()));
+        assert!(!SourceStamp::of(file()).changed(gone()));
+        assert!(!SourceStamp::of(fs::metadata(tmp.path())).changed(file()));
+        let before = SourceStamp::of(file());
+        write_over(&path, b"b");
+        assert!(before.changed(file()));
+    }
+
+    /// The stop came while the new vault's first unlock ran, so the copy put
+    /// no file in: the vault goes, and every file counts as not reached.
+    #[test]
+    fn a_stop_before_the_first_file_counts_every_file_as_not_reached() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        let (dir, files) = album(_tmp.path(), 7);
+        let id = job();
+        let slow = KdfCost::new(64, 16).unwrap();
+        let ended = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let importing = |status: crate::session::JobStatus| {
+                    status.step == Some(crate::session::JobStep::Importing)
+                };
+                while !crate::session::job_status(&id).is_some_and(importing) {
+                    std::thread::yield_now();
+                }
+                crate::session::stop_job(&id).unwrap();
+            });
+            import_logical_os_path(
+                &root,
+                config(),
+                b"pass-word-ok",
+                slow,
+                &dir,
+                None,
+                BlockedItems::Refuse,
+                &id,
+            )
+        })
+        .unwrap();
+        assert!(ended.stopped);
+        assert_eq!(ended.not_reached, files.len());
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
+    }
+
     /// `Album` under `parent`: `count` files spread over nested folders, each
     /// holding its own path, and an empty folder. Answers the folder and each
     /// file's path in it, by number.
@@ -1846,7 +2105,7 @@ mode = "encrypted"
         })
         .unwrap();
         copied.end.unwrap();
-        assert_eq!(copied.files, planned.files.len() - 1);
+        assert_eq!(copied.taken.files, planned.files.len() - 1);
         assert_eq!(left_out, [missing(3)]);
         assert!(open_vault_files(&root, "notes").contains(&held.logical));
         assert!(!open_vault_files(&root, "notes").contains(&lost.logical));

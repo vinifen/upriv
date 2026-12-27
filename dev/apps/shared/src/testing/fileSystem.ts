@@ -38,6 +38,7 @@ import {
 import { RpcError } from "../domain/core-rpc/errors";
 import { CLIPBOARD_UNAVAILABLE } from "../domain/file-manager/vaultClipboard";
 import { VAULT_ERROR_CODES } from "../domain/vault/errors/codes";
+import type { ImportedFile } from "../domain/vault-create/importBlocked";
 import { getMockFileContent, getMockVaultFileTree } from "./fileTree";
 import type {
   VaultBinaryByteSource,
@@ -506,6 +507,11 @@ export function moveVaultPath(
   return newPath;
 }
 
+/** Nothing writes to a file while the in-memory vault takes it. */
+function importedFile(path: string | null): ImportedFile | null {
+  return path === null ? null : { path, changed: false };
+}
+
 /** Browser / test adapter wrapping the in-memory session helpers. */
 export function createAsyncVaultFileSystemService(): VaultFileSystemService {
   return {
@@ -526,9 +532,9 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     createFile: async (vaultId, parentPath, baseName) =>
       createVaultFile(vaultId, parentPath, baseName),
     importFileFromBytes: async (vaultId, parentPath, fileName, source) =>
-      importVaultFileFromBytes(vaultId, parentPath, fileName, source),
+      importedFile(await importVaultFileFromBytes(vaultId, parentPath, fileName, source)),
     importFileFromOsPath: async (vaultId, parentPath, fileName) =>
-      importVaultFile(vaultId, parentPath, fileName, ""),
+      importedFile(importVaultFile(vaultId, parentPath, fileName, "")),
     // The in-memory vault has room for anything.
     importRoom: async () => null,
     createFolder: async (vaultId, parentPath, baseName) =>

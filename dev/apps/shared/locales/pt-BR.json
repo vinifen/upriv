@@ -1363,6 +1363,8 @@
   "toast.import_not_in": "{count} arquivos não foram importados.",
   "toast.import_renamed_one": "1 nome foi trocado para que todo sistema o aceite.",
   "toast.import_renamed": "{count} nomes foram trocados para que todo sistema os aceite.",
+  "toast.import_changed_one": "1 arquivo mudou enquanto era importado e pode ter entrado com partes de duas versões. Importe de novo o que estava em uso.",
+  "toast.import_changed": "{count} arquivos mudaram enquanto eram importados e podem ter entrado com partes de duas versões. Importe de novo o que estava em uso.",
   "toast.import_into_storage_reset.saved": "O armazenamento selado e o arquivo de configurações discordavam, então o texto puro e a pasta desbloqueada agora estão desligados; ligue o texto puro em Armazenamento e a pasta nas configurações do cofre.",
   "toast.import_into_storage_reset.unsaved": "O armazenamento selado e o arquivo de configurações discordavam. A correção não pôde ser salva agora; o Upriv a grava no próximo desbloqueio.",
   "toast.import_into_busy": "Uma importação para um cofre ainda está em andamento. Espere ela terminar antes de começar outra.",

@@ -10,6 +10,7 @@ import {
   findNode,
   formatImportOutcomeToast,
   formatStoppedImportToast,
+  importToastMs,
   importLogicalFiles,
   desktopImportsAtOnce,
   filesTooLarge,
@@ -1055,13 +1056,13 @@ export function useVaultFileManager({
         ? formatStoppedImportToast(
             result.importedPaths.length,
             result.notReached + result.leftOut.count,
-            result.renamed,
+            result,
             (key, vars) => t(key, vars),
           )
-        : formatImportOutcomeToast(result.importedPaths.length, result.renamed, (key, vars) =>
+        : formatImportOutcomeToast(result.importedPaths.length, result, (key, vars) =>
             t(key, vars),
           );
-      if (message) showToast(message);
+      if (message) showToast(message, importToastMs(result));
       if (result.writeFailureName) {
         showToast(
           t("modal.file_manager.toast.import_write_failed", { name: result.writeFailureName }),

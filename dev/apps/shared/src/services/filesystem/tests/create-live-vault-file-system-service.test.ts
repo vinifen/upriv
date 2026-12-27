@@ -35,7 +35,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     readRange: async () => ({ contentB64: "" }),
     write: async () => 1,
     writeRange: async () => 1,
-    importOsFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
+    importOsFile: async (_id, _parent, name) => ({ path: `/${name}`, changed: false }),
     importRoom: async () => null,
     truncate: async () => 1,
     createFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
@@ -311,12 +311,12 @@ describe("createLiveVaultFileSystemService", () => {
   });
 
   it("imports an OS path through a single importOsFile RPC", async () => {
-    const importOsFile = vi.fn(async () => ({ path: "/pack.zip", revision: 4 }));
+    const importOsFile = vi.fn(async () => ({ path: "/pack.zip", changed: true }));
     const writeRange = vi.fn(async () => 1);
     const fs = createLiveVaultFileSystemService(rpcStub({ importOsFile, writeRange }));
     await expect(
       fs.importFileFromOsPath("v", "/", "pack.zip", "/tmp/pack.zip", "/tmp", "job-1"),
-    ).resolves.toBe("/pack.zip");
+    ).resolves.toEqual({ path: "/pack.zip", changed: true });
     expect(importOsFile).toHaveBeenCalledWith(
       "v",
       "/",

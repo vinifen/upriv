@@ -245,8 +245,10 @@ describe("parseImportEnding", () => {
 
 describe("parseCreateEnding", () => {
   it("reads an import's ending, and what a copied vault came short of", () => {
-    expect(parseCreateEnding({ renamed: 2, partsDamaged: 3, backupsLeftOut: 1 })).toEqual({
-      ...parseImportEnding({ renamed: 2 }),
+    expect(
+      parseCreateEnding({ renamed: 2, changed: 1, partsDamaged: 3, backupsLeftOut: 1 }),
+    ).toEqual({
+      ...parseImportEnding({ renamed: 2, changed: 1 }),
       partsDamaged: 3,
       backupsLeftOut: 1,
     });

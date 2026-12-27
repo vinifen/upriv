@@ -36,6 +36,10 @@ pub struct ImportedVault {
     /// Folders and files whose own name the vault made portable
     /// ([`crate::store::portable_name`]), counted for the toast.
     pub renamed: usize,
+    /// Files that are in and that another program wrote to while they were
+    /// read, so each may hold parts of two versions: counted for the toast.
+    /// Zero for an archive, whose files are read from one.
+    pub changed: usize,
     /// Files the copy had already failed to read, named for the end window.
     /// A stop names the ones that had failed and does not try them again;
     /// the files it kept out are counted in `not_reached`, never named.
@@ -47,6 +51,22 @@ pub struct ImportedVault {
     /// The files the stop kept out, neither in nor named: counted, for the
     /// toast and the end window. Zero when nothing counts them (an archive).
     pub not_reached: usize,
+}
+
+impl ImportedVault {
+    /// The vault `id`, whose files are in, or whose import the person
+    /// `stopped`. What the import counted goes in beside it.
+    fn ended(id: String, stopped: bool) -> Self {
+        Self {
+            id,
+            left_out: 0,
+            renamed: 0,
+            changed: 0,
+            unreadable: ImportUnreadable::default(),
+            stopped,
+            not_reached: 0,
+        }
+    }
 }
 
 /// How the import that fills a new vault ends.
@@ -138,14 +158,7 @@ pub(super) fn fill_new_vault(
     // From here a stop is refused; one that came after the last file is moot.
     let _ = job.final_step();
     job.import_write(close_filled_vault(root, &id, ImportEnd::Whole))?;
-    Ok(ImportedVault {
-        id,
-        left_out: 0,
-        renamed: 0,
-        unreadable: ImportUnreadable::default(),
-        stopped: false,
-        not_reached: 0,
-    })
+    Ok(ImportedVault::ended(id, false))
 }
 
 /// An import of a new vault ended before every file was in, with `files` in
@@ -175,27 +188,13 @@ fn end_unfinished_fill(
     match error {
         UprivError::JobStopped if files > 0 => {
             close_filled_vault(root, vault_id, ImportEnd::Stopped)?;
-            Ok(ImportedVault {
-                id: vault_id.to_string(),
-                left_out: 0,
-                renamed: 0,
-                unreadable: ImportUnreadable::default(),
-                stopped: true,
-                not_reached: 0,
-            })
+            Ok(ImportedVault::ended(vault_id.to_string(), true))
         }
         // No file got in. The vault goes, and the answer is still the stop,
         // so the caller can name files the copy had already failed to read.
         UprivError::JobStopped => {
             let _ = abandon_failed_import(root, vault_id, UprivError::JobStopped);
-            Ok(ImportedVault {
-                id: vault_id.to_string(),
-                left_out: 0,
-                renamed: 0,
-                unreadable: ImportUnreadable::default(),
-                stopped: true,
-                not_reached: 0,
-            })
+            Ok(ImportedVault::ended(vault_id.to_string(), true))
         }
         error if files > 0 => {
             // The failure is what the person needs to hear; a close that
@@ -508,17 +507,7 @@ mod tests {
         let (_tmp, root) = data_folder_with(&[]);
         begun(&root, &["a.txt", "b.txt"]);
         let kept = end(&root, UprivError::JobStopped, false).unwrap();
-        assert_eq!(
-            kept,
-            ImportedVault {
-                id: "notes".into(),
-                left_out: 0,
-                renamed: 0,
-                unreadable: ImportUnreadable::default(),
-                stopped: true,
-                not_reached: 0,
-            }
-        );
+        assert_eq!(kept, ImportedVault::ended("notes".into(), true));
         assert!(!marked(&root));
         let left = row(&root);
         assert_eq!(left.session, None, "closed, and not in recovery");

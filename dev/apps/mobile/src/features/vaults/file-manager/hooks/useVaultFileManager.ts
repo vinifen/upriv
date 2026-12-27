@@ -12,6 +12,7 @@ import {
   findNode,
   formatImportOutcomeToast,
   formatStoppedImportToast,
+  importToastMs,
   leftOutReport,
   importLogicalFiles,
   phoneImportsAtOnce,
@@ -821,10 +822,10 @@ export function useVaultFileManager({
           ? formatStoppedImportToast(
               result.importedPaths.length,
               result.notReached + (leftOut?.count ?? 0),
-              result.renamed,
+              result,
               (key, vars) => t(key, vars),
             )
-          : formatImportOutcomeToast(result.importedPaths.length, result.renamed, (key, vars) =>
+          : formatImportOutcomeToast(result.importedPaths.length, result, (key, vars) =>
               t(key, vars),
             );
         if (result.writeFailureName) {
@@ -835,9 +836,9 @@ export function useVaultFileManager({
           showToast(t("error.import_source_gone"));
         } else if (folder) {
           const note = t("vault.create.option.import_folder_dot_note");
-          showToast(message ? `${message} ${note}` : note);
+          showToast(message ? `${message} ${note}` : note, importToastMs(result));
         } else if (message) {
-          showToast(message);
+          showToast(message, importToastMs(result));
         }
 
         if (result.importedPaths.length === 0) {

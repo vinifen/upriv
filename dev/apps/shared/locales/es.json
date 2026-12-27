@@ -1363,6 +1363,8 @@
   "toast.import_not_in": "{count} archivos no se importaron.",
   "toast.import_renamed_one": "1 nombre se cambió para que todo sistema lo acepte.",
   "toast.import_renamed": "{count} nombres se cambiaron para que todo sistema los acepte.",
+  "toast.import_changed_one": "1 archivo cambió mientras se importaba y puede tener partes de dos versiones. Importa de nuevo lo que estaba en uso.",
+  "toast.import_changed": "{count} archivos cambiaron mientras se importaban y pueden tener partes de dos versiones. Importa de nuevo lo que estaba en uso.",
   "toast.import_into_storage_reset.saved": "Su almacenamiento sellado y su archivo de configuración no coincidían, así que el texto plano y su carpeta desbloqueada quedan desactivados; activa el texto plano en Almacenamiento y la carpeta en la configuración de la bóveda.",
   "toast.import_into_storage_reset.unsaved": "Su almacenamiento sellado y su archivo de configuración no coincidían. La corrección no se pudo guardar ahora; Upriv la escribe en el próximo desbloqueo.",
   "toast.import_into_busy": "Aún hay una importación a una bóveda en curso. Espera a que termine antes de empezar otra.",

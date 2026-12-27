@@ -1496,6 +1496,10 @@ pub(super) struct WrittenImport {
     blob: Option<PreparedImport>,
     /// The session it was written for, the only one that names it.
     session: KnownShards,
+    /// Another program wrote to its source while it was read, so it may hold
+    /// parts of two versions. Whoever read it says so
+    /// ([`super::os_import::SourceStamp`]).
+    pub(super) changed: bool,
 }
 
 impl WrittenImport {
@@ -1562,6 +1566,7 @@ pub(super) fn write_import(
         file_id,
         blob,
         session: keys.shards,
+        changed: false,
     })
 }
 
@@ -1798,48 +1803,70 @@ pub(crate) fn fs_ensure_folder_path_staged(
     })
 }
 
+/// A file an import put in the vault in a call of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedFile {
+    /// Where it is, as the file manager shows it.
+    pub path: String,
+    /// The tree revision after it.
+    pub revision: u64,
+    /// Another program wrote to its source while it was read, so it may hold
+    /// parts of two versions.
+    pub changed: bool,
+}
+
 /// Put the file `write` writes in the open vault at `dir`, for an import whose
 /// files each come in a call of their own, `job`. The calls that run at once
 /// write a few files at a time ([`in_import_slot`]) and confirm them together
-/// ([`super::import_line::CallLine`]). Answers the path the file took and the
-/// tree revision.
+/// ([`super::import_line::CallLine`]).
 fn import_in_call(
     dir: &Path,
     job: &Job,
     write: impl FnOnce() -> Result<WrittenImport>,
-) -> Result<(String, u64)> {
+) -> Result<ImportedFile> {
     let file = in_import_slot(job, write)?;
+    let changed = file.changed;
     let line = with_open_session(dir, |session| {
         // A line holds the files of its own session only.
         file.check_session(session)?;
         Ok(Arc::clone(&session.import_line))
     })?;
     let (path, revision) = line.confirm(dir, file, job)?;
-    Ok((to_ui_path(&path), revision))
+    super::os_import::log_count("import_changed", usize::from(changed));
+    Ok(ImportedFile {
+        path: to_ui_path(&path),
+        revision,
+        changed,
+    })
 }
 
 /// Stream `reader`, a document a phone import reads by its content URI, into
 /// the open vault as `job`: under `name` made portable ([`portable_name`]) in
-/// the folder `parent_ui`, or the first free name there. Answers the path it
-/// took and the tree revision. See [`import_in_call`].
-pub(crate) fn fs_import_reader(
+/// the folder `parent_ui`, or the first free name there. `changed` tells, once
+/// it was read, whether another program wrote to it meanwhile. See
+/// [`import_in_call`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fs_import_reader<R: Read>(
     root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     name: &str,
     size_hint: u64,
-    reader: impl Read,
+    mut reader: R,
+    changed: impl FnOnce(&R) -> bool,
     job: &Job,
-) -> Result<(String, u64)> {
+) -> Result<ImportedFile> {
     let dir = require_open(root, vault_id)?;
     let parent = logical(parent_ui)?;
     let name = portable_name(name);
     let source = PathBuf::from(join_name(&parent, &name));
-    let mut file = job.progress_reader(reader);
     import_in_call(&dir, job, || {
-        write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
+        let mut file = job.progress_reader(&mut reader);
+        let mut written = write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
             reject_unreadable(&source, super::os_import::read_reason(&error))
-        })
+        })?;
+        written.changed = changed(&reader);
+        Ok(written)
     })
 }
 
@@ -1940,18 +1967,22 @@ pub fn fs_import_from_os_path(
     os_path: &Path,
     source_folder: &Path,
     job_id: &str,
-) -> Result<(String, u64)> {
+) -> Result<ImportedFile> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
         let imported = (|| {
             let dir = require_open(root, vault_id)?;
             let parent = logical(parent_ui)?;
             let name = portable_name(base_name);
             import_in_call(&dir, job, || {
-                let (source, size_hint) = validate_import_os_path(root, vault_id, os_path)?;
-                let mut file = job.progress_reader(open_import_source(&source)?);
-                write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
-                    reject_unreadable(&source, super::os_import::read_reason(&error))
-                })
+                let (path, size_hint) = validate_import_os_path(root, vault_id, os_path)?;
+                let (mut source, before) = open_import_source(&path)?;
+                let mut file = job.progress_reader(&mut source);
+                let written = write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
+                    reject_unreadable(&path, super::os_import::read_reason(&error))
+                });
+                let mut written = written?;
+                written.changed = before.changed(source.metadata());
+                Ok(written)
             })
         })();
         match imported {
@@ -1968,8 +1999,8 @@ pub fn fs_import_from_os_path(
 
 /// A link swapped in after the path was checked is refused on every system,
 /// including a Windows reparse point.
-fn open_import_source(path: &Path) -> Result<File> {
-    super::os_import::open_source(path).map_err(|reason| reject_unreadable(path, reason))
+fn open_import_source(path: &Path) -> Result<(File, super::os_import::SourceStamp)> {
+    super::os_import::open_to_copy(path).map_err(|reason| reject_unreadable(path, reason))
 }
 
 fn reject_unreadable(path: &Path, reason: ImportBlockReason) -> UprivError {
@@ -4373,8 +4404,8 @@ mode = "encrypted"
                 &test_job_id(),
             )
         };
-        let (path, _) = import("payload.bin", &src).unwrap();
-        assert_eq!(path, "/payload.bin");
+        let imported = import("payload.bin", &src).unwrap();
+        assert_eq!(imported.path, "/payload.bin");
         let store = root.vault_store_dir("notes").unwrap();
         crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let got = crate::store::read_logical_file(
@@ -4450,7 +4481,8 @@ mode = "encrypted"
         for size in sizes {
             let name = format!("file-{size}.bin");
             let mut source = &bytes[..size];
-            fs_import_reader(&root, "notes", "/", &name, 0, source, &Job::untracked()).unwrap();
+            let job = Job::untracked();
+            fs_import_reader(&root, "notes", "/", &name, 0, source, |_| false, &job).unwrap();
             let stale_size = if size < small { u64::MAX } else { 1 };
             fs_write_staged(
                 &root,
@@ -4534,7 +4566,8 @@ mode = "encrypted"
             let staged = fs_write_staged(&root, "notes", "/test", &mut reopen(), 0);
             assert!(matches!(staged, Err(UprivError::VaultBusy)));
             let job = Job::untracked();
-            let called = fs_import_reader(&root, "notes", "/", "test", 0, reopen(), &job);
+            let called =
+                fs_import_reader(&root, "notes", "/", "test", 0, reopen(), |_| false, &job);
             assert!(matches!(called, Err(UprivError::VaultBusy)));
             assert!(open_vault_files(&root, "notes").is_empty());
         }
@@ -4635,7 +4668,7 @@ mode = "encrypted"
                 let (root, tmp) = (&root, tmp.path());
                 scope.spawn(move || {
                     let source = os_source(tmp, &name, name.as_bytes());
-                    let (path, _) = fs_import_from_os_path(
+                    let file = fs_import_from_os_path(
                         root,
                         "notes",
                         "/",
@@ -4645,7 +4678,8 @@ mode = "encrypted"
                         &test_job_id(),
                     )
                     .unwrap();
-                    assert_eq!(fs_read_file(root, "notes", &path).unwrap(), name.as_bytes());
+                    let live = fs_read_file(root, "notes", &file.path).unwrap();
+                    assert_eq!(live, name.as_bytes());
                 });
             }
         });
@@ -4747,6 +4781,7 @@ mode = "encrypted"
             "hinted-reader.bin",
             data.len() as u64,
             &mut large_reader,
+            |_| false,
             &Job::untracked(),
         )
         .unwrap();
@@ -4894,7 +4929,7 @@ mode = "encrypted"
             });
             (left.join().unwrap(), right.join().unwrap())
         });
-        let mut paths = [left.unwrap().0, right.unwrap().0];
+        let mut paths = [left.unwrap().path, right.unwrap().path];
         paths.sort();
         assert_eq!(paths, ["/same.txt".to_string(), "/same_2.txt".to_string()]);
         let mut bodies = [
@@ -5013,7 +5048,7 @@ mode = "encrypted"
             let src = tmp.path().join(&name);
             let body = format!("body-{index}");
             crate::host_fs::write(&src, &body).unwrap();
-            let (path, _) = fs_import_from_os_path(
+            let file = fs_import_from_os_path(
                 &root,
                 "notes",
                 "/photos",
@@ -5023,8 +5058,8 @@ mode = "encrypted"
                 &test_job_id(),
             )
             .unwrap();
-            assert_eq!(path, format!("/photos/{name}"));
-            let live = fs_read_file(&root, "notes", &path).unwrap();
+            assert_eq!(file.path, format!("/photos/{name}"));
+            let live = fs_read_file(&root, "notes", &file.path).unwrap();
             assert_eq!(live, body.as_bytes());
         }
         close_vault(&root, "notes").unwrap();
@@ -5055,7 +5090,7 @@ mode = "encrypted"
         let (tmp, root) = open_notes();
         let before = fs_tree_revision(&root, "notes").unwrap();
         let src = os_source(tmp.path(), "one.txt", b"one");
-        let (path, revision) = fs_import_from_os_path(
+        let file = fs_import_from_os_path(
             &root,
             "notes",
             "/",
@@ -5065,8 +5100,8 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        assert!(revision > before, "the explorer sees the new file");
-        assert_eq!(fs_read_file(&root, "notes", &path).unwrap(), b"one");
+        assert!(file.revision > before, "the explorer sees the new file");
+        assert_eq!(fs_read_file(&root, "notes", &file.path).unwrap(), b"one");
         // What a crash would keep: the sealed index does not name it yet.
         assert!(!sealed_index_names(&root, "one.txt"));
         let batch = pending_batch(&root).expect("the import joined the pending batch");
@@ -5075,6 +5110,39 @@ mode = "encrypted"
         assert_eq!(seal_deferred_batch(&dir, batch, true), DeferredTimer::Done);
         assert!(sealed_index_names(&root, "one.txt"));
         assert_eq!(pending_batch(&root), None);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// The answer tells a file another program wrote to while its copy read
+    /// it, and the file goes in as it was read.
+    #[test]
+    fn an_os_import_tells_a_file_that_changed_while_it_was_read() {
+        let (tmp, root) = open_notes();
+        let import = |source: &Path| {
+            fs_import_from_os_path(
+                &root,
+                "notes",
+                "/",
+                "log.txt",
+                source,
+                tmp.path(),
+                &test_job_id(),
+            )
+            .unwrap()
+        };
+        let source = os_source(tmp.path(), "log.txt", b"one line");
+        assert!(!import(&source).changed);
+
+        let grows = source.clone();
+        super::super::os_import::when_a_copy_begins(move || {
+            crate::host_fs::write(&grows, b"one line, then two").unwrap();
+        });
+        let file = import(&source);
+        assert!(file.changed);
+        assert_eq!(
+            fs_read_file(&root, "notes", &file.path).unwrap(),
+            b"one line, then two"
+        );
         close_vault(&root, "notes").unwrap();
     }
 
@@ -5314,7 +5382,7 @@ mode = "encrypted"
         let blobs = blob_count(&root);
         fs_write_staged(&root, "notes", "/empty.txt", &mut &b""[..], 0).unwrap();
         let src = os_source(tmp.path(), "e.txt", b"");
-        let (picked, _) = fs_import_from_os_path(
+        let picked = fs_import_from_os_path(
             &root,
             "notes",
             "/",
@@ -5326,7 +5394,7 @@ mode = "encrypted"
         .unwrap();
         assert_eq!(blob_count(&root), blobs, "an empty file has no blob");
         assert_eq!(fs_read_file(&root, "notes", "/empty.txt").unwrap(), b"");
-        assert_eq!(fs_read_file(&root, "notes", &picked).unwrap(), b"");
+        assert_eq!(fs_read_file(&root, "notes", &picked.path).unwrap(), b"");
         assert!(!sealed_index_names(&root, "empty.txt"));
         assert!(!sealed_index_names(&root, "picked.txt"));
         assert!(pending_batch(&root).is_some(), "its timer seals it");

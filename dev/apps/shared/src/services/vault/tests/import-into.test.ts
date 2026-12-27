@@ -75,6 +75,10 @@ describe("importedIntoText", () => {
       'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"} toast.import_into_left_out_one toast.import_renamed{"count":"2"}',
     );
     expect(parseImportedInto({ renamed: "2" }).renamed).toBe(0);
+    const changed = parseImportedInto({ name: "Photos", imported: 3, changed: 2 });
+    expect(importedIntoText(changed, "Notes", t)).toBe(
+      'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"} toast.import_changed{"count":"2"}',
+    );
   });
 
   it("says a stop kept what got in, or that nothing did", () => {
