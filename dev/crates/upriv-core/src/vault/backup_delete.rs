@@ -380,7 +380,9 @@ mod tests {
         super::super::erase::after_first_pass,
         super::super::zip_io::store_zip_ranges,
         crate::session::hurry_job,
-        crate::vault::backup::{locate_backup_zip, move_backups, rename_backup, save_backup},
+        crate::vault::backup::{
+            locate_backup_zip, move_backups, rename_backup, save_backup, with_other_drives,
+        },
     };
 
     #[test]
@@ -833,7 +835,10 @@ mod tests {
             let kept = crate::test_support::keep_file(&written.path);
             let target = root.backups_dir("notes").unwrap();
             let listed = list_backups(&root, "notes").unwrap().remove(0);
-            move_backups(&root, "notes", &[listed.key], &target, &test_job_id()).unwrap();
+            with_other_drives(|| {
+                move_backups(&root, "notes", &[listed.key], &target, &test_job_id())
+            })
+            .unwrap();
 
             assert!(!written.path.host_exists());
             assert!(records(&root).is_empty());
@@ -857,7 +862,9 @@ mod tests {
         let listed = list_backups(&root, "notes").unwrap().remove(0);
         after_first_pass(|| true);
         let keys = [listed.key];
-        assert!(move_backups(&root, "notes", &keys, &target, &test_job_id()).is_err());
+        let moved =
+            with_other_drives(|| move_backups(&root, "notes", &keys, &target, &test_job_id()));
+        assert!(moved.is_err());
 
         assert!(!written.path.host_exists());
         assert_eq!(list_backups(&root, "notes").unwrap().len(), 1);

@@ -1,9 +1,12 @@
 //! Move only to a destination resolved from this device's configured chain.
-//! Each item commits independently. Stop before publication keeps the original;
-//! after it, the original goes as a delete of that backup would, by the
-//! vault's Overwriting mode, and what a stop or a crash leaves of it is an
-//! unfinished delete the Backups window continues. The copy holds the two zips
-//! ([`BackupReadGuard`]) and not the vault, which opens and closes meanwhile.
+//! Each item commits independently. On one drive a move is a rename, and
+//! nothing is left to erase. Where the system refuses that, as it does between
+//! two drives, the zip is copied and compared. Stop before publication keeps
+//! the original; after it, the original goes as a delete of that backup would,
+//! by the vault's Overwriting mode, and what a stop or a crash leaves of it is
+//! an unfinished delete the Backups window continues. The copy holds the two
+//! zips ([`BackupReadGuard`]) and not the vault, which opens and closes
+//! meanwhile.
 use super::super::release::overwrite_mode;
 use super::*;
 use crate::folder_list::ChoiceName;
@@ -54,20 +57,22 @@ pub fn move_backups(
             job.ensure_running()?;
             let path = locate_backup_zip(root, id, key)?;
             if unique.insert(path.clone()) {
-                bytes = bytes.saturating_add(fs::symlink_metadata(&path)?.len());
-                sources.push((key, path));
+                let len = fs::symlink_metadata(&path)?.len();
+                bytes = bytes.saturating_add(len);
+                sources.push((key, path, len));
             }
         }
         let mode = overwrite_mode(&root.vault_dir(id)?);
         // Every byte is copied, then compared; `all` then overwrites it.
         let passes = if mode == DeleteMode::All { 3 } else { 2 };
         job.set_total(bytes.saturating_mul(passes));
-        for (key, src) in sources {
+        for (key, src, len) in sources {
             job.ensure_running()?;
             let copy = with_backups_settled(root, id, |vault| {
-                begin_copy(root, id, vault, key, &src, destination)
+                begin_move(root, id, vault, key, &src, destination)
             })?;
             let Some(mut copy) = copy else {
+                job.advance(len.saturating_mul(passes));
                 continue;
             };
             let moved = copy
@@ -119,9 +124,10 @@ pub(super) struct Copy<'a> {
     reading: Option<BackupReadGuard>,
 }
 
-/// Check both ends, record the copy, and hold its two files. `None` when the
-/// backup is in that folder already.
-pub(super) fn begin_copy<'a>(
+/// Check both ends, then rename the backup into its folder, or record a copy
+/// and hold its two files. `None` when the backup is in that folder: it was, or
+/// the rename put it there.
+pub(super) fn begin_move<'a>(
     root: &DataFolder,
     id: &'a str,
     vault: &Path,
@@ -153,7 +159,9 @@ pub(super) fn begin_copy<'a>(
         FOLDER_STATUS_CHECK_LIMIT,
         &|| false,
     );
-    if !status.is_ok() {
+    // A rename takes no room.
+    let fits = !matches!(status, FolderState::NoRoom | FolderState::FileTooLarge);
+    if fits && !status.is_ok() {
         return Err(UprivError::BackupUnavailable(status));
     }
     check_backup_dirs(destination)?;
@@ -169,9 +177,21 @@ pub(super) fn begin_copy<'a>(
     }
     let out = make_zips_dir(destination, parsed.saved)?;
     check_backup_dirs(destination)?;
-    let source_id = PartialIdentity::capture(src, &input)?;
     let written_at =
         backup_written_at(src)?.ok_or_else(|| UprivError::VaultPathNotFound(key.to_owned()))?;
+    let place = ZipPlace {
+        base: &target.base,
+        backups: destination,
+        folder_id: folder_id.as_deref(),
+    };
+    discard_listed_partials(vault, destination, place.folder_id);
+    if rename_there(vault, id, &parsed, src, &written_at, &place, &out)? {
+        return Ok(None);
+    }
+    if !fits {
+        return Err(UprivError::BackupUnavailable(status));
+    }
+    let source_id = PartialIdentity::capture(src, &input)?;
     let name = free_name(vault, id, destination, parsed.file)?;
     let partial = out.join(format!("{name}.partial"));
     let file = crate::paths::open_nofollow(&partial, crate::paths::NofollowMode::CreateNew)?;
@@ -195,19 +215,7 @@ pub(super) fn begin_copy<'a>(
     let written_at = copy.written_at.clone();
     let held = held_by_zip(vault, &copy.key, &copy.source_dir, &written_at)
         .and_then(|holds| {
-            list_written_zip(
-                vault,
-                id,
-                &ZipPlace {
-                    base: &target.base,
-                    backups: destination,
-                    folder_id: folder_id.as_deref(),
-                },
-                &name,
-                written_at,
-                holds,
-                &copy.proof,
-            )
+            list_written_zip(vault, id, &place, &name, written_at, holds, &copy.proof)
         })
         .and_then(|()| BackupReadGuard::enter(vault, vec![src.to_owned(), copy.partial.clone()]));
     match held {
@@ -222,6 +230,95 @@ pub(super) fn begin_copy<'a>(
     }
 }
 
+/// Move the backup `src` into `out`, a zips folder of `place`, by a rename
+/// alone, and have its record follow. `false` when the system refuses it, as
+/// it does between two drives: nothing moved. No record says so before the
+/// rename, since what a record of an unfinished zip names is removed: a crash
+/// in between leaves the zip in its new folder, listed there and rotated by
+/// nothing.
+fn rename_there(
+    vault: &Path,
+    id: &str,
+    key: &BackupKey<'_>,
+    src: &Path,
+    written_at: &str,
+    place: &ZipPlace<'_>,
+    out: &Path,
+) -> Result<bool> {
+    if fs::is_bridge_path(src) || fs::is_bridge_path(out) {
+        return Ok(false);
+    }
+    #[cfg(test)]
+    if OTHER_DRIVE.get() {
+        return Ok(false);
+    }
+    let mut renames = Renames::default();
+    let mut name = free_name(vault, id, place.backups, key.file)?;
+    while let Err(error) = renames.rename(src, &out.join(&name)) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Ok(false);
+        }
+        let next = free_name(vault, id, place.backups, key.file)?;
+        if next == name {
+            return Ok(false);
+        }
+        name = next;
+    }
+    renames.names_changed_below(place.base, &out.join(&name));
+    // The record names the zip where it is, on the disk by that name or not.
+    let flushed = renames.flush();
+    let source_dir = backups_of(src).expect("a located backup is in a backup folder");
+    update_vault_persistence(vault, id, |saved| {
+        let recorded = find_record(saved, vault, key, source_dir, written_at);
+        let folder = place.reference(saved, vault, id);
+        match recorded {
+            Some(at) => {
+                let zip = &mut saved.backups_written[at];
+                (zip.name, zip.folder, zip.pending) = (name, folder, None);
+            }
+            None => saved.backups_written.push(WrittenZip {
+                written_at: written_at.to_owned(),
+                pending: None,
+                name,
+                folder,
+                index_hash: None,
+                damaged: Vec::new(),
+            }),
+        }
+        saved.drop_empty_folders();
+    })?;
+    flushed.map(|()| true)
+}
+
+#[cfg(test)]
+thread_local! {
+    static OTHER_DRIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `work` as where every backup folder is on a drive of its own.
+#[cfg(test)]
+pub(in crate::vault) fn with_other_drives<T>(work: impl FnOnce() -> T) -> T {
+    OTHER_DRIVE.set(true);
+    let done = work();
+    OTHER_DRIVE.set(false);
+    done
+}
+
+/// Which record of `saved` is of the backup `key`, a zip of `source_dir`
+/// written at `written_at`.
+fn find_record(
+    saved: &VaultPersistence,
+    vault: &Path,
+    key: &BackupKey<'_>,
+    source_dir: &Path,
+    written_at: &str,
+) -> Option<usize> {
+    let refs = folder_refs(vault, Some(saved), key.folder, source_dir);
+    saved.backups_written.iter().position(|zip| {
+        zip.name == key.file && zip.written_at == written_at && refs.contains(&zip.folder)
+    })
+}
+
 /// What the record of the backup `key`, a zip of `source_dir` written at
 /// `written_at`, says it holds: its copy holds the same.
 fn held_by_zip(
@@ -230,16 +327,16 @@ fn held_by_zip(
     source_dir: &Path,
     written_at: &str,
 ) -> Result<ZipHolds> {
-    let Some(saved) = load_vault_persistence(vault)? else {
+    let Some(mut saved) = load_vault_persistence(vault)? else {
         return Ok(ZipHolds::default());
     };
-    let refs = folder_refs(vault, Some(&saved), key.folder, source_dir);
-    let recorded = saved.backups_written.into_iter().find(|zip| {
-        zip.name == key.file && zip.written_at == written_at && refs.contains(&zip.folder)
-    });
-    Ok(recorded.map_or_else(ZipHolds::default, |zip| ZipHolds {
-        tree: zip.index_hash,
-        damaged: zip.damaged,
+    let recorded = find_record(&saved, vault, key, source_dir, written_at);
+    Ok(recorded.map_or_else(ZipHolds::default, |at| {
+        let zip = saved.backups_written.swap_remove(at);
+        ZipHolds {
+            tree: zip.index_hash,
+            damaged: zip.damaged,
+        }
     }))
 }
 
@@ -278,12 +375,18 @@ impl Copy<'_> {
         renames.rename(&self.partial, &self.dest).map_err(refused)?;
         renames.names_changed_below(&self.base, &self.dest);
         renames.flush()?;
+        // The copy takes the place of the original in the order rotation
+        // goes by.
         update_vault_persistence(vault, self.id, |saved| {
-            for zip in &mut saved.backups_written {
-                if zip.pending.as_ref() == Some(&self.proof) {
-                    zip.pending = None;
-                }
-            }
+            let ours = |zip: &WrittenZip| zip.pending.as_ref() == Some(&self.proof);
+            let Some(copy) = saved.backups_written.iter().position(ours) else {
+                return;
+            };
+            let mut copy = saved.backups_written.remove(copy);
+            copy.pending = None;
+            let at = find_record(saved, vault, &self.key, &self.source_dir, &self.written_at);
+            let at = at.unwrap_or(saved.backups_written.len());
+            saved.backups_written.insert(at, copy);
         })?;
         self.unchanged(&self.dest)?;
         let mut original = [Target {
@@ -356,7 +459,10 @@ fn free_name(vault: &Path, id: &str, backups: &Path, file: &str) -> Result<Strin
             Ok(entries) => {
                 for entry in entries {
                     let name = entry?.file_name().to_string_lossy().to_lowercase();
-                    used.insert(name.trim_end_matches(".deleting").to_owned());
+                    let zip = name
+                        .strip_suffix(SET_ASIDE_SUFFIX)
+                        .or_else(|| name.strip_suffix(".partial"));
+                    used.insert(zip.unwrap_or(&name).to_owned());
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
