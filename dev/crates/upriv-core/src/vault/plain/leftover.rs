@@ -1025,8 +1025,6 @@ mod tests {
     use crate::folder_probe::FolderState;
     use crate::test_support::{data_folder_with, test_job_id, unlocked_rows, VaultSpec, FAST_KDF};
     use std::path::PathBuf;
-    use std::sync::atomic::Ordering;
-    use std::sync::Arc;
 
     fn plain_root() -> (tempfile::TempDir, DataFolder) {
         data_folder_with(&[VaultSpec::plain_text("notes", "Notes", 1)])
@@ -1515,8 +1513,11 @@ mod tests {
     /// Everything another app does to a file in a phone's folder reaches the
     /// vault, an edit that keeps its size included, also where the storage
     /// tells no date, and the folder goes with the close.
+    #[cfg(unix)]
     #[test]
     fn a_phone_folder_saves_an_edit_that_keeps_the_size() {
+        use std::sync::atomic::Ordering;
+        use std::sync::Arc;
         let _mounted = crate::host_fs::test_bridge::MOUNT_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());

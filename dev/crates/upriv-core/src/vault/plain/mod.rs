@@ -1042,7 +1042,9 @@ pub fn plain_held_answer(root: &DataFolder, vault_id: &str, apply: bool) -> Resu
 mod tests {
     use super::*;
     use crate::store::{VaultStorageMode, KEY_COPY_LEN};
-    use crate::test_support::{data_folder_with, quiet_config, unlocked_rows, FAST_KDF};
+    use crate::test_support::{
+        data_folder_with, quiet_config, unlocked_rows, write_with_folders, FAST_KDF,
+    };
     use crate::vault::{fs_read_file, fs_write_file};
     use crate::{close_vault, create_vault, open_vault};
 
@@ -1344,9 +1346,13 @@ mod tests {
             match back {
                 Back::Empty => {
                     open.edit("f0.txt", b"");
-                    // An app may be about to write it: it waits.
+                    // An app may be about to write it: it waits. FAT keeps a
+                    // date that can be two seconds ahead.
                     assert_eq!(open.sync().retry, 1);
                     std::thread::sleep(std::time::Duration::from_millis(2_100));
+                    while open.sync().retry == 1 {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
                 }
                 _ => std::fs::remove_file(open.copy("f0.txt")).unwrap(),
             }
@@ -1458,5 +1464,92 @@ mod tests {
             let kept: Vec<bool> = backups.iter().map(|backup| backup.saved).collect();
             assert_eq!(kept, saves);
         }
+    }
+
+    /// Keeps the name of `file` where it is while this lives: its folder takes
+    /// no change on Unix, and another program has it open on Windows.
+    struct Refusing {
+        #[cfg(unix)]
+        folder: PathBuf,
+        #[cfg(windows)]
+        _open: std::fs::File,
+    }
+
+    impl Refusing {
+        #[cfg(unix)]
+        fn removal_of(file: &Path) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let folder = file.parent().unwrap().to_path_buf();
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+            Self { folder }
+        }
+
+        #[cfg(windows)]
+        fn removal_of(file: &Path) -> Self {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ_AND_WRITE: u32 = 0x1 | 0x2;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).share_mode(FILE_SHARE_READ_AND_WRITE);
+            Self {
+                _open: options.open(file).unwrap(),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Refusing {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// A copy that cannot leave the folder stays whole there, so what the
+    /// vault holds never changes because of it.
+    #[test]
+    fn a_copy_that_cannot_be_removed_stays_whole_and_out_of_the_vaults_way() {
+        #[cfg(unix)]
+        if crate::test_support::running_as_root() {
+            return;
+        }
+        let open = Open::new(0, VaultPlainFiles::Chosen);
+        for name in ["kept.txt", "deleted.txt"] {
+            write_with_folders(&open.root, "notes", &format!("/docs/{name}"), &body(name));
+        }
+        plain_send(&open.root, "notes", &["/docs".into()]).unwrap();
+        open.sync();
+        let on_disk = |name: &str| std::fs::read(open.copy(&format!("docs/{name}"))).ok();
+
+        let refusing = ["kept.txt", "deleted.txt"]
+            .map(|name| Refusing::removal_of(&open.copy(&format!("docs/{name}"))));
+        let kept = plain_unsend(&open.root, "notes", &["/docs/kept.txt".into()]).unwrap();
+        assert_eq!((kept.removed, kept.kept), (0, 1));
+        crate::vault::fs_delete(&open.root, "notes", &["/docs/deleted.txt".into()], None).unwrap();
+        for _ in 0..2 {
+            let report = open.sync();
+            assert_eq!((report.saved, report.conflicts, report.retry), (0, 0, 1));
+        }
+        for name in ["kept.txt", "deleted.txt"] {
+            assert_eq!(on_disk(name), Some(body(name)));
+        }
+        assert_eq!(open.read("docs/kept.txt"), Some(body("kept.txt")));
+        assert_eq!(open.read("docs/deleted.txt"), None);
+
+        drop(refusing);
+        open.sync();
+        assert_eq!(on_disk("deleted.txt"), None);
+        let gone = plain_unsend(&open.root, "notes", &["/docs/kept.txt".into()]).unwrap();
+        assert_eq!((gone.removed, gone.kept), (1, 0));
+        assert_eq!(open.read("docs/kept.txt"), Some(body("kept.txt")));
+        assert_eq!(open.read("docs/deleted.txt"), None);
+        assert_eq!(
+            close_vault(&open.root, "notes")
+                .unwrap()
+                .plain
+                .unwrap()
+                .kept,
+            0
+        );
+        assert!(!open.folder.exists());
     }
 }

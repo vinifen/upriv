@@ -4595,7 +4595,7 @@ mode = "encrypted"
             let (_tmp, root) = vault_with_rows(&[], 5);
             let written = close_backup(&root);
             app_backup_row(&root, drive.path());
-            let target = drive.path().join("upriv-backups/notes");
+            let target = drive.path().join("upriv-backups").join("notes");
             crate::host_fs::create_dir_all(&target).unwrap();
             let copied = elsewhere.path().join("a.zip");
             crate::host_fs::copy(&written.path, &copied).unwrap();
@@ -7766,7 +7766,7 @@ mode = "encrypted"
         let (_tmp, root) = vault_with_rows(&[], 5);
         let source = close_backup(&root);
         app_backup_row(&root, drive.path());
-        let target = drive.path().join("upriv-backups/notes");
+        let target = drive.path().join("upriv-backups").join("notes");
         let vault = root.vault_dir("notes").unwrap();
         let key = list_backups(&root, "notes").unwrap().remove(0).key;
         let mut copy = with_backups_settled(&root, "notes", |vault| {
@@ -7809,6 +7809,29 @@ mode = "encrypted"
             .backups_written
             .iter()
             .all(|zip| zip.pending.is_none()));
+    }
+
+    /// Windows gives a file that takes a name another file just left that
+    /// file's creation time.
+    #[test]
+    fn a_backup_moved_away_comes_back_right_after() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[], 5);
+        let source = close_backup(&root).path;
+        app_backup_row(&root, drive.path());
+        let there = drive.path().join("upriv-backups").join("notes");
+        let original = std::fs::read(&source).unwrap();
+        for target in [&there, &data_folder(&root), &there] {
+            let key = list_backups(&root, "notes").unwrap().remove(0).key;
+            move_backups(&root, "notes", &[key], target, &test_job_id()).unwrap();
+            let moved = list_backups(&root, "notes").unwrap();
+            assert_eq!(moved.len(), 1);
+            assert_eq!(
+                moved[0].path.parent().unwrap().parent(),
+                Some(target.as_path())
+            );
+            assert_eq!(std::fs::read(&moved[0].path).unwrap(), original);
+        }
     }
 
     #[test]

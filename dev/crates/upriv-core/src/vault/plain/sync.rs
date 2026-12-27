@@ -1699,28 +1699,14 @@ fn replace_checked(
 /// wipe the old one. Windows refuses to replace a file that is open, and a
 /// storage-access folder has no handle that outlives a replaced name.
 fn replace_via_aside(temp: &Path, target: &Path, expected: &DiskStamp) -> io::Result<()> {
-    let Some(dir) = target.parent() else {
+    let Some((aside, moved)) = disk::set_aside(target, expected)? else {
         return Err(folder_copy_changed());
-    };
-    if !matches!(disk::stamp_at(target)?, Some(Seen::File(now)) if now == *expected) {
-        return Err(folder_copy_changed());
-    }
-    let aside = disk::temp_path(dir);
-    crate::host_fs::rename_no_replace(target, &aside)?;
-    let moved = match disk::stamp_at(&aside) {
-        Ok(Some(Seen::File(moved))) if disk::same_file(&moved, expected) => moved,
-        _ => {
-            let _ = crate::host_fs::rename_no_replace(&aside, target);
-            return Err(folder_copy_changed());
-        }
     };
     if let Err(error) = crate::host_fs::rename_no_replace(temp, target) {
         let _ = crate::host_fs::rename_no_replace(&aside, target);
         return Err(error);
     }
-    if !matches!(sweep::wipe_path(&aside, &moved), Ok(true)) {
-        log_event(LogLevel::Warn, "vault_plain_overwrite_failed", &[]);
-    }
+    sweep::wipe_aside(&aside, &moved);
     Ok(())
 }
 
