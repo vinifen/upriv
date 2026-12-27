@@ -18,6 +18,7 @@
 //! until the person keeps it (an unlock) or deletes it. Nothing removes it
 //! for them.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
@@ -44,7 +45,7 @@ use super::persistence::persistence_path;
 /// copy is still in progress. Holds the same random token recorded in
 /// `state.json`; a vault without a matching regular marker file is never
 /// treated as an unfinished create or deleted by the launch sweep.
-const CREATING_MARKER_FILE: &str = ".upriv-creating";
+pub(super) const CREATING_MARKER_FILE: &str = ".upriv-creating";
 
 pub(super) fn creating_marker_path(vault_dir: &Path) -> PathBuf {
     vault_dir.join(CREATING_MARKER_FILE)
@@ -124,12 +125,17 @@ pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
 /// Mark the new vault folder `vault_dir` and record `vault_id` before a create
 /// or store copy writes its store: the vault is not whole until the create or
 /// copy lands and drops both the marker and the record. The folder's name goes
-/// to the disk here, so a power cut after that never takes a whole vault.
+/// to the disk here, so a power cut after that never takes a whole vault, and
+/// the marker before the record that names it, so the record finds it.
 pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Result<String> {
     crate::paths::sync_dir(&root.vaults_dir())?;
     let token = Uuid::new_v4().simple().to_string();
     let marker = creating_marker_path(vault_dir);
-    crate::host_fs::write(&marker, token.as_bytes())?;
+    let mut file = crate::host_fs::File::create(&marker)?;
+    file.write_all(token.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    crate::paths::sync_dir(vault_dir)?;
     if let Err(error) = add_unfinished_create(root, vault_id, &token) {
         let _ = crate::host_fs::remove_file(&marker);
         return Err(error);
@@ -299,7 +305,10 @@ fn sweep_unfinished_vaults(root: &DataFolder, outcome: &mut SweepOutcome) -> Res
             let _ = remove_unfinished_create(root, &vault_id);
             continue;
         }
-        if !vault_creating_matches(&vault_dir, &record.token) {
+        // Cut off before its first file: with nothing in the folder there is
+        // no vault to protect, whatever its marker says.
+        let nothing_made = super::vault_folder_is_free(&vault_dir);
+        if !nothing_made && !vault_creating_matches(&vault_dir, &record.token) {
             // Either the vault finished creating before a crash dropped the
             // record, or `state.json` names a vault that is not an unfinished
             // create/copy. Never delete it; drop the stale marker (if it
@@ -747,6 +756,43 @@ mode = "encrypted"
             .unwrap()
             .unfinished_creates
             .is_empty());
+    }
+
+    /// A record whose marker a power cut emptied or took: the folder holds
+    /// nothing, so it goes. With anything else in it, it stays.
+    #[test]
+    fn a_sweep_removes_the_folder_of_a_create_that_made_nothing() {
+        for mark in [None, Some("")] {
+            let (_tmp, root) = data_folder_with(&[]);
+            let dir = root.vault_dir("notes").unwrap();
+            crate::host_fs::create_dir_all(&dir).unwrap();
+            record_import(&root, "notes", &dir).unwrap();
+            match mark {
+                None => crate::host_fs::remove_file(creating_marker_path(&dir)).unwrap(),
+                Some(cut) => crate::host_fs::write(creating_marker_path(&dir), cut).unwrap(),
+            }
+            assert_eq!(
+                sweep_unfinished(&root).unwrap().removed_vaults,
+                vec!["notes"]
+            );
+            assert!(!dir.host_exists());
+            assert!(load_runtime_state(&root)
+                .unwrap()
+                .unfinished_creates
+                .is_empty());
+        }
+
+        let (_tmp, root) = data_folder_with(&[]);
+        let dir = root.vault_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(&dir).unwrap();
+        record_import(&root, "notes", &dir).unwrap();
+        crate::host_fs::write(creating_marker_path(&dir), "").unwrap();
+        crate::host_fs::write(dir.join("theirs.txt"), "kept").unwrap();
+        assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
+        assert_eq!(
+            crate::host_fs::read(dir.join("theirs.txt")).unwrap(),
+            b"kept"
+        );
     }
 
     #[test]

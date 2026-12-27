@@ -6,8 +6,11 @@ use std::path::Path;
 use crate::config::{save_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::held_folder::HeldFolder;
+use crate::host_fs::HostFsQuery;
+use crate::lockfile::VaultLock;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
+use crate::runtime_state::hold_vault;
 use crate::session::{
     ensure_data_folder_idle, with_unlock_lock, with_vault_dir_lock, with_vault_registry_lock, Job,
     JobKind, PreparingGuard,
@@ -20,7 +23,7 @@ use crate::store::{
 use super::open_close::abandon_failed_import;
 use super::persistence::{recorded_files_bytes, save_vault_persistence, VaultPersistence};
 use super::positions::PositionsList;
-use super::unfinished::{forget_import, record_import};
+use super::unfinished::{forget_import, record_import, CREATING_MARKER_FILE};
 use super::welcome::VaultWelcome;
 
 /// Registry + Argon2id header + seed chunk.
@@ -134,7 +137,11 @@ pub(super) fn create_vault_with_welcome(
     )?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
-    let (folder, _preparing) = claim_new_vault_dir(root, &dest)?;
+    let ClaimedDir {
+        folder,
+        _preparing,
+        _held,
+    } = claim_new_vault_dir(root, &id, &dest)?;
     with_vault_dir_lock(&dest, || {
         let created: Result<()> = (|| {
             // A crash before the vault is complete leaves the creating marker
@@ -191,11 +198,30 @@ pub(super) fn create_vault_with_welcome(
     Ok(())
 }
 
-/// True when `dir` is an empty vault folder no create is setting up: what a
-/// delete leaves when it stops between its last two steps. Its id is free.
+/// True when `dir` is a vault folder no create of this process is setting
+/// up, and it is empty or holds nothing but the mark of a create: what a
+/// create cut off before its first file leaves, and a delete that stops
+/// between its last two steps. Its id is free.
 pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
     !crate::session::is_vault_preparing_at(dir)
-        && crate::host_fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+        && crate::host_fs::read_dir(dir).is_ok_and(|mut entries| {
+            entries.all(|entry| {
+                entry.is_ok_and(|entry| {
+                    entry.file_name() == CREATING_MARKER_FILE
+                        && entry.file_type().is_ok_and(|kind| kind.host_is_file())
+                })
+            })
+        })
+}
+
+/// The folder of a vault being made, from its first moment to its last.
+pub(super) struct ClaimedDir {
+    pub(super) folder: HeldFolder,
+    /// Makes `rename_vault` of this id refuse while Argon2 runs.
+    pub(super) _preparing: PreparingGuard,
+    /// Tells another Upriv, whose launch deletes what a create left
+    /// unfinished, that this one is running.
+    pub(super) _held: Option<VaultLock>,
 }
 
 /// Make `vaults/<id>/`, hold it open, and mark it preparing, in one registry
@@ -210,10 +236,12 @@ pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
 /// another drive that took its place meanwhile ([`HeldFolder::remove`]).
 pub(super) fn claim_new_vault_dir(
     root: &DataFolder,
+    vault_id: &str,
     dest: &Path,
-) -> Result<(HeldFolder, PreparingGuard)> {
+) -> Result<ClaimedDir> {
     with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
+        let held = hold_vault(root, vault_id)?;
         let backups = crate::paths::default_backup_path(dest);
         if crate::host_fs::symlink_metadata(&backups).is_ok() {
             return Err(UprivError::VaultAlreadyExists(dest.to_path_buf()));
@@ -230,8 +258,11 @@ pub(super) fn claim_new_vault_dir(
             }
             Err(error) => Err(error.into()),
         })?;
-        // The mark makes `rename_vault` of this id refuse during Argon2 seed.
-        Ok((HeldFolder::open(dest)?, PreparingGuard::enter(dest)))
+        Ok(ClaimedDir {
+            folder: HeldFolder::open(dest)?,
+            _preparing: PreparingGuard::enter(dest),
+            _held: held,
+        })
     })
 }
 
@@ -259,6 +290,73 @@ mod tests {
             crate::host_fs::read(backups.join("theirs.zip")).unwrap(),
             b"zip"
         );
+    }
+
+    /// What a create cut off before its first file leaves holds no name back.
+    /// Anything else in the folder does, whatever stands beside the mark.
+    #[test]
+    fn an_id_is_free_while_its_folder_holds_nothing_but_the_mark_of_a_create() {
+        for mark in [None, Some(""), Some("cut-off")] {
+            let (_tmp, root) = data_folder_with(&[]);
+            let dest = root.vault_dir("notes").unwrap();
+            crate::host_fs::create_dir_all(&dest).unwrap();
+            if let Some(token) = mark {
+                crate::host_fs::write(dest.join(CREATING_MARKER_FILE), token).unwrap();
+            }
+            create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+            assert!(!dest.join(CREATING_MARKER_FILE).host_exists());
+            open_vault(&root, "notes", PW).unwrap();
+            close_vault(&root, "notes").unwrap();
+        }
+
+        for other in ["config.toml", "theirs.txt"] {
+            let (_tmp, root) = data_folder_with(&[]);
+            let dest = root.vault_dir("notes").unwrap();
+            crate::host_fs::create_dir_all(&dest).unwrap();
+            crate::host_fs::write(dest.join(CREATING_MARKER_FILE), "cut-off").unwrap();
+            crate::host_fs::write(dest.join(other), "kept").unwrap();
+            assert!(matches!(
+                create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF),
+                Err(UprivError::VaultAlreadyExists(_))
+            ));
+            assert_eq!(crate::host_fs::read(dest.join(other)).unwrap(), b"kept");
+        }
+
+        // A folder by the mark's name is no mark.
+        let (_tmp, root) = data_folder_with(&[]);
+        let dest = root.vault_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(dest.join(CREATING_MARKER_FILE)).unwrap();
+        assert!(!vault_folder_is_free(&dest));
+    }
+
+    /// Another Upriv on the same data folder sees that the vault being made
+    /// is in use, so its launch does not take it for one a crash cut off.
+    #[test]
+    fn a_create_holds_the_vault_it_makes() {
+        use crate::lockfile::{held_by_another_process, take_as_another_process};
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let (_tmp, root) = data_folder_with(&[]);
+        let lock = root.runtime_lock_path("notes").unwrap();
+        let (asked, taken) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (count, free, path) = (asked.clone(), taken.clone(), lock.clone());
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            count.set(count.get() + 1);
+            free.set(free.get() + u32::from(take_as_another_process(&path).is_some()));
+        })));
+        let made = create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF);
+        crate::paths::observe_atomic_writes(None);
+        made.unwrap();
+        assert!(asked.get() > 0);
+        assert_eq!(taken.get(), 0);
+        assert!(take_as_another_process(&lock).is_some());
+
+        let _other = held_by_another_process(&root.runtime_lock_path("other").unwrap());
+        assert!(matches!(
+            create_vault(&root, quiet_config("other", "Other"), PW, FAST_KDF),
+            Err(UprivError::VaultOpenElsewhere(_))
+        ));
+        assert!(!root.vault_dir("other").unwrap().host_exists());
     }
 
     /// A drive that takes the new vault's path while it is made, with a vault

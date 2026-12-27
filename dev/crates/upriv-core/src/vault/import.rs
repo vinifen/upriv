@@ -36,7 +36,7 @@ use super::carried_backups::{
     clear_published_marker, prepare_external_saves, publish_staged, remove_staged,
     stage_carried_backups, staging_dir,
 };
-use super::create::{claim_new_vault_dir, fresh_marks, NewVault};
+use super::create::{claim_new_vault_dir, fresh_marks, ClaimedDir, NewVault};
 use super::data_folder_export::vault_dirs;
 use super::embedded_settings::{parse_embedded_settings, ZIP_CONFIG_ENTRY};
 use super::export::{hold_closed_vault, with_held_vault, ClosedVaultUse};
@@ -304,7 +304,11 @@ fn make_vault<S: VaultSource>(
     let id = prepare_imported_id(root, &mut config)?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
-    let (folder, _preparing) = claim_new_vault_dir(root, &dest)?;
+    let ClaimedDir {
+        folder,
+        _preparing,
+        _held,
+    } = claim_new_vault_dir(root, &id, &dest)?;
     let imported = with_vault_dir_lock(&dest, || {
         // Where the backups wait, with the token of this import.
         let mut waiting: Option<(BackupPlace, String)> = None;
