@@ -587,7 +587,8 @@ pub enum ImportBlockReason {
     Special,
     /// The chosen item is a link. Links inside a chosen folder are skipped.
     Link,
-    /// Larger than the data folder's drive can hold as one file (FAT32).
+    /// Larger than a vault holds as one file, or than the data folder's drive
+    /// does (FAT32).
     TooLarge,
     /// An archive packed it in a way Upriv does not read.
     Unsupported,

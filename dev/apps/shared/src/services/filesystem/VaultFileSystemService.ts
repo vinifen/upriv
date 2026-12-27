@@ -101,7 +101,7 @@ export interface VaultFileSystemService {
   ): Promise<string | null>;
   /**
    * The room for a batch on the data folder's drive, before its first file:
-   * the largest file the drive holds when one of the files is above it,
+   * the largest file a vault there takes when one of the files is above it,
    * otherwise `null`. Files that do not fit reject with `import_space_short`.
    */
   importRoom(request: ImportRoomRequest): Promise<number | null>;

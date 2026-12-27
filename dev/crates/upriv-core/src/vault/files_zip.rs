@@ -370,7 +370,7 @@ fn import_reader<R: Read + Seek>(
     // A stop fails the reads of the listing, which would count as damage.
     job.ensure_running()?;
     let exported = is_plain_text_export(&archive);
-    let mut plan = plan_files_zip(&entries, exported, largest_importable(root));
+    let mut plan = plan_files_zip(&entries, exported, Some(largest_importable(root)));
     let unpacked = Unpacked::of(source_len, plan.files().map(|(_, size)| size));
     ready_to_unpack(root, &mut plan.blocked, unpacked, answers)?;
     let links = entries.iter().filter(|entry| entry.symlink).count();

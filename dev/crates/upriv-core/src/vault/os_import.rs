@@ -6,9 +6,10 @@
 //! 1. The walk lists names, kinds, and sizes, and reads no content
 //!    ([`plan_os_path`]). What it finds that cannot be imported is one
 //!    question, asked before anything is made or unlocked ([`ready_to_copy`]).
-//! 2. The data folder's drive must hold the files: a file larger than it can
-//!    hold is one of the walk's items, and a total that does not fit refuses
-//!    the import (`ImportSpaceShort`) before anything is written.
+//! 2. The data folder's drive must hold the files: a file larger than it, or
+//!    a vault, can hold is one of the walk's items ([`largest_importable`]),
+//!    and a total that does not fit refuses the import (`ImportSpaceShort`)
+//!    before anything is written.
 //! 3. The files stream several at once ([`import_slots`]) and go into the
 //!    vault in groups, each file durable before it is named
 //!    ([`confirm_in_groups`]). A file that cannot be read once its copy began
@@ -46,6 +47,7 @@ use crate::paths::DataFolder;
 use crate::session::{is_quitting, Job, JobKind};
 use crate::store::{
     is_skipped_on_import, largest_storable, portable_name, portable_os_name, stored_bytes, KdfCost,
+    LARGEST_RECORDED_FILE,
 };
 
 use super::fs::{
@@ -610,7 +612,7 @@ impl<R: Read> Read for SourceReader<R> {
 }
 
 /// The question and the room, before anything is made or unlocked, with no
-/// file opened. Files larger than the data folder's drive can hold join the
+/// file opened. Files too large to go in ([`largest_importable`]) join the
 /// walk's items (`TooLarge`). The walk's items answer `ImportBlocked` when
 /// the chosen item itself is one, or when `blocked_items` refuses them. The
 /// rest must then fit on that drive (`ImportSpaceShort`). A drive that does
@@ -620,9 +622,7 @@ pub(super) fn ready_to_copy(
     planned: &mut PlannedOs,
     blocked_items: BlockedItems,
 ) -> Result<()> {
-    if let Some(largest) = largest_importable(root) {
-        leave_out_too_large(planned, largest);
-    }
+    leave_out_too_large(planned, largest_importable(root));
     planned.blocked.ask(blocked_items)?;
     let bytes = planned
         .files
@@ -707,25 +707,25 @@ pub(super) fn drive_file_limit(drive: &Path) -> Option<u64> {
     file_size_limit(drive)
 }
 
-/// The largest file an import can put in a vault of this data folder, whose
-/// drive must hold it as one file. `None` when the drive does not report its
-/// limit.
-pub(super) fn largest_importable(root: &DataFolder) -> Option<u64> {
-    drive_file_limit(&root.vaults_dir()).map(largest_storable)
+/// The largest file an import can put in a vault of this data folder: its
+/// record must hold the file's entry ([`LARGEST_RECORDED_FILE`]), and so must
+/// the folder's drive as one file, when that drive reports its limit.
+pub(super) fn largest_importable(root: &DataFolder) -> u64 {
+    let drive = drive_file_limit(&root.vaults_dir()).map_or(u64::MAX, largest_storable);
+    drive.min(LARGEST_RECORDED_FILE)
 }
 
 /// The room for an import whose walk ran outside core (the file manager's
 /// batch, a phone's picked folder): `files` files of `bytes` bytes in all,
 /// the largest of `largest` bytes, against the data folder's drive.
-/// `Ok(Some(limit))` when that largest file is more than the drive can hold
-/// as one file: the files above `limit` bytes join the walk's items, and the
-/// caller asks again for the rest. `ImportSpaceShort` when the files do not
-/// fit, and `Ok(None)` when they do.
+/// `Ok(Some(limit))` when that largest file is too large to go in
+/// ([`largest_importable`]): the files above `limit` bytes join the walk's
+/// items, and the caller asks again for the rest. `ImportSpaceShort` when the
+/// files do not fit, and `Ok(None)` when they do.
 pub fn import_room(root: &DataFolder, bytes: u64, files: u64, largest: u64) -> Result<Option<u64>> {
-    if let Some(limit) = largest_importable(root) {
-        if largest > limit {
-            return Ok(Some(limit));
-        }
+    let limit = largest_importable(root);
+    if largest > limit {
+        return Ok(Some(limit));
     }
     ensure_import_room(root, bytes, files).map(|()| None)
 }
@@ -2050,6 +2050,26 @@ mode = "encrypted"
         chosen.files[0].size = 5 << 30;
         leave_out_too_large(&mut chosen, largest);
         assert!(chosen.blocked.whole);
+    }
+
+    /// A drive with a high limit, or none, still holds no file whose entry its
+    /// record cannot.
+    #[test]
+    fn a_file_whose_record_would_not_hold_its_entry_is_too_large() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        for limit in [u64::MAX, LARGEST_RECORDED_FILE * 2] {
+            with_file_limit(limit, || {
+                assert_eq!(largest_importable(&root), LARGEST_RECORDED_FILE);
+                let past = LARGEST_RECORDED_FILE + 1;
+                assert_eq!(
+                    import_room(&root, past, 1, past).unwrap(),
+                    Some(LARGEST_RECORDED_FILE)
+                );
+            });
+        }
+        with_file_limit(u32::MAX.into(), || {
+            assert_eq!(largest_importable(&root), largest_storable(u32::MAX.into()));
+        });
     }
 
     #[test]

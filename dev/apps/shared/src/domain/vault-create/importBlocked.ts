@@ -347,7 +347,7 @@ export function importSpaceShortText(
 
 /**
  * The walk's items with `tooLarge` added: the files, by their path from the
- * chosen items, that the data folder's drive cannot hold (`too_large`).
+ * chosen items, that are too large to go in (`too_large`).
  * `whole` once `left` files remain to import, since nothing could be
  * imported without them.
  */

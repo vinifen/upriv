@@ -74,9 +74,19 @@ use crate::logging::{log_event, LogLevel};
 /// Bytes of the footer after each record.
 pub(crate) const FOOTER_LEN: u64 = 20;
 const FOOTER_MAGIC: [u8; 4] = *b"UPRR";
-/// Longest record written or read: the entry of a file of about 400 GiB.
-/// Anything longer is not a record.
+/// Longest record written or read. Anything longer is not a record.
 const MAX_RECORD_LEN: u64 = 64 * 1024 * 1024;
+/// Bytes a file's entry takes for each of its chunks, at most: the version,
+/// the id of the key, and the offset, in a blob of less than 10 TB.
+const RECORD_CHUNK_LEN: u64 = 44;
+/// Bytes a file's entry takes beyond its chunks, at most. Its path is the only
+/// part with no fixed length.
+const RECORD_FILE_LEN: u64 = 64 * 1024;
+/// The largest file whose entry fits in a record, about 400 GB. An import
+/// writes a file's record before the index names it, so it takes none larger.
+pub(crate) const LARGEST_RECORDED_FILE: u64 =
+    (MAX_RECORD_LEN - SEALED_RECORD_OVERHEAD - RECORD_FILE_LEN) / RECORD_CHUNK_LEN
+        * CHUNK_SIZE as u64;
 /// Bytes a scan for a record reads at a time ([`read_record`]).
 const SCAN_WINDOW: u64 = 1024 * 1024;
 /// Bytes a seal adds to a record's plaintext: its nonce and its tag.
@@ -1653,6 +1663,36 @@ mod tests {
         crate::host_fs::write(&blob, &bytes).unwrap();
         assert_eq!(store.read(&blob, &id, false), None);
         assert_eq!(store.read(&blob, &id, true), Some(record));
+    }
+
+    /// The entry of [`LARGEST_RECORDED_FILE`], each number as long as it gets,
+    /// seals into a record that is still read, padded or not.
+    #[test]
+    fn the_entry_of_the_largest_file_an_import_takes_fits_in_a_record() {
+        let entry_len = |chunks: usize| {
+            let mut list = crate::store::ChunkList::with_capacity(chunks);
+            for _ in 0..chunks {
+                let version = crate::store::ChunkVersion::from_bytes([0xff; 8]);
+                let key = crate::store::KeyId::new(u32::MAX);
+                list.push(version, key, 9_999_999_999_999);
+            }
+            let path = "folder/".repeat(600);
+            let mut node = VaultNode::file(&path, Uuid::new_v4().to_string(), u64::MAX, list);
+            node.filler_at = Some(u64::MAX);
+            let payload = RecordPayload {
+                vault: Uuid::new_v4(),
+                save: u64::MAX,
+                written_at: u64::MAX,
+                node,
+            };
+            serde_json::to_vec(&payload).unwrap().len() as u64
+        };
+        assert!(entry_len(0) <= RECORD_FILE_LEN);
+        assert!(entry_len(1000) - entry_len(0) <= 1000 * RECORD_CHUNK_LEN);
+        let chunks = LARGEST_RECORDED_FILE / u64::from(CHUNK_SIZE);
+        let longest = RECORD_FILE_LEN + chunks * RECORD_CHUNK_LEN;
+        let padded = padded_len(longest, SEALED_RECORD_OVERHEAD);
+        assert!(padded + SEALED_RECORD_OVERHEAD <= MAX_RECORD_LEN);
     }
 
     #[test]

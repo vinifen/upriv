@@ -443,7 +443,7 @@ impl ImportPlan {
 /// Plan the import of `archive`, whose members `members` classifies. Every
 /// name takes the one the vault gives it ([`ImportNames`]), in archive order:
 /// a file whose path is taken, by a file or a folder, takes a number. A file
-/// larger than the drive can hold as one, `largest`, is blocked and takes no
+/// larger than `largest` ([`largest_importable`]) is blocked and takes no
 /// name. Sizes whose total passes 2^64 bytes refuse the archive. The reader
 /// takes the size of each block's last member from the block's own, so a block
 /// declares no more than its members.
@@ -1003,7 +1003,7 @@ where
     let archive = &header.archive;
     let layout = resolve_archive_layout(&listed_members(archive))?;
     let members = classify_all(archive, &layout)?;
-    let largest = largest_importable(root);
+    let largest = Some(largest_importable(root));
     let mut plan = plan_import(archive, &members, extras.keep_workspace, largest)?;
     let sizes = plan.kept_files(archive, &members).map(|(_, size)| size);
     let unpacked = Unpacked::of(input.len, sizes);
@@ -1228,7 +1228,8 @@ fn probe_archive<S: Read + Seek>(
     let listed = listed_members(archive);
     let layout = resolve_archive_layout(&listed)?;
     let members = classify_all(archive, &layout)?;
-    let plan = plan_import(archive, &members, false, largest_importable(root))?;
+    let largest = Some(largest_importable(root));
+    let plan = plan_import(archive, &members, false, largest)?;
     let unpacked = Unpacked::of(0, plan.kept_files(archive, &members).map(|(_, size)| size));
     ensure_import_room(root, unpacked.bytes, unpacked.files)?;
     let probe = probe_plan(archive, &members, header.proves_password);

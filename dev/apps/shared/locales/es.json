@@ -1394,7 +1394,7 @@
   "modal.import_blocked.reason.unreadable": "No se pudo leer",
   "modal.import_blocked.reason.special": "Un socket, pipe o dispositivo, que no tiene contenido",
   "modal.import_blocked.reason.link": "Un enlace: elige aquello a lo que apunta",
-  "modal.import_blocked.reason.too_large": "Demasiado grande para la unidad donde está la bóveda",
+  "modal.import_blocked.reason.too_large": "Demasiado grande para una bóveda o para la unidad donde está",
   "modal.import_blocked.reason.name": "Su nombre no se puede leer aquí. Bloquea la bóveda y usa Importar en el menú de la bóveda",
   "modal.import_blocked.reason.unsupported": "Comprimido de una forma que Upriv no puede abrir",
   "modal.import_blocked.reason.locked": "Protegido con una contraseña dentro del .zip",

@@ -99,7 +99,7 @@ pub(crate) use record::fail_record_writes;
 pub(crate) use record::list_blobs;
 pub(crate) use record::{
     append_record, drop_filler, newest_record, read_record, rebuild_tree, record_chain,
-    RebuildSources, Records,
+    RebuildSources, Records, LARGEST_RECORDED_FILE,
 };
 #[cfg(all(test, unix))]
 pub(crate) use record::{fail_record_appends, fake_record};
