@@ -20,6 +20,7 @@
 //! the store's own seals only take out, since an open runs them too.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
@@ -33,8 +34,9 @@ use crate::session::{
     with_vault_dir_lock, Job, PreparingGuard,
 };
 use crate::store::{
-    erasing_items, flush_index_parts, index_file_hash, remove_empty_erasing, remove_vacated,
-    settle_unclaimed, unlock, Kek, Keyring, ReleasedBlob, Sealed, Unlock, VaultHeader, VaultIndex,
+    erasing_items, flush_index_parts, index_file_hash, index_logical_hash, remove_empty_erasing,
+    remove_vacated, settle_unclaimed, unlock, Kek, Keyring, ReleasedBlob, Sealed, StoreAnchor,
+    Unlock, VaultHeader, VaultIndex,
 };
 
 use super::erase::DeleteMode;
@@ -57,6 +59,9 @@ pub(crate) struct ClosedStore {
     /// no file was found missing for the first time: only then are released
     /// blobs taken out.
     pub settled: bool,
+    /// The store as the unlock found it: nothing is written once another
+    /// folder is at its path.
+    pub anchor: Arc<StoreAnchor>,
     /// The hash of the store's primary index file (`store::index_file_hash`):
     /// as the unlock opened it, then as each seal and commit of the store
     /// wrote it. A write that fails leaves that file as it was, and the hash
@@ -92,6 +97,7 @@ impl ClosedStore {
         index_hash: Option<String>,
     ) -> Self {
         index.hide_sizes = hide_sizes_setting(vault_dir);
+        let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
         Self {
             vault_dir: vault_dir.to_path_buf(),
             vault_id: vault_id.to_string(),
@@ -100,6 +106,7 @@ impl ClosedStore {
             kek,
             index,
             settled: false,
+            anchor: Arc::new(StoreAnchor::open(&store)),
             index_hash,
             list_fits: false,
             overwrites: false,
@@ -108,7 +115,7 @@ impl ClosedStore {
     }
 
     pub(crate) fn store_dir(&self) -> PathBuf {
-        self.vault_dir.join(crate::paths::STORE_DIR_NAME)
+        self.anchor.store().to_path_buf()
     }
 
     /// The open's checks, right after the unlock and before anything is
@@ -151,6 +158,8 @@ impl ClosedStore {
         let store = self.store_dir();
         self.take_list_out();
         let answer = work(self);
+        // Another store may be at the path: its files stay as they are.
+        self.anchor.ensure(true)?;
         if let Some(hash) = self.index_hash.clone().filter(|_| self.list_fits) {
             super::positions::write_after_job(
                 &store,
@@ -181,7 +190,7 @@ impl ClosedStore {
         if !items.is_empty() {
             // The job's own bar and step stay as they are.
             let job = job.map_or_else(Job::untracked, |job| Job::stopped_by(job.stop_flag()));
-            let erased = super::erase::erase_waiting(&store, items, &job);
+            let erased = super::erase::erase_waiting(&self.anchor, items, &job);
             let items = erased.items.to_string();
             log_event(
                 LogLevel::Info,
@@ -260,11 +269,10 @@ impl ClosedStore {
         keys: &Keyring,
         dropped: Vec<ReleasedBlob>,
     ) -> Result<Sealed> {
-        let store = self.store_dir();
         let mode = overwrite_mode(&self.vault_dir);
         let listed = self.index.list_released(dropped);
         let previous = PreviousCopies::of(mode);
-        let sealed = match flush_index_parts(&store, keys, &mut self.index, previous) {
+        let sealed = match flush_index_parts(&self.anchor, keys, &mut self.index, previous) {
             Ok((bytes, sealed)) => {
                 self.index_hash = Some(index_file_hash(&bytes));
                 self.list_fits = true;
@@ -292,7 +300,7 @@ impl ClosedStore {
             return;
         }
         take_out_released(
-            &self.store_dir(),
+            &self.anchor,
             &mut self.index,
             keys.unwrap_or(&self.keys),
             mode,
@@ -307,7 +315,7 @@ impl ClosedStore {
     pub(crate) fn commit(&mut self, keys: Keyring, kek: Kek, record: CommitRecord) -> Result<()> {
         let mode = overwrite_mode(&self.vault_dir);
         let committed = commit_header(
-            &self.vault_dir,
+            &self.anchor,
             &self.vault_id,
             &self.header,
             &keys,
@@ -316,8 +324,8 @@ impl ClosedStore {
             PreviousCopies::of(mode),
         )?;
         if self.keys.write_logical_hash() != keys.write_logical_hash() {
-            let old_hash = crate::store::index_logical_hash(&self.index, &self.keys);
-            let new_hash = crate::store::index_logical_hash(&self.index, &keys);
+            let old_hash = index_logical_hash(&self.index, &self.keys);
+            let new_hash = index_logical_hash(&self.index, &keys);
             let _ = super::persistence::rekey_backup_index_hashes(
                 &self.vault_dir,
                 &self.vault_id,
@@ -336,9 +344,12 @@ impl ClosedStore {
         Ok(())
     }
 
-    /// Record the store as a write left it ([`CommitRecord`]).
+    /// Record the store as a write left it ([`CommitRecord`]). Its tree is
+    /// named under the store's own keys, as every record of a tree is until
+    /// new ones commit ([`Self::commit`]).
     pub(crate) fn record(&self, record: CommitRecord) {
-        super::header_commit::record_commit(&self.vault_dir, &self.vault_id, record);
+        let tree = index_logical_hash(&self.index, &self.keys);
+        super::header_commit::record_commit(&self.vault_dir, &self.vault_id, record, Some(tree));
     }
 }
 

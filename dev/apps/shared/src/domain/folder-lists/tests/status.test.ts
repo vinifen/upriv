@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { landedFolderShown, parseDataFolderStatus } from "../status";
-import { dataFolderStatusLine, dataFolderVolumeWarning } from "../statusText";
+import { landedFolderShown, parseDataFolderStatus, parseFolderStatus } from "../status";
+import type { AttachAnswer } from "../attach";
+import {
+  attachMessage,
+  dataFolderStatusLine,
+  dataFolderVolumeWarning,
+  folderStatusLine,
+  switchMessage,
+  switchesMessage,
+} from "../statusText";
+import { isAway, parseSwitch, type FolderSwitch } from "../switches";
 
 describe("dataFolderStatus volume classification", () => {
   it("parses known folder volume classes and drops unknown values", () => {
@@ -12,6 +21,7 @@ describe("dataFolderStatus volume classification", () => {
       details: null,
       class: "cloud",
       lands: null,
+      foundAt: null,
     });
     expect(
       parseDataFolderStatus({ state: "ok", content: "valid", details: null, class: "other" }),
@@ -21,6 +31,7 @@ describe("dataFolderStatus volume classification", () => {
       details: null,
       class: null,
       lands: null,
+      foundAt: null,
     });
   });
 
@@ -50,9 +61,10 @@ describe("dataFolderStatus volume classification", () => {
   });
 });
 
+const t = (key: string, params?: Record<string, string | number>) =>
+  params ? `${key} ${JSON.stringify(params)}` : key;
+
 describe("where a choice of the data folder list lands", () => {
-  const t = (key: string, params?: Record<string, string | number>) =>
-    params ? `${key} ${JSON.stringify(params)}` : key;
   const lands = (inside: string | null, newFolder = false, others = 0) => ({
     inside,
     newFolder,
@@ -112,5 +124,130 @@ describe("where a choice of the data folder list lands", () => {
     const download = "content://com.android.externalstorage.documents/tree/primary%3ADownload";
     expect(landedFolderShown("android", download, null, lands("Upriv"))).toBe("Download/Upriv");
     expect(landedFolderShown("android", download, null, null)).toBe("Download");
+  });
+});
+
+describe("the status of a backup or unlocked folder row", () => {
+  const details = {
+    freeBytes: null,
+    zips: 1,
+    zipBytes: 0,
+    nextZipBytes: null,
+    openVaults: [],
+    plainLeft: 0,
+    noEncryptedFolder: false,
+    cloud: true,
+  };
+
+  it("says where a folder was found once its drive changed its letter", () => {
+    const status = parseFolderStatus({ state: "ok", details: null, foundAt: "F:\\Backups" });
+    expect(folderStatusLine(status, "backup", t)).toEqual({
+      tone: "ok",
+      text: `folder_list.details.found_at ${JSON.stringify({ path: "F:\\Backups" })}`,
+    });
+  });
+
+  it("says a backup in a cloud folder still has to upload", () => {
+    const line = folderStatusLine({ state: "ok", foundAt: null, details }, "backup", t);
+    expect(line.text).toContain("folder_list.details.cloud");
+    const local = { ...details, cloud: false };
+    expect(
+      folderStatusLine({ state: "ok", foundAt: null, details: local }, "backup", t).text,
+    ).not.toContain("folder_list.details.cloud");
+  });
+
+  it("tells a folder that is away from one that answers and cannot be used", () => {
+    expect(
+      ["missing", "upriv_folder_gone", "not_responding"].map((s) => isAway(s as "ok")),
+    ).toEqual([true, true, true]);
+    expect(isAway("no_room")).toBe(false);
+  });
+});
+
+describe("the toast of a folder switch", () => {
+  const usb = { kind: "row", number: 1, name: "USB" } as const;
+  const byDefault = { kind: "fixed", choice: "default_path" } as const;
+  const away: FolderSwitch = {
+    list: "backup",
+    to: byDefault,
+    skipped: { choice: usb, reason: "missing" },
+  };
+
+  it("reads the switch core answers, and nothing from anything else", () => {
+    expect(
+      parseSwitch({
+        list: "backup",
+        vault: "notes",
+        to: usb,
+        skipped: null,
+        foundAt: "/media/me/USB2",
+      }),
+    ).toEqual({
+      list: "backup",
+      vault: "notes",
+      to: usb,
+      skipped: null,
+      foundAt: "/media/me/USB2",
+    });
+    expect(parseSwitch({ list: "elsewhere", to: usb })).toBeNull();
+    expect(parseSwitch({ list: "backup" })).toBeNull();
+    expect(parseSwitch(null)).toBeNull();
+  });
+
+  it("says where the backup went and why the first folder did not take it", () => {
+    expect(switchMessage(away, t, "Notes")).toBe(
+      `folder_list.switch.backup_away ${JSON.stringify({
+        vaults: "Notes",
+        folder: "folder_list.choice.default_path",
+        first: "USB",
+        reason: "folder_list.status.missing",
+      })}`,
+    );
+  });
+
+  it("says the first folder is in use again, and where it was found", () => {
+    const back: FolderSwitch = { ...away, to: usb, skipped: null, foundAt: "/media/me/USB2" };
+    expect(switchMessage(back, t, "Notes")).toBe(
+      `folder_list.switch.backup_back ${JSON.stringify({ vaults: "Notes", folder: "USB" })} ` +
+        `folder_list.switch.found_at ${JSON.stringify({ folder: "USB", path: "/media/me/USB2" })}`,
+    );
+  });
+
+  it("says why a vault got no unlocked folder, and nothing where a window asks", () => {
+    const said = (answer: AttachAnswer) => attachMessage(answer, t, "Notes");
+    const name = JSON.stringify({ name: "Notes" });
+    for (const outcome of ["unset", "driver_missing", "failed"] as const) {
+      expect(said({ outcome })).toBe(`unlocked_folder.none.${outcome} ${name}`);
+    }
+    expect(said({ outcome: "unavailable", path: "/x", reason: "missing" })).toBe(
+      `unlocked_folder.none.unavailable ${name} folder_list.status.missing.`,
+    );
+    expect(said({ outcome: "off" })).toBeNull();
+    expect(said({ outcome: "needs_confirmation", path: "/x", class: null })).toBeNull();
+  });
+
+  it("tells of a mounted folder only when it is another one than last time", () => {
+    const mounted = { outcome: "mounted", path: "/x", switched: null } as const;
+    expect(attachMessage(mounted, t, "Notes")).toBeNull();
+    expect(attachMessage({ ...mounted, switched: away }, t, "Notes")).toBe(
+      switchMessage(away, t, "Notes"),
+    );
+  });
+
+  it("puts vaults whose folder changed the same way in one sentence", () => {
+    const back: FolderSwitch = { ...away, to: usb, skipped: null };
+    const message = switchesMessage(
+      [
+        { ...away, vault: "notes" },
+        { ...back, vault: "work" },
+        { ...away, vault: "photos" },
+      ],
+      t,
+      (id) => id.toUpperCase(),
+    );
+    expect(message).toContain('"vaults":"NOTES, PHOTOS"');
+    expect(message).toContain('"vaults":"WORK"');
+    expect(message?.match(/backup_away/g)).toHaveLength(1);
+    expect(switchesMessage([], t)).toBeNull();
   });
 });

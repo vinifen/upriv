@@ -4,7 +4,7 @@ import type { ChoiceName, FolderState, FolderSwitch } from "../folder-lists";
 
 /** One zip in the Backups window: the `backup_list` entry. */
 export interface VaultBackupEntry {
-  /** Selects this zip: `<folder>/<file>` or `<folder>/saves/<file>`, never a path. */
+  /** Selects this zip: `<folder>/rotating/<file>` or `<folder>/saves/<file>`, never a path. */
   key: string;
   /** When it was written, UTC `YYYYMMDDHHmmss`, from its `.upriv-meta/upriv-backup.json`. */
   stamp: string;
@@ -61,7 +61,7 @@ export type BackupSectionKind =
   | "default_path"
   /** The folder this device writes to now, when it is not the default path. */
   | "in_use"
-  /** A folder Upriv no longer writes to or deletes from on its own. */
+  /** A folder that is not in use: Upriv writes nothing there, and deletes nothing on its own. */
   | "other";
 
 /** One folder's backups, and what that folder can do now. */
@@ -89,7 +89,7 @@ export interface VaultBackupSection {
  * it, or Continue and Delete now finish it.
  */
 export interface VaultBackupDeleting {
-  /** Selects it, with the zip's name: `<folder>/<file>` or `<folder>/saves/<file>`. */
+  /** Selects it, with the zip's name: `<folder>/rotating/<file>` or `<folder>/saves/<file>`. */
   key: string;
   /** The zip's file name. */
   fileName: string;
@@ -124,10 +124,11 @@ export interface BackupDestination {
   folder: string | null;
 }
 
-/** A finished Back up now, and the switches its folder needed. */
+/** A finished Back up now. */
 export interface VaultBackupWritten {
   backup: VaultBackupEntry;
-  switches: FolderSwitch[];
+  /** The folder it went to is not the last backup's. */
+  switched: FolderSwitch | null;
   /**
    * Zips of the vault are recorded outside the default path once this one is,
    * as `vault_list` reads it: the row follows it with no reload.

@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { dataFolderChangeMessage, type FolderSwitch } from "@upriv/shared";
+import { sessionsEndedMessage, type DataFolderSwitch } from "@upriv/shared";
 import { useServices } from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
-import { useFileNoticeToasts, useOperationLimit, useToast } from "@upriv/shared/react";
+import {
+  DataFolderNoticeProvider,
+  useDataFolderNotices,
+  useFileNoticeToasts,
+  useOperationLimit,
+  useToast,
+} from "@upriv/shared/react";
 import { Button, FloatingToast, Modal, ModalFooterActions, Toast } from "@/components/ui";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -19,9 +25,11 @@ interface DataFolderGateProps {
 /**
  * Resolves the data folder on launch and blocks with the data folder list
  * until one is in use (RN parity for desktop `DataFolderGate`): the first
- * run, or a selected choice that did not answer (with the search for one
- * that does). A data folder lost while Upriv runs (a drive away, a grant
- * gone) stays selected, so the resolve after it lands on the same screens.
+ * run, or a choice that did not answer (with the search for one that does).
+ * A data folder lost while Upriv runs (a drive away, a grant gone) stays the
+ * one to open, so the resolve after it lands on the same screens. It holds
+ * the notice of another data folder than last time, or of one that is back,
+ * which the vault list shows.
  *
  * - `found` (with env override notice when `source === "explicit"`)
  * - Loading / applying limits with retry
@@ -38,12 +46,25 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   tRef.current = t;
   const { colors, typography } = useTheme();
   const { dataFolder, fileNotices } = useServices();
-  const { settings, settingsReady, settingsLoadFailed, dataFolderEpoch, reloadSettings } =
-    useAppSettingsContext();
+  const {
+    settings,
+    settingsReady,
+    settingsLoadFailed,
+    dataFolderEpoch,
+    reloadSettings,
+    adoptDataFolder,
+  } = useAppSettingsContext();
   /** Seeds `settings.toml` when a resolve writes it new; read when the resolve starts. */
   const localeRef = useRef(settings.ui.locale);
   localeRef.current = settings.ui.locale;
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
+  const { view, onResolved, onSearched } = useDataFolderNotices({
+    service: dataFolder,
+    locale: settings.ui.locale,
+    onOpened: adoptDataFolder,
+    onOpenFailed: (error) =>
+      showToast(t(mobileErrorI18nKey(error, "modal.data_folder_setup.error_init"))),
+  });
   const notices = useToast();
   useFileNoticeToasts(fileNotices, notices.show, t);
   const [ready, setReady] = useState(false);
@@ -81,6 +102,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
       try {
         const result = await dataFolder.resolve({ bootstrap: { locale: localeRef.current } });
         if (gen !== resolveGen.current) return;
+        onResolved(result);
         switch (result.status) {
           case "found":
             // Bootstrap reads preferences before core activates this folder.
@@ -96,9 +118,9 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
           case "needs_setup":
             block({ kind: "first_run" }, null, result.ended);
             return;
-          case "selected_failed":
+          case "choice_failed":
             block(
-              { kind: "selected_failed", choice: result.choice, reason: result.reason },
+              { kind: "choice_failed", choice: result.choice, reason: result.reason },
               null,
               result.ended,
             );
@@ -109,7 +131,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         block(null, tRef.current(mobileErrorI18nKey(error, "error.service_unavailable")));
       }
     })();
-  }, [block, settingsReady, dataFolder, reloadSettings]);
+  }, [block, onResolved, settingsReady, dataFolder, reloadSettings]);
 
   const runResolveRef = useRef(runResolve);
   runResolveRef.current = runResolve;
@@ -128,16 +150,17 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   }, [settingsReady, dataFolderEpoch]);
 
   const configured = useCallback(
-    (change: FolderSwitch | null, ended: readonly string[]) => {
+    (change: DataFolderSwitch | null, ended: readonly string[]) => {
       setScreen(null);
       setResolveError(null);
       setApplying(true);
       setReady(false);
-      const message = dataFolderChangeMessage(change, ended, tRef.current);
+      onSearched(change);
+      const message = sessionsEndedMessage(ended, tRef.current);
       if (message) showToast(message);
       void runResolveRef.current();
     },
-    [showToast],
+    [onSearched, showToast],
   );
 
   const blocking = !ready || !settingsReady || applying;
@@ -208,7 +231,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         pointerEvents={blocking ? "none" : "auto"}
         accessibilityElementsHidden={blocking}
       >
-        {children}
+        <DataFolderNoticeProvider value={view}>{children}</DataFolderNoticeProvider>
       </View>
 
       <DataFolderSetupScreen

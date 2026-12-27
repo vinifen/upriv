@@ -88,6 +88,20 @@ describe("vaultRowPresentation", () => {
     });
   });
 
+  it("keeps the vault badge and opens Backups while backup deletion holds Unlock", () => {
+    for (const row of [vault, vaultListItemFixture({ id: "a", session: "recovery" })]) {
+      const { tone, labelKey } = shows({}, row);
+      expect(vaultRowPresentation(row, { deletingBackupsVaultIds: ["a"] })).toMatchObject({
+        tone,
+        labelKey,
+        runs: false,
+        work: null,
+        role: "unlock_disabled",
+        click: "backups",
+      });
+    }
+  });
+
   it("groups related work under one hue", () => {
     expect(shows({ openingVaultIds: ["a"] }).tone).toBe("lifecycle");
     expect(shows({ creatingVaultIds: ["a"] }).tone).toBe("intake");
@@ -98,7 +112,6 @@ describe("vaultRowPresentation", () => {
     expect(shows({ kdfChangeVaultIds: ["a"] }).tone).toBe("keys");
     expect(shows({ storageChangeVaultIds: ["a"] }).tone).toBe("keys");
     expect(shows({ deletingVaultIds: ["a"] }).tone).toBe("erase");
-    expect(shows({ deletingBackupsVaultIds: ["a"] }).tone).toBe("erase");
     expect(shows({ recoveringVaultIds: ["a"] })).toMatchObject({
       tone: "recovering",
       runs: true,

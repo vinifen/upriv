@@ -12,7 +12,12 @@ describe("parseCloseVaultOutcome", () => {
       parseCloseVaultOutcome({
         backupFailed: false,
         backupFailure: null,
-        backupSwitches: [],
+        backupSwitched: {
+          list: "backup",
+          vault: "notes",
+          to: { kind: "row", number: 1, name: "USB" },
+          skipped: null,
+        },
         backupReason: "moved",
         backupFolder: "/mnt/usb/upriv-notes-backups",
         backupKept: 1,
@@ -23,7 +28,12 @@ describe("parseCloseVaultOutcome", () => {
     ).toEqual({
       backupFailed: false,
       backupFailure: null,
-      backupSwitches: [],
+      backupSwitched: {
+        list: "backup",
+        vault: "notes",
+        to: { kind: "row", number: 1, name: "USB" },
+        skipped: null,
+      },
       backupReason: "moved",
       backupFolder: "/mnt/usb/upriv-notes-backups",
       backupKept: 1,
@@ -65,7 +75,7 @@ describe("parseCloseVaultOutcome", () => {
       expect(parseCloseVaultOutcome(raw)).toEqual({
         backupFailed: false,
         backupFailure: null,
-        backupSwitches: [],
+        backupSwitched: null,
         backupReason: null,
         backupFolder: null,
         backupKept: 0,
@@ -81,6 +91,7 @@ describe("close backup toasts", () => {
   it("names a toast for each reason and each failure", () => {
     expect(closeBackupReasonToastKey("rewritten")).toBe("toast.backup_on_lock.rewritten");
     expect(closeBackupReasonToastKey("missing")).toBe("toast.backup_on_lock.missing");
+    expect(closeBackupReasonToastKey("incomplete")).toBe("toast.backup_on_lock.incomplete");
     expect(closeBackupReasonToastKey("first")).toBe("toast.backup_on_lock.first");
     expect(backupCloseFailureToastKey(null)).toBe("toast.backup_on_lock_failed");
     expect(backupCloseFailureToastKey("disk_full")).toBe("toast.backup_on_lock_failed.disk_full");

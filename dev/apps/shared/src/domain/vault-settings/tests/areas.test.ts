@@ -15,10 +15,10 @@ describe("vaultSettingsMenuEntries", () => {
     return { first: ids(false), more: ids(true) };
   }
 
-  it("shows Preferences and Group on a closed vault of either mode, with Delete vault last", () => {
+  it("puts Group under More options on a closed vault of either mode, with Delete vault last", () => {
     const closed = {
-      first: ["preferences", "group"],
-      more: ["password", "kdf", "storage", "delete"],
+      first: ["preferences"],
+      more: ["group", "password", "kdf", "storage", "delete"],
     };
     expect(menu()).toEqual(closed);
     expect(menu({ storageMode: "plain_text" })).toEqual(closed);
@@ -32,13 +32,13 @@ describe("vaultSettingsMenuEntries", () => {
 
   it("offers Reset workspace under More options while the vault is open", () => {
     expect(menu({ session: "open" })).toEqual({
-      first: ["preferences", "group"],
-      more: ["reset_workspace"],
+      first: ["preferences"],
+      more: ["group", "reset_workspace"],
     });
   });
 
   it("offers Preferences and Group alone while the vault is closing or busy", () => {
-    const busy = { first: ["preferences", "group"], more: [] };
+    const busy = { first: ["preferences"], more: ["group"] };
     expect(menu({ session: "closing" })).toEqual(busy);
     expect(menu({}, { openingVaultIds: ["demo"] })).toEqual(busy);
     expect(menu({}, { exportingVaultIds: ["demo"] })).toEqual(busy);
@@ -46,21 +46,21 @@ describe("vaultSettingsMenuEntries", () => {
 
   it("keeps Delete vault for a vault in recovery, without the password screens", () => {
     expect(menu({ session: "recovery" })).toEqual({
-      first: ["preferences", "group"],
-      more: ["delete"],
+      first: ["preferences"],
+      more: ["group", "delete"],
     });
   });
 
   it("shows the change in progress at once so that screen can reopen", () => {
     expect(menu({}, { storageChangeVaultIds: ["demo"] })).toEqual({
-      first: ["preferences", "group", "storage"],
-      more: [],
+      first: ["preferences", "storage"],
+      more: ["group"],
     });
     expect(menu({}, { kdfChangeVaultIds: ["demo"] })).toEqual({
-      first: ["preferences", "group", "kdf"],
-      more: [],
+      first: ["preferences", "kdf"],
+      more: ["group"],
     });
-    const password = { first: ["preferences", "group", "password"], more: [] };
+    const password = { first: ["preferences", "password"], more: ["group"] };
     expect(menu({}, { passwordChangeVaultIds: ["demo"] })).toEqual(password);
     expect(menu({ storageMode: "plain_text" }, { passwordChangeVaultIds: ["demo"] })).toEqual(
       password,

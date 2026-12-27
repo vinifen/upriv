@@ -36,6 +36,7 @@ mod kdf_change;
 mod key_pass;
 mod lost_data;
 mod lost_sessions;
+mod lost_writes;
 pub use lost_sessions::activation;
 mod meta_folder;
 pub(crate) mod new_files;
@@ -80,7 +81,6 @@ use crate::store::{
 };
 
 pub use archive_import::ArchiveAnswers;
-pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
     backup_destinations, backup_listing, backup_preview, export_backups, forget_backup_folder,
     list_backups, move_backups, rename_backup, save_backup, save_backup_now, BackupDeletingEntry,
@@ -88,11 +88,13 @@ pub use backup::{
     BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
+pub(crate) use backup_folder::{app_containers as app_backup_containers, backup_folder_id};
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
 pub use data_folder::{
-    apply_data_folder, data_folder_status, data_folder_view, search_data_folder, DataFolderApplied,
-    DataFolderApply, DataFolderDetails, DataFolderSearch, DataFolderStatus, DataFolderView,
+    apply_data_folder, data_folder_status, data_folder_view, enter_choice, returned_data_folder,
+    search_data_folder, waits_for_data_folder, DataFolderApplied, DataFolderApply,
+    DataFolderDetails, DataFolderReturned, DataFolderSearch, DataFolderStatus, DataFolderView,
 };
 pub(crate) use data_folder_delete::mark::DELETING_MARK_FILE;
 pub use data_folder_delete::{
@@ -149,16 +151,18 @@ pub use partial::{hurry_partials, saf_cleanup_pending, wait_for_partials};
 pub use password_change::{
     change_vault_password, finish_password_change, PasswordChangeFinishResult, PasswordChangeResult,
 };
-pub(crate) use persistence::forget_last_backups;
+pub(crate) use persistence::forget_device_records;
 pub use persistence::{load_vault_persistence, PersistenceSkipped, VaultPersistence};
 pub(crate) use persistence::{persistence_path, PERSISTENCE_FORMAT_VERSION};
-pub(crate) use plain::{ensure_no_leftover, purge_recent_async, PlainSession};
+pub(crate) use plain::{
+    ensure_no_leftover, purge_recent_async, stop_sync as stop_plain_sync, PlainSession,
+};
 pub use plain::{
-    plain_deletions, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
+    plain_held_answer, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, set_plain_observer, PlainCloseSummary, PlainFolderClass,
-    PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver, PlainRecordState,
-    PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend,
-    PlainWipe,
+    PlainHeldFiles, PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver,
+    PlainRecordState, PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport,
+    PlainTotals, PlainUnsend, PlainWipe,
 };
 pub use rebuild::{rebuild_vault, VaultRebuild};
 pub use rename::{rename_vault, VaultRenameResult};
@@ -171,9 +175,7 @@ pub use unlocked_folder::{
     attach_unlocked_folder, attach_unlocked_folder_with_decision, unlocked_folder_info,
     AttachAnswer, AttachDecision, UnlockedFolderInfo,
 };
-pub(crate) use unlocked_folder::{
-    refuse_folders_in_use, release_unlocked_container, unlocked_containers_named,
-};
+pub(crate) use unlocked_folder::{refuse_folders_in_use, release_unlocked_container, row_leads_to};
 pub use unlocked_trust::UnlockedFolderConfirm;
 pub use welcome::{VaultWelcome, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH};
 pub(crate) use zip_io::StoreEnvelope;
@@ -1080,7 +1082,7 @@ display_name = "Relative Mount"
 mode = "encrypted"
 [unlocked_folder.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
-selected = 1
+order = [1]
 next_number = 2
 [[unlocked_folder.devices.3e301fc022fc5185e12822bc2a251f64.rows]]
 number = 1
@@ -1494,13 +1496,15 @@ mode = "encrypted"
                 device: "desk".into(),
                 system: crate::device::DeviceSystem::Linux,
                 path: "/backups/upriv-notes-backups".into(),
-                recreate_folder: false,
+                id: None,
             });
             saved.backups_written.push(persistence::WrittenZip {
                 written_at: "2026-01-01T00:00:00.000Z".into(),
                 pending: None,
                 name: "20261201101500-notes.zip".into(),
                 folder: "row".into(),
+                index_hash: None,
+                damaged: Vec::new(),
             });
         })
         .unwrap();
@@ -1572,7 +1576,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         for (id, name) in [("notes", "My Notes"), ("diary", "Diary")] {
             create_vault(&root, sample_config(id, name), b"pass-word-ok", FAST_KDF).unwrap();
-            let backups = root.backups_dir(id).unwrap();
+            let backups = root.backups_dir(id).unwrap().join("rotating");
             crate::host_fs::create_dir_all(&backups).unwrap();
             crate::host_fs::write(backups.join(format!("{id}.zip")), id).unwrap();
         }
@@ -1595,7 +1599,7 @@ mode = "encrypted"
 
         let moved = root.backups_dir("work-notes").unwrap();
         assert_eq!(
-            crate::host_fs::read(moved.join("notes.zip")).unwrap(),
+            crate::host_fs::read(moved.join("rotating/notes.zip")).unwrap(),
             b"notes"
         );
         assert!(!root.backups_dir("notes").unwrap().exists());
@@ -1603,7 +1607,7 @@ mode = "encrypted"
         assert!(root
             .backups_dir("diary")
             .unwrap()
-            .join("diary.zip")
+            .join("rotating/diary.zip")
             .is_file());
         assert_eq!(crate::host_fs::read_dir(&theirs).unwrap().count(), 0);
     }

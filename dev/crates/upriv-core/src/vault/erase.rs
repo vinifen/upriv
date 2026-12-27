@@ -40,7 +40,9 @@ use crate::host_fs as fs;
 use crate::host_fs::HostFsQuery;
 use crate::paths::{nofollow_reject, open_nofollow, NofollowMode};
 use crate::session::{Job, JobStep};
-use crate::store::{erasing_items, record_chain, slot_ranges, BlobSpans, KEY_COPY_LEN};
+use crate::store::{
+    erasing_items, record_chain, slot_ranges, BlobSpans, StoreAnchor, KEY_COPY_LEN,
+};
 
 use super::backup::sync_dir;
 use super::wipe::{
@@ -828,8 +830,9 @@ pub(crate) struct WaitingErased {
 /// every other byte, durable before its name goes. A cut after the first
 /// pass leaves no key copy. A hurry (Close now) removes what is not
 /// overwritten yet, with no overwrite. Anything else in the folder is left
-/// alone.
-pub(crate) fn erase_waiting(store_dir: &Path, items: Vec<PathBuf>, job: &Job) -> WaitingErased {
+/// alone, and so is every item once the store is no longer the one `anchor`
+/// holds.
+pub(crate) fn erase_waiting(anchor: &StoreAnchor, items: Vec<PathBuf>, job: &Job) -> WaitingErased {
     if items.is_empty() {
         return WaitingErased::default();
     }
@@ -837,12 +840,15 @@ pub(crate) fn erase_waiting(store_dir: &Path, items: Vec<PathBuf>, job: &Job) ->
     // A failure keeps its item for the next erase.
     let _ = eraser.passes(true, |eraser| {
         for item in &items {
+            if anchor.recheck(true).is_err() {
+                break;
+            }
             let _ = eraser.file(item, Reach::KeyCopy, DeleteMode::All);
         }
         Ok(())
     });
     let left =
-        erasing_items(store_dir).map_or(items.len(), |left| left.map_or(0, |left| left.len()));
+        erasing_items(anchor.store()).map_or(items.len(), |left| left.map_or(0, |left| left.len()));
     WaitingErased {
         items: items.len(),
         left,
@@ -851,12 +857,17 @@ pub(crate) fn erase_waiting(store_dir: &Path, items: Vec<PathBuf>, job: &Job) ->
 
 /// Overwrite the dead spans of each live blob of `spans`, as the job `job`,
 /// and make them durable. Every blob keeps its name and its live bytes. A
-/// hurry stops the spans where they are. True when every span is overwritten
-/// and on the disk.
-pub(crate) fn erase_dead_spans(spans: &[BlobSpans], job: &Job) -> bool {
+/// hurry stops the spans where they are, and so does a store that is no
+/// longer the one `anchor` holds: in an older one those bytes are live. True
+/// when every span is overwritten and on the disk.
+pub(crate) fn erase_dead_spans(anchor: &StoreAnchor, spans: &[BlobSpans], job: &Job) -> bool {
     let mut eraser = Eraser::new(job);
     let mut done = true;
     for (blob, ranges) in spans {
+        if anchor.recheck(true).is_err() {
+            done = false;
+            break;
+        }
         done &= eraser
             .ranges(blob, |_, _| ranges.clone(), Then::Stay)
             .is_ok();
@@ -1499,14 +1510,22 @@ mod tests {
         let (store, seen, stray) = waiting(tmp.path());
         let (_id, job) = job();
         after_first_pass(|| true);
-        let cut = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
+        let cut = erase_waiting(
+            &StoreAnchor::open(&store),
+            erasing_items(&store).unwrap().unwrap(),
+            &job,
+        );
         assert_eq!(cut, WaitingErased { items: 2, left: 2 });
         let mut first = vec![0u8; KEY_COPY_LEN as usize];
         first.resize(9000, 1);
         assert_eq!(seen[0].read(), first);
         assert_eq!(seen[1].read(), [0; 100]);
 
-        let done = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
+        let done = erase_waiting(
+            &StoreAnchor::open(&store),
+            erasing_items(&store).unwrap().unwrap(),
+            &job,
+        );
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
         assert_eq!(seen[0].read(), [0; 9000]);
         assert!(stray.host_exists(), "a file of another name is no item");
@@ -1520,7 +1539,11 @@ mod tests {
         let (store, seen, _) = waiting(tmp.path());
         let (id, job) = job();
         assert!(hurry_job(&id).unwrap());
-        let done = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
+        let done = erase_waiting(
+            &StoreAnchor::open(&store),
+            erasing_items(&store).unwrap().unwrap(),
+            &job,
+        );
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
         assert_eq!(seen[0].read(), [1; 9000]);
         assert_eq!(seen[1].read(), [2; 100]);
@@ -1539,7 +1562,11 @@ mod tests {
         write(&item, &[3; 5000]);
         let (_id, job) = job();
         fail_batch_flushes(1);
-        let failed = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
+        let failed = erase_waiting(
+            &StoreAnchor::open(&store),
+            erasing_items(&store).unwrap().unwrap(),
+            &job,
+        );
         assert_eq!(failed, WaitingErased { items: 1, left: 1 });
         assert!(item.host_exists());
     }
@@ -1553,8 +1580,9 @@ mod tests {
         let blob = tmp.path().join("live.blob");
         write(&blob, &[7; 10_000]);
         let spans = vec![(blob.clone(), vec![(100, 50), (9000, 2000)])];
+        let anchor = StoreAnchor::open(tmp.path());
         let (_id, running) = job();
-        assert!(erase_dead_spans(&spans, &running));
+        assert!(erase_dead_spans(&anchor, &spans, &running));
         let mut expected = vec![7u8; 10_000];
         expected[100..150].fill(0);
         expected[9000..].fill(0);
@@ -1563,7 +1591,7 @@ mod tests {
         write(&blob, &[7; 10_000]);
         let (id, hurried) = job();
         assert!(hurry_job(&id).unwrap());
-        assert!(!erase_dead_spans(&spans, &hurried));
+        assert!(!erase_dead_spans(&anchor, &spans, &hurried));
         assert_eq!(std::fs::read(&blob).unwrap(), [7; 10_000]);
     }
 
@@ -1605,8 +1633,9 @@ mod tests {
         std::fs::hard_link(&victim, &link).unwrap();
 
         let spans = vec![(link.clone(), vec![(100, 50), (9000, 500)])];
+        let anchor = StoreAnchor::open(tmp.path());
         let (_id, running) = job();
-        assert!(erase_dead_spans(&spans, &running));
+        assert!(erase_dead_spans(&anchor, &spans, &running));
         assert!(link.exists(), "Then::Stay keeps the link name");
         assert_eq!(std::fs::read(&victim).unwrap(), vec![7u8; 10_000]);
     }

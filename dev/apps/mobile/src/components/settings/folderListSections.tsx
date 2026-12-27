@@ -9,20 +9,28 @@ import {
   besideFolder,
   dataFolderBackupsFolder,
   folderStatusLine,
-  selectionFolder,
-  selectionHere,
-  selectionLabel,
+  inheritedUse,
   type AppBackupFolders,
   type AppUnlockedFolders,
   type DeviceGroups,
   type FolderRow,
   type HereDevice,
+  type InheritedUse,
   type VaultBackupChoice,
   type VaultUnlockedChoice,
   type VaultUnlockedFolder,
 } from "@upriv/shared";
-import { useDataFolderPath, useFolderStatuses } from "@upriv/shared/react";
-import { FolderList, StatusLine, shownPath } from "@/components/folder-list";
+import {
+  useDataFolderPath,
+  useFolderListUse,
+  type UseFolderListUseOptions,
+} from "@upriv/shared/react";
+import {
+  FolderList,
+  StatusLine,
+  shownPath,
+  type FixedChoiceOption,
+} from "@/components/folder-list";
 import { PolicyRadioOption } from "@/components/settings/PolicyRadioOption";
 import { FieldHint, FieldLabel, RadioGroup, SwitchRow } from "@/components/settings/settingsFields";
 import { useTranslation } from "@/i18n";
@@ -30,38 +38,41 @@ import { useFolderListService, useDataFolderService } from "@/platform/services"
 import { spacing } from "@/theme/tokens";
 
 /**
- * Each row's status line in an unlocked folder or backup list, checked on its
- * own, and the vaults open in a row's folder now (`openIn`), which keep that
- * row in the list.
+ * An unlocked folder or backup list as this phone sees it now
+ * (`useFolderListUse`), with what its `FolderList` shows of it: each row's
+ * status line, and the rows whose Upriv folder is gone.
  */
-function useRowStatuses<F extends string>(
-  list: "unlocked" | "backup",
-  groups: DeviceGroups<F>,
-  here: HereDevice | null,
-  vaultId: string | null,
+function useListOnScreen<F extends string, A extends string = never>(
+  options: Omit<UseFolderListUseOptions<F, A>, "service">,
 ) {
   const { t } = useTranslation();
-  const folderLists = useFolderListService();
-  const paths = (here ? groups[here.id]?.rows : undefined)?.map((row) => row.path) ?? [];
-  const check = useCallback(
-    (path: string) => folderLists.status(list, path, vaultId),
-    [folderLists, list, vaultId],
-  );
-  const { statuses } = useFolderStatuses(paths, check);
-  const renderStatus = useCallback(
-    (path: string) => {
-      const key = path.trim();
+  const service = useFolderListService();
+  const use = useFolderListUse({ ...options, service });
+  return {
+    ...use,
+    renderStatus: (path: string) => {
+      const status = use.statusOf(path);
       // A check that could not run leaves the row with no status line.
-      if (!statuses.has(key)) return null;
-      return <StatusLine line={folderStatusLine(statuses.get(key) ?? null, list, t)} />;
+      return status === undefined ? null : (
+        <StatusLine line={folderStatusLine(status, options.list, t)} />
+      );
     },
-    [list, statuses, t],
-  );
-  const openIn = useCallback(
-    (path: string): readonly string[] => statuses.get(path.trim())?.details?.openVaults ?? [],
-    [statuses],
-  );
-  return { renderStatus, openIn };
+    folderGone: (path: string) => use.statusOf(path)?.state === "upriv_folder_gone",
+  };
+}
+
+/** As System settings in a vault's list: the app's first folder, and the one in use behind it. */
+function inheritOption(
+  title: string,
+  { description, now, folder }: InheritedUse,
+): FixedChoiceOption<"inherit"> {
+  return {
+    choice: "inherit",
+    title,
+    description,
+    folder: shownFolder(folder),
+    status: now ? <StatusLine line={{ tone: "ok", text: now }} /> : null,
+  };
 }
 
 /** A folder of this phone: a storage-access grant from the system picker. */
@@ -114,7 +125,14 @@ export function AppUnlockedFoldersSection({
   onChange: (patch: Partial<AppUnlockedFolders>) => void;
 }) {
   const { t } = useTranslation();
-  const { renderStatus } = useRowStatuses("unlocked", config.devices, here, null);
+  const list = useListOnScreen({
+    list: "unlocked",
+    groups: config.devices,
+    saved: saved.devices,
+    policy: APP_UNLOCKED_LIST,
+    here,
+    vaultId: null,
+  });
   const pickFolder = usePickFolder();
   const folders = useFixedFolders(here, null);
   return (
@@ -158,7 +176,16 @@ export function AppUnlockedFoldersSection({
               folder: shownFolder(folders.beside),
             },
           ]}
-          renderStatus={renderStatus}
+          renderStatus={list.renderStatus}
+          folderGone={list.folderGone}
+          sessionOnly={list.sessionOnly}
+          pendingSession={list.pendingSession}
+          sessionFailed={list.sessionFailed}
+          onReorder={list.preserveSession}
+          onSession={list.selectSession}
+          used={list.used}
+          leads={list.leads}
+          usedBadge="next_unlock"
           pickFolder={pickFolder}
           onChange={(devices) => onChange({ devices })}
         />
@@ -180,7 +207,14 @@ export function AppBackupsSection({
   onChange: (patch: Partial<AppBackupFolders>) => void;
 }) {
   const { t } = useTranslation();
-  const { renderStatus } = useRowStatuses("backup", config.devices, here, null);
+  const list = useListOnScreen({
+    list: "backup",
+    groups: config.devices,
+    saved: saved.devices,
+    policy: APP_BACKUP_LIST,
+    here,
+    vaultId: null,
+  });
   const pickFolder = usePickFolder();
   const folders = useFixedFolders(here, null);
   return (
@@ -200,7 +234,15 @@ export function AppBackupsSection({
             folder: shownFolder(folders.dataFolderBackups),
           },
         ]}
-        renderStatus={renderStatus}
+        renderStatus={list.renderStatus}
+        folderGone={list.folderGone}
+        sessionOnly={list.sessionOnly}
+        pendingSession={list.pendingSession}
+        sessionFailed={list.sessionFailed}
+        onReorder={list.preserveSession}
+        onSession={list.selectSession}
+        used={list.used}
+        leads={list.leads}
         pickFolder={pickFolder}
         onChange={(devices) => onChange({ devices })}
       />
@@ -238,7 +280,15 @@ export function VaultUnlockedFolderSection({
   onChange: (patch: Partial<VaultUnlockedFolder>) => void;
 }) {
   const { t } = useTranslation();
-  const { renderStatus, openIn } = useRowStatuses("unlocked", config.devices, here, vaultId);
+  const list = useListOnScreen({
+    list: "unlocked",
+    groups: config.devices,
+    saved,
+    policy: VAULT_UNLOCKED_LIST,
+    here,
+    vaultId,
+    app: { groups: appUnlocked.devices, policy: APP_UNLOCKED_LIST },
+  });
   const pickFolder = usePickFolder();
   const hereId = here?.id ?? null;
   // Core keeps a saved row while a vault is open in its folder: it may not
@@ -246,12 +296,14 @@ export function VaultUnlockedFolderSection({
   const savedRows = hereId ? (saved[hereId]?.rows ?? []) : [];
   const rowInUse = (row: FolderRow) =>
     savedRows.some((old) => old.number === row.number && old.path.trim() === row.path.trim()) &&
-    openIn(row.path).length > 0;
-  const appSelection = selectionHere(appUnlocked.devices, hereId, APP_UNLOCKED_LIST);
-  const appGroup = hereId ? appUnlocked.devices[hereId] : undefined;
-  const appChoice = selectionLabel(appSelection, appGroup, t);
+    list.openIn(row.path).length > 0;
   const folders = useFixedFolders(here, vaultId);
-  const appFolder = selectionFolder(appSelection, appGroup, () => folders.beside);
+  const inherited = inheritedUse(
+    { groups: appUnlocked.devices, policy: APP_UNLOCKED_LIST, used: list.appUsed },
+    hereId,
+    () => folders.beside,
+    t,
+  );
   return (
     <View style={styles.fields}>
       <View style={styles.fieldGroup}>
@@ -299,15 +351,18 @@ export function VaultUnlockedFolderSection({
           saved={saved}
           here={here}
           lockedHint={lockedHint}
-          fixed={[
-            {
-              choice: "inherit",
-              title: t("folder_list.choice.inherit"),
-              description: t("folder_list.choice.inherit_now", { choice: appChoice }),
-              folder: shownFolder(appFolder),
-            },
-          ]}
-          renderStatus={renderStatus}
+          fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
+          renderStatus={list.renderStatus}
+          folderGone={list.folderGone}
+          // A phone mounts no encrypted vault's folder, so only a plain-text vault uses one.
+          sessionOnly={list.sessionOnly}
+          pendingSession={list.pendingSession}
+          sessionFailed={list.sessionFailed}
+          onReorder={list.preserveSession}
+          onSession={list.selectSession}
+          used={plaintext ? list.used : null}
+          leads={plaintext ? list.leads : null}
+          usedBadge="next_unlock"
           markUnsaved={vaultId !== null}
           rowInUse={rowInUse}
           pickFolder={pickFolder}
@@ -348,14 +403,23 @@ export function VaultBackupFolderField({
   onChange: (devices: DeviceGroups<VaultBackupChoice>) => void;
 }) {
   const { t } = useTranslation();
-  const { renderStatus } = useRowStatuses("backup", devices, here, vaultId);
+  const list = useListOnScreen({
+    list: "backup",
+    groups: devices,
+    saved,
+    policy: VAULT_BACKUP_LIST,
+    here,
+    vaultId,
+    app: { groups: appBackups.devices, policy: APP_BACKUP_LIST },
+  });
   const pickFolder = usePickFolder();
-  const hereId = here?.id ?? null;
-  const appSelection = selectionHere(appBackups.devices, hereId, APP_BACKUP_LIST);
-  const appGroup = hereId ? appBackups.devices[hereId] : undefined;
-  const appChoice = selectionLabel(appSelection, appGroup, t);
   const folders = useFixedFolders(here, vaultId);
-  const appFolder = selectionFolder(appSelection, appGroup, () => folders.dataFolderBackups);
+  const inherited = inheritedUse(
+    { groups: appBackups.devices, policy: APP_BACKUP_LIST, used: list.appUsed },
+    here?.id ?? null,
+    () => folders.dataFolderBackups,
+    t,
+  );
   return (
     <View style={styles.fields}>
       <FieldLabel>{t("modal.settings.field.backup.folder")}</FieldLabel>
@@ -367,12 +431,7 @@ export function VaultBackupFolderField({
         saved={saved}
         here={here}
         fixed={[
-          {
-            choice: "inherit",
-            title: t("folder_list.choice.inherit"),
-            description: t("folder_list.choice.inherit_now", { choice: appChoice }),
-            folder: shownFolder(appFolder),
-          },
+          inheritOption(t("folder_list.choice.inherit"), inherited),
           {
             choice: "default_path",
             title: t("folder_list.choice.default_path"),
@@ -380,7 +439,15 @@ export function VaultBackupFolderField({
             folder: shownFolder(folders.dataFolderBackups),
           },
         ]}
-        renderStatus={renderStatus}
+        renderStatus={list.renderStatus}
+        folderGone={list.folderGone}
+        sessionOnly={list.sessionOnly}
+        pendingSession={list.pendingSession}
+        sessionFailed={list.sessionFailed}
+        onReorder={list.preserveSession}
+        onSession={list.selectSession}
+        used={list.used}
+        leads={list.leads}
         markUnsaved={vaultId !== null}
         pickFolder={pickFolder}
         onChange={onChange}

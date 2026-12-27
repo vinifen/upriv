@@ -17,7 +17,7 @@ import { FileEditorPane } from "../editor/FileEditorPane";
 import type { FileEditorSearchHandle } from "../editor/FileEditorSearch";
 import { FileManagerTabBar } from "../editor/FileManagerTabBar";
 import { hasUnsavedEditableTabs, useVaultFileManager } from "../hooks/useVaultFileManager";
-import { ExplorerToggle, FileTreePanel } from "../tree/FileTreePanel";
+import { ExplorerToggle, FileTreePanel, FileWorkBars } from "../tree/FileTreePanel";
 import { PaneResizeHandle } from "./PaneResizeHandle";
 
 /** Same breakpoint as desktop `md:` / `useMediaQuery("(max-width: 767px)")`. */
@@ -176,6 +176,7 @@ function OpenFileManagerWorkspace({
             saving={fm.saving}
             onSave={fm.saveAllFiles}
           />
+          {explorerCollapsed ? <FileWorkBars fm={fm} /> : null}
           <FileEditorPane
             fm={fm}
             vaultName={entry.displayName}

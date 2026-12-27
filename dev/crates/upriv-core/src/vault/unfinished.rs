@@ -3,7 +3,8 @@
 //!
 //! A job that writes a file outside the vault (a vault export, a backup
 //! export, the data-folder zip) records that file in `state.json` before its
-//! first byte. A create, and an import that copies a vault, records its new
+//! first byte, except readable exports to picked trees, which only track ownership in RAM.
+//! A create, and an import that copies a vault, records its new
 //! vault before it writes the vault's store. A job that ends forgets its record.
 //! [`sweep_unfinished`] clears what is still recorded: it removes each
 //! proven unfinished file, overwriting a plain-text one first on a thread of its own,
@@ -54,8 +55,7 @@ pub(super) fn has_creating_marker(vault_dir: &Path) -> bool {
     creating_marker_path(vault_dir).host_exists()
 }
 
-/// Refuse an export anyone can read at `path` when a later launch could not
-/// prove its unfinished file is Upriv's, and so could not overwrite it.
+/// Native files need crash recovery. Picked trees use live cleanup only.
 pub(super) fn require_plain_export_recovery(path: &Path) -> Result<()> {
     if !plain_export_recoverable(path, crate::device::this_device().id.is_some()) {
         return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
@@ -64,7 +64,7 @@ pub(super) fn require_plain_export_recovery(path: &Path) -> Result<()> {
 }
 
 fn plain_export_recoverable(path: &Path, device_known: bool) -> bool {
-    device_known && !crate::host_fs::is_bridge_path(path)
+    tree_uri_of(path).is_some() || (device_known && !crate::host_fs::is_bridge_path(path))
 }
 
 /// Reserve once, then write recovery evidence before handing out the handle.
@@ -99,6 +99,9 @@ pub(super) fn reserve_file(
         if !record.owns(partial) {
             return Err(Error::from(ErrorKind::InvalidData).into());
         }
+        if record.plain_tree_export() {
+            return Ok(());
+        }
         add_unfinished_file(root, record.clone())
     })();
     if let Err(error) = saved {
@@ -113,7 +116,9 @@ pub(super) fn reserve_file(
 }
 
 pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
-    let _ = remove_unfinished_file(root, record);
+    if !record.plain_tree_export() {
+        let _ = remove_unfinished_file(root, record);
+    }
 }
 
 /// Mark the new vault folder `vault_dir` and record `vault_id` before a create
@@ -388,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn a_readable_export_needs_a_known_device_and_a_folder_with_a_path() {
+    fn a_readable_export_to_a_native_folder_needs_a_known_device() {
         let tmp = tempfile::tempdir().unwrap();
         assert!(plain_export_recoverable(tmp.path(), true));
         assert!(!plain_export_recoverable(tmp.path(), false));
@@ -1018,7 +1023,7 @@ mode = "encrypted"
     fn a_sweep_never_deletes_a_vault_with_backups_even_with_matching_marker() {
         let (_tmp, root) = data_folder_with(&[]);
         let dir = cut_off_create(&root);
-        let backups = crate::paths::default_backup_path(&dir);
+        let backups = crate::paths::default_backup_path(&dir).join("rotating");
         crate::host_fs::create_dir_all(&backups).unwrap();
         crate::host_fs::write(backups.join("backup.zip"), b"zip-bytes").unwrap();
 

@@ -5,7 +5,13 @@ import { StatusLine, problemKey } from "@/components/folder-list";
 import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
 import { useErrorToast } from "@/hooks/useErrorToast";
-import { hereDevice, useDeviceInfo, useFolderStatuses } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useDeviceInfo,
+  useFolderStatuses,
+  type PlainFolderWatch,
+} from "@upriv/shared/react";
+import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import {
   useDeviceService,
   useFolderListService,
@@ -16,6 +22,7 @@ import {
   besideFolder,
   folderStatusLine,
   holdsTooNew,
+  plainHeldGroups,
   plainPlaceProblem,
   type AppUnlockedChoice,
   type DeviceGroups,
@@ -342,56 +349,67 @@ function PlacePathEditor({
   );
 }
 
-interface PlainHeldModalProps {
-  open: boolean;
-  count: number;
-  paths: readonly string[];
-  submitting: boolean;
-  onApply: () => void;
-  onRestore: () => void;
-}
-
-/** Mass deletions from other apps stay in the vault until the user decides. */
-export function PlainHeldModal({
-  open,
-  count,
-  paths,
-  submitting,
-  onApply,
-  onRestore,
-}: PlainHeldModalProps) {
+/**
+ * Files that went missing, empty, or shorter in an open plain-text vault's
+ * folder: the vault keeps them until the person decides.
+ */
+export function PlainHeldModal({ watch }: { watch: PlainFolderWatch }) {
   const { t } = useTranslation();
+  const { question, apply, restore, close } = watch;
+  const submitting = question?.submitting ?? false;
+  const groups = question ? plainHeldGroups(question) : [];
   return (
     <Modal
-      open={open}
+      open={question !== null}
       title={t("plain.held.title")}
       titleIcon="folder"
-      onClose={onRestore}
+      contextTitle={question?.vaultName}
+      onClose={close}
       panelClassName="max-w-lg"
       rootClassName="z-[140]"
       footer={
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" size="sm" disabled={submitting} onClick={onRestore}>
-            {t("plain.held.restore")}
-          </Button>
-          <Button variant="danger" size="sm" disabled={submitting} onClick={onApply}>
+          <Button variant="danger" size="sm" disabled={submitting} onClick={apply}>
             {t("plain.held.apply")}
+          </Button>
+          <Button variant="primary" size="sm" disabled={submitting} onClick={restore}>
+            {t("plain.held.restore")}
           </Button>
         </div>
       }
     >
       <div className="space-y-3">
         <p className="text-sm leading-relaxed text-on-surface-variant">
-          {t("plain.held.body", { count: String(count) })}
+          {t("plain.held.body", { name: question?.vaultName ?? "" })}
         </p>
-        {paths.length > 0 ? (
-          <ul className="max-h-40 space-y-1 overflow-auto font-mono text-xs text-on-surface-variant">
-            {paths.map((path) => (
-              <li key={path} className="break-all">
-                {path}
-              </li>
-            ))}
-          </ul>
+        {groups.map(({ kind, title, paths, more }) => {
+          const heading = t(title.key, title.params);
+          return (
+            <div key={kind} className="space-y-1">
+              <p className="text-sm font-medium text-on-surface">{heading}</p>
+              <ul
+                aria-label={heading}
+                className="max-h-40 space-y-1 overflow-auto font-mono text-xs text-on-surface-variant"
+              >
+                {paths.map((path) => (
+                  <li key={path} className="break-all">
+                    {path}
+                  </li>
+                ))}
+              </ul>
+              {more ? (
+                <p className="text-xs text-on-surface-variant">{t(more.key, more.params)}</p>
+              ) : null}
+            </div>
+          );
+        })}
+        <p className="text-xs leading-relaxed text-on-surface-variant">
+          {t("plain.held.restore_hint")}
+        </p>
+        {question && question.error !== null ? (
+          <p role="alert" className="text-sm text-error">
+            {t(desktopErrorI18nKey(question.error, "error.unexpected"))}
+          </p>
         ) : null}
       </div>
     </Modal>

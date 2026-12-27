@@ -10,7 +10,11 @@ export type { DataFolderExportService } from "./data-folder-export/DataFolderExp
 export type { DeviceService } from "./device/DeviceService";
 export { createFileNoticeFeed, type FileNoticeFeed } from "./file-notices/FileNoticeFeed";
 export { createTooNewStore, type TooNewStore } from "./too-new/TooNewStore";
-export type { FolderListService, FolderStatusList } from "./folder-lists/FolderListService";
+export type {
+  FolderListService,
+  FolderStatusList,
+  SessionPick,
+} from "./folder-lists/FolderListService";
 export type { JobService, JobStopBy } from "./jobs/JobService";
 export type {
   FileDeleteEnd,
@@ -22,17 +26,10 @@ export type {
 export type {
   VaultLifecycleService,
   CloseVaultOutcome,
-  BackupFailureReason,
-  CloseBackupReason,
   VaultCloseReason,
 } from "./lifecycle/VaultLifecycleService";
-export {
-  BACKUP_CLOSE_TOAST_MS,
-  backupCloseFailureToastKey,
-  closeBackupReasonToastKey,
-  parseCloseVaultOutcome,
-  persistenceSkippedToastKey,
-} from "./lifecycle/VaultLifecycleService";
+export { BACKUP_CLOSE_TOAST_MS, parseCloseVaultOutcome } from "./lifecycle/VaultLifecycleService";
+export { closeToast, type CloseToast } from "./lifecycle/closeToast";
 export type { LogService } from "./logs/LogService";
 export type { PickedFolderGrants } from "./picked-folders/PickedFolderGrants";
 export type {

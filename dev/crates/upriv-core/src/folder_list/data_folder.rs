@@ -1,23 +1,28 @@
 //! The data folder list: `.upriv-data-folders.toml` in the app home.
 //!
 //! It holds only the list, one group per device, so a data folder carried
-//! between machines finds each machine's own choice again. A device with no
+//! between machines finds each machine's own order again. A device with no
 //! group uses Default: the folder beside the app for a portable copy, the
 //! per-user app folder for an installed one, Documents/Upriv on a phone. The
 //! file exists only while it holds a group.
+//!
+//! A launch opens the first choice whose folder answers. The file also keeps
+//! which one each device used last, so a launch that opens another one says so
+//! ([`DataFolderSwitch`]): two data folders hold different vaults.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use super::chain::ChoiceName;
-use super::model::{prepare_groups, DeviceGroups, FixedChoice, Row, Selection};
+use super::chain::{ChoiceName, Switch};
+use super::model::{prepare_groups, Choice, DeviceGroups, FixedChoice, Row};
 use super::path_rules::ListKind;
 use crate::config::tolerant::{
     read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes, SETTINGS_FILE_WARNING,
 };
-use crate::device::ThisDevice;
+use crate::device::{DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
 
 /// The file in the app home.
@@ -41,7 +46,7 @@ pub(crate) const DATA_FOLDER_LIST_FORMAT_VERSION: u32 = 1;
 impl FileShape for DataFolderList {
     const FILE: FileKind = FileKind::DataFolderList;
     const FORMAT_VERSION: u32 = DATA_FOLDER_LIST_FORMAT_VERSION;
-    const DATA_MAPS: &'static [&'static str] = &["devices"];
+    const DATA_MAPS: &'static [&'static str] = &["devices", LAST_USED];
 
     fn prepare(tree: &mut toml::Table, fixes: &mut Fixes) {
         prepare_groups(tree, "devices", fixes);
@@ -49,8 +54,13 @@ impl FileShape for DataFolderList {
 
     fn sanitize(&mut self, fixes: &mut Fixes) {
         self.devices.sanitize("devices", fixes);
+        if self.forget_unknown_last_used() {
+            fixes.fixed(&format!("{LAST_USED}.*"));
+        }
     }
 }
+
+const LAST_USED: &str = "last_used";
 
 /// The list's fixed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,21 +71,65 @@ pub enum DataFolderChoice {
 impl FixedChoice for DataFolderChoice {
     const LIST: ListKind = ListKind::DataFolder;
     const ALL: &'static [Self] = &[Self::Default];
-    const DEFAULT: Selection<Self> = Selection::Fixed(Self::Default);
-    /// A data folder that is lost stays selected: the next resolve searches.
-    const ALLOWS_NOTHING: bool = false;
 
     fn as_str(self) -> &'static str {
         "default"
     }
 }
 
-/// The pointer file.
+/// The file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataFolderList {
     #[serde(default, skip_serializing_if = "DeviceGroups::is_empty")]
     pub devices: DeviceGroups<DataFolderChoice>,
+    /// The choice each device with a group opened last.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_used: BTreeMap<DeviceId, Choice<DataFolderChoice>>,
+}
+
+impl DataFolderList {
+    /// The place this device opened last, while the list still holds it.
+    pub fn last_used_here(&self, device: &ThisDevice) -> Option<DataFolderPlace> {
+        let choice = *self.last_used.get(device.id.as_ref()?)?;
+        place_of(self, device, choice)
+    }
+
+    /// Record `place` as the one this device opened last. A device with no
+    /// group has only Default, and records nothing.
+    pub(crate) fn note_used(&mut self, device: &ThisDevice, place: &DataFolderPlace) {
+        if let Some(id) = device
+            .id
+            .as_ref()
+            .filter(|id| self.devices.group(id).is_some())
+        {
+            self.last_used.insert(id.clone(), place.choice());
+        }
+    }
+
+    /// Forget each device's last choice once its group is gone or no longer
+    /// holds that row. True when one went.
+    fn forget_unknown_last_used(&mut self) -> bool {
+        let before = self.last_used.len();
+        let devices = &self.devices;
+        self.last_used.retain(|id, choice| {
+            devices.group(id).is_some_and(|group| match choice {
+                Choice::Row(number) => group.row(*number).is_some(),
+                Choice::Fixed(_) => true,
+            })
+        });
+        self.last_used.len() != before
+    }
+}
+
+/// The data folder opened is not the one this device used last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataFolderSwitch {
+    #[serde(flatten)]
+    pub switch: Switch,
+    /// The choice used last. `None` when the list does not say.
+    pub last: Option<ChoiceName>,
 }
 
 /// A choice of the list on this device.
@@ -86,52 +140,69 @@ pub enum DataFolderPlace {
 }
 
 impl DataFolderPlace {
+    pub fn choice(&self) -> Choice<DataFolderChoice> {
+        match self {
+            Self::Default => Choice::Fixed(DataFolderChoice::Default),
+            Self::Row(row) => Choice::Row(row.number),
+        }
+    }
+
     /// The choice as the UI names it.
     pub fn choice_name(&self) -> ChoiceName {
         match self {
             Self::Default => ChoiceName::Fixed {
                 choice: DataFolderChoice::Default.as_str(),
             },
-            Self::Row(row) => ChoiceName::Row {
-                number: row.number,
-                name: row.name.clone(),
-            },
+            Self::Row(row) => ChoiceName::of_row(row),
         }
+    }
+
+    pub fn row(&self) -> Option<&Row> {
+        match self {
+            Self::Default => None,
+            Self::Row(row) => Some(row),
+        }
+    }
+
+    /// Whether `other` is the same choice at the same path, whatever its name.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        self.choice() == other.choice()
+            && self.row().map(|row| &row.path) == other.row().map(|row| &row.path)
     }
 }
 
-/// What this device's selection names. A list read from its file always
-/// names a row it holds or Default.
-pub fn selected_place(list: &DataFolderList, device: &ThisDevice) -> DataFolderPlace {
-    match list.devices.selection_here(device) {
-        Selection::Row(number) => list
+/// The place `choice` names in this device's group.
+pub fn place_of(
+    list: &DataFolderList,
+    device: &ThisDevice,
+    choice: Choice<DataFolderChoice>,
+) -> Option<DataFolderPlace> {
+    match choice {
+        Choice::Fixed(DataFolderChoice::Default) => Some(DataFolderPlace::Default),
+        Choice::Row(number) => list
             .devices
             .row_here(device, number)
             .cloned()
-            .map_or(DataFolderPlace::Default, DataFolderPlace::Row),
-        Selection::Fixed(DataFolderChoice::Default) | Selection::Nothing => {
-            DataFolderPlace::Default
-        }
+            .map(DataFolderPlace::Row),
     }
 }
 
-/// The order a search tries: this device's rows, then Default.
+/// The places this device may open, first to last. Default always has a
+/// place in it.
 pub fn chain(list: &DataFolderList, device: &ThisDevice) -> Vec<DataFolderPlace> {
     list.devices
-        .rows_here(device)
-        .iter()
-        .cloned()
-        .map(DataFolderPlace::Row)
-        .chain(std::iter::once(DataFolderPlace::Default))
+        .order_here(device)
+        .into_iter()
+        .filter_map(|choice| place_of(list, device, choice))
         .collect()
 }
 
-/// The selection taking `place` means.
-pub fn selection_of(place: &DataFolderPlace) -> Selection<DataFolderChoice> {
-    match place {
-        DataFolderPlace::Default => Selection::Fixed(DataFolderChoice::Default),
-        DataFolderPlace::Row(row) => Selection::Row(row.number),
-    }
+/// The place this device opens when its folder answers.
+pub fn first_place(list: &DataFolderList, device: &ThisDevice) -> DataFolderPlace {
+    chain(list, device)
+        .into_iter()
+        .next()
+        .unwrap_or(DataFolderPlace::Default)
 }
 
 pub fn list_path(home: &Path) -> PathBuf {
@@ -172,6 +243,7 @@ fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Re
     let path = list_path(home);
     let mut list = list.clone();
     list.devices.store_paths()?;
+    list.forget_unknown_last_used();
     if list.devices.is_empty() {
         if let Some(bytes) = original {
             return crate::paths::remove_corrected(&path, bytes);
@@ -207,11 +279,14 @@ mod tests {
     use crate::folder_list::model::tests::device;
     use crate::folder_list::model::DeviceGroup;
 
+    const DEFAULT: Choice<DataFolderChoice> = Choice::Fixed(DataFolderChoice::Default);
+
     fn row(number: u32, path: &str) -> Row {
         Row {
             number,
             name: String::new(),
             path: path.into(),
+            id: None,
         }
     }
 
@@ -219,7 +294,7 @@ mod tests {
     fn a_device_with_no_group_uses_default() {
         let here = device(b"desk");
         let list = DataFolderList::default();
-        assert_eq!(selected_place(&list, &here), DataFolderPlace::Default);
+        assert_eq!(first_place(&list, &here), DataFolderPlace::Default);
         assert_eq!(chain(&list, &here), vec![DataFolderPlace::Default]);
     }
 
@@ -232,17 +307,18 @@ mod tests {
             here.id.clone().unwrap(),
             DeviceGroup {
                 rows: vec![row(1, "/media/usb")],
-                selected: Selection::Row(1),
+                order: vec![Choice::Row(1), DEFAULT],
                 next_number: 2,
                 ..DeviceGroup::for_device(&here)
             },
         );
+        list.note_used(&here, &DataFolderPlace::Default);
         save_data_folder_list(home.path(), &list).unwrap();
         let raw = std::fs::read_to_string(list_path(home.path())).unwrap();
         assert!(raw.starts_with("# Upriv data folder list."));
         assert_eq!(load_data_folder_list(home.path()).unwrap(), list);
         assert_eq!(
-            selected_place(&list, &here),
+            first_place(&list, &here),
             DataFolderPlace::Row(row(1, "/media/usb"))
         );
 
@@ -255,24 +331,73 @@ mod tests {
     }
 
     #[test]
-    fn the_list_always_has_a_choice() {
+    fn default_always_has_a_place() {
         let home = tempfile::tempdir().unwrap();
         let here = device(b"desk");
         let id = here.id.clone().unwrap();
         std::fs::write(
             list_path(home.path()),
-            format!(
-                "[devices.{}]\nsystem = \"linux\"\nselected = \"none\"\n",
-                id.as_str()
-            ),
+            format!("[devices.{}]\nsystem = \"linux\"\n", id.as_str()),
         )
         .unwrap();
         let list = load_data_folder_list(home.path()).unwrap();
-        assert_eq!(
-            list.devices.here(&here).unwrap().selected,
-            DataFolderChoice::DEFAULT,
-            "nothing selected reads as Default"
+        assert_eq!(chain(&list, &here), vec![DataFolderPlace::Default]);
+    }
+
+    #[test]
+    fn the_order_says_which_place_comes_first() {
+        let here = device(b"desk");
+        let mut list = DataFolderList::default();
+        list.devices.0.insert(
+            here.id.clone().unwrap(),
+            DeviceGroup {
+                rows: vec![row(1, "/media/a"), row(2, "/media/b")],
+                order: vec![Choice::Row(2), DEFAULT, Choice::Row(1)],
+                next_number: 3,
+                ..DeviceGroup::for_device(&here)
+            },
         );
+        assert_eq!(
+            chain(&list, &here),
+            vec![
+                DataFolderPlace::Row(row(2, "/media/b")),
+                DataFolderPlace::Default,
+                DataFolderPlace::Row(row(1, "/media/a")),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_last_used_choice_goes_with_its_row() {
+        let home = tempfile::tempdir().unwrap();
+        let here = device(b"desk");
+        let id = here.id.clone().unwrap();
+        let mut list = DataFolderList::default();
+        list.note_used(&here, &DataFolderPlace::Default);
+        assert!(list.last_used.is_empty(), "a device with no group");
+
+        list.devices.0.insert(
+            id.clone(),
+            DeviceGroup {
+                rows: vec![row(1, "/media/a")],
+                order: vec![Choice::Row(1), DEFAULT],
+                next_number: 2,
+                ..DeviceGroup::for_device(&here)
+            },
+        );
+        let usb = DataFolderPlace::Row(row(1, "/media/a"));
+        list.note_used(&here, &usb);
+        save_data_folder_list(home.path(), &list).unwrap();
+        let read = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(read.last_used_here(&here), Some(usb));
+
+        let group = list.devices.0.get_mut(&id).unwrap();
+        group.rows.clear();
+        group.order = vec![DEFAULT];
+        save_data_folder_list(home.path(), &list).unwrap();
+        let read = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(read.last_used_here(&here), None);
+        assert!(read.last_used.is_empty());
     }
 
     #[test]

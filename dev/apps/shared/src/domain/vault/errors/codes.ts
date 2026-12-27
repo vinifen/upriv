@@ -45,6 +45,12 @@ export const VAULT_ERROR_CODES = {
    * is in recovery.
    */
   VAULT_SESSION_BROKEN: "vault_session_broken",
+  /**
+   * The folder the work was in is not there anymore: its drive went away, came
+   * back without something Upriv had written, or gave its place to another
+   * one. Core ended the vault's session with nothing more written.
+   */
+  VAULT_DRIVE_LOST: "vault_drive_lost",
   /** A group change core refuses as it is: the window reads the groups again. */
   GROUPS_INVALID: "vault_groups_invalid",
   GROUP_NOT_FOUND: "vault_group_not_found",
@@ -60,6 +66,7 @@ export const VAULT_ERROR_CODES = {
   PLAIN_NAMES_UNSUPPORTED: "plain_names_unsupported",
   PLAIN_SPACE_SHORT: "plain_space_short",
   PLAIN_FOLDER_UNWRITABLE: "plain_folder_unwritable",
+  PLAIN_FOLDER_LOST: "plain_folder_lost",
   /** Config save refused while session open / mid-close (edit-policy quiet targets). */
   CONFIG_BUSY: "vault_config_busy",
   /** The vault's `config.toml` does not parse, or a save sent settings core refuses. */
@@ -150,6 +157,7 @@ export const VAULT_ERROR_CODES = {
   STORAGE_UNCHANGED: "storage_unchanged",
   /** A plain-text `.zip` export into a folder where an interrupted one could not be identified and wiped. */
   PLAIN_EXPORT_RECOVERY_UNAVAILABLE: "plain_export_recovery_unavailable",
+  PLAIN_EXPORT_CLEANUP_FAILED: "plain_export_cleanup_failed",
   /** A path of this device under an account folder Upriv cannot determine: nothing that keeps it is written. */
   ACCOUNT_FOLDER_UNKNOWN: "account_folder_unknown",
   /** A vault export or the data-folder export chose a folder inside a `.upriv`. */
@@ -160,7 +168,7 @@ export const VAULT_ERROR_CODES = {
   EXPORT_FILE_TOO_LARGE: "export_file_too_large",
   /** Delete or pin of a backup a copy is reading (a backup export, a create from a backup). */
   BACKUP_IN_USE: "backup_in_use",
-  /** A folder list change core cannot apply as it is (a row number or a selection it does not know). */
+  /** A folder list change core cannot apply as it is (a row number or a choice it does not know). */
   FOLDER_LIST_INVALID: "folder_list_invalid",
   /** A row path this device's system cannot hold, or an empty one (`details.path`). */
   FOLDER_PATH_INVALID: "folder_path_invalid",
@@ -187,7 +195,7 @@ export const VAULT_ERROR_CODES = {
    * `details.formatVersion`). Nothing touched it.
    */
   FILE_TOO_NEW: "file_too_new",
-  /** A plain-text open with nothing selected on this device. */
+  /** A plain-text open with no unlocked folder in this device's lists. */
   UNLOCKED_FOLDER_UNSET: "unlocked_folder_unset",
   /** No choice of the unlocked folder chain can take this vault (`details.path`). */
   UNLOCKED_FOLDER_UNAVAILABLE: "unlocked_folder_unavailable",

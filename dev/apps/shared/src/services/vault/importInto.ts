@@ -1,6 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
-import { switchesMessage } from "../../domain/folder-lists";
+import { switchMessage } from "../../domain/folder-lists";
 import {
   importLeftOutCount,
   importRenamedText,
@@ -102,16 +102,10 @@ function importedIntoLine(result: ImportedInto, name: string, t: Translate): str
  * The toast an import into `vaultName` ends with: what came in and what was
  * left out, or the stop; then what its close adds (records it left as they
  * were, a backup that failed, an older backup kept for data lost on the
- * disk, or a backup folder that switched), and a storage value its unlock
- * reset.
- * `vaultNameOf` names the vaults a switch names.
+ * disk, or a backup that went to another folder), and a storage value its
+ * unlock reset.
  */
-export function importedIntoText(
-  result: ImportedInto,
-  vaultName: string,
-  t: Translate,
-  vaultNameOf: (vaultId: string) => string,
-): string {
+export function importedIntoText(result: ImportedInto, vaultName: string, t: Translate): string {
   const parts = [importedIntoLine(result, vaultName, t)];
   const { close } = result;
   if (close.persistenceSkipped) {
@@ -122,8 +116,7 @@ export function importedIntoText(
     if (close.backupKept > 0) {
       parts.push(t("toast.backup_on_lock.kept_lost_data", { name: vaultName }));
     }
-    const switched = switchesMessage(close.backupSwitches, t, vaultNameOf);
-    if (switched) parts.push(switched);
+    if (close.backupSwitched) parts.push(switchMessage(close.backupSwitched, t, vaultName));
   }
   if (result.storageReset) {
     parts.push(

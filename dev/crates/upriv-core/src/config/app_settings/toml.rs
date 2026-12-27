@@ -462,6 +462,8 @@ pub(super) fn write_settings_toml_only(root: &Path, settings: &AppSettings) -> R
 #[cfg(test)]
 mod pure_toml_tests {
     use super::*;
+    use crate::folder_list::unlocked::AppUnlockedChoice;
+    use crate::folder_list::Choice;
 
     fn parse(raw: &str) -> AppSettings {
         match parse_settings_text(raw).unwrap() {
@@ -684,7 +686,7 @@ when_encrypted = true
 
 [unlocked_folders.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
-selected = 1
+order = [1, "beside_data_folder"]
 next_number = 2
 
 [[unlocked_folders.devices.3e301fc022fc5185e12822bc2a251f64.rows]]
@@ -717,7 +719,7 @@ next_number = 1
         let raw = r#"
 [unlocked_folders.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
-selected = 4
+order = [4, "beside_data_folder"]
 next_number = 1
 
 [[unlocked_folders.devices.3e301fc022fc5185e12822bc2a251f64.rows]]
@@ -736,7 +738,8 @@ system = "linux"
         assert_eq!(group.rows.len(), 1, "a row without a path is dropped");
         assert_eq!(group.rows[0].number, 1);
         assert_eq!(group.next_number, 2);
-        assert_eq!(group.selected, Default::default());
+        let beside = Choice::Fixed(AppUnlockedChoice::BesideDataFolder);
+        assert_eq!(group.order, [Choice::Row(1), beside]);
         assert!(settings.backups.devices.0.is_empty());
     }
 

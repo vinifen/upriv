@@ -136,7 +136,7 @@ export type VaultPipelineListStatus = {
   deletingVaultIds?: readonly string[];
   /**
    * Vault whose backups a delete in the queue deletes, running or waiting.
-   * Displays `deleting_backups`.
+   * Holds conflicting actions while the row keeps its normal badge.
    */
   deletingBackupsVaultIds?: readonly string[];
   /**
@@ -154,10 +154,10 @@ export type VaultPipelineListStatus = {
 };
 
 /**
- * What the row's Stop does for its work: `ready` stops it, `final` is the
+ * What the row button does: `cancel` drops a waiting backup, `ready` stops it, `final` is the
  * step it cannot stop (Stop shows disabled), `stopping` waits for core.
  */
-export type VaultRowStop = "ready" | "final" | "stopping";
+export type VaultRowStop = "cancel" | "ready" | "final" | "stopping";
 
 /** The work behind a row's busy status. */
 export interface VaultRowWork {
@@ -252,7 +252,7 @@ export function vaultCloseNowOffered(
 }
 
 /**
- * Delete now in More options: while a delete of the vault or of its backups
+ * Delete now in More options: while a delete of the vault
  * runs and overwrites, until it was asked once; and on a delete of the
  * vault that did not finish, while the mode it goes on with overwrites. A
  * waiting delete and a `none` delete have nothing to end early.
@@ -262,10 +262,7 @@ export function vaultDeleteNowOffered(
   status: VaultDisplayStatus,
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
-  if (
-    (status === "deleting" || status === "deleting_backups") &&
-    pipeline.overwritingDeleteVaultIds?.includes(row.id)
-  ) {
+  if (status === "deleting" && pipeline.overwritingDeleteVaultIds?.includes(row.id)) {
     return true;
   }
   return (

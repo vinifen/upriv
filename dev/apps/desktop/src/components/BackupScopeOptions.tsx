@@ -25,8 +25,15 @@ export function BackupScopeOptions({
 }) {
   const { t } = useTranslation();
   const groupName = useId();
-  const { selected, toggle, refresh, option, details, labels, expanded, expand, empty } =
-    useBackupScopeOptions(useBackupService().preview, target, whole, scope, onChange, t, onBlocked);
+  const { selected, toggle, refresh, option, details, labels, empty } = useBackupScopeOptions(
+    useBackupService().preview,
+    target,
+    whole,
+    scope,
+    onChange,
+    t,
+    onBlocked,
+  );
   return (
     <SettingsField label={t("modal.backup.title")}>
       <div role="radiogroup" aria-label={t("modal.backup.title")} className="grid gap-2">
@@ -43,7 +50,7 @@ export function BackupScopeOptions({
               title={labels[value]}
               description={details(value)}
               footer={
-                shown && (shown.retry || shown.expandLabel) ? (
+                shown ? (
                   <div className="grid gap-2">
                     {shown.partial ? (
                       <SwitchRow
@@ -52,28 +59,13 @@ export function BackupScopeOptions({
                         onChange={toggle}
                       />
                     ) : null}
-                    {shown.retry ? (
-                      <Button type="button" variant="secondary" onClick={refresh}>
-                        {t("action.retry")}
-                      </Button>
-                    ) : null}
-                    {shown.expandLabel ? (
-                      <Button type="button" variant="ghost" onClick={() => expand(!expanded)}>
-                        {shown.expandLabel}
-                      </Button>
-                    ) : null}
-                    {shown.lines ? (
-                      <p className="whitespace-pre-line break-all text-xs">
-                        {shown.lines.join("\n")}
-                      </p>
-                    ) : null}
+                    <Button type="button" variant="secondary" onClick={refresh}>
+                      {t("action.retry")}
+                    </Button>
                   </div>
                 ) : undefined
               }
-              onSelect={() => {
-                onChange(value);
-                expand(false);
-              }}
+              onSelect={() => onChange(value)}
             />
           );
         })}

@@ -3,8 +3,8 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useBackupExportStep, type BackupExportFolder } from "@upriv/shared/react";
 
-const KEY = "20260101000000-notes.zip";
-const OTHER = "saves/20260102000000-notes.zip";
+const KEY = "data/rotating/20260101000000-notes.zip";
+const OTHER = "data/saves/20260102000000-notes.zip";
 const LISTED = [KEY, OTHER];
 
 function fieldWith(path: string, picking = false): BackupExportFolder {

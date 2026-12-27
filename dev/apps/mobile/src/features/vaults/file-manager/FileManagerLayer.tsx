@@ -7,7 +7,6 @@ import {
   type VaultListItem,
 } from "@upriv/shared";
 import { useFileManagerSelector, useFileManagerShell } from "@upriv/shared/react";
-import { JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useLogService } from "@/platform/services";
 import { ImageFullscreenProvider } from "./editor/image/ImageFullscreen";
@@ -28,15 +27,11 @@ export const FileManagerLayer = memo(function FileManagerLayer({
 }) {
   const { t } = useTranslation();
   const logService = useLogService();
-  const { getEntry, getState, minimize, maximize, dismiss, dispatchWorkspace, cancelImports } =
-    useFileManager();
+  const { getEntry, getState, minimize, maximize, dismiss, dispatchWorkspace } = useFileManager();
   const { entries, maximizedVaultId, focusedVaultId } = useFileManagerShell();
   const maximizedEntry = entries.find((entry) => entry.vaultId === maximizedVaultId) ?? null;
   const suspendMinimize = useFileManagerSelector((state) =>
     Boolean(maximizedVaultId && state.entries[maximizedVaultId]?.workspace.unsavedPrompt),
-  );
-  const importing = useFileManagerSelector((state) =>
-    Boolean(maximizedVaultId && state.entries[maximizedVaultId]?.importInFlight),
   );
 
   const requestDismiss = useCallback(
@@ -87,19 +82,6 @@ export const FileManagerLayer = memo(function FileManagerLayer({
           keepMounted
           title={maximizedEntry ? t("modal.file_manager.title") : ""}
           contextTitle={maximizedEntry?.displayName}
-          titleAccessory={
-            importing && maximizedEntry ? (
-              <JobStopButton
-                key={maximizedEntry.vaultId}
-                stoppingSince={null}
-                stoppable
-                size="xs"
-                hitSlop={6}
-                label={t("modal.file_manager.action.stop_import")}
-                onStop={() => cancelImports(maximizedEntry.vaultId)}
-              />
-            ) : null
-          }
           suspendMinimize={suspendMinimize}
           onMinimize={() => {
             if (!maximizedEntry || suspendMinimize) return;

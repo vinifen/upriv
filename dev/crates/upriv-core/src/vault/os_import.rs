@@ -2160,16 +2160,10 @@ mode = "encrypted"
         )
         .unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
-        let backups = root.backups_dir("notes").unwrap();
-        let zip_count = backups.read_dir().map_or(0, |entries| {
-            entries
-                .flatten()
-                .filter(|entry| {
-                    entry.path().extension().and_then(|ext| ext.to_str()) == Some("zip")
-                })
-                .count()
-        });
-        assert_eq!(zip_count, 0, "creating a vault must not snapshot it");
+        assert!(
+            !root.backups_dir("notes").unwrap().host_exists(),
+            "creating a vault must not snapshot it"
+        );
 
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(

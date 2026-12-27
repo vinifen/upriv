@@ -16,8 +16,12 @@ import {
   NO_LISTS_SAVED,
   ORDINARY_FILES,
   runTimedPipeline,
+  APP_BACKUP_LIST,
+  APP_UNLOCKED_LIST,
   DATA_FOLDER_LIST,
   DEFAULT_KDF_COST,
+  VAULT_BACKUP_LIST,
+  VAULT_UNLOCKED_LIST,
   removeRow,
   displayNameToVaultId,
   normalizeStoredName,
@@ -156,7 +160,7 @@ function mockBackup(
   saved = false,
 ): VaultBackupEntry {
   const fileName = `${stamp}-${vaultId}.zip`;
-  const place = saved ? `saves/${fileName}` : fileName;
+  const place = `${saved ? "saves" : "rotating"}/${fileName}`;
   return {
     key: `data/${place}`,
     stamp,
@@ -250,6 +254,7 @@ function appendMockLogEvent(event: string, level: "INFO" | "WARN" | "ERROR" = "I
  * Paths use `content://upriv.mock/...` stubs (SAF-shaped), not desktop FS paths.
  */
 export function createMobileMockServices(): AppServices {
+  const sessionPicks = new Map<string, import("@upriv/shared").SessionPick>();
   const extraCreatedVaults: VaultListItem[] = [];
 
   async function mockRename(vaultId: string, displayName: string): Promise<VaultRenameResult> {
@@ -406,6 +411,7 @@ export function createMobileMockServices(): AppServices {
               ? applyMockListChanges(
                   saved.unlocked_folder.devices,
                   lists.unlockedFolder,
+                  VAULT_UNLOCKED_LIST,
                   MOCK_DEVICE,
                 )
               : saved.unlocked_folder.devices,
@@ -413,7 +419,12 @@ export function createMobileMockServices(): AppServices {
           backup: {
             ...config.backup,
             devices: lists
-              ? applyMockListChanges(saved.backup.devices, lists.backup, MOCK_DEVICE)
+              ? applyMockListChanges(
+                  saved.backup.devices,
+                  lists.backup,
+                  VAULT_BACKUP_LIST,
+                  MOCK_DEVICE,
+                )
               : saved.backup.devices,
           },
         });
@@ -450,6 +461,10 @@ export function createMobileMockServices(): AppServices {
       async exportCapabilities() {
         return { sevenZip: true };
       },
+      // The sample vaults live in memory: no drive holds them.
+      async endedSessions() {
+        return [];
+      },
       async sweepUnfinished() {
         return { needsReview: false, removedVaults: [], unconfirmedBackups: [] };
       },
@@ -479,6 +494,8 @@ export function createMobileMockServices(): AppServices {
             status: "found",
             rootPath: explicit,
             source: "explicit",
+            switch: null,
+            awaiting: false,
             fileNotices: [],
             tooNew: [],
           };
@@ -496,6 +513,8 @@ export function createMobileMockServices(): AppServices {
           status: "found",
           rootPath: MOCK_DATA_FOLDER_URI,
           source: "default",
+          switch: null,
+          awaiting: false,
           fileNotices: [],
           tooNew: [],
         };
@@ -504,6 +523,7 @@ export function createMobileMockServices(): AppServices {
       async list() {
         return {
           groups: cloneJson(dataFolderGroups),
+          inUse: dataFolderConfigured ? "default" : null,
           defaultFolder: null,
           explicit: null,
         };
@@ -522,20 +542,36 @@ export function createMobileMockServices(): AppServices {
         return {
           state: "ok",
           content: path === null && dataFolderConfigured ? "valid" : "empty",
+          foundAt: null,
           details: null,
         };
       },
 
       async apply(request) {
-        dataFolderGroups = applyMockListChanges(dataFolderGroups, request.changes, MOCK_DEVICE);
+        dataFolderGroups = applyMockListChanges(
+          dataFolderGroups,
+          request.changes,
+          DATA_FOLDER_LIST,
+          MOCK_DEVICE,
+        );
         const switched = !dataFolderConfigured;
         dataFolderConfigured = true;
         settingsOnDisk = true;
-        return { rootPath: MOCK_DATA_FOLDER_URI, source: "default", switched, ended: [] };
+        return {
+          rootPath: MOCK_DATA_FOLDER_URI,
+          source: "default",
+          switched,
+          firstAway: null,
+          ended: [],
+        };
       },
 
       async search() {
-        return { found: false, switch: null, ended: [] };
+        return { found: null, switch: null, ended: [] };
+      },
+
+      async returned() {
+        return { choice: null, waiting: false };
       },
 
       async deleteProbe(row) {
@@ -597,11 +633,19 @@ export function createMobileMockServices(): AppServices {
     },
 
     folderLists: {
+      async session(list, vault, set) {
+        const key = JSON.stringify([list, vault]);
+        if (set) {
+          if (set.choice === set.order[0]) sessionPicks.delete(key);
+          else sessionPicks.set(key, set);
+        }
+        return sessionPicks.get(key) ?? null;
+      },
       async status() {
-        return { state: "ok", details: null };
+        return { state: "ok", foundAt: null, details: null };
       },
       async unlockedFolderInfo() {
-        return { choice: { kind: "nothing" }, path: null, mounted: false };
+        return { choice: { kind: "fixed", choice: "inherit" }, path: null, mounted: false };
       },
     },
 
@@ -626,14 +670,14 @@ export function createMobileMockServices(): AppServices {
           if (feature === "backups")
             runtimeSettings.backups.devices[id] ??= {
               system: "android",
-              selected: "default_path",
+              order: ["default_path"],
               next_number: 1,
               rows: [],
             };
           else
             runtimeSettings.unlocked_folders.devices[id] ??= {
               system: "android",
-              selected: "beside_data_folder",
+              order: [],
               next_number: 1,
               rows: [],
             };
@@ -668,13 +712,19 @@ export function createMobileMockServices(): AppServices {
               ? applyMockListChanges(
                   runtimeSettings.unlocked_folders.devices,
                   lists.unlockedFolders,
+                  APP_UNLOCKED_LIST,
                   MOCK_DEVICE,
                 )
               : runtimeSettings.unlocked_folders.devices,
           },
           backups: {
             devices: lists
-              ? applyMockListChanges(runtimeSettings.backups.devices, lists.backups, MOCK_DEVICE)
+              ? applyMockListChanges(
+                  runtimeSettings.backups.devices,
+                  lists.backups,
+                  APP_BACKUP_LIST,
+                  MOCK_DEVICE,
+                )
               : runtimeSettings.backups.devices,
           },
         };
@@ -730,7 +780,7 @@ export function createMobileMockServices(): AppServices {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, "");
         const entry = mockBackup(vaultId, stamp, 128_000, true);
         MOCK_BACKUPS[vaultId] = [entry, ...(MOCK_BACKUPS[vaultId] ?? [])];
-        return { backup: { ...entry }, switches: [], outsideBackups: false };
+        return { backup: { ...entry }, switched: null, outsideBackups: false };
       },
       async exportTo(vaultId, keys, destDir) {
         const chosen = (MOCK_BACKUPS[vaultId] ?? []).filter((entry) => keys.includes(entry.key));
@@ -784,7 +834,7 @@ export function createMobileMockServices(): AppServices {
           }
         });
         return {
-          switches: [],
+          switched: null,
           storageReset: null,
           importKept: false,
           unlockedFolderConfirm: null,

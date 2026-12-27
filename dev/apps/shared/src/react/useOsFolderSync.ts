@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { isRpcError, VAULT_ERROR_CODES } from "../domain";
+import { isVaultSessionGone } from "../domain";
 import { scheduleInterval } from "./schedule";
 
 /** How often an open vault with an unlocked folder checks its core tree revision. */
@@ -25,8 +25,8 @@ export interface UseOsFolderSyncOptions {
  * unlocked folder by polling `vault_fs_tree_revision` (a single RAM integer in
  * core) while visible and checking immediately when the window regains focus.
  *
- * Skips overlapping checks, pauses while hidden, and stops cleanly when core
- * reports `VAULT_NOT_OPEN`.
+ * Skips overlapping checks, pauses while hidden, and stops once core holds no
+ * session of the vault.
  */
 export function useOsFolderSync({
   enabled,
@@ -59,7 +59,7 @@ export function useOsFolderSync({
         },
         (error: unknown) => {
           inFlight = false;
-          if (isRpcError(error) && error.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN) {
+          if (isVaultSessionGone(error)) {
             stopPoll();
           }
         },

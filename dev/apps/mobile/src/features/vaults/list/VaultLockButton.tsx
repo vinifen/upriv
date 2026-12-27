@@ -53,6 +53,7 @@ function roleCopy(
       return armed
         ? { icon: "lock", label: "action.confirm_lock", hint: "action.press_again_to_lock" }
         : { icon: "lock", label: "action.lock", hint: null };
+    case "unlock_disabled":
     case "unlock":
       return { icon: "lock-open", label: "action.unlock", hint: null };
     case "continue_delete":
@@ -66,7 +67,7 @@ function roleCopy(
 
 /**
  * The row's open/close button. While the row's work can stop it is Stop, in
- * the same place, Cancel while a delete of the vault or of its backups waits,
+ * the same place, Cancel while a delete of the vault waits,
  * Continue on a delete that did not finish, and Needs a newer Upriv, inert,
  * on a row a newer Upriv's file holds. A tap goes through the row's
  * arming, so it may wait for a second tap (System settings); armed, it turns
@@ -92,6 +93,7 @@ export function VaultLockButton({
   const copy = roleCopy(role, armed, statusLabelKey);
   const resumeOpenCredential = role === "busy" && resumeUnlock;
   const inert =
+    role === "unlock_disabled" ||
     role === "stop_final" ||
     role === "stopping" ||
     role === "too_new" ||

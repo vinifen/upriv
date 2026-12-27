@@ -7,12 +7,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
+use crate::folder_list::backup_dirs::zips_dir;
 use crate::host_fs::HostFsQuery;
 use crate::paths::DataFolder;
 use crate::session::Job;
 
 use super::archive_import::SizedEntry;
-use super::backup::{holds_backup_of, SAVES_DIR};
+use super::backup::holds_backup_of;
 use super::unfinished::creating_marker_path;
 use super::vault_source::{SourceFile, VaultFiles, VaultSource};
 use super::zip_io::{copy_through, PacedFile, ZIP_COPY_BUFFER};
@@ -74,7 +75,7 @@ fn numbered_name(stem: &str, number: u32) -> String {
 /// Resolve names before saving external folder references. Reserve the
 /// other staged names too, so a rename never displaces another import.
 pub(super) fn prepare_external_saves(staging: &Path, target: &Path) -> Result<Vec<String>> {
-    let saves = target.join(SAVES_DIR);
+    let saves = zips_dir(target, true);
     let mut names = CarriedNames::new();
     if real_directory(&saves)? {
         for entry in crate::host_fs::read_dir(&saves)? {
@@ -83,7 +84,7 @@ pub(super) fn prepare_external_saves(staging: &Path, target: &Path) -> Result<Ve
                 .insert(entry?.file_name().to_string_lossy().to_lowercase());
         }
     }
-    let dir = staging.join(SAVES_DIR);
+    let dir = zips_dir(staging, true);
     let mut files = Vec::new();
     let mut conflicts = Vec::new();
     for entry in crate::host_fs::read_dir(&dir)? {
@@ -186,22 +187,25 @@ pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path
         return false;
     };
     let Some(first) = record.backups_written.first() else {
-        return record.backup_folder_id.is_none();
+        return record.backup_folders.is_empty();
     };
     // All saves of one import share a destination. Never probe another
     // location just because a persistence record names it.
-    let target = super::backup_folder::targets(root, id, vault).selected;
     let recorded = record
         .folder(&first.folder)
         .and_then(|folder| folder.candidate());
-    if target.is_default_path()
-        || recorded.as_ref() != Some(&target.dir)
-        || super::backup::check_backup_dirs(&target.dir).is_err()
-    {
+    let Some(target) = super::backup_folder::targets(root, id, vault)
+        .into_iter()
+        .filter(|target| !target.is_default_path())
+        .find(|target| recorded.as_ref() == Some(&target.dir))
+    else {
+        return false;
+    };
+    if super::backup::check_backup_dirs(&target.dir).is_err() {
         return false;
     }
     let store = vault.join(crate::paths::STORE_DIR_NAME);
-    let saves = target.dir.join(SAVES_DIR);
+    let saves = zips_dir(&target.dir, true);
     record.backups_written.iter().all(|zip| {
         let path = saves.join(&zip.name);
         zip.folder == first.folder
@@ -214,9 +218,12 @@ pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path
 pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result<()> {
     let dir = root.vault_dir(id)?;
     if dir.join("config.toml").host_is_file() {
-        let target = super::backup_folder::targets(root, id, &dir).selected;
-        if !target.is_default_path() {
-            super::backup::check_backup_dirs(&target.dir)?;
+        let targets = super::backup_folder::targets(root, id, &dir);
+        for target in targets.iter().filter(|target| !target.is_default_path()) {
+            // An import stages nothing behind a link.
+            if super::backup::check_backup_dirs(&target.dir).is_err() {
+                continue;
+            }
             let staging = target.dir.join(format!(".{id}.importing"));
             if real_directory(&target.dir)? && owned(&staging, token)? {
                 if let Some(record) = super::persistence::load_vault_persistence_readonly(&dir)? {
@@ -278,7 +285,7 @@ pub(super) fn stage_carried_backups<S: VaultSource>(
     if make_staging(staging, token).is_err() {
         return Ok(0);
     }
-    let saves = staging.join(SAVES_DIR);
+    let saves = zips_dir(staging, true);
     let mut left = files.backups_max;
     let mut staged = 0usize;
     for backup in &files.backups {
@@ -312,7 +319,7 @@ fn make_staging(staging: &Path, token: &str) -> Result<()> {
         let mut file = crate::paths::open_nofollow(&marker, crate::paths::NofollowMode::CreateNew)?;
         file.write_all(token.as_bytes())?;
         file.sync_all()?;
-        crate::host_fs::create_dir_private(staging.join(SAVES_DIR))?;
+        crate::host_fs::create_dir_private(zips_dir(staging, true))?;
         Ok(())
     })();
     if made.is_err() {
@@ -347,11 +354,11 @@ fn copy_backup<S: VaultSource>(
     copied.map(|()| holds)
 }
 
-/// Move what `staging` holds into the vault's backup folder `target`: the
-/// whole folder at once when `target` is not there yet, else each zip into
-/// it (`saves/` for a save) under its name or, when that is taken, the next
-/// free number (`<stem>_2.zip`). Nothing is replaced. `staging` goes once
-/// empty.
+/// Move the saves `staging` holds into the vault's backup folder `target`:
+/// the whole folder at once when `target` is not there yet, else each zip
+/// into its `saves/` under its name or, when that is taken, the next free
+/// number (`<stem>_2.zip`). Nothing is replaced. `staging` goes once they are
+/// in.
 fn place_staged_backups(staging: &Path, target: &Path) -> Result<()> {
     merge_or_move(staging, target, |dir| crate::host_fs::remove_dir_all(dir))
 }
@@ -362,7 +369,7 @@ fn merge_or_move(
     remove_empty: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<()> {
     let mut moved_files = Vec::new();
-    let mut made_saves = None;
+    let mut made_saves = false;
     if !real_directory(staging)? {
         return Ok(());
     }
@@ -370,46 +377,36 @@ fn merge_or_move(
         crate::host_fs::rename_no_replace(staging, target)?;
         return Ok(());
     }
+    let (from_dir, to_dir) = (zips_dir(staging, true), zips_dir(target, true));
     let moved = (|| -> Result<()> {
-        for saved in [false, true] {
-            let (from_dir, to_dir) = if saved {
-                (staging.join(SAVES_DIR), target.join(SAVES_DIR))
-            } else {
-                (staging.to_path_buf(), target.to_path_buf())
-            };
-            if !real_directory(&from_dir)? {
+        if !real_directory(&from_dir)? {
+            return Ok(remove_empty(staging)?);
+        }
+        if !real_directory(&to_dir)? {
+            crate::host_fs::create_dir_private(&to_dir)?;
+            made_saves = true;
+        }
+        for entry in crate::host_fs::read_dir(&from_dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.host_is_file() {
                 continue;
             }
-            if saved && !real_directory(&to_dir)? {
-                crate::host_fs::create_dir_private(&to_dir)?;
-                made_saves = Some(to_dir.clone());
-            }
-            for entry in crate::host_fs::read_dir(&from_dir)? {
-                let entry = entry?;
-                if !entry.file_type()?.host_is_file() {
-                    continue;
-                }
-                let Some(file) = entry.file_name().to_str().map(str::to_string) else {
-                    continue;
-                };
-                if entry.path() == creating_marker_path(staging) {
-                    continue;
-                }
-                let from = entry.path();
-                let to = if staging.parent() == Some(target) {
-                    // The external record already names this file. A concurrent
-                    // writer must cause rollback, never a second rename.
-                    let to = to_dir.join(file);
-                    crate::host_fs::rename_no_replace(&from, &to)?;
-                    to
-                } else {
-                    move_free(&from, &to_dir, &file)?
-                };
-                moved_files.push((from, to));
-            }
+            let Some(file) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let from = entry.path();
+            let to = if staging.parent() == Some(target) {
+                // The external record already names this file. A concurrent
+                // writer must cause rollback, never a second rename.
+                let to = to_dir.join(file);
+                crate::host_fs::rename_no_replace(&from, &to)?;
+                to
+            } else {
+                move_free(&from, &to_dir, &file)?
+            };
+            moved_files.push((from, to));
         }
-        remove_empty(staging)?;
-        Ok(())
+        Ok(remove_empty(staging)?)
     })();
     if let Err(error) = moved {
         // Recovery may retry this merge. Move the files back rather than
@@ -417,8 +414,8 @@ fn merge_or_move(
         for (from, to) in moved_files {
             let _ = crate::host_fs::rename_no_replace(to, from);
         }
-        if let Some(dir) = made_saves {
-            let _ = crate::host_fs::remove_dir(dir);
+        if made_saves {
+            let _ = crate::host_fs::remove_dir(&to_dir);
         }
         return Err(error);
     }
@@ -691,21 +688,22 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let staging = tmp.path().join(".copy.importing");
         let target = tmp.path().join("copy");
-        for dir in [&staging, &target] {
-            std::fs::create_dir(dir).unwrap();
+        let (brought, saves) = (staging.join("saves"), target.join("saves"));
+        for dir in [&brought, &saves] {
+            std::fs::create_dir_all(dir).unwrap();
         }
-        std::fs::write(target.join("a.zip"), b"original").unwrap();
-        std::fs::write(staging.join("a.zip"), b"new").unwrap();
+        std::fs::write(saves.join("a.zip"), b"original").unwrap();
+        std::fs::write(brought.join("a.zip"), b"new").unwrap();
         let result = merge_or_move(&staging, &target, |_| {
-            assert!(target.join("a_2.zip").is_file());
+            assert!(saves.join("a_2.zip").is_file());
             Err(std::io::ErrorKind::PermissionDenied.into())
         });
         assert!(result.is_err());
-        assert_eq!(std::fs::read(target.join("a.zip")).unwrap(), b"original");
-        assert!(!target.join("a_2.zip").exists());
-        assert_eq!(std::fs::read(staging.join("a.zip")).unwrap(), b"new");
+        assert_eq!(std::fs::read(saves.join("a.zip")).unwrap(), b"original");
+        assert!(!saves.join("a_2.zip").exists());
+        assert_eq!(std::fs::read(brought.join("a.zip")).unwrap(), b"new");
         place_staged_backups(&staging, &target).unwrap();
-        assert_eq!(std::fs::read(target.join("a_2.zip")).unwrap(), b"new");
+        assert_eq!(std::fs::read(saves.join("a_2.zip")).unwrap(), b"new");
     }
 
     #[test]
@@ -713,24 +711,40 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let staging = tmp.path().join(".copy.importing");
         let target = tmp.path().join("copy");
-        crate::host_fs::create_dir_all_private(staging.join(SAVES_DIR)).unwrap();
-        crate::host_fs::write(staging.join("a.zip"), b"brought").unwrap();
-        crate::host_fs::write(staging.join(SAVES_DIR).join("b.zip"), b"brought save").unwrap();
-        crate::host_fs::create_dir_all_private(&target).unwrap();
-        crate::host_fs::write(target.join("a.zip"), b"already here").unwrap();
+        let (brought, saves) = (staging.join("saves"), target.join("saves"));
+        for dir in [&brought, &saves] {
+            crate::host_fs::create_dir_all_private(dir).unwrap();
+        }
+        crate::host_fs::write(brought.join("a.zip"), b"brought").unwrap();
+        crate::host_fs::write(brought.join("b.zip"), b"another").unwrap();
+        crate::host_fs::write(saves.join("a.zip"), b"already here").unwrap();
+
+        place_staged_backups(&staging, &target).unwrap();
+        let read = |name: &str| crate::host_fs::read(saves.join(name)).unwrap();
+        assert_eq!(read("a.zip"), b"already here");
+        assert_eq!(read("a_2.zip"), b"brought");
+        assert_eq!(read("b.zip"), b"another");
+        assert!(!staging.host_exists());
+    }
+
+    #[test]
+    fn staged_backups_go_beside_the_zips_that_rotate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let staging = tmp.path().join(".copy.importing");
+        let target = tmp.path().join("copy");
+        crate::host_fs::create_dir_all_private(staging.join("saves")).unwrap();
+        crate::host_fs::write(staging.join("saves/a.zip"), b"brought").unwrap();
+        crate::host_fs::create_dir_all_private(target.join("rotating")).unwrap();
+        crate::host_fs::write(target.join("rotating/a.zip"), b"a close's").unwrap();
 
         place_staged_backups(&staging, &target).unwrap();
         assert_eq!(
-            crate::host_fs::read(target.join("a.zip")).unwrap(),
-            b"already here"
-        );
-        assert_eq!(
-            crate::host_fs::read(target.join("a_2.zip")).unwrap(),
+            crate::host_fs::read(target.join("saves/a.zip")).unwrap(),
             b"brought"
         );
         assert_eq!(
-            crate::host_fs::read(target.join(SAVES_DIR).join("b.zip")).unwrap(),
-            b"brought save"
+            crate::host_fs::read(target.join("rotating/a.zip")).unwrap(),
+            b"a close's"
         );
         assert!(!staging.host_exists());
     }
@@ -740,13 +754,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let staging = tmp.path().join(".copy.importing");
         let target = tmp.path().join("copy");
-        crate::host_fs::create_dir_all_private(&staging).unwrap();
-        crate::host_fs::write(staging.join("a.zip"), b"brought").unwrap();
-        place_staged_backups(&staging, &target).unwrap();
-        assert!(target.join("a.zip").host_is_file());
-        assert!(!staging.host_exists());
-        place_staged_backups(&staging, &target).unwrap();
-        assert!(target.join("a.zip").host_is_file());
+        crate::host_fs::create_dir_all_private(staging.join("saves")).unwrap();
+        crate::host_fs::write(staging.join("saves/a.zip"), b"brought").unwrap();
+        for _ in 0..2 {
+            place_staged_backups(&staging, &target).unwrap();
+            assert!(target.join("saves/a.zip").host_is_file());
+            assert!(!staging.host_exists());
+        }
     }
 
     #[test]

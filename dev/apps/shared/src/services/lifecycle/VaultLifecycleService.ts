@@ -1,5 +1,5 @@
 import {
-  parseSwitches,
+  parseSwitch,
   type AttachAnswer,
   type AttachDecision,
   type FolderSwitch,
@@ -27,12 +27,14 @@ export type BackupFailureReason = "disk_full" | "permission" | "other";
 
 /**
  * Why a close backed up files that did not change since this device's last
- * backup, or its first open of the vault: the store was rewritten (a password
- * change, an Unlock effort change, a rebuild), the last zip is in another folder
- * than the one in use, it is no longer in its folder, or this device has
- * written none yet.
+ * backup, or its first open of the vault. No backup in the folder in use holds
+ * the vault as it is: the store was rewritten (a password change, an Unlock
+ * effort change, a rebuild), the zips that hold it are in another folder, the
+ * ones that held it are gone or hold parts of its files damaged that read
+ * again, or this device has written none yet.
  */
-export type CloseBackupReason = "rewritten" | "moved" | "missing" | "first";
+const CLOSE_BACKUP_REASONS = ["rewritten", "moved", "missing", "incomplete", "first"] as const;
+export type CloseBackupReason = (typeof CLOSE_BACKUP_REASONS)[number];
 
 /**
  * Why a close left the vault's records as they were and wrote no backup: a
@@ -45,11 +47,11 @@ export interface CloseVaultOutcome {
   backupStopped?: boolean;
   /** Why the close backup was not written. Null when it succeeded or was skipped. */
   backupFailure: BackupFailureReason | null;
-  /** The backup folder selections this close's backup switched because a folder failed. */
-  backupSwitches: FolderSwitch[];
+  /** The close's zip went to another folder than the last one. */
+  backupSwitched: FolderSwitch | null;
   /** Why unchanged files got a zip; null for changed files, or no zip. */
   backupReason: CloseBackupReason | null;
-  /** The folder the close's zip went to; null when it wrote none. */
+  /** The backup folder that took the close's zip; null when it wrote none. */
   backupFolder: string | null;
   /**
    * Older backups the close's rotation kept as saves instead of deleting
@@ -74,10 +76,7 @@ function parseBackupFailure(value: unknown): BackupFailureReason | null {
 }
 
 function parseCloseBackupReason(value: unknown): CloseBackupReason | null {
-  if (value === "rewritten" || value === "moved" || value === "missing" || value === "first") {
-    return value;
-  }
-  return null;
+  return CLOSE_BACKUP_REASONS.find((reason) => reason === value) ?? null;
 }
 
 /** `vault_close`'s answer. Anything unexpected reads as a close with nothing to report. */
@@ -86,7 +85,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupFailed?: unknown;
     backupStopped?: unknown;
     backupFailure?: unknown;
-    backupSwitches?: unknown;
+    backupSwitched?: unknown;
     backupReason?: unknown;
     backupFolder?: unknown;
     backupKept?: unknown;
@@ -99,7 +98,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupFailed,
     ...(body.backupStopped === true ? { backupStopped: true } : {}),
     backupFailure: backupFailed ? (parseBackupFailure(body.backupFailure) ?? "other") : null,
-    backupSwitches: parseSwitches(body.backupSwitches),
+    backupSwitched: parseSwitch(body.backupSwitched),
     backupReason: parseCloseBackupReason(body.backupReason),
     backupFolder: typeof body.backupFolder === "string" ? body.backupFolder : null,
     backupKept:
@@ -133,6 +132,7 @@ export function closeBackupReasonToastKey(
   | "toast.backup_on_lock.rewritten"
   | "toast.backup_on_lock.moved"
   | "toast.backup_on_lock.missing"
+  | "toast.backup_on_lock.incomplete"
   | "toast.backup_on_lock.first" {
   return `toast.backup_on_lock.${reason}`;
 }
@@ -159,8 +159,8 @@ export interface VaultLifecycleService {
   /**
    * Unlock as the job `job`. A stop rejects with `job_stopped` and leaves the
    * vault closed (a plaintext folder already being filled is wiped). Resolves
-   * with the unlocked folder selections a plain-text open switched, and
-   * whether the open reset the vault's storage value.
+   * with the unlocked folder a plain-text open used when it is not the one
+   * of last time, and whether the open reset the vault's storage value.
    */
   runOpeningPipeline(
     vaultId: string,

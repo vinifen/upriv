@@ -6,7 +6,6 @@ import { normalizeStoredName } from "../format/storedName";
 import { isWindowsReservedName } from "../format/windowsReserved";
 import type { JobProgress, JobProgressCopy } from "../jobs/progress";
 import { isLifecyclePasswordPresent } from "../vault-create/validate";
-import { isContentUri } from "../folder-lists";
 import { exportFolderIssue, type ExportFolderIssue } from "../export-folder";
 import { PASSWORD_WEAKNESS_I18N_KEYS, type PasswordWeakness } from "../password-weakness";
 
@@ -35,8 +34,8 @@ export interface VaultExportInclude {
   /** The vault's settings (`config.toml`). */
   settings: boolean;
   /**
-   * A store zip carries backups from the selected folders,
-   * as they are, beside its vault folder. Read only on a store zip.
+   * The backups a store zip carries, as they are, beside its vault folder.
+   * Read only on a store zip.
    */
   backups: "none" | "in_use" | "all" | "available_in_use" | "available_all";
 }
@@ -183,15 +182,6 @@ export function sevenZipNewPasswordPending(
   if (!isLifecyclePasswordPresent(fields.password)) return "archive_password";
   if (fields.confirm !== fields.password) return "archive_confirm";
   return null;
-}
-
-/**
- * Whether an export with no encryption (a plain-text `.zip`, a `.7z` with no
- * password) can go into `folder`. Android's picker only returns a
- * storage-access tree, which lacks durable file identity.
- */
-export function unencryptedDestinationAvailable(folder: string, treePicker: boolean): boolean {
-  return folder.trim() ? !isContentUri(folder.trim()) : !treePicker;
 }
 
 /** The step the chosen export option still needs, first one first. */

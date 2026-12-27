@@ -51,7 +51,7 @@ use crate::session::Job;
 use crate::store::{
     blob_path, chunk_layout, layout_ranges, move_into_waiting, newest_record, read_record,
     recorded_ranges, remove_empty_unclaimed, unclaimed_blob_id, unclaimed_dir, BlobLayout, Keyring,
-    ReleasedBlob, StagedBlobs, VaultIndex,
+    ReleasedBlob, StagedBlobs, StoreAnchor, VaultIndex,
 };
 
 use super::erase::{DeleteMode, Eraser, Then};
@@ -66,9 +66,10 @@ pub(crate) fn overwrite_mode(vault_dir: &Path) -> DeleteMode {
 /// by `mode`, as the module documentation says: a blob of `data/` by its
 /// file id, one of `unclaimed/` by its name. `keys` reads the records of a blob no
 /// sealed layout describes. The job's stop, and a close of this vault told to
-/// hurry, end the strips where they are.
+/// hurry, end the strips where they are. Nothing is taken out of a store that
+/// is no longer the one `anchor` holds.
 pub(crate) fn take_out_released(
-    store_dir: &Path,
+    anchor: &StoreAnchor,
     index: &mut VaultIndex,
     keys: &Keyring,
     mode: DeleteMode,
@@ -78,6 +79,7 @@ pub(crate) fn take_out_released(
     if entries.is_empty() {
         return;
     }
+    let store_dir = anchor.store();
     let items: Vec<Item> = entries
         .into_iter()
         .filter_map(|entry| Item::of(store_dir, entry))
@@ -89,7 +91,7 @@ pub(crate) fn take_out_released(
             .filter(|item| !item.unclaimed)
             .filter_map(|item| item.path.parent().map(Path::to_path_buf)),
     );
-    let ends = take_out(store_dir, keys, mode, job, items);
+    let ends = take_out(anchor, keys, mode, job, items);
     let vault_id = vault_id_of(store_dir);
     log_count(&vault_id, "vault_released_kept", ends.stayed.len());
     log_count(&vault_id, "vault_released_unflushed", ends.unsure.len());
@@ -111,13 +113,14 @@ fn is_symlink(path: &Path) -> bool {
 /// hold is skipped. Nothing is sealed: a record whose file is gone is dropped
 /// by the next unlock.
 pub(crate) fn delete_unclaimed(
-    store_dir: &Path,
+    anchor: &StoreAnchor,
     index: &mut VaultIndex,
     keys: &Keyring,
     names: &[String],
     mode: DeleteMode,
     job: &Job,
 ) -> Result<()> {
+    let store_dir = anchor.store();
     let unclaimed = unclaimed_dir(store_dir);
     if is_symlink(&unclaimed) {
         return Err(UprivError::VaultStoreInvalid {
@@ -136,7 +139,7 @@ pub(crate) fn delete_unclaimed(
             Item::of(store_dir, entry)
         })
         .collect();
-    let ends = take_out(store_dir, keys, mode, job, items);
+    let ends = take_out(anchor, keys, mode, job, items);
     index
         .unclaimed
         .retain(|entry| !ends.gone.contains(&entry.name));
@@ -215,7 +218,7 @@ impl Ends {
 }
 
 fn take_out(
-    store_dir: &Path,
+    anchor: &StoreAnchor,
     keys: &Keyring,
     mode: DeleteMode,
     job: &Job,
@@ -225,14 +228,15 @@ fn take_out(
     if items.is_empty() {
         return ends;
     }
+    let store_dir = anchor.store();
     if let Some(vault_dir) = store_dir.parent() {
         job.follow_close_of(vault_dir);
     }
     let unclaimed = items.iter().any(|item| item.unclaimed);
     if mode.overwrites() {
-        strip(store_dir, keys, mode, job, items, &mut ends);
+        strip(anchor, keys, mode, job, items, &mut ends);
     } else {
-        remove(items, &mut ends);
+        remove(anchor, items, &mut ends);
     }
     if unclaimed {
         remove_empty_unclaimed(store_dir);
@@ -241,10 +245,15 @@ fn take_out(
 }
 
 /// Don't overwrite: remove each blob, then flush the folders that named them.
-fn remove(items: Vec<Item>, ends: &mut Ends) {
+fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
     let mut folders = StagedBlobs::default();
     let mut removed = Vec::new();
     for item in items {
+        if let Err(lost) = anchor.recheck(true) {
+            ends.failed(lost);
+            ends.stayed.push(item.entry);
+            continue;
+        }
         match crate::host_fs::remove_file(&item.path) {
             Ok(()) => {
                 folders.add_moved(&item.path);
@@ -266,13 +275,14 @@ fn remove(items: Vec<Item>, ends: &mut Ends) {
 /// remove it or move it into the waiting folder. After a stop, what was not
 /// stripped yet moves there whole.
 fn strip(
-    store_dir: &Path,
+    anchor: &StoreAnchor,
     keys: &Keyring,
     mode: DeleteMode,
     job: &Job,
     items: Vec<Item>,
     ends: &mut Ends,
 ) {
+    let store_dir = anchor.store();
     let mut eraser = Eraser::new(job);
     let mut handed: Vec<Item> = Vec::new();
     let mut left: Vec<Item> = Vec::new();
@@ -280,6 +290,12 @@ fn strip(
     let mut stopped = false;
     let mut items = items.into_iter();
     for item in items.by_ref() {
+        if let Err(lost) = anchor.recheck(true) {
+            failed = true;
+            ends.failed(lost);
+            ends.stayed.push(item.entry);
+            continue;
+        }
         // A blob no sealed layout describes waits for the overwrite of every
         // byte in both modes.
         let then = match (mode, &item.entry.layout) {
@@ -400,10 +416,14 @@ fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
             .into_iter()
             .map(|item| (item.path, item.entry))
             .unzip();
+        let anchor = StoreAnchor::open(store_dir);
         if let Ok(handle) = std::thread::Builder::new()
             .name("upriv-fast-unlink".into())
             .spawn(move || {
                 for path in paths {
+                    if anchor.recheck(true).is_err() {
+                        break;
+                    }
                     let _ = crate::host_fs::remove_file(&path);
                 }
             })
@@ -907,10 +927,9 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         stop_job(&id).unwrap();
-        let store = root.vault_store_dir("notes").unwrap();
         with_open_session(&vault_dir(&root), |session| {
             delete_unclaimed(
-                &store,
+                &session.anchor,
                 &mut session.index,
                 &session.keys,
                 std::slice::from_ref(&name),
@@ -1039,7 +1058,7 @@ mod tests {
 
         fn take_out(&mut self, mode: DeleteMode, job: &Job) {
             take_out_released(
-                &self.store,
+                &StoreAnchor::open(&self.store),
                 &mut self.opened.index,
                 &self.opened.keys,
                 mode,

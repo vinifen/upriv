@@ -38,11 +38,13 @@ import type {
   VaultGroup,
   VaultGroupCreateInput,
   VaultGroupUpdateInput,
+  EndedSessionsAnswer,
   VaultListAnswer,
   VaultListItem,
   VaultRebuildResult,
   DataFolderBootstrapPrefs,
   DataFolderResolveResult,
+  DataFolderReturned,
   VaultRenameResult,
   VaultSettingsConfig,
   VaultBackupListing,
@@ -70,6 +72,7 @@ import {
   parseDataFolderSize,
   parseDataFolderSearch,
   parseDataFolderStatus,
+  parseEndedSessions,
   parseFolderStatus,
   parseQuarantinedFiles,
   parseListsSaved,
@@ -97,6 +100,7 @@ import {
   parseVaultRebuildResult,
   parseVaultRenameResult,
   parseDataFolderResolve,
+  parseDataFolderReturned,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parsePathWriteResult,
@@ -104,7 +108,7 @@ import {
   parseStorageChangeResult,
   parseUnlockedDestination,
   parseVaultOpened,
-  parsePlainHeldStatus,
+  parsePlainFolderStatus,
   parsePlainLeftover,
   parseCloseVaultOutcome,
   parseJobStatus,
@@ -129,7 +133,7 @@ import {
   type FolderStatusList,
   type JobProgress,
   type JobStopBy,
-  type PlainHeldStatus,
+  type PlainFolderStatus,
   type StorageChangeResult,
   type StorageMode,
   type UnlockedDestination,
@@ -318,7 +322,11 @@ export async function rpcQuarantinedFileList(vaultId?: string): Promise<string[]
 export async function rpcDataFolderApply(
   request: DataFolderApplyRequest,
 ): Promise<DataFolderApplied> {
-  const params = { changes: request.changes, bootstrap: request.bootstrap };
+  const params = {
+    changes: request.changes,
+    bootstrap: request.bootstrap,
+    ...(request.open === undefined ? {} : { open: request.open }),
+  };
   return parseDataFolderApplied(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_APPLY, params),
   );
@@ -359,6 +367,10 @@ export async function rpcDataFolderStatus(path: string | null): Promise<DataFold
       ...(path === null ? {} : { path }),
     }),
   );
+}
+
+export async function rpcDataFolderReturned(): Promise<DataFolderReturned> {
+  return parseDataFolderReturned(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED));
 }
 
 export async function rpcFolderStatus(
@@ -571,6 +583,11 @@ export async function rpcVaultList(): Promise<VaultListAnswer> {
   return parseVaultListResult(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_LIST));
 }
 
+/** The open vaults core ended by itself since the last call. */
+export async function rpcVaultSessionsEnded(): Promise<EndedSessionsAnswer> {
+  return parseEndedSessions(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_SESSIONS_ENDED));
+}
+
 /** Create the vault as the job `job`; a stop removes it. */
 export async function rpcVaultCreate(input: CreateVaultInput, job: string): Promise<VaultListItem> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_CREATE, {
@@ -587,9 +604,9 @@ export async function rpcVaultCreate(input: CreateVaultInput, job: string): Prom
 }
 
 /**
- * Unlock as the job `job`; a stop leaves the vault closed. Resolves with the
- * unlocked folder switches a plain-text open made, and whether the open reset
- * the vault's storage value.
+ * Unlock as the job `job`; a stop leaves the vault closed. Resolves with what
+ * it did beyond the unlock: another folder than last time for a plain-text
+ * vault, a storage value it reset.
  */
 export async function rpcVaultOpen(
   id: string,
@@ -642,12 +659,14 @@ export async function rpcVaultPlainSync(id: string): Promise<void> {
   await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_SYNC, { id });
 }
 
-export async function rpcVaultPlainHeld(id: string): Promise<PlainHeldStatus> {
-  return parsePlainHeldStatus(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }));
+export async function rpcVaultPlainStatus(id: string): Promise<PlainFolderStatus> {
+  return parsePlainFolderStatus(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }),
+  );
 }
 
-export async function rpcVaultPlainDeletions(id: string, apply: boolean): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_DELETIONS, { id, apply });
+export async function rpcVaultPlainHeldAnswer(id: string, apply: boolean): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_HELD_ANSWER, { id, apply });
 }
 
 export async function rpcVaultClose(
@@ -1578,3 +1597,9 @@ export async function rpcFolderPathPreview(path: string) {
     resolved: typeof result.resolved === "string" ? result.resolved : null,
   };
 }
+
+export const rpcFolderSession: NonNullable<
+  import("@upriv/shared").FolderListService["session"]
+> = async (list, vault, set) =>
+  (await desktopInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
+    import("@upriv/shared").SessionPick | null;

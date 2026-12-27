@@ -5,6 +5,7 @@ import {
   waitForClose,
   type VaultCloseState,
 } from "../../domain/vault-lifecycle/closePhase";
+import type { EndedVault } from "../../domain/vault-lifecycle/endedSessions";
 import type { VaultSettingsConfig } from "../../domain/vault-settings";
 import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
 import type { ImportedInto, ImportIntoInput } from "./importInto";
@@ -26,6 +27,7 @@ function notImplemented(what: string): never {
 
 export interface LiveVaultRpc {
   listVaults: () => Promise<VaultListItem[]>;
+  endedSessions: () => Promise<EndedVault[]>;
   /** The taken ids of the last `listVaults` answer; omitted adapters take none. */
   takenIds?: () => readonly string[];
   createVault: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
@@ -91,6 +93,7 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
     canImportInto,
 
     listVaults: () => rpc.listVaults(),
+    endedSessions: () => rpc.endedSessions(),
     takenIds: () => rpc.takenIds?.() ?? [],
     async createVault(input, job) {
       if (input.importPackage?.kind === "store") {

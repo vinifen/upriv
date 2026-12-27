@@ -337,6 +337,17 @@ pub(super) fn open_for_import(path: &Path) -> io::Result<host_fs::File> {
     crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read)
 }
 
+/// Open a copy just written to put it on the drive, without following a link.
+/// Windows flushes only a file open for writing.
+pub(super) fn open_to_flush(path: &Path) -> io::Result<host_fs::File> {
+    let mode = if cfg!(windows) {
+        crate::paths::NofollowMode::ReadWrite
+    } else {
+        crate::paths::NofollowMode::Read
+    };
+    crate::paths::open_nofollow(path, mode)
+}
+
 /// A free name in `dir` that the scan, the import, and other apps' view of
 /// the vault all skip.
 pub(super) fn temp_path(dir: &Path) -> PathBuf {

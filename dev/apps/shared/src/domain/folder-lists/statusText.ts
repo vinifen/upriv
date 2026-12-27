@@ -1,8 +1,9 @@
 import type { I18nKey } from "../../i18n/catalog";
 import { formatBytes } from "../format/bytes";
+import type { AttachAnswer } from "./attach";
 import { choiceNameLabel, type ListTranslate } from "./labels";
 import { UPRIV_FOLDER_NAME, type DataFolderStatus, type FolderStatus } from "./status";
-import { uniqueSwitches, type FolderSwitch, type SwitchList } from "./switches";
+import type { FolderSwitch } from "./switches";
 
 /** A row's status line: what to say, and whether it is a problem. */
 export interface StatusLine {
@@ -24,9 +25,9 @@ export function folderStatusLine(
   if (!status) return CHECKING(t);
   if (status.state !== "ok")
     return { tone: "problem", text: t(`folder_list.status.${status.state}`) };
+  const parts = foundParts(status, t);
   const details = status.details;
-  if (!details) return { tone: "ok", text: t("folder_list.status.ok") };
-  const parts: string[] = [];
+  if (!details) return okLine(parts, t);
   if (details.freeBytes !== null) {
     parts.push(t("folder_list.details.free", { size: formatBytes(details.freeBytes) }));
   }
@@ -60,7 +61,17 @@ export function folderStatusLine(
       if (short) return { tone: "problem", text: [...parts, next].join(" · ") };
       parts.push(next);
     }
+    if (details.cloud) parts.push(t("folder_list.details.cloud"));
   }
+  return okLine(parts, t);
+}
+
+/** Where the folder is, when it is not at the row's path. */
+function foundParts(status: { foundAt?: string | null }, t: ListTranslate): string[] {
+  return status.foundAt ? [t("folder_list.details.found_at", { path: status.foundAt })] : [];
+}
+
+function okLine(parts: readonly string[], t: ListTranslate): StatusLine {
   return { tone: "ok", text: parts.length > 0 ? parts.join(" · ") : t("folder_list.status.ok") };
 }
 
@@ -90,7 +101,7 @@ export function dataFolderStatusLine(
   };
   switch (status.content) {
     case "valid": {
-      const parts = [t("folder_list.data_folder.valid")];
+      const parts = [...foundParts(status, t), t("folder_list.data_folder.valid")];
       if (status.details) {
         const size = formatBytes(status.details.sizeBytes);
         parts.push(
@@ -123,49 +134,93 @@ export function dataFolderStatusLine(
   }
 }
 
-/** Non-blocking warning key when the selected data folder lives in a cloud-synced directory. */
+/** Non-blocking warning key when the data folder to open lives in a cloud-synced directory. */
 export function dataFolderVolumeWarning(status: DataFolderStatus | null): I18nKey | null {
   if (!status || status.state !== "ok") return null;
   if (status.class === "cloud") return "modal.data_folder.cloud_warning";
   return null;
 }
 
+/** The toast of each list, by why the folder in use changed. */
 const SWITCH_KEYS = {
-  data_folder: { app: "folder_list.switch.data_folder_app", vault: null },
-  unlocked_folder: {
-    app: "folder_list.switch.unlocked_folder_app",
-    vault: "folder_list.switch.unlocked_folder_vault",
+  data_folder: {
+    away: "folder_list.switch.data_folder_away",
+    back: "folder_list.switch.data_folder_opened",
   },
-  backup: { app: "folder_list.switch.backup_app", vault: "folder_list.switch.backup_vault" },
-} as const satisfies Record<SwitchList, Record<FolderSwitch["level"], I18nKey | null>>;
+  unlocked_folder: {
+    away: "folder_list.switch.unlocked_folder_away",
+    back: "folder_list.switch.unlocked_folder_back",
+  },
+  backup: {
+    away: "folder_list.switch.backup_away",
+    back: "folder_list.switch.backup_back",
+  },
+} as const satisfies Record<FolderSwitch["list"], Record<"away" | "back", I18nKey>>;
 
 /**
- * A switch as its toast says it: the list, the vault for a vault's list,
- * the choice left, the choice taken, and why. `vaultName` names a vault by
- * its id.
+ * A switch as its toast says it: whose folder it is (`vaults`, for the lists
+ * of a vault), the one in use now, why the first one is not, and where a
+ * folder was found once its drive changed its letter.
  */
-export function switchMessage(
-  change: FolderSwitch,
-  t: ListTranslate,
-  vaultName: (vaultId: string) => string = (vaultId) => vaultId,
-): string {
-  const key = SWITCH_KEYS[change.list][change.level] ?? SWITCH_KEYS[change.list].app;
-  const text = t(key, {
-    from: choiceNameLabel(change.from, t),
-    to: choiceNameLabel(change.to, t),
-    reason: t(`folder_list.status.${change.reason}`),
-    vault: change.vault ? vaultName(change.vault) : "",
-  });
-  return change.saved ? text : `${text} ${t("folder_list.switch.not_saved")}`;
+export function switchMessage(change: FolderSwitch, t: ListTranslate, vaults = ""): string {
+  const { list, to, skipped, foundAt } = change;
+  const folder = choiceNameLabel(to, t);
+  const keys = SWITCH_KEYS[list];
+  const parts = [
+    skipped
+      ? t(keys.away, {
+          vaults,
+          folder,
+          first: choiceNameLabel(skipped.choice, t),
+          reason: t(`folder_list.status.${skipped.reason}`),
+        })
+      : t(keys.back, { vaults, folder }),
+  ];
+  if (foundAt) parts.push(t("folder_list.switch.found_at", { folder, path: foundAt }));
+  return parts.join(" ");
 }
 
-/** Every switch of one action in one toast, each once; `null` when there is none. */
+/**
+ * What a toast says of an attach's answer, for the vault named `name`: `null`
+ * when nothing is to tell, or a window asks about it.
+ */
+export function attachMessage(answer: AttachAnswer, t: ListTranslate, name: string): string | null {
+  switch (answer.outcome) {
+    case "mounted":
+      return answer.switched ? switchMessage(answer.switched, t, name) : null;
+    case "unavailable":
+      return `${t("unlocked_folder.none.unavailable", { name })} ${t(`folder_list.status.${answer.reason}`)}.`;
+    case "unset":
+    case "driver_missing":
+    case "failed":
+      return t(`unlocked_folder.none.${answer.outcome}`, { name });
+    case "off":
+    case "needs_confirmation":
+      return null;
+  }
+}
+
+/**
+ * Every switch of one action in one toast; `null` when there is none. Vaults
+ * whose folder changed the same way (Close all) share one sentence.
+ * `vaultName` names a vault by its id.
+ */
 export function switchesMessage(
   switches: readonly FolderSwitch[],
   t: ListTranslate,
-  vaultName?: (vaultId: string) => string,
+  vaultName: (vaultId: string) => string = (vaultId) => vaultId,
 ): string | null {
-  const unique = uniqueSwitches(switches);
-  if (unique.length === 0) return null;
-  return unique.map((change) => switchMessage(change, t, vaultName)).join(" ");
+  const groups = new Map<string, { change: FolderSwitch; vaults: string[] }>();
+  for (const { vault, ...change } of switches) {
+    const key = JSON.stringify([change.list, change.to, change.skipped, change.foundAt]);
+    const vaults = groups.get(key)?.vaults ?? [];
+    groups.set(key, {
+      change,
+      vaults: vault === undefined ? vaults : [...vaults, vaultName(vault)],
+    });
+  }
+  if (groups.size === 0) return null;
+  return [...groups.values()]
+    .map(({ change, vaults }) => switchMessage(change, t, vaults.join(", ")))
+    .join(" ");
 }

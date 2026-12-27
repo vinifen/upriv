@@ -18,7 +18,7 @@ export interface BackupDeleteItem {
   kind: "backups";
   vaultId: string;
   displayName: string;
-  /** The backups' keys: `<folder>/[saves/]<file>`. */
+  /** The backups' keys (`VaultBackupEntry.key`). */
   keys: readonly string[];
   /**
    * The mode the vault's Overwriting setting says, which core applies: it
@@ -94,7 +94,7 @@ function uniqueVaultIds(items: readonly DeleteItem[], kind: DeleteItem["kind"]):
 }
 
 /**
- * The list's pipeline fields from the queue. A waiting delete's row says
+ * The list's pipeline fields from the queue. A waiting vault delete's row says
  * Queued… and its Stop cancels it; the running one counts its time and has
  * no Stop: Delete now, in More options, is how it ends early.
  */
@@ -105,9 +105,10 @@ export function deleteQueuePipeline(
   const items: DeleteItem[] = running ? [running.item, ...waiting] : [...waiting];
   const rowWork: Record<string, VaultRowWork> = {};
   for (const item of waiting) {
+    if (item.kind !== "vault") continue;
     rowWork[item.vaultId] = { startedAt: null, timed: true, stop: "ready", stoppingSince: null };
   }
-  if (running) {
+  if (running?.item.kind === "vault") {
     rowWork[running.item.vaultId] = {
       startedAt: running.startedAt,
       timed: true,
@@ -115,7 +116,7 @@ export function deleteQueuePipeline(
       stoppingSince: null,
     };
   }
-  const runningVault = running ? [running.item.vaultId] : [];
+  const runningVault = running?.item.kind === "vault" ? [running.item.vaultId] : [];
   const hurried = running !== null && (running.deleteNowAsked || running.item.now);
   return {
     deletingVaultIds: uniqueVaultIds(items, "vault"),

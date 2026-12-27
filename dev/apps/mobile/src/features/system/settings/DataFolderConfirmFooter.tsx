@@ -11,7 +11,7 @@ import type { DataFolderCopy } from "./useDataFolderCopy";
 
 interface DataFolderConfirmFooterProps {
   busy: boolean;
-  /** The selected folder still misses its step (a check, a path, …), or nothing changed. */
+  /** The first folder still misses its step (a check, a path, …), or nothing changed. */
   blocked: boolean;
   confirmOpen: boolean;
   /** Side-effect reminders shown only while confirming, with the folder each names. */

@@ -5,7 +5,7 @@ const folder = (path: string, cls: "local" | "cloud" | null): UnlockedDestinatio
   outcome: "folder",
   path,
   class: cls,
-  switches: [],
+  skipped: null,
 });
 
 describe("unlockFolderLine", () => {

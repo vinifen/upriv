@@ -966,7 +966,7 @@ fn index_number(logical: &str) -> u64 {
 fn map_err(error: UprivError) -> i32 {
     let code = match &error {
         UprivError::VaultPathNotFound(_) => STATUS_OBJECT_NAME_NOT_FOUND,
-        UprivError::VaultNotOpen(_) => STATUS_VOLUME_DISMOUNTED,
+        UprivError::VaultNotOpen(_) | UprivError::VaultDriveLost => STATUS_VOLUME_DISMOUNTED,
         UprivError::VaultPathExists(_) => STATUS_OBJECT_NAME_COLLISION,
         UprivError::VaultFileTooLarge { .. } => STATUS_FILE_TOO_LARGE,
         UprivError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => {
@@ -1880,10 +1880,12 @@ mod tests {
             map_err(UprivError::VaultPathNotFound("missing.txt".into())),
             nt(STATUS_OBJECT_NAME_NOT_FOUND)
         );
-        assert_eq!(
-            map_err(UprivError::VaultNotOpen("vault".into())),
-            nt(STATUS_VOLUME_DISMOUNTED)
-        );
+        for ended in [
+            UprivError::VaultNotOpen("vault".into()),
+            UprivError::VaultDriveLost,
+        ] {
+            assert_eq!(map_err(ended), nt(STATUS_VOLUME_DISMOUNTED));
+        }
     }
 
     fn decode_wide(wide: &[u16]) -> String {

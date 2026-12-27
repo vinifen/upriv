@@ -13,7 +13,7 @@ const DEFAULTS: VaultSettingsConfig = {
   backup: {
     enabled: true,
     retention: "keep_last",
-    keep_last: 1,
+    keep_last: 2,
     skip_unchanged: true,
     keep_current: true,
     devices: {},
@@ -49,7 +49,7 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
       order: 1,
       id: "my-encrypted-notes",
     },
-    backup: { enabled: true, retention: "keep_last", keep_last: 1 },
+    backup: { enabled: true, retention: "keep_last", keep_last: 2 },
     seven_zip: { compression: "none" },
     auto_close: { enabled: false },
   },

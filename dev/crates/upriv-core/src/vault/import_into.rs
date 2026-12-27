@@ -13,7 +13,7 @@
 //!    chosen item that is itself blocked always refuses it. The data folder's
 //!    drive must then hold the rest (`ImportSpaceShort`).
 //! 2. The vault is unlocked under the full unlock rule. An import that ends
-//!    whole closes it with a standard backup when the person asked for one
+//!    whole closes it with a backup when the person asked for one
 //!    (Back up when it ends), whatever the vault's backup settings say, and
 //!    with none when they did not; files it left out or could not read do
 //!    not change that. A stop or a failure closes it with no backup.
@@ -1028,7 +1028,7 @@ mod tests {
         assert!(!imported.closed.backup_failed);
         let backups = list_backups(&root, "notes").unwrap();
         assert_eq!(backups.len(), 1);
-        assert!(!backups[0].saved, "a standard backup");
+        assert!(!backups[0].saved, "as a close writes it");
         let file = crate::host_fs::File::open(&backups[0].path).unwrap();
         let archive = zip::ZipArchive::new(file).unwrap();
         let blobs = archive

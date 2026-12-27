@@ -10,9 +10,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
-use crate::session::{abandon_session, busy_vault_dirs, lock_table, open_session_names};
+use crate::session::{busy_vault_dirs, end_sessions_under, lock_table, wait_let_go};
 
 /// The data folder in use, as its sessions name it.
 struct InUse {
@@ -37,7 +36,7 @@ pub(crate) fn data_folder_entered(root: &Path) -> bool {
 pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
     let vaults = DataFolder::new(root).vaults_dir();
     let tree = if root == Path::new(crate::host_fs::SAF_DATA_FOLDER) {
-        crate::paths::selected_folder()
+        crate::paths::choice_folder()
             .ok()
             .and_then(|path| path.to_str().map(crate::host_fs::tree_root))
     } else {
@@ -100,9 +99,10 @@ pub fn leave_lost_data_folder() -> Vec<String> {
 }
 
 /// End every session still open in the lost data folder (an open that ended
-/// after the resolve leaves one), as after a crash: its attach and its
-/// plain-text sync stop, and it leaves the table, which wipes its keys and
-/// releases its mount once the work still holding it ends.
+/// after the resolve leaves one), as after a crash ([`end_sessions_under`]): its
+/// attach and its plain-text sync stop, its keys are wiped, and its mount is
+/// released, which this waits for, for as long as work that holds a session
+/// may take to end.
 ///
 /// Nothing is written: that data folder's `state.json` still names each
 /// session, and a plain-text folder stays as it is with its record there,
@@ -111,33 +111,25 @@ pub fn leave_lost_data_folder() -> Vec<String> {
 /// only copy of the vault's newest files.
 ///
 /// Returns the names of every vault that ended with that data folder so
-/// far; nothing while the data folder in use is not lost.
+/// far, those whose drive core found gone before the resolve did included;
+/// nothing while the data folder in use is not lost.
 pub fn end_lost_sessions() -> Vec<String> {
-    let mut in_use = lock_table(&IN_USE);
-    let Some(InUse {
-        vaults,
-        lost: Some(ended),
-        ..
-    }) = in_use.as_mut()
-    else {
-        return Vec::new();
+    let (vaults, ended) = {
+        let mut in_use = lock_table(&IN_USE);
+        let Some(InUse {
+            vaults,
+            lost: Some(ended),
+            ..
+        }) = in_use.as_mut()
+        else {
+            return Vec::new();
+        };
+        ended.extend(end_sessions_under(vaults));
+        (vaults.clone(), ended.clone())
     };
-    for session in open_session_names() {
-        if !session.vault_dir.starts_with(&*vaults) {
-            continue;
-        }
-        super::unlocked_folder::stop_attach(&session.vault_dir);
-        super::plain::stop_sync(&session.vault_dir);
-        if abandon_session(&session.vault_dir) {
-            log_event(
-                LogLevel::Warn,
-                "vault_session_lost",
-                &[("id", session.vault_id.as_str())],
-            );
-            ended.push(session.display_name);
-        }
-    }
-    ended.clone()
+    // One still held keeps its vault busy, which a switch away waits for.
+    let _ = wait_let_go(&vaults);
+    ended
 }
 
 /// A close or an open of a vault of the lost data folder still runs. Each

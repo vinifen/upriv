@@ -10,11 +10,15 @@
 //! closing pass and removes the files without overwriting them; what other apps
 //! changed since the last pass is lost.
 //!
-//! Open order: the vault's unlocked folder chain is walked, each place
-//! checked, the folder recorded in `state.json`, made and marked, then
+//! Open order: the vault's unlocked folders are walked, each place checked,
+//! the folder recorded in `state.json`, made, marked, and held open, then
 //! filled. A place that fails before the first byte hands over to the next;
 //! one that fails after it is wiped first, and hands over only when that
 //! wipe finishes.
+//!
+//! A folder whose drive goes away while the vault is open says nothing about
+//! the vault's files anymore, also once it is back: no pass runs until the
+//! next unlock, and the record keeps the folder known.
 
 mod dest;
 mod disk;
@@ -27,7 +31,7 @@ mod sync;
 mod volume;
 mod worker;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -38,16 +42,19 @@ use self::disk::DiskStamp;
 use self::marker::{Marker, MARKER_NAME};
 use self::names::NameRules;
 use self::sweep::Visit;
-use self::sync::Synced;
+use self::sync::{Loss, Synced, SyncedFile};
 use crate::config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
-use crate::folder_list::{fail_over, Failover, Switch, Try};
-use crate::folder_probe::FolderState;
+use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::folder_list::{first_that_works, Switch, Try, Walk};
+use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
+use crate::held_folder::HeldFolder;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{is_vault_closing_at, with_open_session, Job};
 use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
+use crate::vault::unlocked_folder::{make_place, note_place_in_use};
 
 pub(crate) use dest::{plain_destination, preview_place};
 pub(crate) use leftover::{
@@ -77,13 +84,16 @@ pub(crate) use worker::store_changed;
 /// Free space a folder must have beyond the vault's files: room for the
 /// temp copy of the largest write and for the filesystem's own overhead.
 const SPACE_MARGIN_MIN: u64 = 16 * 1024 * 1024;
-/// Most held deletions one status lists by name.
+/// Most files one list of a status names.
 const MAX_HELD_LISTED: usize = 50;
 
 /// An open plaintext vault's folder, and what both sides looked like after
 /// the last pass.
 pub(crate) struct PlainSession {
     folder: PathBuf,
+    /// The folder held open since it was marked: what its path leads to now
+    /// counts only while that is the same folder. `None` before that.
+    anchor: Option<Arc<HeldFolder>>,
     /// Also in the folder's marker and the `state.json` record.
     token: String,
     /// Helper files at the top of the folder (`.nomedia`); never vault files.
@@ -98,11 +108,16 @@ pub(crate) struct PlainSession {
     pending: BTreeSet<String>,
     /// Paths of `synced` the file manager was last told about.
     listed: HashSet<String>,
-    /// Folder deletions waiting for the user after a mass change. Not the
-    /// vault's unclaimed blobs (`store::unclaimed`).
-    held_deletions: BTreeSet<String>,
+    /// Files whose copies are gone, empty, or shorter, waiting for the person
+    /// ([`Loss`]). Not the vault's unclaimed blobs (`store::unclaimed`).
+    held: BTreeMap<String, Loss>,
+    /// The ones the person told Upriv to do in the vault too, for the pass
+    /// that follows.
+    accepted: BTreeMap<String, Loss>,
     /// Paths other apps changed or removed this session.
     touched: HashSet<String>,
+    /// Files other apps left empty, and the vault with them.
+    emptied: HashSet<String>,
     /// Most files the vault's folder held at once this session; with chosen
     /// files, the most the vault held.
     tracked: usize,
@@ -125,6 +140,7 @@ impl PlainSession {
         Self {
             bridge: crate::host_fs::is_bridge_path(&folder),
             folder,
+            anchor: None,
             token,
             helpers,
             made_folder,
@@ -133,8 +149,10 @@ impl PlainSession {
             synced: HashMap::new(),
             pending: BTreeSet::new(),
             listed: HashSet::new(),
-            held_deletions: BTreeSet::new(),
+            held: BTreeMap::new(),
+            accepted: BTreeMap::new(),
             touched: HashSet::new(),
+            emptied: HashSet::new(),
             tracked: 0,
             dropped: 0,
             totals: PlainTotals::default(),
@@ -164,10 +182,34 @@ impl PlainSession {
         true
     }
 
-    /// Other apps changed most of the vault this session: close keeps the
-    /// backup from before it, so the new one cannot push it out.
-    fn mass_changed(&self) -> bool {
-        sync::is_mass_change(self.touched.len(), self.tracked)
+    /// Other apps changed most of the vault this session, or left a file of
+    /// it empty: close keeps the backup from before it, so the new one cannot
+    /// push it out.
+    pub(crate) fn wants_pinned_backup(&self) -> bool {
+        !self.emptied.is_empty() || sync::is_mass_change(self.touched.len(), self.tracked)
+    }
+
+    /// Fails with [`UprivError::PlainFolderLost`] when the folder's path does
+    /// not lead to it anymore, or its drive was away meanwhile.
+    fn ensure_in_place(&self) -> Result<()> {
+        let in_place = self
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.ensure_same().is_ok());
+        in_place.then_some(()).ok_or(UprivError::PlainFolderLost)
+    }
+
+    fn held_like(&self, wanted: impl Fn(&Loss) -> bool) -> PlainHeldFiles {
+        let paths = || {
+            self.held
+                .iter()
+                .filter(|(_, loss)| wanted(loss))
+                .map(|(path, _)| path)
+        };
+        PlainHeldFiles {
+            count: paths().count() as u32,
+            paths: paths().take(MAX_HELD_LISTED).cloned().collect(),
+        }
     }
 
     #[cfg(test)]
@@ -193,15 +235,16 @@ pub struct PlainSyncReport {
     pub written: u32,
     /// Files changed on both sides. The folder copy was saved under a new name.
     pub conflicts: u32,
-    /// Folder deletions waiting for the user.
-    pub held_deletions: u32,
+    /// Files whose copies are gone, empty, or shorter, waiting for the person.
+    pub held: u32,
     /// Links, special files, unreadable entries, and names a vault cannot hold.
     pub skipped: u32,
     /// Store files the folder refused: names its system cannot hold, or a full drive.
     pub unwritable: u32,
     /// Steps left for the next pass because a side moved on meanwhile.
     pub retry: u32,
-    /// The folder or its marker is gone. Nothing synced.
+    /// The folder or its marker is gone, or its drive was away meanwhile.
+    /// Nothing of it was saved.
     pub folder_missing: bool,
 }
 
@@ -214,6 +257,15 @@ pub struct PlainTotals {
     pub removed: u32,
 }
 
+/// Files of the vault whose copies wait for the person.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlainHeldFiles {
+    pub count: u32,
+    /// The first of them, for the prompt.
+    pub paths: Vec<String>,
+}
+
 /// `vault_plain_status`. Empty while the open vault has no folder yet.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,9 +274,10 @@ pub struct PlainStatus {
     /// UTC time the folder was filled (RFC 3339).
     pub since: String,
     pub last: Option<PlainSyncReport>,
-    /// The first held deletions by path, for the prompt.
-    pub held_deletions: Vec<String>,
-    pub held_count: u32,
+    /// Copies that are gone from the folder.
+    pub held_removed: PlainHeldFiles,
+    /// Copies that became empty or shorter.
+    pub held_shrunk: PlainHeldFiles,
     pub totals: PlainTotals,
 }
 
@@ -236,13 +289,17 @@ pub struct PlainCloseSummary {
     /// Folder changes the closing pass saved.
     pub saved: u32,
     pub conflicts: u32,
-    /// Deletions the user never confirmed. The store kept those files.
-    pub held_deletions: u32,
+    /// Files whose copies were gone, empty, or shorter, with no answer from
+    /// the person. The store kept them.
+    pub held: u32,
     pub removed: u32,
     pub kept: u32,
     /// The kept files stay in a folder its marker still proves is this
     /// vault's: the list shows a leftover until Delete the folder wipes it.
     pub leftover: bool,
+    /// The folder did not answer, so nothing was wiped there: its record
+    /// stays until it does, or until the person forgets it.
+    pub folder_missing: bool,
     pub totals: PlainTotals,
     /// The backup from before this session was kept for good.
     pub backup_pinned: bool,
@@ -258,26 +315,15 @@ pub(crate) fn require_known_device() -> Result<()> {
 }
 
 /// Before the unlock of a vault whose copy says plain text: an unknown
-/// device, nothing selected, or no place of the chain that can take the
-/// folder stops the open before the key is derived. A leftover folder is
+/// device, lists that name no folder, or no place that can take the folder
+/// stops the open before the key is derived. A leftover folder is
 /// checked for every open, whatever the mode ([`ensure_no_leftover`]).
 pub(crate) fn check_before_unlock(
     root: &DataFolder,
     vault_id: &str,
     config: &VaultConfig,
 ) -> Result<()> {
-    require_known_device()?;
-    let places = dest::places(root, config)?;
-    let display_name = config.vault.display_name.as_str();
-    match fail_over(&places.selected, &places.chain, |place| {
-        dest::try_place(root, vault_id, place, display_name, false)
-    }) {
-        Failover::Kept(_) | Failover::Switched { .. } => Ok(()),
-        Failover::Stopped(error) => Err(error),
-        Failover::Unavailable(_) => Err(UprivError::UnlockedFolderUnavailable(
-            places.selected.container(root.root()),
-        )),
-    }
+    dest::preview_place(root, vault_id, config).map(|_| ())
 }
 
 /// What the store gives a fill: its size and helper names.
@@ -287,10 +333,10 @@ struct FillPlan {
     helpers: Vec<String>,
 }
 
-/// Fill the folder of a vault that was just unlocked: the first place of its
-/// unlocked folder chain that takes it. Returns the switches made when the
-/// selected place failed, saved in the lists (the caller holds the vault's
-/// directory lock).
+/// Fill the folder of a vault that was just unlocked: the first of its
+/// unlocked folders that takes it. Returns what the person is told when that
+/// is not the one used last time. The caller holds the vault's directory
+/// lock.
 ///
 /// On failure, or a stop of `job`, the caller drops the session. What was
 /// written is wiped first; when that wipe falls short, the record stays and
@@ -300,10 +346,10 @@ pub(crate) fn activate(
     vault_id: &str,
     vault_dir: &Path,
     job: &Job,
-) -> Result<Vec<Switch>> {
+) -> Result<Option<Switch>> {
     require_known_device()?;
     let config = load_vault_config(vault_dir)?;
-    let places = dest::places(root, &config)?;
+    let chain = dest::places(root, &config)?;
     let whole = config.storage.plain_files == VaultPlainFiles::Whole;
     let (bytes, helpers) = with_open_session(vault_dir, |session| {
         // Chosen files are checked as they are sent.
@@ -320,57 +366,47 @@ pub(crate) fn activate(
         helpers,
     };
     let display_name = config.vault.display_name.as_str();
-    let outcome = fail_over(&places.selected, &places.chain, |place| {
+    let walk = first_that_works(&chain, |place| {
         if job.is_stopped() {
             return Try::Stop(UprivError::JobStopped);
         }
-        // Never fail over into a destination not yet sealed in `VaultIndex`.
+        let dest = match dest::try_place(root, vault_id, &chain, place, display_name) {
+            Try::Works(dest) => dest,
+            Try::Fails(state) => return Try::Fails(state),
+            Try::Stop(error) => return Try::Stop(error),
+        };
+        // Never fill a destination not yet sealed in `VaultIndex`.
         let trusted = with_open_session(vault_dir, |session| {
             Ok(super::unlocked_trust::is_plain_place_trusted(
                 root,
                 &session.index,
-                place,
+                &dest.place,
             ))
         })
         .unwrap_or(false);
         if !trusted {
             return Try::Fails(FolderState::Refused);
         }
-        match dest::try_place(root, vault_id, place, display_name, true) {
-            Try::Works(dest) => fill_place(root, vault_id, vault_dir, &dest, &plan, job),
+        let state = make_place(root, &dest.place, FOLDER_SWITCH_CHECK_LIMIT);
+        if !state.is_ok() {
+            return Try::Fails(state);
+        }
+        match fill_place(root, vault_id, vault_dir, &dest, &plan, job) {
+            Try::Works(()) => Try::Works(dest.place),
             Try::Fails(state) => Try::Fails(state),
             Try::Stop(error) => Try::Stop(error),
         }
     });
-    let device = crate::device::this_device();
-    match outcome {
-        Failover::Kept(()) => Ok(Vec::new()),
-        Failover::Switched { link, reason, .. } => {
-            let taking = crate::folder_list::unlocked::selections_taking(
-                &places.app,
-                &config.unlocked_folder,
-                device,
-                link,
-            );
-            let mut switches = crate::folder_list::unlocked::switches(
-                &places.app,
-                &config.unlocked_folder,
-                device,
-                vault_id,
-                taking,
-                reason,
-            );
-            let saved = crate::config::list_saves::save_unlocked_switch(root, vault_dir, taking);
-            for switch in &mut switches {
-                switch.saved = saved;
-                switch.log();
-            }
-            Ok(switches)
-        }
-        Failover::Stopped(error) => Err(error),
-        Failover::Unavailable(_) => Err(UprivError::UnlockedFolderUnavailable(
-            places.selected.container(root.root()),
+    match walk {
+        Walk::Works {
+            value: place,
+            skipped,
+            ..
+        } => Ok(note_place_in_use(
+            root, vault_id, vault_dir, &chain, &place, skipped,
         )),
+        Walk::Stopped(error) => Err(error),
+        Walk::Unavailable(_) => Err(dest::unavailable(root, &chain)),
     }
 }
 
@@ -406,7 +442,7 @@ fn fill_place(
         Err(UprivError::Io(error)) => return Try::Fails(FolderState::of_io(&error)),
         Err(error) => return Try::Stop(error),
     };
-    let unlocked_id = match crate::folder_list::unlocked::container_id(&dest.container(root)) {
+    let unlocked_id = match folder_id(&dest.container(root), IdFile::Unlocked) {
         Ok(Some(id)) => id,
         Ok(None) => return Try::Fails(FolderState::Missing),
         Err(error) => return Try::Fails(FolderState::of_failure(&error)),
@@ -441,7 +477,7 @@ fn fill_place(
         return Try::Stop(error);
     }
     let worker = worker::register(vault_id, vault_dir, job.stop_flag());
-    match fill(dest, leaf, &marker, &worker) {
+    match fill(vault_dir, dest, leaf, &marker, &worker) {
         Ok(Filled::Done(files)) => {
             if let Err(error) = job
                 .final_step()
@@ -492,8 +528,9 @@ enum Filled {
     Cancelled,
 }
 
-/// Make the folder, mark it, and write every file.
+/// Make the folder, mark it, hold it open, and write every file.
 fn fill(
+    vault_dir: &Path,
     dest: &dest::Destination,
     leaf: dest::Leaf,
     marker: &Marker,
@@ -504,6 +541,13 @@ fn fill(
         disk::make_leaf(folder)?;
     }
     marker::write(folder, marker)?;
+    let anchor = Arc::new(HeldFolder::open(folder)?);
+    with_open_session(vault_dir, |session| {
+        if let Some(plain) = session.plain.as_mut() {
+            plain.anchor = Some(anchor);
+        }
+        Ok(())
+    })?;
     residue::protect_folder(folder, &marker.helper_files);
     let report = worker.pass(sync::PassMode::Immediate)?;
     if worker.cancel_flag().load(Ordering::Relaxed) {
@@ -531,7 +575,7 @@ fn abandon(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> u32 {
     let Some(plain) = plain else {
         return 0;
     };
-    let cleared = clear_folder(root, vault_id, &plain, &AtomicBool::new(false));
+    let cleared = clear_folder(root, vault_id, plain, &AtomicBool::new(false));
     log_event(
         LogLevel::Warn,
         "vault_plain_open_abandoned",
@@ -577,6 +621,7 @@ pub fn plain_send(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> Res
             .plain
             .as_mut()
             .ok_or_else(|| UprivError::VaultNotOpen(vault_id.to_string()))?;
+        plain.ensure_in_place()?;
         let new: Vec<_> = index
             .nodes()
             .iter()
@@ -648,7 +693,10 @@ pub fn plain_unsend(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> R
     }
     // Keep the settle window here so Remove from folder never wipes a file
     // another app modified moments ago.
-    worker::run_now(&vault_dir, vault_id, sync::PassMode::Scheduled)?;
+    let report = worker::run_now(&vault_dir, vault_id, sync::PassMode::Scheduled)?;
+    if report.folder_missing {
+        return Err(UprivError::PlainFolderLost);
+    }
     let outcome = worker::exclusive(&vault_dir, vault_id, || {
         let (folder, files, mut dirs) = with_open_session(&vault_dir, |session| {
             let plain = session
@@ -660,7 +708,7 @@ pub fn plain_unsend(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> R
             let mut dirs = BTreeSet::new();
             for (path, entry) in plain.synced.iter().filter(|(path, _)| picked(&picks, path)) {
                 match entry {
-                    Synced::File { disk: stamp, .. } => files.push((path.clone(), *stamp)),
+                    Synced::File(file) => files.push((path.clone(), file.disk)),
                     Synced::Dir => {
                         dirs.insert(path.clone());
                     }
@@ -743,9 +791,9 @@ pub(crate) fn before_close(vault_dir: &Path, hurry: &AtomicBool) -> Option<Plain
     closing.ok().flatten()
 }
 
-/// Stop the sync of a vault whose data folder Upriv left: no pass may save
-/// into its store anymore. Nothing of its plain-text folder is touched, as
-/// after a crash.
+/// Stop the sync of a vault whose session core ended: no pass may save into
+/// its store anymore. Nothing of its plain-text folder is touched, as after a
+/// crash. Not for the sync's own thread, which this waits for.
 pub(crate) fn stop_sync(vault_dir: &Path) {
     worker::stop(vault_dir);
 }
@@ -769,12 +817,6 @@ pub(crate) fn resume_after_failed_close(vault_dir: &Path, vault_id: &str) {
             &[("id", vault_id)],
         );
     }
-}
-
-/// Close pins the backup from before this session when other apps changed
-/// most of the vault.
-pub(crate) fn wants_pinned_backup(plain: &PlainSession) -> bool {
-    plain.mass_changed()
 }
 
 /// The marker in the folder, when it proves the folder is this session's.
@@ -813,16 +855,18 @@ pub(crate) fn after_close(
     backup_pinned: bool,
     hurry: &AtomicBool,
 ) -> PlainCloseSummary {
-    let cleared = clear_folder(root, vault_id, &plain, hurry);
+    let (held, dropped, totals) = (plain.held.len() as u32, plain.dropped, plain.totals);
+    let cleared = clear_folder(root, vault_id, plain, hurry);
     let closing = closing.unwrap_or_default();
     let summary = PlainCloseSummary {
         saved: closing.saved,
         conflicts: closing.conflicts,
-        held_deletions: plain.held_deletions.len() as u32,
-        removed: plain.dropped + cleared.removed,
+        held,
+        removed: dropped + cleared.removed,
         kept: cleared.kept,
         leftover: cleared.kept > 0 && leftover::holds_leftover(root, vault_id),
-        totals: plain.totals,
+        folder_missing: cleared.kept == 0 && !cleared.settled,
+        totals,
         backup_pinned,
     };
     log_event(
@@ -832,6 +876,10 @@ pub(crate) fn after_close(
             ("id", vault_id),
             ("removed", summary.removed.to_string().as_str()),
             ("kept", summary.kept.to_string().as_str()),
+            (
+                "folder_missing",
+                summary.folder_missing.to_string().as_str(),
+            ),
         ],
     );
     summary
@@ -842,6 +890,8 @@ pub(crate) fn after_close(
 struct FolderCleared {
     removed: u32,
     kept: u32,
+    /// Nothing of the session is on the disk, and the record of it is gone.
+    settled: bool,
 }
 
 /// Remove what this session wrote or saved, then the folder when nothing of
@@ -852,17 +902,22 @@ struct FolderCleared {
 /// of them. From the moment `hurry` is set the rest go with no overwrite,
 /// and that also takes what the last pass never saw while the marker proves
 /// the folder is this session's.
+///
+/// The record goes once the folder is wiped, or proven gone. A folder that
+/// does not answer may be on a drive that is away, with its files.
 fn clear_folder(
     root: &DataFolder,
     vault_id: &str,
-    plain: &PlainSession,
+    mut plain: PlainSession,
     hurry: &AtomicBool,
 ) -> FolderCleared {
+    // Windows keeps the name of a folder on some drives while it is open.
+    plain.anchor = None;
     let folder = plain.folder.as_path();
-    let marker = session_marker(vault_id, plain);
+    let marker = session_marker(vault_id, &plain);
     let proven = marker.is_some();
     let mut choose = |rel: &str, stamp: &DiskStamp| {
-        let known = saved_or_ours(plain, rel, stamp);
+        let known = saved_or_ours(&plain, rel, stamp);
         if !hurry.load(Ordering::Relaxed) {
             known
         } else if proven || known == Visit::Wipe {
@@ -871,41 +926,44 @@ fn clear_folder(
             Visit::Keep
         }
     };
-    let cleared = match sweep::sweep_folder_until(folder, &[MARKER_NAME], hurry, &mut choose) {
-        Ok(swept) => FolderCleared {
-            removed: swept.removed,
-            kept: swept.kept.len() as u32,
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => FolderCleared::default(),
-        Err(_) => FolderCleared {
-            removed: 0,
-            kept: 1,
-        },
-    };
-    if cleared.kept == 0 {
-        let finished = match &marker {
-            Some(marker) => leftover::finish_folder(root, folder, marker).is_ok(),
+    let (removed, kept) =
+        match sweep::sweep_folder_until(folder, &[MARKER_NAME], hurry, &mut choose) {
+            Ok(swept) => (swept.removed, swept.kept.len() as u32),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (0, 0),
+            Err(_) => (0, 1),
+        };
+    let settled = kept == 0
+        && match &marker {
+            Some(marker) => {
+                leftover::finish_folder(root, folder, marker).is_ok()
+                    && runtime_state::remove_plain_record(root, vault_id, &plain.token).is_ok()
+            }
             None => {
-                if plain.made_folder && crate::host_fs::remove_dir(folder).is_ok() {
+                let gone = leftover::forget_if_gone(root, vault_id);
+                if gone && plain.made_folder && crate::host_fs::remove_dir(folder).is_ok() {
                     leftover::release_container_of(root, folder);
                 }
-                true
+                gone
             }
         };
-        if finished {
-            let _ = runtime_state::remove_plain_record(root, vault_id, &plain.token);
-        }
-    }
     residue::purge_after_close(folder);
-    cleared
+    FolderCleared {
+        removed,
+        kept,
+        settled,
+    }
 }
 
-/// A file the store holds as it is on disk, a temp file of the sync, or a
-/// helper file the session wrote.
+/// A file the store holds as it is on disk, a temp file of the sync, a helper
+/// file the session wrote, or an empty copy of a file the store kept, which
+/// has nothing of its own.
 fn saved_or_ours(plain: &PlainSession, rel: &str, stamp: &DiskStamp) -> Visit {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     let helper = !rel.contains('/') && plain.helpers.iter().any(|helper| helper == rel);
-    let saved = matches!(plain.synced.get(rel), Some(Synced::File { disk, .. }) if disk == stamp);
+    let saved = matches!(
+        plain.synced.get(rel),
+        Some(Synced::File(SyncedFile { disk, .. })) if disk == stamp || stamp.len == 0
+    );
     if helper || saved || disk::is_temp_name(name) {
         Visit::Wipe
     } else {
@@ -945,32 +1003,460 @@ pub fn plain_status(root: &DataFolder, vault_id: &str) -> Result<PlainStatus> {
             folder: plain.folder.display().to_string(),
             since: plain.since.clone(),
             last: plain.last.clone(),
-            held_deletions: plain
-                .held_deletions
-                .iter()
-                .take(MAX_HELD_LISTED)
-                .cloned()
-                .collect(),
-            held_count: plain.held_deletions.len() as u32,
+            held_removed: plain.held_like(|loss| *loss == Loss::Removed),
+            held_shrunk: plain.held_like(|loss| *loss != Loss::Removed),
             totals: plain.totals,
         })
     })
 }
 
-/// `vault_plain_deletions`: remove the files whose deletion is held from the
-/// store (`apply`), or write them back to the folder.
-pub fn plain_deletions(root: &DataFolder, vault_id: &str, apply: bool) -> Result<PlainStatus> {
+/// `vault_plain_held_answer`: do in the vault what happened to the copies that
+/// wait for the person (`apply`), or write the vault's files back to the
+/// folder. The sync thread does it right after.
+pub fn plain_held_answer(root: &DataFolder, vault_id: &str, apply: bool) -> Result<PlainStatus> {
     let vault_dir = plain_vault_dir(root, vault_id)?;
-    let removed = worker::exclusive(&vault_dir, vault_id, || {
+    let files = worker::exclusive(&vault_dir, vault_id, || {
         with_open_session(&vault_dir, |session| {
-            sync::settle_held_deletions(session, apply)
+            let plain = session
+                .plain
+                .as_mut()
+                .ok_or_else(|| UprivError::VaultNotOpen(vault_id.to_string()))?;
+            plain.ensure_in_place()?;
+            Ok(sync::answer_held(plain, apply))
         })
     })?;
     log_event(
         LogLevel::Info,
-        "vault_plain_deletions_settled",
-        &[("id", vault_id), ("removed", removed.to_string().as_str())],
+        "vault_plain_held_answered",
+        &[
+            ("id", vault_id),
+            ("files", files.to_string().as_str()),
+            ("applied", apply.to_string().as_str()),
+        ],
     );
     store_changed(&vault_dir);
     plain_status(root, vault_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{VaultStorageMode, KEY_COPY_LEN};
+    use crate::test_support::{data_folder_with, quiet_config, unlocked_rows, FAST_KDF};
+    use crate::vault::{fs_read_file, fs_write_file};
+    use crate::{close_vault, create_vault, open_vault};
+
+    const PW: &[u8] = b"pass-word-ok";
+
+    /// An open plain-text vault with `files` files (`f0.txt`, …), every one of
+    /// them in its folder and on the drive.
+    struct Open {
+        _tmp: tempfile::TempDir,
+        root: DataFolder,
+        names: Vec<String>,
+        folder: PathBuf,
+    }
+
+    impl Open {
+        fn new(files: usize, plain_files: VaultPlainFiles) -> Self {
+            Self::with(files, plain_files, |_| {})
+        }
+
+        fn with(
+            files: usize,
+            plain_files: VaultPlainFiles,
+            edit: impl FnOnce(&mut VaultConfig),
+        ) -> Self {
+            let (tmp, root) = data_folder_with(&[]);
+            let place = tmp.path().join("place");
+            std::fs::create_dir(&place).unwrap();
+            let mut config = quiet_config("notes", "Notes");
+            config.storage.mode = VaultStorageMode::PlainText;
+            config.storage.plain_files = plain_files;
+            unlocked_rows(&mut config, &[&place]);
+            edit(&mut config);
+            create_vault(&root, config, PW, FAST_KDF).unwrap();
+            open_vault(&root, "notes", PW).unwrap();
+            let names: Vec<String> = (0..files).map(|n| format!("f{n}.txt")).collect();
+            for name in &names {
+                fs_write_file(&root, "notes", &format!("/{name}"), &body(name)).unwrap();
+            }
+            let open = Self {
+                folder: place.join("upriv-unlocked/Notes"),
+                _tmp: tmp,
+                root,
+                names,
+            };
+            if plain_files == VaultPlainFiles::Chosen {
+                let sent: Vec<String> = open.names.iter().map(|name| format!("/{name}")).collect();
+                plain_send(&open.root, "notes", &sent).unwrap();
+            }
+            open.sync();
+            open
+        }
+
+        fn sync(&self) -> PlainSyncReport {
+            plain_sync(&self.root, "notes").unwrap()
+        }
+
+        fn status(&self) -> PlainStatus {
+            plain_status(&self.root, "notes").unwrap()
+        }
+
+        fn copy(&self, name: &str) -> PathBuf {
+            self.folder.join(name)
+        }
+
+        fn read(&self, name: &str) -> Option<Vec<u8>> {
+            fs_read_file(&self.root, "notes", &format!("/{name}")).ok()
+        }
+
+        /// Another app replaces what `name` holds.
+        fn edit(&self, name: &str, body: &[u8]) {
+            std::fs::write(self.copy(name), body).unwrap();
+        }
+
+        /// The vault holds every file as `body` gave it.
+        fn assert_whole(&self, case: &str) {
+            for name in &self.names {
+                assert_eq!(self.read(name), Some(body(name)), "{case}: {name}");
+            }
+        }
+    }
+
+    fn body(name: &str) -> Vec<u8> {
+        format!("what {name} holds\n").repeat(20).into_bytes()
+    }
+
+    /// How a copy comes back after its drive lost contact.
+    #[derive(Debug, Clone, Copy)]
+    enum Back {
+        Empty,
+        Missing,
+        #[cfg(unix)]
+        Older,
+    }
+
+    /// The drive of the folder at `path` went away and came back with every
+    /// copy as `back` says: another folder to the system, with this one's
+    /// marker.
+    #[cfg(unix)]
+    fn reconnect(path: &Path, back: Back) {
+        let before = path.with_file_name("before");
+        std::fs::rename(path, &before).unwrap();
+        std::fs::create_dir(path).unwrap();
+        for entry in std::fs::read_dir(&before).unwrap().flatten() {
+            let (from, to) = (entry.path(), path.join(entry.file_name()));
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                std::fs::copy(from, to).unwrap();
+                continue;
+            }
+            match back {
+                Back::Empty => std::fs::write(to, b"").unwrap(),
+                Back::Missing => {}
+                Back::Older => std::fs::write(to, b"an older version").unwrap(),
+            }
+        }
+        std::fs::remove_dir_all(before).unwrap();
+    }
+
+    /// Whatever the drive lost, for a folder of any size, after an unlock and
+    /// after a save, the vault keeps its files through every pass, its close,
+    /// and the next unlock, and no pass writes into what came back.
+    #[cfg(unix)]
+    fn a_reconnect_changes_nothing_in_the_vault(back: Back) {
+        use VaultPlainFiles::{Chosen, Whole};
+        let cases = [
+            (Whole, 1, true),
+            (Whole, 6, false),
+            (Chosen, 1, false),
+            (Chosen, 6, true),
+        ];
+        for (plain_files, files, saved) in cases {
+            let case = format!("{plain_files:?}, {files} files, {back:?}");
+            let open = Open::new(files, plain_files);
+            if saved {
+                fs_write_file(&open.root, "notes", "/f0.txt", b"saved in the app").unwrap();
+                open.sync();
+                fs_write_file(&open.root, "notes", "/f0.txt", &body("f0.txt")).unwrap();
+                open.sync();
+            }
+            reconnect(&open.folder, back);
+            let report = open.sync();
+            assert!(report.folder_missing, "{case}");
+            assert_eq!((report.saved, report.written, report.held), (0, 0, 0));
+            open.assert_whole(&case);
+
+            let send = plain_send(&open.root, "notes", &["/f0.txt".into()]);
+            assert!(matches!(send, Err(UprivError::PlainFolderLost)), "{case}");
+            if plain_files == Chosen {
+                let unsend = plain_unsend(&open.root, "notes", &["/f0.txt".into()]);
+                assert!(matches!(unsend, Err(UprivError::PlainFolderLost)));
+            }
+
+            let closed = close_vault(&open.root, "notes").unwrap().plain.unwrap();
+            assert_eq!((closed.saved, closed.conflicts), (0, 0), "{case}");
+            if closed.leftover {
+                let job = crate::test_support::test_job_id();
+                remove_plain_leftover(&open.root, "notes", &job).unwrap();
+            }
+            open_vault(&open.root, "notes", PW).unwrap();
+            open.assert_whole(&case);
+            close_vault(&open.root, "notes").unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_drive_that_comes_back_with_empty_copies_changes_nothing_in_the_vault() {
+        a_reconnect_changes_nothing_in_the_vault(Back::Empty);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_drive_that_comes_back_without_the_copies_changes_nothing_in_the_vault() {
+        a_reconnect_changes_nothing_in_the_vault(Back::Missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_drive_that_comes_back_with_older_copies_changes_nothing_in_the_vault() {
+        a_reconnect_changes_nothing_in_the_vault(Back::Older);
+    }
+
+    /// A drive that is away at the lock still holds the files, so its record
+    /// stays, whichever close it is. Back again, the folder is a leftover.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_is_away_at_the_lock_stays_on_record() {
+        type Close = fn(&DataFolder, &str) -> Result<crate::CloseVaultOutcome>;
+        for close in [close_vault as Close, crate::close_vault_now as Close] {
+            let open = Open::new(2, VaultPlainFiles::Whole);
+            let state = || {
+                let vaults = crate::list_vaults(&open.root).unwrap();
+                let row = vaults.into_iter().find(|vault| vault.id == "notes");
+                let records = row.unwrap().plain_records;
+                records
+                    .iter()
+                    .map(|record| record.state)
+                    .collect::<Vec<_>>()
+            };
+            let place = open.folder.ancestors().nth(2).unwrap();
+            let away = place.with_file_name("away");
+            std::fs::rename(place, &away).unwrap();
+            let closed = close(&open.root, "notes").unwrap().plain.unwrap();
+            assert!(closed.folder_missing && !closed.leftover);
+            assert_eq!(state(), vec![PlainRecordState::Away]);
+            assert!(open_vault(&open.root, "notes", PW).is_err());
+
+            std::fs::rename(&away, place).unwrap();
+            assert_eq!(state(), vec![PlainRecordState::Leftover]);
+        }
+    }
+
+    #[test]
+    fn a_folder_someone_deleted_from_its_drive_leaves_no_record() {
+        let open = Open::new(2, VaultPlainFiles::Whole);
+        std::fs::remove_dir_all(&open.folder).unwrap();
+        let closed = close_vault(&open.root, "notes").unwrap().plain.unwrap();
+        assert!(!closed.folder_missing && !closed.leftover);
+        assert!(plain_leftover(&open.root, "notes").unwrap().is_none());
+        open_vault(&open.root, "notes", PW).unwrap();
+        open.assert_whole("deleted");
+        close_vault(&open.root, "notes").unwrap();
+    }
+
+    /// What empties or deletes most of a folder waits for the person, who may
+    /// put the files back or let the vault follow.
+    fn a_loss_waits_for_the_person(emptied: bool) {
+        for (files, apply) in [(1, true), (1, false), (6, true), (6, false)] {
+            let case = format!("{files} files, emptied: {emptied}, apply: {apply}");
+            let open = Open::new(files, VaultPlainFiles::Whole);
+            for name in &open.names {
+                if emptied {
+                    open.edit(name, b"");
+                } else {
+                    std::fs::remove_file(open.copy(name)).unwrap();
+                }
+            }
+            assert_eq!(open.sync().held as usize, files, "{case}");
+            // Nothing changes while it waits.
+            assert_eq!(open.sync().saved, 0);
+            open.assert_whole(&case);
+            let status = open.status();
+            let (held, other) = if emptied {
+                (status.held_shrunk, status.held_removed)
+            } else {
+                (status.held_removed, status.held_shrunk)
+            };
+            assert_eq!((held.count as usize, other.count), (files, 0), "{case}");
+            assert_eq!(held.paths, open.names);
+
+            plain_held_answer(&open.root, "notes", apply).unwrap();
+            open.sync();
+            assert_eq!(open.status().last.unwrap().held, 0, "{case}");
+            for name in &open.names {
+                let (vault, copy) = (open.read(name), std::fs::read(open.copy(name)).ok());
+                let expected = match (apply, emptied) {
+                    (true, true) => Some(Vec::new()),
+                    (true, false) => None,
+                    (false, _) => Some(body(name)),
+                };
+                assert_eq!((&vault, &copy), (&expected, &expected), "{case}: {name}");
+            }
+            close_vault(&open.root, "notes").unwrap();
+        }
+    }
+
+    #[test]
+    fn copies_emptied_at_once_wait_for_the_person() {
+        a_loss_waits_for_the_person(true);
+    }
+
+    #[test]
+    fn copies_deleted_at_once_wait_for_the_person() {
+        a_loss_waits_for_the_person(false);
+    }
+
+    #[test]
+    fn a_close_before_the_answer_keeps_the_vaults_files_and_leaves_no_folder() {
+        let open = Open::new(3, VaultPlainFiles::Whole);
+        open.edit("f0.txt", b"");
+        open.edit("f1.txt", b"");
+        std::fs::remove_file(open.copy("f2.txt")).unwrap();
+        let closed = close_vault(&open.root, "notes").unwrap().plain.unwrap();
+        assert_eq!((closed.held, closed.kept, closed.saved), (3, 0, 0));
+        assert!(!open.folder.exists());
+        open_vault(&open.root, "notes", PW).unwrap();
+        open.assert_whole("closed");
+        close_vault(&open.root, "notes").unwrap();
+    }
+
+    /// A drive that refuses a flush may not hold the copy, so its loss is
+    /// never read as the person's.
+    #[test]
+    fn a_copy_whose_flush_failed_is_written_again() {
+        for back in [Back::Empty, Back::Missing] {
+            let open = Open::new(3, VaultPlainFiles::Whole);
+            fs_write_file(&open.root, "notes", "/f0.txt", &body("f0.txt")).unwrap();
+            crate::paths::fail_file_flushes(1);
+            assert!(plain_sync(&open.root, "notes").is_err());
+            match back {
+                Back::Empty => {
+                    open.edit("f0.txt", b"");
+                    // An app may be about to write it: it waits.
+                    assert_eq!(open.sync().retry, 1);
+                    std::thread::sleep(std::time::Duration::from_millis(2_100));
+                }
+                _ => std::fs::remove_file(open.copy("f0.txt")).unwrap(),
+            }
+            let report = open.sync();
+            assert_eq!((report.saved, report.held), (0, 0), "{back:?}");
+            assert_eq!(std::fs::read(open.copy("f0.txt")).unwrap(), body("f0.txt"));
+            open.assert_whole(&format!("{back:?}"));
+            close_vault(&open.root, "notes").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_new_date_alone_saves_nothing() {
+        let open = Open::new(1, VaultPlainFiles::Whole);
+        let file = std::fs::File::options()
+            .write(true)
+            .open(open.copy("f0.txt"))
+            .unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(9))
+            .unwrap();
+        drop(file);
+        let revision = crate::vault::fs_tree_revision(&open.root, "notes").unwrap();
+        assert_eq!(open.sync(), PlainSyncReport::default());
+        assert_eq!(
+            crate::vault::fs_tree_revision(&open.root, "notes").unwrap(),
+            revision
+        );
+        // The date it has now is the one a deletion is judged by.
+        open.edit("f0.txt", &body("f0.txt").to_ascii_uppercase());
+        assert_eq!(open.sync().saved, 1);
+        assert_eq!(
+            open.read("f0.txt"),
+            Some(body("f0.txt").to_ascii_uppercase())
+        );
+        close_vault(&open.root, "notes").unwrap();
+    }
+
+    /// The copy of a file the vault cannot read in full has zeros in the parts
+    /// that are lost. Whatever an app does to it, the vault's file stays, with
+    /// what still reads.
+    #[test]
+    fn a_copy_with_zeros_for_lost_data_never_replaces_its_file() {
+        type Change = fn(&Path);
+        let changes: [Change; 4] = [
+            |copy| {
+                let file = std::fs::File::options().write(true).open(copy).unwrap();
+                let later = std::time::SystemTime::now() + std::time::Duration::from_secs(9);
+                file.set_modified(later).unwrap();
+            },
+            |copy| {
+                let mut bytes = std::fs::read(copy).unwrap();
+                bytes.extend(b"added by an app");
+                std::fs::write(copy, bytes).unwrap();
+            },
+            |copy| std::fs::write(copy, b"").unwrap(),
+            |copy| std::fs::remove_file(copy).unwrap(),
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            let open = Open::new(5, VaultPlainFiles::Whole);
+            let vault_dir = open.root.vault_dir("notes").unwrap();
+            let node = |open: &Open| {
+                with_open_session(&open.root.vault_dir("notes").unwrap(), |session| {
+                    let node = session.index.find("f0.txt").and_then(|node| node.as_file());
+                    Ok(node.map(|(file_id, ..)| file_id.to_string()))
+                })
+                .unwrap()
+            };
+            let file_id = node(&open).unwrap();
+            let blob = crate::store::blob_path(vault_dir.join("store"), &file_id).unwrap();
+            close_vault(&open.root, "notes").unwrap();
+            let mut bytes = std::fs::read(&blob).unwrap();
+            // Past the key copy and the nonce: the only chunk fails its tag.
+            bytes[KEY_COPY_LEN as usize + 24] ^= 1;
+            std::fs::write(&blob, bytes).unwrap();
+            open_vault(&open.root, "notes", PW).unwrap();
+            assert_eq!(
+                std::fs::read(open.copy("f0.txt")).unwrap(),
+                vec![0; body("f0.txt").len()]
+            );
+
+            change(&open.copy("f0.txt"));
+            open.sync();
+            assert_eq!(node(&open), Some(file_id.clone()), "change {at}");
+            close_vault(&open.root, "notes").unwrap();
+            open_vault(&open.root, "notes", PW).unwrap();
+            assert_eq!(node(&open), Some(file_id), "change {at}, next unlock");
+            close_vault(&open.root, "notes").unwrap();
+        }
+    }
+
+    /// One emptied file of several is the person's edit, and the backup from
+    /// before it is kept for good. After an edit that leaves content, the
+    /// close's backup takes its place.
+    #[test]
+    fn a_file_left_empty_keeps_the_backup_from_before_it() {
+        for (edit, saves) in [(&b""[..], &[false, true][..]), (b"shorter", &[false])] {
+            let open = Open::with(3, VaultPlainFiles::Whole, |config| {
+                config.backup.enabled = true;
+                config.backup.retention = crate::config::VaultBackupRetention::KeepLast;
+                config.backup.keep_last = 1;
+            });
+            close_vault(&open.root, "notes").unwrap();
+            open_vault(&open.root, "notes", PW).unwrap();
+            open.edit("f0.txt", edit);
+            assert_eq!(open.sync().saved, 1);
+            let closed = close_vault(&open.root, "notes").unwrap().plain.unwrap();
+            assert_eq!(closed.backup_pinned, saves.len() == 2);
+            let backups = crate::list_backups(&open.root, "notes").unwrap();
+            let kept: Vec<bool> = backups.iter().map(|backup| backup.saved).collect();
+            assert_eq!(kept, saves);
+        }
+    }
 }

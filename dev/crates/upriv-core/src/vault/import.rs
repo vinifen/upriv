@@ -19,6 +19,8 @@ use zip::ZipArchive;
 
 use crate::config::{save_vault_config, taken_vault_ids, VaultConfig};
 use crate::error::{ImportBlockReason, Result, UprivError};
+use crate::folder_list::backup_dirs::zips_dir;
+use crate::held_folder::HeldFolder;
 use crate::host_fs::{folder_identity, File, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
@@ -29,7 +31,7 @@ use crate::store::{
 };
 
 use super::archive_import::{archive_invalid, open_archive, zip_error, NotedSource, SizedEntry};
-use super::backup::{hold_backup_zip, split_backup_locator, SAVES_DIR};
+use super::backup::{hold_backup_zip, split_backup_locator};
 use super::carried_backups::{
     clear_published_marker, prepare_external_saves, publish_staged, remove_staged,
     stage_carried_backups, staging_dir,
@@ -64,8 +66,9 @@ pub struct ImportedStore {
 }
 
 /// The locator `backup:<vault id>/<key>`: the backup a new vault is made
-/// from, by the vault whose backup it is and its key (`<folder>/<file>` or
-/// `<folder>/saves/<file>`). Anything else is no locator.
+/// from, by the vault whose backup it is and its key
+/// (`<folder>/rotating/<file>` or `<folder>/saves/<file>`). Anything else is
+/// no locator.
 fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
     let (id, key) = path.strip_prefix(BACKUP_LOCATOR_PREFIX)?.split_once('/')?;
     if !crate::paths::slug_id_is_valid(id) {
@@ -113,7 +116,7 @@ impl ChosenZip {
 /// folder, or a backup's locator ([`parse_backup_import_path`]), as the job
 /// `job_id`. `name` is a folder's, when its path does not end in it
 /// ([`ChosenItem::name`]). With `keep_backups`, the backups it carries join
-/// `saves/` in the new vault's selected backup folder.
+/// `saves/` in the first of the new vault's backup folders that answers.
 pub fn import_store(
     root: &DataFolder,
     config: VaultConfig,
@@ -301,7 +304,7 @@ fn make_vault<S: VaultSource>(
     let id = prepare_imported_id(root, &mut config)?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
-    let _preparing = claim_new_vault_dir(root, &dest)?;
+    let (folder, _preparing) = claim_new_vault_dir(root, &dest)?;
     let imported = with_vault_dir_lock(&dest, || {
         // Where the backups wait, with the token of this import.
         let mut waiting: Option<(BackupPlace, String)> = None;
@@ -310,7 +313,7 @@ fn make_vault<S: VaultSource>(
             let token = record_import(root, &id, &dest)?;
             save_vault_config(&dest, &config)?;
             let store = dest.join(STORE_DIR_NAME);
-            let damaged = copy_store(source, &files.store, &store, job)?;
+            let damaged = copy_store(source, &files.store, &folder, &store, job)?;
             ensure_danger_notice(&store)?;
             inspect_header_versions(&store)?;
             if vault_identity(&store).is_none() {
@@ -319,12 +322,13 @@ fn make_vault<S: VaultSource>(
             let mut staged = 0;
             if !files.backups.is_empty() {
                 // A folder that cannot take them leaves them all out.
-                if let Ok(place) = BackupPlace::chosen(root, &config, &id, &dest) {
+                if let Ok(place) = BackupPlace::first(root, &config, &id, &dest) {
                     let (place, token) = waiting.insert((place, token));
                     staged =
                         stage_carried_backups(source, files, &store, &place.staging, token, job)?;
                 }
             }
+            folder.ensure_same()?;
             job.final_step()?;
             let name = config.vault.display_name.clone();
             let hash = content_hash_hex(&store).ok();
@@ -354,8 +358,7 @@ fn make_vault<S: VaultSource>(
                 let _ = remove_staged(&place.staging, token);
             }
         }
-        let folder_gone = created.is_ok() || crate::host_fs::remove_dir_all(&dest).is_ok();
-        if folder_gone {
+        if created.is_ok() || folder.remove() {
             forget_import(root, &id, &dest);
         }
         created
@@ -387,10 +390,12 @@ struct DamagedParts {
 /// Copy `files` of `source` into the new `store`, and put them on the disk
 /// with the folders that name them. A part that is damaged comes in as far as
 /// it reads, whatever its checksum: the rest of its file may still open, and
-/// the part's own tags fail where it does not.
+/// the part's own tags fail where it does not. `vault` is the new vault's
+/// folder: nothing goes into another that takes its path meanwhile.
 fn copy_store<S: VaultSource>(
     source: &mut S,
     files: &[SourceFile<S::Place>],
+    vault: &HeldFolder,
     store: &Path,
     job: &Job,
 ) -> Result<DamagedParts> {
@@ -400,6 +405,7 @@ fn copy_store<S: VaultSource>(
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     for file in files {
         job.ensure_running()?;
+        vault.ensure_same()?;
         let inside: PathBuf = file.name.split('/').collect();
         let path = store.join(&inside);
         let folder = path.parent().expect("a file of store/ is in a folder");
@@ -464,49 +470,52 @@ struct BackupPlace {
     staging: PathBuf,
     /// The folder is a row's, outside the data folder.
     external: bool,
+    /// The ID of the folder Upriv made in that row.
+    folder_id: Option<String>,
 }
 
 impl BackupPlace {
-    /// The folder the wizard chose for the vault `id` at `vault`. Automatic
-    /// failover must never redirect an import to a folder nobody chose.
-    fn chosen(root: &DataFolder, config: &VaultConfig, id: &str, vault: &Path) -> Result<Self> {
+    /// The first folder that can take a zip now, of the lists the wizard set
+    /// for the vault `id` at `vault`.
+    fn first(root: &DataFolder, config: &VaultConfig, id: &str, vault: &Path) -> Result<Self> {
         use super::backup::check_backup_dirs;
-        use super::backup_folder::{check_target, BackupTarget};
-        use crate::folder_list::{backup, Selection};
+        use super::backup_folder::{reach, ready_container, targets_of};
         use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
-        let device = crate::device::this_device();
-        let list = &config.backup.devices;
-        let app = match list.selection_here(device) {
-            Selection::Fixed(backup::VaultBackupChoice::Inherit) | Selection::Nothing => {
-                crate::config::load_app_settings_at(root.root())?
-                    .settings
-                    .backups
+        let app = crate::config::load_app_settings_at(root.root())?
+            .settings
+            .backups;
+        let chain = targets_of(&app, &config.backup.devices, id, vault);
+        let mut first = FolderState::Refused;
+        for at in 0..chain.len() {
+            let limit = FOLDER_STATUS_CHECK_LIMIT;
+            let (target, state) = reach(&chain, at, None, limit, &|| false);
+            if at == 0 {
+                first = state;
             }
-            _ => Default::default(),
-        };
-        let place = backup::checked_selection(&app, list, device)
-            .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
-        let target = BackupTarget::of(place, vault, id);
-        if target.is_default_path() {
+            if !state.is_ok() {
+                continue;
+            }
+            if target.is_default_path() {
+                return Ok(Self {
+                    backups: root.backups_dir(id)?,
+                    staging: staging_dir(root, id)?,
+                    external: false,
+                    folder_id: None,
+                });
+            }
+            let folder_id = ready_container(&target, &chain);
+            let backups = target.dir;
+            check_backup_dirs(&backups)?;
+            crate::host_fs::create_dir_all_private(&backups)?;
+            check_backup_dirs(&backups)?;
             return Ok(Self {
-                backups: root.backups_dir(id)?,
-                staging: staging_dir(root, id)?,
-                external: false,
+                staging: backups.join(format!(".{id}.importing")),
+                backups,
+                external: true,
+                folder_id,
             });
         }
-        let state = check_target(vault, &target, None, FOLDER_STATUS_CHECK_LIMIT);
-        if !state.is_ok() {
-            return Err(UprivError::BackupUnavailable(state));
-        }
-        let backups = target.dir;
-        check_backup_dirs(&backups)?;
-        crate::host_fs::create_dir_all_private(&backups)?;
-        check_backup_dirs(&backups)?;
-        Ok(Self {
-            staging: backups.join(format!(".{id}.importing")),
-            backups,
-            external: true,
-        })
+        Err(UprivError::BackupUnavailable(first))
     }
 
     /// Name each staged save in `record`, the new vault `id`'s, when the
@@ -516,15 +525,17 @@ impl BackupPlace {
             return Ok(());
         }
         record.backup_folder_id = Some(id.to_string());
-        let folder = record.folder_ref_for(&self.backups.to_string_lossy());
+        let folder = record.folder_ref_for(&self.backups, self.folder_id.as_deref());
         for name in prepare_external_saves(&self.staging, &self.backups)? {
-            let staged = self.staging.join(SAVES_DIR).join(&name);
+            let staged = zips_dir(&self.staging, true).join(&name);
             record.backups_written.push(WrittenZip {
                 written_at: backup_written_at(&staged)?
                     .ok_or_else(|| UprivError::VaultPathNotFound(name.clone()))?,
                 pending: None,
                 name,
                 folder: folder.clone(),
+                index_hash: None,
+                damaged: Vec::new(),
             });
         }
         Ok(())
@@ -604,8 +615,11 @@ mod tests {
     #[test]
     fn a_backup_locator_names_a_backup_by_its_vault_and_key() {
         assert_eq!(
-            parse_backup_import_path("backup:notes/data/20260528120000-notes.zip"),
-            Some(("notes".into(), "data/20260528120000-notes.zip".into()))
+            parse_backup_import_path("backup:notes/data/rotating/20260528120000-notes.zip"),
+            Some((
+                "notes".into(),
+                "data/rotating/20260528120000-notes.zip".into()
+            ))
         );
         assert_eq!(
             parse_backup_import_path("backup:notes/f2/saves/Trip.zip"),
@@ -613,27 +627,32 @@ mod tests {
         );
         // A backup is known by what it holds, so any zip file name is a key.
         assert_eq!(
-            parse_backup_import_path("backup:notes/data/notes.zip"),
-            Some(("notes".into(), "data/notes.zip".into()))
+            parse_backup_import_path("backup:notes/data/saves/notes.zip"),
+            Some(("notes".into(), "data/saves/notes.zip".into()))
         );
         assert_eq!(
-            parse_backup_import_path("backup:notes/use/20260528120000-notes.zip"),
-            Some(("notes".into(), "use/20260528120000-notes.zip".into()))
+            parse_backup_import_path("backup:notes/app-2/rotating/20260528120000-notes.zip"),
+            Some((
+                "notes".into(),
+                "app-2/rotating/20260528120000-notes.zip".into()
+            ))
         );
         // A name whose id was cut to fit its folder.
         assert_eq!(
-            parse_backup_import_path("backup:notes/data/20260528120000.zip"),
-            Some(("notes".into(), "data/20260528120000.zip".into()))
+            parse_backup_import_path("backup:notes/data/rotating/20260528120000.zip"),
+            Some(("notes".into(), "data/rotating/20260528120000.zip".into()))
         );
         for refused in [
             "backup:notes/20260528120000-notes.zip",
-            "backup:notes/data/CON.zip",
-            "backup:notes/data/notes.txt",
-            "backup:notes/elsewhere/20260528120000-notes.zip",
+            "backup:notes/data/20260528120000-notes.zip",
+            "backup:notes/data/other/20260528120000-notes.zip",
+            "backup:notes/data/rotating/CON.zip",
+            "backup:notes/data/rotating/notes.txt",
+            "backup:notes/elsewhere/rotating/20260528120000-notes.zip",
             "backup:notes/data/saves/saves/20260528120000-notes.zip",
-            "backup:../data/20260528120000-notes.zip",
-            "backup:Notes/data/20260528120000-notes.zip",
-            "/tmp/backup:notes/data/20260528120000-notes.zip",
+            "backup:../data/rotating/20260528120000-notes.zip",
+            "backup:Notes/data/rotating/20260528120000-notes.zip",
+            "/tmp/backup:notes/data/rotating/20260528120000-notes.zip",
             "/tmp/Notes.zip",
         ] {
             assert_eq!(parse_backup_import_path(refused), None, "{refused}");
@@ -984,6 +1003,34 @@ mod tests {
         }
         let copied = copy_watched(&root, Cursor::new(&zip.0), len, &test_job_id());
         assert_eq!(copied.unwrap(), whole("copy"));
+    }
+
+    /// A drive that takes the new vault's path while it is copied, with a
+    /// vault of its own under the same id: that vault stays as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_that_takes_the_place_of_the_copy_is_left_alone() {
+        use crate::test_support::{copy_dir, dir_bytes};
+        let (_other, other) = data_folder_with(&[]);
+        create_vault(&other, quiet_config("copy", "Theirs"), PW, FAST_KDF).unwrap();
+        let theirs = other.vault_dir("copy").unwrap();
+
+        let (tmp, root) = data_folder_with(&[]);
+        notes_with(&root, &[("a.txt", b"alpha")]);
+        let zip = exported(&root, StoreExportInclude::default());
+        let blob = zip.data(&blob_of(&root, "a.txt")) as u64;
+        let dest = root.vault_dir("copy").unwrap();
+        let swapped = WatchedSource::new(&zip, blob..blob + 1, || {
+            std::fs::rename(&dest, tmp.path().join("aside"))?;
+            copy_dir(&theirs, &dest);
+            Ok(())
+        });
+        let copied = copy_watched(&root, swapped, zip.0.len() as u64, &test_job_id());
+        assert!(
+            matches!(copied, Err(UprivError::VaultDriveLost)),
+            "{copied:?}"
+        );
+        assert_eq!(dir_bytes(&dest), dir_bytes(&theirs));
     }
 
     #[test]

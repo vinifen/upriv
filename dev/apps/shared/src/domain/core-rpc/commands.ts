@@ -15,6 +15,8 @@ export const CORE_RPC_COMMANDS = {
    * write, then what it holds. Each row is its own call, with its own limit.
    */
   FOLDER_STATUS: "folder_status",
+  /** Read or set the choice to try first during this run. */
+  FOLDER_SESSION: "folder_session",
   APP_SETTINGS_GET: "app_settings_get",
   APP_SETTINGS_SAVE: "app_settings_save",
   LOG_LIST: "log_list",
@@ -27,9 +29,9 @@ export const CORE_RPC_COMMANDS = {
   LOG_EVENT: "log_event",
   /**
    * The data folder this device uses: `found`, `needs_setup` (the first run),
-   * or `selected_failed` (the selected choice did not answer, at launch or
-   * once the one in use was lost; `data_folder_search` looks for one that
-   * does). Finding the one in use lost ends the vaults still open there,
+   * or `choice_failed` (the choice to open did not answer, at launch or once
+   * the one in use was lost; `data_folder_search` looks for one that does).
+   * Finding the one in use lost ends the vaults still open there,
    * and both answers name them (`ended`).
    */
   DATA_FOLDER_RESOLVE: "data_folder_resolve",
@@ -50,17 +52,23 @@ export const CORE_RPC_COMMANDS = {
    */
   QUARANTINED_FILE_LIST: "quarantined_file_list",
   /**
-   * Save the data folder list and open the folder it selects, making a data
-   * folder there when it has none. After the data folder in use was lost,
+   * Save the data folder list and open the choice asked for, or the first one
+   * once the change put another there or took the one in use off the list. A
+   * folder that holds none gets a data folder. After the data folder in use was lost,
    * it ends any vault still open there first; then it needs every vault idle.
    */
   DATA_FOLDER_APPLY: "data_folder_apply",
   /**
-   * A job: look for a data folder that answers after the selected one did
-   * not (at launch, or once the one in use was lost). One that answers
-   * becomes the selection, once no close or open of the lost one runs.
+   * A job: open the first data folder of the list that answers after the one
+   * to open did not (at launch, or once the one in use was lost), once no
+   * close or open of the lost one runs. The list stays as it is.
    */
   DATA_FOLDER_SEARCH: "data_folder_search",
+  /**
+   * Whether a data folder above the one in use, which did not answer when
+   * Upriv opened, is back. Core runs it on the folder lane.
+   */
+  DATA_FOLDER_RETURNED: "data_folder_returned",
   VAULT_GROUP_LIST: "vault_group_list",
   VAULT_GROUP_CREATE: "vault_group_create",
   VAULT_GROUP_UPDATE: "vault_group_update",
@@ -69,6 +77,8 @@ export const CORE_RPC_COMMANDS = {
   VAULT_GROUP_REORDER: "vault_group_reorder",
   VAULT_GROUP_REORDER_VAULTS: "vault_group_reorder_vaults",
   VAULT_LIST: "vault_list",
+  /** The open vaults core ended by itself with their drive; asked while a vault is open. */
+  VAULT_SESSIONS_ENDED: "vault_sessions_ended",
   VAULT_CREATE: "vault_create",
   VAULT_OPEN: "vault_open",
   /** Where an unlock would put a vault's files on this device, found before the password. */
@@ -81,7 +91,7 @@ export const CORE_RPC_COMMANDS = {
   VAULT_PLAIN_SYNC: "vault_plain_sync",
   VAULT_PLAIN_STATUS: "vault_plain_status",
   /** Apply or restore held mass deletions. */
-  VAULT_PLAIN_DELETIONS: "vault_plain_deletions",
+  VAULT_PLAIN_HELD_ANSWER: "vault_plain_held_answer",
   /** Put chosen files in the folder. The sync thread writes them. */
   VAULT_PLAIN_SEND: "vault_plain_send",
   /** Wipe chosen files from the folder. The vault keeps them. */

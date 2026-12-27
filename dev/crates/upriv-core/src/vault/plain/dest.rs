@@ -12,15 +12,15 @@ use std::path::{Component, Path, PathBuf};
 
 use super::marker;
 use super::volume;
-use crate::config::{load_app_settings_at, VaultConfig};
+use crate::config::VaultConfig;
 use crate::device::this_device;
 use crate::error::{PlainDestinationReason, Result, UprivError};
-use crate::folder_list::unlocked::{self, AppUnlockedFolders, UnlockedPlace};
-use crate::folder_list::{fail_over, Failover, Try};
+use crate::folder_list::unlocked::{self, UnlockedPlace};
+use crate::folder_list::{first_that_works, Try, Walk};
 use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
 use crate::paths::{is_inside_upriv_of, path_is_under_reserved_upriv_tree, DataFolder};
 use crate::vault::unlocked_destination::UnlockedDestination;
-use crate::vault::unlocked_folder::check_place;
+use crate::vault::unlocked_folder::reach_place;
 
 /// A vault's folder in one place of its chain.
 #[derive(Debug, Clone)]
@@ -45,31 +45,25 @@ impl Destination {
     }
 }
 
-/// The lists that decide a vault's place on this device.
-pub(super) struct Places {
-    pub app: AppUnlockedFolders,
-    pub selected: UnlockedPlace,
-    pub chain: Vec<UnlockedPlace>,
+/// The places of a vault's folder on this device, first to last.
+/// [`UprivError::UnlockedFolderUnset`] when its lists name none.
+pub(super) fn places(root: &DataFolder, config: &VaultConfig) -> Result<Vec<UnlockedPlace>> {
+    let (app, selected) = crate::vault::unlocked_folder::session_lists(root, config)?;
+    let chain = unlocked::chain(&app, &selected, this_device());
+    if chain.is_empty() {
+        return Err(UprivError::UnlockedFolderUnset);
+    }
+    Ok(chain)
 }
 
-/// The selected place and the chain. [`UprivError::UnlockedFolderUnset`]
-/// when nothing is selected on this device.
-pub(super) fn places(root: &DataFolder, config: &VaultConfig) -> Result<Places> {
-    let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
-    let device = this_device();
-    let selected = unlocked::selected_place(&app, &config.unlocked_folder, device)
-        .ok_or(UprivError::UnlockedFolderUnset)?;
-    let chain = unlocked::chain(&app, &config.unlocked_folder, device);
-    Ok(Places {
-        app,
-        selected,
-        chain,
-    })
+/// No place of `chain` can take the folder: its first one is named.
+pub(super) fn unavailable(root: &DataFolder, chain: &[UnlockedPlace]) -> UprivError {
+    UprivError::UnlockedFolderUnavailable(chain[0].container(root.root()))
 }
 
 /// The plain-text half of [`crate::vault::unlocked_destination`]: the
 /// folder the open would fill, checked the way the open checks it before
-/// the password, with nothing made. The walk down the chain stops at the
+/// the password, with nothing made. The walk down the list stops at the
 /// first place that answers and whose vault folder is free; a leftover or an
 /// occupied folder is the open's error.
 pub(crate) fn plain_destination(
@@ -78,93 +72,60 @@ pub(crate) fn plain_destination(
     config: &VaultConfig,
 ) -> Result<UnlockedDestination> {
     super::require_known_device()?;
-    let places = match places(root, config) {
-        Ok(places) => places,
+    let chain = match places(root, config) {
+        Ok(chain) => chain,
         Err(UprivError::UnlockedFolderUnset) => return Ok(UnlockedDestination::Unset),
         Err(error) => return Err(error),
     };
     let display_name = config.vault.display_name.as_str();
-    let outcome = fail_over(&places.selected, &places.chain, |place| {
-        try_place(root, vault_id, place, display_name, false)
+    let walk = first_that_works(&chain, |place| {
+        match try_place(root, vault_id, &chain, place, display_name) {
+            Try::Works(dest) => Try::Works(dest.folder),
+            Try::Fails(state) => Try::Fails(state),
+            Try::Stop(error) => Try::Stop(error),
+        }
     });
-    let device = this_device();
-    let (dest, switches) = match outcome {
-        Failover::Kept(dest) => (dest, Vec::new()),
-        Failover::Switched {
-            link,
-            value,
-            reason,
-        } => {
-            let taking =
-                unlocked::selections_taking(&places.app, &config.unlocked_folder, device, link);
-            let switches = unlocked::switches(
-                &places.app,
-                &config.unlocked_folder,
-                device,
-                vault_id,
-                taking,
-                reason,
-            );
-            (value, switches)
-        }
-        Failover::Stopped(error) => return Err(error),
-        Failover::Unavailable(reason) => {
-            return Ok(UnlockedDestination::Unavailable {
-                path: places.selected.container(root.root()).display().to_string(),
-                reason,
-            })
-        }
-    };
-    Ok(UnlockedDestination::Folder {
-        path: dest.folder.display().to_string(),
-        class: Some(volume::inspect(&dest.folder).class),
-        switches,
-    })
+    UnlockedDestination::of(root, &chain, walk)
 }
 
-/// Resolve the first working plain-text destination without creating any
-/// directory on disk, so an open can check sealed trust before extracting files.
+/// The first place that can take the vault's folder now, with nothing made,
+/// so an open can check sealed trust before extracting files.
 pub(crate) fn preview_place(
     root: &DataFolder,
     vault_id: &str,
     config: &VaultConfig,
 ) -> Result<(UnlockedPlace, PathBuf, volume::PlainFolderClass)> {
     super::require_known_device()?;
-    let places = places(root, config)?;
+    let chain = places(root, config)?;
     let display_name = config.vault.display_name.as_str();
-    let outcome = fail_over(&places.selected, &places.chain, |place| {
-        try_place(root, vault_id, place, display_name, false)
-    });
-    let dest = match outcome {
-        Failover::Kept(dest) | Failover::Switched { value: dest, .. } => dest,
-        Failover::Stopped(error) => return Err(error),
-        Failover::Unavailable(_) => {
-            return Err(UprivError::UnlockedFolderUnavailable(
-                places.selected.container(root.root()),
-            ))
+    match first_that_works(&chain, |place| {
+        try_place(root, vault_id, &chain, place, display_name)
+    }) {
+        Walk::Works { value: dest, .. } => {
+            let class = volume::inspect(&dest.folder).class;
+            Ok((dest.place, dest.folder, class))
         }
-    };
-    let class = volume::inspect(&dest.folder).class;
-    Ok((dest.place, dest.folder, class))
+        Walk::Stopped(error) => Err(error),
+        Walk::Unavailable(_) => Err(unavailable(root, &chain)),
+    }
 }
 
-/// Whether `place` can take the vault's folder before anything is written:
-/// its folder answers and takes a write, the vault's folder is not around
+/// Whether `place`, one of `chain`, can take the vault's folder before
+/// anything is written: its folder answers and takes a write, the vault's folder is not around
 /// the data folder, and it is missing or empty. A failure of the folder
 /// itself moves the walk on; a leftover or an occupied folder stops it.
-/// With `make`, `upriv-unlocked` is made with its folder ID file.
 pub(super) fn try_place(
     root: &DataFolder,
     vault_id: &str,
+    chain: &[UnlockedPlace],
     place: &UnlockedPlace,
     display_name: &str,
-    make: bool,
 ) -> Try<Destination, UprivError> {
-    let state = check_place(root, place, FOLDER_SWITCH_CHECK_LIMIT, make);
+    let (place, state) = reach_place(root, chain, place, FOLDER_SWITCH_CHECK_LIMIT);
     if !state.is_ok() {
         return Try::Fails(state);
     }
-    let dest = Destination::new(root, place.clone(), display_name);
+    let dest = Destination::new(root, place, display_name);
     if let Err(error) = check(root, &dest) {
         return Try::Stop(error);
     }
@@ -302,6 +263,7 @@ fn nested_under(inner: &[OsString], outer: &[OsString]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Row;
     use crate::test_support::data_folder_with;
 
@@ -401,20 +363,20 @@ mod tests {
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         let place = |path: &Path| {
-            UnlockedPlace::AppRow(
-                Row {
-                    number: 1,
-                    name: String::new(),
-                    path: path.display().to_string(),
-                },
-                None,
-            )
+            let row = Row {
+                number: 1,
+                name: String::new(),
+                path: path.display().to_string(),
+                id: None,
+            };
+            UnlockedPlace::AppRow(UnlockedRow::new(row, None))
         };
+        let chain = [place(&gone), place(&drive)];
         assert!(matches!(
-            try_place(&root, "notes", &place(&gone), "Notes", false),
+            try_place(&root, "notes", &chain, &chain[0], "Notes"),
             Try::Fails(FolderState::Missing)
         ));
-        match try_place(&root, "notes", &place(&drive), "Notes", true) {
+        match try_place(&root, "notes", &chain, &chain[1], "Notes") {
             Try::Works(dest) => {
                 assert_eq!(dest.folder, drive.join("upriv-unlocked").join("Notes"));
             }

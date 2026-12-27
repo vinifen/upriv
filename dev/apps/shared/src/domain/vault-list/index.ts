@@ -68,7 +68,6 @@ export {
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
-  unencryptedDestinationAvailable,
   vaultExportPending,
   vaultExportToast,
 } from "./export";

@@ -23,10 +23,12 @@ import {
   parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSize,
+  parseDataFolderReturned,
   parseDataFolderSearch,
   parseDataFolderStatus,
   parseDeviceInfo,
   parseDeviceRegistry,
+  parseEndedSessions,
   parseFolderStatus,
   parseListsSaved,
   parseOsFolderAnswer,
@@ -53,7 +55,7 @@ import {
   parseStorageChangeResult,
   parseUnlockedDestination,
   parseVaultOpened,
-  parsePlainHeldStatus,
+  parsePlainFolderStatus,
   parsePlainLeftover,
   parsePlainWipe,
   parseCloseVaultOutcome,
@@ -86,7 +88,7 @@ import {
   type VaultKeyStatus,
   type JobProgress,
   type JobStopBy,
-  type PlainHeldStatus,
+  type PlainFolderStatus,
   type StorageChangeResult,
   type StorageMode,
   type UnlockedDestination,
@@ -109,6 +111,7 @@ import {
   type DataFolderDeleteProbe,
   type DataFolderDeleteRequest,
   type DataFolderListView,
+  type DataFolderReturned,
   type DataFolderSearchResult,
   type DataFolderStatus,
   type DeviceInfo,
@@ -128,6 +131,7 @@ import {
   type VaultGroupUpdateInput,
   type FolderRemoval,
   type FsDeleted,
+  type EndedSessionsAnswer,
   type VaultListAnswer,
   type VaultListItem,
   type VaultListChanges,
@@ -338,7 +342,7 @@ export async function rpcQuarantinedFileList(vaultId?: string): Promise<string[]
 }
 
 /**
- * Save the list and open the folder it selects, which the caller mounted at
+ * Save the list and open the folder it leads to, which the caller mounted at
  * the data folder root. With `job`, the phone's private data folder is copied
  * into it first, as that job.
  */
@@ -352,6 +356,7 @@ export async function rpcDataFolderApply(
       {
         changes: request.changes,
         bootstrap: request.bootstrap,
+        ...(request.open === undefined ? {} : { open: request.open }),
         ...(adoptPrivateRoot ? { adoptPrivateRoot, job: request.job } : {}),
       },
       dataFolderApplyTimeoutMs({ adoptPrivateRoot }),
@@ -363,6 +368,10 @@ export async function rpcDataFolderSearch(job: string): Promise<DataFolderSearch
   return parseDataFolderSearch(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SEARCH, { job }),
   );
+}
+
+export async function rpcDataFolderReturned(): Promise<DataFolderReturned> {
+  return parseDataFolderReturned(await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED, {}));
 }
 
 export async function rpcDataFolderDeleteProbe(row: number | null): Promise<DataFolderDeleteProbe> {
@@ -581,6 +590,11 @@ export async function rpcVaultList(): Promise<VaultListAnswer> {
   return parseVaultListResult(await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_LIST));
 }
 
+/** The open vaults core ended by itself since the last call. */
+export async function rpcVaultSessionsEnded(): Promise<EndedSessionsAnswer> {
+  return parseEndedSessions(await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_SESSIONS_ENDED));
+}
+
 /**
  * Create the vault as the job `job`; a stop removes it. `forImport`: a phone
  * import fills it next (`vault_ingest_*`), and core keeps it recorded as
@@ -607,8 +621,8 @@ export async function rpcVaultCreate(
 
 /**
  * Unlock as the job `job`; a stop leaves the vault closed. Resolves with the
- * unlocked folder switches a plain-text open made, and whether the open reset
- * the vault's storage value.
+ * unlocked folder a plain-text open used when it is not the one of last time,
+ * and whether the open reset the vault's storage value.
  */
 export async function rpcVaultOpen(
   id: string,
@@ -671,12 +685,14 @@ export async function rpcVaultPlainSync(id: string): Promise<void> {
   await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_SYNC, { id });
 }
 
-export async function rpcVaultPlainHeld(id: string): Promise<PlainHeldStatus> {
-  return parsePlainHeldStatus(await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }));
+export async function rpcVaultPlainStatus(id: string): Promise<PlainFolderStatus> {
+  return parsePlainFolderStatus(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_STATUS, { id }),
+  );
 }
 
-export async function rpcVaultPlainDeletions(id: string, apply: boolean): Promise<void> {
-  await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_DELETIONS, { id, apply });
+export async function rpcVaultPlainHeldAnswer(id: string, apply: boolean): Promise<void> {
+  await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_HELD_ANSWER, { id, apply });
 }
 
 /** Unlock a just-created vault so files can be streamed. Does not mount. */
@@ -1564,3 +1580,9 @@ export async function rpcFolderPathPreview(path: string) {
     resolved: typeof result.resolved === "string" ? result.resolved : null,
   };
 }
+
+export const rpcFolderSession: NonNullable<
+  import("@upriv/shared").FolderListService["session"]
+> = async (list, vault, set) =>
+  (await nativeInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
+    import("@upriv/shared").SessionPick | null;

@@ -14,8 +14,7 @@ import type { CreateVaultDraft } from "./types";
 
 /**
  * The settings a file carries: every section but the folder lists, which
- * belong to each device and data folder, so a new vault keeps the draft's
- * local selections.
+ * belong to each device and data folder, so a new vault keeps the draft's.
  */
 export type CarriedVaultSettings = Omit<VaultSettingsConfig, "unlocked_folder" | "backup"> & {
   unlocked_folder: Omit<VaultSettingsConfig["unlocked_folder"], "devices">;

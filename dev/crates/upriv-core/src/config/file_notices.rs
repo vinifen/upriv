@@ -1,10 +1,12 @@
 //! What Upriv did on its own to a file it could not read, for the UI to say
 //! once: a settings file or a record renamed aside, a missing settings file
 //! written again with its defaults, a record of unfinished work left as it is,
-//! a vault's encrypted files copied without the parts the disk cannot read.
+//! a vault's encrypted files copied without the parts the disk cannot read, a
+//! change that was gone from the disk before it was saved.
 //!
 //! The notices since launch wait in one list. The first answer that carries
-//! them (`data_folder_resolve`, `vault_list`) empties it.
+//! them (`data_folder_resolve`, `vault_list`, `vault_sessions_ended`) empties
+//! it.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -26,6 +28,10 @@ pub enum FileNoticeKind {
     /// The disk could not read part of a vault's encrypted files, and a
     /// backup or an export went on with zeros there.
     DiskError,
+    /// The newest changes to files of an open vault were gone from the disk
+    /// before they were saved, and the vault keeps those files as they were
+    /// at their last save.
+    ChangesLost,
 }
 
 /// One notice.
@@ -146,6 +152,21 @@ pub(crate) fn note_blobs_unread(vault: NoticeVault<'_>) {
             Some(vault),
             None,
         ));
+    }
+}
+
+/// The newest changes to files of `vault` were gone before a save: said again
+/// only once a screen showed the last one.
+pub(crate) fn note_changes_lost(vault: NoticeVault<'_>) {
+    let mut notices = crate::session::lock_table(&NOTICES);
+    let lost = notice(
+        FileNoticeKind::ChangesLost,
+        FileKind::Blob,
+        Some(vault),
+        None,
+    );
+    if !notices.waiting.contains(&lost) {
+        notices.waiting.push(lost);
     }
 }
 

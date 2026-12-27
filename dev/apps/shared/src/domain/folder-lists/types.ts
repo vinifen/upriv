@@ -2,10 +2,10 @@ import type { DeviceSystem } from "../device";
 
 /**
  * Saved lists of folders, one group per device: the data folder, the
- * unlocked folders, and the backup folders. On the current device one choice
- * is selected; the order of a list is its priority when the selection fails.
- * Core owns the lists, their checks, and their failover; this module holds
- * their shape and the pure edits a draft makes.
+ * unlocked folders, and the backup folders. A list is its order: Upriv uses
+ * the first choice whose folder works, from the top down, each time it needs
+ * one, and never changes the order by itself. Core owns the lists and the
+ * walk; this module holds their shape and the pure edits a draft makes.
  */
 
 /** A device ID: 32 lowercase hex characters, core's `DeviceId`. */
@@ -24,11 +24,8 @@ export const SHARED_BACKUPS_CONTAINER = "upriv-backups";
 /** Longest row name, in characters. */
 export const ROW_NAME_MAX_CHARS = 80;
 
-/** Nothing selected: only the app's unlocked folders and a lost data folder. */
-export const NOTHING_SELECTED = "none";
-
-/** A list's choice on a device: a row number, a fixed choice, or nothing. */
-export type Selection<F extends string> = number | F | typeof NOTHING_SELECTED;
+/** A choice of a list: a row number, or a fixed choice. */
+export type Choice<F extends string> = number | F;
 
 /** A folder the person added to a device group. */
 export interface FolderRow {
@@ -43,23 +40,28 @@ export interface FolderRow {
 export interface DeviceGroup<F extends string> {
   membership?: string;
   system: DeviceSystem;
-  selected: Selection<F>;
+  /** Every choice this device may use, first to last. */
+  order: Choice<F>[];
   next_number: number;
+  /** The rows, in the order's own order. */
   rows: FolderRow[];
+  /**
+   * Of a draft alone: rows whose folder the person said is gone for good, so
+   * Upriv may make a new one there.
+   */
+  start_over?: number[];
 }
 
 /** One list's device groups, keyed by device ID. */
 export type DeviceGroups<F extends string> = Record<DeviceId, DeviceGroup<F>>;
 
-/** What one list is: its fixed choices, its default, and where its rows may be. */
+/** What one list is: its fixed choices, and where its rows may be. */
 export interface FolderListPolicy<F extends string> {
   kind: FolderListKind;
-  /** Fixed choices, in this order: after the rows in priority, above them on screen. */
+  /** Fixed choices. Below the rows, in this order, until the person moves them. */
   fixed: readonly F[];
-  /** What a device with no group uses, and what a group falls back to when its last selected row goes. */
-  fallback: Selection<F>;
-  /** Nothing selected is a state of this list. */
-  allowsNothing: boolean;
+  /** A fixed choice Upriv uses only once the person puts it in the list. */
+  optional?: F;
 }
 
 export type DataFolderChoice = "default";
@@ -71,32 +73,23 @@ export type VaultBackupChoice = "inherit" | "default_path";
 export const DATA_FOLDER_LIST: FolderListPolicy<DataFolderChoice> = {
   kind: "data_folder",
   fixed: ["default"],
-  fallback: "default",
-  allowsNothing: false,
 };
 export const APP_UNLOCKED_LIST: FolderListPolicy<AppUnlockedChoice> = {
   kind: "unlocked",
   fixed: ["beside_data_folder"],
-  fallback: NOTHING_SELECTED,
-  allowsNothing: true,
+  optional: "beside_data_folder",
 };
 export const VAULT_UNLOCKED_LIST: FolderListPolicy<VaultUnlockedChoice> = {
   kind: "unlocked",
   fixed: ["inherit"],
-  fallback: "inherit",
-  allowsNothing: false,
 };
 export const APP_BACKUP_LIST: FolderListPolicy<AppBackupChoice> = {
   kind: "backup",
   fixed: ["default_path"],
-  fallback: "default_path",
-  allowsNothing: false,
 };
 export const VAULT_BACKUP_LIST: FolderListPolicy<VaultBackupChoice> = {
   kind: "backup",
   fixed: ["inherit", "default_path"],
-  fallback: "inherit",
-  allowsNothing: false,
 };
 
 /** An encrypted vault's own choice for its unlocked folder, on every device, in screen order. */
@@ -129,10 +122,13 @@ export interface GroupChange<F extends string> {
   membership?: string;
   /** Another device's group goes. The current device's group goes row by row. */
   remove?: true;
-  /** Every row of the group, in order; `next_number` comes with it. */
+  /** Every row of the group; `next_number` comes with it. */
   rows?: FolderRow[];
   next_number?: number;
-  selected?: Selection<F>;
+  /** Every choice of the group, first to last. */
+  order?: Choice<F>[];
+  /** Rows that start over (`DeviceGroup.start_over`). */
+  start_over?: number[];
 }
 
 /** What a save changes in one list, per device group. */

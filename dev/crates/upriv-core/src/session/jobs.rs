@@ -80,7 +80,7 @@ pub(crate) enum JobKind {
     PlainLeftoverRemove,
     /// An open encrypted vault's unlocked folder, mounted after the open.
     UnlockedFolderAttach,
-    /// The search for a data folder that answers, after the selected one did
+    /// The search for a data folder that answers, after the one to open did
     /// not at launch.
     DataFolderSearch,
 }
@@ -616,6 +616,8 @@ impl Job {
     /// ([`Job::import_write`]).
     pub(crate) fn settle<T>(&self, result: Result<T>) -> Result<T> {
         match result {
+            // A stop must not hide a file the person may need to remove.
+            Err(UprivError::PlainExportCleanupFailed) => result,
             Err(_)
                 if self.is_stopped() && !self.state.import_write_failed.load(Ordering::Relaxed) =>
             {
@@ -1198,6 +1200,13 @@ mod tests {
         // A read the stop cut short after it reads as the stop too.
         let cut = Err(UprivError::Io(std::io::Error::other("read")));
         assert!(matches!(job.settle::<()>(cut), Err(UprivError::JobStopped)));
+    }
+
+    #[test]
+    fn a_drive_lost_under_an_import_is_the_answer_over_a_stop() {
+        let job = Job::stopped_by(Arc::new(AtomicBool::new(true)));
+        let lost = job.import_write::<()>(Err(UprivError::VaultDriveLost));
+        assert!(matches!(job.settle(lost), Err(UprivError::VaultDriveLost)));
     }
 
     #[test]

@@ -5,14 +5,14 @@ import {
   JOB_ERROR_CODES,
   SUPPORTED_LOCALES,
   choiceNameLabel,
-  dataFolderChangeMessage,
   isRpcError,
   jobStepCopy,
   newJobId,
+  sessionsEndedMessage,
   type AppDistribution,
   type ChoiceName,
+  type DataFolderSwitch,
   type FolderState,
-  type FolderSwitch,
   type LocaleId,
 } from "@upriv/shared";
 import {
@@ -32,13 +32,13 @@ const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
 
 /** Why the Gate blocks with the data folder list. */
 export type SetupScreen =
-  /** Default is selected and holds no data folder: Continue makes one there. */
+  /** The list holds only Default, which has no data folder: Continue makes one there. */
   | { kind: "first_run"; distribution: AppDistribution }
   /**
-   * The selected choice did not answer, at launch or once the data folder
-   * in use was lost: a search looks for one that does.
+   * The choice to open did not answer, at launch or once the data folder in
+   * use was lost: a search looks for one that does.
    */
-  | { kind: "selected_failed"; choice: ChoiceName; reason: FolderState };
+  | { kind: "choice_failed"; choice: ChoiceName; reason: FolderState };
 
 const FIRST_RUN_BODY: Record<AppDistribution, I18nKey> = {
   portable: "modal.data_folder_setup.body_portable",
@@ -46,7 +46,7 @@ const FIRST_RUN_BODY: Record<AppDistribution, I18nKey> = {
   dev: "modal.data_folder_setup.body_dev",
 };
 
-/** The search after the selected choice did not answer. */
+/** The search after the choice to open did not answer. */
 type Search =
   | { state: "running"; job: string; startedAt: number }
   | { state: "found_none" }
@@ -61,13 +61,13 @@ interface DataFolderSetupModalProps {
    * A data folder is in use: the apply, or the search's switch to one that
    * answers, with the vaults that closed with a lost data folder.
    */
-  onConfigured: (change: FolderSwitch | null, ended: readonly string[]) => void;
+  onConfigured: (change: DataFolderSwitch | null, ended: readonly string[]) => void;
 }
 
 /**
  * The Gate's blocking screen: the data folder list, with Continue opening
- * (or making) the folder it selects in one `data_folder_apply`. After the
- * selected folder did not answer, it shows the search for one that does.
+ * (or making) its first folder in one `data_folder_apply`. After the folder
+ * to open did not answer, it shows the search for one that does.
  */
 export function DataFolderSetupModal({
   open,
@@ -86,7 +86,7 @@ export function DataFolderSetupModal({
     subscribeFinished: subscribeDeleteFinished,
   } = useDataFolderDelete();
   const kind = screen?.kind ?? null;
-  const failedReason = screen?.kind === "selected_failed" ? screen.reason : null;
+  const failedReason = screen?.kind === "choice_failed" ? screen.reason : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -139,7 +139,7 @@ export function DataFolderSetupModal({
     setStagedDeletes(EMPTY_STAGED);
     setSearch(null);
     setSearchEnded(null);
-    if (!open || kind !== "selected_failed" || failedReason === "deleting") return;
+    if (!open || kind !== "choice_failed" || failedReason === "deleting") return;
     const gen = busyGen.current;
     const job = newJobId();
     setSearch({ state: "running", job, startedAt: Date.now() });
@@ -209,7 +209,7 @@ export function DataFolderSetupModal({
   };
 
   const commitContinue = () => {
-    if (busy || continueBlocked || submitLock.current) return;
+    if (busy || submitLock.current || continueBlocked) return;
     stopSearch();
     if (hasStagedDeletes) {
       const toDelete = [...stagedDeletes];
@@ -226,6 +226,7 @@ export function DataFolderSetupModal({
     void (async () => {
       const applied = await dataFolder.apply({
         changes: list.changes,
+        open: list.first ?? undefined,
         bootstrap: { locale: settings.ui.locale },
       });
       if (gen !== busyGen.current) return;
@@ -245,6 +246,8 @@ export function DataFolderSetupModal({
         setBusy(false);
       });
   };
+
+  const endedMessage = sessionsEndedMessage(ended, t);
 
   return (
     <Modal
@@ -306,7 +309,7 @@ export function DataFolderSetupModal({
         }}
       >
         {screen ? <SetupBody screen={screen} /> : null}
-        {kind === "selected_failed" && search?.state === "running" ? (
+        {kind === "choice_failed" && search?.state === "running" ? (
           <JobProgressBar
             progress={null}
             startedAt={search.startedAt}
@@ -314,10 +317,10 @@ export function DataFolderSetupModal({
             copy={jobStepCopy(null, "modal.data_folder_setup.searching")}
           />
         ) : null}
-        {kind === "selected_failed" && search?.state === "found_none" ? (
+        {kind === "choice_failed" && search?.state === "found_none" ? (
           <p role="status">{t("modal.data_folder_setup.search_found_none")}</p>
         ) : null}
-        {ended.length > 0 ? <p role="status">{dataFolderChangeMessage(null, ended, t)}</p> : null}
+        {endedMessage ? <p role="status">{endedMessage}</p> : null}
         {dataFolderDeleting ? (
           <p
             className="rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant"
@@ -330,6 +333,9 @@ export function DataFolderSetupModal({
           list={list}
           here={here}
           showInUse={false}
+          onSelectSession={
+            hasStagedDeletes || confirmOpen || dataFolderDeleting ? undefined : list.selectSession
+          }
           disabled={busy}
           applyBusy={busy}
           fromGate
@@ -364,11 +370,11 @@ function SetupBody({ screen }: { screen: SetupScreen }) {
   switch (screen.kind) {
     case "first_run":
       return <p>{t(FIRST_RUN_BODY[screen.distribution])}</p>;
-    case "selected_failed":
+    case "choice_failed":
       if (screen.reason === "deleting") {
         return (
           <p>
-            {t("modal.data_folder_setup.body_selected_deleting", {
+            {t("modal.data_folder_setup.body_choice_deleting", {
               choice: choiceNameLabel(screen.choice, t),
             })}
           </p>
@@ -376,7 +382,7 @@ function SetupBody({ screen }: { screen: SetupScreen }) {
       }
       return (
         <p>
-          {t("modal.data_folder_setup.body_selected_failed", {
+          {t("modal.data_folder_setup.body_choice_failed", {
             choice: choiceNameLabel(screen.choice, t),
             reason: t(`folder_list.status.${screen.reason}`),
           })}

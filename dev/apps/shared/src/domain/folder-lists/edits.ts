@@ -1,19 +1,20 @@
 import type { DeviceSystem } from "../device";
+import { settledOrder, settleGroup } from "./order";
 import {
   ROW_NAME_MAX_CHARS,
+  type Choice,
   type DeviceGroup,
   type DeviceGroups,
   type DeviceId,
   type FolderListPolicy,
   type FolderRow,
-  type Selection,
 } from "./types";
 
 /**
  * The pure edits a draft makes to one list. Each returns new groups and never
  * changes the ones it was given. A group is made the first time it holds
  * something and stays until Remove device takes it (`removeGroup`): deleting
- * its rows or selecting the default again keeps it.
+ * its rows or going back to the list's own order keeps it.
  */
 
 /** The current device as a list edits it: it has an ID. */
@@ -31,20 +32,11 @@ export function groupHere<F extends string>(
   return (
     groups[here.id] ?? {
       system: here.system,
-      selected: policy.fallback,
+      order: settledOrder([], [], policy),
       next_number: 1,
       rows: [],
     }
   );
-}
-
-/** What this device uses: its group's selection, or the list's default. */
-export function selectionHere<F extends string>(
-  groups: DeviceGroups<F>,
-  hereId: DeviceId | null,
-  policy: FolderListPolicy<F>,
-): Selection<F> {
-  return (hereId ? groups[hereId]?.selected : undefined) ?? policy.fallback;
 }
 
 /** True while another device has a group in the list: only then does it show devices. */
@@ -98,12 +90,20 @@ export function removedGroups<F extends string>(
   return Object.keys(saved).filter((id) => id !== hereId && !draft[id]);
 }
 
-/** Rows, or a selection other than the list's default: what a group is made for. */
+/** Rows, or an order other than the list's own: what a group is made for. */
 export function holdsSomething<F extends string>(
   group: DeviceGroup<F>,
   policy: FolderListPolicy<F>,
 ): boolean {
-  return group.rows.length > 0 || group.selected !== policy.fallback;
+  return group.rows.length > 0 || !sameOrder(group.order, settledOrder([], [], policy));
+}
+
+/** The same choices in the same places. */
+export function sameOrder<F extends string>(
+  a: readonly Choice<F>[],
+  b: readonly Choice<F>[],
+): boolean {
+  return a.length === b.length && a.every((choice, index) => choice === b[index]);
 }
 
 function withGroup<F extends string>(
@@ -113,7 +113,7 @@ function withGroup<F extends string>(
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
   if (!groups[id] && !holdsSomething(group, policy)) return groups;
-  return { ...groups, [id]: group };
+  return { ...groups, [id]: settleGroup(group, policy) };
 }
 
 function editGroup<F extends string>(
@@ -136,7 +136,17 @@ function limitRowName(name: string): string {
   return Array.from(name).slice(0, ROW_NAME_MAX_CHARS).join("");
 }
 
-/** Add a folder to this device's group and select it. */
+/** `group` with a new row for `path`. Its place in the order is the caller's. */
+function withNewRow<F extends string>(
+  group: DeviceGroup<F>,
+  path: string,
+  name: string,
+): DeviceGroup<F> {
+  const row: FolderRow = { number: group.next_number, name: normalizeRowName(name), path };
+  return { ...group, rows: [...group.rows, row], next_number: row.number + 1 };
+}
+
+/** Add a folder to this device's group, first in its order: it is the one to use. */
 export function addRow<F extends string>(
   groups: DeviceGroups<F>,
   here: HereDevice,
@@ -146,21 +156,16 @@ export function addRow<F extends string>(
 ): { groups: DeviceGroups<F>; number: number } {
   const group = groupHere(groups, here, policy);
   const number = group.next_number;
-  const row: FolderRow = { number, name: normalizeRowName(name), path };
+  const added = withNewRow(group, path, name);
   return {
-    groups: withGroup(
-      groups,
-      here.id,
-      { ...group, rows: [...group.rows, row], next_number: number + 1, selected: number },
-      policy,
-    ),
+    groups: withGroup(groups, here.id, { ...added, order: [number, ...added.order] }, policy),
     number,
   };
 }
 
 /**
- * Add a folder to another device's group, as text: its selection stays, since
- * only that device chooses. The group must exist.
+ * Add a folder to another device's group, as text, below its other rows, so
+ * what that device uses first stays. The group must exist.
  */
 export function appendRow<F extends string>(
   groups: DeviceGroups<F>,
@@ -171,20 +176,16 @@ export function appendRow<F extends string>(
 ): { groups: DeviceGroups<F>; number: number } {
   const group = groups[id];
   if (!group) return { groups, number: 0 };
-  const number = group.next_number;
-  const row: FolderRow = { number, name: normalizeRowName(name), path };
   return {
-    groups: withGroup(
-      groups,
-      id,
-      { ...group, rows: [...group.rows, row], next_number: number + 1 },
-      policy,
-    ),
-    number,
+    groups: withGroup(groups, id, withNewRow(group, path, name), policy),
+    number: group.next_number,
   };
 }
 
-/** Rename a row, or change its path. Never changes the selection. */
+/**
+ * Rename a row, or change its path. Never changes the order. Another path is
+ * another folder, so a mark to start over goes with the old one.
+ */
 export function updateRow<F extends string>(
   groups: DeviceGroups<F>,
   id: DeviceId,
@@ -192,7 +193,8 @@ export function updateRow<F extends string>(
   patch: { name?: string; path?: string },
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  return editGroup(groups, id, policy, (group) => ({
+  const edited = patch.path === undefined ? groups : startOver(groups, id, number, false, policy);
+  return editGroup(edited, id, policy, (group) => ({
     ...group,
     rows: group.rows.map((row) =>
       row.number === number
@@ -207,107 +209,150 @@ export function updateRow<F extends string>(
   }));
 }
 
-/** Move a row one place up (`-1`) or down (`1`): the order is the priority. */
-export function moveRow<F extends string>(
+/** Move a choice of a device by a signed offset, preserving the order of its neighbors. */
+export function moveChoice<F extends string>(
   groups: DeviceGroups<F>,
-  id: DeviceId,
-  number: number,
-  delta: -1 | 1,
+  device: HereDevice,
+  choice: Choice<F>,
+  delta: number,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  return editGroup(groups, id, policy, (group) => {
-    const from = group.rows.findIndex((row) => row.number === number);
-    const to = from + delta;
-    if (from < 0 || to < 0 || to >= group.rows.length) return group;
-    const rows = [...group.rows];
-    [rows[from], rows[to]] = [rows[to], rows[from]];
-    return { ...group, rows };
-  });
+  const group = groupHere(groups, device, policy);
+  const from = group.order.indexOf(choice);
+  const to = from + delta;
+  if (!Number.isInteger(delta) || !delta || from < 0 || to < 0 || to >= group.order.length)
+    return groups;
+  const order = [...group.order];
+  order.splice(from, 1);
+  order.splice(to, 0, choice);
+  return withGroup(groups, device.id, { ...group, order }, policy);
+}
+
+/** Use always: put a choice first, also an optional one the list does not hold yet. */
+export function putFirst<F extends string>(
+  groups: DeviceGroups<F>,
+  here: HereDevice,
+  choice: Choice<F>,
+  policy: FolderListPolicy<F>,
+): DeviceGroups<F> {
+  const group = groupHere(groups, here, policy);
+  const order = [choice, ...group.order.filter((other) => other !== choice)];
+  return withGroup(groups, here.id, { ...group, order }, policy);
+}
+
+/** The list's optional fixed choice while `order` leaves it out; `null` otherwise. */
+export function unlistedChoice<F extends string>(
+  order: readonly Choice<F>[],
+  { optional }: FolderListPolicy<F>,
+): F | null {
+  return optional !== undefined && !order.includes(optional) ? optional : null;
+}
+
+/** Put the list's optional fixed choice in the order, after every other: Upriv may use it. */
+export function addOptional<F extends string>(
+  groups: DeviceGroups<F>,
+  here: HereDevice,
+  policy: FolderListPolicy<F>,
+): DeviceGroups<F> {
+  const group = groupHere(groups, here, policy);
+  const unlisted = unlistedChoice(group.order, policy);
+  if (unlisted === null) return groups;
+  return withGroup(groups, here.id, { ...group, order: [...group.order, unlisted] }, policy);
+}
+
+/** Take the list's optional fixed choice out of the order: Upriv stops using it. */
+export function removeOptional<F extends string>(
+  groups: DeviceGroups<F>,
+  here: HereDevice,
+  policy: FolderListPolicy<F>,
+): DeviceGroups<F> {
+  return editGroup(groups, here.id, policy, (group) => ({
+    ...group,
+    order: group.order.filter((choice) => choice !== policy.optional),
+  }));
 }
 
 /**
- * Take a row off the list; its folder stays. When it was selected, select the
- * first available row or the list's fallback. A folder marked for deletion
- * cannot take over.
+ * Mark a row to start over once saved: the person says the folder Upriv made
+ * there is gone for good. `false` takes the mark back.
  */
+export function startOver<F extends string>(
+  groups: DeviceGroups<F>,
+  id: DeviceId,
+  number: number,
+  marked: boolean,
+  policy: FolderListPolicy<F>,
+): DeviceGroups<F> {
+  return editGroup(groups, id, policy, ({ start_over = [], ...group }) => {
+    const others = start_over.filter((other) => other !== number);
+    const next = marked ? [...others, number] : others;
+    return next.length > 0 ? { ...group, start_over: next } : group;
+  });
+}
+
+/** Take a row off the list; its folder stays. */
 export function removeRow<F extends string>(
   groups: DeviceGroups<F>,
   id: DeviceId,
   number: number,
   policy: FolderListPolicy<F>,
-  choiceDisabled?: (choice: Selection<F>) => boolean,
 ): DeviceGroups<F> {
-  return editGroup(groups, id, policy, (group) => {
-    const rows = group.rows.filter((row) => row.number !== number);
-    const selected =
-      group.selected === number
-        ? (rows.find((row) => !choiceDisabled?.(row.number))?.number ?? policy.fallback)
-        : group.selected;
-    return { ...group, rows, selected };
-  });
+  const without = startOver(groups, id, number, false, policy);
+  return editGroup(without, id, policy, (group) => ({
+    ...group,
+    rows: group.rows.filter((row) => row.number !== number),
+  }));
 }
 
-/** One row rendered in a folder list: either active in the draft or a saved row marked for removal. */
-export interface DisplayFolderRow {
-  row: FolderRow;
-  /** True when this saved row was removed in the draft and awaits Save/Apply (can be undone). */
+/** A choice as a list shows it. */
+export interface DisplayChoice<F extends string> {
+  choice: Choice<F>;
+  /** The row it names; `null` for a fixed choice. */
+  row: FolderRow | null;
+  /** A saved row the draft removed: it goes with Save, and Undo brings it back. */
   removed: boolean;
 }
 
 /**
- * Rows to display for one device: active `draftRows` in their current order,
- * with any removed saved rows anchored right where they sat relative to the
- * next surviving saved row (or after surviving saved rows, before newly added rows).
+ * Where a saved choice goes among `current`: right before the first of those
+ * saved after it that is there, or last.
  */
-export function displayFolderRows(
-  savedRows: readonly FolderRow[],
-  draftRows: readonly FolderRow[],
-): DisplayFolderRow[] {
-  if (savedRows.length === 0) {
-    return draftRows.map((row) => ({ row, removed: false }));
-  }
-  const draftNumbers = new Set(draftRows.map((row) => row.number));
-  const savedNumbers = new Set(savedRows.map((row) => row.number));
-  const beforeAnchor = new Map<number, FolderRow[]>();
-  const tail: FolderRow[] = [];
-  let pending: FolderRow[] = [];
-  for (const savedRow of savedRows) {
-    if (!draftNumbers.has(savedRow.number)) {
-      pending.push(savedRow);
-    } else if (pending.length > 0) {
-      beforeAnchor.set(savedRow.number, pending);
-      pending = [];
-    }
-  }
-  if (pending.length > 0) tail.push(...pending);
-  if (beforeAnchor.size === 0 && tail.length === 0) {
-    return draftRows.map((row) => ({ row, removed: false }));
-  }
-  const result: DisplayFolderRow[] = [];
-  let lastSavedIdx = -1;
-  draftRows.forEach((row, idx) => {
-    if (savedNumbers.has(row.number)) lastSavedIdx = idx;
-  });
-  if (lastSavedIdx < 0 && tail.length > 0) {
-    for (const removed of tail) result.push({ row: removed, removed: true });
-  }
-  draftRows.forEach((row, idx) => {
-    const before = beforeAnchor.get(row.number);
-    if (before) {
-      for (const removed of before) result.push({ row: removed, removed: true });
-    }
-    result.push({ row, removed: false });
-    if (idx === lastSavedIdx && tail.length > 0) {
-      for (const removed of tail) result.push({ row: removed, removed: true });
-    }
-  });
-  return result;
+function savedPlace<F extends string>(
+  choice: Choice<F>,
+  saved: readonly Choice<F>[],
+  current: readonly Choice<F>[],
+): number {
+  const after = saved.slice(saved.indexOf(choice) + 1).find((other) => current.includes(other));
+  return after === undefined ? current.length : current.indexOf(after);
 }
 
 /**
- * Restore a saved row that was removed from `groups[id]`, placing it back at
- * its original relative position without changing the selection.
+ * The choices of one device to show: the draft's in their order, each with
+ * its row, and the saved rows it removed where they were.
  */
+export function displayChoices<F extends string>(
+  saved: DeviceGroup<F> | undefined,
+  draft: Pick<DeviceGroup<F>, "order" | "rows">,
+): DisplayChoice<F>[] {
+  const shown: DisplayChoice<F>[] = draft.order.map((choice) => ({
+    choice,
+    row: draft.rows.find((row) => row.number === choice) ?? null,
+    removed: false,
+  }));
+  // Last to first, so removed rows next to each other keep their order.
+  for (const row of [...(saved?.rows ?? [])].reverse()) {
+    if (draft.rows.some((other) => other.number === row.number)) continue;
+    const at = savedPlace<F>(
+      row.number,
+      saved?.order ?? [],
+      shown.map(({ choice }) => choice),
+    );
+    shown.splice(at, 0, { choice: row.number, row, removed: true });
+  }
+  return shown;
+}
+
+/** Undo of a row's removal: it comes back as it was saved, where it was. */
 export function restoreRow<F extends string>(
   groups: DeviceGroups<F>,
   saved: DeviceGroups<F>,
@@ -315,63 +360,23 @@ export function restoreRow<F extends string>(
   number: number,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  const savedGroup = saved[id];
-  if (!savedGroup) return groups;
-  const savedIdx = savedGroup.rows.findIndex((row) => row.number === number);
-  if (savedIdx < 0) return groups;
-  const target = savedGroup.rows[savedIdx];
+  const before = saved[id];
+  const row = before?.rows.find((other) => other.number === number);
+  if (!before || !row) return groups;
   return editGroup(groups, id, policy, (group) => {
-    if (group.rows.some((row) => row.number === number)) return group;
-    let insertAt = -1;
-    for (let i = savedIdx + 1; i < savedGroup.rows.length; i += 1) {
-      const idx = group.rows.findIndex(
-        (candidate) => candidate.number === savedGroup.rows[i].number,
-      );
-      if (idx >= 0) {
-        insertAt = idx;
-        break;
-      }
-    }
-    if (insertAt < 0) {
-      let afterIdx = -1;
-      for (let i = savedIdx - 1; i >= 0; i -= 1) {
-        const idx = group.rows.findIndex(
-          (candidate) => candidate.number === savedGroup.rows[i].number,
-        );
-        if (idx >= 0) {
-          afterIdx = idx;
-          break;
-        }
-      }
-      insertAt = afterIdx >= 0 ? afterIdx + 1 : 0;
-    }
-    const rows = [...group.rows];
-    rows.splice(insertAt, 0, target);
-    return { ...group, rows };
+    if (group.rows.some((other) => other.number === number)) return group;
+    const order = [...group.order];
+    order.splice(savedPlace(number, before.order, order), 0, number);
+    return { ...group, order, rows: [...group.rows, row] };
   });
 }
 
-/** Select `selection` on this device. */
-export function selectHere<F extends string>(
-  groups: DeviceGroups<F>,
-  here: HereDevice,
-  policy: FolderListPolicy<F>,
-  selection: Selection<F>,
-): DeviceGroups<F> {
-  return withGroup(
-    groups,
-    here.id,
-    { ...groupHere(groups, here, policy), selected: selection },
-    policy,
-  );
-}
-
 /**
- * Remove device: drop another device's group, its rows and its selection.
- * Only this list's setting goes; that device keeps working with the list's
- * default. A saved group stays marked until Save (`otherGroups`), and Undo
- * brings it back (`restoreGroup`); one made in this draft just goes. The
- * current device's group is never removed here.
+ * Remove device: drop another device's group. Only this list's setting goes;
+ * that device keeps working with the list's own order. A saved group stays
+ * marked until Save (`otherGroups`), and Undo brings it back
+ * (`restoreGroup`); one made in this draft just goes. The current device's
+ * group is never removed here.
  */
 export function removeGroup<F extends string>(
   groups: DeviceGroups<F>,

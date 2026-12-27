@@ -7,6 +7,9 @@ interface VaultDragHandleProps {
   disabled?: boolean;
   dropKey: string;
   label?: string;
+  /** Its size, corners, and margins, and where its focus ring sits. */
+  className?: string;
+  iconSize?: number;
   onPointerDragStart: (key: string, clientX: number, clientY: number) => void;
   onPointerDragMove: (clientX: number, clientY: number) => void;
   onPointerDragEnd: (clientX: number, clientY: number) => void;
@@ -24,6 +27,8 @@ export function VaultDragHandle({
   disabled = false,
   dropKey,
   label,
+  className = "-mr-2 h-10 w-8 rounded-lg focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+  iconSize = 18,
   onPointerDragStart,
   onPointerDragMove,
   onPointerDragEnd,
@@ -62,12 +67,13 @@ export function VaultDragHandle({
       aria-label={handleLabel}
       title={handleLabel}
       className={[
-        "vault-drag-handle flex h-10 w-8 shrink-0 items-center justify-center rounded-lg -mr-2 touch-none select-none",
+        "vault-drag-handle flex shrink-0 touch-none select-none items-center justify-center",
         "text-on-surface-variant transition-colors",
         disabled
           ? "cursor-not-allowed opacity-35"
           : "cursor-grab hover:bg-surface-container-highest hover:text-on-surface active:cursor-grabbing",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        className,
       ].join(" ")}
       onPointerDown={(event) => {
         if (disabled || event.button !== 0) return;
@@ -110,7 +116,7 @@ export function VaultDragHandle({
       }}
       onClick={(event) => event.stopPropagation()}
     >
-      <Icon name="grip-vertical" size={18} className="pointer-events-none" />
+      <Icon name="grip-vertical" size={iconSize} className="pointer-events-none" />
     </div>
   );
 }

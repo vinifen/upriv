@@ -1,3 +1,4 @@
+import { FolderSessionDraft, useFolderSessionDraft } from "@upriv/shared/react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Button,
@@ -262,10 +263,15 @@ export function VaultSettingsModal({
   const pendingGroupName = normalizeStoredName(newGroupName);
   const groupDirty = pendingGroupName.length > 0 || selectedGroupId !== baselineGroupId;
 
-  const preferencesDirty = useMemo(
+  const sessionDraft = useFolderSessionDraft(activeArea === "preferences" ? vaultId : null, () => {
+    setSaveConfirmOpen(false);
+    setDiscardConfirmOpen(false);
+  });
+  const settingsDirty = useMemo(
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
     [draft, baseline],
   );
+  const preferencesDirty = settingsDirty || sessionDraft.dirty;
   const displayNameTakenByAnother = Boolean(
     draft &&
     baseline &&
@@ -460,7 +466,7 @@ export function VaultSettingsModal({
           }
         }
         const otherDirty = !vaultSettingsEqualIgnoringIdentity(baseline, toSave);
-        if (!nameDirty && !otherDirty) return;
+        if (!nameDirty && !otherDirty && !sessionDraft.dirty) return;
         let left: string | null = null;
         if (otherDirty) {
           // This device's unlocked folder group keeps its rows while the vault is not quiet.
@@ -475,6 +481,7 @@ export function VaultSettingsModal({
             toSave = (await vaultService.getSettings(toSave.vault.id)) ?? toSave;
           }
         }
+        await sessionDraft.commit(toSave.vault.id);
         onVaultSettingsSaved?.(fromId, vaultSettingsToListPatch(toSave));
         if (generation !== sectionBusyGenRef.current) {
           if (left) notice(left);
@@ -512,6 +519,7 @@ export function VaultSettingsModal({
       }
     },
     [
+      sessionDraft,
       reloadSettings,
       vaultId,
       baseline,
@@ -796,8 +804,11 @@ export function VaultSettingsModal({
     : activeArea === "group"
       ? t("modal.settings.area.group_save_confirm")
       : t("modal.settings.save_confirm");
-  /** What the confirmation says of the new password; the password screen's only. */
-  const confirmWeakness = activeArea === "password" ? passwordWeakness : null;
+  /** What the confirmation warns of: a new password that is easy to guess, or a lower effort. */
+  const confirmRiskKey =
+    activeArea === "password" && passwordWeakness
+      ? PASSWORD_WEAKNESS_I18N_KEYS[passwordWeakness]
+      : (changeScreen?.riskKey ?? null);
 
   // While a change runs its progress takes the screen's place, as an export's
   // does, and the window shows it; once it ends, the list closes the window.
@@ -827,10 +838,8 @@ export function VaultSettingsModal({
           ) : saveConfirmOpen ? (
             <>
               <p className="text-on-surface-variant">{confirmCopy}</p>
-              {confirmWeakness ? (
-                <p className="text-on-error-container">
-                  {t(PASSWORD_WEAKNESS_I18N_KEYS[confirmWeakness])}
-                </p>
+              {confirmRiskKey ? (
+                <p className="text-on-error-container">{t(confirmRiskKey)}</p>
               ) : null}
             </>
           ) : sectionBusy && pendingSave !== null && submitLimit.visible ? (
@@ -898,7 +907,7 @@ export function VaultSettingsModal({
       </div>
     ) : undefined;
 
-  return (
+  const modal = (
     <Modal
       open={open}
       title={modalTitle}
@@ -1073,6 +1082,7 @@ export function VaultSettingsModal({
                   current={kdfScreen.current}
                   blocked={changeBlocked}
                   fields={kdfScreen.fields}
+                  riskKey={kdfScreen.riskKey}
                   passwordFieldError={kdfScreen.passwordFieldError}
                   onChange={kdfScreen.edit}
                   error={kdfScreen.formError}
@@ -1101,6 +1111,7 @@ export function VaultSettingsModal({
       </div>
     </Modal>
   );
+  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
 }
 
 function renderPreferenceSection(

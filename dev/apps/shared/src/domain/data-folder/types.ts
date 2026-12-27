@@ -3,11 +3,13 @@ import type { DeviceRegistry, DeviceSystem } from "../device";
 import type { FileNotice } from "../file-notices";
 import type { TooNewFile } from "../too-new";
 import type {
+  Choice,
   ChoiceName,
   DataFolderChoice,
   DeviceGroups,
   FolderState,
   FolderSwitch,
+  SkippedChoice,
 } from "../folder-lists";
 
 /** How resolve found the data folder this launch (wire `source`). */
@@ -19,8 +21,6 @@ export type DataFolderResolveSource =
   /** A row of this device's data folder list. */
   | "row";
 
-export type DataFolderRelocateNotice = "left_behind" | "move_failed";
-
 export type DataFolderPrivateRoot = "none" | "moved" | "left_behind";
 
 /** How the desktop app was distributed (packaging). */
@@ -28,21 +28,31 @@ export type AppDistribution = "portable" | "installed" | "dev";
 
 /** What every answer of `data_folder_resolve` carries. */
 interface ResolveAnswerFields {
-  /** Set when a Windows install directory still holds `.upriv`, or the move failed. */
-  relocateNotice?: DataFolderRelocateNotice;
-  relocatePath?: string;
   /** What core did on its own to a file it could not read, carried once. */
   fileNotices: FileNotice[];
   /** Core's set of files a newer Upriv wrote, whole, in every answer. */
   tooNew: TooNewFile[];
 }
 
+/** The data folder opened is not the one this device used last. */
+export interface DataFolderSwitch extends FolderSwitch {
+  /** The one used last. `null` when the list does not say. */
+  last: ChoiceName | null;
+}
+
 export type DataFolderResolveResult =
-  | ({ status: "found"; rootPath: string; source: DataFolderResolveSource } & ResolveAnswerFields)
+  | ({
+      status: "found";
+      rootPath: string;
+      source: DataFolderResolveSource;
+      switch: DataFolderSwitch | null;
+      /** One above it in the list did not answer: `data_folder_returned` says when it does. */
+      awaiting: boolean;
+    } & ResolveAnswerFields)
   | ({
       /**
-       * The first run: Default is selected, holds no data folder, and this
-       * device has no row to try. Continue makes one there.
+       * The first run: Default holds no data folder, and this device has no
+       * row to try. Continue makes one there.
        */
       status: "needs_setup";
       distribution: AppDistribution;
@@ -51,19 +61,22 @@ export type DataFolderResolveResult =
     } & ResolveAnswerFields)
   | ({
       /**
-       * The selected choice did not answer as a data folder, at launch or
+       * The choice to open did not answer as a data folder, at launch or
        * once the one in use was lost: a search looks for one that does.
        */
-      status: "selected_failed";
+      status: "choice_failed";
       choice: ChoiceName;
       reason: FolderState;
       /** The vaults that ended with the data folder in use, when it was lost. */
       ended: string[];
     } & ResolveAnswerFields);
 
-/** `data_folder_list`: every device's group, and where Default is. */
+/** `data_folder_list`: every device's group, the choice in use, and where Default is. */
 export interface DataFolderListView {
   groups: DeviceGroups<DataFolderChoice>;
+  /** The choice this run opened. `null` while none is in use, or the environment sets it. */
+  inUse: Choice<DataFolderChoice> | null;
+  sessionOnly?: boolean;
   /** Default's folder on a computer. `null` on a phone, where Default is Documents/Upriv. */
   defaultFolder: string | null;
   /** The data folder the environment sets (`UPRIV_DATA_FOLDER`): it wins over the list. */
@@ -78,16 +91,29 @@ export interface DataFolderApplied {
   switched: boolean;
   /** A phone's copy of its private data folder, when it asked for one. */
   privateRoot?: DataFolderPrivateRoot;
+  /**
+   * The first choice does not answer now: the data folder in use stays, and
+   * the next launch opens the first one once it is back.
+   */
+  firstAway: SkippedChoice | null;
   /** The vaults that ended with the lost data folder it replaced. */
   ended: string[];
 }
 
+/** `data_folder_returned`: a look at those above the one in use that did not answer. */
+export interface DataFolderReturned {
+  /** One that answers again. Each is told once. */
+  choice: ChoiceName | null;
+  /** Another one is still away: worth asking again. */
+  waiting: boolean;
+}
+
 /** What `data_folder_search` found. */
 export interface DataFolderSearchResult {
-  /** A data folder answers: the selection, kept or switched to it. */
-  found: boolean;
-  /** The switch, when the selection changed. */
-  switch: FolderSwitch | null;
+  /** The first of the list that answers: the next resolve opens it. `null` when none does. */
+  found: ChoiceName | null;
+  /** Set when it is not the one this device used last. */
+  switch: DataFolderSwitch | null;
   /** The vaults that ended with the lost data folder. */
   ended: string[];
 }

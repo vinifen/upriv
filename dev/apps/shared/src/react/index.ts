@@ -11,6 +11,7 @@ export { disarmRowButton, useArmedRowButton, useRowArming } from "./useRowArming
 export { useSecondPress } from "./useSecondPress";
 export { useOperationLimit } from "./useOperationLimit";
 export { useIntegerDraft, type UseIntegerDraftOptions } from "./useIntegerDraft";
+export { ENDED_SESSIONS_POLL_MS, useEndedSessions } from "./useEndedSessions";
 export { useUnfinishedSweep } from "./useUnfinishedSweep";
 export { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "./useRefreshWhileImporting";
 export { useReloadAfterCopies } from "./useReloadAfterCopies";
@@ -41,6 +42,17 @@ export {
 } from "./useBackupExportStep";
 export { useVaultBackups } from "./useVaultBackups";
 export { useFolderStatuses } from "./useFolderStatuses";
+export {
+  useFolderListEditor,
+  type FolderListCard,
+  type NeutralEdit,
+  type UseFolderListEditorOptions,
+} from "./useFolderListEditor";
+export {
+  useFolderListUse,
+  type FolderListUse,
+  type UseFolderListUseOptions,
+} from "./useFolderListUse";
 export { useOsFolderReady } from "./useOsFolderReady";
 export {
   OS_FOLDER_SYNC_POLL_MS,
@@ -55,10 +67,25 @@ export {
   type StagedDataFolderDelete,
 } from "./DataFolderDeleteContext";
 export {
+  DATA_FOLDER_RETURNED_POLL_MS,
+  DataFolderNoticeProvider,
+  useDataFolderNotice,
+  useDataFolderNotices,
+  type DataFolderNoticeView,
+} from "./DataFolderNotice";
+export {
+  opensStagedDelete,
   useDataFolderList,
   type DataFolderListDraft,
   type UseDataFolderListOptions,
 } from "./useDataFolderList";
+export {
+  PLAIN_FOLDER_POLL_MS,
+  usePlainFolderWatch,
+  type PlainFolderWatch,
+  type PlainFolderWatchOptions,
+  type PlainHeldQuestion,
+} from "./usePlainFolderWatch";
 export {
   usePlainLeftoverRemoveJob,
   type PlainLeftoverRemoveJobEvents,
@@ -220,3 +247,11 @@ export type { CoreJob } from "./useCoreJob";
 export { useBackupMoveJob, type BackupMoveJob, type BackupMoveJobEvents } from "./useBackupMoveJob";
 export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep";
 export { useBackupScopeOptions } from "./useBackupPreview";
+
+export { FolderSessionDraft, useFolderSessionDraft } from "./useFolderSessionDraft";
+export {
+  useFolderDrag,
+  useFolderPosition,
+  type DragPane,
+  type FolderPosition,
+} from "./useFolderDrag";

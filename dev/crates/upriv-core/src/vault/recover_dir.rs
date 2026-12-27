@@ -40,6 +40,7 @@ use crate::session::{
     with_vault_dir_lock, with_vault_registry_lock,
 };
 
+use super::backup::MovedBackups;
 use super::persistence::{
     load_vault_persistence, save_vault_persistence, VaultPersistence, DEFAULT_PATH_REF,
 };
@@ -278,16 +279,17 @@ fn recovered_display_name(saved: Option<&VaultPersistence>, dir_name: &str, id: 
         .unwrap_or_else(|| id.to_string())
 }
 
-/// Move `upriv-backups/<from>` to `upriv-backups/<to>` when the first is
-/// there and the second is not; otherwise both stay.
-fn follow_backups(root: &DataFolder, from: &str, to: &str) -> Result<()> {
+/// Take the vault's backups from `upriv-backups/<from>` to
+/// `upriv-backups/<to>` when the first is there and the second is not;
+/// otherwise both stay.
+fn follow_backups(root: &DataFolder, dir: &Path, from: &str, to: &str) -> Result<()> {
     let (Ok(source), Ok(target)) = (root.backups_dir(from), root.backups_dir(to)) else {
         return Ok(());
     };
     if !source.host_is_dir() || target.host_exists() {
         return Ok(());
     }
-    crate::host_fs::rename_no_replace(&source, &target)?;
+    MovedBackups::follow(dir, &source, &target)?;
     Ok(())
 }
 
@@ -308,7 +310,7 @@ fn follow_id(root: &DataFolder, dir: &Path, from: &str, to: &str) {
         remap_grouped_vault_id(root, from, to),
         super::rename::patch_last_opened(root, from, to).map(|_| ()),
         crate::runtime_state::move_vault_records(root, from, to),
-        follow_backups(root, from, to),
+        follow_backups(root, dir, from, to),
     ];
     let failed = steps.iter().filter(|step| step.is_err()).count();
     log_event(

@@ -426,7 +426,7 @@ internal object CoreLanes {
   fun dispatcher(method: String): CoroutineDispatcher = when (method) {
     "vault_open", "vault_create", "vault_ingest_open" -> argon2
     "vault_close", "vault_discard_import", "vault_plain_sync",
-    "vault_plain_deletions", "vault_plain_send", "vault_plain_unsend" -> lifecycle
+    "vault_plain_held_answer", "vault_plain_send", "vault_plain_unsend" -> lifecycle
     "vault_change_password", "vault_change_password_finish", "vault_change_kdf",
     "vault_change_storage", "vault_rebuild" -> keys
     "vault_delete", "backup_delete", "data_folder_delete" -> delete
@@ -444,8 +444,8 @@ internal object CoreLanes {
     "backup_write",
     "backup_move", "backup_export" -> pack
     "data_folder_export" -> dataFolder
-    "folder_status", "data_folder_search", "vault_unlocked_destination",
-    "vault_unlocked_folder_attach", "backup_list",
+    "folder_status", "data_folder_search", "data_folder_returned", "vault_unlocked_destination",
+    "vault_unlocked_folder_attach", "vault_sessions_ended", "backup_list",
     "backup_preview", "backup_destinations", "backup_save", "backup_rename", "backup_folder_forget",
     "vault_disk_usage", "data_folder_size", "quarantined_file_list", "import_room",
     "clipboard_check_expired", "data_folder_delete_probe", "data_folder_backup_trees" -> folder
@@ -457,7 +457,7 @@ internal object CoreLanes {
 
   /**
    * [dispatcher], except an apply that copies the private data folder into the
-   * folder it selects: that copy is a job, so it runs on the data folder lane
+   * folder it opens: that copy is a job, so it runs on the data folder lane
    * and its stop still reaches the light lane. Same rule as `wire.rs`.
    */
   fun laneFor(method: String, paramsJson: String): CoroutineDispatcher =

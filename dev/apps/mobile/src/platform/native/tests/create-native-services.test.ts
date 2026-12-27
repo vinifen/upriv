@@ -5,6 +5,7 @@ import {
   ORDINARY_FILES,
   RpcError,
   createDefaultAppSettings,
+  type Choice,
   type CreateVaultInput,
   type DataFolderChoice,
   type DataFolderListView,
@@ -25,15 +26,18 @@ const state = {
   away: new Set<string>(),
   /** A removal still writes in a storage-access folder: the root stays as it is. */
   removing: false,
-  list: { groups: {}, defaultFolder: null, explicit: null } as DataFolderListView,
+  list: { groups: {}, inUse: null, defaultFolder: null, explicit: null } as DataFolderListView,
 };
 
-/** This phone's group selecting `selected`, with the one row `ROW`. */
-function phoneGroups(selected: 1 | "default"): DeviceGroups<DataFolderChoice> {
+const ROW_FIRST = { order: [1, "default"] as Choice<DataFolderChoice>[] };
+const DEFAULT_FIRST = { order: ["default", 1] as Choice<DataFolderChoice>[] };
+
+/** This phone's group with the one row `ROW`, in `order`. */
+function phoneGroups({ order }: typeof ROW_FIRST): DeviceGroups<DataFolderChoice> {
   return {
     [HERE]: {
       system: "android",
-      selected,
+      order,
       next_number: 2,
       rows: [{ number: 1, name: "SD card", path: ROW }],
     },
@@ -44,12 +48,14 @@ const rpc = vi.hoisted(() => ({
   rpcAppSettingsGet: vi.fn(),
   rpcDeviceRename: vi.fn(),
   rpcFolderPathPreview: vi.fn(),
+  rpcFolderSession: vi.fn(),
   rpcAppSettingsSave: vi.fn(),
   rpcDataFolderApply: vi.fn(),
   rpcDataFolderBackupTrees: vi.fn(),
   rpcDataFolderDelete: vi.fn(),
   rpcDataFolderDeleteProbe: vi.fn(),
   rpcDataFolderList: vi.fn(),
+  rpcDataFolderReturned: vi.fn(),
   rpcDataFolderSearch: vi.fn(),
   rpcDataFolderStatus: vi.fn(),
   rpcDeviceInfo: vi.fn(),
@@ -114,7 +120,7 @@ beforeEach(() => {
   state.documentsGrant = DOCUMENTS;
   state.away = new Set();
   state.removing = false;
-  state.list = { groups: phoneGroups(1), defaultFolder: null, explicit: null };
+  state.list = { groups: phoneGroups(ROW_FIRST), inUse: null, defaultFolder: null, explicit: null };
   rpc.rpcDeviceInfo.mockResolvedValue({ id: HERE, system: "android" });
   rpc.rpcDeviceTrees.mockResolvedValue([ROW]);
   rpc.rpcDataFolderList.mockImplementation(async () => state.list);
@@ -129,6 +135,7 @@ beforeEach(() => {
     rootPath: "/upriv-saf-root",
     source: "row",
     switched: true,
+    firstAway: null,
     ended: [],
   });
   rpc.rpcAppSettingsGet.mockResolvedValue({
@@ -139,7 +146,7 @@ beforeEach(() => {
   });
   rpc.rpcAppSettingsSave.mockResolvedValue({ wrote: true, unchangedVaults: [], keptFolders: [] });
   rpc.rpcDataFolderStatus.mockResolvedValue({ state: "ok", content: "valid", details: null });
-  rpc.rpcDataFolderSearch.mockResolvedValue({ found: false, switch: null, ended: [] });
+  rpc.rpcDataFolderSearch.mockResolvedValue({ found: null, switch: null, ended: [] });
 });
 
 describe("deleting a data folder on the phone", () => {
@@ -206,13 +213,13 @@ describe("deleting a data folder on the phone", () => {
 
 describe("the phone's data folder", () => {
   it("keeps what the root serves, and core's refusal, while a removal still writes", async () => {
-    state.list = { ...state.list, groups: phoneGroups("default") };
+    state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
     expect(state.root).toBe(DOCUMENTS);
 
     state.removing = true;
-    state.list = { ...state.list, groups: phoneGroups(1) };
+    state.list = { ...state.list, groups: phoneGroups(ROW_FIRST) };
     // Default's grant is Documents, and the data folder is the Upriv folder in it.
     await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({
       status: "found",
@@ -223,14 +230,14 @@ describe("the phone's data folder", () => {
     rpc.rpcDataFolderApply.mockRejectedValueOnce(
       new RpcError(DATA_FOLDER_ERROR_CODES.BUSY, "a removal still writes"),
     );
-    const changes = { groups: { [HERE]: { selected: 1 as const } } };
+    const changes = { groups: { [HERE]: ROW_FIRST } };
     await expect(dataFolder.apply({ changes, bootstrap: { locale: "en" } })).rejects.toMatchObject({
       code: DATA_FOLDER_ERROR_CODES.BUSY,
     });
     expect(state.root).toBe(DOCUMENTS);
   });
 
-  it("mounts the row the list selects at the data folder root, and shows its tree", async () => {
+  it("mounts the first row of the list at the data folder root, and shows its tree", async () => {
     const { dataFolder } = await services();
     await expect(dataFolder.resolve(RESOLVE)).resolves.toEqual({
       status: "found",
@@ -268,7 +275,7 @@ describe("the phone's data folder", () => {
   });
 
   it("mounts Default's Documents grant, and nothing without one", async () => {
-    state.list = { ...state.list, groups: phoneGroups("default") };
+    state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
     expect(state.root).toBe(DOCUMENTS);
@@ -278,10 +285,17 @@ describe("the phone's data folder", () => {
     expect(state.root).toBeNull();
   });
 
+  it("mounts the one this run opened, wherever it is in the list", async () => {
+    state.list = { ...state.list, inUse: "default" };
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    expect(state.root).toBe(DOCUMENTS);
+  });
+
   it("leaves the root empty for a row that is away, so core reports it", async () => {
     state.away.add(ROW);
     rpc.rpcDataFolderResolve.mockResolvedValue({
-      status: "selected_failed",
+      status: "choice_failed",
       choice: { kind: "row", number: 1, name: "SD card" },
       reason: "missing",
       ended: [],
@@ -289,7 +303,7 @@ describe("the phone's data folder", () => {
       tooNew: [],
     });
     const { dataFolder } = await services();
-    await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({ status: "selected_failed" });
+    await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({ status: "choice_failed" });
     expect(state.root).toBeNull();
   });
 
@@ -317,17 +331,17 @@ describe("the phone's data folder", () => {
     expect(rpc.rpcDeviceRename).toHaveBeenCalledWith({ ...edit, activation: "A", expected: label });
   });
 
-  it("reads the settings of the data folder the list selects", async () => {
+  it("reads the settings of the first data folder of the list", async () => {
     const { appSettings } = await services();
     await appSettings.load();
     expect(state.root).toBe(ROW);
   });
 
   it("applies a row by mounting its tree first, as a job that moves a private data folder", async () => {
-    state.list = { ...state.list, groups: phoneGroups("default") };
+    state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
-    const changes = { groups: { [HERE]: { selected: 1 as const } } };
+    const changes = { groups: { [HERE]: ROW_FIRST } };
 
     await expect(dataFolder.apply({ changes, bootstrap: { locale: "en" } })).resolves.toMatchObject(
       {
@@ -343,7 +357,7 @@ describe("the phone's data folder", () => {
   });
 
   it("records the folder core bound after an apply with no bridge call", async () => {
-    state.list = { ...state.list, groups: phoneGroups("default") };
+    state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
     const landed = `${ROW}/document/1234-5678%3AUpriv%2FUpriv`;
@@ -352,13 +366,16 @@ describe("the phone's data folder", () => {
       state.list = {
         ...state.list,
         groups: {
-          [HERE]: { ...phoneGroups(1)[HERE], rows: [{ number: 1, name: "SD card", path: landed }] },
+          [HERE]: {
+            ...phoneGroups(ROW_FIRST)[HERE],
+            rows: [{ number: 1, name: "SD card", path: landed }],
+          },
         },
       };
       return { rootPath: "/upriv-saf-root", source: "row", switched: true, ended: [] };
     });
     await dataFolder.apply({
-      changes: { groups: { [HERE]: { selected: 1 } } },
+      changes: { groups: { [HERE]: ROW_FIRST } },
       bootstrap: { locale: "en" },
     });
     const mounts = bridge.mountSafRoot.mock.calls.length;
@@ -369,7 +386,7 @@ describe("the phone's data folder", () => {
   });
 
   it("keeps the new folder when recording it fails after core switched", async () => {
-    state.list = { ...state.list, groups: phoneGroups("default") };
+    state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
     rpc.rpcDataFolderApply.mockImplementationOnce(async () => {
@@ -377,7 +394,7 @@ describe("the phone's data folder", () => {
       return { rootPath: "/upriv-saf-root", source: "row", switched: true, ended: [] };
     });
     await dataFolder.apply({
-      changes: { groups: { [HERE]: { selected: 1 } } },
+      changes: { groups: { [HERE]: ROW_FIRST } },
       bootstrap: { locale: "en" },
     });
     expect(state.root).toBe(ROW);
@@ -387,7 +404,9 @@ describe("the phone's data folder", () => {
     const { dataFolder } = await services();
     await dataFolder.apply({
       changes: {
-        groups: { [HERE]: { rows: [{ number: 2, name: "", path: PICKED }], selected: "default" } },
+        groups: {
+          [HERE]: { rows: [{ number: 2, name: "", path: PICKED }], order: ["default", 2] },
+        },
       },
       bootstrap: { locale: "en" },
     });
@@ -395,18 +414,67 @@ describe("the phone's data folder", () => {
   });
 
   it("puts the previous folder back when the apply fails", async () => {
-    state.list = { ...state.list, groups: phoneGroups("default") };
+    state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     rpc.rpcDataFolderApply.mockRejectedValueOnce(new RpcError("io_error", "unreadable"));
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
 
     await expect(
       dataFolder.apply({
-        changes: { groups: { [HERE]: { selected: 1 } } },
+        changes: { groups: { [HERE]: ROW_FIRST } },
         bootstrap: { locale: "en" },
       }),
     ).rejects.toMatchObject({ code: "io_error" });
     expect(state.root).toBe(DOCUMENTS);
+  });
+
+  it("keeps the data folder in use mounted when the row put first is away", async () => {
+    state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST), inUse: "default" };
+    state.away.add(ROW);
+    const firstAway = {
+      choice: { kind: "row", number: 1, name: "SD card" },
+      reason: "missing",
+    };
+    rpc.rpcDataFolderApply.mockImplementationOnce(async () => {
+      expect(state.root).toBe(DOCUMENTS);
+      return {
+        rootPath: "/upriv-saf-root",
+        source: "default",
+        switched: false,
+        firstAway,
+        ended: [],
+      };
+    });
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    await expect(
+      dataFolder.apply({
+        changes: { groups: { [HERE]: ROW_FIRST } },
+        bootstrap: { locale: "en" },
+      }),
+    ).resolves.toMatchObject({ switched: false, firstAway });
+    expect(state.root).toBe(DOCUMENTS);
+  });
+
+  it("opens a choice for this run at the data folder root", async () => {
+    state.list = { ...state.list, inUse: 1 };
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    const request = {
+      changes: { groups: {} },
+      open: "default" as const,
+      bootstrap: { locale: "en" },
+    };
+    await dataFolder.apply(request);
+    expect(state.root).toBe(DOCUMENTS);
+    expect(rpc.rpcDataFolderApply).toHaveBeenCalledWith(expect.objectContaining(request));
+  });
+
+  it("looks once for a data folder that came back", async () => {
+    const answer = { choice: { kind: "fixed", choice: "default" }, waiting: false };
+    rpc.rpcDataFolderReturned.mockResolvedValueOnce(answer);
+    const { dataFolder } = await services();
+    await expect(dataFolder.returned()).resolves.toEqual(answer);
   });
 
   it("asks for Documents once when Default has no grant yet", async () => {
@@ -415,7 +483,7 @@ describe("the phone's data folder", () => {
     const { dataFolder } = await services();
 
     await dataFolder.apply({
-      changes: { groups: { [HERE]: { selected: "default" } } },
+      changes: { groups: { [HERE]: DEFAULT_FIRST } },
       bootstrap: { locale: "en" },
     });
     expect(bridge.pickDataFolder).toHaveBeenCalledWith(DOCUMENTS);
@@ -427,7 +495,7 @@ describe("the phone's data folder", () => {
     state.documentsGrant = null;
     const { dataFolder } = await services();
     const request = {
-      changes: { groups: { [HERE]: { selected: "default" as const } } },
+      changes: { groups: { [HERE]: DEFAULT_FIRST } },
       bootstrap: { locale: "en" },
     };
 
@@ -451,17 +519,18 @@ describe("the phone's data folder", () => {
     expect(rpc.rpcDataFolderSearch).toHaveBeenCalledWith("job-1");
   });
 
-  it("serves the selected row again once a search finds it answers", async () => {
+  it("serves the row again once a search finds it answers", async () => {
+    const row = { kind: "row" as const, number: 1, name: "SD card" };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
     expect(state.root).toBe(ROW);
 
     // The row stopped answering while Upriv ran; the search checks Default at the root.
-    rpc.rpcDataFolderSearch.mockResolvedValue({ found: true, switch: null, ended: [] });
+    rpc.rpcDataFolderSearch.mockResolvedValue({ found: row, switch: null, ended: [] });
     await dataFolder.search("job-1");
     expect(state.root).toBe(DOCUMENTS);
 
-    // The row answers again and stays selected: the resolve after the search serves it.
+    // The row answers again: the resolve after the search serves it.
     await dataFolder.resolve(RESOLVE);
     expect(state.root).toBe(ROW);
   });

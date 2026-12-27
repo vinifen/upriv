@@ -62,6 +62,7 @@ impl FileShape for VaultConfig {
                 fixes.fixed(mark);
             }
         }
+        keep_every_backup_unless_chosen(tree, fixes);
     }
 
     fn sanitize(&mut self, fixes: &mut Fixes) {
@@ -91,6 +92,34 @@ impl FileShape for VaultConfig {
             self.importing = importing;
             fixes.fixed("importing");
         }
+    }
+}
+
+/// Rotation deletes backups by `[backup] retention` and `keep_last`, so a
+/// file that does not say both keeps every backup until a save says them
+/// again: a damaged line never deletes one.
+fn keep_every_backup_unless_chosen(tree: &mut toml::Table, fixes: &mut Fixes) {
+    let backup = tree
+        .entry("backup")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if !backup.is_table() {
+        *backup = toml::Value::Table(toml::Table::new());
+    }
+    let Some(backup) = backup.as_table_mut() else {
+        return;
+    };
+    let says = |key: &str, reads: fn(&toml::Value) -> bool| backup.get(key).is_some_and(reads);
+    let chosen = says("retention", |value| {
+        value.clone().try_into::<VaultBackupRetention>().is_ok()
+    }) && says("keep_last", |value| {
+        value
+            .as_integer()
+            .is_some_and(|count| (1..=i64::from(u32::MAX)).contains(&count))
+    });
+    if !chosen {
+        let keep_all = toml::Value::try_from(VaultBackupRetention::KeepAll);
+        backup.extend(keep_all.map(|value| ("retention".to_string(), value)));
+        fixes.fixed("backup.retention");
     }
 }
 
@@ -250,8 +279,8 @@ pub(crate) fn marks_in_text(
 }
 
 /// The `config.toml` written for a vault folder whose own is missing or does
-/// not parse: `encrypted`, its unlocked folder off, every other setting
-/// at its default.
+/// not parse: `encrypted`, its unlocked folder off, every backup kept, every
+/// other setting at its default.
 pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
     let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
         when_encrypted: crate::folder_list::unlocked::EncryptedSwitch::Off,
@@ -266,7 +295,10 @@ pub(crate) fn default_recovered_config(id: String, display_name: String) -> Vaul
         },
         storage: crate::store::VaultStorage::default(),
         unlocked_folder,
-        backup: VaultBackupSection::default(),
+        backup: VaultBackupSection {
+            retention: VaultBackupRetention::KeepAll,
+            ..VaultBackupSection::default()
+        },
         security: VaultSecuritySection::default(),
         auto_close: VaultAutoCloseSection::default(),
         clipboard: VaultClipboardSection::default(),
@@ -575,6 +607,47 @@ display_name = "X"
         }
     }
 
+    /// Rotation goes by these two lines: whatever a damaged disk or a cut
+    /// write leaves of them, nothing it cannot read deletes a backup.
+    #[test]
+    fn a_backup_section_that_does_not_say_how_many_keeps_every_backup() {
+        let whole = "[vault]\nid = \"notes\"\n[backup]\nenabled = true\n\
+                     retention = \"keep_last\"\nkeep_last = 5\n";
+        let kept = |raw: &str| {
+            let backup = parse(raw).backup;
+            (backup.retention, backup.keep_last)
+        };
+        assert_eq!(kept(whole), (VaultBackupRetention::KeepLast, 5));
+        for (from, to) in [
+            ("keep_last = 5", "keep_lost = 5"),
+            ("keep_last = 5", "keep_last ? 5"),
+            ("keep_last = 5", "keep_last = 5\u{1}"),
+            ("keep_last = 5", "keep_last = u"),
+            ("keep_last = 5", "keep_last = 0"),
+            ("keep_last = 5", "keep_last = -5"),
+            ("keep_last = 5", "keep_last = 5000000000"),
+            ("keep_last = 5\n", ""),
+            ("\"keep_last\"", "\"kaep_last\""),
+            ("retention = \"keep_last\"\n", ""),
+            ("[backup]", "Kbackup]"),
+            ("[backup]", "[bacjup]"),
+        ] {
+            let damaged = whole.replacen(from, to, 1);
+            assert_ne!(damaged, whole);
+            assert_eq!(kept(&damaged).0, VaultBackupRetention::KeepAll, "{damaged}");
+        }
+        assert_eq!(
+            kept("backup = 1\n[vault]\nid = \"notes\"\n").0,
+            VaultBackupRetention::KeepAll
+        );
+        assert_eq!(
+            default_recovered_config("notes".into(), "Notes".into())
+                .backup
+                .retention,
+            VaultBackupRetention::KeepAll
+        );
+    }
+
     #[test]
     fn a_missing_clipboard_section_clears_after_two_minutes() {
         let section: VaultClipboardSection = toml::from_str("").unwrap();
@@ -781,7 +854,7 @@ display_name = "X"
         )
         .expect("minimal config");
         assert!(cfg.backup.enabled);
-        assert_eq!(cfg.backup.keep_last, 1);
+        assert_eq!(cfg.backup.keep_last, 2);
         assert!(cfg.backup.skip_unchanged);
         assert!(cfg.backup.keep_current);
         assert!(!cfg.auto_close.enabled);
@@ -801,7 +874,7 @@ display_name = "X"
     }
 
     #[test]
-    fn a_list_whose_selection_names_no_row_reads_as_its_default_choice() {
+    fn an_order_that_names_no_row_reads_as_the_lists_default() {
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = vault_dir_under_root(tmp.path());
         crate::host_fs::write(
@@ -812,7 +885,7 @@ id = "notes"
 display_name = "Notes"
 [unlocked_folder.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
-selected = 3
+order = [3]
 next_number = 1
 "#,
         )
@@ -820,10 +893,10 @@ next_number = 1
         let cfg = load_vault_config(&vault_dir).unwrap();
         let group = cfg.unlocked_folder.devices.0.values().next().unwrap();
         assert_eq!(
-            group.selected,
-            crate::folder_list::model::Selection::Fixed(
+            group.order,
+            [crate::folder_list::Choice::Fixed(
                 crate::folder_list::unlocked::VaultUnlockedChoice::Inherit
-            )
+            )]
         );
         assert_eq!(group.next_number, 1);
     }
@@ -840,7 +913,7 @@ id = "notes"
 display_name = "Notes"
 [backup.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
-selected = 1
+order = [1]
 next_number = 2
 [[backup.devices.3e301fc022fc5185e12822bc2a251f64.rows]]
 number = 1

@@ -1,18 +1,14 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
-  NOTHING_SELECTED,
-  VAULT_BACKUP_LIST,
-  selectionHere,
   type AppBackupChoice,
   type AppUnlockedChoice,
   type DeviceGroups,
   type HereDevice,
-  type VaultBackupChoice,
 } from "@upriv/shared";
 import { DeviceNamesProvider } from "@upriv/shared/react";
 import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
@@ -34,11 +30,11 @@ const DESK = "b".repeat(32);
 /** A phone; its name ends in `ccccc`. */
 const PHONE = "c".repeat(32);
 
-/** This device keeps two backup rows, `First` selected. */
+/** This device keeps two backup rows above the default folder. */
 const HERE_ONLY: DeviceGroups<AppBackupChoice> = {
   [HERE.id]: {
     system: "linux",
-    selected: 1,
+    order: [1, 2, "default_path"],
     next_number: 3,
     rows: [
       { number: 1, name: "First", path: "/media/first" },
@@ -51,13 +47,13 @@ const WITH_OTHERS: DeviceGroups<AppBackupChoice> = {
   ...HERE_ONLY,
   [DESK]: {
     system: "windows",
-    selected: 1,
+    order: [1, "default_path"],
     next_number: 2,
     rows: [{ number: 1, name: "Drive", path: "D:\\Backups" }],
   },
   [PHONE]: {
     system: "android",
-    selected: "default_path",
+    order: ["default_path", 1],
     next_number: 2,
     rows: [
       {
@@ -72,42 +68,46 @@ const WITH_OTHERS: DeviceGroups<AppBackupChoice> = {
 /** The list as a window holds it: every change is the next draft. */
 function Harness({
   initial,
-  rowInUse,
-  markUnsaved,
-}: {
-  initial: DeviceGroups<AppBackupChoice>;
-  rowInUse?: FolderListProps<AppBackupChoice>["rowInUse"];
-  markUnsaved?: boolean;
-}) {
+  ...props
+}: { initial: DeviceGroups<AppBackupChoice> } & Partial<FolderListProps<AppBackupChoice>>) {
   const [groups, setGroups] = useState(initial);
   return createElement(FolderList<AppBackupChoice>, {
-    rowInUse,
-    markUnsaved,
     label: "Backups",
     policy: APP_BACKUP_LIST,
     groups,
     saved: initial,
     here: HERE,
-    fixed: [{ choice: "default_path", title: "folder_list.choice.default_path" }],
+    fixed: [{ choice: "default_path", title: "Data folder" }],
     pickFolder: async () => null,
     onChange: setGroups,
+    ...props,
   });
 }
 
-/** This device's radio for the choice labelled `label`. */
-function radio(label: string): HTMLInputElement {
-  const group = screen.getByRole("radiogroup");
-  const input = within(group).getByText(label).closest("label")?.querySelector("input[type=radio]");
-  if (!(input instanceof HTMLInputElement)) throw new Error(`no radio for ${label}`);
-  return input;
+/** This device's cards, top to bottom. */
+function cards(): HTMLElement[] {
+  return within(screen.getByRole("list", { name: "Backups" })).getAllByRole("listitem");
 }
 
-/** The card of a row of this device, by its label. */
+/** The card of a choice of this device, by its label. */
 function card(label: string): HTMLElement {
-  const group = screen.getByRole("radiogroup");
-  const element = within(group).getByText(label).closest("label")?.parentElement?.parentElement;
+  const element = cards().find((item) => within(item).queryByText(label));
   if (!element) throw new Error(`no card for ${label}`);
   return element;
+}
+
+/** The labels of this device's choices that have a place, in their order. */
+function order(): string[] {
+  const titles = ["First", "Second", "Data folder", "folder_list.row.unnamed 3"];
+  const placed = cards().filter((item) => within(item).queryByText(/^folder_list\.position/));
+  placed.forEach((item, index) =>
+    expect(within(item).getByText(`folder_list.position ${index + 1}`)).toBeDefined(),
+  );
+  return placed.map((item) => titles.find((title) => within(item).queryByText(title)) ?? "?");
+}
+
+function alwaysButton(label: string): HTMLButtonElement {
+  return item(openMenu(label), "folder_list.action.use_always");
 }
 
 /**
@@ -159,124 +159,308 @@ beforeAll(() => {
 afterEach(cleanup);
 
 describe("FolderList", () => {
-  it("is one radio group, the fixed choice on top, the rows below it in order", () => {
+  it("is one ordered list, the default folder in its place like the others", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
-    const group = screen.getByRole("radiogroup", { name: "Backups" });
-    const radios = within(group).getAllByRole("radio");
-    expect(radios).toHaveLength(3);
-    expect(radio("First").checked).toBe(true);
-    expect(radios).toEqual([
-      radio("folder_list.choice.default_path"),
-      radio("First"),
-      radio("Second"),
-    ]);
+    expect(order()).toEqual(["First", "Second", "Data folder"]);
+    expect(screen.queryByRole("radio")).toBeNull();
   });
 
-  it("marks the choice a device with nothing chosen uses as Default, whatever is selected", () => {
-    /** Whether the choice labelled `title` wears the Default badge. */
-    const isDefault = (title: string) => {
-      const choice = screen.getByText(title).closest("label");
-      if (!choice) throw new Error(`no choice ${title}`);
-      return within(choice).queryByText("modal.settings.badge.default") !== null;
+  it("marks the folder in use, wherever it is in the order", () => {
+    render(createElement(Harness, { initial: HERE_ONLY, used: 2 }));
+    expect(within(card("Second")).getByText("folder_list.badge.in_use")).toBeDefined();
+    expect(screen.getAllByText("folder_list.badge.in_use")).toHaveLength(1);
+    cleanup();
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        used: "default_path",
+        usedBadge: "next_unlock",
+      }),
+    );
+    expect(within(card("Data folder")).getByText("folder_list.badge.next_unlock")).toBeDefined();
+  });
+
+  it("keeps the badge on the saved folder in use, never on a path just typed", () => {
+    render(createElement(Harness, { initial: HERE_ONLY, used: 1, leads: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+    const added = card("folder_list.row.unnamed 3");
+    fireEvent.change(within(added).getByLabelText("folder_list.field.path"), {
+      target: { value: "/media/new" },
+    });
+    expect(within(added).queryByText("folder_list.badge.in_use")).toBeNull();
+    expect(within(added).getByText("folder_list.badge.unsaved")).toBeDefined();
+    // Save leads to the new row, so it wears the accent border.
+    expect(added.classList.contains("border-[var(--accent)]")).toBe(true);
+    expect(within(card("First")).getByText("folder_list.badge.in_use")).toBeDefined();
+
+    choose("First", "folder_list.action.edit");
+    fireEvent.change(within(card("First")).getByLabelText("folder_list.field.path"), {
+      target: { value: "/media/other" },
+    });
+    expect(screen.queryByText("folder_list.badge.in_use")).toBeNull();
+  });
+
+  it("opens the same path menu on right-click without selecting the row", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, onSession }));
+    expect(fireEvent.contextMenu(screen.getByText("/media/second"))).toBe(false);
+    expect(onSession).not.toHaveBeenCalled();
+    const trigger = screen.getByRole("button", { name: "action.row_options Second" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    fireEvent.click(item(menu, "folder_list.action.edit"));
+    const field = within(card("Second")).getByLabelText("folder_list.field.name");
+    expect(fireEvent.contextMenu(field)).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("selects a saved path or fixed choice for the session without reordering it", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, onSession }));
+    fireEvent.click(screen.getByText("/media/second"));
+    fireEvent.click(screen.getByText("Data folder"));
+    fireEvent.click(screen.getByText("First"));
+    openMenu("Second");
+    expect(onSession.mock.calls).toEqual([[2], ["default_path"], [1]]);
+    expect(order()).toEqual(["First", "Second", "Data folder"]);
+  });
+
+  it("keeps a selected row on click and deselects to the first choice from its menu", () => {
+    const onSession = vi.fn();
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        used: 2,
+        pendingSession: "default_path",
+        onSession,
+      }),
+    );
+    fireEvent.click(screen.getByText("Data folder"));
+    expect(onSession).not.toHaveBeenCalled();
+    choose("Data folder", "folder_list.action.deselect");
+    expect(onSession).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("never offers Deselect on the first choice", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, used: 1, onSession }));
+    fireEvent.click(screen.getByText("First"));
+    expect(onSession).not.toHaveBeenCalled();
+    expect(entries(openMenu("First"))).not.toContain("folder_list.action.deselect");
+  });
+
+  it("offers Select on the first choice when another choice is pending", () => {
+    const onSession = vi.fn();
+    render(createElement(Harness, { initial: HERE_ONLY, used: 1, pendingSession: 2, onSession }));
+    choose("First", "folder_list.action.select");
+    expect(onSession).toHaveBeenCalledExactlyOnceWith(1);
+    expect(order()).toEqual(["First", "Second", "Data folder"]);
+  });
+
+  it("puts a folder first with Use always, which the first one has no need of", () => {
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    expect(
+      screen.queryByRole("button", { name: "folder_list.action.use_always: First" }),
+    ).toBeNull();
+    fireEvent.click(alwaysButton("Second"));
+    expect(order()).toEqual(["Second", "First", "Data folder"]);
+    fireEvent.click(alwaysButton("Data folder"));
+    expect(order()).toEqual(["Data folder", "Second", "First"]);
+  });
+
+  it("holds Use always on a choice that cannot go first", () => {
+    render(
+      createElement(Harness, { initial: HERE_ONLY, choiceDisabled: (choice) => choice === 2 }),
+    );
+    const menu = openMenu("Second");
+    pressMoreOptions(menu);
+    expect(item(menu, "folder_list.action.use_always").disabled).toBe(true);
+    expect(alwaysButton("Data folder").disabled).toBe(false);
+  });
+
+  it("moves the default folder with the grip keyboard controls", () => {
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    fireEvent.keyDown(
+      within(card("Data folder")).getByRole("button", { name: "action.drag_reorder" }),
+      { key: "ArrowUp" },
+    );
+    expect(order()).toEqual(["First", "Data folder", "Second"]);
+  });
+  it("inserts the first folder at the typed position and preserves the other choices", () => {
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    choose("First", "folder_list.action.edit");
+    fireEvent.change(within(card("First")).getByRole("spinbutton"), { target: { value: "3" } });
+    expect(order()).toEqual(["Second", "Data folder", "First"]);
+  });
+
+  it("moves a fixed choice to the place typed in its editor, which opens on that field", () => {
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    choose("Data folder", "folder_list.action.edit");
+    const field = () => within(card("Data folder")).getByRole<HTMLInputElement>("spinbutton");
+    expect(field()).toBe(document.activeElement);
+    expect(field().value).toBe("3");
+    fireEvent.change(field(), { target: { value: "1" } });
+    expect(order()).toEqual(["Data folder", "First", "Second"]);
+    expect(field()).toBe(document.activeElement);
+    choose("Data folder", "folder_list.action.edit");
+    expect(within(card("Data folder")).queryByLabelText("folder_list.field.name")).toBeNull();
+  });
+
+  it("has no place to change while the list holds one choice", () => {
+    render(createElement(Harness, { initial: {} }));
+    expect(screen.queryByRole("button", { name: "action.drag_reorder" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "action.row_options Data folder" })).toBeNull();
+  });
+
+  it("keeps a card moved by its grip or Use always on screen, and leaves the page alone for a Position", () => {
+    const seen: HTMLElement[] = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this);
     };
-    render(createElement(Harness, { initial: HERE_ONLY }));
-    expect(radio("First").checked).toBe(true);
-    expect(isDefault("folder_list.choice.default_path")).toBe(true);
-    expect(screen.getAllByText("modal.settings.badge.default")).toHaveLength(1);
-    cleanup();
-
-    // A vault's backups: As System settings is its default, Data folder is not.
-    render(
-      createElement(FolderList<VaultBackupChoice>, {
-        label: "Vault backups",
-        policy: VAULT_BACKUP_LIST,
-        groups: {},
-        saved: {},
-        here: HERE,
-        fixed: [
-          { choice: "inherit", title: "As System settings" },
-          { choice: "default_path", title: "Data folder" },
-        ],
-        pickFolder: async () => null,
-        onChange: () => {},
-      }),
-    );
-    expect(isDefault("As System settings")).toBe(true);
-    expect(isDefault("Data folder")).toBe(false);
-    cleanup();
-
-    // The app's unlocked folders start with nothing chosen: no choice is Default.
-    render(
-      createElement(FolderList<AppUnlockedChoice>, {
-        label: "Unlocked",
-        policy: APP_UNLOCKED_LIST,
-        groups: {},
-        saved: {},
-        here: HERE,
-        fixed: [{ choice: "beside_data_folder", title: "Beside" }],
-        pickFolder: async () => null,
-        onChange: () => {},
-      }),
-    );
-    expect(screen.queryByText("modal.settings.badge.default")).toBeNull();
+    try {
+      render(createElement(Harness, { initial: HERE_ONLY }));
+      choose("First", "folder_list.action.edit");
+      expect(seen).toEqual([]);
+      fireEvent.change(within(card("First")).getByRole("spinbutton"), { target: { value: "3" } });
+      expect(order()).toEqual(["Second", "Data folder", "First"]);
+      expect(seen).toEqual([]);
+      fireEvent.keyDown(
+        within(card("First")).getByRole("button", { name: "action.drag_reorder" }),
+        { key: "ArrowUp" },
+      );
+      expect(seen).toEqual([card("First")]);
+      choose("First", "folder_list.action.use_always");
+      expect(seen).toEqual([card("First"), card("First")]);
+      expect(order()).toEqual(["First", "Second", "Data folder"]);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 
-  it("selects with a row's radio part", () => {
-    render(createElement(Harness, { initial: HERE_ONLY }));
-    fireEvent.click(radio("Second"));
-    expect(radio("Second").checked).toBe(true);
-    expect(radio("First").checked).toBe(false);
+  it("drops a dragged card on the closest one, also between two cards and after a scroll", () => {
+    let scrolled = 0;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    // Cards of 80, with 10 between them.
+    rect.mockImplementation(function (this: HTMLElement) {
+      const top = cards().indexOf(this) * 90 - scrolled;
+      return { top, bottom: top + 80 } as DOMRect;
+    });
+    const element = HTMLElement.prototype;
+    element.setPointerCapture = () => undefined;
+    element.hasPointerCapture = () => false;
+    /** Presses `label`'s grip, and lets go at `to`, with the page scrolled by `scroll` meanwhile. */
+    const drag = (label: string, to: number, scroll = 0) => {
+      const grip = within(card(label)).getByRole("button", { name: "action.drag_reorder" });
+      const at = (clientY: number) => ({ clientX: 0, clientY, button: 0, bubbles: true });
+      fireEvent(grip, new MouseEvent("pointerdown", at(0)));
+      fireEvent(grip, new MouseEvent("pointermove", at(40)));
+      scrolled = scroll;
+      fireEvent(grip, new MouseEvent("pointerup", at(to)));
+      scrolled = 0;
+    };
+    try {
+      render(createElement(Harness, { initial: HERE_ONLY }));
+      drag("First", 172);
+      expect(order()).toEqual(["Second", "First", "Data folder"]);
+      drag("Second", 500);
+      expect(order()).toEqual(["First", "Data folder", "Second"]);
+      drag("First", 40, 90);
+      expect(order()).toEqual(["Data folder", "First", "Second"]);
+    } finally {
+      rect.mockRestore();
+      Reflect.deleteProperty(element, "setPointerCapture");
+      Reflect.deleteProperty(element, "hasPointerCapture");
+    }
   });
 
-  it("edits, moves, and removes from a row's menu, which never selects it", () => {
+  it("scrolls its pane while a card is dragged near an edge, as far as the list goes", () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => frames.push(run));
+    const cancelled = vi.fn();
+    vi.stubGlobal("cancelAnimationFrame", cancelled);
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const element = HTMLElement.prototype;
+    element.setPointerCapture = () => undefined;
+    element.hasPointerCapture = () => false;
+    try {
+      const { container } = render(createElement(Harness, { initial: HERE_ONLY }));
+      // A pane of 200 around cards of 100 each.
+      container.style.overflowY = "auto";
+      Object.defineProperty(container, "scrollHeight", { value: 1000 });
+      Object.defineProperty(container, "clientHeight", { value: 200 });
+      rect.mockImplementation(function (this: HTMLElement) {
+        if (this === container) return { top: 0, bottom: 200 } as DOMRect;
+        const top = cards().indexOf(this) * 100 - container.scrollTop;
+        return { top, bottom: top + 100 } as DOMRect;
+      });
+      const run = (count: number) => {
+        for (let i = 0; i < count; i++) act(() => frames.pop()?.());
+      };
+      const grip = within(card("First")).getByRole("button", { name: "action.drag_reorder" });
+      const pointer = (type: string, clientY: number) =>
+        fireEvent(grip, new MouseEvent(type, { clientY, button: 0, bubbles: true }));
+
+      pointer("pointerdown", 50);
+      pointer("pointermove", 100);
+      run(3);
+      expect(container.scrollTop).toBe(0);
+      pointer("pointermove", 200);
+      run(1);
+      const first = container.scrollTop;
+      expect(first).toBeGreaterThan(0);
+      run(200);
+      expect(container.scrollTop).toBeGreaterThanOrEqual(100);
+      // The list ends at 300: the pane has nothing of it left to show.
+      expect(container.scrollTop).toBeLessThan(100 + first);
+      pointer("pointerup", 200);
+      expect(order()).toEqual(["Second", "Data folder", "First"]);
+      expect(cancelled).toHaveBeenCalled();
+    } finally {
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(element, "setPointerCapture");
+      Reflect.deleteProperty(element, "hasPointerCapture");
+    }
+  });
+
+  it("edits, moves, and removes from a row's menu", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
 
     choose("Second", "folder_list.action.edit");
-    expect(radio("First").checked).toBe(true);
     expect(within(card("Second")).getByLabelText("folder_list.field.name")).toBeDefined();
 
-    choose("Second", "folder_list.action.move_up");
-    expect(radio("First").checked).toBe(true);
-    expect(screen.getAllByRole("radio")[1]).toBe(radio("Second"));
+    choose("Second", "folder_list.action.use_always");
+    expect(order()).toEqual(["Second", "First", "Data folder"]);
 
     chooseMore("Second", "folder_list.action.remove");
-    const group = screen.getByRole("radiogroup");
-    expect(within(group).getByText("Second")).toBeDefined();
-    expect(within(group).getByText("folder_list.badge.removing")).toBeDefined();
-    expect(radio("First").checked).toBe(true);
+    expect(order()).toEqual(["First", "Data folder"]);
+    expect(within(card("Second")).getByText("folder_list.badge.removing")).toBeDefined();
 
-    // Undo restores the saved row right back to active.
-    fireEvent.click(within(group).getByRole("button", { name: "folder_list.action.undo_remove" }));
-    expect(within(group).queryByText("folder_list.badge.removing")).toBeNull();
-    expect(radio("First").checked).toBe(true);
-    expect(radio("Second").disabled).toBe(false);
+    // Undo gives the row its place back.
+    fireEvent.click(
+      within(card("Second")).getByRole("button", { name: "folder_list.action.undo_remove" }),
+    );
+    expect(screen.queryByText("folder_list.badge.removing")).toBeNull();
+    expect(order()).toContain("Second");
 
-    // Removing a brand-new unsaved row drops it immediately without a removal stub.
+    // A row that was never saved goes at once.
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
     chooseMore("folder_list.row.unnamed 3", "folder_list.action.remove");
-    expect(within(group).queryByText("folder_list.row.unnamed 3")).toBeNull();
+    expect(screen.queryByText("folder_list.row.unnamed 3")).toBeNull();
   });
 
   it("keeps Copy path, Remove from the list, and what the row cannot do under More options", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     const menu = openMenu("First");
     // A folder of this computer opens in its file manager.
-    const inSight = [
-      "folder_list.action.edit",
-      "action.open_folder",
-      "folder_list.action.move_down",
-    ];
+    const inSight = ["folder_list.action.edit", "action.open_folder"];
     expect(entries(menu)).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions(menu);
     expect(entries(menu)).toEqual([
       ...inSight,
-      "folder_list.action.move_up",
       "folder_list.action.copy_path",
       "folder_list.action.remove",
     ]);
-    // The first row has nowhere to go up.
-    expect(item(menu, "folder_list.action.move_up").disabled).toBe(true);
-    expect(item(menu, "folder_list.action.move_down").disabled).toBe(false);
   });
 
   it("keeps each edit in the draft as typed, and Edit again closes the fields", async () => {
@@ -298,13 +482,12 @@ describe("FolderList", () => {
     expect(within(card("Second")).getByText("/media/other")).toBeDefined();
   });
 
-  it("marks a row whose problem holds the save, selected or not", () => {
+  it("marks a row whose problem holds the save, whatever its place", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     choose("Second", "folder_list.action.edit");
     fireEvent.change(within(card("Second")).getByLabelText("folder_list.field.path"), {
       target: { value: "relative" },
     });
-    expect(radio("First").checked).toBe(true);
     expect(within(card("Second")).getByText("folder_list.problem.not_absolute")).toBeDefined();
     expect(card("Second").className).toContain("vault-status-recovery");
     expect(card("First").className).not.toContain("vault-status-recovery");
@@ -340,13 +523,18 @@ describe("FolderList", () => {
     expect(item(first, "folder_list.action.remove").disabled).toBe(false);
   });
 
-  it("marks a new or edited row as not saved, and a moved one not", () => {
+  it("marks both swapped choices until their order is restored and keeps field edits marked", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     const badge = (label: string) =>
       within(card(label)).queryByText("folder_list.badge.unsaved") !== null;
     expect(badge("First") || badge("Second")).toBe(false);
 
-    choose("Second", "folder_list.action.move_up");
+    choose("Second", "folder_list.action.edit");
+    fireEvent.change(within(card("Second")).getByRole("spinbutton"), { target: { value: "1" } });
+    expect(badge("First")).toBe(true);
+    expect(badge("Second")).toBe(true);
+    expect(badge("Data folder")).toBe(false);
+    fireEvent.change(within(card("Second")).getByRole("spinbutton"), { target: { value: "2" } });
     expect(badge("First") || badge("Second")).toBe(false);
 
     choose("First", "folder_list.action.edit");
@@ -366,61 +554,76 @@ describe("FolderList", () => {
     expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
   });
 
-  it("selects the next row when the selected one is removed", () => {
+  it("adds a folder first and open to take its path, which the row then asks for", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
-    chooseMore("First", "folder_list.action.remove");
-    expect(radio("Second").checked).toBe(true);
-  });
-
-  it("adds a folder selected and open to take its path, which the row then asks for", () => {
-    render(createElement(Harness, { initial: HERE_ONLY }));
-    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+    const add = screen.getByRole("button", { name: "folder_list.action.add" });
+    fireEvent.click(add);
+    expect(order()).toEqual(["folder_list.row.unnamed 3", "First", "Second", "Data folder"]);
     const added = card("folder_list.row.unnamed 3");
-    expect(radio("folder_list.row.unnamed 3").checked).toBe(true);
     expect(within(added).getByText("folder_list.problem.empty")).toBeDefined();
     expect(within(added).getByLabelText("folder_list.field.path")).toBe(document.activeElement);
+    // The button sits above the list, so the new row opens right under it.
+    expect(add.compareDocumentPosition(added) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("puts Add folder at the bottom, so a new row opens last, right above it", () => {
-    render(createElement(Harness, { initial: HERE_ONLY }));
-    const follows = (a: Node, b: Node) =>
-      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const add = () => screen.getByRole("button", { name: "folder_list.action.add" });
-    expect(follows(radio("folder_list.choice.default_path"), radio("First"))).toBe(true);
-    expect(follows(radio("Second"), add())).toBe(true);
-
-    fireEvent.click(add());
-    const added = radio("folder_list.row.unnamed 3");
-    expect(screen.getAllByRole("radio").at(-1)).toBe(added);
-    expect(follows(added, add())).toBe(true);
+  it("starts over in a folder whose Upriv folder is gone, once Save says so", () => {
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        folderGone: (path) => path === "/media/second",
+      }),
+    );
+    expect(within(card("First")).queryByText("folder_list.row.start_over")).toBeNull();
+    expect(within(card("Second")).getByText("folder_list.row.start_over")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.start_over" }));
+    expect(within(card("Second")).getByText("folder_list.row.start_over_marked")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
+    expect(within(card("Second")).getByText("folder_list.row.start_over")).toBeDefined();
   });
 
-  it("marks every choice and says why while the window needs one and nothing is selected", () => {
+  it("marks the first card alone while it misses a step, with what clears it inside", () => {
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        firstAttention: true,
+        firstFooter: createElement("button", { type: "button" }, "Retry"),
+      }),
+    );
+    expect(card("First").className).toContain("vault-status-recovery");
+    expect(card("Second").className).not.toContain("vault-status-recovery");
+    expect(within(card("First")).getByText("Retry")).toBeDefined();
+    expect(screen.getAllByText("Retry")).toHaveLength(1);
+  });
+
+  it("offers a choice the list does not hold, and says why while the window needs a folder", () => {
     function Unlocked() {
       const [groups, setGroups] = useState<DeviceGroups<AppUnlockedChoice>>({});
-      const unchosen = selectionHere(groups, HERE.id, APP_UNLOCKED_LIST) === NOTHING_SELECTED;
+      const empty = (groups[HERE.id]?.order.length ?? 0) === 0;
       return createElement(FolderList<AppUnlockedChoice>, {
-        label: "Unlocked",
+        label: "Backups",
         policy: APP_UNLOCKED_LIST,
         groups,
         saved: {},
         here: HERE,
-        fixed: [{ choice: "beside_data_folder", title: "Beside" }],
-        selectionMissing: unchosen ? "Choose a folder" : null,
+        fixed: [{ choice: "beside_data_folder", title: "Data folder" }],
+        missing: empty ? "Choose a folder" : null,
         pickFolder: async () => null,
         onChange: setGroups,
       });
     }
     render(createElement(Unlocked));
-    // The card wraps the choice's radio label and the step it may still need.
-    const besideCard = () =>
-      screen.getByText("Beside").closest("label")?.parentElement?.className ?? "";
+    // Nothing is in the order: the choice waits below it.
+    expect(screen.queryByRole("list", { name: "Backups" })).toBeNull();
+    expect(screen.getByText("folder_list.choice.not_listed")).toBeDefined();
     expect(screen.getByRole("status").textContent).toBe("Choose a folder");
-    expect(besideCard()).toContain("vault-status-recovery");
 
-    fireEvent.click(radio("Beside"));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add_choice" }));
+    expect(order()).toEqual(["Data folder"]);
     expect(screen.queryByText("Choose a folder")).toBeNull();
-    expect(besideCard()).not.toContain("vault-status-recovery");
+    expect(screen.queryByText("folder_list.choice.not_listed")).toBeNull();
+
+    choose("Data folder", "folder_list.action.stop_using");
+    expect(screen.getByText("folder_list.choice.not_listed")).toBeDefined();
   });
 
   it("shows no device header with only this device", () => {
@@ -434,12 +637,10 @@ describe("FolderList", () => {
     expect(screen.getByText("folder_list.this_device")).toBeDefined();
     expect(screen.getByText("device.name device.system.linux aaaaa")).toBeDefined();
     expect(screen.getByText("folder_list.other_devices")).toBeDefined();
-    // Collapsed, a device says what it selects.
+    // Collapsed, a device says what it tries first.
     const desk = screen.getByRole("button", { name: "device.name device.system.windows bbbbb" });
     expect(desk.getAttribute("aria-expanded")).toBe("false");
-    expect(desk.textContent).toContain("folder_list.selected_there Drive");
-    // Other devices have no radio: only the device in use chooses.
-    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(desk.textContent).toContain("folder_list.first_there Drive");
   });
 });
 
@@ -469,6 +670,30 @@ describe("OtherDevices", () => {
     ).toBeDefined();
   });
 
+  it("shows its whole order, which its menus change", () => {
+    render(createElement(Harness, { initial: WITH_OTHERS }));
+    expand(/bbbbb/);
+    const others = within(screen.getByRole("region", { name: "folder_list.other_devices" }));
+    const theirs = () => others.getAllByRole("listitem").map((entry) => entry.textContent);
+    expect(theirs()).toEqual([
+      expect.stringContaining("Drive"),
+      expect.stringContaining("folder_list.choice.default_path"),
+    ]);
+    // Only the device itself says what it uses.
+    expect(others.queryByRole("button", { name: /use_always/ })).toBeNull();
+    fireEvent.keyDown(others.getAllByRole("button", { name: "action.drag_reorder" })[1], {
+      key: "ArrowUp",
+    });
+    expect(others.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
+    expect(theirs()).toEqual([
+      expect.stringContaining("folder_list.choice.default_path"),
+      expect.stringContaining("Drive"),
+    ]);
+    expect(screen.getByRole("button", { name: /^device.name.*bbbbb/ }).textContent).toContain(
+      "folder_list.first_there folder_list.choice.default_path",
+    );
+  });
+
   it("offers Copy path for a computer's rows and none for a phone's, and no copy here", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -478,8 +703,6 @@ describe("OtherDevices", () => {
     pressMoreOptions(drive);
     expect(entries(drive)).toEqual([
       "folder_list.action.edit",
-      "folder_list.action.move_up",
-      "folder_list.action.move_down",
       "folder_list.action.copy_path",
       "folder_list.action.remove",
     ]);
@@ -530,12 +753,44 @@ describe("OtherDevices", () => {
     expand(/bbbbb/);
     chooseMore("Drive", "folder_list.action.remove");
     const desk = screen.getByRole("button", { name: /^device.name.*bbbbb/ });
-    expect(desk.textContent).toContain(
-      "folder_list.selected_there folder_list.choice.default_path",
-    );
+    expect(desk.textContent).toContain("folder_list.first_there folder_list.choice.default_path");
     expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
     expect(screen.getByText("Drive")).toBeDefined();
+  });
+
+  it("puts back a choice taken off another device's list", () => {
+    const saved: DeviceGroups<AppUnlockedChoice> = {
+      [DESK]: {
+        system: "windows",
+        order: ["beside_data_folder"],
+        next_number: 1,
+        rows: [],
+      },
+    };
+    function Unlocked() {
+      const [groups, setGroups] = useState(saved);
+      return createElement(FolderList<AppUnlockedChoice>, {
+        label: "Unlocked folders",
+        policy: APP_UNLOCKED_LIST,
+        groups,
+        saved,
+        here: HERE,
+        fixed: [],
+        pickFolder: async () => null,
+        onChange: setGroups,
+      });
+    }
+    render(createElement(Unlocked));
+    expand(/bbbbb/);
+    const beside = "folder_list.choice.beside_data_folder";
+    expect(screen.queryByText("folder_list.choice.not_listed")).toBeNull();
+    choose(beside, "folder_list.action.stop_using");
+    expect(screen.getByText("folder_list.device_no_folders")).toBeDefined();
+    expect(screen.getByText("folder_list.choice.not_listed")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add_choice" }));
+    expect(screen.queryByText("folder_list.choice.not_listed")).toBeNull();
+    expect(screen.getByRole("button", { name: `action.row_options ${beside}` })).toBeDefined();
   });
 
   it("keeps Remove device under More options once the card also renames it", () => {
@@ -656,6 +911,7 @@ describe("RowEditor privacy", () => {
   it("never opens another device's media marker", () => {
     render(
       createElement(RowEditor, {
+        position: { place: 1, count: 1, move: vi.fn() },
         name: "",
         path: "/media/~/Drive",
         onPath: vi.fn(),
@@ -663,6 +919,35 @@ describe("RowEditor privacy", () => {
       }),
     );
     expect(screen.queryByRole("button", { name: "action.open_folder" })).toBeNull();
+  });
+
+  it.each([
+    ["how a path is saved", "/home/me/Up", "~/Up", "/home/me/Up", "folder_list.stored"],
+    ["where a saved path leads here", "~/Up", "~/Up", "/home/me/Up", "folder_list.resolved"],
+    ["that no path can be saved", "/x", null, null, "folder_list.preview_unavailable"],
+    ["nothing when the field says it all", "/mnt/Up", "/mnt/Up", "/mnt/Up", null],
+  ])("says under the folder %s", async (_, path, stored, resolved, note) => {
+    const previewPath = vi.fn(async () => ({ stored, resolved }));
+    render(
+      createElement(DeviceNamesProvider, {
+        names: {},
+        service: { load: vi.fn(), save: vi.fn(), previewPath },
+        children: createElement(RowEditor, {
+          position: { place: 1, count: 1, move: vi.fn() },
+          name: "",
+          path,
+          system: "linux",
+          pickFolder: vi.fn(),
+          onPath: vi.fn(),
+          onName: vi.fn(),
+        }),
+      }),
+    );
+    await act(async () => {
+      await previewPath.mock.results[0]?.value;
+    });
+    const shown = screen.queryAllByText(/^folder_list\.(stored|resolved|preview_unavailable)/);
+    expect(shown.map((line) => line.textContent?.split(" ")[0])).toEqual(note ? [note] : []);
   });
 
   it("uses the resolved picker start and refuses a literal media marker", async () => {
@@ -679,6 +964,7 @@ describe("RowEditor privacy", () => {
           previewPath: async () => ({ stored: path, resolved }),
         },
         children: createElement(RowEditor, {
+          position: { place: 1, count: 1, move: vi.fn() },
           name: "",
           path,
           system: "linux",

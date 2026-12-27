@@ -1,6 +1,6 @@
 import { VAULT_LIST_DRAG_THRESHOLD_PX } from "@upriv/shared";
 import { useMemo, useRef } from "react";
-import { PanResponder, StyleSheet, View } from "react-native";
+import { PanResponder, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -9,6 +9,9 @@ import { radii } from "@/theme/tokens";
 interface VaultDragHandleProps {
   disabled?: boolean;
   label?: string;
+  /** Its size and margins, in place of the vault list's. */
+  style?: StyleProp<ViewStyle>;
+  iconSize?: number;
   onDragStart: (pageX: number, pageY: number) => void;
   onDragMove: (pageX: number, pageY: number) => void;
   onDragEnd: (pageX: number, pageY: number) => void;
@@ -19,6 +22,8 @@ interface VaultDragHandleProps {
 export function VaultDragHandle({
   disabled = false,
   label,
+  style = styles.listHandle,
+  iconSize = 18,
   onDragStart,
   onDragMove,
   onDragEnd,
@@ -87,18 +92,16 @@ export function VaultDragHandle({
       accessibilityLabel={handleLabel}
       accessibilityState={{ disabled }}
       collapsable={false}
-      style={[styles.handle, disabled ? styles.disabled : null]}
+      style={[styles.handle, style, disabled ? styles.disabled : null]}
     >
-      <Icon name="grip-vertical" size={18} color={colors.onSurfaceVariant} />
+      <Icon name="grip-vertical" size={iconSize} color={colors.onSurfaceVariant} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  listHandle: { width: 32, height: 40, marginRight: -8 },
   handle: {
-    width: 32,
-    height: 40,
-    marginRight: -8,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radii.sm,

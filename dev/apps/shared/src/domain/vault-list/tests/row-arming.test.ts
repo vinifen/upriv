@@ -29,14 +29,14 @@ describe("vaultRowButtonRole", () => {
   it("is busy while a delete runs, and Continue once one did not finish", () => {
     expect(vaultRowButtonRole("deleting", null)).toBe("busy");
     expect(vaultRowButtonRole("deleting", { ...work, stop: null })).toBe("busy");
-    expect(vaultRowButtonRole("deleting_backups", { ...work, stop: null })).toBe("busy");
+    expect(vaultRowButtonRole("deleting_backups", { ...work, stop: null })).toBe("unlock_disabled");
     expect(vaultRowButtonRole("deleting", null, true)).toBe("continue_delete");
   });
 
-  it("is Cancel while a delete of the vault or of its backups waits", () => {
+  it("offers Cancel only for a waiting vault delete", () => {
     const waiting = { startedAt: null, timed: true, stop: "ready", stoppingSince: null } as const;
     expect(vaultRowButtonRole("deleting", waiting)).toBe("cancel");
-    expect(vaultRowButtonRole("deleting_backups", waiting)).toBe("cancel");
+    expect(vaultRowButtonRole("deleting_backups", waiting)).toBe("unlock_disabled");
     // A queued job of another kind keeps its Stop.
     expect(vaultRowButtonRole("changing_password", waiting)).toBe("stop");
   });

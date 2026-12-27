@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::config::{load_vault_config, save_vault_config, VaultConfig};
 use crate::device::this_device;
 use crate::error::{Result, UprivError};
+use crate::folder_list::backup_dirs::backups_of;
 use crate::folder_list::unlocked::EncryptedSwitch;
 use crate::folder_list::{Switch, UNLOCKED_CONTAINER};
 use crate::host_fs::HostFsQuery;
@@ -21,22 +22,22 @@ use crate::runtime_state::{
     mark_session_closed, mark_session_open, release_recorded_mount, vault_held_elsewhere,
 };
 use crate::session::{
-    abandon_broken_session, any_close_under, check_unlock_allowed, hurry_close_at,
-    hurry_closes_under, insert_session, is_vault_closing_at, is_vault_ingest_at, is_vault_open_at,
-    open_session_ids_under, take_session, vault_close_step_at, with_unlock_lock,
-    with_vault_dir_lock, CloseBackup, ClosePhase, CloseStep, ClosingGuard, IngestMark, Job,
-    JobKind, OpenSession, PreparingGuard,
+    abandon_broken_session, any_close_under, check_unlock_allowed, end_taken_session,
+    hurry_close_at, hurry_closes_under, insert_session, is_vault_closing_at, is_vault_ingest_at,
+    is_vault_open_at, open_session_ids_under, take_session, vault_close_step_at, vault_gone,
+    wait_let_go, with_unlock_lock, with_vault_dir_lock, CloseBackup, ClosePhase, CloseStep,
+    ClosingGuard, IngestMark, Job, JobKind, OpenSession, PreparingGuard,
 };
 use crate::store::{
     blob_path, content_hash_hex, content_hash_with_index, dead_spans, erasing_items,
     flush_index_parts, index_file_hash, index_logical_hash, pack_blob_waste, remove_empty_erasing,
     remove_vacated, BlobPackMode, ChunkBlobMutation, DeadSpans, OpenedStore, RecordsDue, Sealed,
-    Unlock, VaultIndex, VaultStorage,
+    StoreAnchor, Unlock, VaultIndex, VaultStorage,
 };
 
 use super::backup::{
-    backup_on_close, close_backup_place, discard_unfinished_backups, list_backups, save_backup,
-    LastBackup, LastBackupPlace,
+    backup_on_close, discard_unfinished_backups, list_backups, note_last_backup, save_backup,
+    CopiedStore, SealedVault, ZipsOfTree,
 };
 use super::closed_store::{steady, unlock_counted, ClosedStore};
 use super::erase::{erase_dead_spans, erase_waiting, DeleteMode};
@@ -44,8 +45,7 @@ use super::header_commit::{next_generation, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::{
     hold_records, load_vault_persistence, read_for_close, recorded_files_bytes,
-    update_vault_persistence, write_after_close, BackupDeviceRecord, PersistenceSkipped,
-    VaultPersistence,
+    update_vault_persistence, write_after_close, PersistenceSkipped, VaultPersistence,
 };
 use super::positions::PositionsList;
 use super::wipe::PreviousCopies;
@@ -125,8 +125,9 @@ fn vault_dir_or_not_found(root: &DataFolder, vault_id: &str) -> Result<std::path
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultOpened {
-    /// Selections a plain-text vault's open switched because a folder failed.
-    pub switches: Vec<Switch>,
+    /// Set when a plain-text vault's files went to another folder than the last
+    /// time.
+    pub switched: Option<Switch>,
     /// The sealed storage value and its copy disagreed: the vault opened
     /// encrypted with no unlocked folder, and both values went back to the
     /// default ([`StorageReset`]).
@@ -302,6 +303,7 @@ fn open_unlocked_session(
     if user {
         refuse_while_made(root, vault_id, &vault_dir)?;
     }
+    wait_let_go(&vault_dir)?;
     let _preparing = PreparingGuard::enter_exclusive(&vault_dir)?;
     with_vault_dir_lock(&vault_dir, || {
         if !vault_dir.host_is_dir() {
@@ -404,6 +406,7 @@ fn open_unlocked_session(
                     .join(crate::paths::STORE_DIR_NAME)
                     .join(crate::store::DATA_DIR_NAME),
             );
+            let anchor = store.anchor;
             let opened = OpenedStore {
                 header: store.header,
                 keys: store.keys,
@@ -415,6 +418,7 @@ fn open_unlocked_session(
                 config.vault.display_name.clone(),
                 vault_dir.clone(),
                 opened,
+                anchor,
             );
             if user && config.backup.enabled && config.backup.skip_unchanged {
                 note_first_open(&vault_dir, vault_id, &session.index, &session.keys)?;
@@ -455,7 +459,7 @@ fn open_unlocked_session(
                     })?;
                     if trusted {
                         match super::plain::activate(root, vault_id, &vault_dir, job) {
-                            Ok(switches) => opened.switches = switches,
+                            Ok(switched) => opened.switched = switched,
                             Err(error) => {
                                 drop_unfinished_session(root, vault_id, &vault_dir);
                                 return Err(error);
@@ -483,10 +487,11 @@ fn open_unlocked_session(
 /// Record the tree as this device's starting point when it has no record of
 /// the vault's backups yet: the first open of a new vault, an import, a copy
 /// of a backup, or a vault from another device. Files its first close finds
-/// unchanged since then are no change. The record names no zip, so with
-/// `keep_current` that close still writes the first one. A record that does
-/// not read fails the open, as before the unlock; a failed write costs that
-/// close a zip, and is logged; an unknown device records nothing.
+/// unchanged since then are no change: with `keep_current` that close still
+/// writes this device's first zip, unless another one holds them there. A
+/// record that does not read fails the open, as before the unlock; a failed
+/// write costs that close a zip, and is logged; an unknown device records
+/// nothing.
 fn note_first_open(
     vault_dir: &Path,
     vault_id: &str,
@@ -560,12 +565,12 @@ pub struct CloseVaultOutcome {
     pub backup_stopped: bool,
     /// `disk_full`, `permission`, or `other` when the close backup was not written.
     pub backup_failure: Option<&'static str>,
-    /// Selections the close backup switched because a backup folder failed.
-    pub backup_switches: Vec<Switch>,
+    /// The backup went to another folder than the last one ([`Switch`]).
+    pub backup_switched: Option<Switch>,
     /// Why a vault whose files did not change still got a zip, so the person
     /// is told; `None` for a zip of changed files, a first one, or none.
     pub backup_reason: Option<CloseBackupReason>,
-    /// The folder the close's zip went to; `None` when it wrote none.
+    /// The backup folder that took the close's zip; `None` when it wrote none.
     pub backup_folder: Option<String>,
     /// Older backups the close's rotation kept in `saves/` instead of
     /// deleting them: they hold data the vault lost on the disk outside
@@ -584,7 +589,8 @@ pub struct CloseVaultOutcome {
 }
 
 /// Why a close wrote a zip of files that did not change since this device's
-/// last backup, while unchanged files skip their zip.
+/// last backup, while unchanged files skip their zip: no backup in the folder
+/// in use holds the vault as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseBackupReason {
@@ -592,10 +598,13 @@ pub enum CloseBackupReason {
     /// store since: no zip holds it as it is, and keep-last can now drop a
     /// zip of the store from before.
     Rewritten,
-    /// The last zip is in another folder than the one in use now.
+    /// The zips that hold it are in other folders than the one in use now.
     Moved,
-    /// The last zip is no longer in the folder in use.
+    /// The zips that held it are gone.
     Missing,
+    /// The zips of it in the folder in use hold parts of its files damaged
+    /// that the vault holds whole now: a disk that reads them again.
+    Incomplete,
     /// This device has written no zip of the vault yet: its first close since
     /// its first open here, a new vault's among them.
     First,
@@ -616,13 +625,12 @@ fn pin_newest_backup(root: &DataFolder, vault_id: &str) -> bool {
 
 /// A close backup is due: what the close decided while it still held the tree.
 struct BackupDue {
-    /// The tree's contents id, when an unchanged vault may skip its zip.
-    logical_hash: Option<String>,
-    /// This machine's last backup: its contents id, and its zip.
-    last_hash: Option<String>,
-    last: Option<LastBackup>,
-    /// The store was rewritten after that zip.
-    rewritten: bool,
+    /// The contents id of the tree the close sealed.
+    tree: String,
+    /// The store that holds it, for the zip.
+    copied: CopiedStore,
+    /// `[backup] skip_unchanged`: unchanged files may skip their zip.
+    skip_unchanged: bool,
     /// `[backup] keep_current`: unchanged files still get a zip while no
     /// backup in the folder in use holds the vault as it is.
     keep_current: bool,
@@ -636,7 +644,7 @@ struct BackupDue {
 struct CloseBackupReport {
     stopped: bool,
     failure: Option<&'static str>,
-    switches: Vec<Switch>,
+    switched: Option<Switch>,
     /// Why files that did not change got a zip.
     reason: Option<CloseBackupReason>,
     /// The folder the zip went to.
@@ -650,42 +658,78 @@ struct CloseBackupReport {
 
 /// What a close does about its zip.
 enum CloseBackupNeed {
-    /// The files did not change and their last zip is in the folder in use.
+    /// The files did not change, and a backup in the folder in use holds them
+    /// or `keep_current` is off.
     Skip,
     /// A zip, and why when the files did not change.
     Write(Option<CloseBackupReason>),
 }
 
 /// A close that does not compare (`skip_unchanged` off) and changed files get
-/// a zip with no reason to tell. Files count as changed against this device's
-/// last zip, or the tree its first open here found ([`note_first_open`]).
-/// Unchanged files get one only with `keep_current`, while no zip of the store
-/// as it is sits in the folder in use. A session that always backs up gets one.
-fn close_backup_need(root: &DataFolder, vault_id: &str, due: &BackupDue) -> CloseBackupNeed {
-    if due.forced || due.logical_hash.is_none() || due.logical_hash != due.last_hash {
+/// a zip with no reason to tell. Files did not change when they are those of
+/// this device's last backup, of its first open here ([`note_first_open`]), or
+/// of the newest zip in the folder in use, another device's too. An older zip
+/// of the same files is not enough: the newest one would hold other files.
+/// Unchanged files get a zip only with `keep_current`, while no backup in the
+/// folder in use, a close's or a save, holds the vault as it is. A session
+/// that always backs up gets one.
+fn close_backup_need(
+    root: &DataFolder,
+    vault_id: &str,
+    vault_dir: &Path,
+    due: &BackupDue,
+    stopped: &dyn Fn() -> bool,
+) -> CloseBackupNeed {
+    if due.forced || !due.skip_unchanged {
         return CloseBackupNeed::Write(None);
     }
-    if !due.keep_current {
+    let Some(saved) = load_vault_persistence(vault_dir).ok().flatten() else {
+        return CloseBackupNeed::Write(None);
+    };
+    let sealed = SealedVault {
+        tree: &due.tree,
+        damaged: &due
+            .copied
+            .damaged
+            .iter()
+            .chain(&saved.changed_blobs)
+            .map(String::as_str)
+            .collect(),
+    };
+    let zips = ZipsOfTree::of(root, vault_id, vault_dir, &saved, &sealed, stopped);
+    let Some(device) = saved
+        .this_device_record()
+        .filter(|record| record.index_hash.as_ref() == Some(&due.tree))
+    else {
+        return if zips.newest && zips.kept_in_use() {
+            CloseBackupNeed::Skip
+        } else {
+            CloseBackupNeed::Write(None)
+        };
+    };
+    if !due.keep_current || zips.kept_in_use() || zips.away {
         return CloseBackupNeed::Skip;
     }
-    if due.rewritten {
-        return CloseBackupNeed::Write(Some(CloseBackupReason::Rewritten));
-    }
-    let Some(last) = due.last.as_ref() else {
-        return CloseBackupNeed::Write(Some(CloseBackupReason::First));
-    };
-    match close_backup_place(root, vault_id, last) {
-        LastBackupPlace::Kept => CloseBackupNeed::Skip,
-        LastBackupPlace::OtherFolder => CloseBackupNeed::Write(Some(CloseBackupReason::Moved)),
-        LastBackupPlace::Gone => CloseBackupNeed::Write(Some(CloseBackupReason::Missing)),
-    }
+    CloseBackupNeed::Write(Some(if zips.recorded_in_use() {
+        CloseBackupReason::Missing
+    } else if zips.incomplete {
+        CloseBackupReason::Incomplete
+    } else if device.rewritten && !zips.elsewhere {
+        CloseBackupReason::Rewritten
+    } else if !device.backed_up {
+        CloseBackupReason::First
+    } else if zips.elsewhere {
+        CloseBackupReason::Moved
+    } else {
+        CloseBackupReason::Missing
+    }))
 }
 
-/// Write the close backup, by `config`, the vault config the close read, with
-/// no file of `leave_out`. A backup is ciphertext and needs no key, so a close
-/// runs it after the keys are gone and the folder is released: however slow or
-/// stuck the drive, the vault is already locked. Close now ends it, and a
-/// failure never fails the close; a config that did not read is that failure.
+/// Write the close backup, by `config`, the vault config the close read. A
+/// backup is ciphertext and needs no key, so a close runs it after the keys
+/// are gone and the folder is released: however slow or stuck the drive, the
+/// vault is already locked. Close now ends it, and a failure never fails the
+/// close; a config that did not read is that failure.
 fn write_close_backup(
     root: &DataFolder,
     vault_id: &str,
@@ -693,12 +737,19 @@ fn write_close_backup(
     closing: &ClosingGuard,
     due: BackupDue,
     config: std::result::Result<&VaultConfig, &UprivError>,
-    leave_out: &HashSet<PathBuf>,
 ) -> CloseBackupReport {
     if closing.backup_job().backup_skipped() {
         return CloseBackupReport::default();
     }
-    let CloseBackupNeed::Write(reason) = close_backup_need(root, vault_id, &due) else {
+    let store = &due.copied;
+    if let Err(lost) = store.ensure_there() {
+        return backup_failed(vault_id, &lost);
+    }
+    let job = closing.backup_job();
+    let stopped = || job.is_stopped() || job.backup_skipped();
+    let CloseBackupNeed::Write(reason) =
+        close_backup_need(root, vault_id, vault_dir, &due, &stopped)
+    else {
         return CloseBackupReport::default();
     };
     let config = match config {
@@ -706,43 +757,21 @@ fn write_close_backup(
         Err(error) => return backup_failed(vault_id, error),
     };
     closing.set_phase(ClosePhase::Backup);
-    match backup_on_close(
-        root,
-        vault_id,
-        config,
-        leave_out,
-        closing.backup_job(),
-        || closing.set_phase(ClosePhase::Rotate),
-    ) {
-        Ok(written) => {
-            let mut outside_backups = None;
-            let recorded = update_vault_persistence(vault_dir, vault_id, |persistence| {
-                if let Some(record) = persistence.this_device_record_mut() {
-                    *record = BackupDeviceRecord {
-                        index_hash: due.logical_hash,
-                        name: written.file_name(),
-                        folder: Some(written.folder.clone()),
-                        rewritten: false,
-                    };
-                }
-                outside_backups = Some(persistence.has_outside_backups());
-            });
-            if recorded.is_err() {
-                log_event(LogLevel::Warn, "backup_unrecorded", &[("id", vault_id)]);
-            }
-            CloseBackupReport {
-                stopped: false,
-                failure: None,
-                folder: written
-                    .path
-                    .parent()
-                    .map(|folder| folder.to_string_lossy().into_owned()),
-                switches: written.switches,
-                reason,
-                kept: written.kept,
-                outside_backups,
-            }
-        }
+    match backup_on_close(root, vault_id, config, store, closing.backup_job(), || {
+        closing.set_phase(ClosePhase::Rotate)
+    }) {
+        Ok(written) => CloseBackupReport {
+            stopped: false,
+            failure: None,
+            outside_backups: store
+                .ensure_there()
+                .ok()
+                .and_then(|()| note_last_backup(vault_dir, vault_id, &written)),
+            folder: backups_of(&written.path).map(|folder| folder.to_string_lossy().into_owned()),
+            switched: written.switched,
+            reason,
+            kept: written.kept,
+        },
         // The person's Stop of the zip alone, or Close now, ended it; the
         // next normal close writes it. Only the Stop is told as such: Close
         // now skips the zip by its own choice.
@@ -799,15 +828,28 @@ impl ClosePositions {
 
 /// The blobs `index` still lists as released that may be in `data/`, as
 /// paths below the store at `store`: what a take-out left, or what a seal
-/// that did not flush keeps. The close backup leaves them out. A blob this
-/// session took out without a flush that shows it is gone.
+/// that did not flush keeps. The close backup leaves them out. One a file
+/// names again is the file's, and one this session took out without a flush
+/// that shows it is gone.
 fn released_in_data(store: &Path, index: &VaultIndex) -> HashSet<PathBuf> {
+    let named: HashSet<&str> = index.named_blobs().collect();
     index
         .released
         .iter()
         .filter(|entry| !index.released_unflushed.contains(&entry.name))
+        .filter(|entry| !named.contains(entry.name.as_str()))
         .filter_map(|entry| blob_path(store, &entry.name).ok())
         .filter_map(|blob| blob.strip_prefix(store).ok().map(Path::to_path_buf))
+        .collect()
+}
+
+/// The blobs of the files `index` marks as missing or damaged, by file id.
+fn marked_blobs(index: &VaultIndex) -> Vec<String> {
+    index
+        .nodes()
+        .iter()
+        .filter(|node| node.problem.is_some())
+        .filter_map(|node| Some(node.as_file()?.0.to_string()))
         .collect()
 }
 
@@ -819,17 +861,22 @@ fn released_in_data(store: &Path, index: &VaultIndex) -> HashSet<PathBuf> {
 /// so the next unlock of that tree empties its rewritten list. Then the
 /// waiting folder goes once empty, and so do the folders of `data/` the
 /// take-outs emptied. It never fails the close: what it could not overwrite
-/// stays for the next one. True when the flush measured every dead span and
+/// stays for the next one, and so does everything once the store is no longer
+/// the one `anchor` holds. True when the flush measured every dead span and
 /// each is overwritten and on the disk.
 fn erase_at_close(
     closing: &ClosingGuard,
     vault_id: &str,
     vault_dir: &Path,
+    anchor: &StoreAnchor,
     spans: Option<DeadSpans>,
     saves: u64,
     vacated: BTreeSet<PathBuf>,
 ) -> bool {
-    let store = &vault_dir.join(crate::paths::STORE_DIR_NAME);
+    if anchor.ensure(false).is_err() {
+        return false;
+    }
+    let store = anchor.store();
     let listed = erasing_items(store);
     // Nothing in this step makes the folder, so one the listing did not find
     // is not looked for again.
@@ -840,9 +887,9 @@ fn erase_at_close(
     if !items.is_empty() || span_blobs > 0 {
         closing.set_phase(ClosePhase::Erase);
         let job = closing.erase_job();
-        let waiting = erase_waiting(store, items, &job);
+        let waiting = erase_waiting(anchor, items, &job);
         if let Some(spans) = &spans {
-            spans_done &= erase_dead_spans(&spans.blobs, &job);
+            spans_done &= erase_dead_spans(anchor, &spans.blobs, &job);
         }
         let items = waiting.items.to_string();
         let spans_count = span_blobs.to_string();
@@ -864,6 +911,9 @@ fn erase_at_close(
                 &[("id", vault_id), ("count", left.as_str())],
             );
         }
+    }
+    if anchor.ensure(false).is_err() {
+        return false;
     }
     if spans.is_some() && spans_done {
         let recorded = update_vault_persistence(vault_dir, vault_id, |persistence| {
@@ -962,7 +1012,10 @@ fn close_vault_inner(
     vault_id: &str,
     kind: CloseKind,
 ) -> Result<CloseVaultOutcome> {
-    let vault_dir = vault_dir_or_not_found(root, vault_id)?;
+    let vault_dir = root.vault_dir(vault_id)?;
+    if !vault_dir.host_is_dir() {
+        return Err(vault_gone(&vault_dir));
+    }
     let closing = ClosingGuard::enter(&vault_dir);
     super::unlocked_folder::stop_attach(&vault_dir);
     super::key_pass::stop_blobs_update(&vault_dir);
@@ -983,29 +1036,36 @@ fn close_vault_inner(
     // Detach the OS mount while the session is still open so in-flight reads,
     // writes, and deletes complete cleanly and file managers receive a clean
     // unmount signal before the session leaves RAM.
-    let mount = crate::session::with_open_session(&vault_dir, |session| Ok(session.mount.take()))?;
+    let mount = crate::session::with_open_session(&vault_dir, |session| {
+        session.anchor.ensure_unchanged()?;
+        Ok(session.mount.take())
+    })?;
     if mount.is_some() {
         if let Some(container) = discard_mount(mount)
             .as_deref()
             .and_then(Path::parent)
             .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
         {
-            // `upriv-unlocked` goes with its last vault folder.
+            // `upriv-unlocked` goes with its last vault folder when no row
+            // leads to it.
             super::release_unlocked_container(root, container);
         }
         let _ = mark_session_open(root, vault_id, None);
     }
     let mut session = take_session(&vault_dir)?;
+    let anchor = Arc::clone(&session.anchor);
     let pin_backup = session
         .plain
         .as_ref()
-        .is_some_and(super::plain::wants_pinned_backup);
-    if hurried() {
+        .is_some_and(super::plain::PlainSession::wants_pinned_backup);
+    // The files are the only copy of an edit until the seal, so they stay when
+    // there is no store to seal into.
+    if hurried() && anchor.ensure(true).is_ok() {
         if let Some(plain) = session.plain.as_mut() {
             super::plain::drop_files_before_seal(vault_id, plain);
         }
     }
-    let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
+    let store = anchor.store();
     // Read once for the whole close: the Overwriting mode and the backup
     // settings. One that does not read overwrites by the default mode, and
     // the backup reports it.
@@ -1034,7 +1094,7 @@ fn close_vault_inner(
             ChunkBlobMutation::default()
         } else {
             match pack_blob_waste(
-                &store,
+                store,
                 &session.keys,
                 &mut session.index,
                 BlobPackMode::Close,
@@ -1081,9 +1141,7 @@ fn close_vault_inner(
         } else if !hurried() {
             // Each blob of the rewritten list ends with a record once sealed:
             // its dead spans end where that record starts.
-            session
-                .staged_blobs
-                .stage_unrecorded(&store, &session.index);
+            session.staged_blobs.stage_unrecorded(store, &session.index);
         }
         // The close records every blob written after its last record.
         let copied = match super::fs::sync_staged(&mut session, RecordsDue::All) {
@@ -1111,7 +1169,7 @@ fn close_vault_inner(
         let listed = session.index.list_released(dropped);
         let previous = PreviousCopies::of(mode);
         let (sealed_index, sealed) =
-            match flush_index_parts(&store, &session.keys, &mut session.index, previous) {
+            match flush_index_parts(&anchor, &session.keys, &mut session.index, previous) {
                 Ok(sealed) => sealed,
                 Err(error) => {
                     session.index.unlist_released(&listed);
@@ -1132,12 +1190,12 @@ fn close_vault_inner(
             session.index.clear_unsealed_holes();
             super::fs::take_out(&mut session, mode, &Job::untracked());
             if mode.overwrites() && !hurried() && !session.index.rewritten.is_empty() {
-                spans = Some(dead_spans(&store, &session.index));
+                spans = Some(dead_spans(store, &session.index));
             }
             // The index just written is still in hand; only the header is read.
-            content_hash_with_index(&store, &sealed_index)?
+            content_hash_with_index(store, &sealed_index)?
         } else {
-            content_hash_hex(&store)?
+            content_hash_hex(store)?
         };
         // Don't overwrite tracks nothing it let go of, so its list marks no
         // blob `old`.
@@ -1160,9 +1218,9 @@ fn close_vault_inner(
         // reports that failure. A readable config with the key omitted is on.
         let backup_config = read.map(|config| config.backup.clone());
         let backups_off = backup_config.as_ref().is_some_and(|backup| !backup.enabled);
-        let skip_when_unchanged = backup_config
+        let skip_unchanged = backup_config
             .as_ref()
-            .is_some_and(|backup| backup.enabled && backup.skip_unchanged);
+            .is_some_and(|backup| backup.skip_unchanged);
         let keep_current = backup_config
             .as_ref()
             .is_none_or(|backup| backup.keep_current);
@@ -1171,34 +1229,16 @@ fn close_vault_inner(
         let close_backup = session.close_backup;
         let forced = close_backup == CloseBackup::Always;
         let skip_backup = close_backup == CloseBackup::Never || hurried();
-        // Only a close that may skip its zip, or records this device's last
-        // one for the next close to compare, needs the contents id.
-        let logical_hash = (skip_when_unchanged && !skip_backup)
-            .then(|| index_logical_hash(&session.index, &session.keys));
+        // Every close records it, with a zip or not: a backup written of the
+        // closed vault, with no key, then knows the tree it holds.
+        let tree = index_logical_hash(&session.index, &session.keys);
         // A record a newer Upriv wrote, or one that cannot be read, stays as
         // it is: the close still seals and drops the keys, and writes no
         // record, no zip, and no rotation. Held to the write below: a move of
         // this vault's backups writes its own records meanwhile.
+        anchor.ensure(sealed != Sealed::Flushed)?;
         let records = hold_records();
         let previous = read_for_close(&vault_dir, vault_id);
-        let this_device = previous
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-            .and_then(|saved| saved.this_device_record());
-        let due = BackupDue {
-            logical_hash,
-            last_hash: this_device.and_then(|record| record.index_hash.clone()),
-            last: this_device.and_then(|record| {
-                Some(LastBackup {
-                    zip: record.name.clone()?,
-                    folder: record.folder.clone()?,
-                })
-            }),
-            rewritten: this_device.is_some_and(|record| record.rewritten),
-            keep_current,
-            forced,
-        };
         let display_name = read.map_or_else(
             || session.vault_id.clone(),
             |config| config.vault.display_name.clone(),
@@ -1220,7 +1260,7 @@ fn close_vault_inner(
         let mut persistence = previous.unwrap_or_else(|| {
             VaultPersistence::closed(session.vault_id.clone(), String::new(), None)
         });
-        persistence.mark_closed(session.vault_id.clone(), display_name, hash);
+        persistence.mark_closed(session.vault_id.clone(), display_name, hash, tree.clone());
         // A config that does not read hides sizes, as the default does.
         let hide_sizes = read.is_none_or(|config| config.security.hide_sizes);
         persistence.files_bytes = Some(recorded_files_bytes(
@@ -1233,7 +1273,17 @@ fn close_vault_inner(
             backup_pinned = pin_newest_backup(root, vault_id);
         }
         Ok(Flushed {
-            backup_due: (!skip_backup && (forced || !backups_off)).then_some(due),
+            backup_due: (!skip_backup && (forced || !backups_off)).then(|| BackupDue {
+                tree,
+                copied: CopiedStore {
+                    leave_out: released_in_data(store, &session.index),
+                    damaged: marked_blobs(&session.index),
+                    anchor: Some(Arc::clone(&anchor)),
+                },
+                skip_unchanged,
+                keep_current,
+                forced,
+            }),
             spans,
             positions,
             outside_backups: Some(persistence.has_outside_backups()),
@@ -1242,30 +1292,17 @@ fn close_vault_inner(
     })();
     let flushed = match persist {
         Ok(flushed) => flushed,
-        Err(error) => {
-            if kind.quitting() {
-                // Quit must exit. Drop the session; do not put it back. A
-                // plaintext folder stays recorded for recovery.
-                drop(session);
-                return Err(error);
-            }
-            reinsert_after_failed_close(session, &vault_dir, vault_id);
-            return Err(error);
-        }
+        Err(error) => return Err(settle_failed_close(session, kind, error)),
     };
-    release_recorded_mount(root, vault_id);
-    match mark_session_closed(root, vault_id) {
+    let marked = anchor.ensure(false).and_then(|()| {
+        release_recorded_mount(root, vault_id);
+        mark_session_closed(root, vault_id)
+    });
+    match marked {
         // A `state.json` a newer Upriv wrote while the vault was open stays
         // as it is: the lock goes on and writes nothing to it.
         Ok(()) | Err(UprivError::FileTooNew { .. }) => {}
-        Err(error) => {
-            if kind.quitting() {
-                drop(session);
-                return Err(error);
-            }
-            reinsert_after_failed_close(session, &vault_dir, vault_id);
-            return Err(error);
-        }
+        Err(error) => return Err(settle_failed_close(session, kind, error)),
     }
     // Clear the folder while the lock file is still held, so another process
     // cannot fill it again meanwhile.
@@ -1274,7 +1311,6 @@ fn close_vault_inner(
     });
     // What the steps with no key in RAM need from the session.
     let vacated = std::mem::take(&mut session.index.vacated);
-    let leave_out = released_in_data(&store, &session.index);
     let saves = session.index.saves;
     // The keys go now. The lock stays until the zip is done, and so does the
     // closing mark, so nothing can open, export, or change this vault under it.
@@ -1284,12 +1320,15 @@ fn close_vault_inner(
         &closing,
         vault_id,
         &vault_dir,
+        &anchor,
         flushed.spans,
         saves,
         vacated,
     );
     // Before the backup, which carries it with `store/`.
-    super::positions::write(&store, vault_id, &flushed.positions.finished(spans_done));
+    if anchor.ensure(false).is_ok() {
+        super::positions::write(store, vault_id, &flushed.positions.finished(spans_done));
+    }
     #[cfg(test)]
     AT_CLOSE_BACKUP.with(|slot| {
         if let Some(run) = slot.borrow_mut().take() {
@@ -1298,15 +1337,9 @@ fn close_vault_inner(
     });
     let report = match flushed.backup_due {
         // Close now may have come during the steps above.
-        Some(due) if !hurried() => write_close_backup(
-            root,
-            vault_id,
-            &vault_dir,
-            &closing,
-            due,
-            config.as_ref(),
-            &leave_out,
-        ),
+        Some(due) if !hurried() => {
+            write_close_backup(root, vault_id, &vault_dir, &closing, due, config.as_ref())
+        }
         _ => CloseBackupReport::default(),
     };
     drop(lock);
@@ -1319,7 +1352,7 @@ fn close_vault_inner(
         backup_failed: report.failure.is_some(),
         backup_stopped: report.stopped,
         backup_failure: report.failure,
-        backup_switches: report.switches,
+        backup_switched: report.switched,
         backup_reason: report.reason,
         backup_folder: report.folder,
         backup_kept: report.kept,
@@ -1329,13 +1362,26 @@ fn close_vault_inner(
     })
 }
 
-/// Put back a session whose close could not save it. A plaintext vault
-/// syncs again.
-fn reinsert_after_failed_close(session: OpenSession, vault_dir: &Path, vault_id: &str) {
-    let plain = session.plain.is_some();
-    if insert_session(session).is_ok() && plain {
-        super::plain::resume_after_failed_close(vault_dir, vault_id);
+/// `session`, whose close failed with `error` before the vault was closed.
+/// One whose drive is lost ends ([`end_taken_session`]), and so does one of a
+/// quit, which must exit; a plaintext folder stays recorded for recovery. Any
+/// other goes back in the table, so a later close can still save it, and a
+/// plaintext vault syncs again. Returns the error to answer.
+fn settle_failed_close(session: OpenSession, kind: CloseKind, error: UprivError) -> UprivError {
+    session.anchor.look_after(&error, true);
+    if session.anchor.is_lost() {
+        end_taken_session(session);
+        return UprivError::VaultDriveLost;
     }
+    if !kind.quitting() {
+        let vault_dir = session.vault_dir.clone();
+        let vault_id = session.vault_id.clone();
+        let plain = session.plain.is_some();
+        if insert_session(session).is_ok() && plain {
+            super::plain::resume_after_failed_close(&vault_dir, &vault_id);
+        }
+    }
+    error
 }
 
 /// Flush the open session into `store/`. A manual lock.
@@ -1400,8 +1446,11 @@ fn close_every_vault(root: &DataFolder, kind: CloseKind) -> Result<Vec<String>> 
             kind
         };
         match close_vault_inner(root, &id, kind) {
-            // One whose session broke is closed too, and recovers at its next open.
-            Ok(_) | Err(UprivError::VaultSessionBroken) => closed.push(id),
+            // One whose session broke or lost its drive is closed too, and
+            // recovers at its next open.
+            Ok(_) | Err(UprivError::VaultSessionBroken | UprivError::VaultDriveLost) => {
+                closed.push(id)
+            }
             Err(error) => {
                 if first_err.is_none() {
                     first_err = Some(error);
@@ -1917,11 +1966,7 @@ mode = "encrypted"
             crate::vault::backup::close_backup_zip(&root, "notes", &Job::stopped_by(stop));
         assert!(matches!(stopped, Err(UprivError::JobStopped)));
         assert!(list_backups(&root, "notes").unwrap().is_empty());
-        let backups = root.backups_dir("notes").unwrap();
-        let leftovers = crate::host_fs::read_dir(&backups).map_or(0, |dir| {
-            dir.flatten().filter(|entry| entry.path().is_file()).count()
-        });
-        assert_eq!(leftovers, 0);
+        assert!(!root.backups_dir("notes").unwrap().host_exists());
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -2062,7 +2107,8 @@ mode = "encrypted"
         crate::vault::fs_write_file(&root, "notes", "/note.txt", b"edited").unwrap();
         close_vault(&root, "notes").unwrap();
         let after_edit = list_backups(&root, "notes").unwrap();
-        assert_eq!(after_edit.len(), 1);
+        assert_eq!(after_edit.len(), 2);
+        assert_eq!(after_edit[1].file_name, first[0].file_name);
         assert_ne!(after_edit[0].file_name, first[0].file_name);
     }
 
@@ -2570,12 +2616,50 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
     }
 
+    /// `rotating/` of the backups beside the data folder of the vault at
+    /// `vault_dir`.
+    fn rotating(vault_dir: &Path) -> PathBuf {
+        crate::paths::default_backup_path(vault_dir).join("rotating")
+    }
+
     fn backup_names(root: &crate::paths::DataFolder) -> Vec<String> {
         list_backups(root, "notes")
             .unwrap()
             .into_iter()
             .map(|entry| entry.file_name)
             .collect()
+    }
+
+    /// A blob stays in the released list until a seal flushes, also once its
+    /// file, cut to nothing, was written again under its id. The close backup
+    /// takes it: it is the file's.
+    #[test]
+    fn the_close_backup_holds_a_file_emptied_and_written_again() {
+        use crate::vault::fs::{fs_set_len, fs_write_range};
+        let (_tmp, root) = data_folder_with(&[]);
+        let password = b"pass-word-ok";
+        create_vault(&root, sample_config("notes", "Notes"), password, FAST_KDF).unwrap();
+        open_vault(&root, "notes", password).unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/a.txt", b"first words").unwrap();
+        fs_set_len(&root, "notes", "/a.txt", 0).unwrap();
+        fs_write_range(&root, "notes", "/a.txt", 0, b"second words").unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let blob = crate::session::with_open_session(&vault_dir, |session| {
+            let node = session.index.find("a.txt").and_then(|node| node.as_file());
+            let id = node.unwrap().0.to_string();
+            assert!(session.index.released.iter().any(|entry| entry.name == id));
+            Ok(id)
+        })
+        .unwrap();
+        crate::paths::fail_folder_flushes(2);
+        close_vault(&root, "notes").unwrap();
+        crate::paths::fail_folder_flushes(0);
+
+        let backup = rotating(&vault_dir).join(&backup_names(&root)[0]);
+        let zip = zip::ZipArchive::new(std::fs::File::open(backup).unwrap()).unwrap();
+        assert!(zip
+            .file_names()
+            .any(|name| name.ends_with(&format!("{blob}.blob"))));
     }
 
     /// A vault named for these tests alone, so the notices they look for are
@@ -2915,8 +2999,7 @@ mode = "encrypted"
 
         // Its last zip gone: still none.
         let vault_dir = root.vault_dir("notes").unwrap();
-        crate::host_fs::remove_file(crate::paths::default_backup_path(&vault_dir).join(&first[0]))
-            .unwrap();
+        crate::host_fs::remove_file(rotating(&vault_dir).join(&first[0])).unwrap();
         open_vault(&root, "notes", b"pass-word-new").unwrap();
         let closed = close_vault(&root, "notes").unwrap();
         assert_eq!(closed.backup_reason, None);
@@ -3088,8 +3171,7 @@ mode = "encrypted"
         let newest = both[0].file_name.clone();
         let older = both[1].file_name.clone();
         let vault_dir = root.vault_dir("notes").unwrap();
-        crate::host_fs::remove_file(crate::paths::default_backup_path(&vault_dir).join(&newest))
-            .unwrap();
+        crate::host_fs::remove_file(rotating(&vault_dir).join(&newest)).unwrap();
         let after_delete = list_backups(&root, "notes").unwrap();
         assert_eq!(after_delete.len(), 1);
         assert_eq!(after_delete[0].file_name, older);

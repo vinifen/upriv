@@ -12,7 +12,6 @@ import {
   KDF_MEMORY_RADIOS,
   KDF_PASSES_OTHER_START,
   KDF_PASSES_RADIOS,
-  kdfCostIsWeaker,
   kdfCostLabel,
   kdfCostsEqual,
   kdfMemoryInRange,
@@ -96,15 +95,6 @@ describe("comparing costs", () => {
     expect(kdfCostsEqual(current, { memoryMib: 256, passes: 8 })).toBe(true);
     expect(kdfCostsEqual(current, { memoryMib: 256, passes: 9 })).toBe(false);
     expect(kdfCostsEqual(current, { memoryMib: 512, passes: 8 })).toBe(false);
-  });
-
-  it("is weaker with less of either number, even with more of the other", () => {
-    expect(kdfCostIsWeaker({ memoryMib: 128, passes: 8 }, current)).toBe(true);
-    expect(kdfCostIsWeaker({ memoryMib: 256, passes: 4 }, current)).toBe(true);
-    expect(kdfCostIsWeaker({ memoryMib: 4096, passes: 1 }, current)).toBe(true);
-    expect(kdfCostIsWeaker({ memoryMib: 256, passes: 8 }, current)).toBe(false);
-    expect(kdfCostIsWeaker({ memoryMib: 512, passes: 8 }, current)).toBe(false);
-    expect(kdfCostIsWeaker({ memoryMib: 256, passes: 16 }, current)).toBe(false);
   });
 });
 

@@ -11,7 +11,6 @@ import {
   exportFilenameSanitizeKind,
   sevenZipNewPasswordPending,
   sevenZipProtection,
-  unencryptedDestinationAvailable,
   vaultExportFilename,
   vaultExportOptionsSummaryKey,
   vaultExportPending,
@@ -377,15 +376,12 @@ export function ExportVaultModal({
       ? running.archiveUnencrypted === true
       : archiveFields.choice === "none";
   const folder = folders[format];
-  const treePicker = Platform.OS === "android";
-  const plainAvailable = unencryptedDestinationAvailable(folders.plain_zip.path, treePicker);
-  const noPasswordAvailable = unencryptedDestinationAvailable(folders.seven_zip.path, treePicker);
+  const cleanupWarning =
+    Platform.OS === "android" ? " " + t("vault.export.option.unencrypted_android") : "";
   const formatReady =
     format === "store_zip"
       ? zipPending === null
-      : (format === "seven_zip"
-          ? sevenZipAvailable && (noPasswordAvailable || !sevenZipUnencrypted)
-          : plainAvailable) &&
+      : (format !== "seven_zip" || sevenZipAvailable) &&
         passwordPending(format) === null &&
         passwordError === null;
   const ready =
@@ -739,14 +735,12 @@ export function ExportVaultModal({
                         value="none"
                         checked={archiveFields.choice === "none"}
                         title={t("vault.export.dialog.seven_zip_archive_none")}
-                        description={t(
-                          noPasswordAvailable
-                            ? "vault.export.dialog.seven_zip_archive_none_desc"
-                            : "vault.export.option.unencrypted_android",
-                        )}
+                        description={
+                          t("vault.export.dialog.seven_zip_archive_none_desc") + cleanupWarning
+                        }
                         badge="insecure"
                         tone="insecure"
-                        disabled={exporting || !noPasswordAvailable}
+                        disabled={exporting}
                         onSelect={() =>
                           setArchiveFields((current) => ({ ...current, choice: "none" }))
                         }
@@ -761,23 +755,17 @@ export function ExportVaultModal({
             value="plain_zip"
             checked={format === "plain_zip"}
             title={t("vault.export.option.plain_zip")}
-            description={t(
-              plainAvailable
-                ? "vault.export.option.plain_zip_desc"
-                : "vault.export.option.unencrypted_android",
-            )}
+            description={t("vault.export.option.plain_zip_desc") + cleanupWarning}
             badge="insecure"
             tone="insecure"
-            disabled={exporting ? format !== "plain_zip" : !plainAvailable}
-            attention={
-              plainAvailable && (passwordPending("plain_zip") !== null || passwordError !== null)
-            }
+            disabled={exporting && format !== "plain_zip"}
+            attention={passwordPending("plain_zip") !== null || passwordError !== null}
             onSelect={() => {
-              if (!exporting && plainAvailable) chooseFormat("plain_zip");
+              if (!exporting) chooseFormat("plain_zip");
             }}
             primaryInputRef={plainPasswordRef}
             footer={
-              !plainAvailable ? null : format === "plain_zip" && runningPanel ? (
+              format === "plain_zip" && runningPanel ? (
                 runningPanel
               ) : (
                 <View style={styles.footer}>

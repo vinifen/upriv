@@ -8,6 +8,7 @@ import type { VaultImportPackage } from "../../domain/vault-create/importKind";
 import type { VaultWelcomeFiles } from "../../domain/vault-create/welcomeReadme";
 import type { VaultDiskUsage } from "../../domain/vault-info";
 import type { ClosePhaseEvents } from "../../domain/vault-lifecycle/closePhase";
+import type { EndedVault } from "../../domain/vault-lifecycle/endedSessions";
 import type { ImportedInto, ImportIntoInput } from "./importInto";
 
 /**
@@ -64,6 +65,14 @@ export interface VaultService {
 
   /** All vault rows for the list screen. */
   listVaults(): Promise<VaultListItem[]>;
+
+  /**
+   * The open vaults core ended by itself since the last call, because their
+   * drive went away or changed; asking looks at the drive of each open vault.
+   * Rejects with `data_folder_not_found` when the data folder itself is lost:
+   * its resolve names the vaults that ended with it.
+   */
+  endedSessions(): Promise<EndedVault[]>;
 
   /**
    * Ids no row holds that a new vault may not take: the names in

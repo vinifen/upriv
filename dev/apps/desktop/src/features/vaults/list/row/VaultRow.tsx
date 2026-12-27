@@ -1,6 +1,6 @@
 import { useMemo, useRef } from "react";
 import { Icon } from "@/components/icons";
-import { ElapsedTime } from "@/components/ui";
+import { ElapsedTime, rowMenuEvents } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   vaultDisplayLetters,
@@ -143,6 +143,7 @@ export function VaultRow({
 
   return (
     <article
+      {...rowMenuEvents}
       ref={articleRef}
       {...vaultListDropKeyProps(dropKey)}
       className={[

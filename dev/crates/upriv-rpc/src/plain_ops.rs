@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use upriv_core::{
-    open_vault_as_job, plain_deletions, plain_leftover, plain_send, plain_status, plain_sync,
+    open_vault_as_job, plain_held_answer, plain_leftover, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, vault_held_elsewhere, wait_for_previous_app,
 };
 
@@ -28,7 +28,7 @@ struct VaultOpenParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultPlainDeletionsParams {
+struct VaultPlainHeldAnswerParams {
     id: String,
     apply: bool,
 }
@@ -189,8 +189,8 @@ pub(super) fn vault_plain_status(params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn vault_plain_deletions(params: Value) -> RpcResponse {
-    let parsed: VaultPlainDeletionsParams = match serde_json::from_value(params) {
+pub(super) fn vault_plain_held_answer(params: Value) -> RpcResponse {
+    let parsed: VaultPlainHeldAnswerParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -198,7 +198,7 @@ pub(super) fn vault_plain_deletions(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match plain_deletions(&root, parsed.id.trim(), parsed.apply) {
+    match plain_held_answer(&root, parsed.id.trim(), parsed.apply) {
         Ok(status) => ok(serde_json::to_value(status).unwrap_or(json!(null))),
         Err(error) => map_core_err(error),
     }

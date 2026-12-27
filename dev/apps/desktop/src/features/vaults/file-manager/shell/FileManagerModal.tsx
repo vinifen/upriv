@@ -17,8 +17,6 @@ interface FileManagerModalProps {
   title: string;
   contextTitle?: string;
   titleIcon?: IconName;
-  /** Beside the title, on the left: work this file manager runs (Stop import). */
-  titleAccessory?: ReactNode;
   onMinimize: () => void;
   onDismiss: () => void;
   /** When true, Escape and backdrop click do not minimize (unsaved dialog is active). */
@@ -36,7 +34,6 @@ export function FileManagerModal({
   title,
   contextTitle,
   titleIcon = "file-manager",
-  titleAccessory,
   onMinimize,
   onDismiss,
   suspendMinimize = false,
@@ -96,6 +93,14 @@ export function FileManagerModal({
       cancelAnimationFrame(inner);
     };
   }, [open, mounted, visible]);
+
+  // Take the focus from the vault's row that opened this window: Escape would
+  // leave that row with a focus ring, and Enter would press it. A focus already
+  // in this window, or in one above it, stays.
+  useEffect(() => {
+    if (!open || collapsed || document.activeElement?.closest("[role='dialog']")) return;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [open, mounted, collapsed]);
 
   useEffect(() => {
     if (!open) return;
@@ -183,6 +188,7 @@ export function FileManagerModal({
       >
         <div
           ref={panelRef}
+          tabIndex={-1}
           role={showChrome ? "dialog" : undefined}
           aria-modal={showChrome ? "true" : undefined}
           aria-labelledby={
@@ -191,7 +197,7 @@ export function FileManagerModal({
           className={
             showChrome
               ? [
-                  "pointer-events-auto flex h-full min-h-0 w-full flex-col overflow-hidden",
+                  "pointer-events-auto flex h-full min-h-0 w-full flex-col overflow-hidden outline-none",
                   "origin-center bg-surface-container-high shadow-modal transition-[opacity,transform] motion-reduce:!transition-none",
                   "rounded-none",
                   "sm:h-[calc(100vh-48px)] sm:max-h-[calc(100vh-48px)] sm:w-[calc(100vw-72px)] sm:max-w-[calc(100vw-72px)] sm:rounded-2xl",
@@ -204,19 +210,15 @@ export function FileManagerModal({
         >
           {showChrome ? (
             <header className="flex min-h-11 shrink-0 items-center justify-between gap-2 px-4 sm:min-h-12 sm:px-5">
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                {/* The title takes only its width, so the accessory sits right after it. */}
-                <div className="flex min-w-0">
-                  <ModalTitleCluster
-                    titleId={titleId}
-                    contextId={contextId}
-                    title={title}
-                    contextTitle={contextTitle}
-                    titleIcon={titleIcon}
-                    compact
-                  />
-                </div>
-                {titleAccessory ? <div className="shrink-0">{titleAccessory}</div> : null}
+              <div className="flex min-w-0 flex-1 items-center">
+                <ModalTitleCluster
+                  titleId={titleId}
+                  contextId={contextId}
+                  title={title}
+                  contextTitle={contextTitle}
+                  titleIcon={titleIcon}
+                  compact
+                />
               </div>
               <div className="flex shrink-0 items-center self-center gap-0.5">
                 <ModalChromeButton

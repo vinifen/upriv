@@ -4,6 +4,7 @@ import {
   besideFolder,
   holdsTooNew,
   plainFolderClassI18nKey,
+  plainHeldGroups,
   plainPlaceProblem,
   type AppUnlockedChoice,
   type DeviceGroups,
@@ -12,7 +13,12 @@ import {
   type RowProblem,
   type VaultUnlockedChoice,
 } from "@upriv/shared";
-import { hereDevice, useDataFolderPath, useDeviceInfo } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useDataFolderPath,
+  useDeviceInfo,
+  type PlainFolderWatch,
+} from "@upriv/shared/react";
 import { Button, Checkbox, Modal, ModalFooterActions } from "@/components/ui";
 import { PathField } from "@/components/PathField";
 import { PolicyRadioOption } from "@/components/settings";
@@ -278,49 +284,69 @@ function PlacePathPicker({
   );
 }
 
-interface PlainHeldModalProps {
-  open: boolean;
-  count: number;
-  submitting: boolean;
-  onApply: () => void;
-  onRestore: () => void;
-}
-
-export function PlainHeldModal({
-  open,
-  count,
-  submitting,
-  onApply,
-  onRestore,
-}: PlainHeldModalProps) {
+/**
+ * Files that went missing, empty, or shorter in an open plain-text vault's
+ * folder: the vault keeps them until the person decides.
+ */
+export function PlainHeldModal({ watch }: { watch: PlainFolderWatch }) {
   const { t } = useTranslation();
-  const { typography } = useTheme();
+  const { colors, typography } = useTheme();
+  const { question, apply, restore, close } = watch;
+  const submitting = question?.submitting ?? false;
+  const groups = question ? plainHeldGroups(question) : [];
   return (
     <Modal
-      open={open}
+      open={question !== null}
       title={t("plain.held.title")}
       titleIcon="folder"
-      onClose={onRestore}
+      contextTitle={question?.vaultName}
+      onClose={close}
       footer={
         <ModalFooterActions layout="dialog">
-          <Button
-            label={t("plain.held.restore")}
-            variant="ghost"
-            size="sm"
-            disabled={submitting}
-            onPress={onRestore}
-          />
           <Button
             label={t("plain.held.apply")}
             variant="danger"
             size="sm"
             disabled={submitting}
-            onPress={onApply}
+            onPress={apply}
+          />
+          <Button
+            label={t("plain.held.restore")}
+            variant="primary"
+            size="sm"
+            disabled={submitting}
+            onPress={restore}
           />
         </ModalFooterActions>
       }
     >
-      <Text style={typography.bodyMuted}>{t("plain.held.body", { count: String(count) })}</Text>
+      <View style={styles.held}>
+        <Text style={typography.bodyMuted}>
+          {t("plain.held.body", { name: question?.vaultName ?? "" })}
+        </Text>
+        {groups.map(({ kind, title, paths, more }) => (
+          <View key={kind} style={styles.heldGroup}>
+            <Text style={[typography.body, { color: colors.onSurface }]}>
+              {t(title.key, title.params)}
+            </Text>
+            {paths.map((path) => (
+              <Text key={path} style={typography.caption}>
+                {path}
+              </Text>
+            ))}
+            {more ? <Text style={typography.caption}>{t(more.key, more.params)}</Text> : null}
+          </View>
+        ))}
+        <Text style={typography.caption}>{t("plain.held.restore_hint")}</Text>
+        {question && question.error !== null ? (
+          <Text
+            accessibilityRole="alert"
+            style={[typography.caption, { color: colors.onErrorContainer }]}
+          >
+            {t(mobileErrorI18nKey(question.error, "error.unexpected"))}
+          </Text>
+        ) : null}
+      </View>
     </Modal>
   );
 }
@@ -415,6 +441,8 @@ export function PlainUnlockedConfirmModal({
 
 const styles = StyleSheet.create({
   stack: { gap: spacing.md },
+  held: { gap: spacing.md },
+  heldGroup: { gap: spacing.xs },
   actions: { gap: spacing.sm },
   pathEditor: { gap: spacing.sm },
   dontAskBlock: { gap: spacing.xs },

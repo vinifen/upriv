@@ -5,7 +5,7 @@ import { FileEditorPane } from "../editor/FileEditorPane";
 import { FileManagerDialogs } from "../dialogs/FileManagerDialogs";
 import { FileManagerTabBar } from "../editor/FileManagerTabBar";
 import { FileTreeContextMenu } from "../tree/FileTreeContextMenu";
-import { ExplorerToggle, FileTreePanel } from "../tree/FileTreePanel";
+import { ExplorerToggle, FileTreePanel, FileWorkBars } from "../tree/FileTreePanel";
 import { PaneResizeHandle } from "./PaneResizeHandle";
 import {
   TREE_SPLIT_MAX_PERCENT,
@@ -212,6 +212,7 @@ function OpenFileManagerWorkspace({
             saving={fm.saving}
             onSave={fm.saveAllFiles}
           />
+          {explorerCollapsed ? <FileWorkBars fm={fm} /> : null}
           <FileEditorPane fm={fm} vaultName={entry.displayName} active={active} />
         </div>
       </div>

@@ -5,6 +5,7 @@ import {
   changeKdfFormCanSubmit,
   changeKdfFormCost,
   changeKdfFormIsDirty,
+  changeKdfFormIsDowngrade,
   changePasswordFormCanSubmit,
   changePasswordFormIsDirty,
   changeStorageFormCanSubmit,
@@ -64,6 +65,8 @@ export interface VaultChangeScreen {
   confirmLabelKey: I18nKey;
   /** The footer's line while the action waits for its confirmation. */
   confirmKey: I18nKey;
+  /** What the choice makes worse: a warning on the screen, and again in the confirmation. */
+  riskKey: I18nKey | null;
   /** Starts the change; a change of this kind running elsewhere is a toast. */
   submit: () => void;
   stop: () => void;
@@ -375,6 +378,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     confirmKey: finishing
       ? "modal.settings.area.password_finish_confirm"
       : "modal.settings.area.password_save_confirm",
+    riskKey: null,
     submit: () => {
       const current = latest.current;
       if (!vaultId || !passwordCanSubmit) return;
@@ -437,6 +441,12 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     labelKey: kdfJob ? "vault.change_kdf.submitting" : "vault.change_kdf.submit",
     confirmLabelKey: "modal.settings.change_confirm_action",
     confirmKey: "modal.settings.area.kdf_save_confirm",
+    riskKey:
+      kdfForm !== null &&
+      currentKdf !== undefined &&
+      changeKdfFormIsDowngrade(currentKdf, changeKdfFormCost(kdfForm))
+        ? "vault.change_kdf.downgrade_warn"
+        : null,
     submit: () => {
       const current = latest.current;
       if (!vaultId || !kdfForm || !kdfCanSubmit) return;
@@ -485,6 +495,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     labelKey: storageJob ? "vault.change_storage.submitting" : "vault.change_storage.submit",
     confirmLabelKey: "modal.settings.change_confirm_action",
     confirmKey: "modal.settings.area.storage_save_confirm",
+    riskKey: null,
     submit: () => {
       const current = latest.current;
       if (!vaultId || !storageForm || !storageCanSubmit) return;

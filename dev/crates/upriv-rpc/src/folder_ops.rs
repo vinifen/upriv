@@ -236,3 +236,38 @@ pub(super) fn backup_folder_forget(params: Value) -> RpcResponse {
         Err(error) => map_core_err(error),
     }
 }
+
+pub(super) fn folder_session(params: Value) -> RpcResponse {
+    use upriv_core::folder_list::{
+        session::{preference, Preference},
+        ListKind,
+    };
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Params {
+        list: StatusListParam,
+        vault: Option<String>,
+        set: Option<Preference>,
+    }
+    let p: Params = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => return err("invalid_request", e.to_string()),
+    };
+    let kind = match p.list {
+        StatusListParam::Unlocked => ListKind::Unlocked,
+        StatusListParam::Backup => ListKind::Backup,
+        StatusListParam::DataFolder => {
+            return err("invalid_request", "expected unlocked or backup".into())
+        }
+    };
+    let root = match require_data_folder() {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    ok(json!(preference(
+        root.root(),
+        kind,
+        p.vault.as_deref(),
+        p.set
+    )))
+}

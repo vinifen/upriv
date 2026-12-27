@@ -1,6 +1,6 @@
 import { configEditGateAllows } from "../edit-policy/policy";
 import type { VaultDisplayStatus } from "../vault/types";
-import { kdfCostIsWeaker, kdfCostsEqual, type KdfCost } from "./kdf";
+import { kdfCostsEqual, type KdfCost } from "./kdf";
 import { kdfCostFromChoice, type KdfField, type KdfMemoryField } from "./kdfInput";
 import type { VaultStorage } from "./types";
 
@@ -117,7 +117,12 @@ export function changeStorageFormCanSubmit(fields: {
   return fields.password.length > 0 && !sameStorage(fields.storage, fields.current);
 }
 
-/** True when the screen's choice opens with less effort than the vault's: less memory or fewer passes. */
+/**
+ * True when the screen's choice makes a guess cheaper than the vault's effort:
+ * less memory, or fewer passes that more memory does not make up for. 1 GiB
+ * with 4 passes is no less than 256 MiB with 8.
+ */
 export function changeKdfFormIsDowngrade(current: KdfCost, next: KdfCost): boolean {
-  return kdfCostIsWeaker(next, current);
+  const work = (cost: KdfCost) => cost.memoryMib * cost.passes;
+  return next.memoryMib < current.memoryMib || work(next) < work(current);
 }

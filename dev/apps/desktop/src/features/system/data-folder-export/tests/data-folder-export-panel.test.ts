@@ -130,7 +130,7 @@ describe("DataFolderExportPanel", () => {
       const { panelControls } = show({
         panelDestination: destination({ includeBackups: "available_all" }),
       });
-      await screen.findByText(message);
+      await screen.findByText(`notes · /drive ${message}`);
       expect(screen.queryByLabelText("backup.scope.partial")).toBeNull();
       expect(button(EXPORT).disabled).toBe(true);
       fireEvent.keyDown(screen.getByDisplayValue("trip copy"), { key: "Enter" });
@@ -162,9 +162,39 @@ describe("DataFolderExportPanel", () => {
     const { panelDestination } = show({ target: OTHER });
     const consent = await screen.findByLabelText("backup.scope.partial");
     expect(consent.closest("fieldset")?.disabled).toBe(true);
-    expect(screen.getByRole("button", { name: "backup.scope.details" })).toBeTruthy();
+    expect(screen.getByText(/^photos · \/drive/)).toBeDefined();
     fireEvent.click(screen.getByText("backup.scope.all"));
     expect(panelDestination.setIncludeBackups).toHaveBeenLastCalledWith("all");
+  });
+
+  it("names every folder that holds a backup or does not answer in the option's card", async () => {
+    const folder = (vault: string, availability: string, count: number) => ({
+      vault,
+      path: `/${vault}`,
+      active: vault === "notes",
+      availability,
+      count,
+      bytes: count,
+    });
+    service.preview = vi
+      .fn()
+      .mockResolvedValue([
+        folder("notes", "ready", 1),
+        folder("photos", "ready", 2),
+        folder("empty", "ready", 0),
+        folder("away", "skippable", 0),
+      ]);
+    show();
+    // One folder: its path, then what it holds.
+    await screen.findByText("notes · /notes backup.scope.summary_one");
+    const all = screen.getByText(/· \/photos ·/).textContent?.split("\n");
+    expect(all).toEqual([
+      "backup.scope.summary",
+      "backup.scope.unavailable",
+      "notes · /notes · backup.scope.summary_one",
+      "photos · /photos · backup.scope.summary",
+      "away · /away · folder_list.status.other",
+    ]);
   });
 
   it("starts with backups out and logs out, and asks for each change", () => {

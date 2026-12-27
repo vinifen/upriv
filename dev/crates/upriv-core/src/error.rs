@@ -152,6 +152,13 @@ pub enum UprivError {
     #[error("work on this open vault failed, and its session cannot be used again")]
     VaultSessionBroken,
 
+    /// The store Upriv works on is gone from its path, or another one is
+    /// there: its drive went away while the vault was open or a job changed
+    /// it. Nothing more is written, an open vault's session ends as after a
+    /// crash, and the next open recovers the vault.
+    #[error("the drive of this vault went away while Upriv was using it")]
+    VaultDriveLost,
+
     /// `store/` header/index unreadable, unknown version, or AEAD fail after a good wrap.
     #[error("vault store invalid at {path}: {detail}")]
     VaultStoreInvalid { path: PathBuf, detail: String },
@@ -180,6 +187,12 @@ pub enum UprivError {
     /// What was written is wiped again.
     #[error("{count} files could not be written to the plaintext folder")]
     PlainFolderUnwritable { count: usize },
+
+    /// The plaintext folder of an open vault is not the one Upriv filled
+    /// anymore, or its drive was away meanwhile. The vault keeps its files,
+    /// and nothing syncs until the next unlock.
+    #[error("the plaintext folder was away or was replaced")]
+    PlainFolderLost,
 
     /// `log_get` refused to load a very large file body into memory.
     #[error("log_file_too_large: {size} bytes (max {max}) at {path}")]
@@ -402,6 +415,9 @@ pub enum UprivError {
     #[error("plaintext recovery unavailable for this destination")]
     PlainExportRecoveryUnavailable,
 
+    #[error("check the export folder for an unfinished unencrypted file")]
+    PlainExportCleanupFailed,
+
     /// A path of this device could fall under its account folder, which
     /// cannot be determined (no home, no account) or matches only ignoring
     /// case: its portable spelling is unknown, so nothing that keeps it is written.
@@ -470,8 +486,8 @@ pub enum UprivError {
     #[error("a vault is open in {path}")]
     FolderInUse { path: String },
 
-    /// A plain-text vault with no unlocked folder selected on this device.
-    #[error("no unlocked folder is selected on this device")]
+    /// A plain-text vault with no unlocked folder in its list on this device.
+    #[error("this device has no unlocked folder for the vault")]
     UnlockedFolderUnset,
 
     /// No choice of the unlocked folder chain can take the vault's folder.
@@ -488,7 +504,7 @@ pub enum UprivError {
     MountUnsupported(PathBuf),
 
     /// No folder of the backup chain could take the zip, the data folder
-    /// included. The reason is the selected folder's.
+    /// included. The reason is the first folder's.
     #[error("no backup folder can take a zip now: {}", .0.as_str())]
     BackupUnavailable(crate::folder_probe::FolderState),
 
@@ -575,6 +591,14 @@ pub enum ImportBlockReason {
     Locked,
     /// Its data in the archive is damaged, or was packed after a damaged part.
     Damaged,
+}
+
+impl UprivError {
+    /// The open vault this work ran on has no session: it closed under the
+    /// work, or core ended it with its drive.
+    pub(crate) fn is_session_gone(&self) -> bool {
+        matches!(self, Self::VaultNotOpen(_) | Self::VaultDriveLost)
+    }
 }
 
 impl ImportBlockReason {

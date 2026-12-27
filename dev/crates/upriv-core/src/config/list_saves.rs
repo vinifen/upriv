@@ -2,9 +2,7 @@
 //!
 //! A save carries what changed, per list and device group, never whole
 //! lists: core reads the file again under its lock and applies only those
-//! parts, so a switch core made meanwhile in another part stays. When the
-//! person's change and a switch touched the same part, the person's change
-//! wins.
+//! parts, so what another window saved meanwhile in another part stays.
 //!
 //! A removal of another device's group in an app list applies to
 //! that device's group of the same feature in every vault too. Each file is
@@ -18,16 +16,19 @@ use serde::{Deserialize, Serialize};
 use crate::device::{this_device, DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::{
-    app_fixed_backup_folders, AppBackupChoice, BackupSelections, VaultBackupChoice,
+    app_fixed_backup_folders, AppBackupChoice, BackupPlace, VaultBackupChoice,
 };
 use crate::folder_list::unlocked::{
-    app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedSelections, VaultUnlockedChoice,
+    app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedRow, VaultUnlockedChoice,
 };
-use crate::folder_list::{apply_changes, DeviceGroups, FixedChoice, ListChanges, Row};
+use crate::folder_list::{
+    apply_changes, DeviceGroups, FixedChoice, ListChanges, ListKind, ListedRow, Row,
+};
+use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::{self, HostFsQuery};
 use crate::paths::DataFolder;
 
-use super::app_settings::AppSettings;
+use super::app_settings::{update_app_settings, AppSettings};
 use super::vault_config::VaultConfig;
 
 /// What an app settings save changes in the app's lists.
@@ -94,15 +95,37 @@ fn rows_leaving<F: FixedChoice>(
         .collect()
 }
 
+/// The rows of this device a save removed or pointed elsewhere.
+#[derive(Debug, Default)]
+pub(crate) struct LeavingRows {
+    unlocked: Vec<UnlockedPlace>,
+    backups: Vec<BackupPlace>,
+}
+
+impl LeavingRows {
+    /// This device's rows of the vault with `config`, which a delete takes.
+    pub(crate) fn of_vault(config: &VaultConfig) -> Self {
+        let device = this_device();
+        let unlocked = config.unlocked_folder.devices.rows_here(device).iter();
+        let backups = config.backup.devices.rows_here(device).iter();
+        Self {
+            unlocked: unlocked
+                .map(|row| UnlockedPlace::VaultRow(UnlockedRow::new(row.clone(), None)))
+                .collect(),
+            backups: backups.cloned().map(BackupPlace::VaultRow).collect(),
+        }
+    }
+}
+
 /// Apply the app's list changes to `settings`, whose lists are taken from
-/// `saved` (the file as it is now). Returns the unlocked rows this device
-/// lost, for [`release_unlocked_rows`].
+/// `saved` (the file as it is now). Returns the rows this device lost, for
+/// [`release_rows`].
 pub(crate) fn apply_app_lists(
     root: &DataFolder,
     saved: &AppSettings,
     settings: &mut AppSettings,
     changes: &AppListChanges,
-) -> Result<Vec<UnlockedPlace>> {
+) -> Result<LeavingRows> {
     let device = this_device();
     settings.unlocked_folders.devices = saved.unlocked_folders.devices.clone();
     settings.backups.devices = saved.backups.devices.clone();
@@ -113,15 +136,18 @@ pub(crate) fn apply_app_lists(
             target: "unlocked_folders".into(),
         });
     }
-    let leaving: Vec<UnlockedPlace> = rows_leaving(
-        &saved.unlocked_folders.devices,
-        &changes.unlocked_folders,
-        device,
-    )
-    .into_iter()
-    .map(|row| UnlockedPlace::AppRow(row, None))
-    .collect();
-    crate::vault::refuse_folders_in_use(root, &leaving)?;
+    let unlocked = &saved.unlocked_folders.devices;
+    let leaving = LeavingRows {
+        unlocked: rows_leaving(unlocked, &changes.unlocked_folders, device)
+            .into_iter()
+            .map(|row| UnlockedPlace::AppRow(UnlockedRow::new(row, None)))
+            .collect(),
+        backups: rows_leaving(&saved.backups.devices, &changes.backups, device)
+            .into_iter()
+            .map(BackupPlace::AppRow)
+            .collect(),
+    };
+    crate::vault::refuse_folders_in_use(root, &leaving.unlocked)?;
     apply_changes(
         &mut settings.unlocked_folders.devices,
         &changes.unlocked_folders,
@@ -138,26 +164,29 @@ pub(crate) fn apply_app_lists(
 }
 
 /// Apply a vault's list changes to `after`, whose lists are taken from
-/// `before` (the file as it is now). Returns the unlocked rows this device
-/// lost.
+/// `before` (the file as it is now). Returns the rows this device lost, for
+/// [`release_rows`].
 pub(crate) fn apply_vault_lists(
     root: &DataFolder,
     before: &VaultConfig,
     after: &mut VaultConfig,
     changes: &VaultListChanges,
-) -> Result<Vec<UnlockedPlace>> {
+) -> Result<LeavingRows> {
     let device = this_device();
     after.unlocked_folder.devices = before.unlocked_folder.devices.clone();
     after.backup.devices = before.backup.devices.clone();
-    let leaving: Vec<UnlockedPlace> = rows_leaving(
-        &before.unlocked_folder.devices,
-        &changes.unlocked_folder,
-        device,
-    )
-    .into_iter()
-    .map(|row| UnlockedPlace::VaultRow(row, None))
-    .collect();
-    crate::vault::refuse_folders_in_use(root, &leaving)?;
+    let unlocked = &before.unlocked_folder.devices;
+    let leaving = LeavingRows {
+        unlocked: rows_leaving(unlocked, &changes.unlocked_folder, device)
+            .into_iter()
+            .map(|row| UnlockedPlace::VaultRow(UnlockedRow::new(row, None)))
+            .collect(),
+        backups: rows_leaving(&before.backup.devices, &changes.backup, device)
+            .into_iter()
+            .map(BackupPlace::VaultRow)
+            .collect(),
+    };
+    crate::vault::refuse_folders_in_use(root, &leaving.unlocked)?;
     apply_changes(
         &mut after.unlocked_folder.devices,
         &changes.unlocked_folder,
@@ -283,7 +312,7 @@ impl DeviceRemovals {
                     super::save_vault_config(&vault_dir, &config)?;
                 }
                 if !backups.is_empty() {
-                    crate::vault::forget_last_backups(&vault_dir, &id, &backups)?;
+                    crate::vault::forget_device_records(&vault_dir, &id, &backups)?;
                 }
                 Ok(())
             });
@@ -306,101 +335,76 @@ pub(crate) fn update_vault_config_locked(
     super::save_vault_config(vault_dir, &config)
 }
 
-/// Save the selections an unlocked folder switch makes: the vault's in its
-/// `config.toml` (the caller holds that vault's directory lock), the app's
-/// in `settings.toml`. False when a file kept its previous content: the
-/// switch then holds for this run only.
-pub(crate) fn save_unlocked_switch(
+/// Keep `id`, the ID of the folder Upriv just used in `row`, a row of this
+/// device in the `list` of the app or of the vault at `vault_dir`, so the
+/// folder is found again on another drive letter or mount point. The caller
+/// holds the vault's directory lock. A row that could not take it takes it
+/// at its next use.
+pub(crate) fn keep_row_id(
     root: &DataFolder,
     vault_dir: &Path,
-    taking: UnlockedSelections,
-) -> bool {
-    let device = this_device();
-    let mut saved = true;
-    if let Some(to) = taking.vault {
-        saved &= update_vault_config_locked(vault_dir, |config| {
-            config.unlocked_folder.devices.select_here(device, to);
-        })
-        .is_ok();
-    }
-    if let Some(to) = taking.app {
-        saved &= super::app_settings::update_app_settings(root.root(), |settings| {
-            settings.unlocked_folders.devices.select_here(device, to);
-        })
-        .is_ok();
-    }
-    if taking.vault.is_some() || taking.app.is_some() {
-        super::app_settings::reconcile_devices(root);
-    }
-    saved
-}
-
-/// Save the selections a backup folder switch makes. The caller holds the
-/// vault's directory lock.
-pub(crate) fn save_backup_switch(
-    root: &DataFolder,
-    vault_dir: &Path,
-    taking: BackupSelections,
-) -> bool {
-    let device = this_device();
-    let mut saved = true;
-    if let Some(to) = taking.vault {
-        saved &= update_vault_config_locked(vault_dir, |config| {
-            config.backup.devices.select_here(device, to);
-        })
-        .is_ok();
-    }
-    if let Some(to) = taking.app {
-        saved &= super::app_settings::update_app_settings(root.root(), |settings| {
-            settings.backups.devices.select_here(device, to);
-        })
-        .is_ok();
-    }
-    if taking.vault.is_some() || taking.app.is_some() {
-        super::app_settings::reconcile_devices(root);
-    }
-    saved
-}
-
-/// After a save that selects a backup folder on this device: each vault it
-/// leads to makes its folder there again when it is missing.
-pub(crate) fn reuse_selected_backup_folders<'a>(
-    root: &DataFolder,
-    vault_ids: impl IntoIterator<Item = &'a String>,
+    list: ListKind,
+    row: ListedRow<'_>,
+    id: &str,
 ) {
-    for vault_id in vault_ids {
-        if crate::vault::reuse_selected_backup_folder(root, vault_id).is_err() {
-            crate::logging::log_event(
-                crate::logging::LogLevel::Warn,
-                "backup_folder_reuse_unrecorded",
-                &[("id", vault_id.as_str())],
-            );
+    let (device, used) = (this_device(), row.row());
+    if used.id.as_deref() == Some(id) {
+        return;
+    }
+    let keep = |kept: Option<&mut Row>| {
+        if let Some(kept) = kept.filter(|kept| kept.path == used.path) {
+            kept.id = Some(id.to_string());
+        }
+    };
+    let unlocked = list == ListKind::Unlocked;
+    let _ = match row {
+        ListedRow::Vault(_) => update_vault_config_locked(vault_dir, |config| {
+            keep(if unlocked {
+                let devices = &mut config.unlocked_folder.devices;
+                devices.row_here_mut(device, used.number)
+            } else {
+                config.backup.devices.row_here_mut(device, used.number)
+            });
+        }),
+        ListedRow::App(_) => update_app_settings(root.root(), |settings| {
+            keep(if unlocked {
+                let devices = &mut settings.unlocked_folders.devices;
+                devices.row_here_mut(device, used.number)
+            } else {
+                settings.backups.devices.row_here_mut(device, used.number)
+            });
+        }),
+    };
+}
+
+/// Remove the folders Upriv made in the removed rows, each when it holds no
+/// backup and nothing of the person's, and no row of this device still leads
+/// to it. Returns the `upriv-unlocked` folders that stayed. A backups folder
+/// that stays holds the backups the person keeps. `folder_id` names the
+/// vault's folder in a row of its own.
+pub(crate) fn release_rows(
+    root: &DataFolder,
+    leaving: &LeavingRows,
+    folder_id: &str,
+) -> Vec<String> {
+    let still_named = crate::vault::app_backup_containers(root);
+    for place in &leaving.backups {
+        let Some(container) = place.container(folder_id) else {
+            continue;
+        };
+        if !still_named.contains(&container) {
+            let (key, place) = (container.clone(), place.clone());
+            within_limit(&key, "release", FOLDER_STATUS_CHECK_LIMIT, move || {
+                place.remove_idle_container(&container)
+            });
         }
     }
-}
-
-/// True when `changes` set this device's selection.
-pub(crate) fn selects_here<F: FixedChoice>(changes: &ListChanges<F>) -> bool {
-    let device = this_device();
-    device
-        .id
-        .as_ref()
-        .and_then(|id| changes.groups.get(id))
-        .is_some_and(|change| change.selected.is_some())
-}
-
-/// The `upriv-unlocked` folders the removed rows used: each goes when it
-/// holds nothing but its folder ID file and no row of this device still
-/// names it. Returns the ones that stayed.
-pub(crate) fn release_unlocked_rows(root: &DataFolder, leaving: &[UnlockedPlace]) -> Vec<String> {
-    let still_named = crate::vault::unlocked_containers_named(root);
     let mut kept = Vec::new();
-    for place in leaving {
+    for place in &leaving.unlocked {
         let container: PathBuf = place.container(root.root());
-        if still_named.contains(&container) {
-            continue;
-        }
-        if !crate::vault::release_unlocked_container(root, &container) {
+        if !crate::vault::row_leads_to(root, &container)
+            && !crate::vault::release_unlocked_container(root, &container)
+        {
             kept.push(container.display().to_string());
         }
     }
@@ -422,11 +426,8 @@ mod tests {
         changes.backups.groups.insert(
             device(b"laptop").id.unwrap(),
             GroupChange {
-                membership: None,
                 remove: true,
-                rows: None,
-                next_number: None,
-                selected: None,
+                ..GroupChange::default()
             },
         );
         assert!(DeviceRemovals::prepare(&root, &changes).is_err());
@@ -442,11 +443,8 @@ mod tests {
         let here = device(b"desk");
         let other = device(b"laptop");
         let remove = GroupChange {
-            membership: None,
             remove: true,
-            rows: None,
-            next_number: None,
-            selected: None,
+            ..GroupChange::default()
         };
         let mut changes = ListChanges::<AppUnlockedChoice>::default();
         changes
@@ -465,6 +463,7 @@ mod tests {
                     number: 1,
                     name: String::new(),
                     path: "/a".into(),
+                    id: None,
                 }],
                 ..DeviceGroup::for_device(&other)
             },
@@ -481,6 +480,7 @@ mod tests {
             number,
             name: String::new(),
             path: path.into(),
+            id: None,
         };
         let mut groups = DeviceGroups::<AppUnlockedChoice>::default();
         groups.0.insert(
@@ -495,11 +495,8 @@ mod tests {
         changes.groups.insert(
             here.id.clone().unwrap(),
             GroupChange {
-                membership: None,
-                remove: false,
                 rows: Some(vec![row(1, "/a"), row(3, "/elsewhere")]),
-                next_number: None,
-                selected: None,
+                ..GroupChange::default()
             },
         );
         let leaving = rows_leaving(&groups, &changes, &here);

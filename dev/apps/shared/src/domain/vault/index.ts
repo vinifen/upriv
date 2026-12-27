@@ -85,6 +85,7 @@ export {
 /** Rust wire codes + UI i18n. */
 export { isVaultErrorCode, VAULT_ERROR_CODES } from "./errors/codes";
 export type { VaultErrorCode } from "./errors/codes";
+export { isVaultSessionGone } from "./errors/sessionGone";
 export {
   insufficientRam,
   insufficientRamMessage,

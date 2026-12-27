@@ -25,14 +25,15 @@ let folderStates: Record<string, FolderState> = {};
 let tooNew: TooNewFile[] = [];
 const status = vi.fn(async (_list: string, path: string): Promise<FolderStatus> => ({
   state: folderStates[path] ?? "ok",
+  foundAt: null,
   details: null,
 }));
 
-/** The app's list already holds `/mnt/ssd`, the vault's own `/media/usb`. */
+/** Every list already holds a folder: `/mnt/ssd` the app's, `/media/usb` the vault's own. */
 const APP: DeviceGroups<AppUnlockedChoice> = {
   [HERE]: {
     system: "linux",
-    selected: "none",
+    order: [1],
     next_number: 2,
     rows: [{ number: 1, name: "", path: "/mnt/ssd" }],
   },
@@ -40,7 +41,7 @@ const APP: DeviceGroups<AppUnlockedChoice> = {
 const VAULT: DeviceGroups<VaultUnlockedChoice> = {
   [HERE]: {
     system: "linux",
-    selected: "inherit",
+    order: [1, "inherit"],
     next_number: 2,
     rows: [{ number: 1, name: "", path: "/media/usb" }],
   },

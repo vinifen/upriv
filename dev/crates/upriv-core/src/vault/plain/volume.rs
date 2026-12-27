@@ -10,6 +10,8 @@ use std::path::{Component, Path};
 use serde::Serialize;
 
 use crate::host_fs::nearest_existing;
+#[cfg(target_os = "linux")]
+use crate::volumes::{linux_mounts, LinuxMount};
 
 /// Where the folder physically is, as far as this computer can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -193,62 +195,21 @@ pub(super) fn mount_root(path: &Path) -> Option<PathBuf> {
     linux_mount(&nearest_existing(path)).map(|mount| mount.point)
 }
 
-#[cfg(target_os = "linux")]
-struct MountEntry {
-    point: PathBuf,
-    fstype: String,
-}
-
 /// The mount `path` is on: the longest mount point that holds it. A later
 /// line for the same point wins, as the kernel stacks it on top.
 #[cfg(target_os = "linux")]
-fn linux_mount(path: &Path) -> Option<MountEntry> {
+fn linux_mount(path: &Path) -> Option<LinuxMount> {
     let target = std::fs::canonicalize(path).ok()?;
-    let text = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
-    let mut best: Option<MountEntry> = None;
-    for line in text.lines() {
-        let Some((head, tail)) = line.split_once(" - ") else {
-            continue;
-        };
-        let (Some(point), Some(fstype)) = (head.split(' ').nth(4), tail.split(' ').next()) else {
-            continue;
-        };
-        let point = PathBuf::from(unescape_mount_field(point));
-        if !target.starts_with(&point) {
-            continue;
-        }
+    let mut best: Option<LinuxMount> = None;
+    for mount in linux_mounts() {
         let longer = best
             .as_ref()
-            .is_none_or(|current| point.as_os_str().len() >= current.point.as_os_str().len());
-        if longer {
-            best = Some(MountEntry {
-                point,
-                fstype: fstype.to_string(),
-            });
+            .is_none_or(|best| mount.point.as_os_str().len() >= best.point.as_os_str().len());
+        if longer && target.starts_with(&mount.point) {
+            best = Some(mount);
         }
     }
     best
-}
-
-/// `mountinfo` writes a space as `\040` (octal), and the same for tab,
-/// newline, and backslash.
-#[cfg(target_os = "linux")]
-fn unescape_mount_field(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\\' && index + 4 <= bytes.len() {
-            if let Ok(value) = u8::from_str_radix(&raw[index + 1..index + 4], 8) {
-                out.push(value);
-                index += 4;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(target_os = "macos")]
@@ -368,14 +329,6 @@ mod tests {
         crate::host_fs::create_dir_all(resilio.join(".sync")).unwrap();
         crate::host_fs::write(resilio.join(".sync/ID"), b"abc").unwrap();
         assert!(has_cloud_sync_marker(&resilio_child));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn mount_fields_unescape_octal() {
-        assert_eq!(unescape_mount_field(r"/media/a\040b"), "/media/a b");
-        assert_eq!(unescape_mount_field(r"/x\134y"), r"/x\y");
-        assert_eq!(unescape_mount_field(r"/trailing\04"), r"/trailing\04");
     }
 
     #[cfg(target_os = "linux")]

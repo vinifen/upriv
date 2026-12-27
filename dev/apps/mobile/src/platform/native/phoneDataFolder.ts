@@ -4,10 +4,12 @@ import {
   JOB_ERROR_CODES,
   RpcError,
   isSafContentUri,
+  orderHere,
+  type Choice,
+  type DataFolderApplyRequest,
   type DataFolderChoice,
   type DataFolderListView,
-  type DeviceGroups,
-  type ListChanges,
+  type FolderRow,
 } from "@upriv/shared";
 import { rpcDataFolderList, rpcDeviceInfo } from "@/lib/rpc";
 import { isAndroidDocumentsDefaultGrant } from "./documentsGrant";
@@ -23,8 +25,9 @@ import {
 
 /**
  * The phone's data folder is the one Rust reaches at `/upriv-saf-root`: the
- * tree this device's list selects. A row's picked tree is mounted there, and
- * Default is Documents/Upriv in the held Documents grant.
+ * choice of this phone's list that Upriv opened, or the first one until then.
+ * A row's picked tree is mounted there, and Default is Documents/Upriv in the
+ * held Documents grant.
  */
 
 /** What `/upriv-saf-root` serves now: a row's tree, Default's grant, or nothing. */
@@ -52,23 +55,66 @@ export function mountedDataFolder(): DataFolderMount | null {
   return mounted;
 }
 
+/** A choice of this phone's list, by what the root serves for it. */
+type DataFolderTarget = { kind: "row"; tree: string } | { kind: "default" };
+
+/** This phone's rows and order. */
+interface PhoneList {
+  rows: readonly FolderRow[];
+  order: readonly Choice<DataFolderChoice>[];
+}
+
+function phoneList(view: DataFolderListView, deviceId: string | null): PhoneList {
+  return {
+    rows: (deviceId ? view.groups[deviceId]?.rows : undefined) ?? [],
+    order: orderHere(view.groups, deviceId, DATA_FOLDER_LIST),
+  };
+}
+
+function rowPath(
+  { rows }: PhoneList,
+  choice: Choice<DataFolderChoice> | undefined,
+): string | undefined {
+  return rows.find((row) => row.number === choice)?.path.trim();
+}
+
+/** What `choice` names; `null` when it is a row that names no picked tree. */
+function targetOf(
+  list: PhoneList,
+  choice: Choice<DataFolderChoice> | undefined,
+): DataFolderTarget | null {
+  if (choice === "default") return { kind: "default" };
+  const tree = rowPath(list, choice);
+  return tree !== undefined && isSafContentUri(tree) ? { kind: "row", tree } : null;
+}
+
+/** The data folder this run is on: the one it opened, or the first of the list. */
+function dataFolderNow(view: DataFolderListView, deviceId: string | null) {
+  const list = phoneList(view, deviceId);
+  return targetOf(list, view.inUse ?? list.order[0]);
+}
+
 /**
- * What a list selects on this phone, its change applied: a row's tree or
- * Default; `null` when the selected row names no picked tree.
+ * The data folder an apply opens, as core picks it (`data_folder_apply`): the
+ * one asked for, else the one in use while it stays in the list and the first
+ * place does not change, else the first.
  */
-export function selectedDataFolder(
-  groups: DeviceGroups<DataFolderChoice>,
+export function dataFolderAfter(
+  view: DataFolderListView,
   deviceId: string | null,
-  changes?: ListChanges<DataFolderChoice>,
-): { kind: "row"; tree: string } | { kind: "default" } | null {
-  const change = deviceId ? changes?.groups[deviceId] : undefined;
-  const saved = deviceId ? groups[deviceId] : undefined;
-  const selection = change?.selected ?? saved?.selected ?? DATA_FOLDER_LIST.fallback;
-  if (selection === "default") return { kind: "default" };
-  if (typeof selection !== "number") return null;
-  const rows = change?.rows ?? saved?.rows ?? [];
-  const tree = rows.find((row) => row.number === selection)?.path.trim() ?? "";
-  return isSafContentUri(tree) ? { kind: "row", tree } : null;
+  { changes, open }: Pick<DataFolderApplyRequest, "changes" | "open">,
+): DataFolderTarget | null {
+  const change = deviceId ? changes.groups[deviceId] : undefined;
+  const before = phoneList(view, deviceId);
+  const after = { rows: change?.rows ?? before.rows, order: change?.order ?? before.order };
+  if (open !== undefined) return targetOf(after, open);
+  const kept = (choice: Choice<DataFolderChoice>) =>
+    choice === "default" ||
+    (rowPath(after, choice) !== undefined && rowPath(after, choice) === rowPath(before, choice));
+  const [first] = after.order;
+  const { inUse } = view;
+  const stays = inUse !== null && kept(inUse) && first === before.order[0] && kept(first);
+  return targetOf(after, stays ? inUse : first);
 }
 
 function mountAt(next: DataFolderMount): void {
@@ -76,7 +122,7 @@ function mountAt(next: DataFolderMount): void {
     mountSafRoot(next.tree);
     mounted = next;
   } catch (error) {
-    // A drive that is away leaves the root empty: core reports the selection failed.
+    // A drive that is away leaves the root empty: core reports the choice failed.
     try {
       unmountDataFolder();
     } catch {
@@ -92,29 +138,29 @@ export function unmountDataFolder(): void {
 }
 
 /**
- * Mount the data folder `view` selects on this phone, as the next resolve or
- * settings read needs it. A tree that is away, or Default with no Documents
- * grant, leaves the root empty: core then reports the selected choice as not
- * answering, or the first run.
+ * Mount the data folder this run is on, as the next resolve or settings read
+ * needs it. A tree that is away, or Default with no Documents grant, leaves
+ * the root empty: core then reports that choice as not answering, or the
+ * first run.
  */
-export async function mountSelectedDataFolder(view?: DataFolderListView): Promise<void> {
+export async function mountDataFolder(): Promise<void> {
   let list: DataFolderListView;
   try {
-    list = view ?? (await rpcDataFolderList());
+    list = await rpcDataFolderList();
   } catch {
     // A list file the disk cannot read: resolve reports it.
     unmountDataFolder();
     return;
   }
-  const selected = selectedDataFolder(list.groups, await phoneDeviceId());
-  const tree = selected?.kind === "row" ? selected.tree : selected ? safDocumentsGrant() : null;
-  if (!selected || !tree) {
+  const now = dataFolderNow(list, await phoneDeviceId());
+  const tree = now?.kind === "row" ? now.tree : now ? safDocumentsGrant() : null;
+  if (!now || !tree) {
     unmountDataFolder();
     return;
   }
   if (mounted?.tree === tree) return;
   try {
-    mountAt(selected.kind === "row" ? { kind: "row", tree } : { kind: "default", tree });
+    mountAt({ kind: now.kind, tree });
   } catch {
     // Unmounted already; core reports the folder that does not answer.
   }
@@ -146,7 +192,7 @@ export async function mountDefaultDataFolder(): Promise<void> {
  * Serve Default's Documents grant at the data folder root, where a search
  * checks Default; with no grant held, or one that does not answer, the root
  * stays empty and core reports Default as not answering. The next resolve
- * mounts what the list selects again.
+ * mounts the one the search found.
  */
 export function mountDefaultForSearch(): void {
   const grant = safDocumentsGrant();
@@ -169,18 +215,16 @@ export function mountRowDataFolder(tree: string): void {
 
 /**
  * Record what the root serves once an apply succeeded, with no bridge call:
- * core bound it to the folder the saved list selects, which for a row may
- * be the Upriv folder it landed on in the picked tree. A list that does not
- * read leaves the record as it was, and the next resolve mounts what the
- * list selects.
+ * core bound it to the folder of the choice in use, which for a row may be
+ * the Upriv folder it landed on in the picked tree. A list that does not read
+ * leaves the record as it was, and the next resolve mounts the one in use.
  */
 export async function noteMountedDataFolder(): Promise<void> {
   try {
-    const list = await rpcDataFolderList();
-    const selected = selectedDataFolder(list.groups, await phoneDeviceId());
-    if (selected?.kind === "row") mounted = { kind: "row", tree: selected.tree };
+    const now = dataFolderNow(await rpcDataFolderList(), await phoneDeviceId());
+    if (now?.kind === "row") mounted = { kind: "row", tree: now.tree };
   } catch {
-    // The next resolve mounts the saved selection.
+    // The next resolve mounts the one in use.
   }
 }
 

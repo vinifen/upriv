@@ -3,9 +3,9 @@ import type { VaultWorkspaceAction, VaultWorkspaceState } from "../domain";
 
 export interface ExplorerSearch {
   /**
-   * A button opened the bar, so typing starts there. The explorer reads and
-   * clears it whenever the bar opens or `focusTick` moves; a bar the layout
-   * restores leaves focus alone.
+   * A button opened the bar, so typing starts there. The explorer clears it
+   * once its field took the focus, when the bar opens or `focusTick` moves; a
+   * bar the layout restores leaves focus alone.
    */
   focusRef: MutableRefObject<boolean>;
   focusTick: number;

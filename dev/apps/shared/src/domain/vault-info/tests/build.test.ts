@@ -11,7 +11,7 @@ const t: InfoTranslate = (key, params) => (params ? `${key}:${JSON.stringify(par
 
 function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBackupEntry {
   return {
-    key: `data/${fileName}`,
+    key: `data/rotating/${fileName}`,
     stamp: fileName.slice(0, 14),
     fileName,
     name: "",
@@ -19,7 +19,7 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
     createdAt,
     sizeBytes,
     saved: false,
-    path: `/data/upriv-backups/notes/${fileName}`,
+    path: `/data/upriv-backups/notes/rotating/${fileName}`,
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
@@ -151,7 +151,7 @@ describe("buildVaultInfoSections", () => {
             ],
             [
               {
-                key: "data/20260530120000-notes.zip",
+                key: "data/rotating/20260530120000-notes.zip",
                 fileName: "20260530120000-notes.zip",
                 name: "",
                 saved: false,

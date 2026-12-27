@@ -5,6 +5,7 @@ import {
   parseDataFolderDeleteOutcome,
   parseDataFolderDeleteProbe,
   parseDataFolderList,
+  parseDataFolderReturned,
   parseDataFolderSearch,
   parseQuarantinedFiles,
   parseDataFolderResolve,
@@ -17,10 +18,32 @@ describe("parseDataFolderResolve", () => {
         status: "found",
         rootPath: "/data",
         source,
+        switch: null,
+        awaiting: false,
         fileNotices: [],
         tooNew: [],
       });
     }
+  });
+
+  it("carries the switch to another data folder, with the one used last time", () => {
+    const usb = { kind: "row", number: 1, name: "USB" };
+    const answer = parseDataFolderResolve({
+      status: "found",
+      rootPath: "/app/Upriv",
+      source: "default",
+      switch: {
+        list: "data_folder",
+        to: { kind: "fixed", choice: "default" },
+        skipped: { choice: usb, reason: "not_responding" },
+        last: usb,
+      },
+      awaiting: true,
+    });
+    expect(answer).toMatchObject({
+      awaiting: true,
+      switch: { skipped: { choice: usb, reason: "not_responding" }, last: usb },
+    });
   });
 
   it("carries the files a newer Upriv wrote", () => {
@@ -46,18 +69,6 @@ describe("parseDataFolderResolve", () => {
     ).toEqual([{ kind: "quarantined", file: "groups", renamedTo: "vault_groups.toml.corrupt.1" }]);
   });
 
-  it("keeps a relocate notice", () => {
-    expect(
-      parseDataFolderResolve({
-        status: "found",
-        rootPath: "/data",
-        source: "default",
-        relocateNotice: "left_behind",
-        relocatePath: "C:/Program",
-      }),
-    ).toMatchObject({ relocateNotice: "left_behind", relocatePath: "C:/Program" });
-  });
-
   it("reads the first run", () => {
     expect(
       parseDataFolderResolve({
@@ -73,16 +84,16 @@ describe("parseDataFolderResolve", () => {
     });
   });
 
-  it("reads the selected choice that did not answer, a row or Default", () => {
+  it("reads the choice to open that did not answer, a row or Default", () => {
     expect(
       parseDataFolderResolve({
-        status: "selected_failed",
+        status: "choice_failed",
         choice: { kind: "row", number: 2, name: "USB" },
         reason: "missing",
         ended: ["Notes", 7],
       }),
     ).toEqual({
-      status: "selected_failed",
+      status: "choice_failed",
       choice: { kind: "row", number: 2, name: "USB" },
       reason: "missing",
       ended: ["Notes"],
@@ -91,7 +102,7 @@ describe("parseDataFolderResolve", () => {
     });
     expect(
       parseDataFolderResolve({
-        status: "selected_failed",
+        status: "choice_failed",
         choice: { kind: "fixed", choice: "default" },
         reason: "deleting",
       }),
@@ -104,7 +115,7 @@ describe("parseDataFolderResolve", () => {
     expect(() =>
       parseDataFolderResolve({ status: "needs_setup", distribution: "nowhere" }),
     ).toThrow(RpcError);
-    expect(() => parseDataFolderResolve({ status: "selected_failed", reason: "missing" })).toThrow(
+    expect(() => parseDataFolderResolve({ status: "choice_failed", reason: "missing" })).toThrow(
       RpcError,
     );
     expect(() => parseDataFolderResolve({ status: "lost" })).toThrow(RpcError);
@@ -120,20 +131,23 @@ describe("data folder list results", () => {
         devices: {
           [id]: {
             system: "linux",
-            selected: 1,
+            order: [1, "default"],
             next_number: 2,
             rows: [{ number: 1, name: "", path: "/media/usb" }],
           },
         },
       },
+      inUse: { kind: "row", number: 1, name: "" },
       defaultFolder: "/app",
       explicit: null,
     });
     expect(view.defaultFolder).toBe("/app");
     expect(view.explicit).toBeNull();
-    expect(view.groups[id].selected).toBe(1);
+    expect(view.inUse).toBe(1);
+    expect(view.groups[id].order).toEqual([1, "default"]);
     const empty = parseDataFolderList({ list: {}, defaultFolder: null, explicit: null });
     expect(empty.groups).toEqual({});
+    expect(empty.inUse).toBeNull();
   });
 
   it("reads an apply and a search, with the vaults they ended", () => {
@@ -149,14 +163,34 @@ describe("data folder list results", () => {
       rootPath: "/media/usb",
       source: "row",
       switched: true,
+      firstAway: null,
       privateRoot: "moved",
       ended: ["Notes"],
     });
-    expect(parseDataFolderSearch({ found: false, switch: null, ended: [] })).toEqual({
-      found: false,
+    const usb = { kind: "row", number: 1, name: "USB" };
+    expect(
+      parseDataFolderApplied({
+        rootPath: "/app/Upriv",
+        source: "default",
+        switched: false,
+        firstAway: { choice: usb, reason: "missing" },
+      }).firstAway,
+    ).toEqual({ choice: usb, reason: "missing" });
+    expect(parseDataFolderSearch({ found: null, switch: null, ended: [] })).toEqual({
+      found: null,
       switch: null,
       ended: [],
     });
+    expect(parseDataFolderSearch({ found: usb }).found).toEqual(usb);
+  });
+
+  it("reads the data folder that is back, and whether another is still awaited", () => {
+    const usb = { kind: "row", number: 1, name: "USB" };
+    expect(parseDataFolderReturned({ choice: usb, waiting: true })).toEqual({
+      choice: usb,
+      waiting: true,
+    });
+    expect(parseDataFolderReturned({ choice: null })).toEqual({ choice: null, waiting: false });
   });
 });
 

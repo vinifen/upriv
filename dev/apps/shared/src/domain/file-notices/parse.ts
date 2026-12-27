@@ -5,6 +5,7 @@ const KINDS = new Set<FileNoticeKind>([
   "missing",
   "record_unreadable",
   "disk_error",
+  "changes_lost",
 ]);
 const FILES = new Set<NoticeFile>([
   "settings",

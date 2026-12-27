@@ -1,11 +1,10 @@
 import { isPhoneSystem, type DeviceSystem } from "../device";
 import { joinFolder } from "./paths";
 import {
-  NOTHING_SELECTED,
   SHARED_BACKUPS_CONTAINER,
   UNLOCKED_CONTAINER,
+  type Choice,
   type DeviceGroup,
-  type Selection,
 } from "./types";
 
 /** Beside the data folder: the `upriv-unlocked` folder inside it, as `system` writes paths. */
@@ -28,21 +27,17 @@ export function dataFolderBackupsFolder(
 }
 
 /**
- * The folder `selection` names in `group`: a row's path, or what `fixed`
- * gives for a fixed choice. `null` when nothing is selected, the row is
- * gone, or the fixed choice names no folder here.
+ * The folder `choice` names in `group`: a row's path, or what `fixed` gives
+ * for a fixed choice. `null` when the row is gone, or the fixed choice names
+ * no folder here.
  */
-export function selectionFolder<F extends string>(
-  selection: Selection<F>,
+export function choiceFolder<F extends string>(
+  choice: Choice<F>,
   group: DeviceGroup<F> | undefined,
   fixed: (choice: F) => string | null,
 ): string | null {
-  if (selection === NOTHING_SELECTED) return null;
-  if (typeof selection === "number") {
-    const path = group?.rows.find((row) => row.number === selection)?.path.trim();
-    return path || null;
-  }
-  return fixed(selection);
+  if (typeof choice !== "number") return fixed(choice);
+  return group?.rows.find((row) => row.number === choice)?.path.trim() || null;
 }
 
 /**

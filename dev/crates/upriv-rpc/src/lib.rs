@@ -147,6 +147,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "folder_path_preview" => device_ops::preview(req.params),
         "device_identity_set" => device_ops::identity_set(req.params),
         "device_trees" => folder_ops::device_trees_rpc(),
+        "folder_session" => folder_ops::folder_session(req.params),
         "folder_status" => folder_ops::folder_status_rpc(req.params),
         "app_settings_get" => app_settings_get(),
         "app_settings_save" => app_settings_save(req.params),
@@ -155,6 +156,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "data_folder_list" => data_folder_ops::list(),
         "data_folder_apply" => data_folder_ops::apply(req.params),
         "data_folder_search" => data_folder_ops::search(req.params),
+        "data_folder_returned" => data_folder_ops::returned(),
         "log_list" => log_list(),
         "log_get" => log_get(req.params),
         "log_delete" => log_delete(req.params),
@@ -167,6 +169,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_group_reorder" => vault_group_reorder(req.params),
         "vault_group_reorder_vaults" => vault_group_reorder_vaults(req.params),
         "vault_list" => vault_list(),
+        "vault_sessions_ended" => vault_sessions_ended(),
         "vault_create" => vault_create(req.params),
         "vault_open" => plain_ops::vault_open(req.params),
         "vault_unlocked_destination" => folder_ops::vault_unlocked_destination(req.params),
@@ -174,7 +177,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_plain_leftover_remove" => plain_ops::vault_plain_leftover_remove(req.params),
         "vault_plain_sync" => plain_ops::vault_plain_sync(req.params),
         "vault_plain_status" => plain_ops::vault_plain_status(req.params),
-        "vault_plain_deletions" => plain_ops::vault_plain_deletions(req.params),
+        "vault_plain_held_answer" => plain_ops::vault_plain_held_answer(req.params),
         "vault_plain_send" => plain_ops::vault_plain_send(req.params),
         "vault_plain_unsend" => plain_ops::vault_plain_unsend(req.params),
         "plain_record_forget" => folder_ops::plain_record_forget_rpc(req.params),
@@ -264,32 +267,6 @@ fn path_utf8(path: &Path) -> Result<String, RpcResponse> {
         .ok_or_else(|| err("invalid_path_encoding", "path is not valid UTF-8".into()))
 }
 
-/// Electron sets these when a Windows install directory still holds a data
-/// folder or the move out of that directory failed. Absent on every other launch.
-fn relocate_notice() -> Option<(&'static str, String)> {
-    let notice = std::env::var("UPRIV_VAULT_RELOCATE_NOTICE").unwrap_or_default();
-    let path = std::env::var("UPRIV_VAULT_RELOCATE_PATH").unwrap_or_default();
-    let notice = match notice.as_str() {
-        "left_behind" => "left_behind",
-        "move_failed" => "move_failed",
-        _ => return None,
-    };
-    if path.is_empty() {
-        return None;
-    }
-    Some((notice, path))
-}
-
-fn with_relocate_notice(mut body: Value) -> Value {
-    if let Some((notice, path)) = relocate_notice() {
-        if let Some(object) = body.as_object_mut() {
-            object.insert("relocateNotice".into(), json!(notice));
-            object.insert("relocatePath".into(), json!(path));
-        }
-    }
-    body
-}
-
 fn data_folder_resolve(params: Value) -> RpcResponse {
     let parsed: ResolveParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -331,12 +308,17 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
         binary_dir,
     };
     match resolve_data_folder(options) {
-        Ok(ResolveDataFolder::Found { root, source }) => {
+        Ok(ResolveDataFolder::Found {
+            root,
+            source,
+            place,
+        }) => {
             let root_path = match path_utf8(root.root()) {
                 Ok(p) => p,
                 Err(response) => return response,
             };
             let source = source.as_str();
+            let switch = place.as_ref().and_then(upriv_core::enter_choice);
             upriv_core::config::enter_data_folder(&root, false);
             log_app_started("data_folder_resolve");
             log_data_folder_ready(source);
@@ -346,34 +328,36 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "data_folder_resolved",
                 &[("status", "found"), ("source", source)],
             );
-            ok(with_relocate_notice(json!({
+            ok(json!({
                 "status": "found",
                 "rootPath": root_path,
                 "source": source,
+                "switch": switch,
+                "awaiting": upriv_core::waits_for_data_folder(),
                 "fileNotices": file_notices(),
                 "tooNew": too_new(Some(root.root())),
-            })))
+            }))
         }
         Ok(ResolveDataFolder::NeedsSetup { distribution }) => {
             let ended = leave_lost_data_folder();
-            ok(with_relocate_notice(json!({
+            ok(json!({
                 "status": "needs_setup",
                 "distribution": upriv_core::distribution_str(distribution),
                 "ended": ended,
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
-            })))
+            }))
         }
-        Ok(ResolveDataFolder::SelectedFailed { place, reason }) => {
+        Ok(ResolveDataFolder::ChoiceFailed { place, reason }) => {
             let ended = leave_lost_data_folder();
-            ok(with_relocate_notice(json!({
-                "status": "selected_failed",
+            ok(json!({
+                "status": "choice_failed",
                 "choice": place.choice_name(),
                 "reason": reason,
                 "ended": ended,
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
-            })))
+            }))
         }
         Err(error) => fail_loud_data_folder_resolve(error),
     }
@@ -407,7 +391,7 @@ fn leave_no_data_folder() {
     reset_data_folder_ready();
 }
 
-/// The selected choice holds no data folder that answers: the one in use,
+/// The choice to open holds no data folder that answers: the one in use,
 /// if any, is lost, and every vault still open in it ends. Returns the names
 /// of the vaults that ended with it.
 fn leave_lost_data_folder() -> Vec<String> {
@@ -1007,6 +991,19 @@ fn vault_list() -> RpcResponse {
     }
 }
 
+/// The open vaults core ended by itself since the last call, because their
+/// drive went away, came back without something they had written, or gave its
+/// place to another one. The screens ask while a vault is open. With the data
+/// folder itself lost the answer is that failure: the Gate resolves again, and
+/// the resolve names the vaults that ended.
+fn vault_sessions_ended() -> RpcResponse {
+    if let Err(response) = optional_data_folder() {
+        return response;
+    }
+    let vaults = upriv_core::take_ended_vaults();
+    ok(json!({ "vaults": vaults, "fileNotices": file_notices() }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultCreateParams {
@@ -1353,7 +1350,7 @@ pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Val
         "backupFailed": outcome.backup_failed,
         "backupStopped": outcome.backup_stopped,
         "backupFailure": outcome.backup_failure,
-        "backupSwitches": outcome.backup_switches,
+        "backupSwitched": outcome.backup_switched,
         "backupReason": outcome.backup_reason,
         "backupFolder": outcome.backup_folder,
         "backupKept": outcome.backup_kept,
@@ -1690,7 +1687,8 @@ fn rpc_error_log_level(code: &str) -> LogLevel {
         | "import_unpacks_large"
         | "import_archive_invalid"
         | "vault_path_not_found"
-        | "vault_path_exists" => LogLevel::Warn,
+        | "vault_path_exists"
+        | "vault_drive_lost" => LogLevel::Warn,
         _ => LogLevel::Error,
     }
 }
@@ -1803,6 +1801,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             ("vault_store_invalid", Some(path.as_path()))
         }
         upriv_core::UprivError::VaultSessionBroken => ("vault_session_broken", None),
+        upriv_core::UprivError::VaultDriveLost => ("vault_drive_lost", None),
         upriv_core::UprivError::PlainDestinationInvalid { path, .. } => {
             ("plain_destination_invalid", Some(path.as_path()))
         }
@@ -1810,6 +1809,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::PlainNamesUnsupported { .. } => ("plain_names_unsupported", None),
         upriv_core::UprivError::PlainSpaceShort { .. } => ("plain_space_short", None),
         upriv_core::UprivError::PlainFolderUnwritable { .. } => ("plain_folder_unwritable", None),
+        upriv_core::UprivError::PlainFolderLost => ("plain_folder_lost", None),
         upriv_core::UprivError::UnlockedFolderUnset => ("unlocked_folder_unset", None),
         upriv_core::UprivError::UnlockedFolderUnavailable(p) => {
             ("unlocked_folder_unavailable", Some(p.as_path()))
@@ -1892,6 +1892,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::BackupInUse => ("backup_in_use", None),
         upriv_core::UprivError::ExportSpaceShort => ("export_space_short", None),
         upriv_core::UprivError::ExportFileTooLarge => ("export_file_too_large", None),
+        upriv_core::UprivError::PlainExportCleanupFailed => ("plain_export_cleanup_failed", None),
         upriv_core::UprivError::PlainExportRecoveryUnavailable => {
             ("plain_export_recovery_unavailable", None)
         }
@@ -2340,6 +2341,7 @@ mod contract_tests {
         "device_identity_set",
         "device_trees",
         "folder_status",
+        "folder_session",
         "app_settings_get",
         "app_settings_save",
         "data_folder_resolve",
@@ -2347,6 +2349,7 @@ mod contract_tests {
         "data_folder_list",
         "data_folder_apply",
         "data_folder_search",
+        "data_folder_returned",
         "log_list",
         "log_get",
         "log_delete",
@@ -2359,6 +2362,7 @@ mod contract_tests {
         "vault_group_reorder",
         "vault_group_reorder_vaults",
         "vault_list",
+        "vault_sessions_ended",
         "vault_create",
         "vault_open",
         "vault_unlocked_destination",
@@ -2366,7 +2370,7 @@ mod contract_tests {
         "vault_plain_leftover_remove",
         "vault_plain_sync",
         "vault_plain_status",
-        "vault_plain_deletions",
+        "vault_plain_held_answer",
         "vault_plain_send",
         "vault_plain_unsend",
         "plain_record_forget",
@@ -2665,7 +2669,7 @@ mod contract_tests {
             ("backup_write", json!({ "id": "notes" })),
             (
                 "backup_export",
-                json!({ "id": "notes", "keys": ["data/20260101000000-notes.zip"], "destDir": "/media/usb" }),
+                json!({ "id": "notes", "keys": ["data/rotating/20260101000000-notes.zip"], "destDir": "/media/usb" }),
             ),
             ("vault_unlocked_folder_attach", json!({ "id": "notes" })),
             (

@@ -2,24 +2,29 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   accountMarker,
+  addOptional,
   appendRow,
+  choiceLabel,
   deviceName,
-  displayFolderRows,
+  displayChoices,
+  fixedChoiceLabel,
   isPhoneSystem,
-  moveRow,
+  moveChoice,
   otherGroups,
   phoneFolderAddress,
   phoneFolderInput,
   removeDeviceLine,
   removeGroup,
+  removeOptional,
   removeRow,
   restoreGroup,
   restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
-  selectionLabel,
+  unlistedChoice,
   updateRow,
+  type Choice,
   type DeviceGroup,
   type DeviceGroups,
   type DeviceId,
@@ -34,20 +39,22 @@ import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 import { DeviceNameInput } from "./DeviceName";
-import { ListBadge, ListOverline, RowMenu, RowText } from "./parts";
+import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
+import { CARD_PADDING, ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
 import { problemKey } from "./problems";
-import { RowEditor } from "./RowEditor";
+import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
 /**
  * The other devices of a list, one collapsed card each, named by the device
- * and what it selects (desktop `OtherDevices` parity). The card's ⋯ menu
- * renames the device in place and removes it. Opened, a device shows its
- * rows, the one it selects marked, each with its ⋯ menu: Copy path for a
- * computer's folder, and text edits checked against that device's own
- * system. A removed row, and a removed device, stay marked until Save, with
- * Undo; Remove device takes only this list's setting for it, and that
- * device keeps working with the list's default.
+ * and the first choice of its order (desktop `OtherDevices` parity). The
+ * card's ⋯ menu renames the device in place and removes it. Opened, a device
+ * shows its choices in the order it tries them, each with its grip and its ⋯
+ * menu: Edit (its place, and a row's name and path as text, checked against
+ * that device's own system), and Copy path for a computer's folder. A choice its list leaves out waits below them, with
+ * Add to the list. A removed row, and a removed device, stay marked until
+ * Save, with Undo; Remove device takes only this list's setting for it, and
+ * that device keeps working with the list's own order.
  */
 export function OtherDevices<F extends string>({
   policy,
@@ -185,16 +192,18 @@ function OtherDevice<F extends string>({
   const deviceRegistry = useDeviceRegistry();
   const { colors, typography } = useTheme();
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Choice<F> | null>(null);
   const device = { id, system: group.system, kind: policy.kind };
   const rename = useDeviceEditor(device);
   const phone = isPhoneSystem(group.system);
-  const visible = displayFolderRows(saved[id]?.rows ?? [], group.rows);
+  const visible = displayChoices(saved[id], group);
   const name = deviceName(id, group.system, deviceRegistry, t);
-  const summary = t("folder_list.selected_there", {
-    choice: selectionLabel(group.selected, group, t),
-  });
+  const summary =
+    group.order.length > 0
+      ? t("folder_list.first_there", { choice: choiceLabel(group.order[0], group, t) })
+      : t("folder_list.empty_there");
   const problems = rowProblems(saved[id], group, policy);
+  const unlisted = unlistedChoice(group.order, policy);
   const divider = { borderTopColor: colors.outlineVariant };
 
   const deviceItems: DropdownMenuItem[] = [
@@ -220,28 +229,34 @@ function OtherDevice<F extends string>({
     },
   ];
 
-  const rowItems = (row: FolderRow, index: number): DropdownMenuItem[] => [
-    {
-      id: "edit",
-      label: t("folder_list.action.edit"),
-      icon: "pencil",
-      checked: editing === row.number,
-      onSelect: () => setEditing(editing === row.number ? null : row.number),
-    },
-    {
-      id: "up",
-      label: t("folder_list.action.move_up"),
-      icon: "arrow-up",
-      disabled: index === 0,
-      onSelect: () => onChange(moveRow(groups, id, row.number, -1, policy)),
-    },
-    {
-      id: "down",
-      label: t("folder_list.action.move_down"),
-      icon: "arrow-down",
-      disabled: index === group.rows.length - 1,
-      onSelect: () => onChange(moveRow(groups, id, row.number, 1, policy)),
-    },
+  const drag = useRowDrag();
+  const count = group.order.length;
+  const editItem = (choice: Choice<F>): DropdownMenuItem => ({
+    id: "edit",
+    label: t("folder_list.action.edit"),
+    icon: "pencil",
+    checked: editing === choice,
+    onSelect: () => setEditing(editing === choice ? null : choice),
+  });
+  const fixedItems = (choice: Choice<F>): DropdownMenuItem[] => [
+    ...(count > 1 ? [editItem(choice)] : []),
+    ...(choice === policy.optional
+      ? [
+          {
+            id: "stop_using",
+            label: t("folder_list.action.stop_using"),
+            icon: "remove" as const,
+            onSelect: () => {
+              if (editing === choice) setEditing(null);
+              onChange(removeOptional(groups, device, policy));
+            },
+          },
+        ]
+      : []),
+  ];
+
+  const rowItems = (row: FolderRow): DropdownMenuItem[] => [
+    editItem(row.number),
     // A phone's folder is a storage-access address no app can use as text.
     ...(!phone && row.path.trim()
       ? [
@@ -319,8 +334,44 @@ function OtherDevice<F extends string>({
         <View style={[styles.deviceBody, divider]}>
           {visible.length > 0 ? (
             <View style={styles.rows}>
-              {visible.map(({ row, removed }) => {
-                const index = group.rows.findIndex((item) => item.number === row.number);
+              {visible.map(({ choice, row, removed }) => {
+                const place = removed ? null : group.order.indexOf(choice) + 1;
+                const position = drag.position(place, count, (by) =>
+                  onChange(moveChoice(groups, device, choice, by, policy)),
+                );
+                const badge =
+                  markUnsaved &&
+                  place !== null &&
+                  (saved[id]?.order[place - 1] !== choice ||
+                    (row && rowUnsaved(saved[id], row))) ? (
+                    <ListBadge kind="unsaved" />
+                  ) : null;
+                if (!row) {
+                  const title = fixedChoiceLabel(String(choice), t);
+                  const items = fixedItems(choice);
+                  return (
+                    <View
+                      ref={drag.row(place)}
+                      collapsable={false}
+                      key={choice}
+                      style={[
+                        drag.target === place && { borderWidth: 2, borderColor: colors.accent },
+                        styles.row,
+                        { backgroundColor: colors.surfaceContainerHigh },
+                      ]}
+                    >
+                      <View style={styles.top}>
+                        <FolderGrip drag={drag} position={position} />
+                        <PlaceMark place={place} />
+                        <RowText title={title} badges={badge} />
+                        {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
+                      </View>
+                      <Collapse open={editing === choice && count > 1}>
+                        <PositionEditor position={position} />
+                      </Collapse>
+                    </View>
+                  );
+                }
                 const restore = () => onChange(restoreRow(groups, saved, id, row.number, policy));
                 if (removed)
                   return (
@@ -333,6 +384,8 @@ function OtherDevice<F extends string>({
                         { borderColor: colors.outlineVariant },
                       ]}
                     >
+                      <GripRoom count={count} />
+                      <PlaceMark place={place} />
                       <RowText
                         title={rowLabel(row, t)}
                         strikethrough
@@ -352,26 +405,22 @@ function OtherDevice<F extends string>({
                 const shown = shownPath(row.path);
                 return (
                   <View
+                    ref={drag.row(place)}
+                    collapsable={false}
                     key={row.number}
                     style={[
+                      drag.target === place && { borderWidth: 2, borderColor: colors.accent },
                       styles.row,
                       { backgroundColor: colors.surfaceContainerHigh },
                       problem ? { borderWidth: 2, borderColor: colors.vaultStatusRecovery } : null,
                     ]}
                   >
                     <View style={styles.top}>
+                      <FolderGrip drag={drag} position={position} />
+                      <PlaceMark place={place} />
                       <RowText
                         title={rowName}
-                        badges={
-                          <>
-                            {group.selected === row.number ? (
-                              <ListBadge kind="selected_there" />
-                            ) : null}
-                            {markUnsaved && rowUnsaved(saved[id], row) ? (
-                              <ListBadge kind="unsaved" />
-                            ) : null}
-                          </>
-                        }
+                        badges={badge}
                         folder={shown || t("folder_list.row.no_path")}
                       >
                         {accountMarker(group.system, row.path) ? (
@@ -392,10 +441,11 @@ function OtherDevice<F extends string>({
                           </Text>
                         ) : null}
                       </RowText>
-                      <RowMenu name={rowName} items={rowItems(row, index)} />
+                      <RowMenu name={rowName} items={rowItems(row)} />
                     </View>
                     <Collapse open={editing === row.number}>
                       <RowEditor
+                        position={position}
                         name={row.name}
                         onName={(value) =>
                           onChange(updateRow(groups, id, row.number, { name: value }, policy))
@@ -428,6 +478,32 @@ function OtherDevice<F extends string>({
               {t("folder_list.device_no_folders")}
             </Text>
           )}
+          {unlisted ? (
+            <View
+              style={[
+                styles.row,
+                styles.removed,
+                styles.unlisted,
+                { borderColor: colors.outlineVariant },
+              ]}
+            >
+              <View style={styles.top}>
+                <GripRoom count={count} />
+                <PlaceMark place={null} />
+                <RowText
+                  title={fixedChoiceLabel(unlisted, t)}
+                  description={t("folder_list.choice.not_listed")}
+                />
+              </View>
+              <Button
+                label={t("folder_list.action.add_choice")}
+                size="sm"
+                variant="secondary"
+                onPress={() => onChange(addOptional(groups, device, policy))}
+                style={styles.end}
+              />
+            </View>
+          ) : null}
           {phone ? (
             <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
               {t("folder_list.phone_typed_hint")}
@@ -489,9 +565,11 @@ const styles = StyleSheet.create({
   },
   rows: { gap: spacing.sm, paddingBottom: spacing.sm },
   empty: { paddingBottom: spacing.sm },
-  // A row card inside the device's card (desktop `p-2.5`).
-  row: { borderRadius: radii.sm, padding: 10 },
-  top: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  // A row card inside the device's card.
+  row: { borderRadius: radii.sm, padding: CARD_PADDING },
+  top: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  unlisted: { gap: spacing.sm, marginBottom: spacing.sm },
+  end: { alignSelf: "flex-end" },
   footer: {
     flexDirection: "row",
     flexWrap: "wrap",

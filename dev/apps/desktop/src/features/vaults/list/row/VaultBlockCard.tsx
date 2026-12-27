@@ -1,4 +1,4 @@
-import { ElapsedTime } from "@/components/ui";
+import { ElapsedTime, rowMenuEvents } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   vaultDisplayLetters,
@@ -119,6 +119,7 @@ export function VaultBlockCard({
 
   return (
     <article
+      {...rowMenuEvents}
       {...vaultListDropKeyProps(dropKey)}
       className={[
         "vault-row relative z-0 flex min-h-0 min-w-0 w-full flex-col gap-2.5 overflow-visible rounded-xl p-3.5 transition-[opacity,box-shadow,background-color] sm:gap-3 sm:p-4",

@@ -10,18 +10,23 @@
 //! may hold the only copy that opens, so rotation keeps it in `saves/`
 //! instead (`backup::apply_retention`).
 //!
-//! A blob counts as not written since the older zip when its last change on
-//! the disk is [`SETTLED_FOR`] or more before the time that zip's
-//! `upriv-backup.json` holds (`super::backup_meta`): a drive moved
-//! between machines whose clocks or time zones differ, or a FAT drive that
-//! keeps local time, must never turn the vault's own writes into a finding.
-//! A blob written in that window is not checked, and neither is one whose
-//! last change the disk does not report. That time comes from listing the
-//! blob's shard folder, once per folder whatever number of its blobs differ,
-//! so a storage-access folder, where each listing is a call across the
-//! bridge, costs at most one call per shard.
+//! What Upriv already knows of the newest zip counts first: a blob it holds
+//! damaged ([`super::persistence::WrittenZip::damaged`]) and the older one
+//! does not is a finding whenever the bytes differ, however recent its last
+//! change.
+//!
+//! Any other blob counts as not written since the older zip when its last
+//! change on the disk is [`SETTLED_FOR`] or more before the time that zip's
+//! `upriv-backup.json` holds (`super::backup_meta`): a drive moved between
+//! machines whose clocks or time zones differ, or a FAT drive that keeps
+//! local time, must never turn the vault's own writes into a finding. A blob
+//! written in that window is not checked, and neither is one whose last
+//! change the disk does not report. That time comes from listing the blob's
+//! shard folder, once per folder whatever number of its blobs differ, so a
+//! storage-access folder, where each listing is a call across the bridge,
+//! costs at most one call per shard.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -40,7 +45,7 @@ const SETTLED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct LostData {
     /// Bytes that changed though Upriv last wrote the blob well before the
-    /// older backup.
+    /// older backup, or that the newest backup is known to hold damaged.
     pub changed: Vec<String>,
     /// Blobs a file of the newest backup's tree holds data in that are gone.
     pub gone: Vec<String>,
@@ -54,10 +59,16 @@ impl LostData {
 
 /// What the backup `older` holds that the vault lost outside Upriv by the
 /// time `newest` was written from the store at `store_dir`, from one open of
-/// each. `Ok(None)` when `older` reads and holds no backup
+/// each. `damaged` are the blobs `newest` is known to hold damaged and `older`
+/// is not. `Ok(None)` when `older` reads and holds no backup
 /// ([`open_backup`]). A failed comparison must keep the older copy
 /// and its record for the next rotation.
-pub(super) fn lost_since(older: &Path, newest: &Path, store_dir: &Path) -> BackupRead<LostData> {
+pub(super) fn lost_since(
+    older: &Path,
+    newest: &Path,
+    store_dir: &Path,
+    damaged: &HashSet<&str>,
+) -> BackupRead<LostData> {
     let Some(mut old) = open_backup(older)? else {
         return Ok(None);
     };
@@ -80,12 +91,13 @@ pub(super) fn lost_since(older: &Path, newest: &Path, store_dir: &Path) -> Backu
         match after.get(file_id) {
             Some(now) if now == sums => {}
             Some(_) => {
-                let untouched = settled.is_some_and(|settled| {
-                    changed_at
-                        .of(store_dir, file_id)
-                        .is_some_and(|at| at < settled)
-                });
-                if untouched {
+                let lost_here = damaged.contains(file_id.as_str())
+                    || settled.is_some_and(|settled| {
+                        changed_at
+                            .of(store_dir, file_id)
+                            .is_some_and(|at| at < settled)
+                    });
+                if lost_here {
                     lost.changed.push(file_id.clone());
                 }
             }

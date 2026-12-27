@@ -3,37 +3,67 @@ import { Icon } from "@/components/icons";
 import { Button, DropdownMenu, IconButton, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 
-/** A row's card: the accent border when selected, the attention border while it misses a step. */
-export function rowCardClass(checked: boolean, attention: boolean): string {
+/** A choice's card: the accent border while it is the one to use, the attention border while it misses a step. */
+export function rowCardClass(chosen: boolean, attention: boolean): string {
+  // The ring thickens the border and takes no room, so a marked card's text stays in line.
   const border = attention
-    ? "border-2 border-[var(--vault-status-recovery)]"
-    : checked
-      ? "border-2 border-[var(--accent)]"
-      : "border border-outline-variant";
-  return ["rounded-xl bg-surface-container p-2.5 transition-colors sm:p-3", border].join(" ");
+    ? "border-[var(--vault-status-recovery)] ring-1 ring-[var(--vault-status-recovery)]"
+    : chosen
+      ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
+      : "border-outline-variant";
+  return [
+    "scroll-my-2 rounded-xl border bg-surface-container px-2.5 py-2 transition-colors",
+    border,
+  ].join(" ");
 }
 
-/** Where what belongs to a row starts under it: past the radio, under its text. */
-export const ROW_INSET_CLASS = "pl-[1.625rem] sm:pl-7";
+/** A card that is no part of the order: a row Save takes off, a choice not in the list. */
+export const LOOSE_CARD_CLASS =
+  "rounded-xl border border-dashed border-outline-variant bg-surface-container px-2.5 py-2 transition-colors";
 
-type BadgeKind = "in_use" | "default" | "unsaved" | "selected_there" | "removing" | "deleting";
+/** Where a line that belongs to a choice starts under it: under its text, past its place and grip. */
+export function rowInsetClass(count: number): string {
+  return count < 2 ? "pl-7" : "pl-12";
+}
+
+/** A choice's place in the order; an empty mark for one that has none. */
+export function PlaceMark({ place }: { place: number | null }) {
+  const { t } = useTranslation();
+  return (
+    <span
+      className={[
+        "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums",
+        place === null
+          ? "border border-dashed border-outline-variant"
+          : place === 1
+            ? "bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-accent"
+            : "bg-surface-container-highest text-on-surface-variant",
+      ].join(" ")}
+    >
+      {place === null ? null : (
+        <>
+          <span aria-hidden>{place}</span>
+          <span className="sr-only">{t("folder_list.position", { number: place })}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+type BadgeKind = "in_use" | "next_unlock" | "unsaved" | "removing" | "deleting";
 
 const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
   in_use: {
     key: "folder_list.badge.in_use",
     className: "bg-[color-mix(in_srgb,var(--vault-status-open)_20%,transparent)] text-vault-open",
   },
-  default: {
-    key: "modal.settings.badge.default",
-    className: "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-accent",
+  next_unlock: {
+    key: "folder_list.badge.next_unlock",
+    className: "bg-[color-mix(in_srgb,var(--vault-status-open)_20%,transparent)] text-vault-open",
   },
   unsaved: {
     key: "folder_list.badge.unsaved",
     className: "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--accent)]",
-  },
-  selected_there: {
-    key: "folder_list.badge.selected_there",
-    className: "bg-surface-container-highest text-on-surface-variant",
   },
   removing: {
     key: "folder_list.badge.removing",
@@ -46,10 +76,9 @@ const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
 };
 
 /**
- * A word beside a choice's name: In use (the data folder open now), Default
- * (what a device with nothing chosen uses), Not saved (a row a save would
- * write: new, or with another name or path), or Chosen there (another
- * device's selection).
+ * A word beside a choice's name: In use (the saved folder Upriv uses now),
+ * Next unlock (the one the next unlock would use), Not saved (a row a save would
+ * write: new, or with another name or path), or what Save does to it.
  */
 export function ListBadge({ kind }: { kind: BadgeKind }) {
   const { t } = useTranslation();
@@ -122,9 +151,8 @@ export function RowText({
 }
 
 /**
- * A row's actions, behind one ⋯ button at its end: outside the radio, so
- * none of them selects the row. Labelled items, the reason a disabled one
- * waits under it.
+ * A choice's actions, behind one ⋯ button at its end. Labelled items, the
+ * reason a disabled one waits under it.
  */
 export function RowMenu({ name, items }: { name: string; items: DropdownMenuItem[] }) {
   const { t } = useTranslation();
@@ -134,6 +162,7 @@ export function RowMenu({ name, items }: { name: string; items: DropdownMenuItem
       aboveModal
       trigger={
         <IconButton
+          data-row-menu-trigger
           label={t("action.row_options", { name })}
           variant="ghost"
           className="-my-2 -mr-2"
@@ -160,7 +189,7 @@ export function RowConfirm({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-outline-variant pt-3">
+    <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-outline-variant pt-2.5">
       <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-on-surface" role="alert">
         {question}
       </p>

@@ -149,12 +149,16 @@ export interface VaultSettingsConfig {
     enabled: boolean;
     retention: BackupRetention;
     keep_last: number;
-    /** Close skips a zip when vault files match the last backup still on disk. */
+    /**
+     * Close skips a zip when vault files match this device's last backup or
+     * the newest one in the folder in use.
+     */
     skip_unchanged: boolean;
     /**
      * With `skip_unchanged`: files that did not change still get a zip while
-     * no backup in the folder in use holds the vault as it is (the store was
-     * rewritten since, or its last zip is in another folder or gone).
+     * no backup in the folder in use, a close's or a save, holds the vault as
+     * it is (the store was rewritten since, or the zips that hold it are in
+     * another folder or gone).
      */
     keep_current: boolean;
     /** The vault's backup folder list, per device. */

@@ -5,10 +5,12 @@ import { parseFileNotices, type FileNotice } from "../file-notices";
 import { parseTooNewFiles, type TooNewFile } from "../too-new";
 import {
   DATA_FOLDER_LIST,
+  choiceOfName,
   parseChoiceName,
   parseDeviceGroups,
   parseFolderState,
-  parseOneSwitch,
+  parseSkipped,
+  parseSwitch,
 } from "../folder-lists";
 import type {
   AppDistribution,
@@ -20,9 +22,10 @@ import type {
   DataFolderPlainKeptWarning,
   DataFolderSearchResult,
   DataFolderPrivateRoot,
-  DataFolderRelocateNotice,
   DataFolderResolveResult,
   DataFolderResolveSource,
+  DataFolderReturned,
+  DataFolderSwitch,
 } from "./types";
 
 const INVALID_RESPONSE = "invalid_response";
@@ -41,29 +44,24 @@ function parseEnded(value: unknown): string[] {
     : [];
 }
 
+function parseDataFolderSwitch(raw: unknown): DataFolderSwitch | null {
+  const change = parseSwitch(raw);
+  return change && { ...change, last: parseChoiceName((raw as Record<string, unknown>).last) };
+}
+
 function parseSource(value: unknown): DataFolderResolveSource | null {
   return value === "explicit" || value === "default" || value === "row" ? value : null;
 }
 
 /** What every answer of `data_folder_resolve` carries. */
 function answerFields(record: Record<string, unknown>): {
-  relocateNotice?: DataFolderRelocateNotice;
-  relocatePath?: string;
   fileNotices: FileNotice[];
   tooNew: TooNewFile[];
 } {
-  const fileNotices = parseFileNotices(record.fileNotices);
-  const tooNew = parseTooNewFiles(record.tooNew);
-  const notice = record.relocateNotice;
-  const relocatePath = record.relocatePath;
-  if (
-    (notice === "left_behind" || notice === "move_failed") &&
-    typeof relocatePath === "string" &&
-    relocatePath.trim().length > 0
-  ) {
-    return { relocateNotice: notice, relocatePath, fileNotices, tooNew };
-  }
-  return { fileNotices, tooNew };
+  return {
+    fileNotices: parseFileNotices(record.fileNotices),
+    tooNew: parseTooNewFiles(record.tooNew),
+  };
 }
 
 export function parseDataFolderPrivateRoot(value: unknown): DataFolderPrivateRoot | undefined {
@@ -84,7 +82,14 @@ export function parseDataFolderResolve(raw: unknown): DataFolderResolveResult {
     if (typeof record.rootPath !== "string" || !source) {
       throw new RpcError(INVALID_RESPONSE, "data_folder_resolve: invalid found", raw);
     }
-    return { status: "found", rootPath: record.rootPath, source, ...answer };
+    return {
+      status: "found",
+      rootPath: record.rootPath,
+      source,
+      switch: parseDataFolderSwitch(record.switch),
+      awaiting: record.awaiting === true,
+      ...answer,
+    };
   }
   if (record.status === "needs_setup") {
     if (!isAppDistribution(record.distribution)) {
@@ -97,13 +102,13 @@ export function parseDataFolderResolve(raw: unknown): DataFolderResolveResult {
       ...answer,
     };
   }
-  if (record.status === "selected_failed") {
+  if (record.status === "choice_failed") {
     const choice = parseChoiceName(record.choice);
     if (!choice) {
       throw new RpcError(INVALID_RESPONSE, "data_folder_resolve: invalid choice", raw);
     }
     return {
-      status: "selected_failed",
+      status: "choice_failed",
       choice,
       reason: parseFolderState(record.reason),
       ended: parseEnded(record.ended),
@@ -117,8 +122,11 @@ export function parseDataFolderResolve(raw: unknown): DataFolderResolveResult {
 export function parseDataFolderList(raw: unknown): DataFolderListView {
   const record = asRecord(raw, "data_folder_list");
   const list = asRecord(record.list ?? {}, "data_folder_list list");
+  const inUse = parseChoiceName(record.inUse);
   return {
     groups: parseDeviceGroups(list.devices, DATA_FOLDER_LIST),
+    inUse: inUse && choiceOfName(inUse, DATA_FOLDER_LIST),
+    sessionOnly: record.sessionOnly === true,
     defaultFolder: typeof record.defaultFolder === "string" ? record.defaultFolder : null,
     explicit: typeof record.explicit === "string" ? record.explicit : null,
   };
@@ -154,6 +162,7 @@ export function parseDataFolderApplied(raw: unknown): DataFolderApplied {
     rootPath: record.rootPath,
     source,
     switched: record.switched === true,
+    firstAway: parseSkipped(record.firstAway),
     ...(privateRoot ? { privateRoot } : {}),
     ended: parseEnded(record.ended),
   };
@@ -163,10 +172,16 @@ export function parseDataFolderApplied(raw: unknown): DataFolderApplied {
 export function parseDataFolderSearch(raw: unknown): DataFolderSearchResult {
   const record = asRecord(raw, "data_folder_search");
   return {
-    found: record.found === true,
-    switch: parseOneSwitch(record.switch),
+    found: parseChoiceName(record.found),
+    switch: parseDataFolderSwitch(record.switch),
     ended: parseEnded(record.ended),
   };
+}
+
+/** Parse `data_folder_returned`. */
+export function parseDataFolderReturned(raw: unknown): DataFolderReturned {
+  const record = asRecord(raw, "data_folder_returned");
+  return { choice: parseChoiceName(record.choice), waiting: record.waiting === true };
 }
 
 const PLAIN_KEPT_REASONS = new Set<DataFolderPlainKeptReason>([

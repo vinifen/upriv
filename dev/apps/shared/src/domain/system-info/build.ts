@@ -4,11 +4,11 @@ import { deviceName, deviceSystemI18nKey, isPhoneSystem } from "../device";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
-  DATA_FOLDER_LIST,
+  choiceLabel,
+  firstHere,
   folderShownName,
-  selectionHere,
-  selectionLabel,
   type DeviceGroups,
+  type FolderListPolicy,
 } from "../folder-lists";
 import { dataFolderShownPath, dataFolderOpenPath, type AppDistribution } from "../data-folder";
 import {
@@ -108,6 +108,11 @@ export function buildSystemInfoSections(
   const here = device?.id ?? null;
   const groupHere = <F extends string>(groups: DeviceGroups<F>) =>
     here ? groups[here] : undefined;
+  /** The first choice of a list on this device: what Upriv uses while it works. */
+  const firstLabel = <F extends string>(groups: DeviceGroups<F>, policy: FolderListPolicy<F>) => {
+    const first = firstHere(groups, here, policy);
+    return first === null ? emptyDash(null) : choiceLabel(first, groupHere(groups), t);
+  };
   /** A row that needs `ready` read first: loading until then. */
   const once = (ready: boolean, id: string, label: string, value: () => string): InfoField =>
     ready ? { id, label, value: value() } : loadingField(id, label);
@@ -122,11 +127,9 @@ export function buildSystemInfoSections(
           value:
             found?.source === "explicit"
               ? t("modal.info.value.data_folder_source.explicit")
-              : selectionLabel(
-                  selectionHere(dataFolderList.groups, here, DATA_FOLDER_LIST),
-                  groupHere(dataFolderList.groups),
-                  t,
-                ),
+              : dataFolderList.inUse === null
+                ? emptyDash(null)
+                : choiceLabel(dataFolderList.inUse, groupHere(dataFolderList.groups), t),
         }
       : loadingField("data_folder_in_use", dataFolderInUseLabel);
   const rowsHereLabel = t("modal.info.field.rows_here");
@@ -479,14 +482,9 @@ export function buildSystemInfoSections(
       fields: [
         once(
           device !== null,
-          "unlocked_folder_in_use",
-          t("modal.info.field.unlocked_folder_in_use"),
-          () =>
-            selectionLabel(
-              selectionHere(unlockedFolders.devices, here, APP_UNLOCKED_LIST),
-              groupHere(unlockedFolders.devices),
-              t,
-            ),
+          "unlocked_folder_first",
+          t("modal.info.field.unlocked_folder_first"),
+          () => firstLabel(unlockedFolders.devices, APP_UNLOCKED_LIST),
         ),
         // A phone mounts no encrypted vault's folder, so it has no row.
         ...(device && isPhoneSystem(device.system)
@@ -500,14 +498,9 @@ export function buildSystemInfoSections(
             ]),
         once(
           device !== null,
-          "backup_folder_in_use",
-          t("modal.info.field.backup_folder_in_use"),
-          () =>
-            selectionLabel(
-              selectionHere(backups.devices, here, APP_BACKUP_LIST),
-              groupHere(backups.devices),
-              t,
-            ),
+          "backup_folder_first",
+          t("modal.info.field.backup_folder_first"),
+          () => firstLabel(backups.devices, APP_BACKUP_LIST),
         ),
         {
           id: "last_opened_vault",

@@ -7,25 +7,21 @@
 //! `{data folder}/upriv-unlocked/{vault name}` for Beside the data folder.
 //! Each `upriv-unlocked` holds a folder ID file, written the first time Upriv
 //! uses it and never rewritten: it proves that a plain-text record's folder
-//! is the same folder on the same drive.
+//! is the same folder on the same drive, and it finds a row's folder again
+//! when its drive has another letter or mount point.
 
 use crate::host_fs::HostFsQuery;
-use std::io::{ErrorKind, Read, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::chain::{ChoiceName, Level, ListName, Switch};
-use super::model::{DeviceGroups, FixedChoice, Row, Selection};
+use super::chain::ChoiceName;
+use super::folder_id::{ensure_folder_id, IdFile};
+use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
 use super::path_rules::{ListKind, UNLOCKED_CONTAINER};
 use crate::device::ThisDevice;
 use crate::error::{Result, UprivError};
-use crate::folder_probe::FolderState;
-
-/// The folder ID file inside each `upriv-unlocked`.
-pub const UNLOCKED_ID_FILE: &str = ".upriv-unlocked-id";
-/// Hex characters of a folder ID: 16 random bytes.
-const UNLOCKED_ID_LEN: usize = 32;
 
 /// The app list's fixed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,8 +33,12 @@ pub enum AppUnlockedChoice {
 impl FixedChoice for AppUnlockedChoice {
     const LIST: ListKind = ListKind::Unlocked;
     const ALL: &'static [Self] = &[Self::BesideDataFolder];
-    const DEFAULT: Selection<Self> = Selection::Nothing;
-    const ALLOWS_NOTHING: bool = true;
+
+    /// Upriv puts no vault's files beside the data folder until the person
+    /// chooses it.
+    fn optional(self) -> bool {
+        true
+    }
 
     fn as_str(self) -> &'static str {
         "beside_data_folder"
@@ -55,8 +55,6 @@ pub enum VaultUnlockedChoice {
 impl FixedChoice for VaultUnlockedChoice {
     const LIST: ListKind = ListKind::Unlocked;
     const ALL: &'static [Self] = &[Self::Inherit];
-    const DEFAULT: Selection<Self> = Selection::Fixed(Self::Inherit);
-    const ALLOWS_NOTHING: bool = false;
 
     fn as_str(self) -> &'static str {
         "inherit"
@@ -129,28 +127,89 @@ pub fn encrypted_folder_on(app: &AppUnlockedFolders, vault: &VaultUnlockedFolder
     }
 }
 
-/// Where a vault's unlocked folder is on this device.
+/// A row in use as an unlocked folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UnlockedPlace {
-    /// Beside the data folder.
-    Beside,
-    AppRow(Row, Option<uuid::Uuid>),
-    VaultRow(Row, Option<uuid::Uuid>),
+pub struct UnlockedRow {
+    pub row: Row,
+    /// The lifetime of the row's device group, which a sealed approval is
+    /// bound to.
+    pub membership: Option<uuid::Uuid>,
+    /// Where its `upriv-unlocked` is now, when its drive has another letter
+    /// or mount point than its path.
+    pub found: Option<PathBuf>,
 }
 
-impl UnlockedPlace {
-    /// `upriv-unlocked` in the place's folder, or the row itself when it
+impl UnlockedRow {
+    pub fn new(row: Row, membership: Option<uuid::Uuid>) -> Self {
+        Self {
+            row,
+            membership,
+            found: None,
+        }
+    }
+
+    /// `upriv-unlocked` in the row's folder, or the row itself when it
     /// already is one.
-    pub fn container(&self, data_folder: &Path) -> PathBuf {
-        let base = match self {
-            Self::Beside => return data_folder.join(UNLOCKED_CONTAINER),
-            Self::AppRow(row, _) | Self::VaultRow(row, _) => super::row_folder(&row.path),
-        };
+    fn saved_container(&self) -> PathBuf {
+        let base = super::row_folder(&self.row.path);
         if super::names_folder(&base, UNLOCKED_CONTAINER) {
             base
         } else {
             base.join(UNLOCKED_CONTAINER)
         }
+    }
+}
+
+/// Where a vault's unlocked folder is on this device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlockedPlace {
+    /// Beside the data folder.
+    Beside,
+    AppRow(UnlockedRow),
+    VaultRow(UnlockedRow),
+}
+
+impl UnlockedPlace {
+    fn unlocked_row(&self) -> Option<&UnlockedRow> {
+        match self {
+            Self::Beside => None,
+            Self::AppRow(row) | Self::VaultRow(row) => Some(row),
+        }
+    }
+
+    pub fn listed(&self) -> Option<ListedRow<'_>> {
+        match self {
+            Self::Beside => None,
+            Self::AppRow(row) => Some(ListedRow::App(&row.row)),
+            Self::VaultRow(row) => Some(ListedRow::Vault(&row.row)),
+        }
+    }
+
+    pub fn row(&self) -> Option<&Row> {
+        self.listed().map(ListedRow::row)
+    }
+
+    /// `upriv-unlocked` in the place's folder, where it is now.
+    pub fn container(&self, data_folder: &Path) -> PathBuf {
+        self.unlocked_row().map_or_else(
+            || data_folder.join(UNLOCKED_CONTAINER),
+            |row| row.found.clone().unwrap_or_else(|| row.saved_container()),
+        )
+    }
+
+    /// This place with its `upriv-unlocked` found at `container`.
+    pub(crate) fn found_at(&self, container: PathBuf) -> Self {
+        let mut place = self.clone();
+        match &mut place {
+            Self::Beside => {}
+            Self::AppRow(row) | Self::VaultRow(row) => row.found = Some(container),
+        }
+        place
+    }
+
+    /// Where its `upriv-unlocked` was found, when that is not at its path.
+    pub(crate) fn found(&self) -> Option<&Path> {
+        self.unlocked_row()?.found.as_deref()
     }
 
     /// The folder `container` sits in: it must exist, since a drive that is
@@ -168,165 +227,80 @@ impl UnlockedPlace {
             .join(crate::paths::sanitize_display_leaf(display_name))
     }
 
-    /// The row's path as its list stores it, for checking it against the rules.
-    pub fn row_path(&self) -> Option<&str> {
-        match self {
-            Self::Beside => None,
-            Self::AppRow(row, _) | Self::VaultRow(row, _) => Some(row.path.as_str()),
-        }
-    }
-
     pub fn in_data_folder(&self) -> bool {
         matches!(self, Self::Beside)
     }
-}
 
-fn app_selected(app: &AppUnlockedFolders, device: &ThisDevice) -> Option<UnlockedPlace> {
-    match app.devices.selection_here(device) {
-        Selection::Row(number) => app
-            .devices
-            .row_here(device, number)
-            .filter(|r| r.usable(device, ListKind::Unlocked))
-            .cloned()
-            .map(|row| {
-                UnlockedPlace::AppRow(row, app.devices.here(device).and_then(|g| g.membership))
-            }),
-        Selection::Fixed(AppUnlockedChoice::BesideDataFolder) => Some(UnlockedPlace::Beside),
-        Selection::Nothing => None,
+    /// Names the choice across the app's list and a vault's
+    /// ([`ListedRow::key`]).
+    pub fn key(&self) -> String {
+        self.listed().map_or_else(
+            || AppUnlockedChoice::BesideDataFolder.as_str().to_string(),
+            ListedRow::key,
+        )
+    }
+
+    /// The choice as the UI names it.
+    pub fn choice_name(&self) -> ChoiceName {
+        self.row().map_or(
+            ChoiceName::Fixed {
+                choice: AppUnlockedChoice::BesideDataFolder.as_str(),
+            },
+            ChoiceName::of_row,
+        )
     }
 }
 
-/// The unlocked folder this device's selection names for a vault, or `None`
-/// when nothing is selected.
-pub fn selected_place(
-    app: &AppUnlockedFolders,
-    vault: &VaultUnlockedFolder,
-    device: &ThisDevice,
-) -> Option<UnlockedPlace> {
-    match vault.devices.selection_here(device) {
-        Selection::Row(number) => vault
-            .devices
-            .row_here(device, number)
-            .filter(|r| r.usable(device, ListKind::Unlocked))
-            .cloned()
-            .map(|row| {
-                UnlockedPlace::VaultRow(row, vault.devices.here(device).and_then(|g| g.membership))
-            }),
-        Selection::Fixed(VaultUnlockedChoice::Inherit) | Selection::Nothing => {
-            app_selected(app, device)
-        }
-    }
-}
-
-/// The order failover tries for a vault: its own rows, then the app's
-/// selection, then the app's rows. Beside the data folder is in it only as
-/// the app's selection: failover never picks it for the app.
+/// The unlocked folders of a vault on this device, first to last, each once:
+/// the vault's own order, with the app's in the place of As System settings.
+/// Empty when neither list names a folder.
 pub fn chain(
     app: &AppUnlockedFolders,
     vault: &VaultUnlockedFolder,
     device: &ThisDevice,
 ) -> Vec<UnlockedPlace> {
-    let mut chain: Vec<UnlockedPlace> = vault
-        .devices
-        .rows_here(device)
-        .iter()
-        .filter(|r| r.usable(device, ListKind::Unlocked))
-        .cloned()
-        .map(|row| {
-            UnlockedPlace::VaultRow(row, vault.devices.here(device).and_then(|g| g.membership))
-        })
-        .collect();
-    chain.extend(app_selected(app, device));
-    for row in app
-        .devices
-        .rows_here(device)
-        .iter()
-        .filter(|r| r.usable(device, ListKind::Unlocked))
-    {
-        let place = UnlockedPlace::AppRow(
-            row.clone(),
-            app.devices.here(device).and_then(|g| g.membership),
-        );
-        if !chain.contains(&place) {
-            chain.push(place);
+    let mut chain = Vec::new();
+    for choice in vault.devices.order_here(device) {
+        match choice {
+            Choice::Row(number) => {
+                let row = row_here(&vault.devices, device, number);
+                chain.extend(row.map(UnlockedPlace::VaultRow));
+            }
+            Choice::Fixed(VaultUnlockedChoice::Inherit) => {
+                for choice in app.devices.order_here(device) {
+                    match choice {
+                        Choice::Row(number) => {
+                            let row = row_here(&app.devices, device, number);
+                            chain.extend(row.map(UnlockedPlace::AppRow));
+                        }
+                        Choice::Fixed(AppUnlockedChoice::BesideDataFolder) => {
+                            chain.push(UnlockedPlace::Beside);
+                        }
+                    }
+                }
+            }
         }
     }
     chain
 }
 
-/// The selections that taking `place` changes on this device: the vault's
-/// whenever it differs, and the app's when `place` is another app row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct UnlockedSelections {
-    pub vault: Option<Selection<VaultUnlockedChoice>>,
-    pub app: Option<Selection<AppUnlockedChoice>>,
-}
-
-pub fn selections_taking(
-    app: &AppUnlockedFolders,
-    vault: &VaultUnlockedFolder,
+fn row_here<F: FixedChoice>(
+    groups: &DeviceGroups<F>,
     device: &ThisDevice,
-    place: &UnlockedPlace,
-) -> UnlockedSelections {
-    let (vault_to, app_to) = match place {
-        UnlockedPlace::VaultRow(row, _) => (Selection::Row(row.number), None),
-        UnlockedPlace::AppRow(row, _) => (
-            Selection::Fixed(VaultUnlockedChoice::Inherit),
-            Some(Selection::Row(row.number)),
-        ),
-        UnlockedPlace::Beside => (Selection::Fixed(VaultUnlockedChoice::Inherit), None),
-    };
-    UnlockedSelections {
-        vault: (vault.devices.selection_here(device) != vault_to).then_some(vault_to),
-        app: app_to.filter(|to| app.devices.selection_here(device) != *to),
-    }
+    number: u32,
+) -> Option<UnlockedRow> {
+    let group = groups.here(device)?;
+    Some(UnlockedRow::new(
+        group.row(number)?.clone(),
+        group.membership,
+    ))
 }
 
-/// The switches `taking` records, named from the lists as they were.
-pub fn switches(
-    app: &AppUnlockedFolders,
-    vault: &VaultUnlockedFolder,
-    device: &ThisDevice,
-    vault_id: &str,
-    taking: UnlockedSelections,
-    reason: FolderState,
-) -> Vec<Switch> {
-    let mut out = Vec::new();
-    if let Some(to) = taking.vault {
-        out.push(Switch {
-            list: ListName::UnlockedFolder,
-            level: Level::Vault,
-            vault: Some(vault_id.to_string()),
-            from: vault
-                .devices
-                .choice_name(device, vault.devices.selection_here(device)),
-            to: vault.devices.choice_name(device, to),
-            reason,
-            saved: false,
-        });
-    }
-    if let Some(to) = taking.app {
-        out.push(Switch {
-            list: ListName::UnlockedFolder,
-            level: Level::App,
-            vault: None,
-            from: app
-                .devices
-                .choice_name(device, app.devices.selection_here(device)),
-            to: app.devices.choice_name(device, to),
-            reason,
-            saved: false,
-        });
-    }
-    out
-}
-
-/// What a vault's own unlocked folder settings name as its folder on this
-/// device, for the Info window: `Inherit` follows the app's.
+/// The first choice of a vault's own list on this device, for its Info
+/// window: `inherit` follows the app's.
 pub fn vault_choice_name(vault: &VaultUnlockedFolder, device: &ThisDevice) -> ChoiceName {
-    vault
-        .devices
-        .choice_name(device, vault.devices.selection_here(device))
+    let first = vault.devices.order_here(device)[0];
+    vault.devices.choice_name(device, first)
 }
 
 /// The folders a fixed choice of the app list names here: a row may not
@@ -343,9 +317,7 @@ pub fn app_fixed_folders(data_folder: &Path) -> Vec<String> {
 
 /// Make `container` when it is missing, owner-only, with its folder ID file,
 /// and return that ID. The folder that holds it must exist: a drive that is
-/// not there is never made. An ID already there is never rewritten. A file
-/// that holds no ID (a crash between its creation and its write) is replaced:
-/// no record can name it, so a new ID breaks no proof.
+/// not there is never made.
 pub fn ensure_container(container: &Path) -> Result<String> {
     let Some(base) = container.parent() else {
         return Err(UprivError::UnlockedFolderUnavailable(
@@ -362,97 +334,12 @@ pub fn ensure_container(container: &Path) -> Result<String> {
         Err(error) if error.kind() == ErrorKind::AlreadyExists && container.host_is_dir() => {}
         Err(error) => return Err(error.into()),
     }
-    match container_id(container) {
-        Ok(Some(id)) => return Ok(id),
-        Ok(None) => {}
-        Err(UprivError::Io(error)) if error.kind() == ErrorKind::InvalidData => {
-            crate::host_fs::remove_file(container.join(UNLOCKED_ID_FILE))?;
-        }
-        Err(error) => return Err(error),
-    }
-    let id = format!("{:032x}", rand::random::<u128>());
-    match write_new(&container.join(UNLOCKED_ID_FILE), id.as_bytes()) {
-        Ok(()) => Ok(id),
-        // Another writer made it first: that ID stands.
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => container_id(container)?
-            .ok_or_else(|| std::io::Error::from(ErrorKind::InvalidData).into()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = crate::host_fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(bytes)?;
-    match file.sync_all() {
-        Err(error) if !crate::folder_probe::flush_is_unsupported(&error) => Err(error),
-        _ => Ok(()),
-    }
-}
-
-/// The ID in `container`'s folder ID file: `Ok(None)` when the folder
-/// answers and holds none. An ID file Upriv did not write is an error, so it
-/// never proves anything.
-pub fn container_id(container: &Path) -> Result<Option<String>> {
-    let mut file = match crate::host_fs::File::open(container.join(UNLOCKED_ID_FILE)) {
-        Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound && container.host_is_dir() => {
-            return Ok(None)
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let mut text = String::new();
-    Read::by_ref(&mut file)
-        .take(UNLOCKED_ID_LEN as u64 + 2)
-        .read_to_string(&mut text)?;
-    let id = text.trim();
-    let valid = id.len() == UNLOCKED_ID_LEN
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-    if !valid {
-        return Err(
-            std::io::Error::new(ErrorKind::InvalidData, "folder ID file is not Upriv's").into(),
-        );
-    }
-    Ok(Some(id.to_string()))
-}
-
-/// Remove `container` when it holds nothing but its folder ID file. True
-/// when it is gone afterwards. When something came in meanwhile and the
-/// folder stays, its ID goes back, so the records naming it still prove.
-pub fn remove_container_if_empty(container: &Path) -> bool {
-    let Ok(entries) = crate::host_fs::read_dir(container) else {
-        return !container.host_exists();
-    };
-    let mut only_id = true;
-    for entry in entries {
-        match entry {
-            Ok(entry) if entry.file_name() == UNLOCKED_ID_FILE => {}
-            _ => {
-                only_id = false;
-                break;
-            }
-        }
-    }
-    if !only_id {
-        return false;
-    }
-    let id = container_id(container).ok().flatten();
-    let _ = crate::host_fs::remove_file(container.join(UNLOCKED_ID_FILE));
-    if crate::host_fs::remove_dir(container).is_ok() {
-        return true;
-    }
-    if let Some(id) = id {
-        let _ = write_new(&container.join(UNLOCKED_ID_FILE), id.as_bytes());
-    }
-    false
+    ensure_folder_id(container, IdFile::Unlocked)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::folder_id::folder_id;
     use super::*;
     use crate::folder_list::model::tests::device;
     use crate::folder_list::model::DeviceGroup;
@@ -462,143 +349,104 @@ mod tests {
             number,
             name: String::new(),
             path: path.into(),
+            id: None,
         }
+    }
+
+    fn app_row(number: u32, path: &str) -> UnlockedPlace {
+        UnlockedPlace::AppRow(UnlockedRow::new(row(number, path), None))
+    }
+
+    fn group<F: FixedChoice>(
+        here: &ThisDevice,
+        rows: Vec<Row>,
+        order: Vec<Choice<F>>,
+    ) -> DeviceGroups<F> {
+        let mut groups = DeviceGroups::default();
+        groups.0.insert(
+            here.id.clone().unwrap(),
+            DeviceGroup {
+                rows,
+                order,
+                next_number: 9,
+                membership: None,
+                ..DeviceGroup::for_device(here)
+            },
+        );
+        groups
     }
 
     fn app_with(
         here: &ThisDevice,
         rows: Vec<Row>,
-        selected: Selection<AppUnlockedChoice>,
+        order: Vec<Choice<AppUnlockedChoice>>,
     ) -> AppUnlockedFolders {
-        let mut app = AppUnlockedFolders::default();
-        app.devices.0.insert(
-            here.id.clone().unwrap(),
-            DeviceGroup {
-                rows,
-                selected,
-                next_number: 9,
-                membership: None,
-                ..DeviceGroup::for_device(here)
-            },
-        );
-        app
+        AppUnlockedFolders {
+            devices: group(here, rows, order),
+            ..AppUnlockedFolders::default()
+        }
     }
 
     fn vault_with(
         here: &ThisDevice,
         rows: Vec<Row>,
-        selected: Selection<VaultUnlockedChoice>,
+        order: Vec<Choice<VaultUnlockedChoice>>,
     ) -> VaultUnlockedFolder {
-        let mut vault = VaultUnlockedFolder::default();
-        vault.devices.0.insert(
-            here.id.clone().unwrap(),
-            DeviceGroup {
-                rows,
-                selected,
-                next_number: 9,
-                membership: None,
-                ..DeviceGroup::for_device(here)
-            },
-        );
-        vault
+        VaultUnlockedFolder {
+            devices: group(here, rows, order),
+            ..VaultUnlockedFolder::default()
+        }
     }
 
+    const BESIDE: Choice<AppUnlockedChoice> = Choice::Fixed(AppUnlockedChoice::BesideDataFolder);
+    const INHERIT: Choice<VaultUnlockedChoice> = Choice::Fixed(VaultUnlockedChoice::Inherit);
+
     #[test]
-    fn a_device_with_no_group_has_nothing_selected() {
+    fn a_device_with_no_group_has_no_folder() {
         let here = device(b"desk");
-        let app = AppUnlockedFolders::default();
         let vault = VaultUnlockedFolder::default();
-        assert_eq!(selected_place(&app, &vault, &here), None);
-        assert!(chain(&app, &vault, &here).is_empty());
-    }
-
-    #[test]
-    fn a_vault_that_uses_the_apps_follows_the_app_selection() {
-        let here = device(b"desk");
-        let app = app_with(
-            &here,
-            vec![row(1, "/mnt/a")],
-            Selection::Fixed(AppUnlockedChoice::BesideDataFolder),
-        );
-        let vault = VaultUnlockedFolder::default();
+        assert!(chain(&AppUnlockedFolders::default(), &vault, &here).is_empty());
         assert_eq!(
-            selected_place(&app, &vault, &here),
-            Some(UnlockedPlace::Beside)
-        );
-        let app = app_with(&here, vec![row(1, "/mnt/a")], Selection::Row(1));
-        assert_eq!(
-            selected_place(&app, &vault, &here),
-            Some(UnlockedPlace::AppRow(row(1, "/mnt/a"), None))
+            vault_choice_name(&vault, &here),
+            ChoiceName::Fixed { choice: "inherit" }
         );
     }
 
     #[test]
-    fn the_chain_is_vault_rows_then_the_app_selection_then_app_rows() {
+    fn the_chain_is_the_vaults_order_with_the_apps_where_it_uses_them() {
         let here = device(b"desk");
         let app = app_with(
             &here,
             vec![row(1, "/mnt/a"), row(2, "/mnt/b")],
-            Selection::Row(2),
+            vec![Choice::Row(2), BESIDE, Choice::Row(1)],
         );
-        let vault = vault_with(&here, vec![row(1, "/mnt/v")], Selection::Row(1));
         assert_eq!(
-            chain(&app, &vault, &here),
-            vec![
-                UnlockedPlace::VaultRow(row(1, "/mnt/v"), None),
-                UnlockedPlace::AppRow(row(2, "/mnt/b"), None),
-                UnlockedPlace::AppRow(row(1, "/mnt/a"), None),
+            chain(&app, &VaultUnlockedFolder::default(), &here),
+            [
+                app_row(2, "/mnt/b"),
+                UnlockedPlace::Beside,
+                app_row(1, "/mnt/a"),
             ]
         );
+        let own = UnlockedPlace::VaultRow(UnlockedRow::new(row(1, "/mnt/v"), None));
+        for (order, first) in [
+            (vec![Choice::Row(1), INHERIT], own.clone()),
+            (vec![INHERIT, Choice::Row(1)], app_row(2, "/mnt/b")),
+        ] {
+            let vault = vault_with(&here, vec![row(1, "/mnt/v")], order);
+            let chain = chain(&app, &vault, &here);
+            assert_eq!(chain.len(), 4);
+            assert_eq!(chain[0], first);
+            assert!(chain.contains(&own));
+        }
     }
 
     #[test]
-    fn failover_never_picks_beside_for_the_app() {
+    fn beside_the_data_folder_is_used_only_when_the_list_names_it() {
         let here = device(b"desk");
-        let app = app_with(&here, vec![row(1, "/mnt/a")], Selection::Row(1));
-        let vault = VaultUnlockedFolder::default();
-        assert!(!chain(&app, &vault, &here).contains(&UnlockedPlace::Beside));
-    }
-
-    #[test]
-    fn taking_an_app_row_sets_the_vault_to_the_apps_and_moves_the_app() {
-        let here = device(b"desk");
-        let app = app_with(
-            &here,
-            vec![row(1, "/mnt/a"), row(2, "/mnt/b")],
-            Selection::Row(1),
-        );
-        let vault = vault_with(&here, vec![row(1, "/mnt/v")], Selection::Row(1));
-        let taking = selections_taking(
-            &app,
-            &vault,
-            &here,
-            &UnlockedPlace::AppRow(row(2, "/mnt/b"), None),
-        );
-        assert_eq!(
-            taking,
-            UnlockedSelections {
-                vault: Some(Selection::Fixed(VaultUnlockedChoice::Inherit)),
-                app: Some(Selection::Row(2)),
-            }
-        );
-        let switched = switches(&app, &vault, &here, "notes", taking, FolderState::Missing);
-        assert_eq!(switched.len(), 2);
-        assert_eq!(switched[0].level, Level::Vault);
-        assert_eq!(
-            switched[1].to,
-            ChoiceName::Row {
-                number: 2,
-                name: String::new()
-            }
-        );
-
-        let same = selections_taking(
-            &app,
-            &vault,
-            &here,
-            &UnlockedPlace::VaultRow(row(1, "/mnt/v"), None),
-        );
-        assert_eq!(same, UnlockedSelections::default());
+        let app = app_with(&here, vec![row(1, "/mnt/a")], vec![Choice::Row(1)]);
+        let chain = chain(&app, &VaultUnlockedFolder::default(), &here);
+        assert_eq!(chain, [app_row(1, "/mnt/a")]);
     }
 
     #[test]
@@ -622,25 +470,28 @@ mod tests {
             UnlockedPlace::Beside.vault_folder(data, "My Notes"),
             PathBuf::from("/data/upriv-unlocked/My Notes")
         );
+        let place = app_row(1, "/mnt/ssd");
         assert_eq!(
-            UnlockedPlace::AppRow(row(1, "/mnt/ssd"), None).vault_folder(data, "Notes"),
+            place.vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
+        assert_eq!(place.base(data), PathBuf::from("/mnt/ssd"));
         assert_eq!(
-            UnlockedPlace::VaultRow(row(1, "/mnt/ssd/upriv-unlocked"), None)
-                .vault_folder(data, "Notes"),
+            app_row(1, "/mnt/ssd/upriv-unlocked").vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
+        let moved = place.found_at("/mnt/other/upriv-unlocked".into());
         assert_eq!(
-            UnlockedPlace::AppRow(row(1, "/mnt/ssd"), None).base(data),
-            PathBuf::from("/mnt/ssd")
+            moved.vault_folder(data, "Notes"),
+            PathBuf::from("/mnt/other/upriv-unlocked/Notes")
         );
+        assert_eq!(moved.key(), "app-1");
     }
 
     #[test]
     fn the_lists_round_trip_and_leave_defaults_out() {
         let here = device(b"desk");
-        let app = app_with(&here, vec![row(1, "/mnt/a")], Selection::Row(1));
+        let app = app_with(&here, vec![row(1, "/mnt/a")], vec![Choice::Row(1)]);
         let text = toml::to_string(&app).unwrap();
         let back: AppUnlockedFolders = toml::from_str(&text).unwrap();
         assert_eq!(back, app);
@@ -653,13 +504,12 @@ mod tests {
     }
 
     #[test]
-    fn a_container_is_made_once_with_an_id_that_is_never_rewritten() {
+    fn a_container_is_made_once_with_its_id() {
         let tmp = tempfile::tempdir().unwrap();
         let container = tmp.path().join(UNLOCKED_CONTAINER);
         let id = ensure_container(&container).unwrap();
-        assert_eq!(id.len(), UNLOCKED_ID_LEN);
         assert_eq!(ensure_container(&container).unwrap(), id);
-        assert_eq!(container_id(&container).unwrap(), Some(id));
+        assert_eq!(folder_id(&container, IdFile::Unlocked).unwrap(), Some(id));
 
         let unplugged = tmp.path().join("gone").join(UNLOCKED_CONTAINER);
         assert!(ensure_container(&unplugged).is_err());
@@ -675,63 +525,5 @@ mod tests {
         ensure_container(&container).unwrap();
         let mode = std::fs::metadata(&container).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
-    }
-
-    #[test]
-    fn a_container_goes_only_when_it_holds_nothing_but_its_id() {
-        let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        ensure_container(&container).unwrap();
-        std::fs::create_dir(container.join("Notes")).unwrap();
-        assert!(!remove_container_if_empty(&container));
-        assert!(container.join(UNLOCKED_ID_FILE).exists());
-        std::fs::remove_dir(container.join("Notes")).unwrap();
-        assert!(remove_container_if_empty(&container));
-        assert!(!container.exists());
-        assert!(tmp.path().exists());
-    }
-
-    #[test]
-    fn a_file_that_holds_no_id_is_replaced_by_a_new_id() {
-        let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        std::fs::create_dir(&container).unwrap();
-        // A crash between the file's creation and its write.
-        std::fs::write(container.join(UNLOCKED_ID_FILE), b"").unwrap();
-        let id = ensure_container(&container).unwrap();
-        assert_eq!(id.len(), UNLOCKED_ID_LEN);
-        assert_eq!(container_id(&container).unwrap(), Some(id.clone()));
-        assert_eq!(ensure_container(&container).unwrap(), id);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_container_that_cannot_go_keeps_its_id() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let base = tmp.path().join("row");
-        std::fs::create_dir(&base).unwrap();
-        let container = base.join(UNLOCKED_CONTAINER);
-        let id = ensure_container(&container).unwrap();
-        // The row folder takes no change: the container's own entry stays.
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let removed = remove_container_if_empty(&container);
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
-        if removed {
-            // Permissions do not bind this user (root): nothing to show here.
-            return;
-        }
-        assert_eq!(container_id(&container).unwrap(), Some(id));
-    }
-
-    #[test]
-    fn an_id_file_upriv_did_not_write_proves_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        std::fs::create_dir(&container).unwrap();
-        assert_eq!(container_id(&container).unwrap(), None);
-        std::fs::write(container.join(UNLOCKED_ID_FILE), b"not an id").unwrap();
-        assert!(container_id(&container).is_err());
-        assert!(container_id(&tmp.path().join("gone")).is_err());
     }
 }

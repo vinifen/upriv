@@ -12,6 +12,7 @@
 
 use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
+use crate::held_folder::HeldFolder;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{take_session, with_open_session, Job, JobStep};
@@ -60,56 +61,34 @@ pub enum ImportEnd {
     Failed,
 }
 
-/// A failed or stopped fill may remove its own empty vault. If the
-/// destination disappears or changes, even this cleanup must stay off it.
+/// A failed or stopped fill may remove its own empty vault. When its drive
+/// went away, or another one took its place, even this cleanup must stay off
+/// what is there.
 pub(super) struct ImportDestination {
-    /// The vault folder.
-    dir: std::path::PathBuf,
-    /// Its identity ([`crate::host_fs::directory_identity`]).
-    identity: Vec<u8>,
-    /// The identity of its store's `data/`.
-    data_identity: Vec<u8>,
+    vault: HeldFolder,
+    /// Its store's `data/`.
+    data: HeldFolder,
 }
 
 impl ImportDestination {
     /// The vault folder of `id` and its store's `data/`, as they are now.
     pub(super) fn capture(root: &DataFolder, id: &str) -> Result<Self> {
-        let dir = root.vault_dir(id)?;
-        let identity = crate::host_fs::directory_identity(&dir)?;
-        let data_identity = crate::host_fs::directory_identity(
-            &root.vault_store_dir(id)?.join(crate::store::DATA_DIR_NAME),
-        )?;
         Ok(Self {
-            dir,
-            identity,
-            data_identity,
+            vault: HeldFolder::open(&root.vault_dir(id)?)?,
+            data: HeldFolder::open(&root.vault_store_dir(id)?.join(crate::store::DATA_DIR_NAME))?,
         })
     }
 
-    /// Both folders are still the ones captured. When they are not, the
-    /// import's session goes as a crash would ([`leave_for_recovery`]),
-    /// nothing there is touched, and the failure is the answer, over a stop.
-    pub(super) fn check(&self, root: &DataFolder, id: &str, job: &Job) -> Result<()> {
-        if let Err(error) = self.verify() {
-            leave_for_recovery(root, id);
-            return job.import_write(Err(error));
-        }
-        Ok(())
-    }
-
-    fn verify(&self) -> Result<()> {
-        let data = self
-            .dir
-            .join(crate::paths::STORE_DIR_NAME)
-            .join(crate::store::DATA_DIR_NAME);
-        if !crate::host_fs::symlink_metadata(&self.dir)?.is_dir()
-            || !crate::host_fs::symlink_metadata(&data)?.is_dir()
-            || self.data_identity != crate::host_fs::directory_identity(&data)?
-            || self.identity != crate::host_fs::directory_identity(&self.dir)?
-        {
-            return Err(std::io::Error::other("import destination changed").into());
-        }
-        Ok(())
+    /// Both folders are still the ones captured, and are let go. When they
+    /// are not, or nothing can tell, the import's session goes as a crash
+    /// would ([`leave_for_recovery`]), nothing there is touched, and the
+    /// failure is the answer, over a stop.
+    pub(super) fn check(self, root: &DataFolder, id: &str, job: &Job) -> Result<()> {
+        let there = self
+            .vault
+            .ensure_same()
+            .and_then(|()| self.data.ensure_same());
+        job.import_write(there.inspect_err(|_| leave_for_recovery(root, id)))
     }
 }
 
@@ -317,7 +296,7 @@ pub(super) fn leave_for_recovery(root: &DataFolder, vault_id: &str) {
     let released = root
         .vault_dir(vault_id)
         .and_then(|vault_dir| take_session(&vault_dir))
-        .is_ok();
+        .map_or_else(|error| error.is_session_gone(), |_| true);
     let session = if released { "released" } else { "kept" };
     log_event(
         LogLevel::Warn,
@@ -436,7 +415,7 @@ mod tests {
                 Err(UprivError::JobStopped)
             },
         );
-        assert!(matches!(result, Err(UprivError::Io(_))));
+        assert!(matches!(result, Err(UprivError::VaultDriveLost)));
         assert_eq!(std::fs::read(dir.join("sentinel")).unwrap(), b"keep");
     }
 

@@ -24,9 +24,10 @@ use super::sweep::{self, Visit};
 use crate::config::{AppSettings, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::folder_list::unlocked::{self, container_id, remove_container_if_empty};
+use crate::folder_list::folder_id::{folder_id, remove_if_only_id, IdFile};
+use crate::folder_list::unlocked;
 use crate::folder_list::UNLOCKED_CONTAINER;
-use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
+use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord, RuntimeState};
 use crate::session::{Job, JobKind};
@@ -112,9 +113,17 @@ fn inspect_record(
     let vault_id = vault_id.to_string();
     let record = record.clone();
     let key = container.clone();
+    // Every vault's folder sits in one `upriv-unlocked`.
+    let kind = CheckKind::of(
+        "plain_record",
+        format!(
+            "{folder:?} {vault_id} {} {}",
+            record.token, record.unlocked_id
+        ),
+    );
     within_limit(
         &key,
-        "plain_record",
+        kind,
         FOLDER_STATUS_CHECK_LIMIT,
         move || match check_marker_with(&folder, &vault_id, &record.token, read) {
             MarkerCheck::Ours(_) => PlainRecordState::Leftover,
@@ -143,6 +152,12 @@ fn settled_record(
         }
         state => Ok(Some((record, state))),
     }
+}
+
+/// True once no folder of `vault_id` is on record for this device: a record
+/// proven gone is dropped.
+pub(super) fn forget_if_gone(root: &DataFolder, vault_id: &str) -> bool {
+    matches!(settled_record(root, vault_id), Ok(None))
 }
 
 /// The refusal for `record`, whose folder nothing proves here; `state` says
@@ -476,17 +491,13 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
                             let probe = folder.clone();
                             let id = vault_id.clone();
                             let token = record.token.clone();
-                            within_limit(
-                                folder,
-                                "plain_follow",
-                                FOLDER_STATUS_CHECK_LIMIT,
-                                move || {
-                                    matches!(
-                                        check_marker_with(&probe, &id, &token, marker::read_quiet),
-                                        MarkerCheck::Ours(_)
-                                    )
-                                },
-                            )
+                            let kind = CheckKind::of("plain_follow", format!("{id} {token}"));
+                            within_limit(folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
+                                matches!(
+                                    check_marker_with(&probe, &id, &token, marker::read_quiet),
+                                    MarkerCheck::Ours(_)
+                                )
+                            })
                             .unwrap_or(false)
                         })
                     } else {
@@ -520,42 +531,10 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
                 let app_unlocked = settings
                     .map(|s| s.unlocked_folders.clone())
                     .unwrap_or_default();
-                if let Some(selected) =
-                    unlocked::selected_place(&app_unlocked, &config.unlocked_folder, device)
-                {
+                for place in unlocked::chain(&app_unlocked, &config.unlocked_folder, device) {
                     let destination =
-                        dest::Destination::new(root, selected, &config.vault.display_name);
-                    let folder = destination.folder.clone();
-                    let container = destination.container(root);
-                    let id = vault_id.clone();
-                    let key = container.clone();
-                    #[derive(Clone)]
-                    enum OrphanScan {
-                        Found { token: String, unlocked_id: String },
-                        TooNew,
-                        None,
-                    }
-                    let scan =
-                        within_limit(&key, "plain_orphan", FOLDER_STATUS_CHECK_LIMIT, move || {
-                            if !is_real_folder(&folder) {
-                                return OrphanScan::None;
-                            }
-                            match marker::read_quiet(&folder) {
-                                Ok(Some(marker)) if marker.vault_id == id => {
-                                    let Some(unlocked_id) = container_id(&container).ok().flatten()
-                                    else {
-                                        return OrphanScan::None;
-                                    };
-                                    OrphanScan::Found {
-                                        token: marker.token,
-                                        unlocked_id,
-                                    }
-                                }
-                                Err(error) if marker::is_too_new(&error) => OrphanScan::TooNew,
-                                _ => OrphanScan::None,
-                            }
-                        })
-                        .unwrap_or(OrphanScan::None);
+                        dest::Destination::new(root, place, &config.vault.display_name);
+                    let scan = orphan_at(root, &destination, &vault_id, marker::read_quiet);
                     match scan {
                         OrphanScan::Found { token, unlocked_id } => {
                             plan.to_wipe.push(PlainWipeTarget {
@@ -568,7 +547,7 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
                         }
                         OrphanScan::TooNew => {
                             plan.kept.push(PlainKeptWarning {
-                                vault: display_name,
+                                vault: display_name.clone(),
                                 reason: PlainKeptReason::TooNew,
                                 device: Some(device.record_key()),
                                 system: Some(DeviceSystem::current()),
@@ -638,7 +617,7 @@ pub(crate) fn wipe_plain_for_data_folder_delete(
                     target
                         .folder
                         .parent()
-                        .and_then(|container| container_id(container).ok().flatten())
+                        .and_then(|container| folder_id(container, IdFile::Unlocked).ok().flatten())
                         .is_some_and(|id| id == expected)
                 });
                 if proven_gone {
@@ -691,27 +670,15 @@ pub(crate) fn adopt_orphans(root: &DataFolder, vaults: &[crate::vault::VaultList
         if records.iter().any(PlainRecord::reachable_here) {
             continue;
         }
-        let Ok(places) = dest::places(root, &vault.config) else {
-            continue;
-        };
-        let dest = dest::Destination::new(root, places.selected, &vault.config.vault.display_name);
-        let folder = dest.folder.clone();
-        let container = dest.container(root);
-        let vault_id = id.to_string();
-        let key = container.clone();
-        let found = within_limit(&key, "plain_orphan", FOLDER_STATUS_CHECK_LIMIT, move || {
-            if !is_real_folder(&folder) {
-                return None;
-            }
-            let marker = marker::read(&folder).ok().flatten()?;
-            if marker.vault_id != vault_id {
-                return None;
-            }
-            let unlocked_id = container_id(&container).ok().flatten()?;
-            Some((marker.token, unlocked_id))
-        })
-        .flatten();
-        let Some((token, unlocked_id)) = found else {
+        let found = dest::places(root, &vault.config)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|place| dest::Destination::new(root, place, &vault.config.vault.display_name))
+            .find_map(|dest| match orphan_at(root, &dest, id, marker::read) {
+                OrphanScan::Found { token, unlocked_id } => Some((dest, token, unlocked_id)),
+                OrphanScan::TooNew | OrphanScan::None => None,
+            });
+        let Some((dest, token, unlocked_id)) = found else {
             continue;
         };
         let Some(path) = record_path(root, &dest) else {
@@ -726,6 +693,53 @@ pub(crate) fn adopt_orphans(root: &DataFolder, vaults: &[crate::vault::VaultList
             );
         }
     }
+}
+
+/// What a folder of the chain holds of a session no record names.
+#[derive(Debug, Clone)]
+enum OrphanScan {
+    /// The token in the marker of the vault, and the ID of the
+    /// `upriv-unlocked` around its folder.
+    Found {
+        token: String,
+        unlocked_id: String,
+    },
+    TooNew,
+    None,
+}
+
+/// Look in the folder of `dest` for the vault `vault_id`, reading its marker
+/// with `read`.
+fn orphan_at(
+    root: &DataFolder,
+    dest: &dest::Destination,
+    vault_id: &str,
+    read: fn(&Path) -> std::io::Result<Option<marker::Marker>>,
+) -> OrphanScan {
+    let folder = dest.folder.clone();
+    let container = dest.container(root);
+    let vault_id = vault_id.to_string();
+    let key = container.clone();
+    let kind = CheckKind::of("plain_orphan", format!("{folder:?} {vault_id}"));
+    within_limit(&key, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
+        if !is_real_folder(&folder) {
+            return OrphanScan::None;
+        }
+        match read(&folder) {
+            Ok(Some(marker)) if marker.vault_id == vault_id => {
+                match folder_id(&container, IdFile::Unlocked) {
+                    Ok(Some(unlocked_id)) => OrphanScan::Found {
+                        token: marker.token,
+                        unlocked_id,
+                    },
+                    _ => OrphanScan::None,
+                }
+            }
+            Err(error) if marker::is_too_new(&error) => OrphanScan::TooNew,
+            _ => OrphanScan::None,
+        }
+    })
+    .unwrap_or(OrphanScan::None)
 }
 
 /// A record another device wrote becomes this device's when its folder is at
@@ -750,12 +764,10 @@ pub(crate) fn follow_records(root: &DataFolder, vaults: &[crate::vault::VaultLis
             let vault_id = id.to_string();
             let token = record.token.clone();
             let probe = folder.clone();
-            let here = within_limit(
-                &folder,
-                "plain_follow",
-                FOLDER_STATUS_CHECK_LIMIT,
-                move || verified_marker(&probe, &vault_id, &token).is_some(),
-            )
+            let kind = CheckKind::of("plain_follow", format!("{vault_id} {token}"));
+            let here = within_limit(&folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
+                verified_marker(&probe, &vault_id, &token).is_some()
+            })
             .unwrap_or(false);
             if here && runtime_state::follow_plain_record(root, id, &record.token).is_ok() {
                 crate::logging::log_event(
@@ -894,7 +906,7 @@ fn wipe_folder_inner(
                 release_container_of(root, folder);
             } else if let Some(container) = folder.parent() {
                 if crate::folder_list::names_folder(container, UNLOCKED_CONTAINER) {
-                    remove_container_if_empty(container);
+                    remove_if_only_id(container, IdFile::Unlocked);
                 }
             }
         }
@@ -908,8 +920,8 @@ fn wipe_folder(root: &DataFolder, folder: &Path, marker: &Marker, job: &Job) -> 
 }
 
 /// The folder holds only the marker. The marker goes. A folder Upriv made
-/// goes with it, and its `upriv-unlocked` goes once that holds nothing but
-/// its folder ID file. A folder the user made is left empty, with their
+/// goes with it, and so does its `upriv-unlocked`
+/// ([`release_container_of`]). A folder the user made is left empty, with their
 /// permissions.
 pub(super) fn finish_folder(
     root: &DataFolder,
@@ -924,8 +936,9 @@ pub(super) fn finish_folder(
     Ok(())
 }
 
-/// `upriv-unlocked` goes with its last vault folder. The records of folders
-/// under it that are gone are dropped first, while that is still provable.
+/// An `upriv-unlocked` no row leads to goes with its last vault folder. The
+/// records of folders under it that are gone are dropped first, while that is
+/// still provable.
 pub(crate) fn release_container_of(root: &DataFolder, vault_folder: &Path) {
     let Some(container) = vault_folder.parent() else {
         return;
@@ -934,7 +947,7 @@ pub(crate) fn release_container_of(root: &DataFolder, vault_folder: &Path) {
         return;
     }
     forget_gone_records_under(root, container);
-    remove_container_if_empty(container);
+    crate::vault::unlocked_folder::remove_unused_container(root, container);
 }
 
 /// What a recorded folder holds of the session that wrote it.
@@ -984,7 +997,7 @@ fn verified_marker(folder: &Path, vault_id: &str, token: &str) -> Option<Marker>
 /// The `upriv-unlocked` that held the record's folder answers with the
 /// record's ID: the same folder, on the same drive.
 fn container_proves(container: &Path, record: &PlainRecord) -> bool {
-    container_id(container)
+    folder_id(container, IdFile::Unlocked)
         .ok()
         .flatten()
         .is_some_and(|id| id == record.unlocked_id)
@@ -1009,6 +1022,7 @@ mod tests {
     use super::*;
     use crate::config::{load_vault_config, VaultConfig};
     use crate::folder_list::unlocked::ensure_container;
+    use crate::folder_probe::FolderState;
     use crate::test_support::{data_folder_with, test_job_id, unlocked_rows, VaultSpec, FAST_KDF};
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
@@ -1183,19 +1197,40 @@ mod tests {
         assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"secret a");
     }
 
+    /// Every vault's folder sits in one `upriv-unlocked`: a look at a folder
+    /// that is gone never answers for one that still holds its files.
+    #[test]
+    fn a_look_at_one_vaults_folder_never_answers_for_another_vaults() {
+        static LOOKING: std::sync::Barrier = std::sync::Barrier::new(2);
+        static ANSWERED: std::sync::Barrier = std::sync::Barrier::new(2);
+        fn slow_read(folder: &Path) -> std::io::Result<Option<Marker>> {
+            LOOKING.wait();
+            ANSWERED.wait();
+            marker::read(folder)
+        }
+        let (tmp, root) = plain_root();
+        let (notes, id) = notes_folder(&tmp);
+        let work = notes.with_file_name("Work");
+        leftover(&notes, "notes", "someone-else");
+        leftover(&work, "work", "t2");
+        let (gone, kept) = (record(&notes, "t1", &id), record(&work, "t2", &id));
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| inspect_record(&root, "notes", &gone, slow_read));
+            LOOKING.wait();
+            let second = inspect_record(&root, "work", &kept, marker::read);
+            ANSWERED.wait();
+            assert_eq!(second, PlainRecordState::Leftover);
+            assert_eq!(first.join().unwrap(), PlainRecordState::Gone);
+        });
+    }
+
     #[test]
     fn a_folder_that_merely_answers_empty_keeps_the_record() {
         let (tmp, root) = plain_root();
         let (folder, id) = notes_folder(&tmp);
         runtime_state::adopt_plain_record(&root, "notes", record(&folder, "t1", &id)).unwrap();
         // The mount point is there, empty: its drive is gone.
-        std::fs::remove_file(
-            folder
-                .parent()
-                .unwrap()
-                .join(crate::folder_list::unlocked::UNLOCKED_ID_FILE),
-        )
-        .unwrap();
+        std::fs::remove_file(folder.parent().unwrap().join(IdFile::Unlocked.name())).unwrap();
         assert!(matches!(
             ensure_no_leftover(&root, "notes"),
             Err(UprivError::PlainFolderUnreachable { .. })
@@ -1386,7 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unplugged_row_hands_over_to_the_next_with_a_saved_switch() {
+    fn an_unplugged_row_hands_over_to_the_next_and_takes_the_vault_back_once_there() {
         let (tmp, root) = data_folder_with(&[]);
         let unplugged = tmp.path().join("unplugged");
         let second = tmp.path().join("second");
@@ -1394,20 +1429,38 @@ mod tests {
         let mut config = own_folder_config("notes", "Notes", &unplugged, true);
         unlocked_rows(&mut config, &[&unplugged, &second]);
         crate::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let device = crate::device::this_device();
+        let rows = |root: &DataFolder| {
+            let saved = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
+            saved.unlocked_folder.devices.order_here(device)
+        };
+        let listed = rows(&root);
 
         let opened = crate::open_vault(&root, "notes", b"pass-word-ok").expect("open");
         assert!(vault_folder(&second).is_dir());
         assert!(!unplugged.exists());
-        assert_eq!(opened.switches.len(), 1);
-        assert!(opened.switches[0].saved);
+        let switched = opened.switched.expect("said once");
+        assert_eq!(
+            switched.skipped.map(|skipped| skipped.reason),
+            Some(FolderState::Missing)
+        );
+        crate::close_vault(&root, "notes").unwrap();
+        assert_eq!(rows(&root), listed, "the person's order stays");
+
+        // The next unlock goes on there and says nothing.
+        let opened = crate::open_vault(&root, "notes", b"pass-word-ok").expect("open");
+        assert!(vault_folder(&second).is_dir());
+        assert!(opened.switched.is_none());
         crate::close_vault(&root, "notes").unwrap();
 
-        let device = crate::device::this_device();
-        let saved = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        assert_eq!(
-            saved.unlocked_folder.devices.selection_here(device),
-            crate::folder_list::Selection::Row(2)
-        );
+        // Once the first is back, the next unlock uses it again.
+        std::fs::create_dir_all(&unplugged).unwrap();
+        let opened = crate::open_vault(&root, "notes", b"pass-word-ok").expect("open");
+        assert!(vault_folder(&unplugged).is_dir());
+        assert!(!vault_folder(&second).exists());
+        let switched = opened.switched.expect("back on the first");
+        assert!(switched.skipped.is_none());
+        crate::close_vault(&root, "notes").unwrap();
     }
 
     #[test]
@@ -1623,7 +1676,7 @@ mod tests {
     fn deleting_a_sent_file_from_the_folder_deletes_it_from_the_vault() {
         let (tmp, root) = data_folder_with(&[]);
         let folder = open_chosen_vault(&tmp, &root);
-        send(&root, &["/docs/a.txt"]);
+        send(&root, &["/docs/a.txt", "/top.txt"]);
         std::fs::remove_file(folder.join("docs/a.txt")).unwrap();
         crate::plain_sync(&root, "notes").unwrap();
         assert!(crate::vault::fs_read_file(&root, "notes", "/docs/a.txt").is_err());
@@ -1638,7 +1691,7 @@ mod tests {
     fn deleting_a_folder_from_disk_keeps_the_files_never_sent() {
         let (tmp, root) = data_folder_with(&[]);
         let folder = open_chosen_vault(&tmp, &root);
-        send(&root, &["/docs/a.txt"]);
+        send(&root, &["/docs/a.txt", "/top.txt"]);
         std::fs::remove_dir_all(folder.join("docs")).unwrap();
         crate::plain_sync(&root, "notes").unwrap();
         crate::plain_sync(&root, "notes").unwrap();

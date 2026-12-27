@@ -23,7 +23,7 @@ function deferred<T>() {
 
 const saved: VaultBackupWritten = {
   backup: backupEntry("20260101000000", { saved: true }),
-  switches: [],
+  switched: null,
   outsideBackups: false,
 };
 
@@ -75,20 +75,82 @@ describe("useVaultBackupJob", () => {
     expect(on.onFailed).not.toHaveBeenCalled();
   });
 
-  it("refuses a second backup while one runs", () => {
-    const saveNow = vi.fn(() => new Promise<VaultBackupWritten>(() => undefined));
+  it("runs manual backups in FIFO order and cancels only the selected waiting request", async () => {
+    const first = deferred<VaultBackupWritten>();
+    const second = deferred<VaultBackupWritten>();
+    const saveNow = vi
+      .fn<BackupService["saveNow"]>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValue(saved);
     const service = serviceSaving(saveNow);
-    const on = events();
-    const { result } = renderHook(() => useVaultBackupJob(service, jobs(), on));
-
+    const core = jobs();
+    const { result } = renderHook(() => useVaultBackupJob(service, core, events()));
     act(() => {
-      expect(result.current.start("vault-a")).toBe(true);
+      for (const id of ["a", "b", "c", "d"]) expect(result.current.start(id)).toBe(true);
     });
-    act(() => {
-      expect(result.current.start("vault-b")).toBe(false);
-    });
+    expect(result.current.start("a")).toBe(false);
+    expect(result.current.start("b")).toBe(false);
+    expect(result.current.waiting.map((item) => item.vaultId)).toEqual(["b", "c", "d"]);
+    const queued = result.current.forVault("c")!;
+    expect(queued.queued).toBe(true);
+    act(() => result.current.cancel(queued.id));
+    expect(result.current.forVault("c")).toBeNull();
+    expect(core.stop).not.toHaveBeenCalled();
     expect(saveNow).toHaveBeenCalledTimes(1);
-    expect(result.current.job?.vaultId).toBe("vault-a");
+    await act(async () => first.resolve(saved));
+    expect(result.current.job?.vaultId).toBe("b");
+    await act(async () => second.resolve(saved));
+    expect(saveNow.mock.calls.map(([vault]) => vault)).toEqual(["a", "b", "d"]);
+    expect(result.current.waiting).toEqual([]);
+    expect(result.current.job).toBeNull();
+  });
+
+  it.each(["stop", "failure"])(
+    "advances after a %s and ignores a late cancellation",
+    async (reason) => {
+      const run = deferred<VaultBackupWritten>();
+      const next = deferred<VaultBackupWritten>();
+      const service = serviceSaving(
+        vi.fn().mockReturnValueOnce(run.promise).mockReturnValueOnce(next.promise),
+      );
+      const core = jobs();
+      const { result } = renderHook(() => useVaultBackupJob(service, core, events()));
+      act(() => {
+        result.current.start("a");
+        result.current.start("b");
+      });
+      const queued = result.current.waiting[0];
+      const staleStop = result.current.stop;
+      await act(async () =>
+        run.reject(
+          reason === "stop" ? new RpcError(JOB_ERROR_CODES.STOPPED, "stop") : new Error("failed"),
+        ),
+      );
+      act(() => result.current.cancel(queued.id));
+      act(() => staleStop());
+      expect(result.current.job?.vaultId).toBe("b");
+      expect(core.stop).not.toHaveBeenCalled();
+      await act(async () => next.resolve(saved));
+    },
+  );
+
+  it.each(["quit", "switch"])("drops waiting requests on %s", async (reason) => {
+    const first = deferred<VaultBackupWritten>();
+    const saveNow = vi.fn(() => first.promise);
+    const service = serviceSaving(saveNow);
+    const { result, rerender } = renderHook(
+      (options) => useVaultBackupJob(service, jobs(), events(), options),
+      { initialProps: { paused: false, dataFolderEpoch: 1 } },
+    );
+    act(() => {
+      result.current.start("a");
+      result.current.start("b");
+    });
+    rerender({ paused: reason === "quit", dataFolderEpoch: reason === "switch" ? 2 : 1 });
+    await act(async () => first.resolve(saved));
+    expect(result.current.waiting).toEqual([]);
+    expect(saveNow).toHaveBeenCalledTimes(1);
   });
 
   it("reports a failure and frees the job", async () => {

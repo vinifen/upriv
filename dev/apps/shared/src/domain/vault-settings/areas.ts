@@ -60,7 +60,7 @@ export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
  * start (`action.delete`: closed or in recovery), so an open vault has none.
  * A vault being deleted offers that window alone, so it can reopen with its
  * progress or Continue. A vault a newer Upriv's file holds offers none.
- * Preferences, Group, and what runs, a change or a delete, show at once; the
+ * Preferences and any running change or deletion appear immediately. The
  * others wait under More options (`more`).
  */
 export function vaultSettingsMenuEntries(
@@ -90,7 +90,7 @@ export function vaultSettingsMenuEntries(
   else if (vaultConfigEditAllowed("action.delete", vault, pipeline)) ids.push("delete");
   return ids.map((id) => ({
     id,
-    more: id !== "preferences" && id !== "group" && id !== inFlight,
+    more: id !== "preferences" && id !== inFlight,
   }));
 }
 

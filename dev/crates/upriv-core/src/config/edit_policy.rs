@@ -11,10 +11,7 @@
 
 use std::path::Path;
 
-use crate::config::list_saves::{
-    apply_vault_lists, release_unlocked_rows, reuse_selected_backup_folders, selects_here,
-    ListsSaved, VaultListChanges,
-};
+use crate::config::list_saves::{apply_vault_lists, release_rows, ListsSaved, VaultListChanges};
 use crate::config::VaultConfig;
 use crate::device::{this_device, ThisDevice};
 use crate::error::{Result, UprivError};
@@ -156,13 +153,11 @@ pub fn save_vault_config_checked(
     })?;
     let device_registry_pending = (!lists.backup.is_empty() || !lists.unlocked_folder.is_empty())
         && !super::app_settings::reconcile_devices(root);
-    if selects_here(&lists.backup) {
-        reuse_selected_backup_folders(root, [&vault_id.to_string()]);
-    }
+    let folder_id = crate::vault::backup_folder_id(vault_dir, vault_id);
     Ok(ListsSaved {
         device_registry_pending,
         unchanged_vaults: Vec::new(),
-        kept_folders: release_unlocked_rows(root, &leaving),
+        kept_folders: release_rows(root, &leaving, &folder_id),
     })
 }
 
@@ -330,11 +325,8 @@ mode = "encrypted"
             lists.backup.groups.insert(
                 id,
                 crate::folder_list::GroupChange {
-                    membership: None,
-                    remove: false,
                     rows: Some(rows),
-                    next_number: None,
-                    selected: None,
+                    ..crate::folder_list::GroupChange::default()
                 },
             );
         }
@@ -355,6 +347,7 @@ mode = "encrypted"
             number: 1,
             name: String::new(),
             path,
+            id: None,
         };
         assert!(matches!(
             save_vault_config_checked(
@@ -389,6 +382,7 @@ mode = "encrypted"
             number: 1,
             name: String::new(),
             path: drive,
+            id: None,
         };
         save_vault_config_checked(&root, "notes", &stale, &this_device_rows(vec![row])).unwrap();
 
@@ -599,6 +593,7 @@ mode = "encrypted"
             number: 1,
             name: String::new(),
             path: "relative/folder".into(),
+            id: None,
         };
         let err =
             save_vault_config_checked(&root, "notes", &after, &this_device_rows(vec![bad_row]))

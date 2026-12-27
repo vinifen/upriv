@@ -15,6 +15,7 @@ import {
   rpcVaultImportStore,
   rpcVaultList,
   rpcVaultRename,
+  rpcVaultSessionsEnded,
   rpcVaultDiskUsage,
 } from "@/lib/rpc";
 import { desktopFileNoticeFeed } from "./fileNoticeFeed";
@@ -30,6 +31,11 @@ export const desktopVaultService = createLiveVaultService({
     desktopFileNoticeFeed.push(fileNotices);
     desktopTooNewStore.set(tooNew);
     lastTakenIds = takenIds;
+    return vaults;
+  },
+  endedSessions: async () => {
+    const { vaults, fileNotices } = await rpcVaultSessionsEnded();
+    desktopFileNoticeFeed.push(fileNotices);
     return vaults;
   },
   takenIds: () => lastTakenIds,

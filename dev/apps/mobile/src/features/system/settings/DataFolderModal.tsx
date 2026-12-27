@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
 import {
-  DATA_FOLDER_LIST,
   JOB_ERROR_CODES,
+  choiceLabel,
+  choiceNameLabel,
   isRpcError,
-  selectHere,
-  selectionHere,
+  type DataFolderApplied,
+  type DataFolderApplyRequest,
 } from "@upriv/shared";
 import {
   hereDevice,
+  opensStagedDelete,
   useDataFolderDelete,
   useDataFolderList,
   useDeviceInfo,
@@ -52,11 +54,12 @@ interface DataFolderModalProps {
 
 /**
  * The data folder list on a phone (⋯ menu → Data folder): this device's
- * picked folders with Default (Documents/Upriv), Apply opening the folder it
- * selects in one apply. Export sits in the ⋯ menu of each choice that holds a
- * data folder, Default included, and opens its panel in that choice's card;
- * the footer holds Apply alone. The export's folder and its grant stay while
- * the vault list is up.
+ * picked folders and Default (Documents/Upriv) in their order, with the one
+ * in use. Apply saves the list and, when the first place changed, opens the
+ * first one, in one apply. The ⋯ menu of each choice that holds a data
+ * folder stages it for this run and exports it in a
+ * panel in that choice's card; the footer holds Apply alone. The export's
+ * folder and its grant stay while the vault list is up.
  *
  * Apply closes the window, and only then loads the new data folder's settings,
  * so its theme and language never flash in it.
@@ -177,28 +180,12 @@ export function DataFolderModal({
     (staged: StagedDataFolderDelete) => {
       dismissFooterConfirm();
       setError(null);
-      const next = [
-        ...stagedDeletes.filter((item) => item.target.row !== staged.target.row),
+      setStagedDeletes((current) => [
+        ...current.filter((item) => item.target.row !== staged.target.row),
         staged,
-      ];
-      setStagedDeletes(next);
-      // A non-in-use choice marked for deletion cannot stay selected in the list draft.
-      if (here && !vaultActivityBlocksChange && !staged.target.inUse) {
-        const stagedChoice = staged.target.row ?? "default";
-        if (list.selection === stagedChoice) {
-          const stagedRows = new Set(next.map((item) => item.target.row));
-          const savedSel = selectionHere(list.saved, here.id, DATA_FOLDER_LIST);
-          const fallback = !stagedRows.has(typeof savedSel === "number" ? savedSel : null)
-            ? savedSel
-            : ((list.draft[here.id]?.rows.find((r) => !stagedRows.has(r.number))?.number ??
-                "default") as typeof savedSel);
-          if (fallback !== stagedChoice) {
-            list.setDraft(selectHere(list.draft, here, DATA_FOLDER_LIST, fallback));
-          }
-        }
-      }
+      ]);
     },
-    [dismissFooterConfirm, here, list, stagedDeletes, vaultActivityBlocksChange],
+    [dismissFooterConfirm],
   );
 
   const unstageDelete = useCallback(
@@ -242,39 +229,29 @@ export function DataFolderModal({
     dataFolderDeleting ||
     (!hasListChanges && !hasStagedDeletes) ||
     (hasListChanges && list.blocksPrimary) ||
-    stagedDeletes.some(
-      ({ target }) => !target.inUse && (target.row ?? "default") === list.selection,
-    ) ||
+    opensStagedDelete(list, stagedDeletes) ||
     stagedDeleteBlocked;
 
   const requestApply = () => {
     if (busy || applyBlocked || confirmOpen) return;
     setDiscardConfirmOpen(false);
-    setConfirmOpen(true);
+    if (hasStagedDeletes || list.gate.confirmNotes?.length) setConfirmOpen(true);
+    else commitApply();
   };
 
-  const commitApply = () => {
-    if (submitLock.current || busy || applyBlocked) return;
-    const toDelete = [...stagedDeletes];
-    const applyList = hasListChanges;
-    setError(null);
-
-    if (!applyList) {
-      setConfirmOpen(false);
-      setStagedDeletes(EMPTY_STAGED);
-      if (enqueueDataFolderDelete(toDelete) && toDelete.some((item) => item.target.inUse)) {
-        onClose();
-      }
-      return;
-    }
-
+  /** One apply: what it did goes to `done`, and a failure stays in the window. */
+  const apply = (
+    request: Pick<DataFolderApplyRequest, "changes" | "open">,
+    done: (applied: DataFolderApplied) => void,
+  ) => {
     const gen = ++busyGen.current;
     submitLock.current = true;
+    setError(null);
     setBusy(true);
     const job = dataFolderCopy.begin();
     void (async () => {
       const applied = await dataFolder.apply({
-        changes: list.changes,
+        ...request,
         bootstrap: { locale: settings.ui.locale },
         job,
       });
@@ -285,25 +262,7 @@ export function DataFolderModal({
           t("modal.data_folder_setup.private_root_left_behind"),
         );
       }
-      const adopt = () => {
-        if (applied.switched) void adoptDataFolder();
-      };
-      if (toDelete.length > 0) {
-        adopt();
-        setConfirmOpen(false);
-        setStagedDeletes(EMPTY_STAGED);
-        list.reload();
-        const started = enqueueDataFolderDelete(toDelete);
-        if (started && toDelete.some((item) => item.target.inUse)) {
-          onClose();
-        } else if (!openRef.current) {
-          onNotice?.(t("toast.data_folder_applied"));
-        }
-        return;
-      }
-      if (openRef.current) onClose();
-      onNotice?.(t("toast.data_folder_applied"));
-      adopt();
+      done(applied);
     })()
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
@@ -322,6 +281,51 @@ export function DataFolderModal({
         submitLock.current = false;
         setBusy(false);
       });
+  };
+
+  const commitApply = () => {
+    if (submitLock.current || busy || applyBlocked) return;
+    const toDelete = [...stagedDeletes];
+    setError(null);
+
+    if (!hasListChanges) {
+      setConfirmOpen(false);
+      setStagedDeletes(EMPTY_STAGED);
+      if (enqueueDataFolderDelete(toDelete) && toDelete.some((item) => item.target.inUse)) {
+        onClose();
+      }
+      return;
+    }
+
+    apply(
+      { changes: list.changes, ...(list.openChoice !== null ? { open: list.openChoice } : {}) },
+      ({ switched, firstAway }) => {
+        const notice = firstAway
+          ? t("modal.data_folder.first_away", {
+              first: choiceNameLabel(firstAway.choice, t),
+              reason: t(`folder_list.status.${firstAway.reason}`),
+            })
+          : list.pending !== null
+            ? t("folder_list.switch.data_folder_opened", {
+                folder: choiceLabel(list.pending, here ? list.saved[here.id] : undefined, t),
+              })
+            : t("toast.data_folder_applied");
+        if (toDelete.length > 0) {
+          if (switched) void adoptDataFolder();
+          setConfirmOpen(false);
+          setStagedDeletes(EMPTY_STAGED);
+          list.reload();
+          const started = enqueueDataFolderDelete(toDelete);
+          const takesOver = started && toDelete.some((item) => item.target.inUse);
+          if (takesOver) onClose();
+          if (firstAway || (!takesOver && !openRef.current)) onNotice?.(notice);
+          return;
+        }
+        if (openRef.current) onClose();
+        onNotice?.(notice);
+        if (switched) void adoptDataFolder();
+      },
+    );
   };
 
   // A running export explains its own hold, so the activity notice waits until it ends.
@@ -410,7 +414,7 @@ export function DataFolderModal({
           onExportPanelChange={setExportOpen}
           exportControls={exportControls}
           exportDestination={exportDestination}
-          selectionSwitching={hasListChanges && list.switching}
+          onSelectSession={list.selectSession}
           stagedDeletes={stagedDeletes}
           onStageDelete={stageDelete}
           onUnstageDelete={unstageDelete}

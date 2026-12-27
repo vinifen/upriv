@@ -42,16 +42,16 @@ function section(
 }
 
 describe("backupListSections", () => {
-  it("lists Saves before Standard in each folder, in core's order", () => {
+  it("lists Saves before the rotating backups in each folder, in core's order", () => {
     const sections = backupListSections({
       sections: [
-        section("data", [entry("data/a.zip"), entry("data/saves/b.zip", true)]),
-        section("f1", [entry("f1/c.zip")]),
+        section("data", [entry("data/rotating/a.zip"), entry("data/saves/b.zip", true)]),
+        section("f1", [entry("f1/rotating/c.zip")]),
       ],
     });
     expect(sections.map((one) => one.id)).toEqual(["data", "f1"]);
     expect(sections[0].groups.map((group) => group.saved)).toEqual([true, false]);
-    expect(sections[0].keys).toEqual(["data/saves/b.zip", "data/a.zip"]);
+    expect(sections[0].keys).toEqual(["data/saves/b.zip", "data/rotating/a.zip"]);
   });
 
   it("shows an empty folder only while it cannot be reached", () => {
@@ -63,7 +63,7 @@ describe("backupListSections", () => {
 
   it("shows a folder that holds only zips whose delete did not finish", () => {
     const unfinished = {
-      key: "f1/20260101000000-notes.zip",
+      key: "f1/rotating/20260101000000-notes.zip",
       fileName: "20260101000000-notes.zip",
       name: "",
       saved: false,
@@ -99,10 +99,10 @@ describe("backupListSections", () => {
 
 describe("section selection", () => {
   it("selects a whole section and clears it again", () => {
-    const keys = ["data/a.zip", "data/b.zip"];
+    const keys = ["data/rotating/a.zip", "data/rotating/b.zip"];
     const all = toggleBackupSection(new Set(), keys);
     expect(backupSectionSelection(keys, all)).toBe("all");
-    expect(backupSectionSelection(keys, new Set(["data/a.zip"]))).toBe("some");
+    expect(backupSectionSelection(keys, new Set(["data/rotating/a.zip"]))).toBe("some");
     expect(backupSectionSelection(keys, toggleBackupSection(all, keys))).toBe("none");
   });
 });

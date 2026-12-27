@@ -1,22 +1,25 @@
 //! `vault_unlocked_destination`: where an unlock would put a vault's files on
 //! this device, found before the password.
 //!
-//! It walks the unlocked folder chain the way the open walks it for plain
-//! text, or the attach for an encrypted vault's mount, checks each place the
-//! same way with nothing made, and saves nothing. The folder lists live in
-//! files no vault key protects, so the folder is shown, not sealed: the
-//! unlock window and the Storage screen name it before the password.
+//! It walks the vault's unlocked folders the way the open walks them for
+//! plain text, or the attach for an encrypted vault's mount, checks each
+//! place the same way, and makes nothing. The folder lists live in files no
+//! vault key protects, so the folder is shown, not sealed: the unlock window
+//! and the Storage screen name it before the password.
+
+use std::path::PathBuf;
 
 use serde::Serialize;
 
 use crate::config::load_vault_config;
-use crate::error::Result;
-use crate::folder_list::Switch;
+use crate::error::{Result, UprivError};
+use crate::folder_list::unlocked::UnlockedPlace;
+use crate::folder_list::{Skipped, Walk};
 use crate::folder_probe::FolderState;
 use crate::paths::DataFolder;
 use crate::store::VaultStorageMode;
 
-use super::plain::PlainFolderClass;
+use super::plain::{classify_folder, PlainFolderClass};
 
 /// Where an unlock would put the files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -25,20 +28,48 @@ pub enum UnlockedDestination {
     /// No folder is wanted: an encrypted vault whose unlocked folder is off,
     /// or a device that mounts none.
     Off,
-    /// A folder is wanted and none is chosen on this device.
+    /// A folder is wanted and this device's lists name none.
     Unset,
-    /// The folder the walk lands on. `class` says where it physically is,
-    /// for plain text, whose files are written there.
+    /// The first folder of the list that works. `class` says where it
+    /// physically is, and `skipped` why the first of the list is not used.
     Folder {
         path: String,
+        class: PlainFolderClass,
         #[serde(skip_serializing_if = "Option::is_none")]
-        class: Option<PlainFolderClass>,
-        /// The selections the unlock would switch because the selected folder fails.
-        switches: Vec<Switch>,
+        skipped: Option<Skipped>,
     },
-    /// No choice of the chain answers. `path` and `reason` are the selected
-    /// folder's.
+    /// No folder of the list works. `path` and `reason` are the first one's.
     Unavailable { path: String, reason: FolderState },
+}
+
+impl UnlockedDestination {
+    /// What `walk` down `chain` landed on: a vault's folder.
+    pub(super) fn of(
+        root: &DataFolder,
+        chain: &[UnlockedPlace],
+        walk: Walk<PathBuf, UprivError>,
+    ) -> Result<Self> {
+        Ok(match walk {
+            Walk::Works {
+                value: folder,
+                skipped,
+                ..
+            } => Self::Folder {
+                path: folder.display().to_string(),
+                class: classify_folder(&folder),
+                skipped: skipped.map(|reason| Skipped {
+                    choice: chain[0].choice_name(),
+                    reason,
+                }),
+            },
+            Walk::Stopped(error) => return Err(error),
+            Walk::Unavailable(Some(reason)) => Self::Unavailable {
+                path: chain[0].container(root.root()).display().to_string(),
+                reason,
+            },
+            Walk::Unavailable(None) => Self::Unset,
+        })
+    }
 }
 
 /// Where an unlock of `vault_id` in `mode` would put its files. A leftover
@@ -52,9 +83,7 @@ pub fn unlocked_destination(
     let config = load_vault_config(root.vault_dir(vault_id)?)?;
     match mode {
         VaultStorageMode::PlainText => super::plain::plain_destination(root, vault_id, &config),
-        VaultStorageMode::Encrypted => {
-            super::unlocked_folder::mount_destination(root, vault_id, &config)
-        }
+        VaultStorageMode::Encrypted => super::unlocked_folder::mount_destination(root, &config),
     }
 }
 
@@ -81,9 +110,9 @@ mod tests {
         (tmp, root, places)
     }
 
-    fn folder_of(answer: UnlockedDestination) -> (String, Option<PlainFolderClass>) {
+    fn folder_of(answer: UnlockedDestination) -> String {
         match answer {
-            UnlockedDestination::Folder { path, class, .. } => (path, class),
+            UnlockedDestination::Folder { path, .. } => path,
             other => panic!("a folder, not {other:?}"),
         }
     }
@@ -91,11 +120,10 @@ mod tests {
     #[test]
     fn the_plain_text_answer_is_the_folder_the_open_fills_and_nothing_is_made() {
         let (_tmp, root, places) = notes(|_| {});
-        let (path, class) =
+        let path =
             folder_of(unlocked_destination(&root, "notes", VaultStorageMode::PlainText).unwrap());
         let folder = places.join(UNLOCKED_CONTAINER).join("Notes");
         assert_eq!(path, folder.display().to_string());
-        assert!(class.is_some());
         assert!(!places.join(UNLOCKED_CONTAINER).exists());
     }
 
@@ -116,11 +144,10 @@ mod tests {
         let (_tmp, root, places) = notes(|config| {
             config.unlocked_folder.when_encrypted = EncryptedSwitch::On;
         });
-        let (path, class) =
+        let path =
             folder_of(unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap());
         let mount_point = places.join(UNLOCKED_CONTAINER).join("Notes");
         assert_eq!(path, mount_point.display().to_string());
-        assert!(class.is_some());
         assert!(!places.join(UNLOCKED_CONTAINER).exists());
     }
 

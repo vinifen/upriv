@@ -31,13 +31,16 @@ import {
 import { createVaultDraftFixture } from "./fixtures";
 
 describe("createDraftFromBackup", () => {
-  const backup = { key: "data/20260528120000-notes.zip", fileName: "20260528120000-notes.zip" };
+  const backup = {
+    key: "data/rotating/20260528120000-notes.zip",
+    fileName: "20260528120000-notes.zip",
+  };
 
   it("seeds import source with a backup-named display name", () => {
     const draft = createDraftFromBackup(backup, "notes", "Notes", [1]);
     expect(draft.source).toBe("import");
     expect(draft.importKind).toBe("backup");
-    expect(draft.importFilePath).toBe("backup:notes/data/20260528120000-notes.zip");
+    expect(draft.importFilePath).toBe("backup:notes/data/rotating/20260528120000-notes.zip");
     expect(draft.importFileName).toBe("20260528120000-notes.zip");
     expect(draft.displayName).toBe("Notes backup");
     expect(draft.order).toBe(2);

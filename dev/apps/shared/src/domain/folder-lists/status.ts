@@ -27,10 +27,14 @@ export interface FolderStatusDetails {
   zipBytes: number;
   /** Backups of a vault: the size of its next zip. */
   nextZipBytes: number | null;
+  /** Backups: a cloud service syncs the folder, so a zip there still has to upload. */
+  cloud: boolean;
 }
 
 export interface FolderStatus {
   state: FolderState;
+  /** Where the row's folder is, when its drive has another letter or mount point than its path. */
+  foundAt: string | null;
   details: FolderStatusDetails | null;
 }
 
@@ -63,6 +67,8 @@ export interface DataFolderStatus {
   class?: PlainFolderClass | null;
   /** Where the rule landed; `null` when it did not run (a refused path, a failed check). */
   lands?: DataFolderLanding | null;
+  /** Where the row's data folder is, when its drive has another letter or mount point. */
+  foundAt?: string | null;
 }
 
 function num(raw: unknown): number {
@@ -77,6 +83,7 @@ export function parseFolderStatus(raw: unknown): FolderStatus {
       : null;
   return {
     state: parseFolderState(body.state),
+    foundAt: typeof body.foundAt === "string" ? body.foundAt : null,
     details: details
       ? {
           freeBytes: typeof details.freeBytes === "number" ? details.freeBytes : null,
@@ -88,6 +95,7 @@ export function parseFolderStatus(raw: unknown): FolderStatus {
           zips: num(details.zips),
           zipBytes: num(details.zipBytes),
           nextZipBytes: typeof details.nextZipBytes === "number" ? details.nextZipBytes : null,
+          cloud: details.cloud === true,
         }
       : null,
   };
@@ -117,6 +125,7 @@ export function parseDataFolderStatus(raw: unknown): DataFolderStatus {
     details: details ? { vaults: num(details.vaults), sizeBytes: num(details.sizeBytes) } : null,
     class: parseFolderClass(body.class),
     lands: parseLanding(body.lands),
+    foundAt: typeof body.foundAt === "string" ? body.foundAt : null,
   };
 }
 

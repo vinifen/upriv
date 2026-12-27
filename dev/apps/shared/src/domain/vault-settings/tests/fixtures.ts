@@ -25,7 +25,7 @@ export function vaultSettingsFixture(
     backup: {
       enabled: true,
       retention: "keep_last",
-      keep_last: 1,
+      keep_last: 2,
       skip_unchanged: true,
       keep_current: true,
       devices: {},

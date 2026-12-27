@@ -24,17 +24,16 @@ pub struct BackupDestination {
 }
 
 /// The folders this device's lists offer for `id`'s backups, in the order a
-/// failover tries them, each once.
+/// backup tries them, each once.
 pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<BackupDestination>> {
     let vault = root.vault_dir(id)?;
     let mut seen = HashSet::new();
-    Ok(targets(root, id, &vault)
-        .chain
+    Ok(reachable_targets(root, id, &vault)
         .into_iter()
-        .filter(|target| seen.insert(target.dir.clone()))
-        .map(|target| BackupDestination {
+        .filter(|(target, _)| seen.insert(target.dir.clone()))
+        .map(|(target, _)| BackupDestination {
             choice: target.place.choice_name(),
-            folder: target.place.row_path().map(str::to_owned),
+            folder: (!target.is_default_path()).then(|| target.base.to_string_lossy().into_owned()),
             path: target.dir,
         })
         .collect())
@@ -113,7 +112,7 @@ pub(super) fn move_with_sync(
 pub(super) struct Copy<'a> {
     id: &'a str,
     key: BackupKey<'a>,
-    /// The folder that holds the original, without its `saves/`.
+    /// The backup folder that holds the original.
     source_dir: PathBuf,
     src: PathBuf,
     source_id: PartialIdentity,
@@ -141,25 +140,14 @@ pub(super) fn begin_copy<'a>(
     src: &Path,
     destination: &'a Path,
 ) -> Result<Option<Copy<'a>>> {
-    let target = targets(root, id, vault)
-        .chain
+    let (target, _) = reachable_targets(root, id, vault)
         .into_iter()
-        .find(|t| t.dir == destination)
+        .find(|(target, _)| target.dir == destination)
         .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
     let parsed = parse_backup_key(key)?;
-    let source_parent = src.parent().expect("located backup");
-    let source_dir = if parsed.saved {
-        source_parent.parent().expect("saves folder")
-    } else {
-        source_parent
-    };
+    let source_dir = backups_of(src).expect("a located backup is in a backup folder");
     check_backup_dirs(source_dir)?;
-    let out = if parsed.saved {
-        destination.join(SAVES_DIR)
-    } else {
-        destination.to_owned()
-    };
-    if source_parent == out {
+    if source_dir == destination {
         return Ok(None);
     }
     if locate_backup_zip(root, id, key)? != src
@@ -171,23 +159,26 @@ pub(super) fn begin_copy<'a>(
     let (input, metadata) =
         crate::paths::open_nofollow_with_metadata(src, PartialIdentity::identity_mode(src))?;
     let status = check_target(
-        vault,
         &target,
         Some(metadata.len()),
         FOLDER_STATUS_CHECK_LIMIT,
+        &|| false,
     );
     if !status.is_ok() {
         return Err(UprivError::BackupUnavailable(status));
     }
     check_backup_dirs(destination)?;
-    let base = target
-        .place
-        .row_folder()
-        .unwrap_or_else(|| root.root().to_owned());
-    if !out.starts_with(&base) {
+    let base = target.base.clone();
+    if !destination.starts_with(&base) {
         return Err(UprivError::BackupUnavailable(FolderState::Refused));
     }
-    fs::create_dir_all_private(&out)?;
+    let folder_id = ready_container(&target, &targets(root, id, vault));
+    if let Some(folder_id) = &folder_id {
+        if let Some(row) = target.place.listed() {
+            keep_row_id(root, vault, ListKind::Backup, row, folder_id);
+        }
+    }
+    let out = make_zips_dir(destination, parsed.saved)?;
     check_backup_dirs(destination)?;
     let source_id = PartialIdentity::capture(src, &input)?;
     let written_at =
@@ -213,7 +204,21 @@ pub(super) fn begin_copy<'a>(
         partial,
     };
     let written_at = copy.written_at.clone();
-    let held = list_written_zip(vault, id, destination, &name, written_at, &copy.proof)
+    let held = held_by_zip(vault, &copy.key, &copy.source_dir, &written_at)
+        .and_then(|holds| {
+            list_written_zip(
+                vault,
+                id,
+                &ZipPlace {
+                    backups: destination,
+                    folder_id: folder_id.as_deref(),
+                },
+                &name,
+                written_at,
+                holds,
+                &copy.proof,
+            )
+        })
         .and_then(|()| BackupReadGuard::enter(vault, vec![src.to_owned(), copy.partial.clone()]));
     match held {
         Ok(reading) => {
@@ -225,6 +230,27 @@ pub(super) fn begin_copy<'a>(
             Err(error)
         }
     }
+}
+
+/// What the record of the backup `key`, a zip of `source_dir` written at
+/// `written_at`, says it holds: its copy holds the same.
+fn held_by_zip(
+    vault: &Path,
+    key: &BackupKey<'_>,
+    source_dir: &Path,
+    written_at: &str,
+) -> Result<ZipHolds> {
+    let Some(saved) = load_vault_persistence(vault)? else {
+        return Ok(ZipHolds::default());
+    };
+    let refs = folder_refs(vault, Some(&saved), key.folder, source_dir);
+    let recorded = saved.backups_written.into_iter().find(|zip| {
+        zip.name == key.file && zip.written_at == written_at && refs.contains(&zip.folder)
+    });
+    Ok(recorded.map_or_else(ZipHolds::default, |zip| ZipHolds {
+        tree: zip.index_hash,
+        damaged: zip.damaged,
+    }))
 }
 
 impl Copy<'_> {
@@ -294,10 +320,6 @@ impl Copy<'_> {
         }];
         update_vault_persistence(vault, self.id, |saved| {
             record_targets(saved, &mut original);
-            saved.last_backups.retain(|_, w| {
-                w.folder.as_deref() != Some(self.key.folder)
-                    || w.name.as_deref() != Some(self.key.file)
-            });
         })?;
         set_targets_aside(&original)?;
         Ok(original)
@@ -317,11 +339,7 @@ impl Copy<'_> {
         self.files = None;
         self.reading = None;
         if self.proof.matches(&self.partial) {
-            let work = if self.key.saved {
-                PartialWork::BackupWrite
-            } else {
-                PartialWork::Backup
-            };
+            let work = partial_work(self.key.saved);
             clear_backup_partial(vault, &self.partial, work, &self.proof, true);
         }
     }
@@ -351,12 +369,11 @@ fn verify_copy(src: &Path, partial: &Path, len: u64, job: &Job) -> Result<()> {
     Ok(())
 }
 
-fn free_name(vault: &Path, id: &str, base: &Path, file: &str) -> Result<String> {
-    let saves = base.join(SAVES_DIR);
-    let room = NameRoom::in_saves(&saves);
+fn free_name(vault: &Path, id: &str, backups: &Path, file: &str) -> Result<String> {
+    let room = NameRoom::of(backups);
     let mut used = HashSet::new();
-    for dir in [base, saves.as_path()] {
-        match fs::read_dir(dir) {
+    for (dir, _) in zips_dirs(backups) {
+        match fs::read_dir(&dir) {
             Ok(entries) => {
                 for entry in entries {
                     let name = entry?.file_name().to_string_lossy().to_lowercase();
@@ -371,7 +388,7 @@ fn free_name(vault: &Path, id: &str, base: &Path, file: &str) -> Result<String> 
         return Ok(file.to_owned());
     }
     if let Some(stamp) = unnamed_stamp(file) {
-        let free = unused_backup_stamp(base, &listed_stamps(vault), next_stamp(&stamp))?;
+        let free = unused_backup_stamp(backups, &listed_stamps(vault), next_stamp(&stamp))?;
         return backup_zip_filename(&room, &free, id);
     }
     let mut candidate = named_candidates(&room, file.trim_end_matches(".zip"), file);

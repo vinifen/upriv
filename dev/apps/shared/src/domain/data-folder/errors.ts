@@ -13,7 +13,7 @@ export const DATA_FOLDER_ERROR_CODES = {
    * Upriv's, so no data folder is made beside it (not case B).
    */
   UNRECOGNIZED: "data_folder_unrecognized",
-  /** The folder the list selects cannot hold a data folder now (`details.reason`). */
+  /** The folder to open cannot hold a data folder now (`details.reason`). */
   UNAVAILABLE: "data_folder_unavailable",
   /** A vault is busy: the data folder in use cannot change (not case B). */
   BUSY: "data_folder_switch_busy",
@@ -53,8 +53,8 @@ export function shouldBumpDataFolderEpoch(error: unknown): boolean {
 
 /**
  * The data folder in use is gone (case B): the in-memory preferences reset,
- * and the Gate resolves again. The selection stays, so the Gate shows the
- * list while a search looks for a data folder that answers.
+ * and the Gate resolves again. It stays the one to open, so the Gate shows
+ * the list while a search looks for a data folder that answers.
  */
 export function isDataFolderGoneError(error: unknown): boolean {
   if (!isRpcError(error)) return false;

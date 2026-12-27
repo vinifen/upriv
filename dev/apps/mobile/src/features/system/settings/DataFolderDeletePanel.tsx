@@ -24,14 +24,14 @@ interface DataFolderDeletePanelProps {
   /** True while a data folder export is running. */
   dataFolderExporting: boolean;
   /** True when the list draft already switches away from the active data folder. */
-  selectionSwitching?: boolean;
+  listSwitching?: boolean;
   /** Stages the confirmed deletion on this choice until Apply / Continue runs the queue. */
   onStage: (staged: StagedDataFolderDelete) => void;
   onClose: () => void;
 }
 
 /**
- * Inline Delete data folder panel nested inside the choice's own radio card.
+ * Inline Delete data folder panel nested inside the choice's own card.
  * Mirrors desktop `DataFolderDeletePanel` with the Android rule that Delete
  * waits for every folder while any vault or background work is active.
  */
@@ -40,7 +40,7 @@ export function DataFolderDeletePanel({
   initial = null,
   canDelete,
   dataFolderExporting,
-  selectionSwitching = false,
+  listSwitching = false,
   onStage,
   onClose,
 }: DataFolderDeletePanelProps) {
@@ -73,7 +73,7 @@ export function DataFolderDeletePanel({
     idle: canDelete,
     requireIdle: true,
     dataFolderExporting,
-    selectionSwitching,
+    listSwitching,
     onStage,
   });
   const probeErrorText =

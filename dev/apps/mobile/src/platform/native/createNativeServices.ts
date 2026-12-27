@@ -25,6 +25,7 @@ import {
   rpcDataFolderDeleteProbe,
   rpcDataFolderList,
   rpcDataFolderSize,
+  rpcDataFolderReturned,
   rpcDataFolderSearch,
   rpcDataFolderStatus,
   rpcLogDelete,
@@ -51,16 +52,16 @@ import { nativeCreateVaultService } from "./createVaultService";
 import { nativePickedTrees } from "./pickedTrees";
 import { nativeVaultSecurityService } from "./vaultSecurityService";
 import {
+  dataFolderAfter,
+  mountDataFolder,
   mountDefaultDataFolder,
   mountDefaultForSearch,
   mountRowDataFolder,
-  mountSelectedDataFolder,
   noteMountedDataFolder,
   mountReachable,
   mountedDataFolder,
   phoneDeviceId,
   restoreDataFolder,
-  selectedDataFolder,
   unmountDataFolder,
   withDataFolderChoice,
 } from "./phoneDataFolder";
@@ -96,15 +97,15 @@ const nativeLogService: LogService = {
 };
 
 /**
- * Settings follow the data folder the list selects, mounted at the data
- * folder root before Rust reads them. A save that changed a list mounts the
+ * Settings follow the data folder in use, mounted at the data folder root
+ * before Rust reads them. A save that changed a list mounts the
  * trees of this phone's rows.
  */
 const nativeAppSettingsService: AppSettingsService = {
   renameDevice: rpcDeviceRename,
   previewPath: rpcFolderPathPreview,
   async load(): Promise<AppSettingsLoadResult> {
-    await mountSelectedDataFolder();
+    await mountDataFolder();
     const result = await rpcAppSettingsGet();
     keepVaultSettingsOf(result.activation);
     return {
@@ -130,10 +131,9 @@ const DEFAULT_NOT_CHECKED: DataFolderStatus = { state: "ok", content: null, deta
 const DEFAULT_TO_MAKE: DataFolderStatus = { state: "ok", content: "empty", details: null };
 
 /**
- * The phone's data folder. Rust reaches the folder this device's list
- * selects at `/upriv-saf-root`: a row's picked tree, or Default's Documents
- * grant, mounted here before each call that reads it. Every other row's
- * tree is checked at its own root.
+ * The phone's data folder. Rust reaches the one in use at `/upriv-saf-root`:
+ * a row's picked tree, or Default's Documents grant, mounted here before each
+ * call that reads it. Every other row's tree is checked at its own root.
  */
 function createNativeDataFolderService(): DataFolderService {
   /** Where the data folder in use is, for the path core reaches it at. */
@@ -157,7 +157,7 @@ function createNativeDataFolderService(): DataFolderService {
 
   return {
     async resolve(options) {
-      await mountSelectedDataFolder();
+      await mountDataFolder();
       const result = await rpcDataFolderResolve(options);
       nativeFileNoticeFeed.push(result.fileNotices);
       nativeTooNewStore.set(result.tooNew);
@@ -188,7 +188,7 @@ function createNativeDataFolderService(): DataFolderService {
     async apply(request) {
       const view = await rpcDataFolderList();
       const deviceId = await phoneDeviceId();
-      const target = selectedDataFolder(view.groups, deviceId, request.changes);
+      const target = dataFolderAfter(view, deviceId, request);
       const previous = mountedDataFolder();
       // Core runs the rule in each new or edited row's tree before it saves it.
       mountRowTrees(request.changes, deviceId);
@@ -197,7 +197,9 @@ function createNativeDataFolderService(): DataFolderService {
         try {
           mountRowDataFolder(target.tree);
         } catch {
-          // Unmounted: core answers that this folder cannot hold a data folder now.
+          // Core finds this row away, and keeps the data folder in use when
+          // the apply only put the row first.
+          restoreDataFolder(previous);
         }
       } else unmountDataFolder();
       let applied: Awaited<ReturnType<typeof rpcDataFolderApply>>;
@@ -220,6 +222,9 @@ function createNativeDataFolderService(): DataFolderService {
       mountDefaultForSearch();
       return rpcDataFolderSearch(job);
     },
+
+    // Each row is looked at through its own tree, which the resolve mounted.
+    returned: () => rpcDataFolderReturned(),
 
     deleteProbe(row, rowPath) {
       return withDataFolderChoice(row, rowPath, () => rpcDataFolderDeleteProbe(row));
@@ -260,7 +265,7 @@ function createNativeDataFolderService(): DataFolderService {
 
 /**
  * Native adapters → in-process `upriv-ffi` (same split as desktop
- * `createDesktopServices`). The data folder the list selects is mounted at
+ * `createDesktopServices`). The data folder in use is mounted at
  * `/upriv-saf-root`; every other picked folder (a row, an export's folder,
  * the folder an import into a vault reads) is reached at its tree's root.
  * Expo Go never reaches this factory.

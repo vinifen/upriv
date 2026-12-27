@@ -136,7 +136,9 @@ describe("useDeleteQueue", () => {
       expect(result.current.enqueue(vault("notes", { mode: "all", outsideBackups: true }))).toBe(
         true,
       );
-      expect(result.current.enqueue(backups("work", ["data/a.zip"], { mode: "none" }))).toBe(true);
+      expect(
+        result.current.enqueue(backups("work", ["data/rotating/a.zip"], { mode: "none" })),
+      ).toBe(true);
     });
     await waitFor(() => expect(vaultService.deleteVault).toHaveBeenCalledOnce());
     const jobId = result.current.running?.id;
@@ -150,7 +152,7 @@ describe("useDeleteQueue", () => {
     expect(result.current.waiting.map((item) => item.vaultId)).toEqual(["work"]);
     expect(result.current.pipeline.deletingVaultIds).toEqual(["notes"]);
     expect(result.current.pipeline.deletingBackupsVaultIds).toEqual(["work"]);
-    expect(result.current.pipeline.rowWork.work?.startedAt).toBeNull();
+    expect(result.current.pipeline.rowWork.work).toBeUndefined();
 
     await act(async () => {
       vaultRuns[0].resolve(VAULT_DONE);
@@ -163,7 +165,7 @@ describe("useDeleteQueue", () => {
     });
     // Core reads the mode from the vault's setting: the request names none.
     expect(backupService.deleteBackups.mock.calls[0][1]).toEqual({
-      keys: ["data/a.zip"],
+      keys: ["data/rotating/a.zip"],
       now: false,
       job: expect.any(String),
     });
@@ -175,7 +177,7 @@ describe("useDeleteQueue", () => {
     await waitFor(() => expect(result.current.running).toBeNull());
     expect(on.onDone).toHaveBeenLastCalledWith({
       kind: "backups",
-      item: backups("work", ["data/a.zip"], { mode: "none" }),
+      item: backups("work", ["data/rotating/a.zip"], { mode: "none" }),
       outcome: BACKUPS_DONE,
     });
   });
@@ -183,18 +185,18 @@ describe("useDeleteQueue", () => {
   it("refuses what overlaps a delete running or waiting", async () => {
     const { result, vaultService } = render();
     act(() => {
-      expect(result.current.enqueue(backups("notes", ["data/a.zip"]))).toBe(true);
+      expect(result.current.enqueue(backups("notes", ["data/rotating/a.zip"]))).toBe(true);
       expect(result.current.enqueue(vault("work"))).toBe(true);
     });
     await waitFor(() => expect(result.current.running?.vaultId).toBe("notes"));
     act(() => {
       // The running one covers these keys, and its vault.
-      expect(result.current.enqueue(backups("notes", ["data/a.zip"]))).toBe(false);
+      expect(result.current.enqueue(backups("notes", ["data/rotating/a.zip"]))).toBe(false);
       expect(result.current.enqueue(vault("notes"))).toBe(false);
       // Other backups of a vault whose backups are deleting may join.
-      expect(result.current.enqueue(backups("notes", ["data/b.zip"]))).toBe(true);
+      expect(result.current.enqueue(backups("notes", ["data/rotating/b.zip"]))).toBe(true);
       // The waiting delete of a vault covers its backups.
-      expect(result.current.enqueue(backups("work", ["data/c.zip"]))).toBe(false);
+      expect(result.current.enqueue(backups("work", ["data/rotating/c.zip"]))).toBe(false);
     });
     expect(result.current.waiting.map((item) => item.kind)).toEqual(["vault", "backups"]);
     expect(vaultService.deleteVault).not.toHaveBeenCalled();
@@ -312,7 +314,7 @@ describe("useDeleteQueue", () => {
     const { result, vaultRuns, backupRuns, on } = render();
     act(() => {
       result.current.enqueue(vault("notes"));
-      result.current.enqueue(backups("work", ["data/a.zip"]));
+      result.current.enqueue(backups("work", ["data/rotating/a.zip"]));
     });
     await waitFor(() => expect(vaultRuns).toHaveLength(1));
     const failure = new RpcError("io_error", "disk");
@@ -326,7 +328,7 @@ describe("useDeleteQueue", () => {
       backupRuns[0].reject(new RpcError(JOB_ERROR_CODES.STOPPED, "quit"));
     });
     await waitFor(() => expect(result.current.running).toBeNull());
-    expect(on.onStopped).toHaveBeenCalledWith(backups("work", ["data/a.zip"]));
+    expect(on.onStopped).toHaveBeenCalledWith(backups("work", ["data/rotating/a.zip"]));
     expect(on.onDone).not.toHaveBeenCalled();
   });
 

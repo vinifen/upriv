@@ -6,7 +6,6 @@ import {
   parseVaultExportResult,
   sevenZipNewPasswordPending,
   sevenZipProtection,
-  unencryptedDestinationAvailable,
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
@@ -82,13 +81,6 @@ describe("vaultExportToast", () => {
   });
 });
 
-it("refuses an export with no encryption before asking for a password on a tree-only picker", () => {
-  expect(unencryptedDestinationAvailable("", true)).toBe(false);
-  expect(unencryptedDestinationAvailable("content://provider/tree/Downloads", false)).toBe(false);
-  expect(unencryptedDestinationAvailable("/media/usb", true)).toBe(true);
-  expect(unencryptedDestinationAvailable("", false)).toBe(true);
-});
-
 describe("vaultExportPending", () => {
   it("asks for the folder the file goes into", () => {
     expect(vaultExportPending("store_zip", null, "")).toBe("folder");
@@ -106,6 +98,13 @@ describe("vaultExportPending", () => {
         "",
       ),
     ).toBeNull();
+  });
+
+  it("accepts both readable formats in an Android folder with the vault password", () => {
+    const tree = "content://com.android.externalstorage.documents/tree/primary%3AProjects";
+    const fields = { choice: "none", password: "", confirm: "" } as const;
+    expect(vaultExportPending("plain_zip", tree, "secret")).toBeNull();
+    expect(vaultExportPending("seven_zip", tree, "secret", fields)).toBeNull();
   });
 
   it("asks a plain-text .zip for the vault password before its folder", () => {

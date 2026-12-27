@@ -21,6 +21,7 @@ describe("vaultCanSaveBackupNow", () => {
       { creatingVaultIds: [vault.id] },
       { queuedVaultIds: [vault.id] },
       { exportingVaultIds: [vault.id] },
+      { deletingBackupsVaultIds: [vault.id] },
       { backupJobVaultIds: [vault.id] },
       { passwordChangeVaultIds: [vault.id] },
       { kdfChangeVaultIds: [vault.id] },

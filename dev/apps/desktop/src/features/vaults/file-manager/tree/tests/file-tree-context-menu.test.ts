@@ -100,6 +100,17 @@ describe("FileTreeContextMenu", () => {
     ]);
   });
 
+  it("closes on the next right-click, on the menu or beside it", async () => {
+    const dispatch = renderMenu(false);
+    const menu = await screen.findByRole("menu");
+    expect(fireEvent.contextMenu(menu)).toBe(false);
+    expect(fireEvent.contextMenu(menu.previousElementSibling!)).toBe(false);
+    expect(dispatch.mock.calls).toEqual([
+      [{ type: "set_context_menu", menu: null }],
+      [{ type: "set_context_menu", menu: null }],
+    ]);
+  });
+
   it("hides the OS folder actions when the vault has no mount", async () => {
     renderMenu(false);
     await showMore();

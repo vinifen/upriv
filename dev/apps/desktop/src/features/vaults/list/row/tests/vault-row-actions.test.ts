@@ -226,14 +226,15 @@ describe("Settings menu", () => {
     return screen.getAllByRole("menuitem", { hidden: true }).map((item) => item.textContent);
   }
 
-  it("shows Preferences and Group, and the rest of a closed vault's entries under More options", () => {
+  it("shows Preferences first and Group under More options", () => {
     const { onOpenDelete, onOpenSettings } = show(CLOSED);
     fireEvent.click(settingsButton());
-    const inSight = ["modal.settings.area.preferences", "modal.settings.area.group"];
+    const inSight = ["modal.settings.area.preferences"];
     expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
     expect(entries()).toEqual([
       ...inSight,
+      "modal.settings.area.group",
       "modal.settings.area.password",
       "modal.settings.area.kdf",
       "modal.settings.area.storage",
@@ -290,15 +291,15 @@ describe("Delete now in More options", () => {
     expect(onDeleteWork).toHaveBeenCalledWith(CLOSED, true);
   });
 
-  it("is there while a delete of its backups overwrites, beside Backups", () => {
+  it("leaves Delete now inside Backups while deleting backups", () => {
     const { onDeleteWork } = show(CLOSED, {
       deletingBackupsVaultIds: ["notes"],
       overwritingDeleteVaultIds: ["notes"],
     });
     fireEvent.click(moreButton());
     expect(menuItem("action.backups")?.disabled).toBe(false);
-    fireEvent.click(menuItem("action.delete_now")!);
-    expect(onDeleteWork).toHaveBeenCalledWith(CLOSED, true);
+    expect(menuItem("action.delete_now")).toBeNull();
+    expect(onDeleteWork).not.toHaveBeenCalled();
   });
 
   it("is there for a delete that did not finish, only when its mode overwrites", () => {

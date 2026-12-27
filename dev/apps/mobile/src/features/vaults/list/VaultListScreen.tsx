@@ -125,6 +125,7 @@ import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
 import { VaultListEmptyState } from "./VaultListEmptyState";
 import { VaultListSearch } from "./VaultListSearch";
+import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
 import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
 import { vaultListTitleFits } from "./lib/headerRoom";
 import { VaultRow } from "./VaultRow";
@@ -1169,6 +1170,7 @@ export function VaultListScreen() {
                     </View>
                   ) : null}
                 </View>
+                <VaultListDataFolderNotice />
                 <VaultListTooNewNotices groupsUnavailable={groupsUnavailable} />
               </>
             }
@@ -1398,13 +1400,7 @@ export function VaultListScreen() {
         onClose={lifecycle.onPlaceClose}
         onContinue={lifecycle.onPlaceContinue}
       />
-      <PlainHeldModal
-        open={lifecycle.heldOpen}
-        count={lifecycle.heldCount}
-        submitting={lifecycle.heldSubmitting}
-        onApply={lifecycle.onHeldApply}
-        onRestore={lifecycle.onHeldRestore}
-      />
+      <PlainHeldModal watch={lifecycle.plainFolders} />
       <PlainUnlockedConfirmModal
         open={lifecycle.folderConfirmOpen}
         vaultName={lifecycle.folderConfirmVaultName}

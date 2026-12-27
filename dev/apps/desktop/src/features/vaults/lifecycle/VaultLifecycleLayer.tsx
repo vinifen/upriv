@@ -21,6 +21,7 @@ import type {
   UnlockedDestination,
   VaultUnlockedChoice,
 } from "@upriv/shared";
+import type { PlainFolderWatch } from "@upriv/shared/react";
 
 interface VaultLifecycleLayerProps {
   lifecycleVault: VaultListItem | null;
@@ -57,12 +58,7 @@ interface VaultLifecycleLayerProps {
   placeSubmitting: boolean;
   onPlaceClose: () => void;
   onPlaceContinue: (choice: PlainPlaceChoice, path: string) => void;
-  heldOpen: boolean;
-  heldCount: number;
-  heldPaths: readonly string[];
-  heldSubmitting: boolean;
-  onHeldApply: () => void;
-  onHeldRestore: () => void;
+  plainFolders: PlainFolderWatch;
   /** An encrypted vault that opened without its unlocked folder's driver. */
   driverPromptVaultName: string | null;
   driverKind: UnlockedFolderDriver;
@@ -119,12 +115,7 @@ export function VaultLifecycleLayer({
   placeSubmitting,
   onPlaceClose,
   onPlaceContinue,
-  heldOpen,
-  heldCount,
-  heldPaths,
-  heldSubmitting,
-  onHeldApply,
-  onHeldRestore,
+  plainFolders,
   driverPromptVaultName,
   driverKind,
   driverInstalling,
@@ -190,14 +181,7 @@ export function VaultLifecycleLayer({
         onApprove={onFolderConfirmApprove}
         onReject={onFolderConfirmReject}
       />
-      <PlainHeldModal
-        open={heldOpen}
-        count={heldCount}
-        paths={heldPaths}
-        submitting={heldSubmitting}
-        onApply={onHeldApply}
-        onRestore={onHeldRestore}
-      />
+      <PlainHeldModal watch={plainFolders} />
       <VaultClosePromptModal
         prompt={closePrompt}
         vaultName={closePromptVaultName}

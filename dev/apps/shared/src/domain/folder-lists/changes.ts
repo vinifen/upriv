@@ -1,4 +1,4 @@
-import { holdsSomething } from "./edits";
+import { holdsSomething, sameOrder } from "./edits";
 import { folderPathIssue, sameFolderPath } from "./paths";
 import type {
   DeviceGroup,
@@ -13,8 +13,8 @@ import type {
 
 /**
  * What a save sends for one list: per device group, only the parts that
- * changed (its rows and its selection), so core applies them to the
- * file it reads again and what it switched meanwhile in another part stays.
+ * changed (its rows, its order), so core applies them to the file it reads
+ * again and what another window saved meanwhile in another part stays.
  */
 export function listChanges<F extends string>(
   before: DeviceGroups<F>,
@@ -48,21 +48,14 @@ function groupChange<F extends string>(
   const change: GroupChange<F> = {};
   if (!before || !sameRows(before.rows, after.rows)) change.rows = after.rows;
   if (!before || before.next_number !== after.next_number) change.next_number = after.next_number;
-  if (!before || before.selected !== after.selected) change.selected = after.selected;
+  if (!before || !sameOrder(before.order, after.order)) change.order = after.order;
+  if (after.start_over) change.start_over = after.start_over;
   return Object.keys(change).length > 0 ? change : null;
 }
 
-/** The same rows once core trims their names and paths: nothing of them to save. */
+/** The same rows, in any order, once core trims their names and paths: nothing of them to save. */
 function sameRows(a: readonly FolderRow[], b: readonly FolderRow[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every(
-      (row, index) =>
-        row.number === b[index].number &&
-        row.name.trim() === b[index].name.trim() &&
-        row.path.trim() === b[index].path.trim(),
-    )
-  );
+  return a.length === b.length && b.every((row) => !rowUnsaved({ rows: a }, row));
 }
 
 /**

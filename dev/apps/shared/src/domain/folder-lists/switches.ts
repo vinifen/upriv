@@ -1,10 +1,19 @@
+import type { Choice, FolderListPolicy } from "./types";
+
 /**
  * What a folder can do right now (core `FolderState`). Every state but `ok`
- * is a failure of the folder itself, the kind that hands a selection over.
+ * is a failure of the folder itself, the kind that moves Upriv on to the
+ * list's next choice.
  */
 export type FolderState =
   | "ok"
   | "missing"
+  /**
+   * The row's folder answers, and the folder Upriv made in it is gone: its
+   * drive is away, or somebody deleted the folder. Upriv makes none in its
+   * place until the person starts over there.
+   */
+  | "upriv_folder_gone"
   | "not_responding"
   | "no_permission"
   | "no_room"
@@ -18,6 +27,7 @@ export type FolderState =
 const FOLDER_STATES = new Set<FolderState>([
   "ok",
   "missing",
+  "upriv_folder_gone",
   "not_responding",
   "no_permission",
   "no_room",
@@ -38,23 +48,35 @@ export function parseFolderState(raw: unknown): FolderState {
 /** Which list a switch happened in. */
 export type SwitchList = "data_folder" | "unlocked_folder" | "backup";
 
-/** A choice as a switch names it. */
-export type ChoiceName =
-  | { kind: "row"; number: number; name: string }
-  | { kind: "fixed"; choice: string }
-  | { kind: "nothing" };
+/**
+ * The folder does not answer, so nothing says what it holds: its drive is
+ * away, or stuck.
+ */
+export function isAway(state: FolderState): boolean {
+  return state === "missing" || state === "upriv_folder_gone" || state === "not_responding";
+}
 
-/** A selection core changed because its folder failed: the toast and the log say so. */
+/** A choice as core names it. */
+export type ChoiceName =
+  { kind: "row"; number: number; name: string } | { kind: "fixed"; choice: string };
+
+/** The first choice of a list, and why its folder is not the one used. */
+export interface SkippedChoice {
+  choice: ChoiceName;
+  reason: FolderState;
+}
+
+/** The folder in use is not the one used last time. */
 export interface FolderSwitch {
   list: SwitchList;
-  level: "app" | "vault";
-  /** The vault, for a vault's list. */
+  /** The vault, for a folder of one vault. */
   vault?: string;
-  from: ChoiceName;
+  /** The choice in use now. */
   to: ChoiceName;
-  reason: FolderState;
-  /** False when the switch holds for this run only: its file could not be written. */
-  saved: boolean;
+  /** `null` when `to` is the first choice, in use again. */
+  skipped: SkippedChoice | null;
+  /** Where the folder of `to` is, when its drive has another letter or mount point. */
+  foundAt?: string;
 }
 
 /** A choice as core names it; `null` when it is not one. */
@@ -71,62 +93,40 @@ export function parseChoiceName(raw: unknown): ChoiceName | null {
   if (body.kind === "fixed" && typeof body.choice === "string") {
     return { kind: "fixed", choice: body.choice };
   }
-  if (body.kind === "nothing") return { kind: "nothing" };
   return null;
 }
 
-function parseSwitch(raw: unknown): FolderSwitch | null {
+/** The choice of a list that core names. */
+export function choiceOfName<F extends string>(
+  name: ChoiceName,
+  policy: FolderListPolicy<F>,
+): Choice<F> | null {
+  if (name.kind === "row") return name.number;
+  return policy.fixed.find((choice) => choice === name.choice) ?? null;
+}
+
+/** A first choice core passed over; `null` when it is not one. */
+export function parseSkipped(raw: unknown): SkippedChoice | null {
   if (typeof raw !== "object" || raw === null) return null;
   const body = raw as Record<string, unknown>;
-  const from = parseChoiceName(body.from);
+  const choice = parseChoiceName(body.choice);
+  return choice && { choice, reason: parseFolderState(body.reason) };
+}
+
+/** One switch, or `null`. */
+export function parseSwitch(raw: unknown): FolderSwitch | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const body = raw as Record<string, unknown>;
   const to = parseChoiceName(body.to);
   const list = body.list;
-  const level = body.level;
-  if (
-    !from ||
-    !to ||
-    (list !== "data_folder" && list !== "unlocked_folder" && list !== "backup") ||
-    (level !== "app" && level !== "vault")
-  ) {
+  if (!to || (list !== "data_folder" && list !== "unlocked_folder" && list !== "backup")) {
     return null;
   }
   return {
     list,
-    level,
     ...(typeof body.vault === "string" ? { vault: body.vault } : {}),
-    from,
     to,
-    reason: parseFolderState(body.reason),
-    saved: body.saved !== false,
+    skipped: parseSkipped(body.skipped),
+    ...(typeof body.foundAt === "string" ? { foundAt: body.foundAt } : {}),
   };
-}
-
-/** The switches of a reply; what cannot be read is left out. */
-export function parseSwitches(raw: unknown): FolderSwitch[] {
-  return Array.isArray(raw) ? raw.flatMap((item) => parseSwitch(item) ?? []) : [];
-}
-
-/** One switch, or `null`. */
-export function parseOneSwitch(raw: unknown): FolderSwitch | null {
-  return parseSwitch(raw);
-}
-
-/** Group key of an app list switch shown once for every vault it moved. */
-export function switchKey(change: FolderSwitch): string {
-  const name = (choice: ChoiceName) =>
-    choice.kind === "row" ? `r${choice.number}` : choice.kind === "fixed" ? choice.choice : "-";
-  return [change.list, change.level, change.vault ?? "", name(change.from), name(change.to)].join(
-    "|",
-  );
-}
-
-/** Each switch once: Close all and a vault's close may report the same app switch. */
-export function uniqueSwitches(switches: readonly FolderSwitch[]): FolderSwitch[] {
-  const seen = new Set<string>();
-  return switches.filter((change) => {
-    const key = switchKey(change);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }

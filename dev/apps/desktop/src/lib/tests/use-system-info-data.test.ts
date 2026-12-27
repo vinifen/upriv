@@ -32,11 +32,20 @@ function deferred<T>() {
 }
 
 function foundRoot(rootPath = "/data"): DataFolderResolveResult {
-  return { status: "found", rootPath, source: "default", fileNotices: [], tooNew: [] };
+  return {
+    status: "found",
+    rootPath,
+    source: "default",
+    switch: null,
+    awaiting: false,
+    fileNotices: [],
+    tooNew: [],
+  };
 }
 
 const DATA_FOLDER_LIST: DataFolderListView = {
   groups: {},
+  inUse: "default",
   defaultFolder: "/home",
   explicit: null,
 };
@@ -61,6 +70,7 @@ function rootService(
     status: unused,
     apply: unused,
     search: unused,
+    returned: unused,
     deleteProbe: unused,
     deleteDataFolder: unused,
     suggestedPath: unused,
@@ -408,9 +418,9 @@ describe("useSystemInfoData", () => {
     expect(result.current.loadFailure).toMatchObject({ code: "saf_unauthorized" });
   });
 
-  it("treats a selected data folder that does not answer as gone (not a stale Info snapshot)", async () => {
+  it("treats a data folder that does not answer as gone (not a stale Info snapshot)", async () => {
     const dataFolderService = rootService(async () => ({
-      status: "selected_failed",
+      status: "choice_failed",
       choice: { kind: "row", number: 1, name: "USB" },
       reason: "missing",
       ended: [],

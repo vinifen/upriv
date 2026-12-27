@@ -9,10 +9,12 @@ import {
   formatDataFolderDeletedToast,
   formatDataFolderDeleteError,
   type DataFolderApplied,
+  type DataFolderApplyRequest,
   type DataFolderDeleteOutcome,
   type DataFolderDeleteProbe,
   type DataFolderDeleteRequest,
   type DataFolderListView,
+  type DataFolderSearchResult,
   type DataFolderStatus,
   type JobProgress,
 } from "@upriv/shared";
@@ -36,8 +38,8 @@ const mocks = vi.hoisted(() => ({
   deleteDataFolder: vi.fn<(req: DataFolderDeleteRequest) => Promise<DataFolderDeleteOutcome>>(),
   list: vi.fn<() => Promise<DataFolderListView>>(),
   status: vi.fn<(path: string | null) => Promise<DataFolderStatus>>(),
-  apply: vi.fn<() => Promise<DataFolderApplied>>(),
-  search: vi.fn<(job: string) => Promise<{ found: boolean; switch: null; ended: string[] }>>(),
+  apply: vi.fn<(request: DataFolderApplyRequest) => Promise<DataFolderApplied>>(),
+  search: vi.fn<(job: string) => Promise<DataFolderSearchResult>>(),
   jobStatus: vi.fn<(job: string) => Promise<JobProgress | null>>(),
   jobHurry: vi.fn<(job: string) => Promise<boolean>>(),
   jobStop: vi.fn<(job: string) => Promise<void>>(),
@@ -75,7 +77,7 @@ vi.mock("@/platform/services", () => {
     size: async () => 0,
     quarantinedFiles: async () => [],
     status: (path: string | null) => mocks.status(path),
-    apply: () => mocks.apply(),
+    apply: (request: DataFolderApplyRequest) => mocks.apply(request),
     search: (job: string) => mocks.search(job),
     deleteProbe: (row: number | null, rowPath?: string | null) => mocks.deleteProbe(row, rowPath),
     deleteDataFolder: (req: DataFolderDeleteRequest) => mocks.deleteDataFolder(req),
@@ -141,7 +143,7 @@ function makeProviderHarness(children: ReactNode) {
     size: async () => 0,
     quarantinedFiles: async () => [],
     status: (path: string | null) => mocks.status(path),
-    apply: () => mocks.apply(),
+    apply: (request: DataFolderApplyRequest) => mocks.apply(request),
     search: (job: string) => mocks.search(job),
     deleteProbe: (row: number | null, rowPath?: string | null) => mocks.deleteProbe(row, rowPath),
     deleteDataFolder: (req: DataFolderDeleteRequest) => mocks.deleteDataFolder(req),
@@ -310,7 +312,7 @@ describe("DataFolderDeletePanel", () => {
         target: { row: null },
         canDeleteInUse: true,
         dataFolderExporting: false,
-        selectionSwitching: true,
+        listSwitching: true,
         onStage: vi.fn(),
         onClose: vi.fn(),
       }),
@@ -445,7 +447,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
       groups: {
         [HERE]: {
           system: "linux",
-          selected: "default",
+          order: ["default", 1, 2],
           next_number: 3,
           rows: [
             { number: 1, name: "USB", path: "/media/usb" },
@@ -453,6 +455,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
           ],
         },
       },
+      inUse: "default",
       defaultFolder: "/app",
       explicit: null,
     });
@@ -533,7 +536,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
       groups: {
         [HERE]: {
           system: "linux",
-          selected: "default",
+          order: ["default", 1, 2],
           next_number: 3,
           rows: [
             { number: 1, name: "USB", path: "/media/usb" },
@@ -541,6 +544,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
           ],
         },
       },
+      inUse: "default",
       defaultFolder: "/app",
       explicit: null,
     });
@@ -585,7 +589,13 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     expect(mocks.deleteDataFolder).not.toHaveBeenCalled();
 
     await act(async () => {
-      applyRun.resolve({ rootPath: "/app", source: "default", switched: false, ended: [] });
+      applyRun.resolve({
+        rootPath: "/app",
+        source: "default",
+        switched: false,
+        firstAway: null,
+        ended: [],
+      });
     });
 
     await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
@@ -599,11 +609,12 @@ describe("DataFolderModal staged delete + Apply queue", () => {
       groups: {
         [HERE]: {
           system: "linux",
-          selected: "default",
+          order: ["default", 1],
           next_number: 2,
           rows: [{ number: 1, name: "USB", path: "/media/usb" }],
         },
       },
+      inUse: "default",
       defaultFolder: "/app",
       explicit: null,
     });
@@ -665,7 +676,62 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     fireEvent.click(screen.getByRole("button", { name: "modal.data_folder.apply_confirm_action" }));
     await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: defaultMenu }));
+    pressMoreOptions();
     expect(exportItem().disabled).toBe(true);
+  });
+});
+
+describe("DataFolderModal with the first folder marked for deletion", () => {
+  it("holds Apply, and says so on that card, until another one leads", async () => {
+    mocks.list.mockResolvedValue({
+      groups: {
+        [HERE]: {
+          system: "linux",
+          order: ["default", 1],
+          next_number: 2,
+          rows: [{ number: 1, name: "USB", path: "/media/usb" }],
+        },
+      },
+      inUse: "default",
+      defaultFolder: "/app",
+      explicit: null,
+    });
+    mocks.status.mockResolvedValue({ state: "ok", content: "valid", details: null });
+    mocks.deleteProbe.mockResolvedValueOnce(
+      baseProbe({ name: "USB", vaults: 0, rowPath: "/media/usb", confirmation: "usb-id" }),
+    );
+    makeProviderHarness(
+      createElement(DataFolderModal, {
+        open: true,
+        onClose: vi.fn(),
+        vaultActivityBlocksChange: false,
+        canDeleteInUse: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
+    );
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
+    fireEvent.click(screen.getByText("folder_list.action.use_always"));
+    const applyButton = () => screen.getByRole("button", { name: "action.apply" });
+    await waitFor(() => expect(applyButton()).toHaveProperty("disabled", false));
+
+    chooseMore("USB", "modal.data_folder_delete.action");
+    fireEvent.change(await screen.findByLabelText(/modal\.data_folder_delete\.confirm/), {
+      target: { value: "USB_0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
+    expect(await screen.findByText("modal.data_folder.staged_first")).toBeDefined();
+    expect(applyButton()).toHaveProperty("disabled", true);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: 'action.row_options:{"name":"folder_list.choice.default"}',
+      }),
+    );
+    fireEvent.click(screen.getByText("folder_list.action.use_always"));
+    expect(screen.queryByText("modal.data_folder.staged_first")).toBeNull();
+    expect(applyButton()).toHaveProperty("disabled", false);
   });
 });
 
@@ -675,11 +741,12 @@ describe("DataFolderSetupModal inline staged delete", () => {
       groups: {
         [HERE]: {
           system: "linux",
-          selected: 1,
+          order: [1, "default"],
           next_number: 2,
           rows: [{ number: 1, name: "USB", path: "/media/usb" }],
         },
       },
+      inUse: "default",
       defaultFolder: "/app",
       explicit: null,
     });
@@ -704,7 +771,7 @@ describe("DataFolderSetupModal inline staged delete", () => {
       createElement(DataFolderSetupModal, {
         open: true,
         screen: {
-          kind: "selected_failed",
+          kind: "choice_failed",
           choice: { kind: "row", number: 1, name: "USB" },
           reason: "deleting",
         },
@@ -713,9 +780,7 @@ describe("DataFolderSetupModal inline staged delete", () => {
       }),
     );
 
-    expect(
-      await screen.findByText(/modal\.data_folder_setup\.body_selected_deleting/),
-    ).toBeDefined();
+    expect(await screen.findByText(/modal\.data_folder_setup\.body_choice_deleting/)).toBeDefined();
     expect(mocks.search).not.toHaveBeenCalled();
 
     // Open USB's ⋯ menu and expand Continue delete inline inside the choice card.
@@ -742,16 +807,66 @@ describe("DataFolderSetupModal inline staged delete", () => {
     await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
   });
 
+  it("asks for the first of the list by name, so a lost data folder opens again", async () => {
+    mocks.list.mockResolvedValue({
+      groups: {
+        [HERE]: {
+          system: "linux",
+          order: [1, "default"],
+          next_number: 2,
+          rows: [{ number: 1, name: "USB", path: "/media/usb" }],
+        },
+      },
+      inUse: 1,
+      defaultFolder: "/app",
+      explicit: null,
+    });
+    mocks.status.mockResolvedValue({ state: "ok", content: "valid", details: null });
+    mocks.search.mockResolvedValue({ found: null, switch: null, ended: [] });
+    mocks.apply.mockResolvedValue({
+      rootPath: "/media/usb",
+      source: "row",
+      switched: true,
+      firstAway: null,
+      ended: [],
+    });
+    const onConfigured = vi.fn();
+    makeProviderHarness(
+      createElement(DataFolderSetupModal, {
+        open: true,
+        screen: {
+          kind: "choice_failed",
+          choice: { kind: "row", number: 1, name: "USB" },
+          reason: "missing",
+        },
+        ended: [],
+        onConfigured,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "action.continue" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "modal.data_folder_gate.continue_confirm_action" }),
+    );
+    await waitFor(() => expect(onConfigured).toHaveBeenCalledWith(null, []));
+    expect(mocks.apply).toHaveBeenCalledWith(
+      expect.objectContaining({ changes: { groups: {} }, open: 1 }),
+    );
+  });
+
   it("closes the inline delete panel when Edit opens on a row", async () => {
     mocks.list.mockResolvedValue({
       groups: {
         [HERE]: {
           system: "linux",
-          selected: "default",
+          order: ["default", 1],
           next_number: 2,
           rows: [{ number: 1, name: "USB", path: "/media/usb" }],
         },
       },
+      inUse: "default",
       defaultFolder: "/app",
       explicit: null,
     });
@@ -770,13 +885,15 @@ describe("DataFolderSetupModal inline staged delete", () => {
     await waitFor(() =>
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
-    // Setup has no Export: Default's delete, all its menu has, shows directly.
+    // Setup can open a saved choice for this run and offers no export.
     const defaultMenu = screen.getByRole("button", {
       name: 'action.row_options:{"name":"folder_list.choice.default"}',
     });
     fireEvent.click(defaultMenu);
+    pressMoreOptions();
     expect(screen.getByText("modal.data_folder_delete.action")).toBeDefined();
-    expect(screen.queryByText("app.menu.more")).toBeNull();
+    expect(screen.getByText("folder_list.action.select")).toBeDefined();
+    expect(screen.queryByText("modal.data_folder_export.action")).toBeNull();
     fireEvent.click(defaultMenu);
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
 

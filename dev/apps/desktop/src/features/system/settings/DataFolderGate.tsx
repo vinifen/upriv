@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Modal, Toast } from "@/components/ui";
-import { useOperationLimit, useToast } from "@upriv/shared/react";
+import {
+  DataFolderNoticeProvider,
+  useDataFolderNotices,
+  useOperationLimit,
+  useToast,
+} from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useDataFolderService } from "@/platform/services";
-import { dataFolderChangeMessage, type FolderSwitch } from "@upriv/shared";
+import { sessionsEndedMessage, type DataFolderSwitch } from "@upriv/shared";
 import { DataFolderSetupModal, type SetupScreen } from "./DataFolderSetupModal";
 import { AppBootCover } from "./AppBootCover";
 
@@ -24,9 +29,11 @@ interface DataFolderGateProps {
 
 /**
  * Resolves the data folder on launch and blocks with the data folder list
- * until one is in use: the first run, or a selected choice that did not
- * answer (with the search for one that does). A data folder lost while Upriv
- * runs stays selected, so the resolve after it lands on the same screens.
+ * until one is in use: the first run, or a choice that did not answer (with
+ * the search for one that does). A data folder lost while Upriv runs stays
+ * the one to open, so the resolve after it lands on the same screens. It
+ * holds the notice of another data folder than last time, or of one that is
+ * back, which the vault list shows.
  *
  * `UPRIV_DATA_FOLDER` stays in Rust: resolve takes no path from here.
  *
@@ -44,12 +51,25 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   const tRef = useRef(t);
   tRef.current = t;
   const dataFolder = useDataFolderService();
-  const { settings, settingsReady, settingsLoadFailed, dataFolderEpoch, reloadSettings } =
-    useAppSettingsContext();
+  const {
+    settings,
+    settingsReady,
+    settingsLoadFailed,
+    dataFolderEpoch,
+    reloadSettings,
+    adoptDataFolder,
+  } = useAppSettingsContext();
   /** Seeds `settings.toml` when a resolve writes it new; read when the resolve starts. */
   const localeRef = useRef(settings.ui.locale);
   localeRef.current = settings.ui.locale;
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
+  const { view, onResolved, onSearched } = useDataFolderNotices({
+    service: dataFolder,
+    locale: settings.ui.locale,
+    onOpened: adoptDataFolder,
+    onOpenFailed: (error) =>
+      showToast(t(desktopErrorI18nKey(error, "modal.data_folder_setup.error_init"))),
+  });
   const [ready, setReady] = useState(false);
   /** Starts true so the launch resolve runs under `OPERATION_LIMIT_MS`. */
   const [applying, setApplying] = useState(true);
@@ -61,12 +81,6 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   const [resolveError, setResolveError] = useState<string | null>(null);
   /** Non-blocking notice when env/CLI sets an explicit data folder override. */
   const [envOverridePath, setEnvOverridePath] = useState<string | null>(null);
-  const [relocateNotice, setRelocateNotice] = useState<{
-    kind: "left_behind" | "move_failed";
-    path: string;
-  } | null>(null);
-  /** The launch notice stays dismissed for the rest of this process. */
-  const relocateSeen = useRef(false);
   const [settingsLoadTimedOut, setSettingsLoadTimedOut] = useState(false);
   const resolveGen = useRef(0);
   const childrenWrapRef = useRef<HTMLDivElement>(null);
@@ -92,10 +106,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
       try {
         const result = await dataFolder.resolve({ bootstrap: { locale: localeRef.current } });
         if (gen !== resolveGen.current) return;
-        if (!relocateSeen.current && result.relocateNotice && result.relocatePath) {
-          relocateSeen.current = true;
-          setRelocateNotice({ kind: result.relocateNotice, path: result.relocatePath });
-        }
+        onResolved(result);
         switch (result.status) {
           case "found":
             // Bootstrap reads preferences before core activates this folder.
@@ -111,9 +122,9 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
           case "needs_setup":
             block({ kind: "first_run", distribution: result.distribution }, null, result.ended);
             return;
-          case "selected_failed":
+          case "choice_failed":
             block(
-              { kind: "selected_failed", choice: result.choice, reason: result.reason },
+              { kind: "choice_failed", choice: result.choice, reason: result.reason },
               null,
               result.ended,
             );
@@ -124,7 +135,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         block(null, tRef.current(desktopErrorI18nKey(error, "error.service_unavailable")));
       }
     })();
-  }, [block, settingsReady, dataFolder, reloadSettings]);
+  }, [block, onResolved, settingsReady, dataFolder, reloadSettings]);
 
   // Resolve when settings become ready or data folder epoch bumps — not when
   // `runResolve` identity changes (avoids duplicate DEBUG resolve probes).
@@ -144,12 +155,13 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
     runResolveRef.current();
   }, [settingsReady, dataFolderEpoch]);
 
-  const configured = (change: FolderSwitch | null, ended: readonly string[]) => {
+  const configured = (change: DataFolderSwitch | null, ended: readonly string[]) => {
     setScreen(null);
     setResolveError(null);
     setApplying(true);
     setReady(false);
-    const message = dataFolderChangeMessage(change, ended, t);
+    onSearched(change);
+    const message = sessionsEndedMessage(ended, t);
     if (message) showToast(message);
     runResolve();
   };
@@ -221,7 +233,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         aria-hidden={blocking || undefined}
         className={blocking ? "pointer-events-none select-none" : undefined}
       >
-        {children}
+        <DataFolderNoticeProvider value={view}>{children}</DataFolderNoticeProvider>
       </div>
       <DataFolderSetupModal
         open={settingsReady && screen !== null && resolveError === null}
@@ -293,33 +305,6 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         >
           <p className="text-sm leading-relaxed text-on-surface-variant" role="status">
             {t("modal.data_folder_setup.busy")}
-          </p>
-        </Modal>
-      ) : null}
-      {relocateNotice && settingsReady ? (
-        <Modal
-          open
-          title={t("modal.data_folder_setup.title")}
-          titleIcon="folder"
-          onClose={() => setRelocateNotice(null)}
-          dismissible
-          panelClassName="max-w-lg"
-          rootClassName="z-[200]"
-          footer={
-            <div className="flex justify-end">
-              <Button variant="primary" size="md" onClick={() => setRelocateNotice(null)}>
-                {t("action.continue")}
-              </Button>
-            </div>
-          }
-        >
-          <p className="text-sm leading-relaxed text-on-surface-variant" role="status">
-            {t(
-              relocateNotice.kind === "left_behind"
-                ? "modal.data_folder_setup.relocate_left_behind"
-                : "modal.data_folder_setup.relocate_move_failed",
-              { path: relocateNotice.path },
-            )}
           </p>
         </Modal>
       ) : null}

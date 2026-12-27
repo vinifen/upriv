@@ -5,16 +5,21 @@ import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";
 
-/** Radio (16) and its gap (12): where what belongs to a row starts under it. */
-export const ROW_INSET = 16 + spacing.md;
+const PLACE_SIZE = 20;
+
+/** The room between a card's border and what it holds. */
+export const CARD_PADDING = 10;
+
+/** A choice's mark and its gap: where its text starts on a card with no grip. */
+export const MARK_ROOM = PLACE_SIZE + spacing.sm;
 
 /**
- * A choice's card, `PolicyRadioOption` parity: the attention border while it
- * misses a step, else the accent when chosen; dimmed while the list is locked.
+ * A choice's card: the attention border while it misses a step, else the
+ * accent while it is the one to use; dimmed while the list is locked.
  */
 export function rowCardStyle(
   colors: ThemeColors,
-  checked: boolean,
+  chosen: boolean,
   attention: boolean,
   locked: boolean,
 ): StyleProp<ViewStyle> {
@@ -24,32 +29,57 @@ export function rowCardStyle(
       backgroundColor: colors.surfaceContainer,
       borderColor: attention
         ? colors.vaultStatusRecovery
-        : checked
+        : chosen
           ? colors.accent
           : colors.outlineVariant,
-      borderWidth: attention || checked ? 2 : 1,
+      borderWidth: attention || chosen ? 2 : 1,
       opacity: locked ? 0.6 : 1,
     },
   ];
 }
 
-/** This device's radio: a ring, filled with a dot when chosen. */
-export function RadioMark({ checked }: { checked: boolean }) {
+/** A card that is no part of the order: a row Save takes off, a choice not in the list. */
+export function looseCardStyle(colors: ThemeColors): StyleProp<ViewStyle> {
+  return [
+    styles.card,
+    styles.dashed,
+    { backgroundColor: colors.surfaceContainer, borderColor: colors.outlineVariant },
+  ];
+}
+
+/** A choice's place in the order (desktop `PlaceMark` parity); an empty mark for one that has none. */
+export function PlaceMark({ place }: { place: number | null }) {
+  const { t } = useTranslation();
   const { colors } = useTheme();
+  if (place === null) {
+    return <View style={[styles.place, styles.dashed, { borderColor: colors.outlineVariant }]} />;
+  }
   return (
-    <View style={[styles.radio, { borderColor: checked ? colors.accent : colors.outlineVariant }]}>
-      {checked ? <View style={[styles.radioDot, { backgroundColor: colors.accent }]} /> : null}
+    <View
+      style={[
+        styles.place,
+        {
+          backgroundColor:
+            place === 1 ? colorAlpha(colors.accent, 0.22) : colors.surfaceContainerHighest,
+        },
+      ]}
+    >
+      <Text
+        accessibilityLabel={t("folder_list.position", { number: place })}
+        style={[styles.placeText, { color: place === 1 ? colors.accent : colors.onSurfaceVariant }]}
+      >
+        {place}
+      </Text>
     </View>
   );
 }
 
-type BadgeKind = "in_use" | "default" | "unsaved" | "selected_there" | "removing" | "deleting";
+type BadgeKind = "in_use" | "next_unlock" | "unsaved" | "removing" | "deleting";
 
 const BADGE_KEYS: Record<BadgeKind, I18nKey> = {
   in_use: "folder_list.badge.in_use",
-  default: "modal.settings.badge.default",
+  next_unlock: "folder_list.badge.next_unlock",
   unsaved: "folder_list.badge.unsaved",
-  selected_there: "folder_list.badge.selected_there",
   removing: "folder_list.badge.removing",
   deleting: "folder_list.badge.deleting",
 };
@@ -57,15 +87,13 @@ const BADGE_KEYS: Record<BadgeKind, I18nKey> = {
 function badgeColors(kind: BadgeKind, colors: ThemeColors) {
   switch (kind) {
     case "in_use":
+    case "next_unlock":
       return {
         backgroundColor: colorAlpha(colors.vaultStatusOpen, 0.2),
         color: colors.vaultStatusOpen,
       };
-    case "default":
-      return { backgroundColor: colorAlpha(colors.accent, 0.15), color: colors.accent };
     case "unsaved":
       return { backgroundColor: colorAlpha(colors.accent, 0.18), color: colors.accent };
-    case "selected_there":
     case "removing":
       return { backgroundColor: colors.surfaceContainerHighest, color: colors.onSurfaceVariant };
     case "deleting":
@@ -77,8 +105,8 @@ function badgeColors(kind: BadgeKind, colors: ThemeColors) {
 }
 
 /**
- * A word beside a choice's name (desktop `ListBadge` parity): In use,
- * Default, Not saved, or Chosen there.
+ * A word beside a choice's name (desktop `ListBadge` parity): In use, Next
+ * unlock, Not saved, or what Save does to it.
  */
 export function ListBadge({ kind }: { kind: BadgeKind }) {
   const { t } = useTranslation();
@@ -155,9 +183,9 @@ export function RowText({
 }
 
 /**
- * A row's actions, behind one ⋯ at its end (desktop `RowMenu` parity):
- * outside the row's radio, so none of them selects it. The button sits in
- * the middle of the row's height and keeps a full touch target.
+ * A choice's actions, behind one ⋯ at its end (desktop `RowMenu` parity).
+ * The button sits in the middle of the row's height and keeps a full touch
+ * target.
  */
 export function RowMenu({ name, items }: { name: string; items: readonly DropdownMenuItem[] }) {
   const { t } = useTranslation();
@@ -209,19 +237,23 @@ export function RowConfirm({
 const styles = StyleSheet.create({
   card: {
     borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
+    padding: CARD_PADDING,
   },
-  radio: {
-    marginTop: 2,
-    width: 16,
-    height: 16,
+  dashed: { borderWidth: 1, borderStyle: "dashed" },
+  place: {
+    width: PLACE_SIZE,
+    height: PLACE_SIZE,
     borderRadius: radii.full,
-    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  radioDot: { width: 8, height: 8, borderRadius: radii.full },
+  placeText: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+    includeFontPadding: false,
+  },
   badge: {
     borderRadius: radii.xs,
     paddingHorizontal: 6,

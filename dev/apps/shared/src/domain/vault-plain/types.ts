@@ -53,18 +53,32 @@ export interface PlainWipe {
 export interface PlainCloseSummary {
   saved: number;
   conflicts: number;
-  heldDeletions: number;
+  /** Files gone, empty, or shorter in the folder with no answer: the vault kept them. */
+  held: number;
   removed: number;
   kept: number;
   /** The kept files stay in this vault's folder: the row has a leftover to remove. */
   leftover: boolean;
+  /** The folder did not answer, so nothing was wiped there: the row keeps its record. */
+  folderMissing: boolean;
   totals: { added: number; changed: number; removed: number };
   backupPinned: boolean;
 }
 
-export interface PlainHeldStatus {
-  heldDeletions: string[];
-  heldCount: number;
+/** Files whose copies in the folder wait for the person; `paths` names the first of them. */
+export interface PlainHeldFiles {
+  count: number;
+  paths: string[];
+}
+
+/** `vault_plain_status`: what the folder of an open vault needs from the person. */
+export interface PlainFolderStatus {
+  /** Copies that are gone from the folder. */
+  removed: PlainHeldFiles;
+  /** Copies that became empty or shorter. */
+  shrunk: PlainHeldFiles;
+  /** The folder was away or was replaced: nothing syncs until the next unlock. */
+  missing: boolean;
 }
 
 export type PlainRecoveryAction = { kind: "resume_store" } | { kind: "remove_folder" };

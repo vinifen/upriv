@@ -1,0 +1,188 @@
+//! What the folder of a vault's backups holds, at the default path and in
+//! every row: two folders, side by side.
+//!
+//! - `rotating/` takes the zip of each close, and rotation deletes the oldest
+//!   ones there. Upriv makes it with a README that says so.
+//! - `saves/` takes what is kept until the person deletes it. Nothing there
+//!   is ever deleted on its own, so a zip moved there by hand is kept too.
+//!
+//! No zip sits beside the two.
+
+use std::path::{Path, PathBuf};
+
+use crate::host_fs::{entry_kind, EntryKind};
+use crate::paths::ROTATING_README;
+
+const ROTATING_DIR: &str = "rotating";
+const SAVES_DIR: &str = "saves";
+
+/// The name of the folder that holds the saves, or of the one whose zips
+/// rotate. Backup keys name it too.
+pub(crate) fn zips_dir_name(saved: bool) -> &'static str {
+    if saved {
+        SAVES_DIR
+    } else {
+        ROTATING_DIR
+    }
+}
+
+/// `saves/` of the backup folder `backups`, or its `rotating/`.
+pub(crate) fn zips_dir(backups: &Path, saved: bool) -> PathBuf {
+    backups.join(zips_dir_name(saved))
+}
+
+/// Both folders of `backups`, each with whether it is `saves/`.
+pub(crate) fn zips_dirs(backups: &Path) -> [(PathBuf, bool); 2] {
+    [false, true].map(|saved| (zips_dir(backups, saved), saved))
+}
+
+/// The backup folder that holds `zip`, a file of its `rotating/` or `saves/`.
+pub(crate) fn backups_of(zip: &Path) -> Option<&Path> {
+    zip.parent()?.parent()
+}
+
+/// Make `saves/` or `rotating/` in `backups`, and what is missing above it,
+/// entered only by their owner. A `rotating/` this makes gets its README.
+pub(crate) fn make_zips_dir(backups: &Path, saved: bool) -> std::io::Result<PathBuf> {
+    let dir = zips_dir(backups, saved);
+    let missing = entry_kind(&dir).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    crate::host_fs::create_dir_all_private(&dir)?;
+    if missing && !saved {
+        ROTATING_README.write_in(&dir);
+    }
+    Ok(dir)
+}
+
+/// Remove `rotating/` and `saves/` of `backups`, each once nothing but the
+/// README Upriv wrote is left in it. Anything else keeps its folder, a link
+/// stays, and nothing behind one is touched.
+pub(crate) fn remove_empty_zips_dirs(backups: &Path) {
+    if !is_folder(backups) {
+        return;
+    }
+    let (rotating, saves) = (zips_dir(backups, false), zips_dir(backups, true));
+    if is_folder(&rotating) {
+        ROTATING_README.remove_folder(&rotating);
+    }
+    if is_folder(&saves) {
+        let _ = crate::host_fs::remove_dir(&saves);
+    }
+}
+
+/// Remove each vault's backup folder in `container`, a folder that keeps one
+/// per vault, once its `rotating/` and `saves/` are gone and nothing else is
+/// in it.
+pub(crate) fn remove_empty_backup_folders(container: &Path) {
+    if !is_folder(container) {
+        return;
+    }
+    let Ok(entries) = crate::host_fs::read_dir(container) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(crate::paths::slug_id_is_valid) && is_folder(&entry.path()) {
+            remove_empty_zips_dirs(&entry.path());
+            let _ = crate::host_fs::remove_dir(entry.path());
+        }
+    }
+}
+
+/// A real folder, never a link to one.
+fn is_folder(dir: &Path) -> bool {
+    matches!(entry_kind(dir), Ok(EntryKind::Dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zip_is_in_one_of_two_folders_side_by_side() {
+        let backups = Path::new("/d/upriv-backups/notes");
+        assert_eq!(
+            zips_dirs(backups),
+            [
+                (backups.join("rotating"), false),
+                (backups.join("saves"), true)
+            ]
+        );
+        for (dir, _) in zips_dirs(backups) {
+            assert_eq!(backups_of(&dir.join("a.zip")), Some(backups));
+        }
+    }
+
+    #[test]
+    fn the_readme_comes_with_the_rotating_folder_upriv_makes_and_never_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = tmp.path().join("upriv-backups/notes");
+        let saves = make_zips_dir(&backups, true).unwrap();
+        assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 0);
+        let rotating = make_zips_dir(&backups, false).unwrap();
+        assert!(ROTATING_README.is_in(&rotating));
+
+        ROTATING_README.remove_from(&rotating).unwrap();
+        make_zips_dir(&backups, false).unwrap();
+        assert_eq!(std::fs::read_dir(&rotating).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_folder_holding_anything_of_the_persons_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = tmp.path().join("notes");
+        for saved in [false, true] {
+            for (dir, _) in zips_dirs(&backups) {
+                make_zips_dir(&backups, dir.ends_with(SAVES_DIR)).unwrap();
+            }
+            let mine = zips_dir(&backups, saved).join("mine.txt");
+            std::fs::write(&mine, b"mine").unwrap();
+            remove_empty_zips_dirs(&backups);
+            assert_eq!(std::fs::read(&mine).unwrap(), b"mine");
+            assert!(!zips_dir(&backups, !saved).exists());
+            std::fs::remove_file(&mine).unwrap();
+            remove_empty_zips_dirs(&backups);
+            assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn a_container_keeps_only_the_vault_folders_that_hold_something() {
+        let tmp = tempfile::tempdir().unwrap();
+        for id in ["empty", "kept", "Not a vault"] {
+            for saved in [false, true] {
+                make_zips_dir(&tmp.path().join(id), saved).unwrap();
+            }
+        }
+        std::fs::write(tmp.path().join("kept/saves/a.zip"), b"zip").unwrap();
+        remove_empty_backup_folders(tmp.path());
+        assert!(!tmp.path().join("empty").exists());
+        assert!(tmp.path().join("kept/saves/a.zip").is_file());
+        assert!(tmp.path().join("Not a vault/rotating").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_a_folder_is_never_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (backups, theirs) = (tmp.path().join("notes"), tmp.path().join("theirs"));
+        for dir in [&backups, &theirs] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        ROTATING_README.write_in(&theirs);
+        for (dir, _) in zips_dirs(&backups) {
+            std::os::unix::fs::symlink(&theirs, dir).unwrap();
+        }
+        remove_empty_zips_dirs(&backups);
+        assert!(ROTATING_README.is_in(&theirs));
+        assert!(zips_dirs(&backups).iter().all(|(dir, _)| dir.is_symlink()));
+
+        // Nor is one in the place of a folder above them.
+        let kept = make_zips_dir(&theirs.join("notes"), false).unwrap();
+        let link = tmp.path().join("upriv-backups");
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        remove_empty_backup_folders(&link);
+        std::os::unix::fs::symlink(theirs.join("notes"), tmp.path().join("work")).unwrap();
+        remove_empty_zips_dirs(&tmp.path().join("work"));
+        assert!(ROTATING_README.is_in(&kept));
+    }
+}

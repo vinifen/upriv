@@ -7,9 +7,9 @@ import type {
 import type { DeviceRef } from "../device";
 import type { FolderState } from "../folder-lists";
 
-/** The Saves or the Standard backups of one folder. */
+/** The Saves or the rotating backups of one folder. */
 export interface BackupTierGroup {
-  /** Saves (pins) or Standard. */
+  /** Saves (pins) or rotating. */
   saved: boolean;
   entries: VaultBackupEntry[];
   /** The key of each entry, in the same order. */
@@ -27,7 +27,7 @@ export interface BackupListSection {
   /** The device that wrote there; `null` for the data folder. */
   device: DeviceRef | null;
   status: FolderState;
-  /** Saves, then Standard; a tier with nothing in it is left out. */
+  /** Saves, then rotating; a tier with nothing in it is left out. */
   groups: BackupTierGroup[];
   /** Every key of the section, Saves first. */
   keys: string[];
