@@ -58,7 +58,7 @@ describe("backupExportFilename", () => {
 describe("backupExportRowKey", () => {
   it("is the backup's own row for one, and no row for several", () => {
     expect(backupExportRowKey(["data/saves/a.zip"])).toBe("data/saves/a.zip");
-    expect(backupExportRowKey(["data/a.zip", "data/b.zip"])).toBeNull();
+    expect(backupExportRowKey(["data/rotating/a.zip", "data/rotating/b.zip"])).toBeNull();
   });
 });
 

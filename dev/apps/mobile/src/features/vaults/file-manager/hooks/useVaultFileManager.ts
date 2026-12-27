@@ -153,7 +153,12 @@ export function useVaultFileManager({
   treeRef.current = tree;
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
-  const [importBusy, setImportBusy] = useState(false);
+  // Overlapping drops share one clock and one Stop until the last session settles.
+  const [importWork, setImportWork] = useState<{
+    startedAt: number;
+    stoppingSince: number | null;
+  } | null>(null);
+  const importBusy = importWork !== null;
   const importSessionSeqRef = useRef(0);
   const importInFlightRef = useRef(new Set<number>());
   const importAbortRef = useRef(new AbortController());
@@ -650,7 +655,10 @@ export function useVaultFileManager({
     const sessionId = importSessionSeqRef.current + 1;
     importSessionSeqRef.current = sessionId;
     importInFlightRef.current.add(sessionId);
-    setImportBusy(true);
+    const startedAt = Date.now();
+    setImportWork((work) =>
+      work && work.stoppingSince === null ? work : { startedAt, stoppingSince: null },
+    );
     return sessionId;
   }, []);
 
@@ -659,7 +667,7 @@ export function useVaultFileManager({
       importInFlightRef.current.delete(sessionId);
       setImportInFlight(vaultId, importInFlightRef.current.size > 0);
       setActiveImportWrites((prev) => dropActiveImportWritesForSession(prev, sessionId));
-      setImportBusy(importInFlightRef.current.size > 0);
+      if (importInFlightRef.current.size === 0) setImportWork(null);
     },
     [setImportInFlight, vaultId],
   );
@@ -956,6 +964,10 @@ export function useVaultFileManager({
    */
   const cancelImports = useCallback(
     (by: JobStopBy = "user") => {
+      const stoppingSince = Date.now();
+      setImportWork((work) =>
+        work && work.stoppingSince === null ? { ...work, stoppingSince } : work,
+      );
       importAbortRef.current.abort();
       for (const job of importJobsRef.current) {
         void jobs.stop(job, by).catch(() => undefined);
@@ -1377,6 +1389,7 @@ export function useVaultFileManager({
     importFiles,
     importPickedFolder,
     importBusy,
+    importWork,
     /** The window of files an import left out, for `ImportBlockedModal`. */
     importBlocked: {
       report: leftOutReports[0] ?? null,

@@ -88,7 +88,7 @@ impl Default for VaultBackupSection {
         Self {
             enabled: true,
             retention: VaultBackupRetention::KeepLast,
-            keep_last: 1,
+            keep_last: default_keep_last(),
             skip_unchanged: true,
             keep_current: true,
             devices: DeviceGroups::default(),
@@ -246,7 +246,7 @@ fn default_true() -> bool {
 }
 
 fn default_keep_last() -> u32 {
-    1
+    2
 }
 
 fn default_idle_minutes() -> u32 {

@@ -211,7 +211,8 @@ impl NumberedExportTarget {
 
     /// [`Self::write`], with `clear` deciding how a failure gets rid of the
     /// partial. `clear` returns false while the partial is still there, so its
-    /// record stays for the next launch. A panic clears the partial too, then
+    /// record stays for the next launch. Readable tree exports instead report
+    /// a manual cleanup warning. A panic clears the partial too, then
     /// goes on up to the job, which logs it.
     pub(super) fn write_clearing(
         &self,
@@ -251,6 +252,8 @@ impl NumberedExportTarget {
             installed.is_ok() || (record.owns(&self.partial) && clear(&self.partial, &record));
         if partial_gone {
             forget_file(root, &record);
+        } else if record.plain_tree_export() {
+            return Err(UprivError::PlainExportCleanupFailed);
         }
         installed.map_err(|error| unreachable_folder_as_io(no_room(error), root))
     }

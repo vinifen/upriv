@@ -854,7 +854,7 @@ display_name = "X"
         )
         .expect("minimal config");
         assert!(cfg.backup.enabled);
-        assert_eq!(cfg.backup.keep_last, 1);
+        assert_eq!(cfg.backup.keep_last, 2);
         assert!(cfg.backup.skip_unchanged);
         assert!(cfg.backup.keep_current);
         assert!(!cfg.auto_close.enabled);

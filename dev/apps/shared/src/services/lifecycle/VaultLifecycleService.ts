@@ -51,7 +51,7 @@ export interface CloseVaultOutcome {
   backupSwitched: FolderSwitch | null;
   /** Why unchanged files got a zip; null for changed files, or no zip. */
   backupReason: CloseBackupReason | null;
-  /** The folder the close's zip went to; null when it wrote none. */
+  /** The backup folder that took the close's zip; null when it wrote none. */
   backupFolder: string | null;
   /**
    * Older backups the close's rotation kept as saves instead of deleting

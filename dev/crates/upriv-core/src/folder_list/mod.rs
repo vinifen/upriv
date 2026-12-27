@@ -4,6 +4,7 @@
 //! the list that works.
 
 pub mod backup;
+pub(crate) mod backup_dirs;
 pub mod chain;
 pub mod data_folder;
 pub mod folder_id;

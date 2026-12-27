@@ -659,7 +659,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
           {t("modal.file_manager.explorer.folder_empty")}
         </Text>
       ) : null}
-      <FileDeletesBar fm={fm} />
+      <FileWorkBars fm={fm} />
       <FileProblemsBar fm={fm} />
       <UnclaimedFilesBar fm={fm} />
       {/*
@@ -847,36 +847,54 @@ function SelectionBar({ fm, selectable }: { fm: FileManagerApi; selectable: read
   );
 }
 
-/**
- * The file manager's deletes, Unclaimed data's Delete for good too, once they
- * run past one second: Deleting files…, how long core has run them (Queued
- * while they wait for their lane), and Stop, which asks first before removing
- * what was not overwritten yet as it is.
- */
-function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
+/** Independent rows keep Stop and its confirmation attached to the right operation. */
+export function FileWorkBars({ fm }: { fm: FileManagerApi }) {
+  return (
+    <>
+      {fm.deleteWork ? (
+        <FileWorkBar work={fm.deleteWork} onStop={fm.stopDeletes} kind="delete" />
+      ) : null}
+      {fm.importWork ? (
+        <FileWorkBar
+          key={fm.importWork.startedAt}
+          work={fm.importWork}
+          onStop={fm.stopImports}
+          kind="import"
+        />
+      ) : null}
+    </>
+  );
+}
+
+type FileWorkBarProps = { onStop: () => void } & (
+  | { kind: "delete"; work: NonNullable<FileManagerApi["deleteWork"]> }
+  | { kind: "import"; work: NonNullable<FileManagerApi["importWork"]> }
+);
+
+function FileWorkBar({ work, kind, onStop }: FileWorkBarProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const work = fm.deleteWork;
-  const asked = useElapsed(work?.requestedAt ?? null);
+  const deleting = kind === "delete";
+  const asked = useElapsed(deleting ? work.requestedAt : work.startedAt);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
 
   useEffect(() => {
-    if (!work || work.stoppingSince !== null) setConfirmStopOpen(false);
-  }, [work]);
+    if (work.stoppingSince !== null) setConfirmStopOpen(false);
+  }, [work.stoppingSince]);
 
-  if (!work || !asked?.visible) return null;
+  if (!asked?.visible) return null;
   return (
     <>
-      <View accessibilityLiveRegion="polite" style={styles.deletesBar}>
-        <View style={styles.deletesLabel}>
-          <Icon name="trash" size={11} color={colors.onSurfaceVariant} />
+      <View accessibilityLiveRegion="polite" style={styles.workBar}>
+        <View style={styles.workLabel}>
+          <Icon name={deleting ? "trash" : "arrow-up"} size={11} color={colors.onSurfaceVariant} />
           <Text numberOfLines={1} style={[styles.problemsText, { color: colors.onSurfaceVariant }]}>
-            {t("modal.file_manager.deleting")}
+            {t(deleting ? "modal.file_manager.deleting" : "modal.file_manager.importing")}
           </Text>
         </View>
-        <View style={styles.deletesControls}>
+        <View style={styles.workControls}>
           {work.startedAt === null ? (
-            <Text style={[styles.deletesQueued, { color: colors.onSurfaceVariant }]}>
+            <Text style={[styles.workQueued, { color: colors.onSurfaceVariant }]}>
               {t("vault.status.queued")}
             </Text>
           ) : work.stoppingSince === null ? (
@@ -884,21 +902,23 @@ function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
           ) : null}
           <JobStopButton
             stoppingSince={work.stoppingSince}
-            stoppable={work.stoppable}
-            onStop={() => setConfirmStopOpen(true)}
+            stoppable={!deleting || work.stoppable}
+            onStop={deleting ? () => setConfirmStopOpen(true) : onStop}
             size="sm"
           />
         </View>
       </View>
-      <DeleteNowModal
-        open={confirmStopOpen && work.stoppingSince === null}
-        subject="files"
-        onCancel={() => setConfirmStopOpen(false)}
-        onConfirm={() => {
-          setConfirmStopOpen(false);
-          fm.stopDeletes();
-        }}
-      />
+      {deleting ? (
+        <DeleteNowModal
+          open={confirmStopOpen && work.stoppingSince === null}
+          subject="files"
+          onCancel={() => setConfirmStopOpen(false)}
+          onConfirm={() => {
+            setConfirmStopOpen(false);
+            onStop();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -1698,7 +1718,7 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   problemsText: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 14 },
-  deletesBar: {
+  workBar: {
     flexShrink: 0,
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1708,7 +1728,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingBottom: 4,
   },
-  deletesLabel: {
+  workLabel: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 120,
@@ -1717,14 +1737,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
   },
-  deletesControls: {
+  workControls: {
     marginLeft: "auto",
     flexShrink: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
   },
-  deletesQueued: { flexShrink: 0, fontSize: 11, lineHeight: 14 },
+  workQueued: { flexShrink: 0, fontSize: 11, lineHeight: 14 },
   folderEmpty: {
     flexShrink: 0,
     paddingHorizontal: 8,

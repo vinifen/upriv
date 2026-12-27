@@ -22,7 +22,6 @@ import type {
   DataFolderPlainKeptWarning,
   DataFolderSearchResult,
   DataFolderPrivateRoot,
-  DataFolderRelocateNotice,
   DataFolderResolveResult,
   DataFolderResolveSource,
   DataFolderReturned,
@@ -56,23 +55,13 @@ function parseSource(value: unknown): DataFolderResolveSource | null {
 
 /** What every answer of `data_folder_resolve` carries. */
 function answerFields(record: Record<string, unknown>): {
-  relocateNotice?: DataFolderRelocateNotice;
-  relocatePath?: string;
   fileNotices: FileNotice[];
   tooNew: TooNewFile[];
 } {
-  const fileNotices = parseFileNotices(record.fileNotices);
-  const tooNew = parseTooNewFiles(record.tooNew);
-  const notice = record.relocateNotice;
-  const relocatePath = record.relocatePath;
-  if (
-    (notice === "left_behind" || notice === "move_failed") &&
-    typeof relocatePath === "string" &&
-    relocatePath.trim().length > 0
-  ) {
-    return { relocateNotice: notice, relocatePath, fileNotices, tooNew };
-  }
-  return { fileNotices, tooNew };
+  return {
+    fileNotices: parseFileNotices(record.fileNotices),
+    tooNew: parseTooNewFiles(record.tooNew),
+  };
 }
 
 export function parseDataFolderPrivateRoot(value: unknown): DataFolderPrivateRoot | undefined {

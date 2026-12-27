@@ -114,7 +114,7 @@ describe("useVaultBackups", () => {
     await waitFor(() => expect(stamps(result.current.sections)).toEqual(["s1"]));
 
     await act(async () => {
-      await result.current.renameBackup("data/unknown.zip", "Trip");
+      await result.current.renameBackup("data/rotating/unknown.zip", "Trip");
       await result.current.renameBackup(entry("s1").key, "Trip");
     });
     expect(renamed).toEqual([`${entry("s1").key}=Trip`]);

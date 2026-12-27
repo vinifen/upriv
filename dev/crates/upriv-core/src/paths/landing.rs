@@ -13,11 +13,8 @@
 //! tried with `Upriv` first, then the others in code point order. Upriv only
 //! ever makes `Upriv`, and only a folder of that name: a picked folder is
 //! never made.
-//!
-//! Every new data folder gets a `README.md` beside its `.upriv`
-//! ([`write_upriv_readme`]).
 
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::host_fs::HostFsQuery;
@@ -26,11 +23,6 @@ use super::UPRIV_DIR_NAME;
 
 /// The folder Upriv makes for a data folder.
 pub const UPRIV_FOLDER: &str = "Upriv";
-
-/// The README beside a data folder's `.upriv`.
-pub(crate) const UPRIV_README_NAME: &str = "README.md";
-
-const UPRIV_README_TEXT: &str = include_str!("UPRIV-FOLDER-README.md");
 
 /// Whether `name` is the Upriv folder's name, in any case.
 pub fn is_upriv_name(name: &str) -> bool {
@@ -240,46 +232,6 @@ fn is_folder(entry: &crate::host_fs::DirEntry) -> io::Result<bool> {
         return Ok(true);
     }
     Ok(kind.is_symlink() && entry.path().host_is_dir())
-}
-
-/// Write the README beside the `.upriv` of `dir`, a data folder Upriv just
-/// made, unless an entry of that name is there. A failure is logged and
-/// leaves the data folder as it is.
-pub(crate) fn write_upriv_readme(dir: &Path) {
-    let path = dir.join(UPRIV_README_NAME);
-    let written = match crate::host_fs::entry_kind(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            super::write_bytes_atomic_existing_parent(&path, UPRIV_README_TEXT.as_bytes())
-        }
-        Ok(_) => return,
-        Err(error) => Err(error.into()),
-    };
-    if written.is_err() {
-        crate::logging::log_event(
-            crate::logging::LogLevel::Warn,
-            "data_folder_readme_failed",
-            &[],
-        );
-    }
-}
-
-/// Whether the file at `path` holds the README's text as Upriv wrote it.
-/// Reads at most one byte past the text's length.
-pub(crate) fn is_upriv_readme(path: &Path) -> bool {
-    let Ok(file) = super::open_nofollow(path, super::NofollowMode::Read) else {
-        return false;
-    };
-    let limit = UPRIV_README_TEXT.len() as u64 + 1;
-    let mut bytes = Vec::new();
-    if file.take(limit).read_to_end(&mut bytes).is_err() {
-        return false;
-    }
-    bytes == UPRIV_README_TEXT.as_bytes()
-}
-
-/// The README's bytes, for the copies Upriv writes of a data folder.
-pub(crate) fn upriv_readme_bytes() -> &'static [u8] {
-    UPRIV_README_TEXT.as_bytes()
 }
 
 #[cfg(test)]
@@ -500,35 +452,5 @@ mod tests {
         let quick = land(&picked, folder_name(&picked), LandMode::Quick);
         std::fs::set_permissions(&picked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(quick.unwrap().folder, picked.join("Upriv"));
-    }
-
-    #[test]
-    fn the_readme_is_written_once_and_never_over_a_file_of_that_name() {
-        let dir = tempfile::tempdir().unwrap();
-        write_upriv_readme(dir.path());
-        let path = dir.path().join(UPRIV_README_NAME);
-        assert!(is_upriv_readme(&path));
-        std::fs::write(&path, b"mine").unwrap();
-        write_upriv_readme(dir.path());
-        assert_eq!(std::fs::read(&path).unwrap(), b"mine");
-        assert!(!is_upriv_readme(&path));
-    }
-
-    #[test]
-    fn an_edited_readme_is_not_upriv_s() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(UPRIV_README_NAME);
-        let mut longer = UPRIV_README_TEXT.as_bytes().to_vec();
-        longer.push(b'x');
-        std::fs::write(&path, &longer).unwrap();
-        assert!(!is_upriv_readme(&path));
-        assert!(!is_upriv_readme(&dir.path().join("missing.md")));
-    }
-
-    #[test]
-    fn the_readme_names_every_folder_it_explains() {
-        for name in [".upriv/", "upriv-backups/", "upriv-unlocked/"] {
-            assert!(UPRIV_README_TEXT.contains(name), "{name}");
-        }
     }
 }

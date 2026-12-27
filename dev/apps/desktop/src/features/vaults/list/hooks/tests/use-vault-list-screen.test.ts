@@ -12,6 +12,7 @@ import {
   parseImportedInto,
   resolveVaultListStatus,
   vaultStatusLabelKey,
+  vaultRowPresentation,
   type ClosePhaseEvents,
   type CreateEnding,
   type ImportIntoChoice,
@@ -635,6 +636,37 @@ describe("useVaultListScreen: groups that do not load", () => {
     await waitFor(() => expect(hook.result.current.list.groupsUnavailable).toBe("failed"));
     expect(hook.result.current.toast.toast).not.toBeNull();
   });
+});
+
+it("shows a waiting manual backup in Backups and on the row, with Cancel in both", async () => {
+  const work = { ...NOTES, id: "work", displayName: "Work" };
+  const first = deferred<never>();
+  mocks.backupService.saveNow.mockReset().mockReturnValueOnce(first.promise);
+  const { result } = await renderScreen([NOTES, work]);
+  act(() => result.current.list.onOpenBackups("notes"));
+  act(() => result.current.backups.onSaveNow());
+  act(() => result.current.list.onOpenBackups("work"));
+  for (const fromRow of [false, true]) {
+    expect(result.current.backups.canSaveNow).toBe(true);
+    act(() => result.current.backups.onSaveNow());
+    expect(result.current.backups.saveJob).toMatchObject({ vaultId: "work", queued: true });
+    expect(result.current.backups.canSaveNow).toBe(false);
+    const pipeline = result.current.list.pipelineListStatus;
+    expect(vaultRowPresentation(work, pipeline)).toMatchObject({
+      labelKey: "vault.status.queued",
+      role: "cancel",
+      click: "backups",
+    });
+    expect(vaultRowPresentation(NOTES, pipeline).role).toBe("stop");
+    act(() =>
+      fromRow ? result.current.list.onStopWork(work) : result.current.backups.onStopSave(),
+    );
+    expect(result.current.backups.saveJob).toBeNull();
+    expect(result.current.backups.canSaveNow).toBe(true);
+  }
+  expect(mocks.jobs.stop).not.toHaveBeenCalled();
+  expect(mocks.backupService.saveNow).toHaveBeenCalledTimes(1);
+  await act(async () => first.reject(new Error("failed")));
 });
 
 describe("useVaultListScreen: backups outside the data folder", () => {

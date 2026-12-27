@@ -436,8 +436,8 @@ pub fn export_logical_seven_zip(
 }
 
 /// Write an export anyone can read into `target` with `write`. Its partial is
-/// recorded as readable, and a stop or a failure answers at once and
-/// overwrites it behind ([`wipe_partial_behind`]).
+/// removed immediately on picked trees after a stop or failure. Desktop
+/// overwrites it in the background ([`wipe_partial_behind`]).
 fn write_readable_export(
     target: &NumberedExportTarget,
     root: &DataFolder,
@@ -450,6 +450,10 @@ fn write_readable_export(
         UnfinishedWork::PlainExport,
         write,
         |partial, record| {
+            if record.plain_tree_export() {
+                // The picker grant is still live. Never reopen this path on a later launch.
+                return super::partial::discard_partial(partial, PartialWork::VaultExport);
+            }
             wipe_partial_behind(root, partial, PartialWork::VaultExport, record);
             false
         },
@@ -470,7 +474,7 @@ fn log_exported_plain_text(vault_id: &str, written: &Result<ExportedFile>) {
 /// **Not encrypted:** anyone who gets the file reads the vault. This vault must
 /// be closed; the password unlocks `store/` for the read. A stop or a failure
 /// answers at once and overwrites the unfinished file behind it
-/// ([`wipe_partial_behind`]).
+/// ([`wipe_partial_behind`]). Android picked folders remove the partial before returning.
 /// Every file goes in: one whose data is missing or damaged keeps its
 /// readable parts, with zeros for the rest, and is named in
 /// [`ExportedFile::unreadable`].
@@ -1480,27 +1484,59 @@ mode = "encrypted"
     }
 
     #[test]
-    fn exports_with_no_encryption_refuse_a_folder_picked_on_a_phone() {
+    fn exports_with_no_encryption_use_a_folder_picked_on_a_phone() {
         let (_tmp, root) = notes_root();
         let tree = crate::host_fs::test_bridge::TreeMounted::new(
             "content://com.android.externalstorage.documents/tree/primary%3AReadable",
         );
-        assert!(matches!(
-            open_seven_zip(&root, b"pass-word-ok", &tree.root, &test_job_id()),
-            Err(UprivError::PlainExportRecoveryUnavailable)
-        ));
-        assert!(matches!(
-            export_plain_zip(
-                &root,
-                "notes",
-                b"pass-word-ok",
-                EVERYTHING,
-                &tree.root,
-                &test_job_id(),
-            ),
-            Err(UprivError::PlainExportRecoveryUnavailable)
-        ));
-        assert!(tree.names().is_empty());
+        open_seven_zip(&root, b"pass-word-ok", &tree.root, &test_job_id()).unwrap();
+        export_plain_zip(
+            &root,
+            "notes",
+            b"pass-word-ok",
+            EVERYTHING,
+            &tree.root,
+            &test_job_id(),
+        )
+        .unwrap();
+        assert_eq!(tree.names().len(), 2);
+        assert!(tree.names().iter().any(|name| name.ends_with(".zip")));
+        assert!(tree.names().iter().any(|name| name.ends_with(".7z")));
+    }
+
+    #[test]
+    fn picked_plain_export_cleans_on_stop_and_reports_lost_ownership() {
+        let (_tmp, root) = notes_root();
+        let tree = crate::host_fs::test_bridge::TreeMounted::new(
+            "content://com.android.externalstorage.documents/tree/primary%3APlainStop",
+        );
+        for replace in [false, true] {
+            let id = test_job_id();
+            let target = export_target(&root, "notes", &tree.root, PackageKind::PlainText).unwrap();
+            let result = Job::run(&id, JobKind::VaultExport, Some("notes"), |job| {
+                write_readable_export(&target.target, &root, job, |partial, mut file| {
+                    std::io::Write::write_all(&mut file, b"partial")?;
+                    assert!(crate::runtime_state::unfinished_files_here(&root)?.is_empty());
+                    if replace {
+                        let path = tree.dir.path().join(partial.file_name().unwrap());
+                        std::fs::rename(&path, tree.dir.path().join("moved"))?;
+                        std::fs::write(path, b"other")?;
+                    }
+                    crate::session::stop_job(&id)?;
+                    Err(UprivError::JobStopped)
+                })
+            });
+            if replace {
+                assert!(
+                    matches!(result, Err(UprivError::PlainExportCleanupFailed)),
+                    "{result:?}"
+                );
+                assert_eq!(tree.names().len(), 2);
+            } else {
+                assert!(matches!(result, Err(UprivError::JobStopped)));
+                assert!(tree.names().is_empty());
+            }
+        }
     }
 
     /// The files Upriv keeps are owner-only; an export the person takes

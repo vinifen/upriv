@@ -35,13 +35,18 @@ describe("nativeBackupService.exportTo", () => {
 
   it("writes into the picked tree's root, so nothing is staged in app storage", async () => {
     await expect(
-      nativeBackupService.exportTo("notes", ["data/a.zip", "data/saves/b.zip"], PICKED, "job-1"),
+      nativeBackupService.exportTo(
+        "notes",
+        ["data/rotating/a.zip", "data/saves/b.zip"],
+        PICKED,
+        "job-1",
+      ),
     ).resolves.toEqual(WRITTEN);
 
     expect(mocks.withPickedFolder).toHaveBeenCalledWith(PICKED, "job-1", expect.any(Function));
     expect(mocks.rpcBackupExport).toHaveBeenCalledWith(
       "notes",
-      ["data/a.zip", "data/saves/b.zip"],
+      ["data/rotating/a.zip", "data/saves/b.zip"],
       MOUNTED,
       "job-1",
     );

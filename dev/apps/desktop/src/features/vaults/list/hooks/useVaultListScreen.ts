@@ -124,7 +124,6 @@ import {
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useDaemonReady } from "@/lib/useDaemonReady";
 import { publishRunningWork, type RunningWorkItem } from "@/lib/runningWork";
-import type { DeleteNowSubject } from "@/components/DeleteNowModal";
 import { useQuitCloseProgress } from "./useQuitCloseProgress";
 import { useVaultListState } from "./useVaultListState";
 import { useVaultListModals } from "./useVaultListModals";
@@ -599,20 +598,27 @@ export function useVaultListScreen() {
   const askedImport: (ImportBlockedReport & { vaultId: string }) | null = askedImports[0] ?? null;
   /** The files each import left out on its way into a vault, until their window is closed. */
   const [leftOutImports, setLeftOutImports] = useState<ImportBlockedReport[]>([]);
-  const backupJob = useVaultBackupJob(backupService, jobs, {
-    onSaved: (vaultId, saved) => {
-      updateVaultOutsideBackups(vaultId, saved.outsideBackups);
-      const name = vaultName(vaultId);
-      const done = t("toast.backup_now_saved", { name });
-      showToast(saved.switched ? `${done} ${switchMessage(saved.switched, t, name)}` : done);
-      setBackupListRefresh((token) => token + 1);
+  const quitClose = useQuitCloseProgress(vaults, setVaultRuntimeState);
+  const backupJob = useVaultBackupJob(
+    backupService,
+    jobs,
+    {
+      onSaved: (vaultId, saved) => {
+        updateVaultOutsideBackups(vaultId, saved.outsideBackups);
+        const name = vaultName(vaultId);
+        const done = t("toast.backup_now_saved", { name });
+        showToast(saved.switched ? `${done} ${switchMessage(saved.switched, t, name)}` : done);
+        setBackupListRefresh((token) => token + 1);
+      },
+      onFailed: (_vaultId, error) => showError(error, "toast.backup_now_failed"),
+      onCancelled: () => {
+        showToast(t("toast.backup_now_cancelled"));
+      },
+      onStopRefused: (_vaultId, error) => showError(error, "error.job_not_stoppable"),
     },
-    onFailed: (_vaultId, error) => showError(error, "toast.backup_now_failed"),
-    onCancelled: () => {
-      showToast(t("toast.backup_now_cancelled"));
-    },
-    onStopRefused: (_vaultId, error) => showError(error, "error.job_not_stoppable"),
-  });
+    { dataFolderEpoch, paused: quitClose.quitStarted },
+  );
+  const waitingBackups = backupJob.waiting;
   /** Read the rows again from core: a change or a delete moved a row's keys, state, or session. */
   const reloadVaults = useCallback(() => {
     const fetchStartedAt = Date.now();
@@ -793,12 +799,8 @@ export function useVaultListScreen() {
     onCancelled: () => showToast(t("error.job_stopped")),
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
-  const quitClose = useQuitCloseProgress(vaults, setVaultRuntimeState);
   /** The Delete now that waits for its confirmation, from the row's More options. */
-  const [deleteNowAsk, setDeleteNowAsk] = useState<{
-    vaultId: string;
-    subject: DeleteNowSubject;
-  } | null>(null);
+  const [deleteNowAsk, setDeleteNowAsk] = useState<string | null>(null);
   // The Backups window reads its list again, and the rows their outside
   // backups (`outsideBackups`), once a delete or a move of backups ends.
   const backupsChanged = () => {
@@ -933,6 +935,7 @@ export function useVaultListScreen() {
       storageChange.job?.vaultId,
       rebuild.job?.vaultId,
       backupJob.job?.vaultId,
+      ...waitingBackups.map((item) => item.vaultId),
       importInto.job?.vaultId,
       ...deletes.pipeline.deletingVaultIds,
       ...deletes.pipeline.deletingBackupsVaultIds,
@@ -947,6 +950,7 @@ export function useVaultListScreen() {
     setLifecycleRequest(null);
   }, [
     backupJob.job,
+    waitingBackups,
     dataFolderExport.job,
     deletes.pipeline,
     importInto.job,
@@ -1050,6 +1054,7 @@ export function useVaultListScreen() {
   const storageJob = storageChange.job;
   const rebuildJob = rebuild.job;
   const backupNowJob = backupJob.job;
+  const backupWriteJob = backupJob.forVault(modals.backupVault?.id);
   const deletePipeline = deletes.pipeline;
   const runningDelete = deletes.running;
   const importIntoJob = importInto.job;
@@ -1086,6 +1091,9 @@ export function useVaultListScreen() {
         stoppable: job.progress?.stoppable ?? true,
         stoppingSince: job.stoppingSince,
       });
+    }
+    for (const item of waitingBackups) {
+      rowWork[item.vaultId] = { startedAt: null, timed: true, stop: "cancel", stoppingSince: null };
     }
     if (changeBackup) {
       rowWork[changeBackup.vaultId] = vaultRowJobWork({
@@ -1164,6 +1172,7 @@ export function useVaultListScreen() {
       // writing its backup, shows as backing up.
       backupJobVaultIds: [
         ...(backupNowJob ? [backupNowJob.vaultId] : []),
+        ...waitingBackups.map((item) => item.vaultId),
         ...(changeBackupVaultId !== null ? [changeBackupVaultId] : []),
         ...(importCloseBackup ? [importCloseBackup.vaultId] : []),
       ],
@@ -1178,6 +1187,7 @@ export function useVaultListScreen() {
     backupExport.job,
     backupMove.job,
     backupNowJob,
+    waitingBackups,
     changeBackup,
     importInto.rotatingId,
     changeBackupVaultId,
@@ -1202,9 +1212,11 @@ export function useVaultListScreen() {
     enqueue: enqueueDelete,
     waiting: waitingDeletes,
   } = deletes;
-  /** Stop the work a row shows, whichever owner runs it, or cancel its waiting deletes. */
+  /** Stop the work a row shows, whichever owner runs it, or cancel its waiting backup or delete. */
   const stopRowWork = useCallback(
     (vaultId: string) => {
+      const queuedBackup = waitingBackups.find((item) => item.vaultId === vaultId);
+      if (queuedBackup) return backupJob.cancel(queuedBackup.id);
       const deleteWork = deletePipeline.rowWork[vaultId];
       if (deleteWork) {
         // A running delete has no row Stop. A row whose deletes all wait
@@ -1230,6 +1242,7 @@ export function useVaultListScreen() {
     [
       changeBackupVaultId,
       backupJob,
+      waitingBackups,
       backupNowJob,
       cancelDelete,
       deletePipeline,
@@ -1258,8 +1271,9 @@ export function useVaultListScreen() {
       vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId;
     const items: RunningWorkItem[] = [];
     for (const [vaultId, work] of Object.entries(pipelineListStatus.rowWork ?? {})) {
-      // A waiting delete is no quit work: the quit drops it, having touched nothing.
-      if (work.stop === null || vaultId in deletePipeline.rowWork) continue;
+      // Quit drops waiting backups and deletes before they touch disk.
+      if (work.stop === null || work.stop === "cancel" || vaultId in deletePipeline.rowWork)
+        continue;
       const vault = vaults.find((item) => item.id === vaultId);
       const status = vault ? resolveVaultListStatus(vault, pipelineListStatus) : "closed";
       items.push({
@@ -1777,8 +1791,7 @@ export function useVaultListScreen() {
   const handleDeleteWork = useCallback(
     (vault: VaultListItem, now: boolean) => {
       if (now) {
-        const backups = runningDelete?.vaultId === vault.id && runningDelete.kind === "backups";
-        setDeleteNowAsk({ vaultId: vault.id, subject: backups ? "backups" : "vault" });
+        setDeleteNowAsk(vault.id);
         return;
       }
       enqueueVaultDelete(
@@ -1787,22 +1800,21 @@ export function useVaultListScreen() {
         false,
       );
     },
-    [enqueueVaultDelete, runningDelete],
+    [enqueueVaultDelete],
   );
 
   /**
-   * Delete now, once confirmed: for the delete that runs, of the vault or of
-   * its backups, or a Continue with no overwrite for one that did not finish.
+   * End a running vault delete early or continue an unfinished one without overwriting.
    */
   const confirmDeleteNow = useCallback(() => {
     const ask = deleteNowAsk;
     setDeleteNowAsk(null);
     if (!ask) return;
-    if (runningDelete?.vaultId === ask.vaultId) {
+    if (runningDelete?.kind === "vault" && runningDelete.vaultId === ask) {
       deleteNowRunning();
       return;
     }
-    const vault = vaults.find((one) => one.id === ask.vaultId);
+    const vault = vaults.find((one) => one.id === ask);
     if (vault && isVaultDeleteUnfinished(vault, pipelineListStatus)) {
       enqueueVaultDelete(
         vault.id,
@@ -2090,8 +2102,8 @@ export function useVaultListScreen() {
       onDeleteWork: handleDeleteWork,
       deleteNow: {
         open: deleteNowAsk !== null,
-        subject: deleteNowAsk?.subject ?? "vault",
-        contextTitle: vaults.find((vault) => vault.id === deleteNowAsk?.vaultId)?.displayName,
+        subject: "vault" as const,
+        contextTitle: vaults.find((vault) => vault.id === deleteNowAsk)?.displayName,
         onCancel: () => setDeleteNowAsk(null),
         onConfirm: confirmDeleteNow,
       },
@@ -2224,12 +2236,11 @@ export function useVaultListScreen() {
       canSaveNow:
         modals.backupVault !== null &&
         vaultCanSaveBackupNow(modals.backupVault, pipelineListStatus),
-      saveJob:
-        backupJob.job !== null && backupJob.job.vaultId === modals.backupVault?.id
-          ? backupJob.job
-          : null,
+      saveJob: backupWriteJob,
       closeBackup: closeBackupShown ?? importCloseBackupShown,
-      onStopSave: backupJob.stop,
+      onStopSave: backupWriteJob?.queued
+        ? () => backupJob.cancel(backupWriteJob.id)
+        : backupJob.stop,
       onStopCloseBackup: () => {
         if (closeBackupShown) lifecycle.hurryRunningClose(closeBackupShown.vaultId, true);
         else if (importCloseBackupShown) importInto.stopBackup();
@@ -2242,10 +2253,6 @@ export function useVaultListScreen() {
       onSaveNow: () => {
         const vault = modals.backupVault;
         if (!vault) return;
-        if (backupJob.job) {
-          if (backupJob.job.vaultId !== vault.id) showToast(t("toast.backup_now_busy"));
-          return;
-        }
         if (!vaultCanSaveBackupNow(vault, pipelineListStatus)) return;
         backupJob.start(vault.id);
       },

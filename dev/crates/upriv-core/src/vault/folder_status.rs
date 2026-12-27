@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::config::{known_vault_ids, load_app_settings_at, load_vault_config, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::folder_list::backup::{AppBackupFolders, BackupPlace};
+use crate::folder_list::backup_dirs::zips_dirs;
 use crate::folder_list::unlocked::{
     self, AppUnlockedFolders, UnlockedPlace, UnlockedRow, VaultUnlockedFolder,
 };
@@ -216,13 +217,13 @@ fn vault_config(root: &DataFolder, id: &str) -> Option<VaultConfig> {
     root.vault_dir(id).and_then(load_vault_config).ok()
 }
 
-/// The zips in `dir` and its `saves/`, and in each vault's folder below it
-/// for the shared container of an app row. Counted by name and size, never
+/// The zips of the backup folder `dir`, or of each vault's folder in `dir`,
+/// the shared container of an app row. Counted by name and size, never
 /// opened.
 pub(super) fn count_zips(dir: &Path, per_vault: bool) -> (u32, u64) {
     let mut found = (0u32, 0u64);
     let mut add = |folder: &Path| {
-        for at in [folder.to_path_buf(), folder.join("saves")] {
+        for (at, _) in zips_dirs(folder) {
             let Ok(entries) = crate::host_fs::read_dir(&at) else {
                 continue;
             };
@@ -305,8 +306,10 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("drive");
         let notes = drive.join(SHARED_BACKUPS_CONTAINER).join("notes");
-        std::fs::create_dir_all(notes.join("saves")).unwrap();
-        std::fs::write(notes.join("20260101000000-notes.zip"), b"12345").unwrap();
+        for (dir, _) in zips_dirs(&notes) {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(notes.join("rotating/20260101000000-notes.zip"), b"12345").unwrap();
         std::fs::write(notes.join("saves").join("20260101000001-notes.zip"), b"123").unwrap();
         let status = folder_status(
             &root,

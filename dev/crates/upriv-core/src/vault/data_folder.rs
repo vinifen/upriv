@@ -51,8 +51,8 @@ use crate::paths::{
     app_home_dir, content_of, copy_data_folder_into, data_folder_of_row, default_data_folder,
     explicit_data_folder, folder_name, inspect_data_folder_at, is_content_uri, land,
     open_or_initialize_data_folder, relocate_upriv_dir, setup_default_data_folder_anchor,
-    take_back_new_data_folder, write_upriv_readme, DataFolder, DataFolderBootstrapPrefs,
-    DataFolderContent, DataFolderSource, LandError, LandMode, Landing, UprivDirRelocate,
+    take_back_new_data_folder, DataFolder, DataFolderBootstrapPrefs, DataFolderContent,
+    DataFolderSource, LandError, LandMode, Landing, UprivDirRelocate, DATA_FOLDER_README,
     DATA_FOLDER_SETTINGS_REL,
 };
 use crate::session::{same_data_folder_upriv, Job, JobKind, STOP_POLL};
@@ -1124,7 +1124,7 @@ fn adopt_private_root(home: &Path, folder: &Path, job: &str) -> Result<UprivDirR
     }
     let relocated = copy_data_folder_into(home, folder, job)?;
     if relocated == UprivDirRelocate::Moved {
-        write_upriv_readme(folder);
+        DATA_FOLDER_README.write_in(folder);
     }
     Ok(relocated)
 }
@@ -1606,7 +1606,7 @@ mod tests {
         assert_eq!(applied.root.root(), made.canonicalize().unwrap());
         let settings = std::fs::read_to_string(made.join(".upriv/settings.toml")).unwrap();
         assert!(settings.contains("locale = \"pt-BR\""), "{settings}");
-        assert!(crate::paths::is_upriv_readme(&made.join("README.md")));
+        assert!(DATA_FOLDER_README.is_in(&made));
         assert!(!home.path().join(".upriv").exists());
         // Default holds nothing a list must keep.
         assert!(!crate::folder_list::data_folder::list_path(home.path()).exists());
@@ -1695,7 +1695,7 @@ mod tests {
         .unwrap();
         let made = downloads.path().join("Upriv");
         assert_eq!(applied.root.root(), made.canonicalize().unwrap());
-        assert!(crate::paths::is_upriv_readme(&made.join("README.md")));
+        assert!(DATA_FOLDER_README.is_in(&made));
         assert_eq!(saved_rows(home.path()), [row(1, &made)]);
     }
 
@@ -2033,7 +2033,7 @@ mod tests {
             crate::test_support::write_vault_dir(&root.vaults_dir(), &spec);
         }
         crate::config::set_vault_hidden(root.vault_dir("work").unwrap(), true).unwrap();
-        let backups = root.backups_dir("notes").unwrap();
+        let backups = root.backups_dir("notes").unwrap().join("rotating");
         std::fs::create_dir_all(&backups).unwrap();
         std::fs::write(backups.join("20260101000000-notes.zip"), [0u8; 10]).unwrap();
         let valid = data_folder_status(Some(&usb.path().display().to_string())).unwrap();

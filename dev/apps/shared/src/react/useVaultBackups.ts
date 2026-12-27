@@ -118,7 +118,7 @@ export function useVaultBackups(
     return keys.length > 0 && keys.every((key) => known.has(key));
   }, []);
 
-  /** Pin standard backups into Saves one by one, then read the list once. */
+  /** Pin rotating backups into Saves one by one, then read the list once. */
   const save = useCallback(
     async (keys: readonly string[]) => {
       if (!listed(keys)) return;

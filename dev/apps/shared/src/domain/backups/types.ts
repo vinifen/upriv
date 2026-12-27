@@ -4,7 +4,7 @@ import type { ChoiceName, FolderState, FolderSwitch } from "../folder-lists";
 
 /** One zip in the Backups window: the `backup_list` entry. */
 export interface VaultBackupEntry {
-  /** Selects this zip: `<folder>/<file>` or `<folder>/saves/<file>`, never a path. */
+  /** Selects this zip: `<folder>/rotating/<file>` or `<folder>/saves/<file>`, never a path. */
   key: string;
   /** When it was written, UTC `YYYYMMDDHHmmss`, from its `.upriv-meta/upriv-backup.json`. */
   stamp: string;
@@ -89,7 +89,7 @@ export interface VaultBackupSection {
  * it, or Continue and Delete now finish it.
  */
 export interface VaultBackupDeleting {
-  /** Selects it, with the zip's name: `<folder>/<file>` or `<folder>/saves/<file>`. */
+  /** Selects it, with the zip's name: `<folder>/rotating/<file>` or `<folder>/saves/<file>`. */
   key: string;
   /** The zip's file name. */
   fileName: string;

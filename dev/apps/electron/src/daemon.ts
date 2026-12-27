@@ -15,7 +15,7 @@ import {
   createLineReader,
   type RpcErrorBody,
 } from "./daemonProtocol";
-import { packagedVaultHome, relocateInstallDirVault } from "./installVaultHome";
+import { packagedVaultHome, windowsInstalledAppHome } from "./installVaultHome";
 
 type WireOutReady = { type: "ready" };
 type WireOutResponse = {
@@ -291,20 +291,14 @@ function daemonEnv(): NodeJS.ProcessEnv {
         cleanupWriteProbes(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
       } else {
         // NSIS, .deb, and any other packaged install. A writable per-user
-        // install directory is still an install: the data folder is the OS
-        // user-data directory.
+        // install directory is still an install: the app home is the OS
+        // user-data directory, or on Windows the install directory when only
+        // that one holds a data folder.
         const userData = resolveUserDataAppHome();
-        const relocated =
-          process.platform === "win32"
-            ? relocateInstallDirVault(candidate, userData)
-            : { anchor: userData, notice: null, noticePath: null };
-        env.UPRIV_DISTRIBUTION =
-          path.resolve(relocated.anchor) === path.resolve(userData) ? "installed" : "portable";
-        env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR = relocated.anchor;
-        if (relocated.notice && relocated.noticePath) {
-          env.UPRIV_VAULT_RELOCATE_NOTICE = relocated.notice;
-          env.UPRIV_VAULT_RELOCATE_PATH = relocated.noticePath;
-        }
+        const home =
+          process.platform === "win32" ? windowsInstalledAppHome(candidate, userData) : userData;
+        env.UPRIV_DISTRIBUTION = home === userData ? "installed" : "portable";
+        env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR = home;
         cleanupWriteProbes(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
       }
     }

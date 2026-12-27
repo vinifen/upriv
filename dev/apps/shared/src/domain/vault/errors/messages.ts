@@ -60,6 +60,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   kdf_unchanged: "vault.change_kdf.same_as_current",
   storage_unchanged: "vault.change_storage.same_as_current",
   plain_export_recovery_unavailable: "error.plain_export_recovery_unavailable",
+  plain_export_cleanup_failed: "error.plain_export_cleanup_failed",
   account_folder_unknown: "error.account_folder_unknown",
   export_destination_reserved: "error.export_destination_reserved",
   export_space_short: "error.export_space_short",

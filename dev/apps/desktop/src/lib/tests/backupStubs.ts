@@ -7,8 +7,9 @@ export function backupEntry(
 ): VaultBackupEntry {
   const fileName = patch.fileName ?? `${stamp}-notes.zip`;
   const saved = patch.saved ?? false;
+  const place = `${saved ? "saves" : "rotating"}/${fileName}`;
   return {
-    key: `data/${saved ? "saves/" : ""}${fileName}`,
+    key: `data/${place}`,
     stamp,
     fileName,
     name: "",
@@ -16,7 +17,7 @@ export function backupEntry(
     createdAt: "2026-01-01T00:00:00.000Z",
     sizeBytes: 1,
     saved,
-    path: `/data/upriv-backups/notes/${saved ? "saves/" : ""}${fileName}`,
+    path: `/data/upriv-backups/notes/${place}`,
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,

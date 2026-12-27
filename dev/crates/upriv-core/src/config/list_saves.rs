@@ -18,7 +18,6 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::backup::{
     app_fixed_backup_folders, AppBackupChoice, BackupPlace, VaultBackupChoice,
 };
-use crate::folder_list::folder_id::{remove_if_only_id, IdFile};
 use crate::folder_list::unlocked::{
     app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedRow, VaultUnlockedChoice,
 };
@@ -378,9 +377,9 @@ pub(crate) fn keep_row_id(
     };
 }
 
-/// Remove the folders Upriv made in the removed rows, each when it holds
-/// nothing but its folder ID file and no row of this device still leads to
-/// it. Returns the `upriv-unlocked` folders that stayed. A backups folder
+/// Remove the folders Upriv made in the removed rows, each when it holds no
+/// backup and nothing of the person's, and no row of this device still leads
+/// to it. Returns the `upriv-unlocked` folders that stayed. A backups folder
 /// that stays holds the backups the person keeps. `folder_id` names the
 /// vault's folder in a row of its own.
 pub(crate) fn release_rows(
@@ -394,9 +393,9 @@ pub(crate) fn release_rows(
             continue;
         };
         if !still_named.contains(&container) {
-            let key = container.clone();
+            let (key, place) = (container.clone(), place.clone());
             within_limit(&key, "release", FOLDER_STATUS_CHECK_LIMIT, move || {
-                remove_if_only_id(&container, IdFile::Backups)
+                place.remove_idle_container(&container)
             });
         }
     }

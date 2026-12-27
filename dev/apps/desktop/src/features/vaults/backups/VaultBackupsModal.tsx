@@ -85,7 +85,7 @@ interface VaultBackupsModalProps {
   open: boolean;
   /** Back up now runs only while this vault is closed and idle (`vaultCanSaveBackupNow`). */
   canSaveNow: boolean;
-  /** This vault's list-owned Back up now in flight. Survives closing the modal. */
+  /** This vault’s waiting or running manual backup. Survives closing the modal. */
   saveJob: VaultBackupJob | null;
   /** This vault's close writing its backup, and when its Stop was asked. */
   closeBackup: (VaultCloseBackupWork & { stoppingSince: number | null }) | null;
@@ -182,7 +182,7 @@ export function VaultBackupsModal({
   } = useVaultBackups(backupService, vaultId, open, listRefreshToken);
 
   const backups = useMemo(() => folders.flatMap((folder) => folder.entries), [folders]);
-  const standardBackups = useMemo(() => backups.filter((entry) => !entry.saved), [backups]);
+  const rotatingBackups = useMemo(() => backups.filter((entry) => !entry.saved), [backups]);
   const sections = useMemo(() => backupListSections({ sections: folders }), [folders]);
   /** The backup whose name is being edited. */
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -192,7 +192,7 @@ export function VaultBackupsModal({
   const [deleteTargets, setDeleteTargets] = useState<string[] | null>(null);
   const [confirmText, setConfirmText] = useState("");
   /** Delete now waiting for its window: of the running delete, or of the unfinished ones. */
-  const [deleteNowFor, setDeleteNowFor] = useState<"running" | "unfinished" | null>(null);
+  const [deleteNowFor, setDeleteNowFor] = useState<{ jobId: string } | "unfinished" | null>(null);
   const confirmInputId = useId();
   const confirmRef = useRevealWhen<HTMLDivElement>(deleteTargets !== null);
 
@@ -244,7 +244,7 @@ export function VaultBackupsModal({
   const someSelected = selected.size > 0;
   /** A single backup has nothing to multi-select: row actions cover it. */
   const selectable = backups.length > 1;
-  const selectedStandardKeys = standardBackups
+  const selectedRotatingKeys = rotatingBackups
     .map((entry) => entry.key)
     .filter((key) => selected.has(key));
   const deleteCount = deleteTargets?.length ?? 0;
@@ -339,8 +339,15 @@ export function VaultBackupsModal({
     if (!onDelete(keys, unfinishedMode, now)) show(t("toast.backup_delete_failed"));
   };
 
+  // The queue can advance while the confirmation is open, even within this vault.
+  const confirmingRunning =
+    deleteNowFor !== null &&
+    deleteNowFor !== "unfinished" &&
+    deleteNowFor.jobId === runningDelete?.id &&
+    deleteQueue.deleteNowOffered;
+
   const confirmDeleteNow = () => {
-    if (deleteNowFor === "running") onDeleteNow();
+    if (confirmingRunning) onDeleteNow();
     else if (deleteNowFor === "unfinished") finishUnfinished(true);
     setDeleteNowFor(null);
   };
@@ -414,7 +421,12 @@ export function VaultBackupsModal({
   // The backup this vault is writing (Back up now, a close's backup, or a
   // password change's Back up first), with its Stop where Back up now was.
   const running = saveJob
-    ? { ...saveJob, label: t("modal.backup.backup_now"), onStop: onStopSave, hint: null }
+    ? {
+        ...saveJob,
+        label: t("modal.backup.backup_now"),
+        onStop: onStopSave,
+        hint: saveJob.queued ? t("modal.backup.queued_note") : null,
+      }
     : closeBackup
       ? {
           ...closeBackup,
@@ -496,10 +508,10 @@ export function VaultBackupsModal({
     !moving && deleteTargets === null && someSelected ? (
       <BackupSelectionBar
         selectedCount={selected.size}
-        saveCount={selectedStandardKeys.length}
-        saveDisabled={isBusy || selectedStandardKeys.some((key) => workOn(key) !== null)}
+        saveCount={selectedRotatingKeys.length}
+        saveDisabled={isBusy || selectedRotatingKeys.some((key) => workOn(key) !== null)}
         onSaveSelected={() => {
-          void save(selectedStandardKeys).catch((err: unknown) => {
+          void save(selectedRotatingKeys).catch((err: unknown) => {
             showError(err, "toast.backup_save_failed");
           });
         }}
@@ -536,7 +548,11 @@ export function VaultBackupsModal({
                 )}
                 action={
                   deleteQueue.deleteNowOffered ? (
-                    <Button variant="danger" size="sm" onClick={() => setDeleteNowFor("running")}>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => setDeleteNowFor({ jobId: runningDelete.id })}
+                    >
                       {t("action.delete_now")}
                     </Button>
                   ) : undefined
@@ -634,6 +650,8 @@ export function VaultBackupsModal({
                   <span className="shrink-0">
                     <JobStopButton
                       size="sm"
+                      key={saveJob?.id}
+                      cancel={saveJob?.queued}
                       stoppingSince={running.stoppingSince}
                       stoppable={running.progress?.stoppable ?? true}
                       onStop={running.onStop}
@@ -760,7 +778,7 @@ export function VaultBackupsModal({
       <Toast toast={toast} onDismiss={dismiss} />
       {/* Its own portal, stacked above this window. */}
       <DeleteNowModal
-        open={deleteNowFor !== null}
+        open={confirmingRunning || deleteNowFor === "unfinished"}
         subject="backups"
         contextTitle={vault.displayName}
         onCancel={() => setDeleteNowFor(null)}
@@ -888,7 +906,7 @@ const SECTION_TITLE_KEYS: Record<BackupSectionKind, I18nKey> = {
 
 /**
  * Every backup in one folder, as a collapsible card like the settings
- * sections: its Saves, then its Standard backups, then the zips whose delete
+ * sections: its Saves, then its rotating backups, then the zips whose delete
  * started there. Its box selects or clears every backup in the folder that no
  * delete covers. A folder Upriv no longer writes to is greyed; one that cannot
  * be reached shows why, with Retry and Forget.
@@ -1020,16 +1038,16 @@ function BackupSection({
       )}
       <div className={["mt-2 space-y-4", section.kind === "other" ? "opacity-75" : ""].join(" ")}>
         {section.groups.map((group) => (
-          <div key={group.saved ? "saves" : "standard"} className="space-y-2">
+          <div key={group.saved ? "saves" : "rotating"} className="space-y-2">
             <div className="min-w-0">
               <h4 className="text-sm font-medium text-on-surface">
-                {t(group.saved ? "modal.backup.section.saves" : "modal.backup.section.standard")}
+                {t(group.saved ? "modal.backup.section.saves" : "modal.backup.section.rotating")}
               </h4>
               <p className="mt-0.5 text-xs leading-relaxed text-on-surface-variant">
                 {t(
                   group.saved
                     ? "modal.backup.section.saves_help"
-                    : "modal.backup.section.standard_help",
+                    : "modal.backup.section.rotating_help",
                 )}
               </p>
             </div>
@@ -1137,7 +1155,7 @@ function BackupDeletingRow({
 
 interface BackupSelectionBarProps {
   selectedCount: number;
-  /** Selected standard backups that "Save" would pin. */
+  /** Selected rotating backups that "Save" would pin. */
   saveCount: number;
   saveDisabled: boolean;
   onSaveSelected: () => void;
@@ -1251,7 +1269,7 @@ interface BackupRowProps {
 /**
  * One backup on one line, its name truncated: its actions in one ⋯ menu
  * (Create vault, Rename, Move, Export, Open folder, Delete), then Save at the
- * end of a Standard backup's row.
+ * end of a rotating backup's row.
  */
 function BackupRow({
   entry,

@@ -34,6 +34,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
+use crate::folder_list::backup_dirs::zips_dir;
 use crate::folder_list::ListedRow;
 use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
@@ -43,7 +44,7 @@ use crate::session::{ensure_backups_not_read, ensure_data_folder_idle, Job, JobK
 
 use super::backup::{
     key_dir, locate_backup_zip, parse_backup_key, record_gone, record_places, set_aside_name,
-    sync_dir, with_backups_settled, BackupKey, SAVES_DIR,
+    sync_dir, with_backups_settled, BackupKey,
 };
 use super::backup_folder::check_readable;
 use super::erase::{DeleteMode, Eraser, Reach};
@@ -83,14 +84,11 @@ impl Target {
         if !crate::host_fs::symlink_metadata(&self.base)?.is_dir() {
             return Err(invalid().into());
         }
-        if self.record.saved {
-            match crate::host_fs::symlink_metadata(self.base.join(SAVES_DIR)) {
-                Ok(meta) if meta.host_is_dir() && !meta.file_type().is_symlink() => (),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                _ => return Err(invalid().into()),
-            }
+        match crate::host_fs::symlink_metadata(zips_dir(&self.base, self.record.saved)) {
+            Ok(meta) if meta.host_is_dir() && !meta.file_type().is_symlink() => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(invalid().into()),
         }
-        Ok(())
     }
 }
 
@@ -219,11 +217,7 @@ fn resolve(
         }) {
             continue;
         }
-        let dir = if parsed.saved {
-            base.join(SAVES_DIR)
-        } else {
-            base.clone()
-        };
+        let dir = zips_dir(&base, parsed.saved);
         let (mode, new, written_at) = match record_of(saved.as_ref(), &parsed) {
             Some(record) => (record.overwrite, false, record.written_at.clone()),
             None if parsed.folder == DEFAULT_PATH_REF
@@ -261,8 +255,8 @@ pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [
         if ListedRow::is_key(&record.folder) {
             record.folder = persistence.folder_ref_for(&target.base, None);
         }
-        // The list of written zips names a zip by its folder, in it or in its
-        // `saves/`.
+        // The list of written zips names a zip by its backup folder, in
+        // `rotating/` or in `saves/`.
         persistence
             .backups_written
             .retain(|written| written.name != record.name || written.folder != record.folder);
@@ -398,7 +392,7 @@ mod tests {
     fn a_changed_folder_or_a_conflicting_file_stops_a_delete() {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().join("drive");
-        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir_all(zips_dir(&base, false)).unwrap();
         let target = Target {
             base: base.clone(),
             record: DeletingZip {
@@ -941,7 +935,7 @@ mod tests {
         let (_keep, root) = notes(&[&drive]);
         let written = backup(&root);
         let dir = drive.join("upriv-notes-backups");
-        assert_eq!(written.path.parent(), Some(dir.as_path()));
+        assert_eq!(written.path.parent(), Some(zips_dir(&dir, false).as_path()));
         cut_short(&root, &[key(&written)], std::slice::from_ref(&written.path));
         crate::host_fs::rename(&drive, tmp.path().join("away")).unwrap();
 
@@ -956,7 +950,7 @@ mod tests {
         forget_backup_folder(&root, "notes", &written.folder).unwrap();
         assert!(records(&root).is_empty());
         assert!(deleting_rows(&root).is_empty());
-        let away = tmp.path().join("away").join("upriv-notes-backups");
+        let away = tmp.path().join("away/upriv-notes-backups/rotating");
         let name = written.path.file_name().unwrap().to_str().unwrap();
         assert!(away.join(set_aside_name(name)).host_is_file());
     }
@@ -971,8 +965,9 @@ mod tests {
         // copy of the data folder wrote.
         let written = save_in_data_folder(&root);
         let dir = drive.join("upriv-notes-backups");
-        crate::host_fs::create_dir_all(&dir).unwrap();
-        let there = dir.join(file_name(&written));
+        let rotating = zips_dir(&dir, false);
+        crate::host_fs::create_dir_all(&rotating).unwrap();
+        let there = rotating.join(file_name(&written));
         crate::host_fs::copy(&written.path, &there).unwrap();
         let in_use = backup_listing(&root, "notes")
             .unwrap()

@@ -19,6 +19,7 @@ use zip::ZipArchive;
 
 use crate::config::{save_vault_config, taken_vault_ids, VaultConfig};
 use crate::error::{ImportBlockReason, Result, UprivError};
+use crate::folder_list::backup_dirs::zips_dir;
 use crate::held_folder::HeldFolder;
 use crate::host_fs::{folder_identity, File, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
@@ -30,7 +31,7 @@ use crate::store::{
 };
 
 use super::archive_import::{archive_invalid, open_archive, zip_error, NotedSource, SizedEntry};
-use super::backup::{hold_backup_zip, split_backup_locator, SAVES_DIR};
+use super::backup::{hold_backup_zip, split_backup_locator};
 use super::carried_backups::{
     clear_published_marker, prepare_external_saves, publish_staged, remove_staged,
     stage_carried_backups, staging_dir,
@@ -65,8 +66,9 @@ pub struct ImportedStore {
 }
 
 /// The locator `backup:<vault id>/<key>`: the backup a new vault is made
-/// from, by the vault whose backup it is and its key (`<folder>/<file>` or
-/// `<folder>/saves/<file>`). Anything else is no locator.
+/// from, by the vault whose backup it is and its key
+/// (`<folder>/rotating/<file>` or `<folder>/saves/<file>`). Anything else is
+/// no locator.
 fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
     let (id, key) = path.strip_prefix(BACKUP_LOCATOR_PREFIX)?.split_once('/')?;
     if !crate::paths::slug_id_is_valid(id) {
@@ -525,7 +527,7 @@ impl BackupPlace {
         record.backup_folder_id = Some(id.to_string());
         let folder = record.folder_ref_for(&self.backups, self.folder_id.as_deref());
         for name in prepare_external_saves(&self.staging, &self.backups)? {
-            let staged = self.staging.join(SAVES_DIR).join(&name);
+            let staged = zips_dir(&self.staging, true).join(&name);
             record.backups_written.push(WrittenZip {
                 written_at: backup_written_at(&staged)?
                     .ok_or_else(|| UprivError::VaultPathNotFound(name.clone()))?,
@@ -613,8 +615,11 @@ mod tests {
     #[test]
     fn a_backup_locator_names_a_backup_by_its_vault_and_key() {
         assert_eq!(
-            parse_backup_import_path("backup:notes/data/20260528120000-notes.zip"),
-            Some(("notes".into(), "data/20260528120000-notes.zip".into()))
+            parse_backup_import_path("backup:notes/data/rotating/20260528120000-notes.zip"),
+            Some((
+                "notes".into(),
+                "data/rotating/20260528120000-notes.zip".into()
+            ))
         );
         assert_eq!(
             parse_backup_import_path("backup:notes/f2/saves/Trip.zip"),
@@ -622,27 +627,32 @@ mod tests {
         );
         // A backup is known by what it holds, so any zip file name is a key.
         assert_eq!(
-            parse_backup_import_path("backup:notes/data/notes.zip"),
-            Some(("notes".into(), "data/notes.zip".into()))
+            parse_backup_import_path("backup:notes/data/saves/notes.zip"),
+            Some(("notes".into(), "data/saves/notes.zip".into()))
         );
         assert_eq!(
-            parse_backup_import_path("backup:notes/app-2/20260528120000-notes.zip"),
-            Some(("notes".into(), "app-2/20260528120000-notes.zip".into()))
+            parse_backup_import_path("backup:notes/app-2/rotating/20260528120000-notes.zip"),
+            Some((
+                "notes".into(),
+                "app-2/rotating/20260528120000-notes.zip".into()
+            ))
         );
         // A name whose id was cut to fit its folder.
         assert_eq!(
-            parse_backup_import_path("backup:notes/data/20260528120000.zip"),
-            Some(("notes".into(), "data/20260528120000.zip".into()))
+            parse_backup_import_path("backup:notes/data/rotating/20260528120000.zip"),
+            Some(("notes".into(), "data/rotating/20260528120000.zip".into()))
         );
         for refused in [
             "backup:notes/20260528120000-notes.zip",
-            "backup:notes/data/CON.zip",
-            "backup:notes/data/notes.txt",
-            "backup:notes/elsewhere/20260528120000-notes.zip",
+            "backup:notes/data/20260528120000-notes.zip",
+            "backup:notes/data/other/20260528120000-notes.zip",
+            "backup:notes/data/rotating/CON.zip",
+            "backup:notes/data/rotating/notes.txt",
+            "backup:notes/elsewhere/rotating/20260528120000-notes.zip",
             "backup:notes/data/saves/saves/20260528120000-notes.zip",
-            "backup:../data/20260528120000-notes.zip",
-            "backup:Notes/data/20260528120000-notes.zip",
-            "/tmp/backup:notes/data/20260528120000-notes.zip",
+            "backup:../data/rotating/20260528120000-notes.zip",
+            "backup:Notes/data/rotating/20260528120000-notes.zip",
+            "/tmp/backup:notes/data/rotating/20260528120000-notes.zip",
             "/tmp/Notes.zip",
         ] {
             assert_eq!(parse_backup_import_path(refused), None, "{refused}");

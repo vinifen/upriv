@@ -17,6 +17,7 @@ import type {
   DeleteQueueView,
   PasswordChangeBackupStep,
   VaultCloseBackupWork,
+  VaultBackupJob,
 } from "@upriv/shared/react";
 import { useExportFolder } from "@/hooks/useExportFolder";
 import { backupEntry, dataFolderListing } from "@/lib/tests/backupStubs";
@@ -59,9 +60,9 @@ function dataSection(entries: VaultBackupEntry[]): VaultBackupSection {
 
 /** A backup in the folder `f2` on a drive. */
 const ON_DRIVE = backupEntry("20260103000000", {
-  key: "f2/20260103000000-notes.zip",
+  key: "f2/rotating/20260103000000-notes.zip",
   sizeBytes: 4096,
-  path: "/mnt/drive/upriv-notes-backups/20260103000000-notes.zip",
+  path: "/mnt/drive/upriv-notes-backups/rotating/20260103000000-notes.zip",
 });
 
 /** The folders of this device's lists Move offers: `f2`, then the default path. */
@@ -134,6 +135,8 @@ const vault: VaultListItem = {
 const EMPTY_QUEUE: DeleteQueueView = { running: null, waiting: [], deleteNowOffered: false };
 
 interface HarnessProps {
+  saveJob?: VaultBackupJob | null;
+  onStopSave?: () => void;
   vaultRow?: VaultListItem;
   closeBackup?: (VaultCloseBackupWork & { stoppingSince: number | null }) | null;
   onStopCloseBackup?: () => void;
@@ -160,6 +163,8 @@ interface HarnessProps {
 /** The window with the folder the vault list keeps. */
 function Harness({
   vaultRow = vault,
+  saveJob = null,
+  onStopSave = () => {},
   closeBackup = null,
   onStopCloseBackup = () => {},
   changeBackup = null,
@@ -186,10 +191,10 @@ function Harness({
     vault: vaultRow,
     open: true,
     canSaveNow,
-    saveJob: null,
+    saveJob,
     closeBackup,
     onSaveNow: () => {},
-    onStopSave: () => {},
+    onStopSave,
     onStopCloseBackup,
     changeBackup,
     onStopChangeBackup,
@@ -305,7 +310,7 @@ function runningBackupDelete(
 
 /** A zip whose delete started in `all` mode and did not finish. */
 const LEFT: VaultBackupDeleting = {
-  key: "data/20251231000000-notes.zip",
+  key: "data/rotating/20251231000000-notes.zip",
   fileName: "20251231000000-notes.zip",
   name: "",
   saved: false,
@@ -613,6 +618,25 @@ describe("VaultBackupsModal close backup", () => {
     stoppingSince,
   });
 
+  it("offers Cancel instead of Stop for a waiting manual backup", async () => {
+    const cancel = vi.fn();
+    await show({
+      saveJob: {
+        vaultId: "notes",
+        id: "q",
+        queued: true,
+        progress: null,
+        startedAt: null,
+        stoppingSince: null,
+      },
+      onStopSave: cancel,
+    });
+    expect(screen.getByText("modal.backup.queued_note")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "action.stop" })).toBeNull();
+    pressStop(screen.getByRole("button", { name: "action.cancel" }));
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("shows the bar of the backup a close writes, with Stop in place of Back up now", async () => {
     const onStopCloseBackup = vi.fn();
     await show({ closeBackup: closeBackup(null), onStopCloseBackup });
@@ -700,10 +724,10 @@ describe("VaultBackupsModal sections", () => {
   it("lists a folder's pins before its other backups, under their own heading", async () => {
     await show();
     const saves = screen.getByText("modal.backup.section.saves");
-    const standard = screen.getByText("modal.backup.section.standard");
+    const rotating = screen.getByText("modal.backup.section.rotating");
     expect(follows(saves, row(PIN))).toBe(true);
-    expect(follows(row(PIN), standard)).toBe(true);
-    expect(follows(standard, row(PLAIN))).toBe(true);
+    expect(follows(row(PIN), rotating)).toBe(true);
+    expect(follows(rotating, row(PLAIN))).toBe(true);
   });
 
   it("shows a folder partly chosen, and takes the rest on its box", async () => {
@@ -896,11 +920,40 @@ describe("VaultBackupsModal delete", () => {
     expect(onDeleteNow).toHaveBeenCalledOnce();
   });
 
+  it.each(["notes", "work"])(
+    "dismisses Delete now when the next job starts in %s",
+    async (vaultId) => {
+      const onDeleteNow = vi.fn();
+      const onExport = vi.fn();
+      const modal = (running: DeleteQueueView["running"]) =>
+        createElement(Harness, {
+          onExport,
+          onDeleteNow,
+          deleteQueue: { running, waiting: [], deleteNowOffered: true },
+        });
+      const { rerender } = render(modal(runningBackupDelete([PIN_KEY])));
+      await screen.findByText(PLAIN.fileName);
+      fireEvent.click(screen.getByRole("button", { name: "action.delete_now" }));
+      expect(screen.getByText("modal.delete_now.title_backups")).not.toBeNull();
+
+      rerender(modal(runningBackupDelete([PLAIN_KEY], { id: "run-2", vaultId })));
+      const closing = screen.queryByText("modal.delete_now.confirm");
+      if (closing) fireEvent.click(closing);
+      await waitFor(() => expect(screen.queryByText("modal.delete_now.title_backups")).toBeNull());
+      expect(onDeleteNow).not.toHaveBeenCalled();
+      if (vaultId === "notes") {
+        fireEvent.click(screen.getByRole("button", { name: "action.delete_now" }));
+        fireEvent.click(screen.getByRole("button", { name: "modal.delete_now.confirm" }));
+        expect(onDeleteNow).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
   it("offers no Delete now once it does not apply, and shows no other vault's delete", async () => {
     await show({
       deleteQueue: {
         running: runningBackupDelete([PIN_KEY], { mode: "none" }),
-        waiting: [{ ...backupDelete(["data/other.zip"]), vaultId: "work", id: "wait-2" }],
+        waiting: [{ ...backupDelete(["data/rotating/other.zip"]), vaultId: "work", id: "wait-2" }],
         deleteNowOffered: false,
       },
     });
@@ -954,7 +1007,7 @@ describe("VaultBackupsModal places", () => {
 
     expect(screen.getByText("modal.backup.group.default_path")).toBeTruthy();
     expect(screen.queryByText("modal.backup.group.in_use")).toBeNull();
-    expect(screen.getByText("modal.backup.section.standard")).toBeTruthy();
+    expect(screen.getByText("modal.backup.section.rotating")).toBeTruthy();
     expect(screen.queryByText("modal.backup.section.saves")).toBeNull();
   });
 

@@ -11,5 +11,5 @@ export function vaultCanSaveBackupNow(
   vault: Pick<VaultRow, "id" | "session">,
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
-  return vaultCanExport(vault, pipeline);
+  return !pipeline.deletingBackupsVaultIds?.includes(vault.id) && vaultCanExport(vault, pipeline);
 }

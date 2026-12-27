@@ -81,12 +81,6 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   const [resolveError, setResolveError] = useState<string | null>(null);
   /** Non-blocking notice when env/CLI sets an explicit data folder override. */
   const [envOverridePath, setEnvOverridePath] = useState<string | null>(null);
-  const [relocateNotice, setRelocateNotice] = useState<{
-    kind: "left_behind" | "move_failed";
-    path: string;
-  } | null>(null);
-  /** The launch notice stays dismissed for the rest of this process. */
-  const relocateSeen = useRef(false);
   const [settingsLoadTimedOut, setSettingsLoadTimedOut] = useState(false);
   const resolveGen = useRef(0);
   const childrenWrapRef = useRef<HTMLDivElement>(null);
@@ -112,10 +106,6 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
       try {
         const result = await dataFolder.resolve({ bootstrap: { locale: localeRef.current } });
         if (gen !== resolveGen.current) return;
-        if (!relocateSeen.current && result.relocateNotice && result.relocatePath) {
-          relocateSeen.current = true;
-          setRelocateNotice({ kind: result.relocateNotice, path: result.relocatePath });
-        }
         onResolved(result);
         switch (result.status) {
           case "found":
@@ -315,33 +305,6 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         >
           <p className="text-sm leading-relaxed text-on-surface-variant" role="status">
             {t("modal.data_folder_setup.busy")}
-          </p>
-        </Modal>
-      ) : null}
-      {relocateNotice && settingsReady ? (
-        <Modal
-          open
-          title={t("modal.data_folder_setup.title")}
-          titleIcon="folder"
-          onClose={() => setRelocateNotice(null)}
-          dismissible
-          panelClassName="max-w-lg"
-          rootClassName="z-[200]"
-          footer={
-            <div className="flex justify-end">
-              <Button variant="primary" size="md" onClick={() => setRelocateNotice(null)}>
-                {t("action.continue")}
-              </Button>
-            </div>
-          }
-        >
-          <p className="text-sm leading-relaxed text-on-surface-variant" role="status">
-            {t(
-              relocateNotice.kind === "left_behind"
-                ? "modal.data_folder_setup.relocate_left_behind"
-                : "modal.data_folder_setup.relocate_move_failed",
-              { path: relocateNotice.path },
-            )}
           </p>
         </Modal>
       ) : null}

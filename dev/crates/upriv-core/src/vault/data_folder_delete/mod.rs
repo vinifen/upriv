@@ -37,8 +37,8 @@
 //!    a `.upriv` link its contents go and the link goes, leaving the target
 //!    folder empty). Then, each only when it is Upriv's and empty: the
 //!    folder's `README.md`, `upriv-unlocked` (holding only its ID file; the
-//!    ones in this device's rows go too), each
-//!    vault's folder of `upriv-backups/` with its `saves/`, `upriv-backups/`,
+//!    ones in this device's rows go too), each vault's folder of
+//!    `upriv-backups/` with its `rotating/` and `saves/`, `upriv-backups/`,
 //!    and the folder itself when it is named Upriv. The target row leaves
 //!    `.upriv-data-folders.toml`, and an in-use folder leaves via
 //!    `leave_lost_data_folder`.
@@ -57,6 +57,7 @@ use crate::config::vault_config::load_vault_config_readonly;
 use crate::config::{vault_config_path, vault_groups_path, AppSettings, VaultGroupsFile};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{DataFolderDeleteRefusal, Result, UprivError};
+use crate::folder_list::backup_dirs::remove_empty_backup_folders;
 use crate::folder_list::data_folder::{
     load_data_folder_list, lock_data_folder_list, save_data_folder_list, DataFolderChoice,
 };
@@ -68,13 +69,13 @@ use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, VaultLock};
 use crate::logging::{clear_logging_session, log_event, reset_data_folder_ready, LogLevel};
 use crate::paths::opened::forget_opened_choice;
-use crate::paths::{app_home_dir, DataFolder, STORE_DIR_NAME};
+use crate::paths::{app_home_dir, DataFolder, DATA_FOLDER_README, STORE_DIR_NAME};
 use crate::runtime_state::{load_runtime_state_readonly, release_recorded_mount};
 use crate::session::{record_unlock_success, with_vault_dir_lock, DataFolderJob, Job, JobKind};
 
 use super::backup::{
     data_folder_zips, has_written_outside_backups, outside_zips_for_data_folder_delete,
-    refuse_newer_data_folder_backups, remove_backups_folders, DataFolderZips, OutsideZips,
+    refuse_newer_data_folder_backups, DataFolderZips, OutsideZips,
 };
 use super::data_folder::{data_folder_target, DataFolderTarget};
 use super::data_folder_export::{data_folder_name, hold_data_folder_for, HoldDataFolderOptions};
@@ -752,10 +753,7 @@ fn delete_as(
 /// folder the data folder is bound to, and stays. A removal that fails
 /// leaves its entry and is logged with no path.
 fn remove_upriv_folder_leftovers(folder: &Path) {
-    let readme = folder.join(crate::paths::UPRIV_README_NAME);
-    if crate::paths::is_upriv_readme(&readme) {
-        leave_if_failed("readme", crate::host_fs::remove_file(&readme));
-    }
+    leave_if_failed("readme", DATA_FOLDER_README.remove_from(folder));
     remove_if_only_id(&folder.join(UNLOCKED_CONTAINER), IdFile::Unlocked);
     let container = folder.join(crate::folder_list::SHARED_BACKUPS_CONTAINER);
     if matches!(
@@ -764,17 +762,7 @@ fn remove_upriv_folder_leftovers(folder: &Path) {
     ) {
         return;
     }
-    if let Ok(entries) = crate::host_fs::read_dir(&container) {
-        for entry in entries.flatten() {
-            let named_as_vault = entry
-                .file_name()
-                .to_str()
-                .is_some_and(crate::paths::slug_id_is_valid);
-            if named_as_vault && entry.file_type().is_ok_and(|kind| kind.host_is_dir()) {
-                remove_backups_folders(&entry.path());
-            }
-        }
-    }
+    remove_empty_backup_folders(&container);
     let _ = crate::host_fs::remove_dir(&container);
     let upriv_named = crate::paths::folder_name(folder).is_some_and(crate::paths::is_upriv_name);
     if upriv_named && !crate::host_fs::is_bridge_path(folder) {
@@ -1182,11 +1170,14 @@ mod tests {
             let folder = outside.path().join("Upriv");
             std::fs::create_dir(&folder).unwrap();
             let target = initialize_data_folder(&folder).unwrap();
-            crate::paths::write_upriv_readme(&folder);
+            DATA_FOLDER_README.write_in(&folder);
             make_vault(&target, "notes", "Notes", false);
             crate::vault::save_backup_now(&target, "notes", &test_job_id()).unwrap();
             let stray = target.backups_dir("gone").unwrap();
-            std::fs::create_dir_all(stray.join("saves")).unwrap();
+            for (dir, _) in crate::folder_list::backup_dirs::zips_dirs(&stray) {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            crate::paths::ROTATING_README.write_in(&stray.join("rotating"));
             if foreign {
                 std::fs::write(folder.join("mine.txt"), b"mine").unwrap();
             }

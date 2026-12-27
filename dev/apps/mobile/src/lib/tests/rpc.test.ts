@@ -121,7 +121,7 @@ describe("folder lists on a phone", () => {
 
     await expect(
       rpcBackupDelete("notes", {
-        keys: ["data/a.zip", "f2/b.zip"],
+        keys: ["data/rotating/a.zip", "f2/rotating/b.zip"],
         now: false,
         job: "job-2",
       }),
@@ -130,7 +130,7 @@ describe("folder lists on a phone", () => {
       "backup_delete",
       JSON.stringify({
         id: "notes",
-        keys: ["data/a.zip", "f2/b.zip"],
+        keys: ["data/rotating/a.zip", "f2/rotating/b.zip"],
         now: false,
         job: "job-2",
       }),
@@ -306,7 +306,7 @@ describe("job rpc", () => {
     await expect(
       rpcBackupExport(
         "notes",
-        ["data/a.zip", "data/saves/b.zip"],
+        ["data/rotating/a.zip", "data/saves/b.zip"],
         "/upriv-saf-tree/picked",
         "job-4",
       ),
@@ -315,7 +315,7 @@ describe("job rpc", () => {
       "backup_export",
       JSON.stringify({
         id: "notes",
-        keys: ["data/a.zip", "data/saves/b.zip"],
+        keys: ["data/rotating/a.zip", "data/saves/b.zip"],
         destDir: "/upriv-saf-tree/picked",
         job: "job-4",
       }),

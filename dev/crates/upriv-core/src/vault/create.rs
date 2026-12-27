@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn an_id_whose_backups_are_beside_the_data_folder_is_taken() {
         let (_tmp, root) = data_folder_with(&[]);
-        let backups = root.backups_dir("notes").unwrap();
+        let backups = root.backups_dir("notes").unwrap().join("rotating");
         crate::host_fs::create_dir_all(&backups).unwrap();
         crate::host_fs::write(backups.join("theirs.zip"), "zip").unwrap();
         assert!(matches!(

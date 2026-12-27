@@ -37,31 +37,36 @@ function section(path: string, keys: string[]): VaultBackupSection {
 describe("backupMoveDestinations", () => {
   const drive = row(1, "/media/~/USB");
   const sections = [
-    section(DEFAULT_PATH.path, ["data/a.zip", "data/saves/b.zip"]),
-    section(drive.path, ["f2/c.zip"]),
+    section(DEFAULT_PATH.path, ["data/rotating/a.zip", "data/saves/b.zip"]),
+    section(drive.path, ["f2/rotating/c.zip"]),
   ];
 
   it("offers a folder only while it takes one of the chosen backups", () => {
     const offered = (keys: string[]) =>
       backupMoveDestinations([drive, DEFAULT_PATH], keys, sections).map(({ path }) => path);
-    expect(offered(["data/a.zip"])).toEqual([drive.path]);
-    expect(offered(["data/saves/b.zip", "f2/c.zip"])).toEqual([drive.path, DEFAULT_PATH.path]);
+    expect(offered(["data/rotating/a.zip"])).toEqual([drive.path]);
+    expect(offered(["data/saves/b.zip", "f2/rotating/c.zip"])).toEqual([
+      drive.path,
+      DEFAULT_PATH.path,
+    ]);
     expect(offered([])).toEqual([]);
   });
 
   it("offers nothing when the one folder set up holds them all, or none is set up", () => {
-    expect(backupMoveDestinations([DEFAULT_PATH], ["data/a.zip"], sections)).toEqual([]);
-    expect(backupMoveDestinations([], ["data/a.zip"], sections)).toEqual([]);
+    expect(backupMoveDestinations([DEFAULT_PATH], ["data/rotating/a.zip"], sections)).toEqual([]);
+    expect(backupMoveDestinations([], ["data/rotating/a.zip"], sections)).toEqual([]);
   });
 
   it("offers nothing for a backup the list does not show", () => {
-    expect(backupMoveDestinations([drive, DEFAULT_PATH], ["data/gone.zip"], sections)).toEqual([]);
+    expect(
+      backupMoveDestinations([drive, DEFAULT_PATH], ["data/rotating/gone.zip"], sections),
+    ).toEqual([]);
   });
 
   it("leaves out of a move the backups the folder already holds", () => {
-    expect(backupsMovedInto(drive.path, ["data/a.zip", "f2/c.zip"], sections)).toEqual([
-      "data/a.zip",
-    ]);
+    expect(
+      backupsMovedInto(drive.path, ["data/rotating/a.zip", "f2/rotating/c.zip"], sections),
+    ).toEqual(["data/rotating/a.zip"]);
   });
 });
 

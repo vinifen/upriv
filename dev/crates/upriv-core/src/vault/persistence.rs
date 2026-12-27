@@ -45,7 +45,7 @@ pub struct BackupFolderRef {
     /// and its system: with the start of the ID, how the UI names it.
     pub device: String,
     pub system: DeviceSystem,
-    /// The folder that holds the zips and `saves/`.
+    /// The backup folder, which holds `rotating/` and `saves/`.
     pub path: String,
     /// The ID of the folder Upriv made there
     /// ([`crate::folder_list::folder_id`]): it finds the zips again when
@@ -151,7 +151,7 @@ impl WrittenZip {
 }
 
 /// A zip of this vault whose delete started and did not finish. It sits in
-/// its folder, or in that folder's `saves/` when `saved`, as
+/// `saves/` of its folder when `saved`, else in its `rotating/`, as
 /// `<name>.deleting` or still under `<name>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -164,8 +164,8 @@ pub struct DeletingZip {
     pub name: String,
     /// [`DEFAULT_PATH_REF`] or a [`BackupFolderRef::reference`].
     pub folder: String,
-    /// In the folder's `saves/`: a zip of the same name can sit in the
-    /// folder itself, and that one is another backup.
+    /// In the folder's `saves/`: a zip of the same name can sit in its
+    /// `rotating/`, and that one is another backup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saved: bool,
     /// How it goes, in the values of `[security] overwrite`. Absent or unknown

@@ -157,6 +157,7 @@ export const VAULT_ERROR_CODES = {
   STORAGE_UNCHANGED: "storage_unchanged",
   /** A plain-text `.zip` export into a folder where an interrupted one could not be identified and wiped. */
   PLAIN_EXPORT_RECOVERY_UNAVAILABLE: "plain_export_recovery_unavailable",
+  PLAIN_EXPORT_CLEANUP_FAILED: "plain_export_cleanup_failed",
   /** A path of this device under an account folder Upriv cannot determine: nothing that keeps it is written. */
   ACCOUNT_FOLDER_UNKNOWN: "account_folder_unknown",
   /** A vault export or the data-folder export chose a folder inside a `.upriv`. */

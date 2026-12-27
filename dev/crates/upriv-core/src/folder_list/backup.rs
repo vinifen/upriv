@@ -4,7 +4,8 @@
 //!
 //! The default path keeps them in `upriv-backups/<id>/` beside its `.upriv`.
 //! An app row keeps them in `{row}/upriv-backups/{folder id}/`, a vault row in
-//! `{row}/upriv-{folder id}-backups/`; each holds the zips and `saves/`.
+//! `{row}/upriv-{folder id}-backups/`; each holds `rotating/` and `saves/`,
+//! where the zips are ([`super::backup_dirs`]).
 //! `{folder id}` is the vault id at the first backup there, kept in
 //! `persistence.json`, so a rename keeps finding it. The folder Upriv makes
 //! in a row holds its ID file ([`super::folder_id`]).
@@ -13,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::backup_dirs::{remove_empty_backup_folders, remove_empty_zips_dirs};
 use super::chain::ChoiceName;
+use super::folder_id::{remove_if_only_id, IdFile};
 use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
 use super::path_rules::{ListKind, SHARED_BACKUPS_CONTAINER};
 use crate::device::ThisDevice;
@@ -86,13 +89,24 @@ impl BackupPlace {
         })
     }
 
-    /// The folder that holds the zips and `saves/`, for the folder Upriv
+    /// The folder that holds `rotating/` and `saves/`, for the folder Upriv
     /// makes in a row at `container`.
     pub fn dir_in(&self, container: PathBuf, folder_id: &str) -> PathBuf {
         match self {
             Self::AppRow(_) => container.join(folder_id),
             Self::DefaultPath | Self::VaultRow(_) => container,
         }
+    }
+
+    /// Remove `container`, the folder Upriv made in this row, once no zip and
+    /// nothing of the person's is in it. A folder that holds either stays.
+    pub(crate) fn remove_idle_container(&self, container: &Path) {
+        match self {
+            Self::VaultRow(_) => remove_empty_zips_dirs(container),
+            Self::AppRow(_) => remove_empty_backup_folders(container),
+            Self::DefaultPath => return,
+        }
+        remove_if_only_id(container, IdFile::Backups);
     }
 
     pub fn row(&self) -> Option<&Row> {

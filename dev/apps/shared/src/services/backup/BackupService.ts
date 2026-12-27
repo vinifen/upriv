@@ -20,7 +20,7 @@ export interface BackupDeleteInput {
   job: string;
 }
 
-/** A vault's backups, by key: `<folder>/[saves/]<file>`, never a path. */
+/** A vault's backups, by key (`VaultBackupEntry.key`), never a path. */
 export interface BackupService {
   /** One section per folder, each checked with its own limit. */
   listBackups(vaultId: string): Promise<VaultBackupListing>;
@@ -41,7 +41,7 @@ export interface BackupService {
    * stop (`job_stopped`) leaves the ones before it moved.
    */
   move(id: string, keys: readonly string[], destDir: string, job: string): Promise<void>;
-  /** Pin a standard backup: it moves into Saves (`backup_save`). */
+  /** Pin a rotating backup: it moves into Saves (`backup_save`). */
   save(vaultId: string, key: string): Promise<void>;
   /** Name a backup, which pins it, or take its name away (`""`). Returns it as it is now. */
   renameBackup(vaultId: string, key: string, name: string): Promise<VaultBackupEntry>;

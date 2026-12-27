@@ -5,7 +5,7 @@ import { JOB_ERROR_CODES, RpcError, type JobService } from "@upriv/shared";
 import { useBackupMoveJob } from "@upriv/shared/react";
 import { backupServiceStub } from "./backupStubs";
 
-const KEYS = ["data/20260101000000-notes.zip", "data/20260102000000-notes.zip"];
+const KEYS = ["data/rotating/20260101000000-notes.zip", "data/rotating/20260102000000-notes.zip"];
 const DEST = "/media/usb/upriv-notes-backups";
 
 /** The hook over a move this test settles. */

@@ -616,6 +616,8 @@ impl Job {
     /// ([`Job::import_write`]).
     pub(crate) fn settle<T>(&self, result: Result<T>) -> Result<T> {
         match result {
+            // A stop must not hide a file the person may need to remove.
+            Err(UprivError::PlainExportCleanupFailed) => result,
             Err(_)
                 if self.is_stopped() && !self.state.import_write_failed.load(Ordering::Relaxed) =>
             {

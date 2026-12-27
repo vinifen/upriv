@@ -21,8 +21,6 @@ export type DataFolderResolveSource =
   /** A row of this device's data folder list. */
   | "row";
 
-export type DataFolderRelocateNotice = "left_behind" | "move_failed";
-
 export type DataFolderPrivateRoot = "none" | "moved" | "left_behind";
 
 /** How the desktop app was distributed (packaging). */
@@ -30,9 +28,6 @@ export type AppDistribution = "portable" | "installed" | "dev";
 
 /** What every answer of `data_folder_resolve` carries. */
 interface ResolveAnswerFields {
-  /** Set when a Windows install directory still holds `.upriv`, or the move failed. */
-  relocateNotice?: DataFolderRelocateNotice;
-  relocatePath?: string;
   /** What core did on its own to a file it could not read, carried once. */
   fileNotices: FileNotice[];
   /** Core's set of files a newer Upriv wrote, whole, in every answer. */

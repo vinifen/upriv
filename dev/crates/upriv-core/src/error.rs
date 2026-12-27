@@ -415,6 +415,9 @@ pub enum UprivError {
     #[error("plaintext recovery unavailable for this destination")]
     PlainExportRecoveryUnavailable,
 
+    #[error("check the export folder for an unfinished unencrypted file")]
+    PlainExportCleanupFailed,
+
     /// A path of this device could fall under its account folder, which
     /// cannot be determined (no home, no account) or matches only ignoring
     /// case: its portable spelling is unknown, so nothing that keeps it is written.

@@ -9,7 +9,6 @@ export type {
   DataFolderPlainKeptWarning,
   DataFolderSearchResult,
   DataFolderBootstrapPrefs,
-  DataFolderRelocateNotice,
   DataFolderPrivateRoot,
   DataFolderResolveResult,
   DataFolderResolveSource,

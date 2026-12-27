@@ -267,32 +267,6 @@ fn path_utf8(path: &Path) -> Result<String, RpcResponse> {
         .ok_or_else(|| err("invalid_path_encoding", "path is not valid UTF-8".into()))
 }
 
-/// Electron sets these when a Windows install directory still holds a data
-/// folder or the move out of that directory failed. Absent on every other launch.
-fn relocate_notice() -> Option<(&'static str, String)> {
-    let notice = std::env::var("UPRIV_VAULT_RELOCATE_NOTICE").unwrap_or_default();
-    let path = std::env::var("UPRIV_VAULT_RELOCATE_PATH").unwrap_or_default();
-    let notice = match notice.as_str() {
-        "left_behind" => "left_behind",
-        "move_failed" => "move_failed",
-        _ => return None,
-    };
-    if path.is_empty() {
-        return None;
-    }
-    Some((notice, path))
-}
-
-fn with_relocate_notice(mut body: Value) -> Value {
-    if let Some((notice, path)) = relocate_notice() {
-        if let Some(object) = body.as_object_mut() {
-            object.insert("relocateNotice".into(), json!(notice));
-            object.insert("relocatePath".into(), json!(path));
-        }
-    }
-    body
-}
-
 fn data_folder_resolve(params: Value) -> RpcResponse {
     let parsed: ResolveParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -354,7 +328,7 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "data_folder_resolved",
                 &[("status", "found"), ("source", source)],
             );
-            ok(with_relocate_notice(json!({
+            ok(json!({
                 "status": "found",
                 "rootPath": root_path,
                 "source": source,
@@ -362,28 +336,28 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "awaiting": upriv_core::waits_for_data_folder(),
                 "fileNotices": file_notices(),
                 "tooNew": too_new(Some(root.root())),
-            })))
+            }))
         }
         Ok(ResolveDataFolder::NeedsSetup { distribution }) => {
             let ended = leave_lost_data_folder();
-            ok(with_relocate_notice(json!({
+            ok(json!({
                 "status": "needs_setup",
                 "distribution": upriv_core::distribution_str(distribution),
                 "ended": ended,
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
-            })))
+            }))
         }
         Ok(ResolveDataFolder::ChoiceFailed { place, reason }) => {
             let ended = leave_lost_data_folder();
-            ok(with_relocate_notice(json!({
+            ok(json!({
                 "status": "choice_failed",
                 "choice": place.choice_name(),
                 "reason": reason,
                 "ended": ended,
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
-            })))
+            }))
         }
         Err(error) => fail_loud_data_folder_resolve(error),
     }
@@ -1918,6 +1892,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::BackupInUse => ("backup_in_use", None),
         upriv_core::UprivError::ExportSpaceShort => ("export_space_short", None),
         upriv_core::UprivError::ExportFileTooLarge => ("export_file_too_large", None),
+        upriv_core::UprivError::PlainExportCleanupFailed => ("plain_export_cleanup_failed", None),
         upriv_core::UprivError::PlainExportRecoveryUnavailable => {
             ("plain_export_recovery_unavailable", None)
         }
@@ -2694,7 +2669,7 @@ mod contract_tests {
             ("backup_write", json!({ "id": "notes" })),
             (
                 "backup_export",
-                json!({ "id": "notes", "keys": ["data/20260101000000-notes.zip"], "destDir": "/media/usb" }),
+                json!({ "id": "notes", "keys": ["data/rotating/20260101000000-notes.zip"], "destDir": "/media/usb" }),
             ),
             ("vault_unlocked_folder_attach", json!({ "id": "notes" })),
             (

@@ -338,7 +338,7 @@ fn wait_for_exit(child: &mut std::process::Child) {
     assert!(status.success());
 }
 
-/// The vault is closed on disk. Returns how many backup zips it has.
+/// The vault is closed on disk. Returns how many backups its closes wrote.
 fn closed_vault_backups(root: &std::path::Path) -> usize {
     let upriv = root.join(".upriv");
     assert!(
@@ -347,7 +347,7 @@ fn closed_vault_backups(root: &std::path::Path) -> usize {
     );
     let state = std::fs::read_to_string(upriv.join("state.json")).expect("read state");
     assert!(!state.contains("left-open"), "still recorded open: {state}");
-    std::fs::read_dir(root.join("upriv-backups/left-open"))
+    std::fs::read_dir(root.join("upriv-backups/left-open/rotating"))
         .map(|backups| {
             backups
                 .flatten()

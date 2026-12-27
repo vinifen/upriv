@@ -537,6 +537,11 @@ impl UnfinishedFileRecord {
             .as_ref()
             .is_some_and(|id| id.is_of(path, file))
     }
+    /// A picked folder only proves ownership during this export.
+    pub(crate) fn plain_tree_export(&self) -> bool {
+        self.work == UnfinishedWork::PlainExport && self.tree.is_some()
+    }
+
     pub(crate) fn owns(&self, path: &Path) -> bool {
         self.identity.as_ref().is_some_and(|id| id.matches(path))
     }

@@ -527,7 +527,7 @@ mode = "encrypted"
         let old = root.backups_dir("notes").unwrap();
         crate::host_fs::create_dir_all(old.join("saves")).unwrap();
         crate::host_fs::copy(&ours, old.join("saves/Ours.zip")).unwrap();
-        crate::host_fs::copy(&theirs, old.join("Theirs.zip")).unwrap();
+        crate::host_fs::copy(&theirs, old.join("rotating/Theirs.zip")).unwrap();
 
         set_rename_fail_at(Some("after_backups"));
         assert!(rename_vault(&root, "notes", "Work").is_err());
@@ -536,11 +536,18 @@ mode = "encrypted"
 
         rename_vault(&root, "notes", "Work").unwrap();
         let new = root.backups_dir("work").unwrap();
-        assert!(new.join(ours.file_name().unwrap()).host_is_file());
+        let rotating = new.join("rotating");
+        assert!(rotating.join(ours.file_name().unwrap()).host_is_file());
+        assert!(crate::paths::ROTATING_README.is_in(&rotating));
         assert!(new.join("saves/Ours.zip").host_is_file());
-        let left = crate::host_fs::read_dir(&old).unwrap();
-        let left: Vec<_> = left.flatten().map(|entry| entry.file_name()).collect();
-        assert_eq!(left, ["Theirs.zip"]);
+        let left = |dir: &Path| -> Vec<_> {
+            let entries = crate::host_fs::read_dir(dir).unwrap().flatten();
+            let mut names: Vec<_> = entries.map(|entry| entry.file_name()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(left(&old), ["rotating"], "the empty `saves/` goes");
+        assert_eq!(left(&old.join("rotating")), ["README.md", "Theirs.zip"]);
         assert_eq!(crate::vault::list_backups(&root, "work").unwrap().len(), 2);
     }
 
@@ -579,7 +586,7 @@ mode = "encrypted"
     #[test]
     fn a_new_id_skips_backups_another_vault_left() {
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
-        let left = root.backups_dir("work-docs").unwrap();
+        let left = root.backups_dir("work-docs").unwrap().join("rotating");
         crate::host_fs::create_dir_all(&left).unwrap();
         crate::host_fs::write(left.join("theirs.zip"), "zip").unwrap();
         let result = rename_vault(&root, "notes", "Work Docs").unwrap();

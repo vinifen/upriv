@@ -15,6 +15,7 @@ use crate::config::{load_app_settings_at, load_vault_config};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::Result;
 use crate::folder_list::backup::{self, AppBackupFolders, BackupPlace, VaultBackupChoice};
+use crate::folder_list::backup_dirs::remove_empty_zips_dirs;
 use crate::folder_list::folder_id::{claim_folder_id, folder_id, remove_if_only_id, IdFile};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{DeviceGroups, ListKind, Row};
@@ -406,16 +407,20 @@ pub(super) fn load_persistence_following(vault_dir: &Path) -> Result<Option<Vaul
     Ok(Some(saved))
 }
 
-/// Remove the folder `dir` of a vault's zips once it is empty, then the
-/// folder Upriv made in the row, unless a row of this device still names it.
-/// A folder that holds anything stays, and so does a link.
+/// Remove what is empty of `dir`, a vault's backup folder in a row: its
+/// `rotating/` and `saves/`, itself, then the folder Upriv made in the row,
+/// unless a row of this device still names it. A folder that holds anything
+/// of the person's stays, and so does a link.
 pub(super) fn remove_if_empty(dir: &Path, named: &[PathBuf]) {
     let is_folder = |path: &Path| {
         crate::host_fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().host_is_dir())
     };
     let container = backup::container_of(dir);
-    if container != dir && is_folder(dir) {
-        let _ = crate::host_fs::remove_dir(dir);
+    if is_folder(dir) {
+        remove_empty_zips_dirs(dir);
+        if container != dir {
+            let _ = crate::host_fs::remove_dir(dir);
+        }
     }
     if is_folder(container) && !named.iter().any(|named| named == container) {
         remove_if_only_id(container, IdFile::Backups);
@@ -423,8 +428,8 @@ pub(super) fn remove_if_empty(dir: &Path, named: &[PathBuf]) {
 }
 
 /// Remove the folder Upriv made in each of this device's `rows` for a vault
-/// with the folder id `folder_id`, when it holds nothing but its ID file: under
-/// its new id the vault leads to another one.
+/// with the folder id `folder_id`, when it holds no zip and nothing of the
+/// person's: under its new id the vault leads to another one.
 pub(super) fn remove_idle_containers(rows: &DeviceGroups<VaultBackupChoice>, folder_id: &str) {
     for row in rows.rows_here(this_device()) {
         let place = BackupPlace::VaultRow(row.clone());
@@ -436,7 +441,7 @@ pub(super) fn remove_idle_containers(rows: &DeviceGroups<VaultBackupChoice>, fol
             &container,
             "idle_container",
             FOLDER_STATUS_CHECK_LIMIT,
-            move || remove_if_only_id(&at, IdFile::Backups),
+            move || place.remove_idle_container(&at),
         );
     }
 }
@@ -564,7 +569,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let container = tmp.path().join("upriv-backups");
         let dir = container.join("notes");
-        crate::host_fs::create_dir_all(&dir).unwrap();
+        for saved in [false, true] {
+            crate::folder_list::backup_dirs::make_zips_dir(&dir, saved).unwrap();
+        }
         claim_folder_id(&container, IdFile::Backups, None, &[]).unwrap();
         crate::host_fs::write(dir.join("other.txt"), b"not ours").unwrap();
         remove_if_empty(&dir, &[]);

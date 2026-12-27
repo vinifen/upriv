@@ -30,13 +30,13 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 use crate::device::DeviceSystem;
 use crate::error::{Result, UprivError};
+use crate::folder_list::backup_dirs::zips_dirs;
 use crate::folder_list::{IdFile, SHARED_BACKUPS_CONTAINER};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    upriv_readme_bytes, DataFolder, ERASING_DIR_NAME, UPRIV_DIR_NAME, UPRIV_FOLDER,
-    UPRIV_README_NAME,
+    DataFolder, DATA_FOLDER_README, ERASING_DIR_NAME, README_NAME, UPRIV_DIR_NAME, UPRIV_FOLDER,
 };
 use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
 use crate::session::{
@@ -382,7 +382,9 @@ fn write_data_folder_zip(
             if backups_folder_meta(&root.backups_container())?.is_some()
                 && backups_folder_meta(&base)?.is_some()
             {
-                backups_folder_meta(&base.join(super::backup::SAVES_DIR))?;
+                for (dir, _) in zips_dirs(&base) {
+                    backups_folder_meta(&dir)?;
+                }
             }
             let (guard, files) = super::backup::carry_backups(root, id, include.backups)?;
             held.push(guard);
@@ -592,7 +594,7 @@ impl DataFolderTree<'_> {
         let meta = crate::host_fs::metadata(self.upriv)?;
         sink.dir(&format!("{}/", package.outer), &meta)?;
         sink.dir(&format!("{}/", package.root()), &meta)?;
-        sink.text(&package.member(UPRIV_README_NAME), upriv_readme_bytes())?;
+        sink.text(&package.member(README_NAME), DATA_FOLDER_README.bytes())?;
         let upriv = format!("{}/", package.member(UPRIV_DIR_NAME));
         self.walk_dir(self.upriv, &upriv, &meta, sink)?;
         let base = package.member(SHARED_BACKUPS_CONTAINER);
@@ -1060,7 +1062,7 @@ mod tests {
                 .unwrap()
                 .read_to_end(&mut readme)
                 .unwrap();
-            assert_eq!(readme, upriv_readme_bytes());
+            assert_eq!(readme, DATA_FOLDER_README.bytes());
         }
     }
 
@@ -1163,13 +1165,13 @@ mod tests {
         let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = data_folder_with(&[]);
         let upriv = root.root().join(UPRIV_DIR_NAME);
-        let backups = root.backups_dir("notes").unwrap();
+        let rotating = root.backups_dir("notes").unwrap().join("rotating");
         for dir in [
             upriv.join("logs"),
             upriv.join("runtime"),
             upriv.join("other"),
             upriv.join("vaults/notes"),
-            backups.clone(),
+            rotating.clone(),
         ] {
             crate::host_fs::create_dir_all(dir).unwrap();
         }
@@ -1181,9 +1183,9 @@ mod tests {
             (upriv.join("settings.toml.tmp.41.7"), "half"),
             (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
             (upriv.join("other/kept.txt"), "kept"),
-            (backups.join("20260101000000-notes.zip.partial"), "half"),
+            (rotating.join("20260101000000-notes.zip.partial"), "half"),
             (
-                backups.join("20260102000000-notes.zip.deleting"),
+                rotating.join("20260102000000-notes.zip.deleting"),
                 "set aside",
             ),
         ] {
@@ -1194,7 +1196,7 @@ mod tests {
             .unwrap()
             .entry
             .path;
-        std::fs::copy(saved, backups.join("20260101000000-notes.zip")).unwrap();
+        std::fs::copy(saved, rotating.join("20260101000000-notes.zip")).unwrap();
         let dest = tempfile::tempdir().unwrap();
         let export = export_data_folder_at(
             &root,
@@ -1370,14 +1372,19 @@ mod tests {
             .entry
             .path;
         let backups = root.backups_dir("notes").unwrap();
-        let stray = root.backups_dir("gone").unwrap();
-        std::fs::create_dir_all(&stray).unwrap();
-        std::fs::create_dir_all(backups.join("personal")).unwrap();
-        std::fs::copy(&saved, backups.join("20260101000000-notes.zip")).unwrap();
+        let stray = root.backups_dir("gone").unwrap().join("rotating");
+        let rotating = backups.join("rotating");
+        for dir in [&stray, &rotating, &backups.join("personal")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::copy(&saved, rotating.join("20260101000000-notes.zip")).unwrap();
         std::fs::copy(&saved, backups.join("saves/20260101000001-notes.zip")).unwrap();
         std::fs::copy(&saved, stray.join("20260101000002-gone.zip")).unwrap();
         std::fs::copy(&saved, backups.join("personal/copy.zip")).unwrap();
-        std::fs::write(backups.join("personal.txt"), b"mine").unwrap();
+        for dir in [&backups, &rotating] {
+            std::fs::write(dir.join("personal.txt"), b"mine").unwrap();
+            std::fs::copy(&saved, dir.join("personal.zip.partial")).unwrap();
+        }
         std::fs::write(backups.join("saves/personal.zip"), b"mine").unwrap();
         let top = format!("{NAME}/Upriv");
         for backups_in in [false, true] {
@@ -1436,22 +1443,20 @@ mod tests {
         let (_tmp, root) = notes_root();
         let elsewhere = tempfile::tempdir().unwrap();
         let backups = root.backups_dir("notes").unwrap();
-        let _ = crate::host_fs::remove_dir_all(&backups);
-        crate::host_fs::create_dir_all(root.backups_container()).unwrap();
-        std::os::unix::fs::symlink(elsewhere.path(), &backups).unwrap();
-        let dest = tempfile::tempdir().unwrap();
-        assert!(matches!(
-            export_data_folder_at(
-                &root,
-                false,
-                dest.path(),
-                NAME,
-                include(true),
-                &test_job_id()
-            ),
-            Err(UprivError::VaultStoreInvalid { .. })
-        ));
-        assert_eq!(entry_count(dest.path()), 0);
+        for link in [&backups, &backups.join("rotating"), &backups.join("saves")] {
+            let _ = crate::host_fs::remove_dir_all(&backups);
+            crate::host_fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), link).unwrap();
+            let dest = tempfile::tempdir().unwrap();
+            let to = dest.path();
+            let include = include(true);
+            assert!(matches!(
+                export_data_folder_at(&root, false, to, NAME, include, &test_job_id()),
+                Err(UprivError::VaultStoreInvalid { .. })
+            ));
+            assert_eq!(entry_count(to), 0);
+            std::fs::remove_file(link).unwrap();
+        }
     }
 
     #[test]

@@ -523,23 +523,41 @@ function FileProblemsBar({ fm }: { fm: FileManagerApi }) {
   );
 }
 
-/**
- * The file manager's deletes, Unclaimed data's Delete for good too, once they
- * run past one second: Deleting files…, how long core has run them (Queued
- * while they wait for their lane), and Stop, which asks first before removing
- * what was not overwritten yet as it is.
- */
-function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
+/** Independent rows keep Stop and its confirmation attached to the right operation. */
+export function FileWorkBars({ fm }: { fm: FileManagerApi }) {
+  return (
+    <>
+      {fm.deleteWork ? (
+        <FileWorkBar work={fm.deleteWork} onStop={fm.stopDeletes} kind="delete" />
+      ) : null}
+      {fm.importWork ? (
+        <FileWorkBar
+          key={fm.importWork.startedAt}
+          work={fm.importWork}
+          onStop={fm.stopImports}
+          kind="import"
+        />
+      ) : null}
+    </>
+  );
+}
+
+type FileWorkBarProps = { onStop: () => void } & (
+  | { kind: "delete"; work: NonNullable<FileManagerApi["deleteWork"]> }
+  | { kind: "import"; work: NonNullable<FileManagerApi["importWork"]> }
+);
+
+function FileWorkBar({ work, kind, onStop }: FileWorkBarProps) {
   const { t } = useTranslation();
-  const work = fm.deleteWork;
-  const asked = useElapsed(work?.requestedAt ?? null);
+  const deleting = kind === "delete";
+  const asked = useElapsed(deleting ? work.requestedAt : work.startedAt);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
 
   useEffect(() => {
-    if (!work || work.stoppingSince !== null) setConfirmStopOpen(false);
-  }, [work]);
+    if (work.stoppingSince !== null) setConfirmStopOpen(false);
+  }, [work.stoppingSince]);
 
-  if (!work || !asked?.visible) return null;
+  if (!asked?.visible) return null;
   return (
     <>
       <div
@@ -547,8 +565,10 @@ function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
         className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
       >
         <div className="flex min-w-0 flex-1 basis-[7.5rem] items-center gap-1.5">
-          <Icon name="trash" size={11} className="shrink-0" aria-hidden />
-          <span className="min-w-0 truncate">{t("modal.file_manager.deleting")}</span>
+          <Icon name={deleting ? "trash" : "arrow-up"} size={11} className="shrink-0" aria-hidden />
+          <span className="min-w-0 truncate">
+            {t(deleting ? "modal.file_manager.deleting" : "modal.file_manager.importing")}
+          </span>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {work.startedAt === null ? (
@@ -558,21 +578,23 @@ function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
           ) : null}
           <JobStopButton
             stoppingSince={work.stoppingSince}
-            stoppable={work.stoppable}
-            onStop={() => setConfirmStopOpen(true)}
+            stoppable={!deleting || work.stoppable}
+            onStop={deleting ? () => setConfirmStopOpen(true) : onStop}
             size="sm"
           />
         </div>
       </div>
-      <DeleteNowModal
-        open={confirmStopOpen && work.stoppingSince === null}
-        subject="files"
-        onCancel={() => setConfirmStopOpen(false)}
-        onConfirm={() => {
-          setConfirmStopOpen(false);
-          fm.stopDeletes();
-        }}
-      />
+      {deleting ? (
+        <DeleteNowModal
+          open={confirmStopOpen && work.stoppingSince === null}
+          subject="files"
+          onCancel={() => setConfirmStopOpen(false)}
+          onConfirm={() => {
+            setConfirmStopOpen(false);
+            onStop();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -1213,7 +1235,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
           {t("modal.file_manager.explorer.folder_empty")}
         </p>
       ) : null}
-      <FileDeletesBar fm={fm} />
+      <FileWorkBars fm={fm} />
       <FileProblemsBar fm={fm} />
       <UnclaimedFilesBar fm={fm} />
       <nav

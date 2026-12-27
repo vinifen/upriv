@@ -317,11 +317,11 @@ describe("vaultStatusLabelKey", () => {
     expect(vaultStatusLabelKey("open", "notes", {}, autoClosed)).toBe("vault.status.unlocked");
   });
 
-  it("offers Delete now while a running delete overwrites, for either kind of delete", () => {
+  it("offers Delete now while a running vault delete overwrites", () => {
     const row = vaultRowFixture({ id: "a" });
     const overwriting = { overwritingDeleteVaultIds: ["a"] };
     expect(vaultDeleteNowOffered(row, "deleting", overwriting)).toBe(true);
-    expect(vaultDeleteNowOffered(row, "deleting_backups", overwriting)).toBe(true);
+    expect(vaultDeleteNowOffered(row, "deleting_backups", overwriting)).toBe(false);
     // A running `none` delete, one waiting, and one told already are not overwriting.
     expect(vaultDeleteNowOffered(row, "deleting", { deletingVaultIds: ["a"] })).toBe(false);
     expect(vaultDeleteNowOffered(row, "deleting_backups")).toBe(false);

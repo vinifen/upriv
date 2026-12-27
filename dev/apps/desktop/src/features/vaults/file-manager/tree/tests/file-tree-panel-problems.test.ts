@@ -21,7 +21,7 @@ import { createAsyncVaultFileSystemService, seedVaultFileTree } from "@upriv/sha
 import { I18nProvider } from "@/i18n";
 import { pressStop } from "@/lib/tests/pressStop";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
-import { FileTreePanel } from "../FileTreePanel";
+import { FileTreePanel, FileWorkBars } from "../FileTreePanel";
 
 if (typeof window.matchMedia !== "function") {
   Object.defineProperty(window, "matchMedia", {
@@ -250,6 +250,54 @@ describe("FileTreePanel deletes", () => {
     stoppable: true,
     stoppingSince: null,
     ...patch,
+  });
+
+  it("stacks independent import and delete controls, including while an import stops", async () => {
+    const stopImports = vi.fn();
+    const stopDeletes = vi.fn();
+    const startedAt = Date.now() - 3_000;
+    const bars = (stoppingSince: number | null, deleteWork: FileDeleteWork | null) =>
+      createElement(I18nProvider, {
+        locale: "en",
+        children: createElement(FileWorkBars, {
+          fm: {
+            importWork: { startedAt, stoppingSince },
+            deleteWork,
+            stopImports,
+            stopDeletes,
+          } as unknown as FileManagerApi,
+        }),
+      });
+    const { rerender } = render(bars(null, work({ startedAt: null })));
+    const [deletion, importing] = await screen.findAllByRole("status");
+    expect(deletion.textContent).toContain("Queued…");
+    expect(importing.textContent).toContain("Importing files…");
+    expect(within(importing).getByLabelText(/^Running for/)).toBeTruthy();
+    pressStop(within(importing).getByRole("button", { name: "Stop" }));
+    expect(stopImports).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    rerender(bars(Date.now() - 2000, work()));
+    expect(screen.getAllByRole("status")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Stopping…" }).hasAttribute("disabled")).toBe(true);
+    pressStop(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete now" }));
+    expect(stopDeletes).toHaveBeenCalledOnce();
+    expect(stopImports).toHaveBeenCalledOnce();
+    rerender(bars(null, null));
+    expect(screen.getByRole("status").textContent).toContain("Importing files…");
+  });
+
+  it("does not flash the import line for a quick import", async () => {
+    const fm = {
+      deleteWork: work(),
+      importWork: { startedAt: Date.now(), stoppingSince: null },
+    } as unknown as FileManagerApi;
+    render(
+      createElement(I18nProvider, { locale: "en", children: createElement(FileWorkBars, { fm }) }),
+    );
+    await screen.findByText("Deleting files…");
+    expect(screen.queryByText("Importing files…")).toBeNull();
   });
 
   it("shows nothing for a delete that has run less than a second", async () => {

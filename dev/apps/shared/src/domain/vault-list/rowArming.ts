@@ -52,6 +52,7 @@ export interface RowPressInput {
  */
 export type VaultRowButtonRole =
   | "unlock"
+  | "unlock_disabled"
   | "lock"
   | "busy"
   | "stop"
@@ -70,9 +71,11 @@ export function vaultRowButtonRole(
   tooNew = false,
 ): VaultRowButtonRole {
   if (tooNew) return "too_new";
+  if (status === "deleting_backups") return "unlock_disabled";
+  if (work?.stop === "cancel") return "cancel";
   // A running delete has no row Stop, so a delete row's Stop is a waiting one's.
   if (work?.stop === "ready") {
-    return status === "deleting" || status === "deleting_backups" ? "cancel" : "stop";
+    return status === "deleting" ? "cancel" : "stop";
   }
   if (work?.stop === "final") return "stop_final";
   if (work?.stop === "stopping") return "stopping";

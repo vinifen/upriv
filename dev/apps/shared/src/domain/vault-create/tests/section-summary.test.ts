@@ -38,7 +38,7 @@ const text = (section: CreateVaultSectionId, overrides: Partial<CreateVaultDraft
 describe("createVaultSectionSummary", () => {
   it("says the defaults of a new vault", () => {
     expect(text("kdf")).toBe("256 MiB, 8 passes");
-    expect(text("backup")).toBe("Keeps the last one");
+    expect(text("backup")).toBe("Keeps the last 2");
     expect(text("auto_close")).toBe("Off");
     expect(text("clipboard")).toBe("After 2 min (and on lock)");
     expect(text("list")).toBe("Shown in the list");
@@ -74,6 +74,7 @@ describe("createVaultSectionSummary", () => {
   it("follows the choices", () => {
     const { backup, auto_close, clipboard, unlocked_folder } = createVaultDraftFixture();
     expect(text("backup", { backup: { ...backup, enabled: false } })).toBe("Off");
+    expect(text("backup", { backup: { ...backup, keep_last: 1 } })).toBe("Keeps the last one");
     expect(text("backup", { backup: { ...backup, keep_last: 5 } })).toBe("Keeps the last 5");
     expect(text("backup", { backup: { ...backup, retention: "keep_all" } })).toBe(
       "Keeps every backup",
@@ -115,7 +116,7 @@ describe("createVaultSectionSummary", () => {
     expect(text("list", sevenZip)).toBe("Waiting");
     expect(text("list", { ...sevenZip, groupMode: "existing", groupId: "work" })).toBe("Work");
     expect(text("backup", { ...sevenZip, archivePasswordValidated: true })).toBe(
-      "Keeps the last one",
+      "Keeps the last 2",
     );
   });
 

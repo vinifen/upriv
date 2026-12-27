@@ -1,5 +1,4 @@
 import { memo, useCallback } from "react";
-import { JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useFileManager } from "./FileManagerContext";
 import {
@@ -23,15 +22,11 @@ export const FileManagerLayer = memo(function FileManagerLayer({
   vaults: readonly VaultListItem[];
 }) {
   const { t } = useTranslation();
-  const { getEntry, getState, minimize, maximize, dismiss, dispatchWorkspace, cancelImports } =
-    useFileManager();
+  const { getEntry, getState, minimize, maximize, dismiss, dispatchWorkspace } = useFileManager();
   const { entries, maximizedVaultId, focusedVaultId } = useFileManagerShell();
   const maximizedEntry = entries.find((entry) => entry.vaultId === maximizedVaultId) ?? null;
   const suspendMinimize = useFileManagerSelector((state) =>
     Boolean(maximizedVaultId && state.entries[maximizedVaultId]?.workspace.unsavedPrompt),
-  );
-  const importing = useFileManagerSelector((state) =>
-    Boolean(maximizedVaultId && state.entries[maximizedVaultId]?.importInFlight),
   );
 
   const requestDismiss = useCallback(
@@ -67,18 +62,6 @@ export const FileManagerLayer = memo(function FileManagerLayer({
           title={maximizedEntry ? t("modal.file_manager.title") : ""}
           contextTitle={maximizedEntry?.displayName}
           titleIcon="file-manager"
-          titleAccessory={
-            importing && maximizedEntry ? (
-              <JobStopButton
-                key={maximizedEntry.vaultId}
-                stoppingSince={null}
-                stoppable
-                size="sm"
-                label={t("modal.file_manager.action.stop_import")}
-                onStop={() => cancelImports(maximizedEntry.vaultId)}
-              />
-            ) : null
-          }
           suspendMinimize={suspendMinimize}
           onMinimize={() => {
             if (!maximizedEntry || suspendMinimize) return;

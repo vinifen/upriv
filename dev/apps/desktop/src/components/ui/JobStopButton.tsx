@@ -10,6 +10,8 @@ interface JobStopButtonProps {
   /** False in the step the job cannot stop: the button is disabled and says why. */
   stoppable: boolean;
   onStop: () => void;
+  /** Cancel a waiting request before it reaches core. */
+  cancel?: boolean;
   /** Defaults to Stop / Stopping…. */
   label?: string;
   stoppingLabel?: string;
@@ -20,6 +22,7 @@ export function JobStopButton({
   stoppingSince,
   stoppable,
   onStop,
+  cancel = false,
   label,
   stoppingLabel,
   size = "md",
@@ -37,7 +40,7 @@ export function JobStopButton({
         disabled={stopping || !stoppable}
         title={
           armed
-            ? t("action.press_again_to_stop")
+            ? t(cancel ? "action.press_again_to_cancel" : "action.press_again_to_stop")
             : !stopping && !stoppable
               ? t("action.stop_final")
               : undefined
@@ -47,8 +50,8 @@ export function JobStopButton({
         {stopping
           ? (stoppingLabel ?? t("vault.status.stopping"))
           : armed
-            ? t("action.confirm_stop")
-            : (label ?? t("action.stop"))}
+            ? t(cancel ? "action.confirm_cancel" : "action.confirm_stop")
+            : (label ?? t(cancel ? "action.cancel" : "action.stop"))}
       </Button>
     </span>
   );

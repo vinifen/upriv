@@ -15,6 +15,7 @@ pub(crate) mod fs_env;
 mod init;
 mod landing;
 pub(crate) mod opened;
+mod readme;
 mod relocate;
 pub(crate) mod reserved;
 mod resolve;
@@ -34,9 +35,7 @@ pub use init::{
     DataFolderContent, OpenedDataFolder,
 };
 pub use landing::{folder_name, is_upriv_name, land, LandError, LandMode, Landing, UPRIV_FOLDER};
-pub(crate) use landing::{
-    is_upriv_readme, upriv_readme_bytes, write_upriv_readme, UPRIV_README_NAME,
-};
+pub(crate) use readme::{DATA_FOLDER_README, README_NAME, ROTATING_README};
 pub use relocate::{copy_data_folder_into, relocate_upriv_dir, UprivDirRelocate};
 pub use reserved::is_content_uri;
 pub use reserved::{is_absolute_address, is_inside_upriv_of, path_is_under_reserved_upriv_tree};
@@ -969,8 +968,8 @@ impl DataFolder {
         self.root.join(SHARED_BACKUPS_CONTAINER)
     }
 
-    /// `upriv-backups/<id>/`: where the vault's backups go in the Data
-    /// folder choice of its backup list, with their `saves/`.
+    /// `upriv-backups/<id>/`: where the vault's backups go at the default
+    /// path, in its `rotating/` and `saves/`.
     pub fn backups_dir(&self, vault_id: &str) -> Result<PathBuf> {
         Ok(self.backups_container().join(vault_id_component(vault_id)?))
     }

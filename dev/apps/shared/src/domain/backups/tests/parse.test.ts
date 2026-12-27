@@ -70,7 +70,7 @@ describe("parseBackupListing", () => {
 
   it("keeps the zips whose delete did not finish apart, a mode it does not know read as keys", () => {
     const row = {
-      key: "data/20260527120000-notes.zip",
+      key: "data/rotating/20260527120000-notes.zip",
       fileName: "20260527120000-notes.zip",
       name: "",
       saved: false,
@@ -84,12 +84,15 @@ describe("parseBackupListing", () => {
           kind: "default_path",
           status: "ok",
           entries: [],
-          deleting: [row, { ...row, key: "data/x.zip", mode: "shred" }],
+          deleting: [row, { ...row, key: "data/rotating/x.zip", mode: "shred" }],
         },
       ],
     });
     expect(sections[0].entries).toEqual([]);
-    expect(sections[0].deleting).toEqual([row, { ...row, key: "data/x.zip", mode: "keys" }]);
+    expect(sections[0].deleting).toEqual([
+      row,
+      { ...row, key: "data/rotating/x.zip", mode: "keys" },
+    ]);
     expect(() =>
       parseBackupListing({ sections: [{ folder: "data", deleting: [{ mode: "keys" }] }] }),
     ).toThrow(RpcError);

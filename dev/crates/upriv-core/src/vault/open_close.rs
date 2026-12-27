@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::config::{load_vault_config, save_vault_config, VaultConfig};
 use crate::device::this_device;
 use crate::error::{Result, UprivError};
+use crate::folder_list::backup_dirs::backups_of;
 use crate::folder_list::unlocked::EncryptedSwitch;
 use crate::folder_list::{Switch, UNLOCKED_CONTAINER};
 use crate::host_fs::HostFsQuery;
@@ -569,7 +570,7 @@ pub struct CloseVaultOutcome {
     /// Why a vault whose files did not change still got a zip, so the person
     /// is told; `None` for a zip of changed files, a first one, or none.
     pub backup_reason: Option<CloseBackupReason>,
-    /// The folder the close's zip went to; `None` when it wrote none.
+    /// The backup folder that took the close's zip; `None` when it wrote none.
     pub backup_folder: Option<String>,
     /// Older backups the close's rotation kept in `saves/` instead of
     /// deleting them: they hold data the vault lost on the disk outside
@@ -766,10 +767,7 @@ fn write_close_backup(
                 .ensure_there()
                 .ok()
                 .and_then(|()| note_last_backup(vault_dir, vault_id, &written)),
-            folder: written
-                .path
-                .parent()
-                .map(|folder| folder.to_string_lossy().into_owned()),
+            folder: backups_of(&written.path).map(|folder| folder.to_string_lossy().into_owned()),
             switched: written.switched,
             reason,
             kept: written.kept,
@@ -1968,11 +1966,7 @@ mode = "encrypted"
             crate::vault::backup::close_backup_zip(&root, "notes", &Job::stopped_by(stop));
         assert!(matches!(stopped, Err(UprivError::JobStopped)));
         assert!(list_backups(&root, "notes").unwrap().is_empty());
-        let backups = root.backups_dir("notes").unwrap();
-        let leftovers = crate::host_fs::read_dir(&backups).map_or(0, |dir| {
-            dir.flatten().filter(|entry| entry.path().is_file()).count()
-        });
-        assert_eq!(leftovers, 0);
+        assert!(!root.backups_dir("notes").unwrap().host_exists());
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -2113,7 +2107,8 @@ mode = "encrypted"
         crate::vault::fs_write_file(&root, "notes", "/note.txt", b"edited").unwrap();
         close_vault(&root, "notes").unwrap();
         let after_edit = list_backups(&root, "notes").unwrap();
-        assert_eq!(after_edit.len(), 1);
+        assert_eq!(after_edit.len(), 2);
+        assert_eq!(after_edit[1].file_name, first[0].file_name);
         assert_ne!(after_edit[0].file_name, first[0].file_name);
     }
 
@@ -2621,6 +2616,12 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
     }
 
+    /// `rotating/` of the backups beside the data folder of the vault at
+    /// `vault_dir`.
+    fn rotating(vault_dir: &Path) -> PathBuf {
+        crate::paths::default_backup_path(vault_dir).join("rotating")
+    }
+
     fn backup_names(root: &crate::paths::DataFolder) -> Vec<String> {
         list_backups(root, "notes")
             .unwrap()
@@ -2654,7 +2655,7 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
         crate::paths::fail_folder_flushes(0);
 
-        let backup = crate::paths::default_backup_path(&vault_dir).join(&backup_names(&root)[0]);
+        let backup = rotating(&vault_dir).join(&backup_names(&root)[0]);
         let zip = zip::ZipArchive::new(std::fs::File::open(backup).unwrap()).unwrap();
         assert!(zip
             .file_names()
@@ -2998,8 +2999,7 @@ mode = "encrypted"
 
         // Its last zip gone: still none.
         let vault_dir = root.vault_dir("notes").unwrap();
-        crate::host_fs::remove_file(crate::paths::default_backup_path(&vault_dir).join(&first[0]))
-            .unwrap();
+        crate::host_fs::remove_file(rotating(&vault_dir).join(&first[0])).unwrap();
         open_vault(&root, "notes", b"pass-word-new").unwrap();
         let closed = close_vault(&root, "notes").unwrap();
         assert_eq!(closed.backup_reason, None);
@@ -3171,8 +3171,7 @@ mode = "encrypted"
         let newest = both[0].file_name.clone();
         let older = both[1].file_name.clone();
         let vault_dir = root.vault_dir("notes").unwrap();
-        crate::host_fs::remove_file(crate::paths::default_backup_path(&vault_dir).join(&newest))
-            .unwrap();
+        crate::host_fs::remove_file(rotating(&vault_dir).join(&newest)).unwrap();
         let after_delete = list_backups(&root, "notes").unwrap();
         assert_eq!(after_delete.len(), 1);
         assert_eq!(after_delete[0].file_name, older);

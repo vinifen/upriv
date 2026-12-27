@@ -1576,7 +1576,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         for (id, name) in [("notes", "My Notes"), ("diary", "Diary")] {
             create_vault(&root, sample_config(id, name), b"pass-word-ok", FAST_KDF).unwrap();
-            let backups = root.backups_dir(id).unwrap();
+            let backups = root.backups_dir(id).unwrap().join("rotating");
             crate::host_fs::create_dir_all(&backups).unwrap();
             crate::host_fs::write(backups.join(format!("{id}.zip")), id).unwrap();
         }
@@ -1599,7 +1599,7 @@ mode = "encrypted"
 
         let moved = root.backups_dir("work-notes").unwrap();
         assert_eq!(
-            crate::host_fs::read(moved.join("notes.zip")).unwrap(),
+            crate::host_fs::read(moved.join("rotating/notes.zip")).unwrap(),
             b"notes"
         );
         assert!(!root.backups_dir("notes").unwrap().exists());
@@ -1607,7 +1607,7 @@ mode = "encrypted"
         assert!(root
             .backups_dir("diary")
             .unwrap()
-            .join("diary.zip")
+            .join("rotating/diary.zip")
             .is_file());
         assert_eq!(crate::host_fs::read_dir(&theirs).unwrap().count(), 0);
     }

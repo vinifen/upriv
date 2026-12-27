@@ -2,6 +2,7 @@ import type { I18nKey } from "../../i18n/catalog";
 import {
   isVaultDeleteUnfinished,
   isVaultOpenResumeTarget,
+  resolveVaultDisplayStatus,
   resolveVaultListStatus,
   vaultStatusLabelKey,
   vaultStatusTone,
@@ -49,8 +50,10 @@ export function vaultRowPresentation(
   pipeline: VaultPipelineListStatus = {},
 ): VaultRowPresentation {
   const status = resolveVaultListStatus(vault, pipeline);
-  const tone = vaultStatusTone(status, vault.id, pipeline, vault);
-  const labelKey = vaultStatusLabelKey(status, vault.id, pipeline, vault);
+  // Backup deletes hold Unlock, but only Backups shows their progress.
+  const visible = status === "deleting_backups" ? resolveVaultDisplayStatus(vault) : status;
+  const tone = vaultStatusTone(visible, vault.id, pipeline, vault);
+  const labelKey = vaultStatusLabelKey(visible, vault.id, pipeline, vault);
   const work = pipeline.rowWork?.[vault.id] ?? null;
   const controls = vaultRowControls(vault, pipeline);
   const role = vaultRowButtonRole(

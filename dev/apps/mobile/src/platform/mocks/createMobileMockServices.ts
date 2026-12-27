@@ -160,7 +160,7 @@ function mockBackup(
   saved = false,
 ): VaultBackupEntry {
   const fileName = `${stamp}-${vaultId}.zip`;
-  const place = saved ? `saves/${fileName}` : fileName;
+  const place = `${saved ? "saves" : "rotating"}/${fileName}`;
   return {
     key: `data/${place}`,
     stamp,

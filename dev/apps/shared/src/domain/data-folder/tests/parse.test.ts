@@ -69,18 +69,6 @@ describe("parseDataFolderResolve", () => {
     ).toEqual([{ kind: "quarantined", file: "groups", renamedTo: "vault_groups.toml.corrupt.1" }]);
   });
 
-  it("keeps a relocate notice", () => {
-    expect(
-      parseDataFolderResolve({
-        status: "found",
-        rootPath: "/data",
-        source: "default",
-        relocateNotice: "left_behind",
-        relocatePath: "C:/Program",
-      }),
-    ).toMatchObject({ relocateNotice: "left_behind", relocatePath: "C:/Program" });
-  });
-
   it("reads the first run", () => {
     expect(
       parseDataFolderResolve({

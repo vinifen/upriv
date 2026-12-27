@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type ComponentProps, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackupDestination, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
@@ -83,8 +83,8 @@ function entry(key: string, path: string): VaultBackupEntry {
   };
 }
 
-const IN_DATA = entry("data/20260101000000-notes.zip", DATA);
-const ON_DRIVE = entry("f2/20260102000000-notes.zip", DRIVE);
+const IN_DATA = entry("data/rotating/20260101000000-notes.zip", DATA);
+const ON_DRIVE = entry("f2/rotating/20260102000000-notes.zip", DRIVE);
 
 const LISTING: VaultBackupListing = {
   sections: [
@@ -186,6 +186,78 @@ async function press(type: string, label: string) {
 }
 
 describe("Backups on Android", () => {
+  it("shows Cancel for the waiting backup and Stop when it starts", async () => {
+    await show();
+    const props = tree.root.props as ComponentProps<typeof VaultBackupsModal>;
+    const onStopSave = vi.fn();
+    const saveJob = {
+      vaultId: "notes",
+      id: "waiting",
+      progress: null,
+      startedAt: null,
+      stoppingSince: null,
+    };
+    await act(async () => {
+      tree.update(
+        createElement(VaultBackupsModal, {
+          ...props,
+          saveJob: { ...saveJob, queued: true },
+          onStopSave,
+        }),
+      );
+    });
+    expect(all("stop")[0].cancel).toBe(true);
+    expect(all("text").some((line) => line.children === "modal.backup.queued_note")).toBe(true);
+    await act(async () => all("stop")[0].onStop());
+    expect(onStopSave).toHaveBeenCalledOnce();
+    await act(async () => {
+      tree.update(
+        createElement(VaultBackupsModal, {
+          ...props,
+          saveJob: { ...saveJob, id: "started", startedAt: 10 },
+        }),
+      );
+    });
+    expect(all("stop")[0].cancel).toBeFalsy();
+  });
+
+  it("invalidates Delete now when another backup delete starts in the same vault", async () => {
+    await show();
+    const props = tree.root.props as ComponentProps<typeof VaultBackupsModal>;
+    const onDeleteNow = vi.fn();
+    const start = async (id: string) => {
+      const running = {
+        kind: "backups" as const,
+        id,
+        vaultId: "notes",
+        displayName: "Notes",
+        keys: [id],
+        mode: "keys" as const,
+        now: false,
+        startedAt: Date.now(),
+        stoppingSince: null,
+        progress: null,
+      };
+      await act(async () => {
+        tree.update(
+          createElement(VaultBackupsModal, {
+            ...props,
+            onDeleteNow,
+            deleteQueue: { running, waiting: [], deleteNowOffered: true },
+          }),
+        );
+      });
+    };
+
+    await start("first");
+    await act(async () => all("job-progress")[0].action.props.onPress());
+    expect(all("delete-now")[0].open).toBe(true);
+    await start("second");
+    expect(all("delete-now")[0].open).toBe(false);
+    await act(async () => all("delete-now")[0].onConfirm());
+    expect(onDeleteNow).not.toHaveBeenCalled();
+  });
+
   it("keeps the end of each folder's path in sight", async () => {
     await show();
     expect(cutOf(DATA)).toEqual([[1, "head"]]);
