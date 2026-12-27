@@ -1,14 +1,14 @@
 //! Sealed logical tree (`store/index/root.idx.enc` and a byte-identical `.copy`).
-//! Empty vault = no files. The primary file is the commit; the copy is written
-//! first so a crash still leaves the previous primary in place.
+//! Empty vault = no files. The primary file is the commit and is written
+//! first; the copy holds the previous tree until the primary is in place.
 //!
 //! The index is sealed under a **pair**: the index key of a keyring's write
 //! key and the AAD of that keyring's header block ([`super::keys`]). An index
 //! under any other pair does not open, so someone who holds an older key
 //! cannot make a tree the vault accepts. When both files open and hold
 //! different trees, the one with the higher save count is the vault's tree
-//! (the primary on a tie): a seal writes the copy first, so the copy is the
-//! newer one only after a crash between the two writes.
+//! (the primary on a tie): the primary after a crash between a seal's two
+//! writes, the copy when the disk brought an older primary back.
 //!
 //! Beside the tree it holds the vault's storage value ([`VaultStorage`]),
 //! the only value that lets an open write plain text to disk.
@@ -1557,9 +1557,10 @@ pub fn sealed_index_bytes(keys: &Keyring, index: &VaultIndex) -> Result<Vec<u8>>
 pub enum Sealed {
     /// The new index is in place and flushed.
     Flushed,
-    /// The new primary index is in place, but its folder could not be
-    /// flushed, so a power cut may still bring the previous index back. Keep
-    /// every byte the previous index names until a later seal flushes.
+    /// The new primary index is in place, but the previous index may still
+    /// open: its folder could not be flushed, so a power cut may bring it
+    /// back, or the copy could not be written and holds it. Keep every byte
+    /// the previous index names until a later seal flushes.
     Unflushed,
 }
 
@@ -1570,12 +1571,13 @@ pub(crate) const INDEX_FILE_PART: CopyPart = CopyPart::Head(4096);
 /// Seal `index` into both index files and return the bytes written. The seal
 /// counts one more save first ([`VaultIndex::saves`]); a seal that fails keeps
 /// that count, so every later seal has a higher number than the records any
-/// earlier attempt wrote. An error means the primary file is still the
-/// previous index, so nothing changed for the next open. A primary in place
-/// but not flushed is [`Sealed::Unflushed`]; the caller logs it
+/// earlier attempt wrote. An error means both files are still the previous
+/// index, so nothing changed for the next open. Once the primary is in place
+/// the save stands, whatever becomes of the copy: a file not flushed or a copy
+/// not written is [`Sealed::Unflushed`]; the caller logs it
 /// ([`log_index_unflushed`]), since only it knows whether this is a save or
 /// the index written again right after one. The index files it replaced go
-/// as `previous` says ([`PreviousCopies::settle`]), also when a write fails.
+/// as `previous` says ([`PreviousCopies::settle`]).
 /// Nothing is written to a store that is no longer the one `anchor` holds.
 pub(crate) fn save_sealed_index(
     anchor: &StoreAnchor,
@@ -1588,30 +1590,33 @@ pub(crate) fn save_sealed_index(
     crate::host_fs::ensure_dir_private(&store_dir.join(INDEX_DIR_NAME))?;
     index.next_save();
     let sealed = sealed_index_bytes(keys, index)?;
-    // Copy first. The primary file is the commit, so a crash before that write
-    // still opens the previous tree. Both live in one folder: once its flush
-    // failed for the copy, a later flush that succeeds proves nothing, so the
-    // whole seal is unflushed.
-    let mut replaced = Vec::new();
-    let mut unflushed = 0;
-    for slot in [IndexSlot::Copy, IndexSlot::Primary] {
-        // A slow drive can go away during the first write.
-        anchor.ensure(true)?;
-        if slot == IndexSlot::Primary {
-            anchor.writing_index(&sealed);
-        }
-        match previous.write(&slot.path(store_dir), &sealed) {
-            Ok(old) => replaced.extend(old.into_iter().map(|one| (one, INDEX_FILE_PART))),
-            Err(paths::AtomicWriteError::Unflushed(_)) => unflushed += 1,
-            Err(paths::AtomicWriteError::NotWritten(error)) => {
-                previous.settle(store_dir, replaced, unflushed);
-                return Err(error);
-            }
-        }
+    anchor.ensure(true)?;
+    anchor.writing_index(&sealed);
+    let primary = previous.write(&index_path(store_dir), &sealed);
+    if let Err(paths::AtomicWriteError::NotWritten(error)) = primary {
+        return Err(error);
     }
     anchor.wrote_index(&sealed);
+    // A slow drive can go away during the first write.
+    let copy = anchor
+        .ensure(true)
+        .map_err(paths::AtomicWriteError::NotWritten)
+        .and_then(|()| previous.write(&index_copy_path(store_dir), &sealed));
+    let mut replaced = Vec::new();
+    let mut unflushed = 0;
+    let mut both_written = true;
+    for written in [primary, copy] {
+        match written {
+            Ok(old) => replaced.extend(old.into_iter().map(|one| (one, INDEX_FILE_PART))),
+            // Both live in one folder: once its flush failed for the primary,
+            // a later flush that succeeds proves nothing.
+            Err(paths::AtomicWriteError::Unflushed(_)) => unflushed += 1,
+            // The next seal, or the next unlock, writes the copy.
+            Err(paths::AtomicWriteError::NotWritten(_)) => both_written = false,
+        }
+    }
     previous.settle(store_dir, replaced, unflushed);
-    if unflushed == 0 {
+    if unflushed == 0 && both_written {
         return Ok((sealed, Sealed::Flushed));
     }
     Ok((sealed, Sealed::Unflushed))
@@ -1719,9 +1724,8 @@ enum IndexRead {
 /// Open the index files of `store_dir` under `pairs`, each file under the
 /// first pair that opens it. A tree with a chunk on a key `held` refuses does
 /// not open. When both files open and hold different trees, the one with the
-/// higher save count is the vault's tree, the primary on a tie: a seal writes
-/// the copy first, so the copy is newer only after a crash between its two
-/// writes. Nothing is written here ([`LoadedIndex::repair_twin`]).
+/// higher save count is the vault's tree, the primary on a tie. Nothing is
+/// written here ([`LoadedIndex::repair_twin`]).
 ///
 /// An I/O error (`EIO`, `EACCES`, …) on one slot falls back to the other slot
 /// without marking the unreadable twin for repair. When neither file opens and
@@ -1909,7 +1913,7 @@ mod tests {
         let mut index = opened.index.clone();
         index.push(VaultNode::dir("docs"));
 
-        // The copy and the primary are put in place; neither folder flush lands.
+        // Both files are put in place; neither folder flush lands.
         crate::paths::fail_folder_flushes(2);
         let (sealed, flushed) = save_sealed_index(
             &StoreAnchor::open(&dir),
@@ -1923,7 +1927,7 @@ mod tests {
         assert_eq!(crate::host_fs::read(index_path(&dir)).unwrap(), sealed);
         assert_eq!(crate::host_fs::read(index_copy_path(&dir)).unwrap(), sealed);
 
-        // Only the copy's flush fails: the primary's flush of the same folder
+        // Only the primary's flush fails: the copy's flush of the same folder
         // that follows proves nothing.
         crate::paths::fail_folder_flushes(1);
         let (_, flushed) = save_sealed_index(
@@ -1974,10 +1978,10 @@ mod tests {
         assert!(super::super::open_store(&dir, b"index-copy-ok").is_err());
     }
 
-    /// A seal writes the copy first: a crash between its two writes leaves a
-    /// copy with more saves, and that newer tree is the vault's. On a tie the
-    /// primary wins. The other file is written from the winner only once a
-    /// header opened with it.
+    /// The file with more saves holds the vault's tree: the primary after a
+    /// crash between a seal's two writes, the copy when the disk brought an
+    /// older primary back. On a tie the primary wins. The other file is written
+    /// from the winner only once a header opened with it.
     #[test]
     fn the_index_file_with_more_saves_wins_and_the_primary_on_a_tie() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1988,17 +1992,19 @@ mod tests {
         let mut newer = opened.index.clone();
         newer.push(VaultNode::dir("docs"));
         newer.saves += 1;
-        // A seal that stopped after its copy.
         let sealed = sealed_index_bytes(&opened.keys, &newer).unwrap();
-        crate::host_fs::write(index_copy_path(&dir), &sealed).unwrap();
-        let primary = crate::host_fs::read(index_path(&dir)).unwrap();
-
-        let loaded = load(&dir, &opened.keys).unwrap();
-        assert_eq!(loaded.index.nodes(), newer.nodes());
-        // Nothing is written while loading.
-        assert_eq!(crate::host_fs::read(index_path(&dir)).unwrap(), primary);
-        assert!(loaded.repair_twin(&dir, PreviousCopies::Keep).unwrap());
-        assert_eq!(crate::host_fs::read(index_path(&dir)).unwrap(), sealed);
+        let older = crate::host_fs::read(index_path(&dir)).unwrap();
+        let files = [index_path(&dir), index_copy_path(&dir)];
+        for (winner, other) in [(&files[0], &files[1]), (&files[1], &files[0])] {
+            crate::host_fs::write(winner, &sealed).unwrap();
+            crate::host_fs::write(other, &older).unwrap();
+            let loaded = load(&dir, &opened.keys).unwrap();
+            assert_eq!(loaded.index.nodes(), newer.nodes());
+            // Nothing is written while loading.
+            assert_eq!(crate::host_fs::read(other).unwrap(), older);
+            assert!(loaded.repair_twin(&dir, PreviousCopies::Keep).unwrap());
+            assert_eq!(crate::host_fs::read(other).unwrap(), sealed);
+        }
 
         // The same save count in both: the primary.
         let mut tie = newer.clone();
@@ -2640,32 +2646,47 @@ mod tests {
             copies.assert_erased();
             assert!(copies.no_aside());
 
-            let copy = index_copy_path(&copies.dir);
-            let before = crate::host_fs::read(&copy).unwrap();
+            let files = [index_path(&copies.dir), index_copy_path(&copies.dir)];
+            let before = files
+                .each_ref()
+                .map(|file| crate::host_fs::read(file).unwrap());
             crate::paths::fail_aside_place_after(0);
             assert!(copies.save(PreviousCopies::Erase).is_err());
-            assert_eq!(crate::host_fs::read(&copy).unwrap(), before);
+            let after = files
+                .each_ref()
+                .map(|file| crate::host_fs::read(file).unwrap());
+            assert_eq!(after, before);
             assert!(copies.no_aside());
             crate::paths::write_aside(false);
         }
 
-        /// A save whose primary write fails still erases the copy it
-        /// replaced: the primary left in place opens the tree that copy held.
+        /// Once the primary is in place the save stands. A copy that could not
+        /// be written keeps the previous tree, so the seal is not flushed; the
+        /// replaced primary is erased all the same, and the next save writes
+        /// both files.
         #[test]
-        fn a_save_whose_primary_write_fails_erases_the_copy_it_replaced() {
+        fn a_save_whose_copy_write_fails_stands_and_the_next_one_writes_the_copy() {
             crate::paths::write_aside(true);
             let mut copies = Copies::new();
             crate::paths::fail_aside_place_after(1);
-            assert!(copies.save(PreviousCopies::Erase).is_err());
-            crate::paths::write_aside(false);
-            let copy = copies.old(0);
-            assert!(copy[..copy.len().min(4096)].iter().all(|byte| *byte == 0));
-            assert!(!copies.opens(0));
-            assert_eq!(copies.old(1), copies.before[1]);
             assert_eq!(
-                crate::host_fs::read(index_path(&copies.dir)).unwrap(),
-                copies.before[1]
+                copies.save(PreviousCopies::Erase).unwrap(),
+                Sealed::Unflushed
             );
+            assert!(!copies.opens(1));
+            assert!(copies.opens(0));
+            let (primary, copy) = (index_path(&copies.dir), index_copy_path(&copies.dir));
+            assert_eq!(crate::host_fs::read(&copy).unwrap(), copies.before[0]);
+            let loaded = load(&copies.dir, &copies.opened.keys).unwrap();
+            assert!(loaded.index.find("deleted-name").is_none());
+
+            assert_eq!(copies.save(PreviousCopies::Erase).unwrap(), Sealed::Flushed);
+            crate::paths::write_aside(false);
+            assert_eq!(
+                crate::host_fs::read(&copy).unwrap(),
+                crate::host_fs::read(&primary).unwrap()
+            );
+            copies.assert_erased();
             assert!(copies.no_aside());
         }
 

@@ -3311,6 +3311,40 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
     }
 
+    /// A save that answers an error is undone for good, and one that answers
+    /// well stays, whichever of the two index writes the disk refused. The
+    /// change is a new version of one file and the delete of another.
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_after_a_refused_index_write_keeps_what_the_save_answered() {
+        for through in 0..2 {
+            let (_tmp, root) = open_notes();
+            fs_write_file(&root, "notes", "/a.txt", b"generation-one").unwrap();
+            fs_write_file(&root, "notes", "/b.txt", b"kept").unwrap();
+            crate::paths::write_aside(true);
+            crate::paths::fail_aside_place_after(through);
+            let saved = fs_write_file(&root, "notes", "/a.txt", b"generation-two").is_ok();
+            crate::paths::fail_aside_place_after(through);
+            let deleted = fs_delete(&root, "notes", &ui(&["/b.txt"]), None).is_ok();
+            crate::paths::write_aside(false);
+            assert_eq!((saved, deleted), (through == 1, through == 1));
+            assert!(crate::session::abandon_session(
+                &root.vault_dir("notes").unwrap()
+            ));
+
+            open_vault(&root, "notes", b"pass-word-ok").unwrap();
+            let kept: &[u8] = if saved {
+                b"generation-two"
+            } else {
+                b"generation-one"
+            };
+            assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), kept);
+            assert_eq!(fs_read_file(&root, "notes", "/b.txt").is_err(), deleted);
+            assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+            close_vault(&root, "notes").unwrap();
+        }
+    }
+
     #[test]
     fn a_file_copied_in_and_closed_is_one_batch_the_timer_seals() {
         let (_tmp, root) = open_notes();
