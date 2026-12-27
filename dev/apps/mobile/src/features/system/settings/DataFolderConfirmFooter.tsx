@@ -1,13 +1,12 @@
 import { useEffect, useRef } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { I18nKey, DataFolderConfirmAction, DataFolderConfirmNote } from "@upriv/shared";
-import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { ModalFooterActions } from "@/components/ui/ModalFooterActions";
 import { useOperationLimit } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import type { DataFolderCopy } from "./useDataFolderCopy";
 
 interface DataFolderConfirmFooterProps {
   busy: boolean;
@@ -32,9 +31,6 @@ interface DataFolderConfirmFooterProps {
   onCancelConfirm: () => void;
   /** `OPERATION_LIMIT_MS` passed while `busy` — parent must clear busy and surface retry/error. */
   onBusyTimeout?: () => void;
-  /** The private data folder copy this setup runs: Stop replaces the primary. */
-  copy?: DataFolderCopy | null;
-  onStopCopy?: () => void;
 }
 
 /**
@@ -54,16 +50,13 @@ export function DataFolderConfirmFooter({
   onConfirmPrimary,
   onCancelConfirm,
   onBusyTimeout,
-  copy = null,
-  onStopCopy,
 }: DataFolderConfirmFooterProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const primaryDisabled = busy || blocked;
   const isApply = primaryAction === "apply";
   const showIdleStatus = !confirmOpen && idleStatusKey != null;
-  // A copy has no time limit: it ends when it is done, fails, or is stopped.
-  const limit = useOperationLimit(busy && !copy);
+  const limit = useOperationLimit(busy);
   const timedOutNotified = useRef(false);
 
   useEffect(() => {
@@ -79,14 +72,7 @@ export function DataFolderConfirmFooter({
   return (
     <View style={styles.wrap}>
       <View accessibilityLiveRegion="polite">
-        {copy ? (
-          <View style={styles.copyRow}>
-            <Text style={typography.bodyMuted}>{t("modal.data_folder_setup.busy")}</Text>
-            {copy.stoppingSince === null ? (
-              <ElapsedTime startedAt={copy.startedAt} layout="inline" />
-            ) : null}
-          </View>
-        ) : confirmOpen ? (
+        {confirmOpen ? (
           <View style={styles.confirmCol}>
             <Text style={typography.bodyMuted}>
               {t(
@@ -115,41 +101,31 @@ export function DataFolderConfirmFooter({
         ) : null}
       </View>
 
-      {copy ? (
-        <ModalFooterActions layout="confirm">
-          <JobStopButton
-            stoppingSince={copy.stoppingSince}
-            stoppable={copy.progress?.stoppable ?? true}
-            onStop={() => onStopCopy?.()}
-          />
-        </ModalFooterActions>
-      ) : (
-        <ModalFooterActions layout="confirm">
+      <ModalFooterActions layout="confirm">
+        <Button
+          variant="primary"
+          label={
+            confirmOpen
+              ? t(
+                  isApply
+                    ? "modal.data_folder.apply_confirm_action"
+                    : "modal.data_folder_gate.continue_confirm_action",
+                )
+              : t(isApply ? "action.apply" : "action.continue")
+          }
+          busy={busy}
+          disabled={primaryDisabled}
+          onPress={confirmOpen ? onConfirmPrimary : onRequestPrimary}
+        />
+        {confirmOpen ? (
           <Button
-            variant="primary"
-            label={
-              confirmOpen
-                ? t(
-                    isApply
-                      ? "modal.data_folder.apply_confirm_action"
-                      : "modal.data_folder_gate.continue_confirm_action",
-                  )
-                : t(isApply ? "action.apply" : "action.continue")
-            }
-            busy={busy}
-            disabled={primaryDisabled}
-            onPress={confirmOpen ? onConfirmPrimary : onRequestPrimary}
+            variant="ghost"
+            label={t("action.cancel")}
+            disabled={busy}
+            onPress={onCancelConfirm}
           />
-          {confirmOpen ? (
-            <Button
-              variant="ghost"
-              label={t("action.cancel")}
-              disabled={busy}
-              onPress={onCancelConfirm}
-            />
-          ) : null}
-        </ModalFooterActions>
-      )}
+        ) : null}
+      </ModalFooterActions>
     </View>
   );
 }
@@ -157,5 +133,4 @@ export function DataFolderConfirmFooter({
 const styles = StyleSheet.create({
   wrap: { gap: spacing.md },
   confirmCol: { gap: spacing.xs },
-  copyRow: { flexDirection: "row", alignItems: "baseline", gap: spacing.sm },
 });

@@ -64,7 +64,7 @@ pub use paths::{
     is_data_folder_marker, open_or_initialize_data_folder, resolve_data_folder,
     setup_default_data_folder_anchor, suggested_data_folder, validate_data_folder, AppDistribution,
     DataFolder, DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource, OpenedDataFolder,
-    ResolveDataFolder, ResolveDataFolderOptions, UprivDirRelocate, DATA_FOLDER_SETTINGS_REL,
+    ResolveDataFolder, ResolveDataFolderOptions, DATA_FOLDER_SETTINGS_REL,
 };
 pub use runtime_state::{sweep_stale_mount_leaves, vault_held_elsewhere};
 pub use session::{

@@ -337,7 +337,7 @@ describe("the phone's data folder", () => {
     expect(state.root).toBe(ROW);
   });
 
-  it("applies a row by mounting its tree first, as a job that moves a private data folder", async () => {
+  it("applies a row by mounting its tree first", async () => {
     state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
@@ -351,9 +351,7 @@ describe("the phone's data folder", () => {
     );
     expect(bridge.safPersist).toHaveBeenCalledWith(ROW);
     expect(state.root).toBe(ROW);
-    expect(rpc.rpcDataFolderApply).toHaveBeenCalledWith(
-      expect.objectContaining({ changes, job: expect.any(String) }),
-    );
+    expect(rpc.rpcDataFolderApply).toHaveBeenCalledWith(expect.objectContaining({ changes }));
   });
 
   it("records the folder core bound after an apply with no bridge call", async () => {

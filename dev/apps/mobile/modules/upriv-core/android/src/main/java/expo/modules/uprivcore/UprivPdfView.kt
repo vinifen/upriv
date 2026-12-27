@@ -182,7 +182,7 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
     scope.launch {
       val raw =
         runCatching {
-          withContext(CoreLanes.laneFor(READ_METHOD, params)) { invoke(READ_METHOD, params) }
+          withContext(CoreLanes.dispatcher(READ_METHOD)) { invoke(READ_METHOD, params) }
         }.getOrNull()
       val answer = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
       val bytes = answer?.takeIf { it.optBoolean("ok") }?.optJSONObject("result")?.optString("contentB64")

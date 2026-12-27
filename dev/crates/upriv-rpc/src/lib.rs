@@ -2909,14 +2909,9 @@ mod contract_tests {
     }
 
     #[test]
-    fn data_folder_apply_needs_a_locale_and_a_job_to_adopt() {
+    fn data_folder_apply_needs_a_locale() {
         let no_locale = call("data_folder_apply", json!({}));
         assert_eq!(error_code(&no_locale), Some("invalid_request"));
-        let no_job = call(
-            "data_folder_apply",
-            json!({ "bootstrap": { "locale": "en" }, "adoptPrivateRoot": true }),
-        );
-        assert_eq!(error_code(&no_job), Some("invalid_request"));
     }
 
     #[test]

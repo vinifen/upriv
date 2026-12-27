@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   choiceLabel,
@@ -30,7 +30,6 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
-import { useDataFolderCopy } from "./useDataFolderCopy";
 
 const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
 
@@ -89,9 +88,6 @@ export function DataFolderModal({
   const [error, setError] = useState<string | null>(null);
   const [stagedDeletes, setStagedDeletes] =
     useState<readonly StagedDataFolderDelete[]>(EMPTY_STAGED);
-  const dataFolderCopy = useDataFolderCopy((stopError) =>
-    setError(t(mobileErrorI18nKey(stopError, "error.job_not_stoppable"))),
-  );
   const exportDestination = useDataFolderExportDestination();
   const { resetZipName: resetExportZipName, setIncludeLogs: setExportIncludeLogs } =
     exportDestination;
@@ -248,20 +244,12 @@ export function DataFolderModal({
     submitLock.current = true;
     setError(null);
     setBusy(true);
-    const job = dataFolderCopy.begin();
     void (async () => {
       const applied = await dataFolder.apply({
         ...request,
         bootstrap: { locale: settings.ui.locale },
-        job,
       });
       if (gen !== busyGen.current) return;
-      if (applied.privateRoot === "left_behind") {
-        Alert.alert(
-          t("modal.data_folder_setup.title"),
-          t("modal.data_folder_setup.private_root_left_behind"),
-        );
-      }
       done(applied);
     })()
       .catch((caught: unknown) => {
@@ -269,14 +257,13 @@ export function DataFolderModal({
         // The folder may have changed since its check: check again.
         list.retryStatuses();
         if (openRef.current) setConfirmOpen(false);
-        // Documents was not confirmed, or the copy was stopped: nothing changed.
+        // Documents was not confirmed: nothing changed.
         if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.STOPPED) return;
         const message = t(mobileErrorI18nKey(caught, "modal.data_folder_setup.error_init"));
         if (openRef.current) setError(message);
         else onNotice?.(message);
       })
       .finally(() => {
-        dataFolderCopy.end();
         if (gen !== busyGen.current) return;
         submitLock.current = false;
         setBusy(false);
@@ -377,8 +364,6 @@ export function DataFolderModal({
         setConfirmOpen(false);
         setError(t("loading.timed_out"));
       }}
-      copy={dataFolderCopy.copy}
-      onStopCopy={dataFolderCopy.stop}
     />
   );
 

@@ -8,7 +8,6 @@ import {
   RPC_TIMEOUT_CODE,
   NO_APP_LIST_CHANGES,
   NO_VAULT_LIST_CHANGES,
-  dataFolderApplyTimeoutMs,
   importClassificationFromProbe,
   RpcError,
   isRpcError,
@@ -343,24 +342,17 @@ export async function rpcQuarantinedFileList(vaultId?: string): Promise<string[]
 
 /**
  * Save the list and open the folder it leads to, which the caller mounted at
- * the data folder root. With `job`, the phone's private data folder is copied
- * into it first, as that job.
+ * the data folder root.
  */
 export async function rpcDataFolderApply(
   request: DataFolderApplyRequest,
 ): Promise<DataFolderApplied> {
-  const adoptPrivateRoot = request.job !== undefined;
   return parseDataFolderApplied(
-    await nativeInvokeRaw(
-      CORE_RPC_COMMANDS.DATA_FOLDER_APPLY,
-      {
-        changes: request.changes,
-        bootstrap: request.bootstrap,
-        ...(request.open === undefined ? {} : { open: request.open }),
-        ...(adoptPrivateRoot ? { adoptPrivateRoot, job: request.job } : {}),
-      },
-      dataFolderApplyTimeoutMs({ adoptPrivateRoot }),
-    ),
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_APPLY, {
+      changes: request.changes,
+      bootstrap: request.bootstrap,
+      ...(request.open === undefined ? {} : { open: request.open }),
+    }),
   );
 }
 

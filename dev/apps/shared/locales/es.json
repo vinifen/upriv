@@ -1113,7 +1113,6 @@
   "loading.timed_out": "Esto está tardando demasiado. Puedes reintentar.",
   "modal.data_folder_setup.env_override": "Hay una anulación de entorno o de inicio activa. Upriv usa {path} en lugar de su lista de carpetas de datos. Quita la anulación para volver a seguir la lista.",
   "modal.data_folder_setup.documents_grant_rejected": "Elige la carpeta Upriv dentro de Documentos, o créala en el selector. No se usa toda la carpeta Documentos.",
-  "modal.data_folder_setup.private_root_left_behind": "La carpeta elegida ya tiene una carpeta de datos, así que la copia en la carpeta de la app se dejó en su sitio. Desinstalar Upriv borra la copia de la carpeta de la app.",
   "modal.data_folder_setup.error_timeout": "La configuración de la carpeta de datos agotó el tiempo. Las carpetas grandes pueden tardar varios minutos en discos lentos — espera e inténtalo de nuevo, o libera espacio en disco.",
   "modal.app_settings.option.locale.en": "English",
   "modal.app_settings.option.locale.en_desc": "Idioma predeterminado.",

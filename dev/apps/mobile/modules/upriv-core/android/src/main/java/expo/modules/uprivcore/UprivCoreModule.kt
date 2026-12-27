@@ -70,7 +70,7 @@ class UprivCoreModule : Module() {
 
     AsyncFunction("invoke") Coroutine { method: String, paramsJson: String ->
       ensureRuntimeConfigured()
-      withContext(CoreLanes.laneFor(method, paramsJson)) { invoke(method, paramsJson) }
+      withContext(CoreLanes.dispatcher(method)) { invoke(method, paramsJson) }
     }
 
     // Long work leaves Expo's async thread. Probes stay on the IO pool so a
@@ -367,7 +367,7 @@ private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
  * `is_keys_io_method`, `is_delete_io_method`, `is_blobs_update_io_method`,
  * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`,
  * `is_folder_method`, and `is_read_method`. A `wire.rs` test reads
- * [dispatcher] and [laneFor] and fails when a method's lane differs.
+ * [dispatcher] and fails when a method's lane differs.
  */
 internal object CoreLanes {
   private fun single(name: String): CoroutineDispatcher =
@@ -454,23 +454,6 @@ internal object CoreLanes {
     "vault_fs_revision", "vault_fs_unclaimed_list", "vault_fs_os_path" -> read
     else -> light
   }
-
-  /**
-   * [dispatcher], except an apply that copies the private data folder into the
-   * folder it opens: that copy is a job, so it runs on the data folder lane
-   * and its stop still reaches the light lane. Same rule as `wire.rs`.
-   */
-  fun laneFor(method: String, paramsJson: String): CoroutineDispatcher =
-    if (method == DATA_FOLDER_APPLY && adoptsPrivateRoot(paramsJson)) dataFolder else dispatcher(method)
-
-  private fun adoptsPrivateRoot(paramsJson: String): Boolean =
-    try {
-      org.json.JSONObject(paramsJson).optBoolean("adoptPrivateRoot", false)
-    } catch (_: Exception) {
-      false
-    }
-
-  private const val DATA_FOLDER_APPLY = "data_folder_apply"
 }
 
 /**

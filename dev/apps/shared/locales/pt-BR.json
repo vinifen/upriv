@@ -1113,7 +1113,6 @@
   "loading.timed_out": "Isso está demorando demais. Você pode tentar de novo.",
   "modal.data_folder_setup.env_override": "Uma substituição de ambiente ou de inicialização está ativa. O Upriv usa {path} em vez da lista de pastas de dados. Remova a substituição para voltar a seguir a lista.",
   "modal.data_folder_setup.documents_grant_rejected": "Escolha a pasta Upriv dentro de Documentos, ou crie-a no seletor. A pasta Documentos inteira não é usada.",
-  "modal.data_folder_setup.private_root_left_behind": "A pasta escolhida já tem uma pasta de dados, então a cópia na pasta do app foi mantida. Desinstalar o Upriv apaga a cópia da pasta do app.",
   "modal.data_folder_setup.error_timeout": "A configuração da pasta de dados expirou. Pastas grandes podem levar vários minutos em discos lentos — aguarde e tente de novo, ou libere espaço em disco.",
   "modal.app_settings.option.locale.en": "English",
   "modal.app_settings.option.locale.en_desc": "Idioma padrão.",

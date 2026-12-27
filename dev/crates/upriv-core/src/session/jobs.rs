@@ -74,8 +74,6 @@ pub(crate) enum JobKind {
     DataFolderExport,
     /// The delete of a whole data folder, with the mode the person chose.
     DataFolderDelete,
-    /// A data folder copied into the folder a phone granted.
-    DataFolderCopy,
     /// The wipe of a leftover plain-text folder.
     PlainLeftoverRemove,
     /// An open encrypted vault's unlocked folder, mounted after the open.
@@ -108,7 +106,6 @@ impl JobKind {
             Self::BackupExport => "backup_export",
             Self::DataFolderExport => "data_folder_export",
             Self::DataFolderDelete => "data_folder_delete",
-            Self::DataFolderCopy => "data_folder_copy",
             Self::PlainLeftoverRemove => "plain_leftover_remove",
             Self::UnlockedFolderAttach => "unlocked_folder_attach",
             Self::DataFolderSearch => "data_folder_search",
@@ -827,12 +824,6 @@ pub(crate) struct JobWriter<'a, W> {
     job: &'a Job,
 }
 
-impl<W> JobWriter<'_, W> {
-    pub(crate) fn into_inner(self) -> W {
-        self.inner
-    }
-}
-
 impl<W: Write> Write for JobWriter<'_, W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if self.job.halted() {
@@ -1287,11 +1278,12 @@ mod tests {
     fn the_writer_refuses_once_stopped_and_settle_names_the_stop() {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        let mut out = job.writer(Vec::new());
+        let mut written = Vec::new();
+        let mut out = job.writer(&mut written);
         out.write_all(b"before").unwrap();
         stop_job(&id).unwrap();
         assert!(out.write_all(b"after").is_err());
-        assert_eq!(out.into_inner(), b"before");
+        assert_eq!(written, b"before");
         let failed: Result<()> = Err(UprivError::VaultBusy);
         assert!(matches!(job.settle(failed), Err(UprivError::JobStopped)));
         assert!(job.settle(Ok(())).is_ok());

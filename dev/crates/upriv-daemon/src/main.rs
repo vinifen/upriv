@@ -15,9 +15,8 @@
 //! - `upriv-blobs-update`: the pass after an open that brings every blob in
 //!   line with the vault: its key copy the header's, its size rounded or not.
 //! - `upriv-pack`: zip and `.7z` import, vault and backup export. One at a time.
-//! - `upriv-data-folder`: the zip of the whole data folder, and a phone's copy
-//!   of its private data folder. Work it refuses on the other lanes answers at
-//!   once instead of waiting behind the copy.
+//! - `upriv-data-folder`: the zip of the whole data folder. Work it refuses on
+//!   the other lanes answers at once instead of waiting behind the copy.
 //! - `upriv-import`: the file manager's imports and deletes, and the look at
 //!   what an import chose. Many threads: each file waits on one until the
 //!   group it goes into the vault with is on the disk, while the core streams
@@ -345,8 +344,8 @@ fn run() -> io::Result<()> {
                     }
                     continue;
                 }
-                if is_heavy_method(&method, &params) {
-                    let lane = heavy_lane(&method, &params).expect("heavy method has a lane");
+                if is_heavy_method(&method) {
+                    let lane = heavy_lane(&method).expect("heavy method has a lane");
                     let job = HeavyJob::Request { id, method, params };
                     let taken = match lane {
                         HeavyLane::Argon2 => argon2_tx.send(job).is_ok(),

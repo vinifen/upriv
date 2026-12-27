@@ -90,11 +90,11 @@ describe("folder lists on a phone", () => {
     const { rpcDataFolderApply } = await import("../rpc");
 
     await rpcDataFolderApply(request);
-    await rpcDataFolderApply({ ...request, open: "default", job: "job-1" });
+    await rpcDataFolderApply({ ...request, open: "default" });
     const sent = native.invoke.mock.calls.map(([method, params]) => [method, JSON.parse(params)]);
     expect(sent).toEqual([
       ["data_folder_apply", request],
-      ["data_folder_apply", { ...request, open: "default", adoptPrivateRoot: true, job: "job-1" }],
+      ["data_folder_apply", { ...request, open: "default" }],
     ]);
   });
 

@@ -1113,7 +1113,6 @@
   "loading.timed_out": "This is taking too long. You can retry.",
   "modal.data_folder_setup.env_override": "An environment or launch override is active. Upriv uses {path} instead of its list of data folders. Clear the override to follow the list again.",
   "modal.data_folder_setup.documents_grant_rejected": "Choose the Upriv folder inside Documents, or create it in the picker. The whole Documents folder is not used.",
-  "modal.data_folder_setup.private_root_left_behind": "The chosen folder already has a data folder, so the copy in the app folder was left in place. Uninstalling Upriv deletes the app-folder copy.",
   "modal.data_folder_setup.error_timeout": "Setting up the data folder timed out. Large folders can take several minutes on slow disks — wait and try again, or free disk space.",
   "modal.app_settings.option.locale.en": "English",
   "modal.app_settings.option.locale.en_desc": "Default language.",

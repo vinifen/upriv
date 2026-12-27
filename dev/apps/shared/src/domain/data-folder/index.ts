@@ -9,7 +9,6 @@ export type {
   DataFolderPlainKeptWarning,
   DataFolderSearchResult,
   DataFolderBootstrapPrefs,
-  DataFolderPrivateRoot,
   DataFolderResolveResult,
   DataFolderResolveSource,
   DataFolderReturned,
@@ -56,7 +55,6 @@ export {
   parseDataFolderSearch,
   parseDataFolderSize,
   parseQuarantinedFiles,
-  parseDataFolderPrivateRoot,
   parseDataFolderResolve,
   parseDataFolderReturned,
 } from "./parse";

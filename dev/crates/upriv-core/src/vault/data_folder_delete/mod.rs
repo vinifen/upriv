@@ -1395,7 +1395,6 @@ mod tests {
             changes: Default::default(),
             open: None,
             bootstrap: Default::default(),
-            adopt_private: None,
         });
         assert!(matches!(applied, Err(UprivError::DataFolderDeleting(_))));
 

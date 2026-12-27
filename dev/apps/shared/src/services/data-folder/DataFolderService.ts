@@ -28,12 +28,6 @@ export interface DataFolderApplyRequest {
    * one in use off the list; the one in use stays otherwise.
    */
   open?: Choice<DataFolderChoice>;
-  /**
-   * A phone: the copy of the private app-folder `.upriv` into the folder the
-   * apply opens runs as this core job. It has no deadline; Stop leaves the
-   * original where it was (`job_stopped`). Desktop leaves it out.
-   */
-  job?: string;
 }
 
 /**

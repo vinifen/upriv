@@ -21,8 +21,6 @@ export type DataFolderResolveSource =
   /** A row of this device's data folder list. */
   | "row";
 
-export type DataFolderPrivateRoot = "none" | "moved" | "left_behind";
-
 /** How the desktop app was distributed (packaging). */
 export type AppDistribution = "portable" | "installed" | "dev";
 
@@ -89,8 +87,6 @@ export interface DataFolderApplied {
   source: DataFolderResolveSource;
   /** False when only the list changed and the data folder in use stayed. */
   switched: boolean;
-  /** A phone's copy of its private data folder, when it asked for one. */
-  privateRoot?: DataFolderPrivateRoot;
   /**
    * The first choice does not answer now: the data folder in use stays, and
    * the next launch opens the first one once it is back.

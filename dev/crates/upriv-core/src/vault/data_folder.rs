@@ -48,11 +48,10 @@ use crate::folder_probe::{
 };
 use crate::paths::opened::{opened_choice, set_opened_choice, stop_waiting_for, OpenedChoice};
 use crate::paths::{
-    app_home_dir, content_of, copy_data_folder_into, data_folder_of_row, default_data_folder,
-    explicit_data_folder, folder_name, inspect_data_folder_at, is_content_uri, land,
-    open_or_initialize_data_folder, relocate_upriv_dir, setup_default_data_folder_anchor,
-    take_back_new_data_folder, DataFolder, DataFolderBootstrapPrefs, DataFolderContent,
-    DataFolderSource, LandError, LandMode, Landing, UprivDirRelocate, DATA_FOLDER_README,
+    app_home_dir, content_of, data_folder_of_row, default_data_folder, explicit_data_folder,
+    folder_name, inspect_data_folder_at, is_content_uri, land, open_or_initialize_data_folder,
+    setup_default_data_folder_anchor, take_back_new_data_folder, DataFolder,
+    DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource, LandError, LandMode, Landing,
     DATA_FOLDER_SETTINGS_REL,
 };
 use crate::session::{same_data_folder_upriv, Job, JobKind, STOP_POLL};
@@ -609,9 +608,6 @@ pub struct DataFolderApply {
     /// What a new data folder's settings start with, and a data folder's
     /// whose `settings.toml` is missing. Settings that read are kept.
     pub bootstrap: DataFolderBootstrapPrefs,
-    /// A phone: copy its private data folder into the folder it opens
-    /// first, as this job.
-    pub adopt_private: Option<String>,
 }
 
 /// What an apply did.
@@ -627,7 +623,6 @@ pub struct DataFolderApplied {
     /// folder there.
     pub prior: DataFolderContent,
     pub created: bool,
-    pub private_root: Option<UprivDirRelocate>,
     /// The first choice does not answer now, so the data folder in use stays
     /// until a launch finds it back.
     pub first_away: Option<Skipped>,
@@ -642,7 +637,6 @@ impl DataFolderApplied {
             switched: false,
             prior: DataFolderContent::Valid,
             created: false,
-            private_root: None,
             first_away: None,
         }
     }
@@ -812,8 +806,8 @@ fn open_place(
         list.devices.rows_here(device),
         &fixed_folders(default),
     )
-    .and_then(|()| open_landed(home, request, &mut list, place, &opening.folder, save));
-    let (opened, prior, private_root) = match opened {
+    .and_then(|()| open_landed(request, &mut list, place, &opening.folder, save));
+    let (opened, prior) = match opened {
         Ok(opened) => opened,
         Err(error) => {
             if let Some(made) = &opening.made {
@@ -838,7 +832,6 @@ fn open_place(
         switched: true,
         prior,
         created: opened.created,
-        private_root,
         first_away: None,
     })
 }
@@ -853,17 +846,12 @@ struct Opening {
 /// the list, with `place` as the one this device used last. A failure leaves
 /// the folder as it found it.
 fn open_landed(
-    home: &Path,
     request: &DataFolderApply,
     list: &mut DataFolderList,
     place: &DataFolderPlace,
     folder: &Path,
     save: &dyn Fn(&DataFolderList) -> Result<()>,
-) -> Result<(
-    crate::paths::OpenedDataFolder,
-    DataFolderContent,
-    Option<UprivDirRelocate>,
-)> {
+) -> Result<(crate::paths::OpenedDataFolder, DataFolderContent)> {
     // Checked again before anything is written: an entry named `.upriv` that
     // is not a folder is not Upriv's, and a marked folder is mid-delete.
     match inspect_data_folder_at(folder) {
@@ -875,10 +863,6 @@ fn open_landed(
         }
         _ => {}
     }
-    let private_root = match &request.adopt_private {
-        Some(job) => Some(adopt_private_root(home, folder, job)?),
-        None => None,
-    };
     let prior = inspect_data_folder_at(folder);
     let opened =
         open_or_initialize_data_folder(folder, Some(&request.bootstrap)).and_then(|opened| {
@@ -886,11 +870,8 @@ fn open_landed(
             save(list).map(|()| opened)
         });
     match opened {
-        Ok(opened) => Ok((opened, prior, private_root)),
+        Ok(opened) => Ok((opened, prior)),
         Err(error) => {
-            if private_root == Some(UprivDirRelocate::Moved) {
-                put_private_root_back(home, folder);
-            }
             // A failed apply leaves the folder as it found it.
             if prior == DataFolderContent::Empty {
                 take_back_new_data_folder(folder);
@@ -1107,36 +1088,6 @@ fn folder_answers(folder: &Path) -> FolderState {
         Ok(_) => FolderState::Missing,
         Err(error) => FolderState::of_io(&error),
     }
-}
-
-/// A phone copies the data folder it kept in its private app folder into
-/// the folder it opens, which the platform mounted as the data folder. A
-/// copy makes a data folder there, so the README goes beside it.
-fn adopt_private_root(home: &Path, folder: &Path, job: &str) -> Result<UprivDirRelocate> {
-    if folder != Path::new(crate::host_fs::SAF_DATA_FOLDER)
-        || !crate::host_fs::is_bridge_path(folder)
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "only a phone's mounted data folder takes its private data folder",
-        )
-        .into());
-    }
-    let relocated = copy_data_folder_into(home, folder, job)?;
-    if relocated == UprivDirRelocate::Moved {
-        DATA_FOLDER_README.write_in(folder);
-    }
-    Ok(relocated)
-}
-
-/// Put a copied private `.upriv` back when the apply does not finish: the
-/// phone keeps using the folder it had, so the only copy must not stay in
-/// the folder that failed.
-fn put_private_root_back(home: &Path, folder: &Path) {
-    if home.join(".upriv").host_is_dir() {
-        return;
-    }
-    let _ = relocate_upriv_dir(folder, home);
 }
 
 /// What a `data_folder_search` found.
@@ -1431,7 +1382,7 @@ mod tests {
     use super::*;
     use crate::folder_list::moved::tests::pretend_drive;
     use crate::folder_list::{DeviceGroup, GroupChange};
-    use crate::paths::{initialize_data_folder, EnvGuard, ENV_LOCK};
+    use crate::paths::{initialize_data_folder, EnvGuard, DATA_FOLDER_README, ENV_LOCK};
 
     /// An app home of its own, with Default in it, for the length of a test.
     struct Home {
@@ -1517,7 +1468,6 @@ mod tests {
             bootstrap: DataFolderBootstrapPrefs {
                 locale: Some("pt-BR".into()),
             },
-            adopt_private: None,
         }
     }
 
@@ -2634,37 +2584,6 @@ mod tests {
         }
         assert!(!pick.dir.path().join("Upriv").exists());
         assert_eq!(list.devices.rows_here(this_device())[0].path, pick.address);
-    }
-
-    #[test]
-    fn a_copied_private_data_folder_goes_back_to_the_app_home() {
-        let home = tempfile::tempdir().unwrap();
-        let grant = tempfile::tempdir().unwrap();
-        let marker = home.path().join(".upriv/marker.txt");
-        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        std::fs::write(&marker, b"vault").unwrap();
-        relocate_upriv_dir(home.path(), grant.path()).unwrap();
-        assert!(!marker.exists());
-        put_private_root_back(home.path(), grant.path());
-        assert_eq!(std::fs::read(&marker).unwrap(), b"vault");
-        assert!(!grant.path().join(".upriv").exists());
-    }
-
-    #[test]
-    fn the_way_back_never_replaces_a_private_data_folder() {
-        let home = tempfile::tempdir().unwrap();
-        let grant = tempfile::tempdir().unwrap();
-        for (parent, text) in [(home.path(), "private"), (grant.path(), "grant")] {
-            std::fs::create_dir_all(parent.join(".upriv")).unwrap();
-            std::fs::write(parent.join(".upriv/marker.txt"), text).unwrap();
-        }
-        put_private_root_back(home.path(), grant.path());
-        for (parent, text) in [(home.path(), "private"), (grant.path(), "grant")] {
-            assert_eq!(
-                std::fs::read_to_string(parent.join(".upriv/marker.txt")).unwrap(),
-                text
-            );
-        }
     }
 
     #[test]
