@@ -2656,18 +2656,17 @@ pub(super) fn stage_move(session: &mut OpenSession, from: &str, to: &str) -> Res
 }
 
 /// Seal every staged change, with the blobs no index names any more listed as
-/// released. The folder is not poked: these changes came from it.
+/// released. They stay listed when the seal fails: the tree in RAM keeps the
+/// change, so the next seal is the one that drops them. The folder is not
+/// poked: these changes came from it.
 pub(super) fn seal_staged_sync(
     session: &mut OpenSession,
     retired: &[RetiredFileChunks],
 ) -> Result<()> {
-    let listed = session
+    session
         .index
         .list_released(released(retired.iter().cloned()));
-    if let Err(error) = seal_index(session, &Job::untracked()) {
-        session.index.unlist_released(&listed);
-        return Err(error);
-    }
+    seal_index(session, &Job::untracked())?;
     Ok(())
 }
 

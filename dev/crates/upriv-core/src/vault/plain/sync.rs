@@ -899,16 +899,19 @@ impl Pass<'_> {
         })
     }
 
-    /// Seal what is staged once a wave is full, or everything with `force`.
+    /// Seal what is staged once a wave is full, or everything with `force`,
+    /// also what an earlier pass staged and could not seal.
     fn seal(&mut self, force: bool) -> Result<()> {
-        if self.staged == 0 && self.retired.is_empty() {
-            return Ok(());
-        }
         if !force && self.staged < IMPORT_WAVE {
             return Ok(());
         }
         let retired = std::mem::take(&mut self.retired);
-        self.with_plain(|session| seal_staged_sync(session, &retired))?;
+        self.with_plain(|session| {
+            if session.dirty {
+                seal_staged_sync(session, &retired)?;
+            }
+            Ok(())
+        })?;
         self.staged = 0;
         Ok(())
     }

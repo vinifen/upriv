@@ -1230,6 +1230,38 @@ mod tests {
         }
     }
 
+    /// The next pass seals what a failed seal left in RAM, and only then does
+    /// the blob the edit replaced go.
+    #[cfg(unix)]
+    #[test]
+    fn a_pass_whose_seal_fails_leaves_the_next_one_to_seal() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let open = Open::new(1, VaultPlainFiles::Whole);
+        let store = open.root.vault_store_dir("notes").unwrap();
+        let before = crate::store::list_blobs(&store).unwrap();
+        let gone = || {
+            let blobs = crate::store::list_blobs(&store).unwrap();
+            before.iter().filter(|blob| !blobs.contains(blob)).count()
+        };
+        open.edit("f0.txt", b"what another app wrote");
+
+        let index = store.join(crate::store::INDEX_DIR_NAME);
+        let set_mode = |mode| {
+            std::fs::set_permissions(&index, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o500);
+        assert!(plain_sync(&open.root, "notes").is_err());
+        set_mode(0o700);
+        assert_eq!(gone(), 0);
+
+        open.sync();
+        assert_eq!(gone(), 1);
+        assert_eq!(open.read("f0.txt").unwrap(), b"what another app wrote");
+    }
+
     /// An open cut off before its marker was in leaves a temporary file, and
     /// nothing that says whose the folder is. The next open takes the folder.
     #[test]

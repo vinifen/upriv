@@ -20,7 +20,8 @@ use ended::{end_session, is_ended};
 pub(crate) use ended::{end_sessions_under, end_taken_session, vault_gone, wait_let_go};
 pub use ended::{take_ended_vaults, EndedVault};
 pub(crate) use jobs::{
-    active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader, STOP_POLL,
+    active_job_for_vault, is_quitting, last_panic_at, Job, JobKind, JobWatch, ProgressReader,
+    STOP_POLL,
 };
 pub use jobs::{
     hurry_job, job_status, log_request_panic, note_panic, skip_job_backup, stop_all_jobs, stop_job,

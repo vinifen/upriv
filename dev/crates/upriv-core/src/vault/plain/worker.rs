@@ -7,6 +7,7 @@
 //! the worker map or a schedule.
 
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use super::{sync, PlainSyncReport};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
+use crate::session::last_panic_at;
 
 /// After the app writes, wait this long for the next write before a pass.
 const STORE_QUIET: Duration = Duration::from_millis(300);
@@ -229,16 +231,32 @@ fn run_loop(weak: Weak<Worker>) {
             schedule.store = None;
             schedule.folder = None;
         }
-        match worker.pass(sync::PassMode::Scheduled) {
-            Ok(_) => {}
-            Err(error) if error.is_session_gone() => return,
-            Err(_) => log_event(
-                LogLevel::Warn,
-                "vault_plain_sync_failed",
-                &[("id", worker.vault_id.as_str())],
-            ),
+        let vault_id = worker.vault_id.as_str();
+        if !goes_on_after(vault_id, || worker.pass(sync::PassMode::Scheduled)) {
+            return;
         }
     }
+}
+
+/// Run one pass of the thread. False once the vault's session is gone, since
+/// none follows. A pass that fails or panics ends alone: the next one looks at
+/// both sides again.
+fn goes_on_after(vault_id: &str, pass: impl FnOnce() -> Result<PlainSyncReport>) -> bool {
+    match catch_unwind(AssertUnwindSafe(pass)) {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) if error.is_session_gone() => return false,
+        Ok(Err(_)) => log_event(
+            LogLevel::Warn,
+            "vault_plain_sync_failed",
+            &[("id", vault_id)],
+        ),
+        Err(_) => log_event(
+            LogLevel::Error,
+            "vault_plain_sync_panicked",
+            &[("id", vault_id), ("at", last_panic_at().as_str())],
+        ),
+    }
+    true
 }
 
 /// The app changed the store of the vault at `dir`. Called with the session
@@ -316,6 +334,16 @@ mod tests {
         let capped = slot.unwrap();
         assert_eq!(capped.first, first.first);
         assert_eq!(capped.at, first.first + Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_pass_that_panics_or_fails_ends_alone() {
+        assert!(goes_on_after("notes", || panic!("a broken pass")));
+        let failed = || Err(UprivError::Io(std::io::Error::other("disk")));
+        assert!(goes_on_after("notes", failed));
+        assert!(goes_on_after("notes", || Ok(PlainSyncReport::default())));
+        let gone = || Err(UprivError::VaultNotOpen("notes".into()));
+        assert!(!goes_on_after("notes", gone));
     }
 
     #[test]

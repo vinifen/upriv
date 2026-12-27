@@ -702,7 +702,7 @@ fn source_from_crate(file: &str) -> String {
 }
 
 /// Where the last panic in this process happened, or `unknown`.
-fn last_panic_at() -> String {
+pub(crate) fn last_panic_at() -> String {
     LAST_PANIC
         .try_lock()
         .ok()

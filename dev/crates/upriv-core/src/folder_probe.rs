@@ -537,8 +537,15 @@ impl From<&'static str> for CheckKind {
 /// One check in flight, shared by everyone asking the same about a folder.
 struct Probe {
     started: Instant,
-    result: Mutex<Option<Arc<dyn Any + Send + Sync>>>,
+    answer: Mutex<ProbeAnswer>,
     done: Condvar,
+}
+
+enum ProbeAnswer {
+    Waited,
+    Given(Arc<dyn Any + Send + Sync>),
+    /// The check panicked, or its thread never started.
+    Broken,
 }
 
 type ProbeKey = (PathBuf, CheckKind);
@@ -549,17 +556,33 @@ const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 static PROBES: LazyLock<Mutex<HashMap<ProbeKey, Arc<Probe>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Takes a finished check off the table, also when it panicked.
-struct ProbeSlot(ProbeKey);
+/// Ends a check once it goes, also when the check panicked: it leaves the
+/// table, and then everyone who waits for it hears how it ended.
+struct ProbeSlot {
+    key: ProbeKey,
+    probe: Arc<Probe>,
+    answer: Option<Arc<dyn Any + Send + Sync>>,
+}
+
+impl ProbeSlot {
+    fn end(mut self, answer: Arc<dyn Any + Send + Sync>) {
+        self.answer = Some(answer);
+    }
+}
 
 impl Drop for ProbeSlot {
     fn drop(&mut self) {
-        lock_table(&PROBES).remove(&self.0);
+        lock_table(&PROBES).remove(&self.key);
+        *lock_table(&self.probe.answer) = match self.answer.take() {
+            Some(answer) => ProbeAnswer::Given(answer),
+            None => ProbeAnswer::Broken,
+        };
+        self.probe.done.notify_all();
     }
 }
 
 /// Run `work` on a thread of its own and wait at most `limit`; `None` when
-/// the folder did not answer in time.
+/// the folder did not answer in time, or the check broke.
 ///
 /// `kind` names what `work` checks ([`CheckKind`]). A second caller asking the
 /// same about the same folder joins the check already running. A folder with
@@ -609,7 +632,7 @@ where
             }
             let started = Arc::new(Probe {
                 started: Instant::now(),
-                result: Mutex::new(None),
+                answer: Mutex::new(ProbeAnswer::Waited),
                 done: Condvar::new(),
             });
             probes.insert(key.clone(), Arc::clone(&started));
@@ -617,36 +640,33 @@ where
         }
     };
     if is_first {
-        let running = Arc::clone(&probe);
         let name = format!("upriv-check-{}", key.1.what);
-        let slot = ProbeSlot(key);
-        let spawned = std::thread::Builder::new().name(name).spawn(move || {
-            let value = work();
-            drop(slot);
-            *lock_table(&running.result) = Some(Arc::new(value));
-            running.done.notify_all();
-        });
-        // A thread that cannot start drops its slot, which clears the table.
-        if spawned.is_err() {
-            return None;
-        }
+        let slot = ProbeSlot {
+            key,
+            probe: Arc::clone(&probe),
+            answer: None,
+        };
+        // A thread that cannot start drops its slot, which ends the check.
+        let _ = std::thread::Builder::new()
+            .name(name)
+            .spawn(move || slot.end(Arc::new(work())));
     }
-    let mut result = lock_table(&probe.result);
+    let mut answer = lock_table(&probe.answer);
     loop {
         let remaining = limit.saturating_sub(probe.started.elapsed());
-        if result.is_some() || remaining.is_zero() || stopped() {
-            break;
+        match &*answer {
+            ProbeAnswer::Given(value) => return value.downcast_ref::<T>().cloned(),
+            ProbeAnswer::Broken => return None,
+            ProbeAnswer::Waited if remaining.is_zero() || stopped() => return None,
+            ProbeAnswer::Waited => {}
         }
-        (result, _) = probe
+        (answer, _) = probe
             .done
-            .wait_timeout_while(result, remaining.min(STOP_CHECK_INTERVAL), |value| {
-                value.is_none()
+            .wait_timeout_while(answer, remaining.min(STOP_CHECK_INTERVAL), |answer| {
+                matches!(answer, ProbeAnswer::Waited)
             })
             .unwrap_or_else(PoisonError::into_inner);
     }
-    result
-        .as_ref()
-        .and_then(|value| value.downcast_ref::<T>().cloned())
 }
 
 #[cfg(test)]
@@ -852,6 +872,40 @@ mod tests {
         assert_eq!(answers.recv().unwrap(), "second");
         release.send(()).unwrap();
         assert_eq!(answers.recv().unwrap(), "first");
+    }
+
+    #[test]
+    fn a_check_that_breaks_ends_the_wait_of_everyone_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let limit = Duration::from_secs(60);
+        let (started, running) = std::sync::mpsc::channel::<()>();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let began = Instant::now();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                within_limit(tmp.path(), "breaks", limit, move || -> FolderState {
+                    started.send(()).unwrap();
+                    let _ = wait.recv();
+                    panic!("a broken check")
+                })
+            });
+            running.recv().unwrap();
+            let joined = scope.spawn(|| {
+                within_limit(tmp.path(), "breaks", limit, || -> FolderState {
+                    unreachable!("it joins the check that runs")
+                })
+            });
+            while Arc::strong_count(&lock_table(&PROBES)[&(tmp.path().into(), "breaks".into())]) < 4
+            {
+                std::thread::yield_now();
+            }
+            release.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), None);
+            assert_eq!(joined.join().unwrap(), None);
+        });
+        assert!(began.elapsed() < limit / 2);
+        let again = within_limit(tmp.path(), "breaks", limit, || FolderState::Ok);
+        assert_eq!(again, Some(FolderState::Ok));
     }
 
     #[test]
