@@ -56,7 +56,7 @@ export { isVaultOpenJobPending } from "./openPending";
 export { vaultRecoveryCase, type VaultRecoveryCase } from "./recoveryCase";
 export {
   parseVaultOpened,
-  storageResetToastKey,
+  vaultOpenedToast,
   type StorageReset,
   type UnlockedFolderConfirm,
   type VaultOpened,

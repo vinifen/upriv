@@ -425,6 +425,8 @@
   "toast.unfinished_vault_removed_one": "La creación de {name} no terminó, así que Upriv eliminó esa bóveda incompleta. Créala o impórtala de nuevo.",
   "toast.unfinished_vault_removed": "La creación de {count} bóvedas no terminó, así que Upriv eliminó esas bóvedas incompletas. Créalas o impórtalas de nuevo.",
   "toast.vault_import_kept": "{name} se conserva con los archivos que trajo su importación. Ahora es una bóveda como cualquier otra.",
+  "toast.blobs_returned_one": "1 archivo interno de esta bóveda estaba fuera de lugar y se devolvió. Puede ocurrir cuando otro programa modifica la carpeta de la bóveda.",
+  "toast.blobs_returned": "{count} archivos internos de esta bóveda estaban fuera de lugar y se devolvieron. Puede ocurrir cuando otro programa modifica la carpeta de la bóveda.",
   "toast.pipeline_busy": "Otra operación de bóveda sigue en curso. Inténtalo de nuevo en un momento.",
   "toast.pipeline_queued": "{name} está en cola y empezará cuando termine la bóveda actual.",
   "toast.lock_all_queued": "Bloqueando {count} bóvedas, una a la vez.",

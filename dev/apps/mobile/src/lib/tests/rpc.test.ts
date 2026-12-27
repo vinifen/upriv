@@ -352,12 +352,14 @@ describe("storage rpc", () => {
       switched: null,
       storageReset: "unsaved",
       importKept: false,
+      blobsReturned: 0,
       unlockedFolderConfirm: null,
     });
     await expect(rpcVaultOpen("notes", "pw", "job-2")).resolves.toEqual({
       switched: null,
       storageReset: null,
       importKept: false,
+      blobsReturned: 0,
       unlockedFolderConfirm: null,
     });
   });

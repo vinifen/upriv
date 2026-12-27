@@ -838,6 +838,7 @@ export function createMobileMockServices(): AppServices {
           switched: null,
           storageReset: null,
           importKept: false,
+          blobsReturned: 0,
           unlockedFolderConfirm: null,
         };
       },

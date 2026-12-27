@@ -61,7 +61,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::aead::{decrypt_xchacha, encrypt_xchacha, XCHACHA_NONCE_LEN, XCHACHA_TAG_LEN};
-use super::chunk::{blob_file_id, chunk_count, chunk_plain_len, cipher_len, validate_logical_path};
+use super::chunk::{
+    blob_file_id, blob_path, chunk_count, chunk_plain_len, cipher_len, validate_logical_path,
+};
 use super::header::{record_aad, CHUNK_SIZE};
 use super::index::{VaultIndex, VaultNode};
 use super::key_copy::KEY_COPY_LEN;
@@ -1079,7 +1081,7 @@ pub(crate) fn rebuild_tree(
     sources: &RebuildSources<'_>,
     step: &mut dyn FnMut() -> Result<()>,
 ) -> Result<RebuiltTree> {
-    let blobs = list_blobs(store_dir)?;
+    let blobs = one_blob_per_id(store_dir, list_blobs(store_dir)?);
     let mut records = Vec::with_capacity(blobs.len());
     for (path, file_id) in &blobs {
         step()?;
@@ -1142,6 +1144,15 @@ pub(crate) fn rebuild_tree(
         unnamed,
         empties,
     })
+}
+
+/// `blobs` with each file id once, since an id names one file: the blob in its
+/// own place, or the first found. The next unlock looks at any other one.
+fn one_blob_per_id(store_dir: &Path, mut blobs: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
+    let away = |path: &Path, id: &str| blob_path(store_dir, id).map_or(true, |own| own != path);
+    blobs.sort_by_cached_key(|(path, id)| (id.clone(), away(path, id), path.clone()));
+    blobs.dedup_by(|next, kept| next.1 == kept.1);
+    blobs
 }
 
 /// Put each folder and empty file of `tree` into `index` where its path is
@@ -1483,6 +1494,36 @@ mod tests {
         let record = store.read(&blob, &id, false).unwrap();
         assert_eq!(record.node.problem, None);
         assert_eq!(record.save, 4);
+    }
+
+    /// A copy of a blob in another shard folder, whose record gives another
+    /// name: an id names one file, so the blob in its own place names it.
+    #[test]
+    fn a_blob_found_twice_gives_a_rebuild_one_file() {
+        let mut store = Store::new();
+        let (blob, _) = store.write("a.txt", b"body");
+        let own = blob.parent().unwrap();
+        let mut renamed = store.node("a.txt").clone();
+        renamed.path = "b.txt".into();
+        for name in ["00", "ff"] {
+            if own.ends_with(name) {
+                continue;
+            }
+            let other = own.with_file_name(name);
+            crate::host_fs::create_dir_all(&other).unwrap();
+            let copy = other.join(blob.file_name().unwrap());
+            crate::host_fs::copy(&blob, &copy).unwrap();
+            append_record(&copy, &store.opened.keys, &renamed, 7, None, false).unwrap();
+        }
+
+        let sources = RebuildSources {
+            keys: &store.opened.keys,
+            backup_zips: &Vec::new,
+        };
+        let rebuilt = rebuild_tree(&store.dir, &sources, &mut || Ok(())).unwrap();
+        assert_eq!(rebuilt.placed, 1);
+        assert!(rebuilt.index.find("a.txt").is_some());
+        assert!(rebuilt.index.find("b.txt").is_none());
     }
 
     #[test]

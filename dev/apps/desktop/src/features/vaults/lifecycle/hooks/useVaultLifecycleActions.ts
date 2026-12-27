@@ -23,13 +23,12 @@ import {
   pipelineCompleteText,
   plainPlaceChanges,
   storageModeIsPlaintext,
-  storageResetToastKey,
+  vaultOpenedToast,
   importSpaceShortText,
   BACKUP_CLOSE_TOAST_MS,
   closeToast,
   PLAIN_TOAST_MS,
   attachMessage,
-  switchMessage,
   switchesMessage,
   ENDED_SESSIONS_TOAST_MS,
   endedSessionsText,
@@ -836,20 +835,12 @@ export function useVaultLifecycleActions({
             },
           );
           notifyPipelineComplete(vaultId, "open");
-          if (opened?.switched) {
-            showToast(switchMessage(opened.switched, t, vaultName(vaultId)));
-          }
+          const toast = opened && vaultOpenedToast(opened, vaultName(vaultId), t);
+          if (toast) showToast(toast.message, toast.durationMs);
           if (opened?.storageReset) {
             // Opened encrypted with no unlocked folder: no attach follows.
             onStorageReset?.(vaultId);
-            showToast(
-              t(storageResetToastKey(opened.storageReset), { name: vaultName(vaultId) }),
-              10000,
-            );
           } else {
-            if (opened?.importKept) {
-              showToast(t("toast.vault_import_kept", { name: vaultName(vaultId) }), 8000);
-            }
             const confirm = opened?.unlockedFolderConfirm;
             if (confirm) {
               setFolderConfirms((waiting) =>

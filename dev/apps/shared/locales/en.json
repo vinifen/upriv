@@ -425,6 +425,8 @@
   "toast.unfinished_vault_removed_one": "Making {name} did not finish, so Upriv deleted that unfinished vault. Create or import it again.",
   "toast.unfinished_vault_removed": "Making {count} vaults did not finish, so Upriv deleted those unfinished vaults. Create or import them again.",
   "toast.vault_import_kept": "{name} is kept with the files its import got in. It is a vault like any other now.",
+  "toast.blobs_returned_one": "1 internal file of this vault was out of place and was put back. This can happen when another program changes the vault's folder.",
+  "toast.blobs_returned": "{count} internal files of this vault were out of place and were put back. This can happen when another program changes the vault's folder.",
   "toast.pipeline_busy": "Another vault operation is still running. Try again in a moment.",
   "toast.pipeline_queued": "{name} is queued and will start after the current vault finishes.",
   "toast.lock_all_queued": "Locking {count} vaults, one at a time.",

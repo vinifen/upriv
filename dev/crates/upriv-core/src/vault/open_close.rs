@@ -137,6 +137,9 @@ pub struct VaultOpened {
     /// its `[importing]` mark is gone, and it is a vault like any other.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub import_kept: bool,
+    /// Files of the store found in another folder of its `data/` and put back
+    /// in their place: another program moved them.
+    pub blobs_returned: usize,
     /// A plain-text vault's destination folder was not yet approved inside the
     /// encrypted index on this device: the vault opened in RAM without writing
     /// any plain-text files until the user confirms or declines.
@@ -327,7 +330,7 @@ fn open_unlocked_session(
                 super::plain::check_before_unlock(root, vault_id, &config)?;
             }
         }
-        let (plain, storage_reset, import_kept) = with_unlock_lock(|| {
+        let (plain, mut opened) = with_unlock_lock(|| {
             check_unlock_allowed(&vault_dir)?;
             if is_vault_open_at(&vault_dir) {
                 return Err(UprivError::VaultAlreadyOpen(vault_id.to_string()));
@@ -397,6 +400,12 @@ fn open_unlocked_session(
                 log_event(LogLevel::Info, "vault_import_kept", &[("id", vault_id)]);
             }
             drop_unused_keys(&mut store);
+            let opened_as = VaultOpened {
+                storage_reset,
+                import_kept,
+                blobs_returned: store.blobs_returned,
+                ..VaultOpened::default()
+            };
             // Every blob of the session goes under `data/`, which imports
             // anchor to from the session's start: a store that lost the
             // folder gets it back, empty. A disk that refuses writes still
@@ -438,15 +447,10 @@ fn open_unlocked_session(
                 let _ = take_session(&vault_dir);
                 return Err(error);
             }
-            Ok((plain, storage_reset, import_kept))
+            Ok((plain, opened_as))
         })?;
         // Outside the unlock lock: filling a folder can take minutes, and
         // other vaults must still open meanwhile.
-        let mut opened = VaultOpened {
-            storage_reset,
-            import_kept,
-            ..VaultOpened::default()
-        };
         if plain {
             match super::plain::preview_place(root, vault_id, &config) {
                 Ok((place, folder, class)) => {

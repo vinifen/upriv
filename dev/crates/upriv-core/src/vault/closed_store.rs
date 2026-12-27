@@ -59,6 +59,8 @@ pub(crate) struct ClosedStore {
     /// no file was found missing for the first time: only then are released
     /// blobs taken out.
     pub settled: bool,
+    /// How many blobs [`Self::settle`] put back from another folder of `data/`.
+    pub blobs_returned: usize,
     /// The store as the unlock found it: nothing is written once another
     /// folder is at its path.
     pub anchor: Arc<StoreAnchor>,
@@ -106,6 +108,7 @@ impl ClosedStore {
             kek,
             index,
             settled: false,
+            blobs_returned: 0,
             anchor: Arc::new(StoreAnchor::open(&store)),
             index_hash,
             list_fits: false,
@@ -222,8 +225,9 @@ impl ClosedStore {
         let vault_dir = self.vault_dir.clone();
         let backup_zips = || super::backup::backup_zips_newest_first(&vault_dir);
         self.settled = true;
-        let moved = settle_unclaimed(&store, &self.keys, &mut self.index, &backup_zips);
-        if moved || std::mem::take(&mut self.seal_due) {
+        let settled = settle_unclaimed(&store, &self.keys, &mut self.index, &backup_zips);
+        self.blobs_returned += settled.returned;
+        if settled.seal || std::mem::take(&mut self.seal_due) {
             self.seal(Vec::new())?;
         }
         Ok(())

@@ -425,6 +425,8 @@
   "toast.unfinished_vault_removed_one": "A criação de {name} não terminou, então o Upriv excluiu esse cofre incompleto. Crie ou importe de novo.",
   "toast.unfinished_vault_removed": "A criação de {count} cofres não terminou, então o Upriv excluiu esses cofres incompletos. Crie ou importe de novo.",
   "toast.vault_import_kept": "{name} foi mantido com os arquivos que a importação trouxe. Agora é um cofre como qualquer outro.",
+  "toast.blobs_returned_one": "1 arquivo interno deste cofre estava fora do lugar e foi devolvido. Isso pode acontecer quando outro programa mexe na pasta do cofre.",
+  "toast.blobs_returned": "{count} arquivos internos deste cofre estavam fora do lugar e foram devolvidos. Isso pode acontecer quando outro programa mexe na pasta do cofre.",
   "toast.pipeline_busy": "Outra operação de cofre ainda está em andamento. Tente novamente em instantes.",
   "toast.pipeline_queued": "{name} entrou na fila e começa quando o cofre atual terminar.",
   "toast.lock_all_queued": "Bloqueando {count} cofres, um de cada vez.",
