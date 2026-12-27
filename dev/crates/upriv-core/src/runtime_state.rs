@@ -267,9 +267,16 @@ impl PartialIdentity {
             .is_ok_and(|file| self.is_of(path, &file))
     }
 
-    /// `file`, open at `path`, is this one.
+    /// `file`, open at `path`, is this one, in the folder it was written in:
+    /// two files made in the same instant have one creation time, and so has a
+    /// copy that kept it. A folder with no numbers of its own tells nothing: a
+    /// storage-access one, or the top of a drive on some systems.
     fn is_of(&self, path: &Path, file: &crate::host_fs::File) -> bool {
-        Self::capture(path, file).is_ok_and(|found| same_object(found.file, self.file))
+        let [_, index, created] = self.parent;
+        Self::capture(path, file).is_ok_and(|found| {
+            same_object(found.file, self.file)
+                && ((index, created) == (0, 0) || same_object(found.parent, self.parent))
+        })
     }
 }
 
@@ -1222,6 +1229,27 @@ mode = "encrypted"
         assert!(proof.absent(&path));
         proof.parent[2] = 0;
         assert!(!proof.absent(&path));
+    }
+
+    /// Files made in the same instant share a creation time: the folder tells
+    /// a file of the same name in another folder apart.
+    #[test]
+    fn a_file_of_another_folder_is_never_the_one_reserved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let made = |folder: &str| {
+            let dir = tmp.path().join(folder);
+            std::fs::create_dir(&dir).unwrap();
+            let path = dir.join("Notes.zip.partial");
+            let file = crate::host_fs::File::create(&path).unwrap();
+            (PartialIdentity::capture(&path, &file).unwrap(), path)
+        };
+        let ((mut reserved, own), (other, other_path)) = (made("rotating"), made("saves"));
+        assert!(reserved.matches(&own));
+        reserved.file = other.file;
+        reserved.parent[2] = other.parent[2] + 1;
+        assert!(!reserved.matches(&other_path));
+        reserved.parent = [reserved.parent[0], 0, 0];
+        assert!(reserved.matches(&other_path));
     }
 
     #[test]
