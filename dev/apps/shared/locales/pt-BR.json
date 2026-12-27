@@ -1395,6 +1395,7 @@
   "modal.import_blocked.reason.special": "Um socket, pipe ou dispositivo, que não tem conteúdo",
   "modal.import_blocked.reason.link": "Um atalho (link): escolha o item para onde ele aponta",
   "modal.import_blocked.reason.too_large": "Grande demais para a unidade onde o cofre está",
+  "modal.import_blocked.reason.name": "O nome dele não pode ser lido aqui. Bloqueie o cofre e use Importar, no menu do cofre",
   "modal.import_blocked.reason.unsupported": "Compactado de um jeito que o Upriv não consegue abrir",
   "modal.import_blocked.reason.locked": "Protegido por uma senha dentro do .zip",
   "modal.import_blocked.reason.damaged": "Danificado no arquivo que você escolheu, ou compactado junto com uma parte danificada",

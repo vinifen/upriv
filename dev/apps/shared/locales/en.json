@@ -1395,6 +1395,7 @@
   "modal.import_blocked.reason.special": "A socket, pipe, or device, which holds no content",
   "modal.import_blocked.reason.link": "A link: choose what it points to",
   "modal.import_blocked.reason.too_large": "Too large for the drive the vault is on",
+  "modal.import_blocked.reason.name": "Its name cannot be read here. Lock the vault and use Import in the vault's menu",
   "modal.import_blocked.reason.unsupported": "Packed in a way Upriv cannot open",
   "modal.import_blocked.reason.locked": "Locked with a password inside the .zip",
   "modal.import_blocked.reason.damaged": "Damaged in the file you chose, or packed together with a damaged part",

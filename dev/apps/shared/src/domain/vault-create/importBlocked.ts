@@ -14,9 +14,10 @@ import type { ErrorMessage } from "../vault/errors/insufficientRam";
 export const IMPORT_BLOCKED_LIST_MAX = 1000;
 
 /**
- * Why an item cannot be imported (`details.items[].reason`). The last three
- * are an archive's: packed in a way Upriv cannot open, locked with a password
- * of its own, or damaged.
+ * Why an item cannot be imported (`details.items[].reason`). `name` is a drop's
+ * alone, which Electron lists: the system's name for the item is not text, so
+ * its path leads nowhere from there. The last three are an archive's: packed in
+ * a way Upriv cannot open, locked with a password of its own, or damaged.
  */
 export type ImportBlockReason =
   | "permission"
@@ -25,6 +26,7 @@ export type ImportBlockReason =
   | "special"
   | "link"
   | "too_large"
+  | "name"
   | "unsupported"
   | "locked"
   | "damaged";
@@ -213,6 +215,7 @@ export const IMPORT_BLOCK_REASON_I18N: Record<ImportBlockReason, I18nKey> = {
   special: "modal.import_blocked.reason.special",
   link: "modal.import_blocked.reason.link",
   too_large: "modal.import_blocked.reason.too_large",
+  name: "modal.import_blocked.reason.name",
   unsupported: "modal.import_blocked.reason.unsupported",
   locked: "modal.import_blocked.reason.locked",
   damaged: "modal.import_blocked.reason.damaged",

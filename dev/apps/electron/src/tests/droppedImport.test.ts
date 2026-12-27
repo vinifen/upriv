@@ -166,6 +166,57 @@ describe("statDroppedImportPaths", () => {
     },
   );
 
+  // Linux keeps a name as bytes; the other systems keep every name as text.
+  it.runIf(process.platform === "linux")(
+    "says that a file's or a folder's name is what cannot be read",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upriv-drop-"));
+      const named = (bytes: number[]) =>
+        Buffer.concat([Buffer.from(`${dir}/`), Buffer.from(bytes), Buffer.from(".txt")]);
+      try {
+        await fs.writeFile(path.join(dir, "ok.txt"), "ok");
+        // `caf\xe9.txt`, as an old archive or an old system wrote it.
+        await fs.writeFile(named([0x63, 0x61, 0x66, 0xe9]), "old");
+        await fs.mkdir(named([0xff]));
+        // A name that holds the replacement character itself is text.
+        await fs.writeFile(path.join(dir, "odd\uFFFD.txt"), "odd");
+        const root = path.basename(dir);
+        const result = await statDroppedImportPaths([dir]);
+        expect(result.files.map((row) => row.relativePath).sort()).toEqual([
+          `${root}/odd\uFFFD.txt`,
+          `${root}/ok.txt`,
+        ]);
+        expect(result.blocked).toHaveLength(2);
+        for (const name of ["\uFFFD.txt", "caf\uFFFD.txt"]) {
+          expect(result.blocked).toContainEqual({ path: `${root}/${name}`, reason: "name" });
+        }
+        const one = path.join(dir, "caf\uFFFD.txt");
+        expect((await statDroppedImportPaths([one])).unreadable).toEqual([
+          { osPath: one, reason: "name" },
+        ]);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("lists a file whose name ends in a space", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upriv-drop-"));
+    try {
+      const file = path.join(dir, "notes ");
+      try {
+        await fs.writeFile(file, "hi");
+        await fs.lstat(file);
+      } catch {
+        return; // Windows keeps no such name.
+      }
+      const result = await statDroppedImportPaths([file]);
+      expect(result.files).toEqual([{ relativePath: "notes ", osPath: file, size: 2 }]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("names as many blocked items as the rest of Upriv", () => {
     expect(BLOCKED_LIST_MAX).toBe(importList.lineLimit);
   });

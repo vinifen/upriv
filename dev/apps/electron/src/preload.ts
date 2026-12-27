@@ -101,10 +101,9 @@ const api: UprivDesktopApi = {
   },
   getPathForFile(file) {
     try {
-      const path = webUtils
-        .getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0])
-        ?.trim();
-      return path || undefined;
+      return (
+        webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]) || undefined
+      );
     } catch {
       return undefined;
     }
