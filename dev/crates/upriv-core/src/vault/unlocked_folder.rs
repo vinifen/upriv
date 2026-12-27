@@ -37,7 +37,7 @@ use crate::session::{
     is_vault_closing_at, open_session_ids, with_open_session, with_vault_dir_lock, AttachState,
     Job, JobKind,
 };
-use crate::store::VaultStorageMode;
+use crate::store::VaultStorage;
 
 /// The person's answer to an [`AttachAnswer::NeedsConfirmation`] prompt. An
 /// approval is for the folder the prompt showed: when a drive came or went
@@ -192,12 +192,13 @@ fn attach(
         return Ok(AttachAnswer::Off);
     }
     let config = load_vault_config(vault_dir)?;
-    if config.storage_mode() == VaultStorageMode::PlainText {
+    let Some(storage) = agreed_storage(vault_dir, &config)? else {
+        return Ok(AttachAnswer::Off);
+    };
+    if storage.is_plain() {
         return attach_plain(root, vault_id, vault_dir, &config, decision, job);
     }
-    if config.storage_mode() != VaultStorageMode::Encrypted
-        || !DeviceSystem::current().mounts_folders()
-    {
+    if !DeviceSystem::current().mounts_folders() {
         return Ok(AttachAnswer::Off);
     }
     if decision == Some(AttachDecision::Reject) {
@@ -332,6 +333,28 @@ fn attach(
     }
 }
 
+/// The storage value an open vault goes by outside the app: the one sealed in
+/// its index, while its copy, `[storage]` of `config`, says the same. `None`
+/// once something changed the copy after the open: the vault gets no folder,
+/// and the next unlock resets both.
+pub(crate) fn agreed_storage(
+    vault_dir: &Path,
+    config: &VaultConfig,
+) -> Result<Option<VaultStorage>> {
+    with_open_session(vault_dir, |session| {
+        let sealed = session.index.storage;
+        if sealed == config.storage {
+            return Ok(Some(sealed));
+        }
+        log_event(
+            LogLevel::Warn,
+            "vault_storage_differs",
+            &[("id", session.vault_id.as_str())],
+        );
+        Ok(None)
+    })
+}
+
 /// Complete or decline activation of an open `plain_text` vault whose open
 /// deferred extraction because its destination path was not yet sealed in the
 /// encrypted index.
@@ -402,13 +425,15 @@ fn attach_plain(
         super::plain::activate(root, vault_id, vault_dir, job)
     })?;
     let path = with_open_session(vault_dir, |session| {
-        Ok(session
-            .plain
-            .as_ref()
-            .map(|plain| plain.folder().display().to_string())
-            .unwrap_or_else(|| folder.display().to_string()))
+        let plain = session.plain.as_ref();
+        Ok(plain.map(|plain| plain.folder().display().to_string()))
     })?;
-    Ok(AttachAnswer::Mounted { path, switched })
+    Ok(
+        path.map_or(AttachAnswer::Off, |path| AttachAnswer::Mounted {
+            path,
+            switched,
+        }),
+    )
 }
 
 /// The encrypted half of [`crate::vault::unlocked_destination`]: the folder

@@ -53,8 +53,10 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{is_vault_closing_at, with_open_session, Job};
-use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
-use crate::vault::unlocked_folder::{make_place, note_place_in_use};
+use crate::store::{
+    from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles, VaultStorage,
+};
+use crate::vault::unlocked_folder::{agreed_storage, make_place, note_place_in_use};
 
 pub(crate) use dest::{plain_destination, preview_place};
 pub(crate) use leftover::{
@@ -79,9 +81,9 @@ pub(crate) use leftover::{
     plain_record_views, records_left_under, refuse_if_elsewhere,
 };
 pub use leftover::{plain_record_forget, PlainRecordState, PlainRecordTarget, PlainRecordView};
+pub(crate) use sync::read_copies_again;
 pub(crate) use worker::store_changed;
 
-pub(crate) use sync::read_copies_again;
 /// Free space a folder must have beyond the vault's files: room for the
 /// temp copy of the largest write and for the filesystem's own overhead.
 const SPACE_MARGIN_MIN: u64 = 16 * 1024 * 1024;
@@ -337,7 +339,9 @@ struct FillPlan {
 /// Fill the folder of a vault that was just unlocked: the first of its
 /// unlocked folders that takes it. Returns what the person is told when that
 /// is not the one used last time. The caller holds the vault's directory
-/// lock.
+/// lock. This is the one place that starts writing readable files, so it goes
+/// by the storage value itself ([`agreed_storage`]): with none agreed, or one
+/// that is not plain text, it writes nothing.
 ///
 /// On failure, or a stop of `job`, the caller drops the session. What was
 /// written is wiped first; when that wipe falls short, the record stays and
@@ -350,8 +354,12 @@ pub(crate) fn activate(
 ) -> Result<Option<Switch>> {
     require_known_device()?;
     let config = load_vault_config(vault_dir)?;
+    let agreed = agreed_storage(vault_dir, &config)?;
+    let Some(storage) = agreed.filter(VaultStorage::is_plain) else {
+        return Ok(None);
+    };
     let chain = dest::places(root, &config)?;
-    let whole = config.storage.plain_files == VaultPlainFiles::Whole;
+    let whole = storage.plain_files == VaultPlainFiles::Whole;
     let (bytes, helpers) = with_open_session(vault_dir, |session| {
         // Chosen files are checked as they are sent.
         let bytes = if whole {

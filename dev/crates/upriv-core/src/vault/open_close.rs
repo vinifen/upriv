@@ -3632,6 +3632,44 @@ mod storage_tests {
         assert_reset(&root, &opened, &folder);
     }
 
+    /// Something changes the copy while the vault is open: neither the
+    /// folder's turn nor the fill itself writes a readable file, and the next
+    /// unlock resets both.
+    #[test]
+    fn a_copy_changed_while_the_vault_is_open_writes_no_readable_file() {
+        use crate::test_support::test_job_id;
+        use crate::vault::{attach_unlocked_folder, AttachAnswer};
+        let chosen = VaultStorage {
+            mode: VaultStorageMode::PlainText,
+            plain_files: VaultPlainFiles::Chosen,
+        };
+        for (sealed, copy) in [
+            (VaultStorage::default(), PLAIN_WHOLE),
+            (chosen, PLAIN_WHOLE),
+            (PLAIN_WHOLE, VaultStorage::default()),
+        ] {
+            let (_tmp, root, folder) = vault_sealed(sealed);
+            let dir = root.vault_dir("notes").unwrap();
+            // Open, with its folder still to fill.
+            open_vault_for_ingest(&root, "notes", PW).unwrap();
+            with_open_session(&dir, |session| {
+                session.ingest = None;
+                Ok(())
+            })
+            .unwrap();
+            edit_copy(&root, |config| config.storage = copy);
+            let answer = attach_unlocked_folder(&root, "notes", &test_job_id()).unwrap();
+            assert_eq!(answer, AttachAnswer::Off);
+            let filled = crate::vault::plain::activate(&root, "notes", &dir, &Job::untracked());
+            assert_eq!(filled.unwrap(), None);
+            assert!(!folder.host_exists());
+            close_vault(&root, "notes").unwrap();
+
+            let opened = open_vault(&root, "notes", PW).unwrap();
+            assert_reset(&root, &opened, &folder);
+        }
+    }
+
     #[test]
     fn the_open_after_a_reset_agrees_and_resets_nothing() {
         let (_tmp, root, _folder) = vault_sealed(PLAIN_WHOLE);
