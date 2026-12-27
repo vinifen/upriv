@@ -546,8 +546,9 @@ fn fill(
     worker: &worker::Worker,
 ) -> Result<Filled> {
     let folder = dest.folder.as_path();
-    if leaf == dest::Leaf::Missing {
-        disk::make_leaf(folder)?;
+    match leaf {
+        dest::Leaf::Missing => disk::make_leaf(folder)?,
+        dest::Leaf::Empty => wipe_temps(folder)?,
     }
     marker::write(folder, marker)?;
     let anchor = Arc::new(HeldFolder::open(folder)?);
@@ -571,6 +572,18 @@ fn fill(
         });
     }
     Ok(Filled::Done(report.written))
+}
+
+/// Wipe the temporary files an open that was cut off left in `folder`.
+fn wipe_temps(folder: &Path) -> Result<()> {
+    sweep::sweep_folder(folder, &[], &mut |rel, _| {
+        if disk::is_temp_name(rel) {
+            Visit::Wipe
+        } else {
+            Visit::Keep
+        }
+    })?;
+    Ok(())
 }
 
 /// Undo a fill that ended: wipe what it wrote and drop the folder session.
@@ -1215,6 +1228,22 @@ mod tests {
             open.assert_whole(&case);
             close_vault(&open.root, "notes").unwrap();
         }
+    }
+
+    /// An open cut off before its marker was in leaves a temporary file, and
+    /// nothing that says whose the folder is. The next open takes the folder.
+    #[test]
+    fn a_folder_an_open_was_cut_off_in_opens_again() {
+        let open = Open::new(1, VaultPlainFiles::Whole);
+        close_vault(&open.root, "notes").unwrap();
+        crate::host_fs::create_dir_all(&open.folder).unwrap();
+        let (temp, _) = disk::create_temp(&open.folder).unwrap();
+
+        open_vault(&open.root, "notes", PW).unwrap();
+        assert!(!temp.exists());
+        assert_eq!(open.read("f0.txt"), Some(body("f0.txt")));
+        close_vault(&open.root, "notes").unwrap();
+        assert!(!open.copy("f0.txt").exists());
     }
 
     #[cfg(unix)]

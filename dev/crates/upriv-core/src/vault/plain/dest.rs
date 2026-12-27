@@ -164,12 +164,13 @@ pub(super) fn check(root: &DataFolder, dest: &Destination) -> Result<()> {
 pub(super) enum Leaf {
     /// Open makes the folder, and close removes it.
     Missing,
-    /// An empty folder the user made. Open and close never remove it or
-    /// change its permissions.
+    /// An empty folder the user made, or one that holds only the temporary
+    /// files of an open cut off before its marker was in, which the next open
+    /// wipes. Open and close never remove it or change its permissions.
     Empty,
 }
 
-/// The folder may be missing or empty. A folder with this vault's marker is a
+/// The folder may be missing or empty ([`Leaf::Empty`]). A folder with this vault's marker is a
 /// crash leftover; one with another vault's marker belongs to that vault.
 pub(super) fn inspect_leaf(folder: &Path, vault_id: &str) -> Result<Leaf> {
     let not_a_folder = || refused(folder, PlainDestinationReason::NotAFolder);
@@ -188,7 +189,7 @@ pub(super) fn inspect_leaf(folder: &Path, vault_id: &str) -> Result<Leaf> {
         Some(found) if found.vault_id == vault_id => return Err(UprivError::PlainLeftover),
         Some(_) => return Err(occupied()),
     }
-    if !super::disk::holds_only(folder, &[])? {
+    if !super::disk::holds_only_temps(folder)? {
         return Err(occupied());
     }
     Ok(Leaf::Empty)
@@ -319,6 +320,14 @@ mod tests {
         ));
 
         marker::remove(&folder).unwrap();
+        // What an open cut off before its marker was in leaves.
+        let (temp, _) = super::super::disk::create_temp(&folder).unwrap();
+        assert_eq!(inspect_leaf(&folder, "notes").unwrap(), Leaf::Empty);
+        std::fs::remove_file(&temp).unwrap();
+        std::fs::create_dir(&temp).unwrap();
+        assert!(inspect_leaf(&folder, "notes").is_err());
+        std::fs::remove_dir(&temp).unwrap();
+
         std::fs::write(folder.join("someone-else.txt"), b"x").unwrap();
         assert!(matches!(
             inspect_leaf(&folder, "notes"),

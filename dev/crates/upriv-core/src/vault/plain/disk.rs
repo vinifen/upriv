@@ -521,11 +521,13 @@ fn restrict_to_owner(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// True when the folder holds nothing but the names in `allowed`.
-pub(super) fn holds_only(path: &Path, allowed: &[&str]) -> io::Result<bool> {
-    for entry in host_fs::read_dir(path)? {
-        let name = entry?.file_name();
-        if !name.to_str().is_some_and(|name| allowed.contains(&name)) {
+/// True when the folder holds nothing but files the sync was still writing,
+/// under their temporary names, or nothing at all.
+pub(super) fn holds_only_temps(folder: &Path) -> io::Result<bool> {
+    for entry in host_fs::read_dir(folder)? {
+        let entry = entry?;
+        let temp = entry.file_name().to_str().is_some_and(is_temp_name);
+        if !temp || !entry.file_type()?.host_is_file() {
             return Ok(false);
         }
     }

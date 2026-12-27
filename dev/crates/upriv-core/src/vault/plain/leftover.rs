@@ -2087,7 +2087,7 @@ mod tests {
 
         let closed = crate::close_vault(&root, "notes").unwrap();
         assert_eq!(closed.plain.unwrap().kept, 0);
-        assert!(disk::holds_only(&folder, &[]).unwrap());
+        assert!(std::fs::read_dir(&folder).unwrap().next().is_none());
         let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o750);
     }
