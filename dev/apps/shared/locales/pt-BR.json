@@ -1157,6 +1157,7 @@
   "modal.help.body.overview.1": "O Upriv gerencia cofres cifrados. Em repouso cada cofre guarda ciphertext no disco (Argon2id + XChaCha20-Poly1305). Você pode copiar esse cofre cifrado para um .zip comum (recomendado) ou exportar um .7z portátil.",
   "modal.help.body.overview.2": "Um cofre está desbloqueado (você edita arquivos) ou bloqueado (cifrado no disco). A lista mostra o estado com um selo colorido. Recuperação aparece se um bloqueio não terminou limpo.",
   "modal.help.body.overview.3": "Por padrão, os arquivos ficam cifrados no disco com o cofre desbloqueado. No desktop você trabalha numa pasta virtual; no mobile, no gerenciador do app. O modo padrão não grava texto puro no disco comum.",
+  "modal.help.body.overview.4": "No celular, o Upriv precisa do Android 9 ou mais novo.",
   "modal.help.body.vault_list.1": "A tela inicial lista todos os cofres da pasta de dados. Use Ordenar para classificar por posição, nome, estado ou último acesso.",
   "modal.help.body.vault_list.2": "O menu Visualização muda como os cofres aparecem: linhas padrão, cartões grandes, linhas compactas ou blocos. Ordenação e visualização ficam nas configurações do sistema.",
   "modal.help.body.vault_list.3": "Com ordenação por posição, arraste o ícone de uma linha para reordenar. Atualizar recarrega a lista de cofres a partir do disco. Com mais de um cofre desbloqueado, Mais opções mostra Bloquear todos os cofres: cada um entra na fila de bloqueio. Se houver texto não salvo, um aviso salva ou descarta e só então cada cofre entra nessa fila.",

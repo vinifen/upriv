@@ -37,7 +37,7 @@ Everything runs from **`dev/`**.
 - **Node.js 26.15.1** — `cd dev && nvm use` (see `dev/.nvmrc`)
 - **Rust 1.94.0** — rustup picks it up from `dev/rust-toolchain.toml`
 - **Desktop:** Linux (or Windows / macOS for packaging)
-- **Mobile Android:** JDK + Android SDK / emulator or device
+- **Mobile Android:** JDK + Android SDK / emulator or device with Android 9 or newer
 
 ### 2. Install dependencies (once)
 

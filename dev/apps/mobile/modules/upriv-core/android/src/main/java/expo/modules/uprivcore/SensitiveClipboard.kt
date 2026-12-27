@@ -3,7 +3,6 @@ package expo.modules.uprivcore
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
 import android.os.PersistableBundle
 import java.util.UUID
 import uniffi.upriv_ffi.ClipboardCallback
@@ -57,11 +56,7 @@ internal class SensitiveClipboard(context: Context) : ClipboardCallback {
     return try {
       val held = manager.primaryClipDescription?.extras?.getString(COPY_ID_KEY)
       if (held != mark) return false
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        manager.clearPrimaryClip()
-      } else {
-        manager.setPrimaryClip(ClipData.newPlainText("", ""))
-      }
+      manager.clearPrimaryClip()
       true
     } catch (_: Throwable) {
       false

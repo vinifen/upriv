@@ -2,17 +2,14 @@ apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 
 group = 'expo.modules.uprivcore'
-version = '0.1.0'
 
 android {
   namespace "expo.modules.uprivcore"
-  compileSdkVersion safeExtGet("compileSdkVersion", 35)
+  compileSdkVersion rootProject.ext.compileSdkVersion
 
   defaultConfig {
-    minSdkVersion safeExtGet("minSdkVersion", 24)
-    targetSdkVersion safeExtGet("targetSdkVersion", 34)
-    versionCode 1
-    versionName "0.1.0"
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
   }
 
   lintOptions {
@@ -32,7 +29,7 @@ repositories {
 
 dependencies {
   implementation project(':expo-modules-core')
-  implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${getKotlinVersion()}"
+  implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${rootProject.ext.kotlinVersion}"
   // UniFFI Kotlin bindings load libupriv_ffi.so via JNA.
   implementation "net.java.dev.jna:jna:5.14.0@aar"
   // SAF DocumentFile helpers for content:// data folder trees.
@@ -87,12 +84,4 @@ tasks.named("preBuild") {
 // makes a new bundle.
 project(":app").tasks.matching { it.name ==~ /createBundle\w+JsAndAssets/ }.configureEach {
   inputs.files(fileTree(file("../../../../shared")) { include "src/**", "locales/**", "package.json" })
-}
-
-def safeExtGet(prop, fallback) {
-  rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
-}
-
-def getKotlinVersion() {
-  rootProject.ext.has("kotlinVersion") ? rootProject.ext.get("kotlinVersion") : "1.9.25"
 }

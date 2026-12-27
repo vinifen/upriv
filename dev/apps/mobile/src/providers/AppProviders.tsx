@@ -1,3 +1,4 @@
+import type { AppServices } from "@upriv/shared";
 import { useEffect, type ReactNode } from "react";
 import { AppState } from "react-native";
 import {
@@ -15,7 +16,13 @@ interface AppProvidersProps {
   children: ReactNode;
 }
 
-const appServices = createServices();
+let appServices: AppServices | null = null;
+
+/** Made on the first render, so the error screen shows why when they cannot be, and kept by its Reload. */
+function sharedServices(): AppServices {
+  appServices ??= createServices();
+  return appServices;
+}
 
 /** Delay before one post-resume recheck so Android 10+ window focus has settled. */
 const ANDROID_FOCUS_RETRY_MS = 350;
@@ -77,7 +84,7 @@ function ClipboardExpiryWatcher() {
  */
 export function AppProviders({ children }: AppProvidersProps) {
   return (
-    <ServicesProvider services={appServices}>
+    <ServicesProvider services={sharedServices()}>
       <ClipboardExpiryWatcher />
       <AppSettingsProvider>
         <ThemeProvider>

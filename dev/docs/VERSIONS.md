@@ -75,6 +75,8 @@
 | `androidx.webkit` (Gradle, `modules/upriv-core`) | **1.12.1** | The PDF viewer's WebView: assets on an https origin (`WebViewAssetLoader`) and a message channel only that origin reaches |
 | `androidx.media3` `media3-exoplayer`, `media3-ui` (Gradle, `modules/upriv-core`) | **1.5.1** | The audio and video player (`UprivMediaView`): ExoPlayer and its `PlayerView` controls, built against compileSdk 35 as the module is. No session module, so nothing reaches the system's media controls |
 
+**Oldest Android:** 9 (`minSdkVersion` 28, written into the generated `android/` by `plugins/withAndroidGradleProperties.js`); the `upriv-core` module takes its SDK versions from the app.
+
 **Expo config:** `newArchEnabled: true` in `app.json`; the `upriv-core` module's views (`UprivPdfView`, `UprivMediaView`) run on the New Architecture.
 
 **Not used:** Expo SDK 53+ / RN 0.79 / React 19 on mobile (kept for a later coordinated upgrade with desktop).

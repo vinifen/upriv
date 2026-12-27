@@ -4,9 +4,10 @@ React Native shell for Upriv. Shares `@upriv/shared` (types, i18n, operation lim
 
 ## Status
 
-- `createServices()` uses in-process Rust (`upriv-ffi`, see [`src/native/README.md`](src/native/README.md)) when the Expo module is linked (dev-client / release APK), and `createMobileMockServices()` in Expo Go.
+- `createServices()` uses in-process Rust (`upriv-ffi`, see [`src/native/README.md`](src/native/README.md)) when the Expo module is linked (dev-client / release APK), and `createMobileMockServices()` in Expo Go. A release bundle carries no mocks.
 - Screens: Gate (setup / storage-access reconnect), vault list and groups, create and import, open / close, in-app file manager, vault settings, backups, Info, Logs, Help, System settings, and the Data folder window (each choice's Export and Delete in its ⋯ menu).
 - The data folder is a storage-access grant on Documents/Upriv. No FUSE: the in-app file manager is the folder.
+- Android 9 (API 28) or newer: `plugins/withAndroidGradleProperties.js` writes it into the generated `android/`.
 - Visual language shares `@upriv/shared` theme palettes with desktop.
 
 Paths in mocks use `content://upriv.mock/...` (SAF-shaped), not desktop filesystem paths.

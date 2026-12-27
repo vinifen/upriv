@@ -1157,6 +1157,7 @@
   "modal.help.body.overview.1": "Upriv manages encrypted vaults. At rest each vault keeps ciphertext on disk (Argon2id + XChaCha20-Poly1305). You can copy that encrypted vault into an ordinary .zip (recommended) or export a portable .7z.",
   "modal.help.body.overview.2": "A vault is unlocked (you edit files) or locked (encrypted on disk). The list shows the current state with a colored badge. Recovery appears if a lock did not finish cleanly.",
   "modal.help.body.overview.3": "By default, files stay encrypted on disk while the vault is unlocked. On desktop you work through a virtual folder; on mobile, through the in-app file manager. Plain text is not written to ordinary disk in the default mode.",
+  "modal.help.body.overview.4": "On a phone, Upriv needs Android 9 or newer.",
   "modal.help.body.vault_list.1": "The home screen lists every vault in your data folder. Use the sort menu to order by position, name, state, or last accessed.",
   "modal.help.body.vault_list.2": "The view menu switches how vaults are shown: default rows, large cards, compact rows, or block tiles. Sort and view preferences are remembered in system settings.",
   "modal.help.body.vault_list.3": "When sorted by position, drag the handle on a row to reorder vaults. Refresh reloads the vault list from disk. With more than one vault unlocked, More options includes Lock all vaults: each one joins the lock queue. If there is unsaved text, a prompt saves or discards it and only then each vault joins that queue.",

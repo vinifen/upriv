@@ -393,7 +393,7 @@ The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8,
 
 | ID | Requirement | Priority |
 |----|-----------|------------|
-| RF-A01 | App installed via APK (a copy kept on the HD, or another source) | P0 |
+| RF-A01 | App installed via APK (a copy kept on the HD, or another source), on Android 9 (API 28) or newer | P0 |
 | RF-A02 | First run: confirm Documents via **SAF** (`ACTION_OPEN_DOCUMENT_TREE`) and create `Documents/Upriv` inside the grant, or pick another folder; persist with `takePersistableUriPermission` | P0 |
 | RF-A03 | Identify data folder by `.upriv/settings.toml`; identify a vault by `.upriv/vaults/<id>/` (`store/` at rest) | P0 |
 | RF-A04 | Encrypted open creates no folder. `plain_text` puts its plaintext folder at the chosen place **on the vault volume**, never in the private app folder | P0 |

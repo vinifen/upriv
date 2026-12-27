@@ -19,6 +19,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.overview.1",
     "modal.help.body.overview.2",
     "modal.help.body.overview.3",
+    "modal.help.body.overview.4",
   ],
   vault_list: [
     "modal.help.body.vault_list.1",
