@@ -6,7 +6,7 @@
 
 **Product versioning policy ([SemVer 2.0.0](https://semver.org/)):** which number comes next, what `1.0.0` promises, tags, and release branches are in [`docs/gitflow/README.md`](../../docs/gitflow/README.md#versioning).
 - Until `1.0.0`, the `.upriv/` on-disk layout and store format are not frozen and no migration code is kept; people move their vaults across a breaking change with a portable `.7z` or a plain-text `.zip`.
-- Android releases: keep `versionName` synced with `VERSION`, and always bump the integer `expo.android.versionCode` in `dev/apps/mobile/app.json` monotonically for every published APK (`expo prebuild` writes it into the generated `android/`).
+- Android releases: `sync-version` also writes `expo.android.versionCode` in `dev/apps/mobile/app.json`, computed from `VERSION` by `scripts/android-version-code.mjs` so that it rises with the version, and `check-version` stops on any other number (`expo prebuild` writes both into the generated `android/`).
 
 **Last reviewed:** 2026-12-22 (Electron 45.8.2, electron-builder 26.18.0, `@electron/fuses` 1.8.0; Vite 6.4.6, `@vitejs/plugin-react` 4.7.0, PostCSS 8.5.34, `fflate` 0.8.3; every npm package pinned exact; the Linux packages built with zig and `cargo-zigbuild` on a glibc 2.28 floor.)
 

@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { androidVersionCode } from "./android-version-code.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const devRoot = path.resolve(scriptsDir, "..");
@@ -49,8 +50,10 @@ function setExpoVersion() {
   const relativePath = "apps/mobile/app.json";
   const filePath = path.join(devRoot, relativePath);
   const json = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  if (json.expo?.version === version) return false;
+  const versionCode = androidVersionCode(version);
+  if (json.expo.version === version && json.expo.android.versionCode === versionCode) return false;
   json.expo.version = version;
+  json.expo.android.versionCode = versionCode;
   fs.writeFileSync(filePath, `${JSON.stringify(json, null, 2)}\n`);
   console.log(`updated ${relativePath}`);
   return true;

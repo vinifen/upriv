@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { androidVersionCode } from "./android-version-code.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const devRoot = path.resolve(scriptsDir, "..");
@@ -50,6 +51,12 @@ function checkExpoVersion() {
   const json = JSON.parse(fs.readFileSync(filePath, "utf8"));
   if (json.expo?.version !== expected) {
     mismatches.push(`apps/mobile/app.json expo.version: ${json.expo?.version} (expected ${expected})`);
+  }
+  const versionCode = androidVersionCode(expected);
+  if (json.expo?.android?.versionCode !== versionCode) {
+    mismatches.push(
+      `apps/mobile/app.json expo.android.versionCode: ${json.expo?.android?.versionCode} (expected ${versionCode})`,
+    );
   }
 }
 

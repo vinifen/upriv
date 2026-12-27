@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.upriv.mobile",
-      "versionCode": 1,
+      "versionCode": 10031,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0f172a",
