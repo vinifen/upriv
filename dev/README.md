@@ -78,6 +78,7 @@ npm run desktop
 npm run mobile
 
 cargo test -p upriv-core   # Rust core only
+cargo test -p upriv-core --lib -- --ignored on_linux_fuse   # The tests that mount a vault's folder (Linux, needs fuse3, and `cargo build -p upriv-fuse` first)
 npm run rust:lint          # Rust only: rustfmt --check + clippy
 npm run rust:fix           # Rust only: apply rustfmt + clippy --fix
 

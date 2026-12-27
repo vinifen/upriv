@@ -1040,17 +1040,17 @@ fn close_vault_inner(
         session.anchor.ensure_unchanged()?;
         Ok(session.mount.take())
     })?;
-    if mount.is_some() {
-        if let Some(container) = discard_mount(mount)
-            .as_deref()
-            .and_then(Path::parent)
+    if let Some(point) = discard_mount(mount) {
+        // While the `upriv-unlocked` around it still proves where it was.
+        release_recorded_mount(root, vault_id);
+        if let Some(container) = point
+            .parent()
             .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
         {
             // `upriv-unlocked` goes with its last vault folder when no row
             // leads to it.
             super::release_unlocked_container(root, container);
         }
-        let _ = mark_session_open(root, vault_id, None);
     }
     let mut session = take_session(&vault_dir)?;
     let anchor = Arc::clone(&session.anchor);

@@ -629,13 +629,11 @@ fn try_mount(
     let Some(raw) = mount_point.to_str() else {
         return Try::Fails(FolderState::Refused);
     };
-    if mark_session_open(root, vault_id, Some(raw.into())).is_err() {
-        return Try::Stop(Stop::Failed);
-    }
-    let result = crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point);
-    if result.is_err() {
-        crate::runtime_state::release_recorded_mount(root, vault_id);
-    }
+    let recorded = mark_session_open(root, vault_id, Some(raw.into()));
+    let result = recorded.and_then(|()| {
+        crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point)
+            .inspect_err(|_| crate::runtime_state::release_recorded_mount(root, vault_id))
+    });
     match result {
         Ok(mounted) => Try::Works((place.clone(), mounted)),
         Err(UprivError::MountDriverMissing) => Try::Stop(Stop::Driver),
@@ -953,6 +951,86 @@ mod tests {
             make_place(&root, &row(&inside, None), LIMIT),
             FolderState::Refused
         );
+    }
+
+    /// An encrypted vault `notes`, whose folder appears beside the data
+    /// folder.
+    fn vault_beside(root: &DataFolder) -> PathBuf {
+        use crate::test_support::{quiet_config, FAST_KDF};
+        crate::create_vault(root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        crate::config::update_app_settings(root.root(), |settings| {
+            settings.unlocked_folders.when_encrypted = true;
+            settings.unlocked_folders.devices.use_always_here(
+                this_device(),
+                Choice::Fixed(unlocked::AppUnlockedChoice::BesideDataFolder),
+            );
+        })
+        .unwrap();
+        UnlockedPlace::Beside.vault_folder(root.root(), "Notes")
+    }
+
+    const PW: &[u8] = b"pass-word-ok";
+
+    /// A lock takes the vault's folder and the `upriv-unlocked` around it, and
+    /// leaves no mount on record: the next unlock finds nothing in its way.
+    #[test]
+    fn a_lock_forgets_the_mount_it_let_go() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let point = vault_beside(&root);
+        let dir = root.vault_dir("notes").unwrap();
+        for _ in 0..2 {
+            crate::open_vault(&root, "notes", PW).unwrap();
+            let state = make_place(&root, &UnlockedPlace::Beside, LIMIT);
+            assert_eq!(state, FolderState::Ok);
+            crate::host_fs::create_dir(&point).unwrap();
+            mark_session_open(&root, "notes", Some(point.display().to_string())).unwrap();
+            with_open_session(&dir, |session| {
+                session.mount = Some(MountedVault::pretend(point.clone()));
+                Ok(())
+            })
+            .unwrap();
+            crate::close_vault(&root, "notes").unwrap();
+            assert!(!point.parent().unwrap().host_exists());
+            let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+            assert!(state.vaults.is_empty());
+        }
+    }
+
+    /// The vault's folder appears at every unlock, with what the last one
+    /// wrote through it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn a_vault_appears_again_after_each_lock_on_linux_fuse() {
+        use crate::test_support::test_job_id;
+        let (_tmp, root) = data_folder_with(&[]);
+        let point = vault_beside(&root);
+        let attach = |decision| {
+            attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), decision).unwrap()
+        };
+        for turn in 0..3 {
+            crate::open_vault(&root, "notes", PW).unwrap();
+            let path = point.display().to_string();
+            let mut answer = attach(None);
+            if matches!(answer, AttachAnswer::NeedsConfirmation { .. }) {
+                answer = attach(Some(AttachDecision::ApproveAlways { path: path.clone() }));
+            }
+            let mounted = AttachAnswer::Mounted {
+                path,
+                switched: None,
+            };
+            assert_eq!(answer, mounted, "unlock {turn}");
+            // A mount that is there keeps its record.
+            let other = point.with_file_name("Other").display().to_string();
+            assert!(mark_session_open(&root, "notes", Some(other)).is_err());
+
+            let entries = std::fs::read_dir(&point).unwrap().flatten();
+            let is_text = |entry: &std::fs::DirEntry| entry.path().extension().is_some();
+            assert_eq!(entries.filter(is_text).count(), turn);
+            std::fs::write(point.join(format!("{turn}.txt")), b"written there").unwrap();
+            crate::close_vault(&root, "notes").unwrap();
+            assert!(!point.host_exists());
+        }
     }
 
     #[test]

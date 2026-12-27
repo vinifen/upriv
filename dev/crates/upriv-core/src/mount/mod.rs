@@ -57,6 +57,18 @@ impl MountedVault {
     pub fn mount_point(&self) -> &Path {
         &self.mount_point
     }
+
+    /// The handle of a mount whose folder is there and shows nothing.
+    #[cfg(test)]
+    pub(crate) fn pretend(mount_point: PathBuf) -> Self {
+        Self {
+            mount_point,
+            #[cfg(target_os = "linux")]
+            fuse: None,
+            #[cfg(windows)]
+            winfsp: None,
+        }
+    }
 }
 
 impl Drop for MountedVault {
@@ -94,6 +106,23 @@ pub fn force_unmount(path: &Path) -> Result<()> {
     {
         let _ = path;
         Ok(())
+    }
+}
+
+/// True while an Upriv vault is mounted at `path`, or nothing can tell. A
+/// WinFsp mount goes with the process that made it.
+pub(crate) fn is_mounted(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        matches!(
+            upriv_mount_kind(path),
+            MountKind::Upriv | MountKind::Unknown
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
     }
 }
 

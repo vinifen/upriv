@@ -691,6 +691,10 @@ fn with_state_lock<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     f()
 }
 
+/// Record the session of `vault_id` as open, and its mount once it has one.
+/// The caller holds the vault, so a mount already on record is of a session
+/// that is over: it gives way, unless it is still mounted here
+/// ([`UprivError::VaultBusy`]), since its record is what lets it go.
 pub fn mark_session_open(
     root: &DataFolder,
     vault_id: &str,
@@ -708,7 +712,7 @@ fn mark_session_open_locked(
     let mut entry = state.vaults.remove(vault_id).unwrap_or_default();
     entry.session = RecordedSession::Open;
     if mount_point.is_some() {
-        if entry.mount_point.is_some() {
+        if mounted_on_this_device(&entry) {
             return Err(UprivError::VaultBusy);
         }
         entry.mount_container = mount_point
@@ -726,6 +730,16 @@ fn mark_session_open_locked(
 
 pub fn mark_session_closed(root: &DataFolder, vault_id: &str) -> Result<()> {
     with_state_lock(|| mark_session_closed_locked(root, vault_id))
+}
+
+/// True while the mount `entry` records is still mounted on this device.
+fn mounted_on_this_device(entry: &RuntimeVaultEntry) -> bool {
+    entry.mount_device.as_deref() == Some(this_device().record_key().as_str())
+        && entry
+            .mount_point
+            .as_deref()
+            .and_then(paths::stored::expand_here)
+            .is_some_and(|point| crate::mount::is_mounted(Path::new(&point)))
 }
 
 /// Return `entry.mount_point` only when it belongs to this device and sits
@@ -1504,17 +1518,45 @@ mode = "encrypted"
         crate::host_fs::create_dir(&fake_leaf).unwrap();
         mark_session_open(&root, "notes", None).unwrap();
         mark_session_closed(&root, "notes").unwrap();
-        assert!(mark_session_open(&root, "notes", Some(fake_leaf.display().to_string())).is_err());
-        assert_eq!(
-            load_runtime_state(&root).unwrap().vaults["notes"]
-                .mount_point
-                .as_deref(),
-            victim.to_str()
-        );
         mark_session_open(&root, "other", Some(fake_leaf.display().to_string())).unwrap();
         let swept = sweep_stale_mount_leaves(&root).unwrap();
         assert!(swept.is_empty());
         assert!(fake_leaf.host_is_dir());
+    }
+
+    /// The caller holds the vault, so a mount on record is of a session that
+    /// is over. One that is not mounted any more, or is another device's,
+    /// gives way to the new one.
+    #[test]
+    fn a_new_mount_takes_the_place_of_one_that_is_gone() {
+        let (tmp, root) = data_folder_with(&[]);
+        let point = |container: &str| {
+            let container = tmp.path().join(container).join("upriv-unlocked");
+            crate::host_fs::create_dir_all(container.parent().unwrap()).unwrap();
+            crate::folder_list::unlocked::ensure_container(&container).unwrap();
+            container.join("Notes")
+        };
+        let gone = point("gone").display().to_string();
+        mark_session_open(&root, "notes", Some(gone)).unwrap();
+        std::fs::remove_dir_all(tmp.path().join("gone")).unwrap();
+        release_recorded_mount(&root, "notes");
+        let here = point("here").display().to_string();
+        mark_session_open(&root, "notes", Some(here.clone())).unwrap();
+        let recorded = || load_runtime_state(&root).unwrap().vaults["notes"].clone();
+        assert_eq!(
+            recorded()
+                .mount_point
+                .and_then(|at| paths::stored::expand_here(&at)),
+            Some(here.clone())
+        );
+
+        let mut state = load_runtime_state(&root).unwrap();
+        let entry = state.vaults.get_mut("notes").unwrap();
+        entry.mount_device = Some("other-device-id".into());
+        entry.mount_point = Some("/media/usb/upriv-unlocked/Notes".into());
+        save_runtime_state(&root, &state).unwrap();
+        mark_session_open(&root, "notes", Some(here)).unwrap();
+        assert_eq!(recorded().mount_device, Some(this_device().record_key()));
     }
 
     #[test]
