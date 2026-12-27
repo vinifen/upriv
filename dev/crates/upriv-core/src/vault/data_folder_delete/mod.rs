@@ -480,7 +480,8 @@ fn delete_as(
                 .identities
                 .insert(folder_name.clone(), identity);
         }
-        let backups = data_folder_zips(&vault_dir, identity)?;
+        let continued = target.marked || vault_deleting.is_some();
+        let backups = data_folder_zips(&vault_dir, identity, continued)?;
         let with_written = effective_mark.outside_backups || vault_deleting_outside;
         let (outside, skipped_too_new_outside) =
             outside_zips_for_data_folder_delete(&vault_dir, with_written);
@@ -595,6 +596,12 @@ fn delete_as(
     let mark_file = mark_path(&upriv);
     let mut eraser = Eraser::new(job).going_on();
 
+    if effective_mode.overwrites() {
+        for vault in &mut vault_plans {
+            vault.backups.set_aside(&mut eraser)?;
+            vault.outside.set_aside();
+        }
+    }
     for vault in &vault_plans {
         eraser.measure_tree(&vault.dir, vault.reach(), effective_mode);
         vault
@@ -1739,6 +1746,44 @@ mod tests {
         assert!(!target_dir.path().join(".upriv").exists());
     }
 
+    /// The vault `id` with one backup, in the first of `rows` or, with none,
+    /// beside the data folder. Answers the zip's path.
+    fn make_vault_backed_up(root: &DataFolder, id: &str, rows: &[&Path]) -> PathBuf {
+        let mut config = crate::test_support::quiet_config(id, id);
+        crate::test_support::backup_rows(&mut config, rows);
+        create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let saved = crate::vault::save_backup_now(root, id, &test_job_id()).unwrap();
+        saved.entry.path
+    }
+
+    /// Cut while it overwrote every byte of a zip, which then reads as no
+    /// backup, the delete takes that zip on Continue.
+    #[test]
+    fn a_continue_takes_the_zip_a_cut_delete_was_overwriting() {
+        let home = TestHome::new();
+        for in_a_row in [false, true] {
+            let target_dir = tempfile::tempdir().unwrap();
+            let target = initialize_data_folder(target_dir.path()).unwrap();
+            let drive = tempfile::tempdir().unwrap();
+            let rows: &[&Path] = if in_a_row { &[drive.path()] } else { &[] };
+            let zip = make_vault_backed_up(&target, "notes", rows);
+            assert_eq!(zip.starts_with(drive.path()), in_a_row);
+            save_row_below_default(home.path(), target_dir.path());
+
+            let backups = zip.parent().unwrap().parent().unwrap().to_path_buf();
+            super::super::erase::cut_in_the_second_pass(backups.clone());
+            let cut = delete_confirmed(Some(1), DeleteMode::All, true, false, &test_job_id());
+            assert!(cut.is_err());
+            assert!(zip.with_extension("zip.deleting").is_file() && !zip.exists());
+
+            let job = test_job_id();
+            let outcome = delete_confirmed(Some(1), DeleteMode::None, false, false, &job).unwrap();
+            assert!(!outcome.outside_kept);
+            assert!(!backups.exists(), "in a row: {in_a_row}");
+            assert!(!target_dir.path().join(".upriv").exists());
+        }
+    }
+
     #[test]
     fn outside_backups_toggle_controls_whether_external_zips_are_erased() {
         let home = TestHome::new();
@@ -1747,17 +1792,8 @@ mod tests {
             let target = initialize_data_folder(target_dir.path()).unwrap();
             let ext_dir = tempfile::tempdir().unwrap();
 
-            let mut config: crate::config::VaultConfig = toml::from_str(
-                "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n\
-                 [storage]\nmode = \"encrypted\"\n\
-                 [backup]\nenabled = true\n",
-            )
-            .unwrap();
-            crate::test_support::backup_rows(&mut config, &[ext_dir.path()]);
-            create_vault(&target, config, b"pass-word-ok", FAST_KDF).unwrap();
-            let saved = crate::vault::save_backup_now(&target, "notes", &test_job_id()).unwrap();
-            let zip_path = saved.entry.path;
-            assert!(zip_path.is_file());
+            let zip_path = make_vault_backed_up(&target, "notes", &[ext_dir.path()]);
+            assert!(zip_path.starts_with(ext_dir.path()));
 
             save_row_below_default(home.path(), target_dir.path());
 

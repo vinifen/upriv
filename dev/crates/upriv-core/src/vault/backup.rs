@@ -3214,7 +3214,7 @@ pub(crate) fn outside_zips_for_data_folder_delete(
             .flat_map(|deleting| record_places(&dir, deleting))
             .collect();
         if with_written {
-            targets.extend(written.iter().flat_map(|name| zip_places(&dir, name)));
+            targets.extend(written.iter().flat_map(|name| delete_places(&dir, name)));
         }
         if written.is_empty() && targets.is_empty() {
             continue;
@@ -3286,7 +3286,7 @@ pub(crate) fn outside_zips(
             .flat_map(|deleting| record_places(&dir, deleting))
             .collect();
         if with_written {
-            targets.extend(written.iter().flat_map(|name| zip_places(&dir, name)));
+            targets.extend(written.iter().flat_map(|name| delete_places(&dir, name)));
         }
         if written.is_empty() && targets.is_empty() {
             continue;
@@ -3359,6 +3359,18 @@ impl OutsideZips {
         self.folders.iter().any(|folder| !folder.targets.is_empty())
     }
 
+    /// Set the targets aside ([`set_zips_aside`]) in the folders that
+    /// answered, before anything of them is measured. A folder that does not
+    /// take the new names keeps its zips, which the log names by its reason.
+    pub(crate) fn set_aside(&mut self) {
+        for folder in self.folders.iter_mut().filter(|folder| folder.answers) {
+            if let Err(error) = set_zips_aside(&mut folder.targets) {
+                log_outside_kept(&error);
+                folder.answers = false;
+            }
+        }
+    }
+
     /// Count what [`OutsideZips::erase`] overwrites, in the folders that
     /// answered.
     pub(crate) fn measure(&self, eraser: &mut Eraser<'_>, mode: DeleteMode) {
@@ -3394,12 +3406,7 @@ impl OutsideZips {
                 Ok(()) => {}
                 Err(UprivError::JobStopped) => return Err(UprivError::JobStopped),
                 Err(error) => {
-                    let class = classify_write_failure(&error);
-                    log_event(
-                        LogLevel::Warn,
-                        "vault_delete_outside_kept",
-                        &[("reason", class.reason), ("kind", class.kind)],
-                    );
+                    log_outside_kept(&error);
                     kept.push(folder.dir.clone());
                     continue;
                 }
@@ -3408,6 +3415,17 @@ impl OutsideZips {
         }
         Ok(kept)
     }
+}
+
+/// A folder outside the default path keeps the zips a delete was to erase
+/// there, because of `error`.
+fn log_outside_kept(error: &UprivError) {
+    let class = classify_write_failure(error);
+    log_event(
+        LogLevel::Warn,
+        "vault_delete_outside_kept",
+        &[("reason", class.reason), ("kind", class.kind)],
+    );
 }
 
 /// A no-follow open of a zip protects only its last component. Check each
@@ -3460,7 +3478,8 @@ pub(crate) struct DataFolderZips {
     /// What the delete erases there: every zip that holds a backup of the
     /// vault's identity (any backup when the vault has none anywhere), every
     /// zip of its records whose read fails, a zip a newer Upriv wrote, and
-    /// unfinished writes and set-aside zips belonging to this vault.
+    /// unfinished writes and set-aside zips belonging to this vault. For a
+    /// Continue, every set-aside zip that no longer reads is one of them.
     targets: Vec<PathBuf>,
     /// Its `rotating/` or `saves/` could not be listed: what it holds is
     /// left, as a file that cannot be erased is.
@@ -3470,13 +3489,19 @@ pub(crate) struct DataFolderZips {
 }
 
 /// The [`DataFolderZips`] of the vault at `vault_dir` whose content identity
-/// is `identity`. Reads only: each zip is opened once, as the listing opens
-/// it.
+/// is `identity`, for a delete that begins, or one that goes on when
+/// `continued`. Reads only: each zip is opened once, as the listing opens it.
 pub(crate) fn data_folder_zips(
     vault_dir: &Path,
     identity: Option<uuid::Uuid>,
+    continued: bool,
 ) -> Result<DataFolderZips> {
-    zips_of_vault_in(default_backup_path(vault_dir), vault_dir, identity)
+    zips_of_vault_in(
+        default_backup_path(vault_dir),
+        vault_dir,
+        identity,
+        continued,
+    )
 }
 
 /// [`data_folder_zips`] for the vault's backups in `dir`, `upriv-backups/<id>/`.
@@ -3484,6 +3509,7 @@ fn zips_of_vault_in(
     dir: PathBuf,
     vault_dir: &Path,
     identity: Option<uuid::Uuid>,
+    continued: bool,
 ) -> Result<DataFolderZips> {
     check_backup_dirs(&dir)?;
     let saved = super::persistence::load_vault_persistence_readonly(vault_dir)
@@ -3583,11 +3609,16 @@ fn zips_of_vault_in(
                             own
                         }
                         Err(UprivError::FileTooNew { .. }) => true,
-                        Ok(None) | Err(_) if zip != name => saved.as_ref().is_some_and(|state| {
-                            state
-                                .deleting_in(DEFAULT_PATH_REF)
-                                .any(|d| d.saved == saves && d.name == zip)
-                        }),
+                        // Half overwritten, by the delete of that backup or
+                        // by the delete of the vault this one goes on with.
+                        Ok(None) | Err(_) if zip != name => {
+                            continued
+                                || saved.as_ref().is_some_and(|state| {
+                                    state
+                                        .deleting_in(DEFAULT_PATH_REF)
+                                        .any(|d| d.saved == saves && d.name == zip)
+                                })
+                        }
                         Ok(None) => false,
                         Err(_) => recorded(saves, zip),
                     }
@@ -3601,6 +3632,18 @@ fn zips_of_vault_in(
 }
 
 impl DataFolderZips {
+    /// Set the targets aside ([`set_zips_aside`]) before anything of them is
+    /// measured. A folder that does not take the new names ends the erase, or
+    /// with [`Eraser::going_on`] is left with its zips.
+    pub(crate) fn set_aside(&mut self, eraser: &mut Eraser<'_>) -> Result<()> {
+        let renamed = check_backup_dirs(&self.dir).and_then(|()| set_zips_aside(&mut self.targets));
+        if let Err(error) = renamed {
+            eraser.leave_folder(&self.dir, error)?;
+            self.targets.clear();
+        }
+        Ok(())
+    }
+
     /// Count what [`DataFolderZips::erase`] overwrites.
     pub(crate) fn measure<'a>(
         &self,
@@ -3699,7 +3742,7 @@ impl MovedBackups {
             return Ok(moved(Went::Zips(Vec::new())));
         }
         let identity = crate::store::vault_identity(&vault_dir.join(crate::paths::STORE_DIR_NAME));
-        let targets = match zips_of_vault_in(from.to_path_buf(), vault_dir, identity) {
+        let targets = match zips_of_vault_in(from.to_path_buf(), vault_dir, identity, false) {
             Ok(zips) if zips.shared => zips.targets,
             _ => {
                 return match rename_durable(from, to) {
@@ -3759,9 +3802,44 @@ fn zip_places(dir: &Path, name: &str) -> [PathBuf; 2] {
     zips_dirs(dir).map(|(at, _)| at.join(name))
 }
 
+/// Where a delete of the vault finds a zip it wrote ([`zip_places`]): in each
+/// place set aside, by one cut short, then under its name.
+fn delete_places(dir: &Path, name: &str) -> [PathBuf; 4] {
+    let aside = set_aside_name(name);
+    let [[rotating, rotating_zip], [saves, saves_zip]] =
+        zips_dirs(dir).map(|(at, _)| [at.join(&aside), at.join(name)]);
+    [rotating, rotating_zip, saves, saves_zip]
+}
+
 /// The name a zip takes while its delete runs: `<name>.deleting`.
 pub(super) fn set_aside_name(name: &str) -> String {
     format!("{name}{SET_ASIDE_SUFFIX}")
+}
+
+/// Rename the zips of `targets` a delete of their vault is about to overwrite
+/// as the delete of backups does ([`set_aside_name`]), a write left unfinished
+/// (`.partial`) too, and put the new names on the drive. A zip half
+/// overwritten reads as no backup, and under that name the Continue of a
+/// delete cut short still takes it. One that cannot be renamed, since that
+/// name is taken or too long, keeps its own.
+fn set_zips_aside(targets: &mut Vec<PathBuf>) -> Result<()> {
+    let mut renames = Renames::default();
+    for target in targets.iter_mut() {
+        let Some(name) = target.file_name().and_then(OsStr::to_str) else {
+            continue;
+        };
+        if name.ends_with(SET_ASIDE_SUFFIX) || !target.host_is_file() {
+            continue;
+        }
+        let zip = name.strip_suffix(".partial").unwrap_or(name);
+        let aside = target.with_file_name(set_aside_name(zip));
+        if renames.rename(target, &aside).is_ok() {
+            *target = aside;
+        }
+    }
+    // A place that waited for a zip set aside now names it twice.
+    targets.dedup();
+    renames.flush()
 }
 
 /// Export backups of this vault into `dest_dir` as the job `job_id`. Each

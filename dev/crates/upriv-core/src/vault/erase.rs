@@ -986,9 +986,27 @@ thread_local! {
 /// Run `run` once the first pass of the next erase in two passes on this
 /// thread is on the disk. When it answers true, that erase ends there with
 /// an error, as a power cut there would end it.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn after_first_pass(run: impl FnOnce() -> bool + 'static) {
     AFTER_FIRST_PASS.with(|slot| *slot.borrow_mut() = Some(Box::new(run)));
+}
+
+/// End the next erase in two passes on this thread in its second pass, once
+/// it reached the start of every zip of the backup folder `dir`.
+#[cfg(test)]
+pub(crate) fn cut_in_the_second_pass(dir: PathBuf) {
+    after_first_pass(move || {
+        for zips in ["rotating", "saves"] {
+            let Ok(entries) = std::fs::read_dir(dir.join(zips)) else {
+                continue;
+            };
+            for zip in entries.map(|entry| entry.unwrap().path()) {
+                let mut file = std::fs::OpenOptions::new().write(true).open(zip).unwrap();
+                io::Write::write_all(&mut file, &[0; 2048]).unwrap();
+            }
+        }
+        true
+    });
 }
 
 #[cfg(test)]
