@@ -1313,22 +1313,32 @@ fn free_bytes_local(_path: &Path) -> Option<u64> {
 }
 
 /// NUL-terminated wide path with the `\\?\` prefix, so a path past
-/// `MAX_PATH` still works the way it does through `std::fs`.
+/// `MAX_PATH` still works the way it does through `std::fs`. Under that prefix
+/// Windows takes `/` for part of a name, so every separator is a `\`.
 #[cfg(windows)]
 pub(crate) fn windows_verbatim_wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    let raw: Vec<u16> = path.as_os_str().encode_wide().collect();
-    let text = String::from_utf16_lossy(&raw);
-    let prefixed: Vec<u16> = if text.starts_with(r"\\?\") || text.starts_with(r"\\.\") {
-        raw
-    } else if let Some(share) = text.strip_prefix(r"\\") {
-        format!(r"\\?\UNC\{share}").encode_utf16().collect()
+    let units = path.as_os_str().encode_wide();
+    let raw: Vec<u16> = units
+        .map(|unit| {
+            if unit == u16::from(b'/') {
+                u16::from(b'\\')
+            } else {
+                unit
+            }
+        })
+        .collect();
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    let (prefix, rest) = if raw.starts_with(&wide(r"\\?\")) || raw.starts_with(&wide(r"\\.\")) {
+        ("", &raw[..])
+    } else if let Some(share) = raw.strip_prefix(&wide(r"\\")[..]) {
+        (r"\\?\UNC\", share)
     } else if path.is_absolute() {
-        format!(r"\\?\{text}").encode_utf16().collect()
+        (r"\\?\", &raw[..])
     } else {
-        raw
+        ("", &raw[..])
     };
-    prefixed.into_iter().chain(std::iter::once(0)).collect()
+    [&wide(prefix), rest, &[0]].concat()
 }
 
 /// What Windows reports for one open file or folder.
@@ -2492,6 +2502,27 @@ mod tests {
 
     use super::test_bridge::{TempBridge, TreeMounted, MOUNT_LOCK as TEST_MOUNT};
     use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_DATA_FOLDER};
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_takes_either_separator() {
+        let wide = |path: &str| {
+            let units = super::windows_verbatim_wide(Path::new(path));
+            String::from_utf16(&units).unwrap()
+        };
+        assert_eq!(
+            wide(r"C:\Upriv\.upriv/vaults"),
+            "\\\\?\\C:\\Upriv\\.upriv\\vaults\0"
+        );
+        assert_eq!(wide(r"\\?\C:\Upriv/a"), "\\\\?\\C:\\Upriv\\a\0");
+        assert_eq!(wide(r"\\nas\share/a"), "\\\\?\\UNC\\nas\\share\\a\0");
+        assert_eq!(wide("a/b"), "a\\b\0");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join(".upriv/vaults");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(free_bytes(&folder).is_some());
+    }
 
     /// A tree is reached at the folder its key names, and `state.json` keeps
     /// such paths across launches (an unfinished export's file), so the key
