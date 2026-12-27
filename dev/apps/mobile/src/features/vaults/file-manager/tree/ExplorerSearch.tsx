@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, type TextInput, View } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -57,7 +58,7 @@ export function ExplorerSearch({ inputRef, query, onQueryChange }: ExplorerSearc
   return (
     <View style={[styles.field, { backgroundColor: colors.surfaceContainerHighest }]}>
       <Icon name="search" size={12} color={colors.onSurfaceVariant} />
-      <TextInput
+      <AppTextInput
         ref={inputRef}
         value={query}
         onChangeText={onQueryChange}

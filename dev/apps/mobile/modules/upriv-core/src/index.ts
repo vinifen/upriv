@@ -95,6 +95,10 @@ export type UprivCoreNativeModule = {
   thirdPartyNotices(): Promise<string>;
   /** Hides or shows the status and navigation bars, while an image fills the screen. */
   setSystemBarsHidden(hidden: boolean): Promise<void>;
+  /** Asks the keyboard to learn nothing from the text field with this view tag. */
+  keepOutOfKeyboardLearning(tag: number): Promise<void>;
+  /** Shows or hides what the password field with this view tag holds; it stays a password field. */
+  setPasswordShown(tag: number, shown: boolean): Promise<void>;
   /**
    * Stream one `content://` file into an open vault as `name` in the folder
    * `parentPath`, as the job `job` (`job_stop` stops it).

@@ -4,6 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.text.method.PasswordTransformationMethod
+import android.text.method.SingleLineTransformationMethod
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -285,6 +290,37 @@ class UprivCoreModule : Module() {
     /** Hides or shows the status and navigation bars while an image fills the screen. */
     AsyncFunction("setSystemBarsHidden") { hidden: Boolean ->
       appContext.currentActivity?.window?.let { setSystemBarsHidden(it, hidden) }
+    }.runOnQueue(Queues.MAIN)
+
+    // ---- Text fields ------------------------------------------------
+
+    /**
+     * Asks the keyboard to learn nothing from the text field with the view tag
+     * `tag`. The field keeps the flag, so only its first focus starts the
+     * keyboard's connection to it again.
+     */
+    AsyncFunction("keepOutOfKeyboardLearning") { tag: Int ->
+      val field = appContext.findView<EditText>(tag)
+      val flag = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+      if (field != null && field.imeOptions and flag == 0) {
+        field.imeOptions = field.imeOptions or flag
+        field.context.getSystemService(InputMethodManager::class.java)?.restartInput(field)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    /**
+     * Shows or hides what the password field with the view tag `tag` holds.
+     * Only the drawing changes: for the keyboard it stays a password field.
+     */
+    AsyncFunction("setPasswordShown") { tag: Int, shown: Boolean ->
+      appContext.findView<EditText>(tag)?.let { field ->
+        val start = field.selectionStart
+        val end = field.selectionEnd
+        field.transformationMethod =
+          if (shown) SingleLineTransformationMethod.getInstance()
+          else PasswordTransformationMethod.getInstance()
+        field.setSelection(start, end)
+      }
     }.runOnQueue(Queues.MAIN)
 
     // ---- PDF viewer -------------------------------------------------

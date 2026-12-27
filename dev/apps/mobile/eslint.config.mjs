@@ -19,6 +19,19 @@ export default uprivEslint({
   extraRules: {
     ...reactHooks.configs.recommended.rules,
     "@typescript-eslint/no-require-imports": "off",
+    "@typescript-eslint/no-restricted-imports": [
+      "error",
+      {
+        paths: [
+          {
+            name: "react-native",
+            importNames: ["TextInput"],
+            message: "Use AppTextInput, which keeps what is typed out of what the keyboard learns.",
+            allowTypeImports: true,
+          },
+        ],
+      },
+    ],
   },
   extraConfigs: [
     uprivPromiseChecked({

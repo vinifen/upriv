@@ -13,13 +13,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInput,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type TextInputScrollEventData,
   type TextLayoutEventData,
 } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import {
   activeOutlineIndex,
   editorBlocks,
@@ -356,7 +357,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   );
 
   const input = (
-    <TextInput
+    <AppTextInput
       key={start.generation}
       ref={inputRef}
       onScroll={resetInnerScroll}
@@ -393,7 +394,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       ]}
     >
       {start.text}
-    </TextInput>
+    </AppTextInput>
   );
 
   return (

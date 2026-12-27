@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Animated, Easing, Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import { normalizeVaultListSearch } from "@upriv/shared";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import { Icon } from "@/components/icons";
@@ -125,7 +126,7 @@ export const VaultListSearch = forwardRef<VaultListSearchHandle, VaultListSearch
                 </Text>
               </View>
             ) : null}
-            <TextInput
+            <AppTextInput
               ref={inputRef}
               collapsable={false}
               value={value}

@@ -1,13 +1,24 @@
-import { forwardRef, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { getUprivCoreNative } from "upriv-core";
 import {
   Pressable,
   Switch,
   StyleSheet,
   Text,
-  TextInput,
+  findNodeHandle,
+  type TextInput,
   View,
   type TextInputProps,
 } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import { Icon } from "@/components/icons";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import { copySensitivePassword } from "@/lib/passwordClipboard";
@@ -137,7 +148,7 @@ export const ThemedInput = forwardRef<
   const fill = colors.surfaceContainerHighest;
   const isEditable = editable && !disabled;
   return (
-    <TextInput
+    <AppTextInput
       ref={ref}
       collapsable={false}
       placeholderTextColor={colors.onSurfaceVariant}
@@ -210,6 +221,8 @@ export const PasswordInput = forwardRef<
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const copyReqRef = useRef(0);
+  const inputRef = useRef<TextInput>(null);
+  useImperativeHandle<TextInput | null, TextInput | null>(ref, () => inputRef.current, []);
   const fill = colors.surfaceContainerHighest;
   const isEditable = editable && !disabled;
   const textValue = typeof rest.value === "string" ? rest.value : "";
@@ -260,6 +273,23 @@ export const PasswordInput = forwardRef<
     );
   }, [clipboard, textValue]);
 
+  const toggleVisible = () => {
+    const shown = !visible;
+    const native = getUprivCoreNative();
+    const tag = findNodeHandle(inputRef.current);
+    if (native === null || tag === null) {
+      setVisible(shown);
+      return;
+    }
+    // The button follows the field, so a call that fails leaves both as they were.
+    void native.setPasswordShown(tag, shown).then(
+      () => {
+        if (mountedRef.current) setVisible(shown);
+      },
+      () => undefined,
+    );
+  };
+
   return (
     <View style={styles.passwordWrap}>
       <View
@@ -275,13 +305,14 @@ export const PasswordInput = forwardRef<
           },
         ]}
       >
-        <TextInput
-          ref={ref}
+        <AppTextInput
+          ref={inputRef}
           collapsable={false}
           {...rest}
           aria-invalid={invalid || undefined}
           editable={isEditable}
-          secureTextEntry={!visible}
+          // With the native module the field stays a password's for the keyboard while it shows.
+          secureTextEntry={getUprivCoreNative() !== null || !visible}
           autoCapitalize={rest.autoCapitalize ?? "none"}
           autoCorrect={rest.autoCorrect ?? false}
           spellCheck={rest.spellCheck ?? false}
@@ -320,7 +351,7 @@ export const PasswordInput = forwardRef<
           </Pressable>
         ) : null}
         <Pressable
-          onPress={() => setVisible((current) => !current)}
+          onPress={toggleVisible}
           // Reveal stays available while `editable={false}`.
           disabled={disabled}
           hitSlop={PASSWORD_ACTION_HIT_SLOP}

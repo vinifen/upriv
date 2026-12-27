@@ -1,6 +1,6 @@
 import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, StyleSheet, Text, type TextInput, View } from "react-native";
 import {
   DEFAULT_SEVEN_ZIP,
   DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS,

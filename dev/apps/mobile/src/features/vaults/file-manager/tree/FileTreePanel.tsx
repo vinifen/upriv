@@ -15,7 +15,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInput,
   View,
   type GestureResponderEvent,
   type ListRenderItem,
@@ -23,6 +23,7 @@ import {
   type NativeSyntheticEvent,
   type ViewStyle,
 } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import {
   dirtyPathsUnder,
   getParentPath,
@@ -1458,7 +1459,7 @@ const FileTreeRow = memo(function FileTreeRow({
         <Icon name={isFolder ? "folder" : "file"} size={14} color={iconColor} />
         {isRenaming ? (
           <View style={styles.renameWrap}>
-            <TextInput
+            <AppTextInput
               autoFocus
               value={renameValue}
               maxLength={LOGICAL_FILE_NAME_MAX_BYTES}

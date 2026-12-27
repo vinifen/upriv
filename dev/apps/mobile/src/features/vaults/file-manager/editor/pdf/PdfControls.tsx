@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import { clampPdfPage, stepPdfZoom, type PdfZoom } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -44,7 +45,7 @@ export function PdfControls({
 
   return (
     <View style={styles.row}>
-      <TextInput
+      <AppTextInput
         accessibilityLabel={t("modal.file_manager.pdf.page_input")}
         value={draft ?? String(page)}
         onChangeText={(value) => setDraft(value.replace(/\D/g, ""))}

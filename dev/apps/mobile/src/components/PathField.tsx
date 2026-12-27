@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { StyleSheet, TextInput, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import { RevealPathButton } from "@/components/RevealPathButton";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import { useTheme } from "@/theme";
@@ -40,7 +41,7 @@ export function PathField({
         controlFocusRing(colors.accent, colors.surfaceContainerHighest, focused && !locked),
       ]}
     >
-      <TextInput
+      <AppTextInput
         value={value}
         editable={!locked}
         selectTextOnFocus={selectTextOnFocus}
