@@ -9,6 +9,7 @@ import type {
   BackupSectionKind,
   VaultBackupDeleting,
   VaultBackupEntry,
+  VaultBackupExported,
   VaultBackupListing,
   VaultBackupSection,
   VaultBackupWritten,
@@ -141,6 +142,19 @@ export function parseBackupDeleteOutcome(raw: unknown): BackupDeleteOutcome {
     keptFolders: Array.isArray(record.keptFolders)
       ? record.keptFolders.filter((folder): folder is string => typeof folder === "string")
       : [],
+  };
+}
+
+/** `backup_export`. A missing or odd `partsDamaged` is none. */
+export function parseBackupExported(raw: unknown): VaultBackupExported {
+  const record = asRecord(raw, "backup_export");
+  if (typeof record.path !== "string" || typeof record.size !== "number") {
+    throw new RpcError(INVALID_RESPONSE, "backup_export: expected path+size", raw);
+  }
+  return {
+    path: record.path,
+    size: record.size,
+    partsDamaged: count(record.partsDamaged) ?? 0,
   };
 }
 

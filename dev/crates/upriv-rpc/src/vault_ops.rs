@@ -1740,7 +1740,11 @@ pub(super) fn backup_export(params: Value) -> RpcResponse {
         &parsed.job,
     ) {
         Ok(file) => match path_utf8(&file.path) {
-            Ok(path) => ok(json!({ "path": path, "size": file.size })),
+            Ok(path) => ok(json!({
+                "path": path,
+                "size": file.size,
+                "partsDamaged": file.parts_damaged,
+            })),
             Err(response) => response,
         },
         Err(error) => map_core_err(error),

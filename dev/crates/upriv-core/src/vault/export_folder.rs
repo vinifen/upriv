@@ -168,6 +168,9 @@ pub struct ExportedFile {
     /// where their data was missing or damaged. Empty for a zip of `store/`
     /// and a backup export, which copy ciphertext as it is.
     pub unreadable: Vec<String>,
+    /// How many parts of the backups a backup export copied were damaged:
+    /// each went in as it was. Zero for a vault export.
+    pub parts_damaged: usize,
 }
 
 /// Where a numbered export goes: the first free name in the chosen folder,
@@ -249,6 +252,7 @@ impl NumberedExportTarget {
                 size,
                 number,
                 unreadable: Vec::new(),
+                parts_damaged: 0,
             })
         }));
         let installed = match installed {

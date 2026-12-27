@@ -1287,6 +1287,8 @@
   "toast.backup_move_stopped": "Move stopped. Backups already moved stay in the new folder.",
   "toast.backup_move_busy": "Backups are still being moved. Wait until that finishes before moving more.",
   "toast.backup_export_saved": "Saved as {name}.",
+  "toast.backup_export_damaged_one": "1 part of the backup was already damaged and was copied as it is.",
+  "toast.backup_export_damaged": "{count} parts of the backup were already damaged and were copied as they are.",
   "toast.backup_export_cancelled": "Backup export stopped. No file was left behind.",
   "toast.backup_export_failed": "Could not export the backup.",
   "toast.backup_export_busy": "A backup export is still running. Wait until it finishes before starting another.",

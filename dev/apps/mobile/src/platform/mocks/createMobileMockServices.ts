@@ -787,6 +787,7 @@ export function createMobileMockServices(): AppServices {
         return {
           path: `${destDir}/${backupExportFilename(chosen, vaultId, 1, keys.length)}`,
           size: keys.length,
+          partsDamaged: 0,
         };
       },
     },

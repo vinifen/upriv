@@ -5,6 +5,7 @@ import {
   parseBackupDestinations,
   parseBackupEntry,
   parseBackupListing,
+  parseBackupExported,
   parseBackupWritten,
 } from "../parse";
 
@@ -148,6 +149,20 @@ describe("parseBackupDestinations", () => {
     expect(() => parseBackupDestinations([{ ...ROW, choice: { kind: "sideways" } }])).toThrow(
       RpcError,
     );
+  });
+});
+
+describe("parseBackupExported", () => {
+  it("reads how many damaged parts went in, none when core sends no count", () => {
+    const written = { path: "/media/usb/Trip-backup.zip", size: 10 };
+    expect(parseBackupExported({ ...written, partsDamaged: 2 }).partsDamaged).toBe(2);
+    expect(parseBackupExported(written)).toEqual({ ...written, partsDamaged: 0 });
+  });
+
+  it("refuses an answer with no path or no size", () => {
+    for (const answer of [{ size: 10 }, { path: "/media/usb/a.zip" }, null]) {
+      expect(() => parseBackupExported(answer)).toThrow("backup_export: expected");
+    }
   });
 });
 

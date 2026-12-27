@@ -60,8 +60,8 @@ export {
   VAULT_FS_PREVIEW_MAX_BYTES,
 } from "./filesystem/createLiveVaultFileSystemService";
 export type { LiveVaultFileSystemRpc } from "./filesystem/createLiveVaultFileSystemService";
-export { parsePathWriteResult } from "./backup/pathWriteResult";
-export type { VaultPathWriteResult } from "./backup/pathWriteResult";
+export { parsePathWriteResult } from "./data-folder-export/pathWriteResult";
+export type { VaultPathWriteResult } from "./data-folder-export/pathWriteResult";
 export type { VaultGroupService } from "./vault-groups/VaultGroupService";
 export type { DataFolderApplyRequest, DataFolderService } from "./data-folder/DataFolderService";
 export type {

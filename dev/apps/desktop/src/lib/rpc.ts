@@ -47,6 +47,7 @@ import type {
   DataFolderReturned,
   VaultRenameResult,
   VaultSettingsConfig,
+  VaultBackupExported,
   VaultBackupListing,
   VaultBackupWritten,
   VaultDeleteOutcome,
@@ -80,6 +81,7 @@ import {
   NO_VAULT_LIST_CHANGES,
   parseOsFolderAnswer,
   parseUnlockedFolderInfo,
+  parseBackupExported,
   parseBackupWritten,
   parseBackupDeleteOutcome,
   parseVaultDeleteOutcome,
@@ -1576,22 +1578,10 @@ export async function rpcBackupExport(
   keys: readonly string[],
   destDir: string,
   job: string,
-): Promise<{ path: string; size: number }> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, {
-    id,
-    keys: [...keys],
-    destDir,
-    job,
-  });
-  const written = parsePathWriteResult(raw);
-  if (!written) {
-    throw new RpcError(
-      BRIDGE_ERROR_CODES.INVALID_RESPONSE,
-      "backup_export: expected path+size",
-      raw,
-    );
-  }
-  return written;
+): Promise<VaultBackupExported> {
+  return parseBackupExported(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, { id, keys: [...keys], destDir, job }),
+  );
 }
 
 export async function rpcDeviceRename(edit: import("@upriv/shared").DeviceEdit) {

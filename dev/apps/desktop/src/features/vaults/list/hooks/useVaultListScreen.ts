@@ -61,6 +61,7 @@ import {
   filterVaultListRowsBySearch,
   shouldBumpDataFolderEpoch,
   isDataFolderGoneError,
+  backupExportedToast,
   backupSavedToast,
   shouldRecordVaultHidden,
   vaultIdsInHiddenGroups,
@@ -867,7 +868,8 @@ export function useVaultListScreen() {
   const backupExportFolder = useExportFolder(t("modal.backup.export_picker_title"));
   const backupExport = useBackupExportJob(backupService, jobs, {
     onExported: (written) => {
-      showToast(t("toast.backup_export_saved", { name: fileNameOfPath(written.path) }));
+      const toast = backupExportedToast(written, t);
+      showToast(toast.message, toast.durationMs);
     },
     onFailed: (error) => {
       if (shouldBumpDataFolderEpoch(error)) {

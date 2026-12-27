@@ -1287,6 +1287,8 @@
   "toast.backup_move_stopped": "Você parou de mover. Os backups já movidos ficam na nova pasta.",
   "toast.backup_move_busy": "Ainda há backups sendo movidos. Espere terminar antes de mover outros.",
   "toast.backup_export_saved": "Salvo como {name}.",
+  "toast.backup_export_damaged_one": "1 parte do backup já estava danificada e foi copiada como estava.",
+  "toast.backup_export_damaged": "{count} partes do backup já estavam danificadas e foram copiadas como estavam.",
   "toast.backup_export_cancelled": "Exportação do backup parada. Nenhum arquivo ficou para trás.",
   "toast.backup_export_failed": "Não foi possível exportar o backup.",
   "toast.backup_export_busy": "Uma exportação de backup ainda está em andamento. Espere ela terminar antes de começar outra.",

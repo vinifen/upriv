@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import type { BackupService, JobService, VaultPathWriteResult } from "../services";
+import type { VaultBackupExported } from "../domain/backups";
+import type { BackupService, JobService } from "../services";
 import { useCoreJob, type CoreJob } from "./useCoreJob";
 
 /** One backup export in flight. */
@@ -10,7 +11,7 @@ export type BackupExportJob = CoreJob<{
 }>;
 
 export interface BackupExportJobEvents {
-  onExported: (result: VaultPathWriteResult) => void;
+  onExported: (result: VaultBackupExported) => void;
   onFailed: (error: unknown) => void;
   /** The export was stopped and left no file. */
   onCancelled: () => void;
@@ -33,7 +34,7 @@ export function useBackupExportJob(
     job,
     start: startJob,
     stop,
-  } = useCoreJob<{ vaultId: string; keys: readonly string[] }, VaultPathWriteResult>(jobs, {
+  } = useCoreJob<{ vaultId: string; keys: readonly string[] }, VaultBackupExported>(jobs, {
     onDone: (result) => events.onExported(result),
     onFailed: (error) => events.onFailed(error),
     onCancelled: () => events.onCancelled(),

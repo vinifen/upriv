@@ -89,6 +89,7 @@ import {
   storageModeIsPlaintext,
   vaultConfigEditAllowed,
   vaultRebuiltToast,
+  backupExportedToast,
   backupSavedToast,
   vaultRowJobWork,
   windowFailure,
@@ -961,7 +962,8 @@ export function useVaultListScreen() {
   const backupExportFolder = useExportFolder(t("modal.backup.export_picker_title"));
   const backupExport = useBackupExportJob(backupService, jobs, {
     onExported: (written) => {
-      show(t("toast.backup_export_saved", { name: fileNameOfPath(written.path) }));
+      const toast = backupExportedToast(written, t);
+      show(toast.message, toast.durationMs);
     },
     onFailed: (error) => {
       if (shouldBumpDataFolderEpoch(error)) {

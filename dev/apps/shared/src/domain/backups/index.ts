@@ -5,6 +5,7 @@ export type {
   BackupSectionKind,
   VaultBackupDeleting,
   VaultBackupEntry,
+  VaultBackupExported,
   VaultBackupListing,
   VaultBackupSection,
   VaultBackupWritten,
@@ -13,6 +14,7 @@ export {
   parseBackupDeleteOutcome,
   parseBackupDestinations,
   parseBackupEntry,
+  parseBackupExported,
   parseBackupListing,
   parseBackupWritten,
 } from "./parse";
@@ -32,6 +34,7 @@ export {
   fitBackupName,
   formatBackupDate,
 } from "./format";
+export { backupExportedToast } from "./exportedToast";
 export { backupDeleteConfirmPhrase, matchesBackupDeleteConfirmation } from "./deleteConfirm";
 export {
   BACKUP_EXPORT_PROGRESS_COPY,

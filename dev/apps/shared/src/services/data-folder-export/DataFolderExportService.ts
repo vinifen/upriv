@@ -1,5 +1,5 @@
 import type { DataFolderExportInclude } from "../../domain/data-folder-export";
-import type { VaultPathWriteResult } from "../backup/pathWriteResult";
+import type { VaultPathWriteResult } from "./pathWriteResult";
 
 /**
  * A whole data folder as one zip: `<name>.zip`, unzipping to `<name>/Upriv/`

@@ -1287,6 +1287,8 @@
   "toast.backup_move_stopped": "Dejaste de mover. Las copias ya movidas quedan en la nueva carpeta.",
   "toast.backup_move_busy": "Todavía se están moviendo copias. Espera a que termine antes de mover otras.",
   "toast.backup_export_saved": "Guardada como {name}.",
+  "toast.backup_export_damaged_one": "1 parte de la copia de seguridad ya estaba dañada y se copió tal como está.",
+  "toast.backup_export_damaged": "{count} partes de la copia de seguridad ya estaban dañadas y se copiaron tal como están.",
   "toast.backup_export_cancelled": "Exportación de la copia detenida. No quedó ningún archivo.",
   "toast.backup_export_failed": "No se pudo exportar la copia.",
   "toast.backup_export_busy": "Hay una exportación de copias en curso. Espera a que termine antes de empezar otra.",

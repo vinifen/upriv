@@ -124,6 +124,14 @@ export interface BackupDestination {
   folder: string | null;
 }
 
+/** The file an export of backups wrote into the folder the person chose. */
+export interface VaultBackupExported {
+  path: string;
+  size: number;
+  /** How many parts of the backups were damaged. Each went in as it was. */
+  partsDamaged: number;
+}
+
 /** A finished Back up now. */
 export interface VaultBackupWritten {
   backup: VaultBackupEntry;

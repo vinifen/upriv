@@ -299,7 +299,7 @@ describe("job rpc", () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({
         ok: true,
-        result: { path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10 },
+        result: { path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10, partsDamaged: 2 },
       }),
     );
     const { rpcBackupExport } = await import("../rpc");
@@ -310,7 +310,11 @@ describe("job rpc", () => {
         "/upriv-saf-tree/picked",
         "job-4",
       ),
-    ).resolves.toEqual({ path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10 });
+    ).resolves.toEqual({
+      path: "/upriv-saf-tree/picked/notes-backups.zip",
+      size: 10,
+      partsDamaged: 2,
+    });
     expect(native.invoke).toHaveBeenCalledWith(
       "backup_export",
       JSON.stringify({

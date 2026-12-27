@@ -3872,7 +3872,7 @@ pub fn export_backups(
     let written = Job::run(job_id, JobKind::BackupExport, Some(vault_id), |job| {
         write_backup_export(root, vault_id, keys, dest_dir, job)
     });
-    log_backup_export_numbered(vault_id, &written);
+    log_backup_export(vault_id, &written);
     written
 }
 
@@ -3903,18 +3903,16 @@ fn write_backup_export(
     };
     let target = NumberedExportTarget::new(dest_dir, NumberedExportName::new(&stem, "zip"))?;
     let outer_stem = target.stem();
-    target.write(
-        root,
-        job,
-        UnfinishedWork::BackupExport,
-        |partial, file| match sources.as_slice() {
+    let mut parts_damaged = 0;
+    let written = target.write(root, job, UnfinishedWork::BackupExport, |partial, file| {
+        let (size, damaged) = match sources.as_slice() {
             [single] => super::zip_io::repackage_store_zip_to_path(
                 &single.path,
                 &super::package::Package::new(&outer_stem, &single.vault_id),
                 partial,
                 file,
                 job,
-            ),
+            )?,
             bundle => {
                 let entries: Vec<(String, PathBuf, String)> = bundle
                     .iter()
@@ -3932,10 +3930,16 @@ fn write_backup_export(
                     partial,
                     file,
                     job,
-                )
+                )?
             }
-        },
-    )
+        };
+        parts_damaged = damaged;
+        Ok(size)
+    })?;
+    Ok(ExportedFile {
+        parts_damaged,
+        ..written
+    })
 }
 
 /// Export file stem of one backup: `<name>-backup` for the backup named
@@ -3949,19 +3953,31 @@ fn single_backup_export_stem(name: &str, stamp: &str, backup_vault_id: &str) -> 
     }
 }
 
-/// `backup_export_numbered` when the name was taken and the file got a number.
+/// `backup_export_numbered` when the name was taken and the file got a number,
+/// and `backup_export_parts_damaged` when parts of the backups were damaged.
 /// How the export ended is the job's own log. No path or name goes to the log.
-fn log_backup_export_numbered(vault_id: &str, written: &Result<ExportedFile>) {
+fn log_backup_export(vault_id: &str, written: &Result<ExportedFile>) {
     let Ok(file) = written else {
         return;
     };
-    if file.number <= 1 {
-        return;
+    let log = |level: LogLevel, event: &str, field: &str, value: String| {
+        let mut fields = vec![(field, value.as_str())];
+        fields.extend(vault_id_log_field(vault_id));
+        log_event(level, event, &fields);
+    };
+    if file.number > 1 {
+        let number = file.number.to_string();
+        log(LogLevel::Info, "backup_export_numbered", "number", number);
     }
-    let number = file.number.to_string();
-    let mut fields = vec![("number", number.as_str())];
-    fields.extend(vault_id_log_field(vault_id));
-    log_event(LogLevel::Info, "backup_export_numbered", &fields);
+    if file.parts_damaged > 0 {
+        let count = file.parts_damaged.to_string();
+        log(
+            LogLevel::Warn,
+            "backup_export_parts_damaged",
+            "count",
+            count,
+        );
+    }
 }
 
 struct BackupExportSource {
@@ -5355,6 +5371,79 @@ mode = "encrypted"
             crate::vault::import_store(&root, config, source, None, false, &test_job_id()).unwrap();
         crate::vault::open_vault(&root, &imported.id, b"pass-word-ok").unwrap();
         crate::vault::close_vault(&root, &imported.id).unwrap();
+    }
+
+    /// The checksum and the bytes of each file in the zip at `path`, in order.
+    fn zip_parts(path: &Path) -> Vec<(u32, Vec<u8>)> {
+        let mut archive = zip::ZipArchive::new(crate::host_fs::File::open(path).unwrap()).unwrap();
+        let mut parts = Vec::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index_raw(index).unwrap();
+            if entry.is_file() {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
+                parts.push((entry.crc32(), bytes));
+            }
+        }
+        parts
+    }
+
+    /// One changed byte costs at most the file it is in, so no way out of the
+    /// backup refuses it: its export counts the part and holds what the backup
+    /// holds, a move takes it as it is, and a vault made from either opens.
+    #[test]
+    fn a_backup_with_a_damaged_part_is_exported_and_moved_as_it_is() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
+        lock_with(&root, b"text");
+        let backup = list_backups(&root, "notes").unwrap().remove(0);
+        let whole = crate::host_fs::read(&backup.path).unwrap();
+        let names = zip_entry_names(&backup.path);
+        let blob = names.iter().find(|name| name.ends_with(".blob")).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let keys = [backup.key.clone()];
+        let vault_from = |path: &Path, id: &str| {
+            let config = sample_config(id, id);
+            let source = path.to_str().unwrap();
+            let job = test_job_id();
+            let made = crate::vault::import_store(&root, config, source, None, false, &job);
+            open_vault(&root, id, PASSWORD).unwrap();
+            crate::vault::close_vault(&root, id).unwrap();
+            made.unwrap().parts_damaged
+        };
+        for (at, (part, in_data)) in [
+            (blob.as_str(), 1),
+            ("store/header/vault.header", 0),
+            ("store/index/root.idx.enc", 0),
+            ("notes/config.toml", 0),
+            ("notes/README.md", 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let damaged = crate::test_support::ZipBytes(whole.clone()).damage(part, 3);
+            crate::host_fs::write(&backup.path, &damaged.0).unwrap();
+            let written =
+                export_backups(&root, "notes", &keys, out.path(), &test_job_id()).unwrap();
+            assert_eq!(written.parts_damaged, 1, "{part}");
+            assert_eq!(zip_parts(&written.path), zip_parts(&backup.path), "{part}");
+            let id = format!("from-export-{at}");
+            assert_eq!(vault_from(&written.path, &id), in_data, "{part}");
+        }
+
+        // Several in one file: the parts of each count.
+        close_backup(&root);
+        let listed = list_backups(&root, "notes").unwrap();
+        let both: Vec<String> = listed.into_iter().map(|backup| backup.key).collect();
+        assert_eq!(both.len(), 2);
+        let bundle = export_backups(&root, "notes", &both, out.path(), &test_job_id()).unwrap();
+        assert_eq!(bundle.parts_damaged, 1);
+
+        let before = crate::host_fs::read(&backup.path).unwrap();
+        let target = data_folder(&root);
+        with_other_drives(|| move_backups(&root, "notes", &keys, &target, &test_job_id())).unwrap();
+        let moved = zips_dir(&target, false).join(backup.path.file_name().unwrap());
+        assert_eq!(crate::host_fs::read(moved).unwrap(), before);
     }
 
     #[test]
