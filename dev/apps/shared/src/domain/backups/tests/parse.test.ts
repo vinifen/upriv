@@ -23,7 +23,7 @@ const WIRE_ENTRY = {
   weakerUnlock: true,
   strongerUnlock: false,
   differentPassword: true,
-  nameRoom: { units: 202, bytes: 242 },
+  nameRoom: { units: 202, bytes: 230 },
 };
 
 describe("parseBackupListing", () => {

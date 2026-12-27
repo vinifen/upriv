@@ -342,10 +342,14 @@ fn is_backup_stamp(stamp: &str) -> bool {
 const WINDOWS_PATH_MAX: usize = 259;
 /// Longest file name, in bytes, that Linux and Android file systems hold.
 const FILE_NAME_MAX_BYTES: usize = 255;
+/// What follows a backup's name in the file its export writes
+/// ([`single_backup_export_stem`], [`ExportFile`](super::export_folder::ExportFile)),
+/// with a number of two digits: the longest that follows it anywhere.
+const EXPORT_NAME_TAIL: &str = "-backup_99.zip.upriv-part";
 
-/// The room a backup's file name has in a backup folder, once the `.deleting`
-/// its delete adds is taken out: the path stays within [`WINDOWS_PATH_MAX`]
-/// and the name within [`FILE_NAME_MAX_BYTES`], on every system, since a
+/// The room a backup's file name has in a backup folder. Its path stays within
+/// [`WINDOWS_PATH_MAX`] with the `.deleting` its delete adds, and the file its
+/// export writes within [`FILE_NAME_MAX_BYTES`], on every system, since a
 /// folder moves between them. Measured in the longer of `rotating/` and
 /// `saves/`, so a zip that fits one fits the other.
 struct NameRoom {
@@ -362,7 +366,7 @@ impl NameRoom {
         let units = WINDOWS_PATH_MAX.saturating_sub(folder + 1 + SET_ASIDE_SUFFIX.len());
         Self {
             units,
-            bytes: FILE_NAME_MAX_BYTES - SET_ASIDE_SUFFIX.len(),
+            bytes: FILE_NAME_MAX_BYTES - (EXPORT_NAME_TAIL.len() - ".zip".len()),
         }
     }
 
@@ -6798,7 +6802,7 @@ mode = "encrypted"
         assert_eq!(crate::host_fs::read(&named.path).unwrap(), bytes);
         assert_eq!(named.vault_id, "notes");
         assert_eq!(named.name_room, name_room_of(&named.path));
-        assert_eq!(named.name_room.bytes, 242);
+        assert_eq!(named.name_room.bytes, 230);
         assert!(named.saved);
         assert_eq!(named.name, "Before the trip");
         assert_eq!(named.file_name, "Before the trip.zip");
@@ -7608,7 +7612,7 @@ mode = "encrypted"
             room_at(228).for_name(),
             BackupNameRoom {
                 units: 17,
-                bytes: 242
+                bytes: 230
             }
         );
         let fits = "x".repeat(17);
@@ -7635,16 +7639,29 @@ mode = "encrypted"
 
     /// A file name holds at most 255 bytes on Linux and Android: the room of
     /// a name counts its bytes too, and a number cuts a name of wide
-    /// characters between them.
+    /// characters between them. The longest name leaves room for its export,
+    /// numbered or not.
     #[test]
-    fn a_backup_name_fits_in_255_bytes() {
+    fn a_backup_name_and_its_export_fit_in_255_bytes() {
         let room = room_at(40);
-        // 255 - 9 for `.deleting`, less `.zip`, leaves 242 bytes.
-        assert_eq!(room.for_name().bytes, 242);
-        let wide = "😀".repeat(60);
+        // 255 less the 25 of `-backup_99.zip.upriv-part`.
+        assert_eq!(room.for_name().bytes, 230);
+        let wide = "😀".repeat(57);
         let fits = format!("{wide}ab");
-        let file = named_zip_filename(&room, &fits).unwrap();
-        assert_eq!(file.len() + SET_ASIDE_SUFFIX.len(), FILE_NAME_MAX_BYTES);
+        assert_eq!(
+            named_zip_filename(&room, &fits).unwrap(),
+            format!("{fits}.zip")
+        );
+        let (_tmp, root, key, _) = vault_with_two_backups();
+        let named = rename_backup(&root, "notes", &key, &fits).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let export = || {
+            let keys = std::slice::from_ref(&named.key);
+            export_backups(&root, "notes", keys, out.path(), &test_job_id()).unwrap()
+        };
+        assert_eq!(export().number, 1);
+        let second = export();
+        assert_eq!(second.path, out.path().join(format!("{fits}-backup_2.zip")));
         assert!(matches!(
             named_zip_filename(&room, &format!("{wide}abc")),
             Err(UprivError::BackupNameTooLong)
