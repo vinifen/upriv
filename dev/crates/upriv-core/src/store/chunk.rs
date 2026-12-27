@@ -44,9 +44,13 @@ pub const BLOB_FILE_SUFFIX: &str = ".blob";
 
 pub const SEED_LOGICAL_PATH: &str = "upriv-seed.txt";
 
-/// Max plaintext for a single full-file RPC (`vault_fs_read` / `vault_fs_write`).
-/// Larger files use range RPCs. Sized for NDJSON + base64 under the 8 MiB envelope.
+/// Max plaintext of one read (`vault_fs_read`, `vault_fs_read_range`) or one
+/// range written. Larger files go through the range calls.
 pub const VAULT_FS_MAX_INLINE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Max plaintext of a whole file replaced in one call (`vault_fs_write`). A
+/// save of the editor goes in one, so a failure leaves the file as it was.
+pub const VAULT_FS_TEXT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The zero bytes a write past the end fills in.
 fn hash_zeros(hasher: &mut Sha256, mut len: u64) {

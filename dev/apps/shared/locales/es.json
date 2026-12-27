@@ -1340,7 +1340,7 @@
   "error.vault_config_invalid": "Los ajustes de esta bóveda no son válidos.",
   "error.vault_path_not_found": "Ese archivo o carpeta ya no está en esta bóveda.",
   "error.vault_path_exists": "Ya existe un archivo o carpeta con ese nombre.",
-  "error.vault_file_too_large": "Ese archivo es demasiado grande para abrirlo en la aplicación.",
+  "error.vault_file_too_large": "Ese archivo es demasiado grande para el editor de la aplicación.",
   "error.vault_file_unreadable": "Falta parte de este archivo, está dañada o está en una zona del disco que no se puede leer. El resto de la bóveda está bien.",
   "error.vault_unclaimed_not_found": "Ese elemento ya se devolvió o se eliminó.",
   "error.vault_unclaimed_in_use": "Un archivo de la bóveda ya usa estos datos. Borra ese archivo antes de devolver esta copia.",

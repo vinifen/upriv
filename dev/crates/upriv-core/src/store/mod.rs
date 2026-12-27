@@ -52,7 +52,7 @@ pub(crate) use chunk::{
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,
     write_logical_file, write_logical_range, RetiredFileChunks, SEED_LOGICAL_PATH,
-    VAULT_FS_MAX_INLINE_BYTES,
+    VAULT_FS_MAX_INLINE_BYTES, VAULT_FS_TEXT_MAX_BYTES,
 };
 pub(crate) use erasing::{
     erasing_items, erasing_usage, move_into_waiting, remove_empty_erasing, remove_vacated,

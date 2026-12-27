@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { RpcError } from "../../core-rpc/errors";
+import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import { editorText } from "../lineEndings";
 import { FileNotTextError, FilePreviewTooLargeError } from "../previewErrors";
 import {
   draftSaveErrorText,
+  draftSaveToastKey,
   MAX_DRAFT_SAVE_PASSES,
   saveDirtyVaultDrafts,
   saveDraft,
@@ -106,6 +109,23 @@ describe("saveDraft", () => {
 
     expect(await saveDraft(world.saver, "notes", "/a.md", true)).toBe("unread");
     expect(world.written).toEqual([]);
+  });
+
+  it("leaves a text over what one save writes in its tab, and says why", async () => {
+    const world = vaults({ notes: { "/a.md": "one" } });
+    world.type("notes", "/a.md", "mine");
+    const refusing = (code: string) => ({
+      ...world.saver,
+      writeFile: () => Promise.reject(new RpcError(code, "refused")),
+    });
+    const tooLarge = refusing(VAULT_ERROR_CODES.FILE_TOO_LARGE);
+    expect(await saveDraft(tooLarge, "notes", "/a.md")).toBe("too_large");
+    expect(await saveDraft(refusing("io_error"), "notes", "/a.md")).toBe("failed");
+    expect(world.workspaces.notes!.dirtyPaths).toEqual(["/a.md"]);
+
+    expect(draftSaveToastKey("too_large")).toBe("error.vault_file_too_large");
+    expect(draftSaveToastKey("unread")).toBe("modal.file_manager.toast.read_failed");
+    expect(draftSaveToastKey("failed")).toBe("modal.file_manager.toast.save_failed");
   });
 
   it("writes a file deleted while it was edited, and skips one that already holds the draft", async () => {

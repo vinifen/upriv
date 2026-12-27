@@ -75,7 +75,7 @@ pub use session::{
 };
 pub use store::{
     harden_process_memory, KdfCost, PasswordChangeState, VaultPlainFiles, VaultStorage,
-    VaultStorageMode, STORE_FORMAT_VERSION,
+    VaultStorageMode, STORE_FORMAT_VERSION, VAULT_FS_TEXT_MAX_BYTES,
 };
 pub use time::{utc_filename_stamp, utc_timestamp_iso_millis, utc_ymdhms};
 pub use vault::{

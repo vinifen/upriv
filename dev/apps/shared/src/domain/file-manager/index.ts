@@ -57,6 +57,7 @@ export { vaultWorkspaceReducer, resolveUnsavedPrompt, reorderOpenTabs } from "./
 export {
   draftSaveErrorText,
   saveDirtyVaultDrafts,
+  draftSaveToastKey,
   saveDraft,
   type DirtyDraftsSaved,
   type DraftSaver,

@@ -1340,7 +1340,7 @@
   "error.vault_config_invalid": "This vault’s settings are not valid.",
   "error.vault_path_not_found": "That file or folder is no longer in this vault.",
   "error.vault_path_exists": "A file or folder with that name already exists.",
-  "error.vault_file_too_large": "That file is too large to open in the app.",
+  "error.vault_file_too_large": "That file is too large for the app's editor.",
   "error.vault_file_unreadable": "Part of this file is missing, damaged, or on a part of the disk that can't be read. The rest of the vault is fine.",
   "error.vault_unclaimed_not_found": "That item was already put back or deleted.",
   "error.vault_unclaimed_in_use": "A file in the vault already uses this data. Delete that file first to put this copy back.",

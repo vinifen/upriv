@@ -1,6 +1,7 @@
 import {
   FileNotTextError,
   FilePreviewTooLargeError,
+  RpcError,
   isJobStopped,
   isRpcError,
   isVaultSessionGone,
@@ -34,6 +35,11 @@ import type {
 
 /** Keep in sync with `upriv-core` `VAULT_FS_MAX_INLINE_BYTES` (per-chunk RPC cap). */
 export const VAULT_FS_INLINE_CHUNK_BYTES = 4 * 1024 * 1024;
+/**
+ * The largest text one save writes: core replaces the whole file or leaves it
+ * as it was. Keep in sync with `upriv-core` `VAULT_FS_TEXT_MAX_BYTES`.
+ */
+export const VAULT_FS_TEXT_MAX_BYTES = 16 * 1024 * 1024;
 /** Editor preview stops here. Larger files stay on the ranged-read path and are not opened. */
 export const VAULT_FS_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
 /** A whole number of 3-byte groups, so the base64 of consecutive reads joins into one. */
@@ -223,23 +229,7 @@ async function readAllB64(
   return chunks.join("");
 }
 
-async function writeAllBytes(
-  rpc: LiveVaultFileSystemRpc,
-  id: string,
-  path: string,
-  bytes: Uint8Array,
-): Promise<number> {
-  // Only setFileContent transfers ownership. Imported sources may lend views.
-  try {
-    return await writeAllBytesFromSource(rpc, id, path, {
-      size: bytes.byteLength,
-      slice: async (start, end) => bytes.subarray(start, end),
-    });
-  } finally {
-    bytes.fill(0);
-  }
-}
-
+/** Write an import's file in parts. A part that fails leaves a file its caller deletes. */
 async function writeAllBytesFromSource(
   rpc: LiveVaultFileSystemRpc,
   id: string,
@@ -352,7 +342,15 @@ export function createLiveVaultFileSystemService(
     },
 
     async setFileContent(vaultId, path, content) {
-      return writeAllBytes(rpc, vaultId, path, new TextEncoder().encode(content));
+      const bytes = new TextEncoder().encode(content);
+      try {
+        if (bytes.byteLength > VAULT_FS_TEXT_MAX_BYTES) {
+          throw new RpcError(VAULT_ERROR_CODES.FILE_TOO_LARGE, "the text is over the save limit");
+        }
+        return await rpc.write(vaultId, path, bytesToB64(bytes));
+      } finally {
+        bytes.fill(0);
+      }
     },
 
     async createFile(vaultId, parentPath, baseName) {

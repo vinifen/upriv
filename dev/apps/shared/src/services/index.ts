@@ -58,6 +58,7 @@ export {
   createLiveVaultFileSystemService,
   VAULT_FS_INLINE_CHUNK_BYTES,
   VAULT_FS_PREVIEW_MAX_BYTES,
+  VAULT_FS_TEXT_MAX_BYTES,
 } from "./filesystem/createLiveVaultFileSystemService";
 export type { LiveVaultFileSystemRpc } from "./filesystem/createLiveVaultFileSystemService";
 export { parsePathWriteResult } from "./data-folder-export/pathWriteResult";

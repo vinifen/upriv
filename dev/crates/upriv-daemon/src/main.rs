@@ -81,7 +81,11 @@ impl Drop for WireLine {
 ///
 /// Easy to spot / change: bump this constant (or delete the guard below) if a
 /// real command ever needs a bigger single-line payload.
-const MAX_REQUEST_LINE_BYTES: usize = 8 << 20; // 8 MiB (vault_fs_write + base64)
+///
+/// The largest one is a `vault_fs_write`: its text in base64, and 1 MiB for the
+/// rest of the line.
+const MAX_REQUEST_LINE_BYTES: usize =
+    (upriv_core::VAULT_FS_TEXT_MAX_BYTES as usize).div_ceil(3) * 4 + (1 << 20);
 
 enum HeavyJob {
     Request {

@@ -34,6 +34,7 @@ import {
   applyImportFrame,
   unresolvedPathsForImports,
   hasUnsavedWorkspaceChanges,
+  draftSaveToastKey,
   saveDraft,
   type DraftSaver,
   IMPORT_EXPLORER_SKELETON_ROWS,
@@ -655,13 +656,7 @@ export function useVaultFileManager({
         status = await saveDraft(saver, vaultId, path, true);
       }
       if (status === "saved") return true;
-      showToast(
-        t(
-          status === "unread"
-            ? "modal.file_manager.toast.read_failed"
-            : "modal.file_manager.toast.save_failed",
-        ),
-      );
+      showToast(t(draftSaveToastKey(status)));
       return false;
     },
     [askChangedFile, dispatch, fs, getEntry, reloadOpenTabs, showToast, storeSavedText, t, vaultId],

@@ -39,7 +39,7 @@ use crate::store::{
     write_logical_file, write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList,
     FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat,
     ProblemFile, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
-    INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
+    INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES, VAULT_FS_TEXT_MAX_BYTES,
 };
 use crate::sys_memory::mem_available_bytes;
 
@@ -914,17 +914,17 @@ pub fn fs_read_range(
     })
 }
 
-/// Replace a whole file and seal the index.
+/// Replace a whole file, up to [`VAULT_FS_TEXT_MAX_BYTES`], and seal the index.
 ///
 /// The root layout file is held in RAM instead (reads return it) and reaches
 /// `store/` with the next seal of any change, or at close. A crash loses the
 /// layout written since then, never a file.
 pub fn fs_write_file(root: &DataFolder, vault_id: &str, ui_path: &str, data: &[u8]) -> Result<u64> {
-    if data.len() as u64 > VAULT_FS_MAX_INLINE_BYTES {
+    if data.len() as u64 > VAULT_FS_TEXT_MAX_BYTES {
         return Err(UprivError::VaultFileTooLarge {
             path: std::path::PathBuf::from(ui_path),
             size: data.len() as u64,
-            max: VAULT_FS_MAX_INLINE_BYTES,
+            max: VAULT_FS_TEXT_MAX_BYTES,
         });
     }
     let dir = require_open(root, vault_id)?;
@@ -3536,7 +3536,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn write_from_reader_accepts_payload_over_inline_rpc_cap() {
+    fn write_from_reader_accepts_what_no_whole_write_takes() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3546,11 +3546,14 @@ mode = "encrypted"
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let size = (VAULT_FS_MAX_INLINE_BYTES as usize) + 64;
+        let size = (VAULT_FS_TEXT_MAX_BYTES as usize) + 64;
         let data = vec![0x5Au8; size];
         fs_write_from_reader(&root, "notes", "/big.bin", &mut data.as_slice()).unwrap();
-        let inline = fs_write_file(&root, "notes", "/too-big.bin", &data).unwrap_err();
-        assert!(matches!(inline, UprivError::VaultFileTooLarge { .. }));
+        fs_write_file(&root, "notes", "/text.txt", &data[64..]).unwrap();
+        for path in ["/text.txt", "/new.txt"] {
+            let whole = fs_write_file(&root, "notes", path, &data).unwrap_err();
+            assert!(matches!(whole, UprivError::VaultFileTooLarge { .. }));
+        }
         let store = root.vault_store_dir("notes").unwrap();
         crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let got =

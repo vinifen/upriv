@@ -1340,7 +1340,7 @@
   "error.vault_config_invalid": "As configurações deste cofre não são válidas.",
   "error.vault_path_not_found": "Esse arquivo ou pasta já não está neste cofre.",
   "error.vault_path_exists": "Já existe um arquivo ou pasta com esse nome.",
-  "error.vault_file_too_large": "Esse arquivo é grande demais para abrir no aplicativo.",
+  "error.vault_file_too_large": "Esse arquivo é grande demais para o editor do aplicativo.",
   "error.vault_file_unreadable": "Parte deste arquivo está faltando, danificada ou em um trecho do disco que não pode ser lido. O resto do cofre está bem.",
   "error.vault_unclaimed_not_found": "Esse item já foi devolvido ou excluído.",
   "error.vault_unclaimed_in_use": "Um arquivo do cofre já usa esses dados. Apague esse arquivo antes de devolver esta cópia.",

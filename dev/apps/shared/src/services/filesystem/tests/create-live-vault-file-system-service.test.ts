@@ -11,6 +11,7 @@ import {
   createLiveVaultFileSystemService,
   VAULT_FS_INLINE_CHUNK_BYTES,
   VAULT_FS_PREVIEW_MAX_BYTES,
+  VAULT_FS_TEXT_MAX_BYTES,
   type LiveVaultFileSystemRpc,
 } from "../createLiveVaultFileSystemService";
 
@@ -110,24 +111,28 @@ describe("createLiveVaultFileSystemService", () => {
     );
   });
 
-  it("writes oversized files with range + truncate, not a single vault_fs_write", async () => {
-    const offsets: number[] = [];
-    const write = vi.fn(async () => 1);
-    const writeRange = vi.fn(
-      async (_id: string, _path: string, offset: number, _contentB64: string) => {
-        offsets.push(offset);
-        return 1;
-      },
-    );
+  it("saves a text in one write, so a failure leaves the file as it was", async () => {
+    const written: string[] = [];
+    const write = vi.fn(async (_id: string, _path: string, contentB64: string) => {
+      written.push(contentB64);
+      return 1;
+    });
+    const writeRange = vi.fn(async () => 1);
     const truncate = vi.fn(async () => 2);
     const fs = createLiveVaultFileSystemService(rpcStub({ write, writeRange, truncate }));
-    const oversized = "x".repeat(VAULT_FS_INLINE_CHUNK_BYTES + 8);
-    await fs.setFileContent("v", "/big.txt", oversized);
-    expect(write).not.toHaveBeenCalled();
-    expect(writeRange).toHaveBeenCalled();
-    expect(truncate).toHaveBeenCalledWith("v", "/big.txt", oversized.length);
-    expect(offsets[0]).toBe(0);
-    expect(offsets[1]).toBe(VAULT_FS_INLINE_CHUNK_BYTES);
+    const longest = "x".repeat(VAULT_FS_TEXT_MAX_BYTES);
+    await fs.setFileContent("v", "/big.txt", longest);
+    await fs.setFileContent("v", "/empty.txt", "");
+    expect(written).toEqual([btoa(longest), ""]);
+
+    // Its size is counted in bytes, not in characters.
+    const over = "é".repeat(VAULT_FS_TEXT_MAX_BYTES / 2) + "x";
+    await expect(fs.setFileContent("v", "/big.txt", over)).rejects.toMatchObject({
+      code: VAULT_ERROR_CODES.FILE_TOO_LARGE,
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(writeRange).not.toHaveBeenCalled();
+    expect(truncate).not.toHaveBeenCalled();
   });
 
   it("deletes the created node when import write fails", async () => {
