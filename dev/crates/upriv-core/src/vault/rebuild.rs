@@ -50,7 +50,7 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind};
 use crate::store::{
-    flush_index_parts, index_file_hash, index_logical_hash, open_index_under,
+    count_unnamed, flush_index_parts, index_file_hash, index_logical_hash, open_index_under,
     refuse_header_behind_files, restore_header, save_header, Kek, Keyring, RebuildSources,
     StoreAnchor, Unlock, VaultHeader, VaultIndex, VaultStorage,
 };
@@ -77,7 +77,8 @@ pub struct VaultRebuild {
     /// Files placed in the tree.
     pub files: u64,
     /// Blobs left for the next open to move to `unclaimed/` for review: one
-    /// nothing names, or whose path a newer file took.
+    /// nothing names, or whose path a newer file took, and a copy a sync tool
+    /// made beside one.
     pub unclaimed: u64,
     /// The copy of `store/` written before the tree step, by its file name.
     pub copy: Option<String>,
@@ -360,7 +361,7 @@ fn tree_step(
         header_restored: tree.from == HeaderFrom::KeyCopies,
         tree_rebuilt: true,
         files: rebuilt.placed as u64,
-        unclaimed: (rebuilt.left + rebuilt.unnamed) as u64,
+        unclaimed: count_unnamed(&store_dir, &rebuilt.index) as u64,
         copy,
         copy_skipped,
         storage_reset,
@@ -823,6 +824,34 @@ mode = "encrypted"
             fs_read_file(&root, "notes", &put_back[0]).unwrap(),
             b"older"
         );
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// The count is what the next open lists: a copy a sync tool made beside
+    /// a blob is one of them, and so is a blob nothing names.
+    #[test]
+    fn the_blobs_left_for_review_are_the_ones_the_next_open_lists() {
+        let (_tmp, root) = notes_with_a_file();
+        let blob = blob_of(&root, "a.txt");
+        let bytes = crate::host_fs::read(&blob).unwrap();
+        let id = blob.file_stem().unwrap().to_str().unwrap().to_string();
+        crate::host_fs::write(blob.with_file_name(format!("{id} (1).blob")), &bytes).unwrap();
+        let stray = "ab000000-0000-4000-8000-000000000001.blob";
+        let shard = store(&root).join(DATA_DIR_NAME).join("ab");
+        crate::host_fs::create_dir_all(&shard).unwrap();
+        crate::host_fs::write(shard.join(stray), [7u8; 200]).unwrap();
+        // The same blob in a folder that is not its own.
+        let other = if id.starts_with("cd") { "ce" } else { "cd" };
+        let shard = store(&root).join(DATA_DIR_NAME).join(other);
+        crate::host_fs::create_dir_all(&shard).unwrap();
+        crate::host_fs::write(shard.join(format!("{id}.blob")), &bytes).unwrap();
+        lose_index(&root);
+
+        let rebuilt = rebuild_now(&root, PW).unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        let listed = fs_unclaimed_list(&root, "notes").unwrap();
+        assert!(listed.len() >= 2, "{listed:?}");
+        assert_eq!(rebuilt.unclaimed, listed.len() as u64);
         close_vault(&root, "notes").unwrap();
     }
 

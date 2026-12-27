@@ -362,6 +362,60 @@ struct DataWalk {
     unlisted: HashSet<String>,
 }
 
+/// The ids of the blobs the files of `index` name.
+fn named_ids(index: &VaultIndex) -> HashSet<Uuid> {
+    index
+        .nodes()
+        .iter()
+        .filter_map(|node| node.as_file())
+        .filter_map(|(file_id, _, _)| Uuid::parse_str(file_id).ok())
+        .collect()
+}
+
+/// The ids of the blobs `index` released.
+fn released_ids(index: &VaultIndex) -> HashSet<Uuid> {
+    index
+        .released
+        .iter()
+        .filter_map(|entry| Uuid::parse_str(&entry.name).ok())
+        .collect()
+}
+
+/// What `data/` holds, against what `index` names and releases. `None` when it
+/// cannot be listed, or is a link.
+fn list_data(store_dir: &Path, index: &VaultIndex) -> Option<DataWalk> {
+    let mut referenced = named_ids(index);
+    referenced.extend(released_ids(index));
+    let mut walk = DataWalk::default();
+    let data = store_dir.join(DATA_DIR_NAME);
+    if is_symlink(&data) {
+        return None;
+    }
+    let entries = match crate::host_fs::read_dir(&data) {
+        Ok(entries) => entries,
+        // No `data/` at all: every blob is gone.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(walk),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        // An entry that cannot be read could be any shard.
+        let entry = entry.ok()?;
+        let Some(shard) = blob_shard_name(&entry) else {
+            continue;
+        };
+        if !list_shard(&entry.path(), &referenced, &mut walk) {
+            walk.unlisted.insert(shard);
+        }
+    }
+    Some(walk)
+}
+
+/// How many blobs of `data/` the next unlock moves to `unclaimed/`, with the
+/// tree `index` ([`walk_data`]).
+pub(crate) fn count_unnamed(store_dir: &Path, index: &VaultIndex) -> usize {
+    list_data(store_dir, index).map_or(0, |walk| walk.unnamed.len())
+}
+
 /// Walk `data/`: mark files whose blob is gone, take back unclaimed blobs the tree
 /// names, and move blobs no file names to `unclaimed/`. When a file is marked
 /// missing for the first time, the released blobs go to `unclaimed/` too and leave
@@ -376,42 +430,10 @@ fn walk_data(
     mut unclaimed_files: Option<&mut HashSet<String>>,
     opens: &dyn Fn(&Path, &VaultNode) -> bool,
 ) -> usize {
-    let released: HashSet<Uuid> = index
-        .released
-        .iter()
-        .filter_map(|entry| Uuid::parse_str(&entry.name).ok())
-        .collect();
-    let referenced: HashSet<Uuid> = index
-        .nodes()
-        .iter()
-        .filter_map(|node| node.as_file())
-        .filter_map(|(file_id, _, _)| Uuid::parse_str(file_id).ok())
-        .chain(released.iter().copied())
-        .collect();
-    let mut walk = DataWalk::default();
-    let data = store_dir.join(DATA_DIR_NAME);
-    if is_symlink(&data) {
+    let released = released_ids(index);
+    let Some(mut walk) = list_data(store_dir, index) else {
         return 0;
-    }
-    match crate::host_fs::read_dir(&data) {
-        Ok(entries) => {
-            for entry in entries {
-                let Ok(entry) = entry else {
-                    // An entry that cannot be read could be any shard.
-                    return 0;
-                };
-                let Some(shard) = blob_shard_name(&entry) else {
-                    continue;
-                };
-                if !list_shard(&entry.path(), &referenced, &mut walk) {
-                    walk.unlisted.insert(shard);
-                }
-            }
-        }
-        // No `data/` at all: every blob is gone.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return 0,
-    }
+    };
     for (event, count) in [
         ("vault_data_odd_entries", walk.odd),
         ("vault_sync_copies_found", walk.copies),
@@ -468,12 +490,7 @@ fn walk_data(
     if newly_missing && !released.is_empty() {
         // The index may be older than the blobs: what it released may hold a
         // file's only copy. Unclaimed, never deleted.
-        let named: HashSet<Uuid> = index
-            .nodes()
-            .iter()
-            .filter_map(|node| node.as_file())
-            .filter_map(|(file_id, _, _)| Uuid::parse_str(file_id).ok())
-            .collect();
+        let named = named_ids(index);
         for id in released.iter().filter(|id| !named.contains(*id)) {
             if let Ok(path) = blob_path(store_dir, &id.to_string()) {
                 if walk.present.contains(id) && path.host_is_file() {
