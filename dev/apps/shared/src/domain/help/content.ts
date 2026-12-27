@@ -53,6 +53,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.security.4",
     "modal.help.body.security.5",
     "modal.help.body.security.6",
+    "modal.help.body.security.7",
   ],
   recovery: ["modal.help.body.recovery.1", "modal.help.body.recovery.2"],
   licenses: ["modal.help.body.licenses.1"],

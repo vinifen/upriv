@@ -13,9 +13,10 @@ import uniffi.upriv_ffi.ClipboardCallback
  * vault's file manager or from password fields (upriv-core `clipboard`).
  *
  * A copy goes on the clipboard with the sensitive extra (Android 13 and later
- * show dots in the copy preview, and keyboards keep it out of their history;
- * the same key goes on older versions, where some keyboards read it) and an
- * id of Upriv's own. When the copy's timer expires or the vault closes, core
+ * show dots in the copy preview; the same key goes on older versions, where
+ * some keyboards read it) and an id of Upriv's own. Samsung's keyboard keeps a
+ * marked copy in its own history, which no app can clear, so Help and System
+ * settings say so. When the copy's timer expires or the vault closes, core
  * asks to clear it: the clip goes only while the clip in place carries that
  * id, read from its description and never from its text, so another app's clip
  * raises no "pasted from your clipboard" notice. While Android withholds
