@@ -1319,6 +1319,7 @@
   "error.vault_session_broken": "Upriv had an internal error while it worked on this vault. Lock the vault and unlock it again.",
   "error.vault_drive_lost": "The drive or folder that holds this vault went away or changed while Upriv worked on it. Upriv changed nothing else there. Connect the drive again, then try again.",
   "error.disk_read_only": "This disk is read-only, so Upriv cannot save anything on it. If your data folder is on it, copy that folder to another disk and open it there.",
+  "error.file_in_use": "Another program, such as an antivirus or a backup, is using a file Upriv needs. Try again in a moment.",
   "error.vault_groups_invalid": "This group change cannot be saved as it is. Reopen the window and try again.",
   "error.vault_group_not_found": "That group no longer exists.",
   "error.plain_destination_invalid": "That folder cannot hold this vault's files.",

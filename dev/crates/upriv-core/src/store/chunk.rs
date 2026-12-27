@@ -1108,12 +1108,6 @@ impl StagedBlobs {
         }
     }
 
-    /// A blob moved in whole, into `data/` or `unclaimed/`: its bytes are on disk
-    /// already, so only its folder and the one above are flushed.
-    pub(crate) fn add_moved(&mut self, blob: &Path) {
-        self.add_holder_of(blob);
-    }
-
     fn add_holder_of(&mut self, blob: &Path) {
         if let Some(folder) = blob.parent() {
             if !self.holders.contains(folder) {
@@ -1302,13 +1296,6 @@ impl StagedBlobs {
         }
     }
 
-    /// Flush the folders of blobs moved in whole ([`Self::add_moved`]). Such
-    /// moves write nothing to a blob, so they owe no record.
-    pub(crate) fn sync_moves(&mut self) -> Result<()> {
-        debug_assert!(self.written.is_empty(), "a written blob is recorded");
-        self.flush(|_| true)
-    }
-
     /// Flush every staged blob, then [`Self::folders`]. A blob that is gone
     /// and that no whole file names (`named`) holds nothing to flush; one that
     /// a whole file names fails like any flush, so no index is sealed over it.
@@ -1401,19 +1388,8 @@ fn ids_of<'a>(blobs: impl IntoIterator<Item = &'a PathBuf>) -> Vec<String> {
 #[cfg(unix)]
 fn flush_folder(folder: &Path) -> Result<()> {
     #[cfg(test)]
-    check_folder_flush(folder)?;
-    crate::paths::sync_dir_durable(folder)
-}
-
-#[cfg(all(test, unix))]
-fn check_folder_flush(folder: &Path) -> Result<()> {
-    crate::paths::note_blob_folder_flush(folder);
-    if crate::paths::take_failed_blob_folder_flush()
-        || crate::paths::take_failed_flush_of_blob_folder(folder)
-    {
-        return Err(std::io::Error::other("test: blob folder flush failed").into());
-    }
-    Ok(())
+    crate::paths::check_name_flush(folder)?;
+    crate::paths::sync_dir(folder)
 }
 
 fn is_gone(error: &UprivError) -> bool {
@@ -3741,11 +3717,11 @@ mod tests {
         let data = dir.join(DATA_DIR_NAME);
         let (aa, bb) = (data.join("aa"), data.join("bb"));
         let shards = KnownShards::default();
-        crate::paths::take_blob_folder_flushes();
+        crate::paths::take_name_flushes();
 
         let flushed = |id: &str| {
             flush_knowing(&shards, &new_blob(&dir, id, &opened.keys)).unwrap();
-            crate::paths::take_blob_folder_flushes()
+            crate::paths::take_name_flushes()
         };
         assert_eq!(flushed(IN_AA), vec![aa.clone(), data.clone()]);
         assert_eq!(flushed(BESIDE_IN_AA), vec![aa.clone()]);
@@ -3754,7 +3730,7 @@ mod tests {
         const ALONE: &str = "aa000000-0000-4000-8000-000000000003";
         new_blob(&dir, ALONE, &opened.keys);
         flush_made_blob(&blob_path(&dir, ALONE).unwrap()).unwrap();
-        assert_eq!(crate::paths::take_blob_folder_flushes(), vec![aa, data]);
+        assert_eq!(crate::paths::take_name_flushes(), vec![aa, data]);
     }
 
     /// Flush `mutation`'s new blob with a set that shares `shards`.
@@ -3775,25 +3751,25 @@ mod tests {
         let data = dir.join(DATA_DIR_NAME);
         let aa = data.join("aa");
         let shards = KnownShards::default();
-        crate::paths::take_blob_folder_flushes();
+        crate::paths::take_name_flushes();
 
-        crate::paths::fail_next_flush_of_blob_folder(&data);
+        crate::paths::fail_next_name_flush_of(&data);
         let failed = new_blob(&dir, IN_AA, &opened.keys);
         assert!(flush_knowing(&shards, &failed).is_err());
         assert_eq!(
-            crate::paths::take_blob_folder_flushes(),
+            crate::paths::take_name_flushes(),
             vec![aa.clone(), data.clone()]
         );
 
         flush_knowing(&shards, &new_blob(&dir, BESIDE_IN_AA, &opened.keys)).unwrap();
         assert_eq!(
-            crate::paths::take_blob_folder_flushes(),
+            crate::paths::take_name_flushes(),
             vec![aa.clone(), data.clone()],
             "the shard folder is not known yet"
         );
         let third = new_blob(&dir, "aa000000-0000-4000-8000-000000000003", &opened.keys);
         flush_knowing(&shards, &third).unwrap();
-        assert_eq!(crate::paths::take_blob_folder_flushes(), vec![aa]);
+        assert_eq!(crate::paths::take_name_flushes(), vec![aa]);
     }
 
     #[test]

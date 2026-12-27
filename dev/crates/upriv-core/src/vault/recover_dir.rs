@@ -35,6 +35,7 @@ use crate::config::{remap_grouped_vault_id, save_vault_config, taken_vault_ids};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
+use crate::renames::{rename_durable, RenameError};
 use crate::session::{
     ensure_data_folder_idle, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_registry_lock,
@@ -202,10 +203,12 @@ fn settle_folder(root: &DataFolder, vault_dir: &Path, dir_name: &str) -> Result<
     let taken: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
     let id = display_name_to_vault_id(dir_name, &taken);
     let target = root.vault_dir(&id)?;
-    crate::host_fs::rename_no_replace(vault_dir, &target)?;
-    #[cfg(unix)]
-    let _ = crate::paths::sync_dir_durable(&root.vaults_dir());
-    Ok((target, id))
+    match rename_durable(vault_dir, &target) {
+        // The folder is whole under either name, and the next launch settles
+        // it again when a power cut brings the old one back.
+        Ok(()) | Err(RenameError::Unflushed(_)) => Ok((target, id)),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Write the config of the vault folder `dir` under `id`: the one it holds

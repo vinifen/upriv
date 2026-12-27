@@ -1689,7 +1689,8 @@ fn rpc_error_log_level(code: &str) -> LogLevel {
         | "vault_path_not_found"
         | "vault_path_exists"
         | "vault_drive_lost"
-        | "disk_read_only" => LogLevel::Warn,
+        | "disk_read_only"
+        | "file_in_use" => LogLevel::Warn,
         _ => LogLevel::Error,
     }
 }
@@ -1916,6 +1917,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::Io(io) if io.kind() == std::io::ErrorKind::ReadOnlyFilesystem => {
             ("disk_read_only", None)
         }
+        upriv_core::UprivError::FileInUse => ("file_in_use", None),
         upriv_core::UprivError::Io(_) => ("io_error", None),
     };
     let message = error.to_string();
@@ -2102,6 +2104,12 @@ mod error_mapping_tests {
             assert_eq!(error.code, wire, "os error {os_code}");
             assert_eq!(error.details, None);
         }
+    }
+
+    #[test]
+    fn a_file_another_program_holds_has_its_own_code() {
+        let response = super::map_core_err_response(upriv_core::UprivError::FileInUse, false);
+        assert_eq!(response.error.unwrap().code, "file_in_use");
     }
 
     #[test]

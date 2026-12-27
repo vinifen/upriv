@@ -38,13 +38,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Result, UprivError};
 use crate::host_fs as fs;
 use crate::host_fs::HostFsQuery;
-use crate::paths::{nofollow_reject, open_nofollow, NofollowMode};
+use crate::paths::{nofollow_reject, open_nofollow, sync_dir, NofollowMode};
 use crate::session::{Job, JobStep};
 use crate::store::{
     erasing_items, record_chain, slot_ranges, BlobSpans, StoreAnchor, KEY_COPY_LEN,
 };
 
-use super::backup::sync_dir;
 use super::wipe::{
     make_durable, overwrite_contents_unflushed, OverwriteWatch, BATCH_BYTES, BATCH_FILES,
 };

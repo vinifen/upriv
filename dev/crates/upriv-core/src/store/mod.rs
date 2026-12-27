@@ -117,7 +117,7 @@ pub(crate) use tree::{first_free, join_name};
 pub(crate) use unclaimed::unclaimed_blob_paths;
 pub(crate) use unclaimed::{
     newly_missing, put_back_unclaimed, remove_empty_unclaimed, settle_unclaimed, unclaimed_blob_id,
-    unclaimed_dir, unclaimed_disk_bytes, PutBackUnclaimed,
+    unclaimed_dir, unclaimed_disk_bytes, undo_put_back, PutBackUnclaimed,
 };
 pub(crate) use unlock::{
     key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, vault_identity,

@@ -16,6 +16,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_probe::{room_for, FolderState};
 use crate::host_fs::HostFsQuery;
 use crate::paths::DataFolder;
+use crate::renames::{rename_durable, RenameError};
 use crate::runtime_state::UnfinishedWork;
 use crate::session::Job;
 
@@ -67,13 +68,24 @@ impl ExportFile {
         self.dest.host_exists() || self.partial.host_exists()
     }
 
-    /// Flush the finished partial and rename it into place. A file that
-    /// arrived under the name meanwhile fails with `AlreadyExists`.
+    /// Flush the finished partial and give it its name ([`name_export`]). A
+    /// file that arrived under the name meanwhile fails with `AlreadyExists`.
     pub(super) fn install(&self) -> Result<()> {
         crate::paths::sync_file_durable(&self.partial)?;
-        crate::host_fs::rename_no_replace(&self.partial, &self.dest)?;
-        Ok(())
+        Ok(name_export(&self.partial, &self.dest)?)
     }
+}
+
+/// Rename the finished `partial` to `dest`, on the disk once this returns. A
+/// name that may not be there takes the export back to `partial`, which the
+/// caller clears: a file that a power cut can still empty is no copy to keep.
+fn name_export(partial: &Path, dest: &Path) -> std::result::Result<(), RenameError> {
+    let named = rename_durable(partial, dest);
+    if matches!(named, Err(RenameError::Unflushed(_))) {
+        // Unflushed, since nothing keeps the file from here on.
+        let _ = crate::host_fs::rename_unflushed(dest, partial);
+    }
+    named
 }
 
 /// Highest number a taken export name takes before the export gives up.
@@ -121,8 +133,8 @@ impl NumberedExportName {
             })
     }
 
-    /// Flush the finished `partial` and rename it to the name with `number`,
-    /// or with the next free number when a file arrived under it meanwhile.
+    /// Flush the finished `partial` and give it the name with `number`, or
+    /// with the next free number when a file arrived under it meanwhile.
     /// An existing file is never replaced. Returns where it went and its number.
     pub(super) fn install(
         &self,
@@ -133,9 +145,9 @@ impl NumberedExportName {
         crate::paths::sync_file_durable(partial)?;
         loop {
             let dest = dir.join(self.file_name(number));
-            match crate::host_fs::rename_no_replace(partial, &dest) {
+            match name_export(partial, &dest) {
                 Ok(()) => return Ok((dest, number)),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                Err(error) if error.is_name_taken() => {
                     number = self.first_free(dir, number + 1)?;
                 }
                 Err(error) => return Err(error.into()),
@@ -398,6 +410,41 @@ mod tests {
         file.install().unwrap();
         assert_eq!(crate::host_fs::read(&file.dest).unwrap(), b"done");
         assert!(!file.partial.host_exists());
+    }
+
+    /// A power cut could still take the name or the file away, so the export
+    /// failed: its file goes back to the partial, which the caller clears.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_may_not_be_on_the_disk_is_no_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = ExportFile::new(dir.path(), "Notes.7z");
+        crate::host_fs::write(&file.partial, b"done").unwrap();
+        crate::paths::fail_name_flushes(1);
+        assert!(file.install().is_err());
+        assert!(!file.dest.host_exists());
+
+        let name = NumberedExportName::new("Notes", "7z");
+        crate::paths::fail_name_flushes(1);
+        assert!(name.install(dir.path(), &file.partial, 1).is_err());
+        assert!(!file.dest.host_exists());
+        assert_eq!(crate::host_fs::read(&file.partial).unwrap(), b"done");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_export_takes_its_name_in_a_folder_with_plain_renames_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = NumberedExportName::new("Notes", "7z");
+        let partial = dir.path().join("Notes.7z.upriv-part");
+        crate::host_fs::write(&partial, b"export").unwrap();
+        crate::host_fs::write(dir.path().join("Notes.7z"), b"arrived").unwrap();
+        let (dest, number) = crate::host_fs::with_plain_renames_only(|| {
+            name.install(dir.path(), &partial, 1).unwrap()
+        });
+        assert_eq!(number, 2);
+        assert_eq!(crate::host_fs::read(dest).unwrap(), b"export");
+        assert!(!partial.host_exists());
     }
 
     #[test]

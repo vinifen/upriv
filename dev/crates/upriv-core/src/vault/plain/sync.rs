@@ -34,6 +34,7 @@ use super::{PlainSession, PlainSyncReport};
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::held_folder::HeldFolder;
 use crate::logging::{log_event, LogLevel};
+use crate::renames::Renames;
 use crate::session::{with_open_session, OpenSession};
 use crate::store::{
     child_logical_path, is_reserved_logical, parent_logical, ChunkVersion, RetiredFileChunks,
@@ -1199,9 +1200,15 @@ fn settle_conflict(
         let to = pass.os(aside);
         let unchanged =
             matches!(disk::stamp_at(&from), Ok(Some(Seen::File(now))) if now == conflict.disk);
-        if !unchanged || crate::host_fs::rename_no_replace(&from, &to).is_err() {
+        // One try: a file another program has open waits for the next pass.
+        if !unchanged || crate::host_fs::rename_unflushed(&from, &to).is_err() {
             return None;
         }
+        // The one copy of what the person wrote until the vault has it. A
+        // flush that fails leaves it there all the same.
+        let mut renames = Renames::default();
+        renames.note(&from, &to);
+        let _ = renames.flush();
         match disk::stamp_at(&to) {
             Ok(Some(Seen::File(stamp))) => Some(stamp),
             _ => None,
@@ -1537,7 +1544,10 @@ fn move_in_folder(pass: &mut Pass<'_>, moved: &Move) -> Result<()> {
             return Ok(());
         }
     }
-    if crate::host_fs::rename_no_replace(&from, &to).is_err() {
+    // `pass.put` flushes the file by its new name with the pass's other
+    // copies. The name it left may come back with a power cut: the vault holds
+    // the file, and its recovery takes the whole folder away.
+    if crate::host_fs::rename_unflushed(&from, &to).is_err() {
         pass.report.retry += 1;
         return Ok(());
     }
@@ -1600,8 +1610,10 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
         return Ok(Step::Changed);
     };
     super::residue::exclude_file(&temp);
+    // Unflushed here and below: the vault still holds the file, and `pass.put`
+    // flushes the copy by its new name with the pass's others.
     let placed = match &export.replace {
-        None => crate::host_fs::rename_no_replace(&temp, &target),
+        None => crate::host_fs::rename_unflushed(&temp, &target),
         Some(expected) => replace_checked(pass.bridge, &temp, &target, expected),
     };
     if placed.is_err() {
@@ -1682,7 +1694,7 @@ fn replace_checked(
                 return Err(folder_copy_changed());
             }
             let single = disk::single_name(&old)?;
-            crate::host_fs::rename(temp, target)?;
+            crate::host_fs::replace_unflushed(temp, target)?;
             let never = AtomicBool::new(false);
             if single && overwrite_contents(&mut old, expected.len, &never).is_err() {
                 log_event(LogLevel::Warn, "vault_plain_overwrite_failed", &[]);
@@ -1702,8 +1714,8 @@ fn replace_via_aside(temp: &Path, target: &Path, expected: &DiskStamp) -> io::Re
     let Some((aside, moved)) = disk::set_aside(target, expected)? else {
         return Err(folder_copy_changed());
     };
-    if let Err(error) = crate::host_fs::rename_no_replace(temp, target) {
-        let _ = crate::host_fs::rename_no_replace(&aside, target);
+    if let Err(error) = crate::host_fs::rename_unflushed(temp, target) {
+        let _ = crate::host_fs::rename_unflushed(&aside, target);
         return Err(error);
     }
     sweep::wipe_aside(&aside, &moved);

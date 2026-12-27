@@ -269,7 +269,8 @@ fn write_probe_file(dir: &Path) -> std::io::Result<()> {
             _ => {}
         }
         drop(file);
-        crate::host_fs::rename(&probe, &renamed)
+        // Unflushed: the probe goes next.
+        crate::host_fs::replace_unflushed(&probe, &renamed)
     })();
     let _ = crate::host_fs::remove_file(&probe);
     let removed = crate::host_fs::remove_file(&renamed);

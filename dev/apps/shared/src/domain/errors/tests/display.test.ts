@@ -84,6 +84,10 @@ describe("errorDisplayI18nKey", () => {
     );
   });
 
+  it("says that another program holds a file, and what to do", () => {
+    expect(errorDisplayI18nKey(new RpcError("file_in_use", "held"))).toBe("error.file_in_use");
+  });
+
   it("maps vault_config_busy to the settings busy key", () => {
     expect(errorDisplayI18nKey(new RpcError("vault_config_busy", "quiet"))).toBe(
       "error.vault_config_busy",

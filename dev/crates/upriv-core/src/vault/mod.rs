@@ -1382,9 +1382,12 @@ mode = "encrypted"
         open_vault(&root, "work-notes", b"pass-word-ok").unwrap();
         close_vault(&root, "work-notes").unwrap();
 
-        // Case 2: renamed with spaces and uppercase letters.
+        // Case 2: renamed with spaces and uppercase letters. The folder is
+        // whole under either name, so a flush that fails holds nothing up.
         let free_renamed = root.vaults_dir().join("My Renamed Vault");
         std::fs::rename(&slug_renamed, &free_renamed).unwrap();
+        #[cfg(unix)]
+        crate::paths::fail_next_name_flush_of(&root.vaults_dir());
         let listed = list_vaults(&root).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "my-renamed-vault");

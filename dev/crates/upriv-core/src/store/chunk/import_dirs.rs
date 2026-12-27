@@ -129,7 +129,7 @@ impl ImportDirs {
         }
         #[cfg(test)]
         for dirs in shards.values() {
-            super::check_folder_flush(&dirs.name)?;
+            crate::paths::check_name_flush(&dirs.name)?;
         }
         flush_each(shards.values(), |dirs| Ok(dirs.shard.sync_all()?))?;
         shards.retain(|identity, dirs| known.lock().imports.get(&dirs.name) != Some(identity));
@@ -137,7 +137,7 @@ impl ImportDirs {
             return Ok(());
         };
         #[cfg(test)]
-        super::check_folder_flush(dirs.name.parent().unwrap())?;
+        crate::paths::check_name_flush(dirs.name.parent().unwrap())?;
         dirs.data.sync_all()?;
         for dirs in shards.values() {
             dirs.verify()?;

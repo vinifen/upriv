@@ -35,11 +35,11 @@ use crate::store::{
     problem_files, put_back_unclaimed, read_logical_file, read_logical_range,
     read_logical_range_keeping, record_imported_file, relocate_logical_path, relocate_replacing,
     rename_logical_path, require_parent_dir, seal_import_chunk, search_tree, stat_paths,
-    to_ui_path, truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
-    write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList, FileProblem, FileTreeNode,
-    FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat, ProblemFile, RecordsDue,
-    ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE, INTERNAL_WORKSPACE_FILE,
-    VAULT_FS_MAX_INLINE_BYTES,
+    to_ui_path, truncate_logical_file, undo_put_back, unique_file_name, unique_folder_name,
+    write_logical_file, write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList,
+    FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat,
+    ProblemFile, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
+    INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
 };
 use crate::sys_memory::mem_available_bytes;
 
@@ -2767,9 +2767,7 @@ pub fn fs_unclaimed_put_back(
         };
         super::key_pass::update_put_back(session, &put_back);
         if let Err(error) = commit(session) {
-            for one in &put_back {
-                one.undo();
-            }
+            undo_put_back(&put_back);
             session.index = before;
             return Err(error);
         }
@@ -3460,9 +3458,9 @@ mode = "encrypted"
             .unwrap()
             .join(crate::store::DATA_DIR_NAME);
         let files = names("s", 300);
-        crate::paths::take_blob_folder_flushes();
+        crate::paths::take_name_flushes();
         import_files(&root, &files);
-        let flushes = crate::paths::take_blob_folder_flushes();
+        let flushes = crate::paths::take_name_flushes();
 
         let shards: HashSet<PathBuf> = files
             .iter()
@@ -4556,7 +4554,7 @@ mode = "encrypted"
         };
         for fail in [
             crate::paths::fail_file_flushes,
-            crate::paths::fail_blob_folder_flushes,
+            crate::paths::fail_name_flushes,
         ] {
             let written = group();
             fail(1);
@@ -4582,9 +4580,9 @@ mode = "encrypted"
             .iter()
             .map(|name| write_import(&dir, "", name, &mut &b"x"[..], 0, UprivError::Io).unwrap())
             .collect();
-        crate::paths::take_blob_folder_flushes();
+        crate::paths::take_name_flushes();
         confirm_imports(&dir, written, &|| Ok(())).unwrap();
-        let mut flushed = crate::paths::take_blob_folder_flushes();
+        let mut flushed = crate::paths::take_name_flushes();
         let data = root
             .vault_store_dir("notes")
             .unwrap()
@@ -4663,7 +4661,7 @@ mode = "encrypted"
         for fail in [
             crate::store::fail_record_appends,
             crate::paths::fail_file_flushes,
-            crate::paths::fail_blob_folder_flushes,
+            crate::paths::fail_name_flushes,
         ] {
             fail(1);
             let result = fs_write_staged(&root, "notes", "/new.bin", &mut &b"imported"[..], 0);
@@ -5782,9 +5780,9 @@ mode = "encrypted"
         let first = blob_of(&root, "new.txt");
         assert!(first.host_exists());
 
-        crate::paths::fail_blob_folder_flushes(1);
+        crate::paths::fail_name_flushes(1);
         assert!(fs_flush(&root, "notes").is_err());
-        crate::paths::fail_blob_folder_flushes(0);
+        crate::paths::fail_name_flushes(0);
 
         // Its name may not be on disk, and that folder is not flushed again
         // for it: the file moves to a copy under a new name.

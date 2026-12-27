@@ -233,7 +233,7 @@ fn try_resume_current(config: &LogConfig) -> io::Result<Option<ActiveFile>> {
     let (seq, path) = candidates.pop().expect("candidates is non-empty");
     for (_, stale) in candidates {
         let archived = archive_current_path(&stale);
-        fs::rename(&stale, &archived)?;
+        archive(&stale, &archived)?;
     }
 
     let line_index = super::store::count_lines(&path)?;
@@ -262,6 +262,12 @@ fn create_active_file(config: &LogConfig, seq: u32, line_index: u32) -> io::Resu
     })
 }
 
+/// Give a finished log its archive name. Unflushed, as every line of a log: a
+/// power cut may take the newest ones.
+fn archive(current: &Path, archived: &Path) -> io::Result<()> {
+    fs::replace_unflushed(current, archived)
+}
+
 fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Result<()> {
     let Some(mut active) = guard.take() else {
         return Ok(());
@@ -270,7 +276,7 @@ fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Resu
     drop(active.writer);
 
     let archived = archive_current_path(&active.path);
-    fs::rename(&active.path, &archived)?;
+    archive(&active.path, &archived)?;
     if let Err(err) = prune_old_files(config) {
         eprintln!("upriv-core: log_prune_failed {:?}", err.kind());
     }
@@ -282,7 +288,7 @@ fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Resu
         }
         Err(err) => {
             // Roll archive back to `current-*` so the writer keeps a live handle.
-            if let Err(rollback_err) = fs::rename(&archived, &active.path) {
+            if let Err(rollback_err) = fs::replace_unflushed(&archived, &active.path) {
                 eprintln!(
                     "upriv-core: log_rollback_failed {:?} {:?}",
                     err.kind(),

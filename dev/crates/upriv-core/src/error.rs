@@ -518,6 +518,10 @@ pub enum UprivError {
     #[error("this backup name is too long for its folder")]
     BackupNameTooLong,
 
+    /// Another program held a file Upriv had to rename (Windows).
+    #[error("another program is using the file")]
+    FileInUse,
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

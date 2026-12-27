@@ -816,7 +816,7 @@ fn finish_delete(
     }
     eraser.settle()?;
     if let Some(parent) = upriv.parent() {
-        super::backup::sync_dir(parent)?;
+        crate::paths::sync_dir(parent)?;
     }
     Ok(())
 }

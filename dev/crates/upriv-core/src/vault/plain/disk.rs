@@ -327,6 +327,8 @@ pub(super) fn opened_matches(scanned: &DiskStamp, opened: &DiskStamp, bridge: bo
 /// The size and the write date say it is the same file after the rename,
 /// which changes the change time everywhere, and the file number on FAT32 and
 /// exFAT.
+///
+/// Unflushed: the file goes next, and until then the vault holds what it had.
 pub(super) fn set_aside(
     path: &Path,
     expected: &DiskStamp,
@@ -338,7 +340,7 @@ pub(super) fn set_aside(
         return Ok(None);
     }
     let aside = temp_path(dir);
-    host_fs::rename_no_replace(path, &aside)?;
+    host_fs::rename_unflushed(path, &aside)?;
     match stamp_at(&aside) {
         Ok(Some(Seen::File(moved)))
             if moved.len == expected.len && moved.modified == expected.modified =>
@@ -346,7 +348,7 @@ pub(super) fn set_aside(
             Ok(Some((aside, moved)))
         }
         _ => {
-            let _ = host_fs::rename_no_replace(&aside, path);
+            let _ = host_fs::rename_unflushed(&aside, path);
             Ok(None)
         }
     }

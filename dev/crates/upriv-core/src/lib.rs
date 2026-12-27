@@ -22,6 +22,7 @@ pub mod mount;
 
 pub mod password;
 pub mod paths;
+mod renames;
 pub mod runtime_state;
 pub mod session;
 pub mod store;

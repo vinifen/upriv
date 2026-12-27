@@ -2207,7 +2207,7 @@ mode = "encrypted"
         )
         .unwrap();
         let renamed_store = out.path().join("renamed-store.zip");
-        crate::host_fs::rename(&store_exported.path, &renamed_store).unwrap();
+        crate::host_fs::replace_unflushed(&store_exported.path, &renamed_store).unwrap();
         assert_eq!(probe(&renamed_store).kind, ImportProbeKind::Store);
         let imported_store = copy_of(&root, "imp-store", renamed_store.to_str().unwrap());
         open_vault(&root, &imported_store, b"pass-word-ok").unwrap();
@@ -2228,7 +2228,7 @@ mode = "encrypted"
         )
         .unwrap();
         let renamed_backup = out.path().join("renamed-backup.zip");
-        crate::host_fs::rename(&backup_exported.path, &renamed_backup).unwrap();
+        crate::host_fs::replace_unflushed(&backup_exported.path, &renamed_backup).unwrap();
         assert_eq!(probe(&renamed_backup).kind, ImportProbeKind::Store);
         let imported_backup = copy_of(&root, "imp-backup", renamed_backup.to_str().unwrap());
         open_vault(&root, &imported_backup, b"pass-word-ok").unwrap();
@@ -2268,7 +2268,7 @@ mode = "encrypted"
         )
         .unwrap();
         let renamed_plain = out.path().join("renamed-plain.zip");
-        crate::host_fs::rename(&plain_exported.path, &renamed_plain).unwrap();
+        crate::host_fs::replace_unflushed(&plain_exported.path, &renamed_plain).unwrap();
         let probed_plain = probe(&renamed_plain);
         assert_eq!(probed_plain.kind, ImportProbeKind::FilesZip);
         assert!(probed_plain.workspace);
@@ -2305,7 +2305,7 @@ mode = "encrypted"
         )
         .unwrap();
         let renamed_seven = out.path().join("renamed-seven.7z");
-        crate::host_fs::rename(&seven_exported.path, &renamed_seven).unwrap();
+        crate::host_fs::replace_unflushed(&seven_exported.path, &renamed_seven).unwrap();
         {
             let reader = sevenz_rust2::ArchiveReader::new(
                 crate::host_fs::File::open(&renamed_seven).unwrap(),

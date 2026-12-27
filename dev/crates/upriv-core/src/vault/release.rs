@@ -47,11 +47,12 @@ use uuid::Uuid;
 use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
+use crate::renames::Renames;
 use crate::session::Job;
 use crate::store::{
     blob_path, chunk_layout, layout_ranges, move_into_waiting, newest_record, read_record,
     recorded_ranges, remove_empty_unclaimed, unclaimed_blob_id, unclaimed_dir, BlobLayout, Keyring,
-    ReleasedBlob, StagedBlobs, StoreAnchor, VaultIndex,
+    ReleasedBlob, StoreAnchor, VaultIndex,
 };
 
 use super::erase::{DeleteMode, Eraser, Then};
@@ -246,7 +247,7 @@ fn take_out(
 
 /// Don't overwrite: remove each blob, then flush the folders that named them.
 fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
-    let mut folders = StagedBlobs::default();
+    let mut changed = Renames::default();
     let mut removed = Vec::new();
     for item in items {
         if let Err(lost) = anchor.recheck(true) {
@@ -256,7 +257,7 @@ fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
         }
         match crate::host_fs::remove_file(&item.path) {
             Ok(()) => {
-                folders.add_moved(&item.path);
+                changed.name_changed(&item.path);
                 removed.push(item.entry);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -268,7 +269,7 @@ fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
             }
         }
     }
-    settle_names(folders, removed, ends);
+    settle_names(changed, removed, ends);
 }
 
 /// The modes that overwrite: strip each blob, make the strips durable, then
@@ -455,22 +456,17 @@ fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
     }
 }
 
-/// Move each blob into the waiting folder, then flush the folders the moves
-/// changed.
+/// Move each blob into the waiting folder, then flush the moves.
 fn move_into_waiting_all(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
     if items.is_empty() {
         return;
     }
     let mut made = false;
-    let mut folders = StagedBlobs::default();
+    let mut moves = Renames::default();
     let mut moved = Vec::new();
     for item in items {
-        match move_into_waiting(&item.path, store_dir, item.id, &mut made) {
-            Ok(target) => {
-                folders.add_moved(&item.path);
-                folders.add_moved(&target);
-                moved.push(item.entry);
-            }
+        match move_into_waiting(&item.path, store_dir, item.id, &mut made, &mut moves) {
+            Ok(_) => moved.push(item.entry),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 ends.gone.push(item.entry.name)
             }
@@ -480,13 +476,13 @@ fn move_into_waiting_all(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
             }
         }
     }
-    settle_names(folders, moved, ends);
+    settle_names(moves, moved, ends);
 }
 
-/// The blobs `done` left the folders `folders` holds: each is gone once
-/// those folders are flushed, and unsure when a flush fails.
-fn settle_names(mut folders: StagedBlobs, done: Vec<ReleasedBlob>, ends: &mut Ends) {
-    match folders.sync_moves() {
+/// The blobs `done` left the folders `changed` holds: each is gone once
+/// `changed` is flushed, and unsure when that fails.
+fn settle_names(mut changed: Renames, done: Vec<ReleasedBlob>, ends: &mut Ends) {
+    match changed.flush() {
         Ok(()) => ends.gone.extend(done.into_iter().map(|entry| entry.name)),
         Err(error) => {
             ends.failed(error);
@@ -826,9 +822,9 @@ mod tests {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::All);
         let (node, blob, _) = sealed_file(&root);
         let id = node.as_file().unwrap().0.to_string();
-        crate::paths::fail_blob_folder_flushes(1);
+        crate::paths::fail_name_flushes(1);
         fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
-        crate::paths::fail_blob_folder_flushes(0);
+        crate::paths::fail_name_flushes(0);
         assert!(!blob.host_exists());
         assert_eq!(released_names(&root), std::slice::from_ref(&id));
         close_vault(&root, "notes").unwrap();

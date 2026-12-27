@@ -354,6 +354,8 @@ mod tests {
         assert!(lowered.iter().all(|entry| !entry.weaker_unlock));
     }
 
+    // On Windows the header's own flush would take the failure.
+    #[cfg(unix)]
     #[test]
     fn a_blob_whose_key_copy_does_not_flush_is_copied() {
         let (_tmp, root) = notes();

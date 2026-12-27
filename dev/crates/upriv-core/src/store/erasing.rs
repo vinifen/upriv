@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::chunk::BLOB_FILE_SUFFIX;
 use crate::paths::ERASING_DIR_NAME;
+use crate::renames::Renames;
 
 /// Most numbers an item name of one file id tries before a move gives up: a
 /// file id repeats only when a file emptied and written again kept it.
@@ -143,22 +144,24 @@ pub(crate) fn remove_vacated(shards: impl IntoIterator<Item = PathBuf>) {
 /// `store_dir`, under the first free item name of `id`, and return where it
 /// went. The folder is made once per take-out: `made` says whether this one
 /// already did. The rename never replaces a file, so a name in use is
-/// skipped without reading the folder. The caller flushes both folders
-/// before it counts the move as done.
+/// skipped without reading the folder. The caller flushes `moves` before it
+/// counts the move as done.
 pub(crate) fn move_into_waiting(
     source: &Path,
     store_dir: &Path,
     id: Uuid,
     made: &mut bool,
+    moves: &mut Renames,
 ) -> io::Result<PathBuf> {
     let dir = erasing_dir(store_dir);
     if !*made {
         crate::host_fs::ensure_dir_private(&dir)?;
+        moves.name_changed(&dir);
         *made = true;
     }
     for n in 1..=MAX_ITEM_NUMBER {
         let target = dir.join(item_name(id, n));
-        match crate::host_fs::rename_no_replace(source, &target) {
+        match moves.rename(source, &target) {
             Ok(()) => return Ok(target),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
@@ -178,11 +181,12 @@ mod tests {
         crate::host_fs::create_dir_all(&store).unwrap();
         let id = Uuid::new_v4();
         let mut made = false;
+        let mut moves = Renames::default();
         let mut moved = Vec::new();
         for byte in [1u8, 2, 3] {
             let source = store.join(format!("{byte}.blob"));
             crate::host_fs::write(&source, [byte]).unwrap();
-            moved.push(move_into_waiting(&source, &store, id, &mut made).unwrap());
+            moved.push(move_into_waiting(&source, &store, id, &mut made, &mut moves).unwrap());
             assert!(!source.host_exists());
         }
         assert!(made);
@@ -240,8 +244,13 @@ mod tests {
     fn a_source_that_is_gone_moves_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let store = tmp.path().join("store");
-        let mut made = false;
-        let gone = move_into_waiting(&store.join("gone.blob"), &store, Uuid::new_v4(), &mut made);
+        let gone = move_into_waiting(
+            &store.join("gone.blob"),
+            &store,
+            Uuid::new_v4(),
+            &mut false,
+            &mut Renames::default(),
+        );
         assert_eq!(gone.unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 }

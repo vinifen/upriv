@@ -46,17 +46,6 @@ pub fn move_backups(
     destination: &Path,
     job_id: &str,
 ) -> Result<()> {
-    move_with_sync(root, id, keys, destination, job_id, sync_dir)
-}
-
-pub(super) fn move_with_sync(
-    root: &DataFolder,
-    id: &str,
-    keys: &[String],
-    destination: &Path,
-    job_id: &str,
-    mut sync: impl FnMut(&Path) -> Result<()>,
-) -> Result<()> {
     Job::run(job_id, JobKind::BackupMove, Some(id), |job| {
         let mut unique = HashSet::new();
         let mut sources = Vec::new();
@@ -81,9 +70,9 @@ pub(super) fn move_with_sync(
             let Some(mut copy) = copy else {
                 continue;
             };
-            let moved = copy.fill(&src, job).and_then(|()| {
-                with_backups_settled(root, id, |vault| copy.publish(vault, &mut sync, mode))
-            });
+            let moved = copy
+                .fill(&src, job)
+                .and_then(|()| with_backups_settled(root, id, |vault| copy.publish(vault, mode)));
             let original = match moved {
                 Ok(original) => original,
                 Err(error) => {
@@ -210,6 +199,7 @@ pub(super) fn begin_copy<'a>(
                 vault,
                 id,
                 &ZipPlace {
+                    base: &target.base,
                     backups: destination,
                     folder_id: folder_id.as_deref(),
                 },
@@ -275,12 +265,7 @@ impl Copy<'_> {
 
     /// Give the copy its name, then set the original aside as a delete of it
     /// would, recorded first. Returns the original for its erase.
-    pub(super) fn publish(
-        &mut self,
-        vault: &Path,
-        sync: &mut impl FnMut(&Path) -> Result<()>,
-        mode: DeleteMode,
-    ) -> Result<[Target; 1]> {
+    pub(super) fn publish(&mut self, vault: &Path, mode: DeleteMode) -> Result<[Target; 1]> {
         // Nothing else takes a hold of the original while the lock is held.
         // The copy stays held, so the vault keeps its name and its folder
         // until the original's records are dropped.
@@ -289,16 +274,10 @@ impl Copy<'_> {
         }
         ensure_backups_not_read(vault, std::slice::from_ref(&self.src))?;
         self.unchanged(&self.partial)?;
-        fs::rename_no_replace(&self.partial, &self.dest)?;
-        // Each parent holds the name of its child. Include the configured
-        // base even on retry: an earlier attempt may have created directories
-        // without flushing their names.
-        for dir in self.dest.ancestors().skip(1) {
-            sync(dir)?;
-            if dir == self.base {
-                break;
-            }
-        }
+        let mut renames = Renames::default();
+        renames.rename(&self.partial, &self.dest).map_err(refused)?;
+        renames.names_changed_below(&self.base, &self.dest);
+        renames.flush()?;
         update_vault_persistence(vault, self.id, |saved| {
             for zip in &mut saved.backups_written {
                 if zip.pending.as_ref() == Some(&self.proof) {

@@ -1062,46 +1062,45 @@ pub fn remove_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
     }
 }
 
-pub fn rename<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
-    let from = from.as_ref();
-    let to = to.as_ref();
-    match (route(from)?, route(to)?) {
-        (Route::Local, Route::Local) => std::fs::rename(from, to),
-        (
-            Route::Bridge {
-                rel: from_rel,
-                bridge,
-                root: from_root,
-                ..
-            },
-            Route::Bridge {
-                rel: to_rel,
-                root: to_root,
-                ..
-            },
-        ) if from_root == to_root => bridge_call(
-            bridge.as_ref(),
-            "rename",
-            serde_json::json!({ "from": from_rel, "to": to_rel }),
-        )
-        .map(|_| ()),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "cannot rename across the data folder boundary",
-        )),
-    }
+/// What a rename does with a file that already has the new name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Fails,
+    Replaced,
+}
+
+/// Rename `from` to `to`, in place of a file `to` names. The new name may not
+/// survive a power cut: [`crate::renames`] is for one that must.
+pub fn replace_unflushed<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
+    move_name(from.as_ref(), to.as_ref(), Taken::Replaced, false)
 }
 
 /// Rename `from` to `to` only while `to` does not exist: `AlreadyExists`
 /// otherwise, including a name the filesystem treats as the same one
 /// (`README.txt` and `readme.txt` on a case-insensitive volume). A
-/// storage-access folder, and the app's own storage on Android, check the
-/// name and then rename.
-pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
-    let from = from.as_ref();
-    let to = to.as_ref();
+/// storage-access folder, the app's own storage on Android, and a folder that
+/// offers neither an exclusive rename nor a hard link check the name and then
+/// rename. The new name may not survive a power cut: [`crate::renames`] is
+/// for one that must.
+pub fn rename_unflushed<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
+    move_name(from.as_ref(), to.as_ref(), Taken::Fails, false)
+}
+
+/// [`replace_unflushed`], back once Windows has the new name on the drive. The
+/// caller flushes what the other systems still hold.
+pub(crate) fn replace_through(from: &Path, to: &Path) -> io::Result<()> {
+    move_name(from, to, Taken::Replaced, true)
+}
+
+/// [`rename_unflushed`], back once Windows has the new name on the drive. The
+/// caller flushes what the other systems still hold.
+pub(crate) fn rename_through(from: &Path, to: &Path) -> io::Result<()> {
+    move_name(from, to, Taken::Fails, true)
+}
+
+fn move_name(from: &Path, to: &Path, taken: Taken, through: bool) -> io::Result<()> {
     match (route(from)?, route(to)?) {
-        (Route::Local, Route::Local) => rename_local_no_replace(from, to),
+        (Route::Local, Route::Local) => move_local(from, to, taken, through),
         (
             Route::Bridge {
                 rel: from_rel,
@@ -1115,13 +1114,14 @@ pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::
                 ..
             },
         ) if from_root == to_root => {
-            if kind_of(bridge.as_ref(), &to_rel)? != NodeKind::Missing {
+            let no_replace = taken == Taken::Fails;
+            if no_replace && kind_of(bridge.as_ref(), &to_rel)? != NodeKind::Missing {
                 return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             }
             bridge_call(
                 bridge.as_ref(),
                 "rename",
-                serde_json::json!({ "from": from_rel, "to": to_rel, "no_replace": true }),
+                serde_json::json!({ "from": from_rel, "to": to_rel, "no_replace": no_replace }),
             )
             .map(|_| ())
         }
@@ -1132,8 +1132,58 @@ pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::
     }
 }
 
+#[cfg(not(windows))]
+fn move_local(from: &Path, to: &Path, taken: Taken, _through: bool) -> io::Result<()> {
+    match taken {
+        Taken::Replaced => std::fs::rename(from, to),
+        Taken::Fails => rename_local_no_replace(from, to),
+    }
+}
+
+#[cfg(windows)]
+fn move_local(from: &Path, to: &Path, taken: Taken, through: bool) -> io::Result<()> {
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    let mut flags = 0;
+    if through {
+        flags |= MOVEFILE_WRITE_THROUGH;
+    }
+    // Without the flag a taken name fails with ERROR_ALREADY_EXISTS.
+    if taken == Taken::Replaced {
+        flags |= MOVEFILE_REPLACE_EXISTING;
+    }
+    let from_w = windows_verbatim_wide(from);
+    let to_w = windows_verbatim_wide(to);
+    if unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), flags) } != 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if taken == Taken::Fails || error.raw_os_error() != Some(ERROR_ACCESS_DENIED) {
+        return Err(error);
+    }
+    // The standard library also replaces a file another program has open.
+    let error = match std::fs::rename(from, to) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    // A read-only file refuses this for good: no other program holds it.
+    if std::fs::symlink_metadata(to).is_ok_and(|meta| meta.permissions().readonly()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, error));
+    }
+    Err(error)
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if PLAIN_RENAME_ONLY.with(std::cell::Cell::get) {
+        return link_then_unlink(from, to);
+    }
     let from_c = unix_cstring(from)?;
     let to_c = unix_cstring(to)?;
     let rc = unsafe {
@@ -1172,15 +1222,10 @@ fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Android lets an app make no hard link (SELinux), and the files Rust opens
-/// there directly are the app's own, which no other program writes: the name
-/// is checked and then renamed, as in a storage-access folder.
+/// there directly are the app's own, which no other program writes.
 #[cfg(target_os = "android")]
 fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    match std::fs::symlink_metadata(to) {
-        Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::rename(from, to),
-        Err(error) => Err(error),
-    }
+    check_then_rename(from, to)
 }
 
 #[cfg(all(
@@ -1207,28 +1252,65 @@ fn unix_cstring(path: &Path) -> io::Result<std::ffi::CString> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path has a NUL byte"))
 }
 
-/// A new hard link fails when the name is taken, so it is the exclusive
-/// step. Fail closed if neither an exclusive rename nor linking works.
+/// A new hard link fails when the name is taken, so it is the exclusive step.
+/// A folder has no hard link, and some filesystems offer none.
 #[cfg(all(unix, not(target_os = "android")))]
 fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::hard_link(from, to)?;
-    std::fs::remove_file(from)
-}
-
-#[cfg(windows)]
-fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    match new_link(from, to) {
+        Ok(()) => {}
+        Err(error)
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::EPERM | libc::ENOSYS | libc::EOPNOTSUPP)
+            ) =>
+        {
+            return check_then_rename(from, to);
+        }
+        Err(error) => return Err(error),
     }
-    let from_w = windows_verbatim_wide(from);
-    let to_w = windows_verbatim_wide(to);
-    // No MOVEFILE_REPLACE_EXISTING: a taken name fails with ERROR_ALREADY_EXISTS.
-    let ok = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), 0) };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
+    if let Err(error) = std::fs::remove_file(from) {
+        // Not moved: the file keeps its one name.
+        let _ = std::fs::remove_file(to);
+        return Err(error);
     }
     Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+fn new_link(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(all(test, target_os = "linux"))]
+    if PLAIN_RENAME_ONLY.with(std::cell::Cell::get) {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    std::fs::hard_link(from, to)
+}
+
+/// The rename of a folder with no exclusive step: it replaces nothing that is
+/// there when it looks.
+#[cfg(unix)]
+fn check_then_rename(from: &Path, to: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(to) {
+        Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::rename(from, to),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// The folders of this thread offer neither an exclusive rename nor a
+    /// hard link.
+    static PLAIN_RENAME_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `work` as on a filesystem that offers neither an exclusive rename nor
+/// a hard link.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn with_plain_renames_only<T>(work: impl FnOnce() -> T) -> T {
+    PLAIN_RENAME_ONLY.with(|only| only.set(true));
+    let done = work();
+    PLAIN_RENAME_ONLY.with(|only| only.set(false));
+    done
 }
 
 /// Bytes the current user may still write on the filesystem that holds
@@ -3214,10 +3296,10 @@ mode = "encrypted"
         assert!(super::tree_uri_of(Path::new(SAF_DATA_FOLDER)).is_none());
 
         // One tree's provider cannot move a document into the other tree.
-        let error = super::rename(&in_data, export.root.join("moved.txt")).unwrap_err();
+        let error = super::replace_unflushed(&in_data, export.root.join("moved.txt")).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         let error =
-            super::rename_no_replace(&in_export, Path::new(SAF_DATA_FOLDER).join("moved.txt"))
+            super::rename_unflushed(&in_export, Path::new(SAF_DATA_FOLDER).join("moved.txt"))
                 .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert!(data.root().join("note.txt").is_file());

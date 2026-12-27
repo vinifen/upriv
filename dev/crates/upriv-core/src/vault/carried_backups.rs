@@ -10,6 +10,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::backup_dirs::zips_dir;
 use crate::host_fs::HostFsQuery;
 use crate::paths::DataFolder;
+use crate::renames::{refused, rename_durable, RenameError, Renames};
 use crate::session::Job;
 
 use super::archive_import::SizedEntry;
@@ -98,11 +99,15 @@ pub(super) fn prepare_external_saves(staging: &Path, target: &Path) -> Result<Ve
             conflicts.push(file);
         }
     }
+    let mut renames = Renames::default();
     for file in conflicts {
         let free = names.member(&file);
-        crate::host_fs::rename_no_replace(dir.join(file), dir.join(&free))?;
+        renames
+            .rename(&dir.join(file), &dir.join(&free))
+            .map_err(refused)?;
         files.push(free);
     }
+    renames.flush()?;
     Ok(files)
 }
 
@@ -370,12 +375,20 @@ fn merge_or_move(
 ) -> Result<()> {
     let mut moved_files = Vec::new();
     let mut made_saves = false;
+    let mut renames = Renames::default();
     if !real_directory(staging)? {
         return Ok(());
     }
     if !real_directory(target)? {
-        crate::host_fs::rename_no_replace(staging, target)?;
-        return Ok(());
+        return match rename_durable(staging, target) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if matches!(error, RenameError::Unflushed(_)) {
+                    let _ = rename_durable(target, staging);
+                }
+                Err(error.into())
+            }
+        };
     }
     let (from_dir, to_dir) = (zips_dir(staging, true), zips_dir(target, true));
     let moved = (|| -> Result<()> {
@@ -384,6 +397,7 @@ fn merge_or_move(
         }
         if !real_directory(&to_dir)? {
             crate::host_fs::create_dir_private(&to_dir)?;
+            renames.name_changed(&to_dir);
             made_saves = true;
         }
         for entry in crate::host_fs::read_dir(&from_dir)? {
@@ -399,21 +413,24 @@ fn merge_or_move(
                 // The external record already names this file. A concurrent
                 // writer must cause rollback, never a second rename.
                 let to = to_dir.join(file);
-                crate::host_fs::rename_no_replace(&from, &to)?;
+                renames.rename(&from, &to).map_err(refused)?;
                 to
             } else {
-                move_free(&from, &to_dir, &file)?
+                move_free(&from, &to_dir, &file, &mut renames)?
             };
             moved_files.push((from, to));
         }
+        renames.flush()?;
         Ok(remove_empty(staging)?)
     })();
     if let Err(error) = moved {
         // Recovery may retry this merge. Move the files back rather than
         // discarding the only remaining copy, without replacing any file.
+        let mut back = Renames::default();
         for (from, to) in moved_files {
-            let _ = crate::host_fs::rename_no_replace(to, from);
+            let _ = back.rename(&to, &from);
         }
+        let _ = back.flush();
         if made_saves {
             let _ = crate::host_fs::remove_dir(&to_dir);
         }
@@ -422,18 +439,19 @@ fn merge_or_move(
     Ok(())
 }
 
-/// Move `from` into `dir` as `file`, or the next free number of it.
-fn move_free(from: &Path, dir: &Path, file: &str) -> Result<PathBuf> {
+/// Move `from` into `dir` as `file`, or the next free number of it, through
+/// `renames`.
+fn move_free(from: &Path, dir: &Path, file: &str, renames: &mut Renames) -> Result<PathBuf> {
     let stem = file.strip_suffix(".zip").unwrap_or(file);
     let mut name = file.to_string();
     for number in 2u32.. {
         let to = dir.join(&name);
-        match crate::host_fs::rename_no_replace(from, &to) {
+        match renames.rename(from, &to) {
             Ok(()) => return Ok(to),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 name = numbered_name(stem, number);
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(refused(error)),
         }
     }
     unreachable!("a free name is found before the numbers run out")
@@ -704,6 +722,29 @@ mod tests {
         assert_eq!(std::fs::read(brought.join("a.zip")).unwrap(), b"new");
         place_staged_backups(&staging, &target).unwrap();
         assert_eq!(std::fs::read(saves.join("a_2.zip")).unwrap(), b"new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backups_whose_new_names_may_not_be_on_the_disk_go_back_to_the_staging() {
+        for target_is_there in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let staging = tmp.path().join(".copy.importing");
+            let target = tmp.path().join("copy");
+            let brought = staging.join("saves");
+            crate::host_fs::create_dir_all_private(&brought).unwrap();
+            crate::host_fs::write(brought.join("a.zip"), b"brought").unwrap();
+            if target_is_there {
+                crate::host_fs::create_dir_all_private(&target).unwrap();
+            }
+            crate::paths::fail_name_flushes(1);
+            assert!(place_staged_backups(&staging, &target).is_err());
+            assert!(brought.join("a.zip").host_is_file(), "{target_is_there}");
+            assert!(!target.join("saves").host_exists(), "{target_is_there}");
+
+            place_staged_backups(&staging, &target).unwrap();
+            assert!(target.join("saves/a.zip").host_is_file());
+        }
     }
 
     #[test]

@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use super::disk;
 use crate::config::tolerant::{FileKind, Version};
+use crate::error::Result;
+use crate::renames::{refused, Renames};
 
 pub(super) const MARKER_NAME: &str = ".upriv-plain";
 const MARKER_FORMAT_VERSION: u32 = 1;
@@ -144,7 +146,7 @@ pub(super) fn read_quiet(folder: &Path) -> io::Result<Option<Marker>> {
 }
 
 /// Replace the marker in `folder` in one rename.
-pub(super) fn write(folder: &Path, marker: &Marker) -> io::Result<()> {
+pub(super) fn write(folder: &Path, marker: &Marker) -> Result<()> {
     let bytes = serde_json::to_vec(marker)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let (temp, mut file) = disk::create_temp(folder)?;
@@ -152,7 +154,13 @@ pub(super) fn write(folder: &Path, marker: &Marker) -> io::Result<()> {
         file.write_all(&bytes)?;
         file.sync_all()?;
         drop(file);
-        crate::host_fs::rename(&temp, folder.join(MARKER_NAME))
+        // On the disk before the folder counts on it: an empty marker would
+        // prove nothing after a power cut.
+        let mut marker = Renames::default();
+        marker
+            .replace(&temp, &folder.join(MARKER_NAME))
+            .map_err(refused)?;
+        marker.flush()
     })();
     if written.is_err() {
         disk::discard(&temp);

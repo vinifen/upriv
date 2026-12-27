@@ -1319,6 +1319,7 @@
   "error.vault_session_broken": "O Upriv teve um erro interno enquanto trabalhava neste cofre. Bloqueie o cofre e desbloqueie de novo.",
   "error.vault_drive_lost": "A unidade ou a pasta que guarda este cofre sumiu ou mudou enquanto o Upriv trabalhava nele. O Upriv não mudou mais nada ali. Conecte a unidade de novo e tente outra vez.",
   "error.disk_read_only": "Este disco só permite leitura, então o Upriv não consegue salvar nada nele. Se a sua pasta de dados está nele, copie essa pasta para outro disco e abra de lá.",
+  "error.file_in_use": "Outro programa, como um antivírus ou um backup, está usando um arquivo de que o Upriv precisa. Tente de novo em instantes.",
   "error.vault_groups_invalid": "Esta alteração de grupos não pode ser salva assim. Reabra a janela e tente de novo.",
   "error.vault_group_not_found": "Esse grupo não existe mais.",
   "error.plain_destination_invalid": "Essa pasta não pode guardar os arquivos deste cofre.",

@@ -34,7 +34,7 @@ use crate::runtime_state::{
 };
 use crate::session::{job_status, Job};
 
-use super::backup::{sync_dir, vault_id_log_field};
+use super::backup::vault_id_log_field;
 use super::export_folder::PART_SUFFIX;
 use super::open_close::delete_failed_import;
 use super::partial::{discard_partial, is_leaving, wipe_partial_behind, PartialWork};
@@ -126,7 +126,7 @@ pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
 /// copy lands and drops both the marker and the record. The folder's name goes
 /// to the disk here, so a power cut after that never takes a whole vault.
 pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Result<String> {
-    sync_dir(&root.vaults_dir())?;
+    crate::paths::sync_dir(&root.vaults_dir())?;
     let token = Uuid::new_v4().simple().to_string();
     let marker = creating_marker_path(vault_dir);
     crate::host_fs::write(&marker, token.as_bytes())?;
@@ -705,7 +705,7 @@ mode = "encrypted"
             crate::host_fs::write(creating_marker_path(&staging), token.as_bytes()).unwrap();
             crate::host_fs::write(staging.join("a.zip"), b"staged").unwrap();
             if renamed {
-                crate::host_fs::rename_no_replace(&staging, &target).unwrap();
+                crate::host_fs::rename_unflushed(&staging, &target).unwrap();
             }
             for _ in 0..2 {
                 assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
