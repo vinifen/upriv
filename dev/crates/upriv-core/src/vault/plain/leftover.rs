@@ -1510,6 +1510,77 @@ mod tests {
         folder
     }
 
+    /// Another app writes `text` to `path` and is done with it.
+    fn written_by_another_app(path: &Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let before = std::time::SystemTime::now() - std::time::Duration::from_secs(30);
+        file.set_modified(before).unwrap();
+    }
+
+    /// What `folder` holds, but for the files Upriv keeps there.
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The disk loses what a pass, or the last pass of a close, just saved:
+    /// the folder still holds it, so it is saved again. An edit of the same
+    /// size and a new file too.
+    #[test]
+    fn a_copy_whose_saved_data_the_disk_lost_is_saved_again() {
+        for edit in ["my longer new text", "SECRET"] {
+            for closing in [false, true] {
+                let (tmp, root) = data_folder_with(&[]);
+                let folder = open_plain_vault(&tmp, &root);
+                written_by_another_app(&folder.join("hello.txt"), edit);
+                written_by_another_app(&folder.join("new.txt"), "the only copy");
+                crate::vault::lost_writes::lose_writes_of(1);
+                if !closing {
+                    crate::plain_sync(&root, "notes").unwrap();
+                    assert_eq!(
+                        std::fs::read_to_string(folder.join("hello.txt")).unwrap(),
+                        edit
+                    );
+                    crate::plain_sync(&root, "notes").unwrap();
+                    assert_eq!(names_in(&folder), ["hello.txt", "new.txt"]);
+                }
+                let closed = crate::close_vault(&root, "notes").unwrap().plain.unwrap();
+                crate::vault::lost_writes::lose_writes_of(0);
+                assert_eq!((closed.kept, closed.conflicts), (0, 0));
+
+                crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+                let read = |path| crate::vault::fs_read_file(&root, "notes", path).unwrap();
+                assert_eq!(read("/hello.txt"), edit.as_bytes(), "closing: {closing}");
+                assert_eq!(read("/new.txt"), b"the only copy", "closing: {closing}");
+                assert_eq!(names_in(&folder), ["hello.txt", "new.txt"]);
+                crate::close_vault(&root, "notes").unwrap();
+            }
+        }
+    }
+
+    /// A disk that loses it each time: the copy stays in the folder, which the
+    /// vault lists as left behind.
+    #[test]
+    fn a_copy_the_disk_never_keeps_stays_in_the_folder() {
+        let (tmp, root) = data_folder_with(&[]);
+        let folder = open_plain_vault(&tmp, &root);
+        written_by_another_app(&folder.join("hello.txt"), "my new text");
+        crate::vault::lost_writes::lose_writes_of(2);
+        let closed = crate::close_vault(&root, "notes").unwrap().plain.unwrap();
+        crate::vault::lost_writes::lose_writes_of(0);
+        assert_eq!((closed.kept, closed.leftover), (1, true));
+        assert_eq!(
+            std::fs::read_to_string(folder.join("hello.txt")).unwrap(),
+            "my new text"
+        );
+    }
+
     /// Everything another app does to a file in a phone's folder reaches the
     /// vault, an edit that keeps its size included, also where the storage
     /// tells no date, and the folder goes with the close.

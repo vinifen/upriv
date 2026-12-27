@@ -44,6 +44,20 @@ impl DiskStamp {
     pub fn undated(&self) -> bool {
         self.modified == 0
     }
+
+    /// A stamp no scan finds, under this name or another: the copy is read
+    /// again.
+    pub fn unread(self) -> Self {
+        Self {
+            modified: i128::MIN,
+            changed: i128::MIN,
+            ..self
+        }
+    }
+
+    pub fn is_unread(&self) -> bool {
+        self.changed == i128::MIN
+    }
 }
 
 /// One scanned entry.

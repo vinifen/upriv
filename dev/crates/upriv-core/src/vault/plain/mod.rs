@@ -81,6 +81,7 @@ pub(crate) use leftover::{
 pub use leftover::{plain_record_forget, PlainRecordState, PlainRecordTarget, PlainRecordView};
 pub(crate) use worker::store_changed;
 
+pub(crate) use sync::read_copies_again;
 /// Free space a folder must have beyond the vault's files: room for the
 /// temp copy of the largest write and for the filesystem's own overhead.
 const SPACE_MARGIN_MIN: u64 = 16 * 1024 * 1024;
@@ -763,7 +764,7 @@ pub fn plain_unsend(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> R
     Ok(outcome)
 }
 
-/// The closing pass of a plaintext vault: the thread stops, then one last
+/// The closing pass of a plaintext vault: the thread stops, then a last
 /// pass saves what other apps changed. `None` for any other vault. `hurry`
 /// skips the pass, or ends it at the next file.
 ///
@@ -780,7 +781,7 @@ pub(crate) fn before_close(vault_dir: &Path, hurry: &AtomicBool) -> Option<Plain
         if hurry.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        match sync::run(vault_dir, sync::PassMode::Closing, hurry) {
+        match sync::run_closing(vault_dir, hurry) {
             Ok(report) => Ok(Some(report)),
             Err(_) => {
                 log_event(LogLevel::Warn, "vault_plain_close_pass_failed", &[]);

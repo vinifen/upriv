@@ -914,6 +914,43 @@ impl Pass<'_> {
     }
 }
 
+/// The store's files at `paths` went back to what the last save holds, or lost
+/// their data. The folder may still hold what was lost, so the next pass reads
+/// its copies against the store again and saves the ones that differ.
+pub(crate) fn read_copies_again(session: &mut OpenSession, paths: &[String]) {
+    let Some(plain) = session.plain.as_mut() else {
+        return;
+    };
+    for path in paths {
+        if let (Some(Synced::File(file)), Some(node)) = (
+            plain.synced.get_mut(path),
+            node_stamp_at(&session.index, path),
+        ) {
+            file.node = node;
+            file.disk = file.disk.unread();
+        }
+    }
+}
+
+/// The pass of a close, and one more when its own save lost what it had read
+/// ([`read_copies_again`]), since no other follows. A copy that one does not
+/// save either stays in the folder.
+pub(super) fn run_closing(dir: &Path, hurry: &AtomicBool) -> Result<PlainSyncReport> {
+    let first = run(dir, PassMode::Closing, hurry)?;
+    let is_unread = |entry: &Synced| matches!(entry, Synced::File(file) if file.disk.is_unread());
+    let again = with_open_session(dir, |session| {
+        let plain = session.plain.as_ref();
+        Ok(plain.is_some_and(|plain| plain.synced.values().any(is_unread)))
+    })?;
+    if !again {
+        return Ok(first);
+    }
+    let mut last = run(dir, PassMode::Closing, hurry)?;
+    last.saved = last.saved.max(first.saved);
+    last.conflicts += first.conflicts;
+    Ok(last)
+}
+
 fn plain_mut(session: &mut OpenSession) -> &mut PlainSession {
     session.plain.as_mut().expect("checked by Pass::with_plain")
 }

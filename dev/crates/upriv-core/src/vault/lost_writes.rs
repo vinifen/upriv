@@ -40,16 +40,20 @@ pub(super) fn ensure_written(session: &OpenSession, mutation: &ChunkBlobMutation
 
 /// Before a seal: every file whose staged pieces are gone, or do not read
 /// back after a flush of theirs failed, takes the entry of the last saved
-/// index, or a mark when that index has none that holds.
-pub(super) fn keep_saved_entries(session: &mut OpenSession) -> Result<()> {
+/// index, or a mark when that index has none that holds. Returns their paths:
+/// a plain-text folder may still hold what they lost
+/// ([`super::plain::read_copies_again`]).
+pub(super) fn keep_saved_entries(session: &mut OpenSession) -> Result<Vec<String>> {
     let store = session.anchor.store().to_path_buf();
     let written: HashSet<String> = session.staged_blobs.written_ids().into_iter().collect();
     let failed: HashSet<String> = session.staged_blobs.failed_ids().into_iter().collect();
-    let lost = lost_files(&store, &session.index, &written);
+    #[cfg(test)]
+    lose_written(&store, &written);
+    let mut lost = lost_files(&store, &session.index, &written);
     if !lost.is_empty() {
         lost_with_no_handle(session)?;
     } else if failed.is_empty() {
-        return Ok(());
+        return Ok(lost);
     }
     let saved = open_index_under(&store, &session.keys).ok();
     let mut kept = 0usize;
@@ -61,20 +65,22 @@ pub(super) fn keep_saved_entries(session: &mut OpenSession) -> Result<()> {
             marked += 1;
         }
     }
-    for path in unread_files(
+    let unread = unread_files(
         &store,
         &session.keys,
         &session.index,
         saved.as_ref(),
         &failed,
-    ) {
+    );
+    for path in &unread {
         // The copy of a failed blob marks what it cannot read by itself.
-        if put_saved_entry(session, &store, saved.as_ref(), &path) {
+        if put_saved_entry(session, &store, saved.as_ref(), path) {
             kept += 1;
         }
     }
+    lost.extend(unread);
     if kept + marked == 0 {
-        return Ok(());
+        return Ok(lost);
     }
     session.tree_revision = session.tree_revision.saturating_add(1);
     log_event(
@@ -90,7 +96,31 @@ pub(super) fn keep_saved_entries(session: &mut OpenSession) -> Result<()> {
         id: &session.vault_id,
         name: Some(&session.display_name),
     });
-    Ok(())
+    Ok(lost)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Seals on this thread still to find every blob they name gone.
+    static LOST_SEALS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The next `count` seals on this thread find the blobs written for them gone,
+/// as after a drive that lost contact.
+#[cfg(test)]
+pub(super) fn lose_writes_of(count: u32) {
+    LOST_SEALS.with(|left| left.set(count));
+}
+
+#[cfg(test)]
+fn lose_written(store: &Path, written: &HashSet<String>) {
+    let left = LOST_SEALS.with(std::cell::Cell::get);
+    if left > 0 && !written.is_empty() {
+        LOST_SEALS.with(|lost| lost.set(left - 1));
+        for file_id in written {
+            std::fs::remove_file(blob_path(store, file_id).unwrap()).unwrap();
+        }
+    }
 }
 
 /// Where nothing else tells the store from another (a storage-access folder),

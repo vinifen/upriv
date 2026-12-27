@@ -222,8 +222,9 @@ fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
 /// a blob whose flush failed are first copied to a new blob, so the seal
 /// names bytes a flush of their own covers; a file the copy finds unreadable
 /// is marked instead. A file whose staged pieces are gone goes back to its
-/// saved entry first ([`keep_saved_entries`]). Returns that copy: undo it when
-/// the seal fails ([`undo_copy`]); the seal lists the old blobs it drops in
+/// saved entry first ([`keep_saved_entries`]), and a plain-text folder's copy
+/// of it is read again. Returns that copy of the blobs: undo it when the seal
+/// fails ([`undo_copy`]); the seal lists the old blobs it drops in
 /// `released`.
 ///
 /// [`StagedBlobs`]: crate::store::StagedBlobs
@@ -231,7 +232,7 @@ pub(crate) fn sync_staged(
     session: &mut OpenSession,
     due: RecordsDue,
 ) -> Result<Option<ChunkBlobMutation>> {
-    keep_saved_entries(session)?;
+    let lost = keep_saved_entries(session)?;
     let failed = session.staged_blobs.failed_ids();
     let copied = if failed.is_empty() {
         None
@@ -249,6 +250,7 @@ pub(crate) fn sync_staged(
         session.staged_blobs.add(&packed.mutation);
         Some(packed.mutation)
     };
+    super::plain::read_copies_again(session, &lost);
     if let Err(error) = session.sync_staged_blobs(due) {
         if copied.is_some() {
             session.staged_blobs.note_copy_failed();
