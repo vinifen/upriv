@@ -7,16 +7,19 @@ import { colorAlpha, radii, spacing } from "@/theme/tokens";
 
 const PLACE_SIZE = 20;
 
-/** A choice's place and its gap: where what belongs to the choice starts under it. */
-export const ROW_INSET = PLACE_SIZE + spacing.md;
+/** The room between a card's border and what it holds. */
+export const CARD_PADDING = 10;
+
+/** A choice's mark and its gap: where its text starts on a card with no grip. */
+export const MARK_ROOM = PLACE_SIZE + spacing.sm;
 
 /**
  * A choice's card: the attention border while it misses a step, else the
- * accent while in use; dimmed while the list is locked.
+ * accent while it is the one to use; dimmed while the list is locked.
  */
 export function rowCardStyle(
   colors: ThemeColors,
-  used: boolean,
+  chosen: boolean,
   attention: boolean,
   locked: boolean,
 ): StyleProp<ViewStyle> {
@@ -26,10 +29,10 @@ export function rowCardStyle(
       backgroundColor: colors.surfaceContainer,
       borderColor: attention
         ? colors.vaultStatusRecovery
-        : used
+        : chosen
           ? colors.accent
           : colors.outlineVariant,
-      borderWidth: attention || used ? 2 : 1,
+      borderWidth: attention || chosen ? 2 : 1,
       opacity: locked ? 0.6 : 1,
     },
   ];
@@ -234,8 +237,7 @@ export function RowConfirm({
 const styles = StyleSheet.create({
   card: {
     borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
+    padding: CARD_PADDING,
   },
   dashed: { borderWidth: 1, borderStyle: "dashed" },
   place: {

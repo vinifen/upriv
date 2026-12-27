@@ -23,6 +23,7 @@ import {
 } from "../domain";
 import type { DataFolderService } from "../services";
 import type { StagedDataFolderDelete } from "./DataFolderDeleteContext";
+import type { NeutralEdit } from "./useFolderListEditor";
 import { useFolderStatuses } from "./useFolderStatuses";
 
 /** The status key of Default, which has no row path. No absolute path or URI starts with `:`. */
@@ -49,7 +50,8 @@ export interface DataFolderListDraft {
   reload: () => void;
   saved: DeviceGroups<DataFolderChoice>;
   draft: DeviceGroups<DataFolderChoice>;
-  setDraft: (groups: DeviceGroups<DataFolderChoice>, moveOnly?: boolean) => void;
+  /** `edit` names an edit that keeps the data folder in use, or the one picked for this session. */
+  setDraft: (groups: DeviceGroups<DataFolderChoice>, edit?: NeutralEdit) => void;
   openChoice: Choice<DataFolderChoice> | null;
   sessionOnly: boolean;
   /** Back to the list as loaded. */
@@ -260,9 +262,9 @@ export function useDataFolderList({
     reload: useCallback(() => setLoadRound((round) => round + 1), []),
     saved,
     draft,
-    setDraft: (groups, moving = false) => {
-      setMoveOnly(moving);
-      if (!moving) setPending(null);
+    setDraft: (groups, edit) => {
+      if (edit !== "name") setMoveOnly(edit === "order");
+      if (edit === undefined) setPending(null);
       setDraft(groups);
     },
     pending,

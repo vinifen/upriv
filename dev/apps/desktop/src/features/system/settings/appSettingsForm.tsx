@@ -610,6 +610,7 @@ export function AppSettingsBackupsSection({
   const list = useListOnScreen({
     list: "backup",
     groups: config.devices,
+    saved: saved.devices,
     policy: APP_BACKUP_LIST,
     here,
     vaultId: null,
@@ -645,6 +646,7 @@ export function AppSettingsBackupsSection({
         onReorder={list.preserveSession}
         onSession={list.selectSession}
         used={list.used}
+        leads={list.leads}
         pickFolder={pickFolder}
         onChange={(devices) => onChange({ devices })}
       />
@@ -679,6 +681,7 @@ export function AppSettingsUnlockedFoldersSection({
   const list = useListOnScreen({
     list: "unlocked",
     groups: config.devices,
+    saved: saved.devices,
     policy: APP_UNLOCKED_LIST,
     here,
     vaultId: null,
@@ -767,6 +770,7 @@ export function AppSettingsUnlockedFoldersSection({
           onReorder={list.preserveSession}
           onSession={list.selectSession}
           used={list.used}
+          leads={list.leads}
           usedBadge="next_unlock"
           pickFolder={pickFolder}
           onChange={(devices) => onChange({ devices })}

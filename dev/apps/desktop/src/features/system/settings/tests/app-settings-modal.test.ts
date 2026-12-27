@@ -101,8 +101,9 @@ describe("AppSettingsModal", () => {
       press("modal.app_settings.section.backups");
       await screen.findByText("USB");
       session.mockClear();
-      fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
-      fireEvent.click(screen.getByText("folder_list.action.move_up"));
+      fireEvent.keyDown(screen.getAllByRole("button", { name: "action.drag_reorder" })[1], {
+        key: "ArrowUp",
+      });
       expect(
         screen
           .getByText("folder_list.choice.default_path")
@@ -122,6 +123,41 @@ describe("AppSettingsModal", () => {
       press("modal.settings.save_confirm_action");
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       expect(replaceSettings).toHaveBeenCalledOnce();
+      expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
+        choice: "default_path",
+        path: null,
+        order: [1, "default_path"],
+      });
+    } finally {
+      delete settings.backups.devices[id];
+    }
+  });
+
+  it("keeps the active path for this session when the row that moved is renamed too", async () => {
+    const id = "a".repeat(32);
+    settings.backups.devices[id] = {
+      system: "linux",
+      order: ["default_path", 1],
+      next_number: 2,
+      rows: [{ number: 1, path: "/media/usb", name: "USB" }],
+    };
+    try {
+      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [], keptFolders: [] });
+      const onClose = vi.fn();
+      render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
+      await act(async () => undefined);
+      press("modal.app_settings.section.backups");
+      await screen.findByText("USB");
+      session.mockClear();
+      fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
+      fireEvent.click(screen.getByText("folder_list.action.edit"));
+      fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1" } });
+      fireEvent.change(screen.getByLabelText("folder_list.field.name"), {
+        target: { value: "Red drive" },
+      });
+      press("modal.settings.save");
+      press("modal.settings.save_confirm_action");
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
         choice: "default_path",
         path: null,

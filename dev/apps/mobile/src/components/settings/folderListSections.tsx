@@ -128,6 +128,7 @@ export function AppUnlockedFoldersSection({
   const list = useListOnScreen({
     list: "unlocked",
     groups: config.devices,
+    saved: saved.devices,
     policy: APP_UNLOCKED_LIST,
     here,
     vaultId: null,
@@ -183,6 +184,7 @@ export function AppUnlockedFoldersSection({
           onReorder={list.preserveSession}
           onSession={list.selectSession}
           used={list.used}
+          leads={list.leads}
           usedBadge="next_unlock"
           pickFolder={pickFolder}
           onChange={(devices) => onChange({ devices })}
@@ -208,6 +210,7 @@ export function AppBackupsSection({
   const list = useListOnScreen({
     list: "backup",
     groups: config.devices,
+    saved: saved.devices,
     policy: APP_BACKUP_LIST,
     here,
     vaultId: null,
@@ -239,6 +242,7 @@ export function AppBackupsSection({
         onReorder={list.preserveSession}
         onSession={list.selectSession}
         used={list.used}
+        leads={list.leads}
         pickFolder={pickFolder}
         onChange={(devices) => onChange({ devices })}
       />
@@ -279,6 +283,7 @@ export function VaultUnlockedFolderSection({
   const list = useListOnScreen({
     list: "unlocked",
     groups: config.devices,
+    saved,
     policy: VAULT_UNLOCKED_LIST,
     here,
     vaultId,
@@ -356,6 +361,7 @@ export function VaultUnlockedFolderSection({
           onReorder={list.preserveSession}
           onSession={list.selectSession}
           used={plaintext ? list.used : null}
+          leads={plaintext ? list.leads : null}
           usedBadge="next_unlock"
           markUnsaved={vaultId !== null}
           rowInUse={rowInUse}
@@ -400,6 +406,7 @@ export function VaultBackupFolderField({
   const list = useListOnScreen({
     list: "backup",
     groups: devices,
+    saved,
     policy: VAULT_BACKUP_LIST,
     here,
     vaultId,
@@ -440,6 +447,7 @@ export function VaultBackupFolderField({
         onReorder={list.preserveSession}
         onSession={list.selectSession}
         used={list.used}
+        leads={list.leads}
         markUnsaved={vaultId !== null}
         pickFolder={pickFolder}
         onChange={onChange}

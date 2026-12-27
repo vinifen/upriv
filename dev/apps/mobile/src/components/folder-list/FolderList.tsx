@@ -9,7 +9,13 @@ import {
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
-import { useDeviceRegistry, useFolderListEditor, type FolderListCard } from "@upriv/shared/react";
+import {
+  useDeviceRegistry,
+  useFolderListEditor,
+  type FolderListCard,
+  type FolderPosition,
+  type NeutralEdit,
+} from "@upriv/shared/react";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -18,11 +24,13 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { ConfirmFolder } from "./ConfirmFolder";
 import { DeviceHeading } from "./DeviceName";
+import { FolderGrip, GRIP_ROOM, GripRoom, useRowDrag } from "./FolderGrip";
 import { OtherDevices } from "./OtherDevices";
 import {
+  CARD_PADDING,
   ListBadge,
+  MARK_ROOM,
   PlaceMark,
-  ROW_INSET,
   RowConfirm,
   RowMenu,
   RowText,
@@ -30,7 +38,7 @@ import {
   rowCardStyle,
 } from "./parts";
 import { problemKey } from "./problems";
-import { RowEditor } from "./RowEditor";
+import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
 /** A choice that is not a folder the person added. */
@@ -70,8 +78,10 @@ export interface FolderListProps<F extends string> {
    * (a Retry), so the card that wears attention holds what clears it.
    */
   firstFooter?: ReactNode;
-  /** The choice Upriv uses: it wears a badge. */
+  /** The saved choice Upriv uses now: it wears a badge. */
   used?: Choice<F> | null;
+  /** The choice the draft leads to once saved, which wears the accent border; `used` when not given. */
+  leads?: Choice<F> | null;
   /** What that badge says. */
   usedBadge?: "in_use" | "next_unlock";
   /** A row whose removal asks first, and the question. */
@@ -115,7 +125,8 @@ export interface FolderListProps<F extends string> {
   pickFolder: (initial?: string) => Promise<string | null>;
   /** A picked folder that is a fixed choice's own folder puts that choice first. */
   pickedChoice?: (picked: string) => F | null;
-  onChange: (groups: DeviceGroups<F>, moving?: boolean) => void;
+  /** `edit` names an edit that leaves the folder of this session as it is. */
+  onChange: (groups: DeviceGroups<F>, edit?: NeutralEdit) => void;
 }
 
 /** Opens the storage picker on `initial`, then hands the folder picked to `apply`. */
@@ -124,9 +135,11 @@ type Pick = (apply: (picked: string) => void, initial?: string) => void;
 /**
  * The phone's group of one list, as the order Upriv follows (desktop
  * `FolderList` parity): it uses the first folder that works, from the top
- * down. Each choice shows its place, and Use always puts it first. Its ⋯
- * menu moves it, and edits or removes a row, whose editor and the question
- * of its removal open under it. Add folder sits above the list, since a
+ * down. Each choice shows its place, and Use always puts it first. Its grip
+ * drags it to another place, and Edit in its ⋯ menu opens its fields under
+ * it: its place, and a row's name and folder. The menu also removes a row,
+ * and the question it may ask opens there. A card that moves stays on
+ * screen. Add folder sits above the list, since a
  * picked folder goes first. A choice the list does not hold yet waits below
  * it. This phone's folders are picked, never typed. With another device in
  * the list, this device's group shows under This device with its name, and
@@ -191,28 +204,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     });
   };
 
-  const moveItems = (card: FolderListCard<F>): DropdownMenuItem[] => {
-    if (card.first && card.last) return [];
-    const items: DropdownMenuItem[] = [];
-    items.push({
-      id: "up",
-      label: t("folder_list.action.move_up"),
-      icon: "arrow-up",
-      disabled: locked || card.blocked !== null || card.first,
-      description: card.blocked ?? undefined,
-      onSelect: () => editor.move(card.choice, -1),
-    });
-    items.push({
-      id: "down",
-      label: t("folder_list.action.move_down"),
-      icon: "arrow-down",
-      disabled: locked || card.blocked !== null || card.last,
-      description: card.blocked ?? undefined,
-      onSelect: () => editor.move(card.choice, 1),
-    });
-    return items;
-  };
-
+  const drag = useRowDrag();
   const rowItems = (card: FolderListCard<F>, row: FolderRow): DropdownMenuItem[] => {
     const { held, blocked } = card;
     const location = reveal.locate(row.path);
@@ -236,7 +228,6 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
             },
           ]
         : []),
-      ...moveItems(card),
       {
         id: "remove",
         label: t("folder_list.action.remove"),
@@ -250,7 +241,18 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
   };
 
   const fixedItems = (card: FolderListCard<F>): DropdownMenuItem[] => [
-    ...moveItems(card),
+    ...(editor.count > 1
+      ? [
+          {
+            id: "edit",
+            label: t("folder_list.action.edit"),
+            icon: "pencil" as const,
+            disabled: locked,
+            checked: editor.isEditing(card.choice),
+            onSelect: () => editor.toggleEdit(card.choice),
+          },
+        ]
+      : []),
     ...(card.choice === policy.optional
       ? [
           {
@@ -314,11 +316,13 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
               <RemovedRow
                 key={card.choice}
                 row={card.row}
+                count={editor.count}
                 locked={locked}
                 onUndo={editor.restore}
               />
             ) : (
               <ChoiceCard
+                drag={drag}
                 key={card.choice}
                 card={card}
                 option={fixed.find((option) => option.choice === card.choice) ?? null}
@@ -334,7 +338,8 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
       ) : null}
       {unlisted ? (
         <View style={[looseCardStyle(colors), styles.unlisted]}>
-          <View style={styles.choice}>
+          <View style={styles.top}>
+            <GripRoom count={editor.count} />
             <PlaceMark place={null} />
             <RowText
               title={unlisted.title}
@@ -370,10 +375,13 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 /** A saved row the draft took off the list: Save drops it, Undo keeps it. */
 function RemovedRow({
   row,
+  count,
   locked,
   onUndo,
 }: {
   row: FolderRow;
+  /** How many choices have a place: with one, no card has a grip. */
+  count: number;
   locked: boolean;
   onUndo: (row: FolderRow) => void;
 }) {
@@ -382,6 +390,7 @@ function RemovedRow({
   return (
     <View style={looseCardStyle(colors)}>
       <View style={styles.top}>
+        <GripRoom count={count} />
         <View style={[styles.choice, styles.fill, styles.dimmed]}>
           <PlaceMark place={null} />
           <RowText
@@ -405,6 +414,7 @@ function RemovedRow({
 
 /** One choice of the order: what it is, how its folder is, and what it can do. */
 function ChoiceCard<F extends string>({
+  drag,
   card,
   option,
   items,
@@ -413,6 +423,7 @@ function ChoiceCard<F extends string>({
   pick,
   list,
 }: {
+  drag: ReturnType<typeof useRowDrag>;
   card: FolderListCard<F>;
   /** What the list's caller says of a fixed choice. */
   option: FixedChoiceOption<F> | null;
@@ -425,11 +436,13 @@ function ChoiceCard<F extends string>({
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const { choice, row, problem } = card;
+  const position = drag.position(card.place, editor.count, (by) => editor.move(choice, by));
+  const inset = { paddingLeft: MARK_ROOM + (editor.count > 1 ? GRIP_ROOM : 0) };
   const { firstFooter, renderChoicePanel, usedBadge = "in_use" } = list;
   const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
   const shown = row ? shownPath(row.path) : null;
-  const used = list.used === choice;
-  const selected = (list.pendingSession ?? list.used) === choice;
+  const used = list.used === choice && !card.newFolder;
+  const selected = (list.pendingSession ?? list.leads ?? list.used) === choice;
   const sessionHint =
     selected && !card.first && (list.pendingSession === choice || list.sessionOnly)
       ? t("folder_list.session_only")
@@ -442,7 +455,10 @@ function ChoiceCard<F extends string>({
       icon: "star",
       label: t("folder_list.action.use_always"),
       disabled: !card.canLead,
-      onSelect: () => editor.lead(choice),
+      onSelect: () => {
+        drag.follow(1);
+        editor.lead(choice);
+      },
     });
   const { onSession } = list;
   const target = selected ? editor.cards.find((item) => item.first) : card;
@@ -470,8 +486,16 @@ function ChoiceCard<F extends string>({
   const label = select ? `${selectLabel}: ${title}` : undefined;
   const attention = problem !== null || (card.first && list.firstAttention === true);
   return (
-    <View style={rowCardStyle(colors, selected, attention, locked)}>
+    <View
+      ref={drag.row(card.place)}
+      collapsable={false}
+      style={[
+        rowCardStyle(colors, selected, attention, locked),
+        drag.target === card.place && { borderColor: colors.accent, borderWidth: 2 },
+      ]}
+    >
       <View style={styles.top}>
+        <FolderGrip drag={drag} position={position} disabled={locked || card.blocked !== null} />
         <Pressable
           style={[styles.choice, styles.fill]}
           disabled={!select}
@@ -526,13 +550,14 @@ function ChoiceCard<F extends string>({
       </View>
       {row && !problem && (card.startsOver || list.folderGone?.(row.path)) ? (
         <StartOver
+          inset={inset}
           marked={card.startsOver}
           locked={locked || card.blocked !== null}
           onMark={(marked) => editor.setStartOver(row, marked)}
         />
       ) : null}
       {card.first && firstFooter && !problem ? (
-        <View style={[styles.inset, styles.firstFooter]}>{firstFooter}</View>
+        <View style={[inset, styles.firstFooter]}>{firstFooter}</View>
       ) : null}
       {footer ? <View style={styles.choiceFooter}>{footer}</View> : null}
       {row && !locked && !card.held && card.blocked === null ? (
@@ -545,13 +570,18 @@ function ChoiceCard<F extends string>({
       ) : null}
       {row ? (
         <RowPanels
+          position={position}
           row={row}
           held={card.held}
           question={list.confirmRemove?.(row) ?? ""}
           editor={editor}
           pick={pick}
         />
-      ) : null}
+      ) : (
+        <Collapse open={editor.isEditing(choice) && position.count > 1}>
+          <PositionEditor position={position} />
+        </Collapse>
+      )}
       {renderChoicePanel ? (
         <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
       ) : null}
@@ -561,10 +591,12 @@ function ChoiceCard<F extends string>({
 
 /** What the folder Upriv made there being gone leaves to do: start over, once Save says so. */
 function StartOver({
+  inset,
   marked,
   locked,
   onMark,
 }: {
+  inset: { paddingLeft: number };
   marked: boolean;
   locked: boolean;
   onMark: (marked: boolean) => void;
@@ -572,7 +604,7 @@ function StartOver({
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   return (
-    <View style={[styles.inset, styles.firstFooter]}>
+    <View style={[inset, styles.firstFooter]}>
       <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
         {t(marked ? "folder_list.row.start_over_marked" : "folder_list.row.start_over")}
       </Text>
@@ -591,12 +623,14 @@ function StartOver({
 /** The panels of a row's own, under it: the question of its removal, and its fields. */
 function RowPanels<F extends string>({
   row,
+  position,
   held,
   question,
   editor,
   pick,
 }: {
   row: FolderRow;
+  position: FolderPosition;
   held: boolean;
   question: string;
   editor: ReturnType<typeof useFolderListEditor<F>>;
@@ -606,28 +640,25 @@ function RowPanels<F extends string>({
   return (
     <>
       <Collapse open={editor.isAsking(row.number)}>
-        <View style={styles.inset}>
-          <RowConfirm
-            question={question}
-            confirmLabel={t("folder_list.action.remove")}
-            onConfirm={() => editor.remove(row)}
-            onCancel={editor.cancelRemove}
-          />
-        </View>
+        <RowConfirm
+          question={question}
+          confirmLabel={t("folder_list.action.remove")}
+          onConfirm={() => editor.remove(row)}
+          onCancel={editor.cancelRemove}
+        />
       </Collapse>
       <Collapse open={editor.isEditing(row.number)}>
-        <View style={styles.inset}>
-          <RowEditor
-            name={row.name}
-            onName={(name) => editor.rename(row, name)}
-            folder={{
-              kind: "picked",
-              path: row.path,
-              held: held ? t("folder_list.row.in_use") : null,
-              onPick: () => pick((picked) => editor.setPath(row, picked)),
-            }}
-          />
-        </View>
+        <RowEditor
+          position={position}
+          name={row.name}
+          onName={(name) => editor.rename(row, name)}
+          folder={{
+            kind: "picked",
+            path: row.path,
+            held: held ? t("folder_list.row.in_use") : null,
+            onPick: () => pick((picked) => editor.setPath(row, picked)),
+          }}
+        />
       </Collapse>
     </>
   );
@@ -635,14 +666,13 @@ function RowPanels<F extends string>({
 
 const styles = StyleSheet.create({
   list: { gap: spacing.md },
-  choices: { gap: spacing.sm },
-  top: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  choice: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
+  choices: { gap: 6 },
+  top: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  choice: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   fill: { flex: 1 },
   dimmed: { opacity: 0.6 },
   unlisted: { gap: spacing.sm },
-  inset: { paddingLeft: ROW_INSET },
-  firstFooter: { paddingTop: spacing.md, gap: spacing.sm },
-  choiceFooter: { paddingTop: spacing.md },
+  firstFooter: { paddingTop: CARD_PADDING, gap: spacing.sm },
+  choiceFooter: { paddingTop: CARD_PADDING },
   end: { alignSelf: "flex-end" },
 });

@@ -53,8 +53,14 @@ export interface UseFolderListEditorOptions<F extends string> {
   /** The list's own panel opens, so the caller's closes. */
   onPanelOpen?: () => void;
   onReorder?: (next: DeviceGroups<F>, restored: boolean) => void;
-  onChange: (groups: DeviceGroups<F>, moving?: boolean) => void;
+  onChange: (groups: DeviceGroups<F>, edit?: NeutralEdit) => void;
 }
+
+/**
+ * An edit that leaves the folder of this session as it is: a new order, or a
+ * row's name.
+ */
+export type NeutralEdit = "order" | "name";
 
 /** One choice of this device, as its card shows it. */
 export interface FolderListCard<F extends string> {
@@ -71,6 +77,8 @@ export interface FolderListCard<F extends string> {
   problem: RowProblem | null;
   /** The choice has unsaved fields or a different position. */
   unsaved: boolean;
+  /** The row's folder is not the saved one: nothing uses it before Save. */
+  newFolder: boolean;
   held: boolean;
   blocked: string | null;
   /** Save lets Upriv make a new folder in the row's. */
@@ -80,10 +88,10 @@ export interface FolderListCard<F extends string> {
   canSelect: boolean;
 }
 
-/** The list's own panel in a row's card: its fields, or the question of its removal. */
-interface RowPanel {
+/** The list's own panel in a choice's card: its fields, or the question of a row's removal. */
+interface CardPanel<F extends string> {
   kind: "edit" | "remove";
-  number: number;
+  choice: Choice<F>;
 }
 
 /**
@@ -114,7 +122,7 @@ export function useFolderListEditor<F extends string>({
       session.stage(policy.kind, undefined);
     update(next);
   };
-  const [panel, setPanel] = useState<RowPanel | null>(null);
+  const [panel, setPanel] = useState<CardPanel<F> | null>(null);
   const hereId = here?.id ?? null;
   const savedHere = hereId ? saved[hereId] : undefined;
   const group = here ? groupHere(groups, here, policy) : null;
@@ -144,6 +152,9 @@ export function useFolderListEditor<F extends string>({
         last: place === order.length,
         problem: row && !removed ? (problems.get(row.number) ?? null) : null,
         unsaved: place !== null && (edited || savedOrder[place - 1] !== choice),
+        newFolder:
+          row !== null &&
+          row.path.trim() !== savedHere?.rows.find((old) => old.number === row.number)?.path.trim(),
         held: row !== null && (rowInUse?.(row) ?? false),
         blocked,
         startsOver: row !== null && (group?.start_over?.includes(row.number) ?? false),
@@ -153,14 +164,14 @@ export function useFolderListEditor<F extends string>({
     },
   );
 
-  const openPanel = (next: RowPanel) => {
+  const openPanel = (next: CardPanel<F>) => {
     setPanel(next);
     onPanelOpen?.();
   };
-  const isOpen = (kind: RowPanel["kind"], number: number) =>
-    panel?.kind === kind && panel.number === number;
-  const closePanelOf = (number: number) =>
-    setPanel((current) => (current?.number === number ? null : current));
+  const isOpen = (kind: CardPanel<F>["kind"], choice: Choice<F>) =>
+    panel?.kind === kind && panel.choice === choice;
+  const closePanelOf = (choice: Choice<F>) =>
+    setPanel((current) => (current?.choice === choice ? null : current));
 
   const remove = (row: FolderRow) => {
     if (!hereId) return;
@@ -170,15 +181,17 @@ export function useFolderListEditor<F extends string>({
 
   return {
     cards,
+    /** How many choices have a place in the order. */
+    count: order.length,
     /** The list's optional fixed choice while it is not in the order. */
     unlisted: unlistedChoice(order, policy),
     /** Another device has a group in the list, saved or in the draft. */
     showDevices: hasOtherDevices({ ...saved, ...groups }, hereId),
-    isEditing: (number: number) => isOpen("edit", number),
-    isAsking: (number: number) => isOpen("remove", number),
-    toggleEdit: (number: number) => {
-      if (isOpen("edit", number)) setPanel(null);
-      else openPanel({ kind: "edit", number });
+    isEditing: (choice: Choice<F>) => isOpen("edit", choice),
+    isAsking: (choice: Choice<F>) => isOpen("remove", choice),
+    toggleEdit: (choice: Choice<F>) => {
+      if (isOpen("edit", choice)) setPanel(null);
+      else openPanel({ kind: "edit", choice });
     },
     cancelRemove: () => setPanel(null),
     /** A new row, first in the order. `edit` opens its fields. */
@@ -186,26 +199,27 @@ export function useFolderListEditor<F extends string>({
       if (!here || locked) return;
       const added = addRow(groups, here, policy, path);
       onChange(added.groups);
-      if (edit) openPanel({ kind: "edit", number: added.number });
+      if (edit) openPanel({ kind: "edit", choice: added.number });
     },
     /** Use always. */
     lead: (choice: Choice<F>) => {
       if (here && !locked) onChange(putFirst(groups, here, choice, policy));
     },
-    move: (choice: Choice<F>, by: -1 | 1) => {
+    move: (choice: Choice<F>, by: number) => {
       if (!here || locked) return;
       const next = moveChoice(groups, here, choice, by, policy);
-      if (!onReorder) return update(next, true);
+      if (next === groups) return;
+      if (!onReorder) return update(next, "order");
       const moved = orderHere(next, hereId, policy);
       onReorder(
         next,
         moved.length === savedOrder.length && moved.every((c, i) => c === savedOrder[i]),
       );
-      update(next);
+      update(next, "order");
     },
     /** Remove from the list, asking first when the caller has a question for the row. */
     requestRemove: (row: FolderRow) => {
-      if (confirmRemove?.(row)) openPanel({ kind: "remove", number: row.number });
+      if (confirmRemove?.(row)) openPanel({ kind: "remove", choice: row.number });
       else remove(row);
     },
     remove,
@@ -213,7 +227,7 @@ export function useFolderListEditor<F extends string>({
       if (hereId) onChange(restoreRow(groups, saved, hereId, row.number, policy));
     },
     rename: (row: FolderRow, name: string) => {
-      if (hereId) onChange(updateRow(groups, hereId, row.number, { name }, policy));
+      if (hereId) update(updateRow(groups, hereId, row.number, { name }, policy), "name");
     },
     setPath: (row: FolderRow, path: string) => {
       if (hereId) onChange(updateRow(groups, hereId, row.number, { path }, policy));
@@ -225,7 +239,9 @@ export function useFolderListEditor<F extends string>({
       if (here && !locked) onChange(addOptional(groups, here, policy));
     },
     unlist: () => {
-      if (here && !locked) onChange(removeOptional(groups, here, policy));
+      if (!here || locked || policy.optional === undefined) return;
+      closePanelOf(policy.optional);
+      onChange(removeOptional(groups, here, policy));
     },
   };
 }

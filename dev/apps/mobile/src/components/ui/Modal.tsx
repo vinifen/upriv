@@ -6,7 +6,6 @@ import {
   Modal as RnModal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -28,8 +27,9 @@ import { MODAL_MAX_HEIGHT_RATIO, modalShadow, radii, spacing } from "@/theme/tok
 import { useTranslation } from "@/i18n";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import { DropdownOverlayProvider } from "./DropdownOverlayHost";
-import { settledHeight } from "./settledHeight";
+import { RevealScrollView } from "./RevealScrollView";
 import { ScrimDismiss } from "./ScrimDismiss";
+import { settledHeight } from "./settledHeight";
 
 /** Tailwind-equivalent widths used by desktop `panelClassName`. */
 export type ModalPanelClassName = "max-w-md" | "max-w-lg" | "max-w-2xl" | "max-w-3xl" | "max-w-5xl";
@@ -216,7 +216,7 @@ export function Modal({
   };
 
   const body = bodyScroll ? (
-    <ScrollView
+    <RevealScrollView
       style={[styles.bodyScroll, hasFooter ? dialogScrollStyle : styles.bodyScrollShrink]}
       contentContainerStyle={styles.body}
       onContentSizeChange={(_w, h) => {
@@ -230,7 +230,7 @@ export function Modal({
       nestedScrollEnabled
     >
       {children}
-    </ScrollView>
+    </RevealScrollView>
   ) : (
     <View style={[styles.bodyScroll, styles.body, styles.bodyOwned]}>{children}</View>
   );

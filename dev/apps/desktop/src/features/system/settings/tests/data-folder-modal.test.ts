@@ -252,15 +252,12 @@ describe("the ⋯ menu of a data folder", () => {
       SELECT,
       "folder_list.action.edit",
       "action.open_folder",
-      "folder_list.action.move_up",
       EXPORT,
     ];
     expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
-    // The last choice has nowhere to go down.
     expect(entries()).toEqual([
       ...inSight,
-      "folder_list.action.move_down",
       "folder_list.action.copy_path",
       "folder_list.action.remove",
       "modal.data_folder_delete.action",
@@ -270,14 +267,10 @@ describe("the ⋯ menu of a data folder", () => {
   it("shows Export copy on Default, and its delete under More options", async () => {
     show(controls());
     await openChoiceMenu(0);
-    const inSight = ["folder_list.action.move_down", EXPORT];
+    const inSight = ["folder_list.action.edit", EXPORT];
     expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
-    expect(entries()).toEqual([
-      ...inSight,
-      "folder_list.action.move_up",
-      "modal.data_folder_delete.action",
-    ]);
+    expect(entries()).toEqual([...inSight, "modal.data_folder_delete.action"]);
   });
 });
 
@@ -596,11 +589,35 @@ describe("DataFolderModal apply", () => {
       ended: [],
     });
     show(controls());
-    await openChoiceMenu(1);
-    fireEvent.click(menuItem("folder_list.action.move_up"));
+    await screen.findByText(ROW_TITLE);
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
+    );
+    fireEvent.keyDown(screen.getAllByRole("button", { name: "action.drag_reorder" })[1], {
+      key: "ArrowUp",
+    });
     await act(async () => footerButton("action.apply")!.click());
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ open: "default" }));
     expect(adoptDataFolder).not.toHaveBeenCalled();
+  });
+
+  it("keeps the data folder in use when the row that moved is renamed too", async () => {
+    apply.mockResolvedValueOnce({
+      rootPath: "/app",
+      source: "default",
+      switched: false,
+      firstAway: null,
+      ended: [],
+    });
+    show(controls());
+    await openChoiceMenu(1);
+    fireEvent.click(menuItem("folder_list.action.edit"));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("folder_list.field.name"), {
+      target: { value: "Red drive" },
+    });
+    await act(async () => footerButton("action.apply")!.click());
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ open: "default" }));
   });
 
   it.each([true, false])(

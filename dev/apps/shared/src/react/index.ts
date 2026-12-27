@@ -45,6 +45,7 @@ export { useFolderStatuses } from "./useFolderStatuses";
 export {
   useFolderListEditor,
   type FolderListCard,
+  type NeutralEdit,
   type UseFolderListEditorOptions,
 } from "./useFolderListEditor";
 export {
@@ -248,3 +249,9 @@ export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep
 export { useBackupScopeOptions } from "./useBackupPreview";
 
 export { FolderSessionDraft, useFolderSessionDraft } from "./useFolderSessionDraft";
+export {
+  useFolderDrag,
+  useFolderPosition,
+  type DragPane,
+  type FolderPosition,
+} from "./useFolderDrag";

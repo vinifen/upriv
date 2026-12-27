@@ -559,8 +559,8 @@ export function DataFolderListSection({
         confirmRemove={confirmRemove}
         pickFolder={pickFolder}
         pickedChoice={(picked) => (isAndroidDocumentsDefaultGrant(picked) ? "default" : null)}
-        onChange={(groups, moving) => {
-          list.setDraft(groups, moving);
+        onChange={(groups, edit) => {
+          list.setDraft(groups, edit);
           onEdit?.();
         }}
       />

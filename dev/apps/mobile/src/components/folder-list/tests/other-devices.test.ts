@@ -2,6 +2,7 @@ import { createElement, useState, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { APP_UNLOCKED_LIST, type AppUnlockedChoice, type DeviceGroups } from "@upriv/shared";
+import { useFolderDrag, type FolderPosition } from "@upriv/shared/react";
 import { OtherDevices } from "../OtherDevices";
 
 vi.mock("react-native", () => ({
@@ -18,13 +19,24 @@ vi.mock("@/components/ui", () => ({
   Toast: "toast",
 }));
 vi.mock("../parts", () => ({
+  CARD_PADDING: 10,
   ListBadge: "badge",
   ListOverline: "overline",
   PlaceMark: "place",
   RowMenu: "menu",
   RowText: "row-text",
 }));
-vi.mock("../RowEditor", () => ({ RowEditor: "editor" }));
+vi.mock("../RowEditor", () => ({ PositionEditor: "position-editor", RowEditor: "editor" }));
+vi.mock("../FolderGrip", () => ({
+  FolderGrip: "grip",
+  GripRoom: "grip-room",
+  useRowDrag: () =>
+    useFolderDrag(
+      () => undefined,
+      () => undefined,
+      () => ({ measure: () => undefined, scrollBy: () => undefined }),
+    ),
+}));
 vi.mock("../DeviceName", () => ({ DeviceNameInput: "name-input" }));
 vi.mock("../shownPath", () => ({ shownPath: (path: string) => path }));
 vi.mock("@/lib/plainClipboard", () => ({ copyPlainText: vi.fn() }));
@@ -89,4 +101,18 @@ it("puts back a choice taken off another device's list", () => {
   act(() => (button("folder_list.action.add_choice")?.props as { onPress(): void }).onPress());
   expect(titles()).toEqual(["Drive", beside]);
   expect(all("row-text")[1]?.props.description).toBeUndefined();
+});
+
+it("moves a fixed choice to the place typed in its editor", () => {
+  act(() => {
+    tree = create(createElement(Harness));
+  });
+  act(() => (all("pressable")[0]?.props as { onPress(): void }).onPress());
+  const beside = "folder_list.choice.beside_data_folder";
+  expect(all("position-editor")).toHaveLength(0);
+  choose(beside, "edit");
+  const { position } = all("position-editor")[0]?.props as { position: FolderPosition };
+  expect(position).toMatchObject({ place: 2, count: 2 });
+  act(() => position.move(1));
+  expect(titles()).toEqual([beside, "Drive"]);
 });

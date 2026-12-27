@@ -209,20 +209,22 @@ export function updateRow<F extends string>(
   }));
 }
 
-/** Move a choice of a device one place up (`-1`) or down (`1`). */
+/** Move a choice of a device by a signed offset, preserving the order of its neighbors. */
 export function moveChoice<F extends string>(
   groups: DeviceGroups<F>,
   device: HereDevice,
   choice: Choice<F>,
-  delta: -1 | 1,
+  delta: number,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
   const group = groupHere(groups, device, policy);
   const from = group.order.indexOf(choice);
   const to = from + delta;
-  if (from < 0 || to < 0 || to >= group.order.length) return groups;
+  if (!Number.isInteger(delta) || !delta || from < 0 || to < 0 || to >= group.order.length)
+    return groups;
   const order = [...group.order];
-  [order[from], order[to]] = [order[to], order[from]];
+  order.splice(from, 1);
+  order.splice(to, 0, choice);
   return withGroup(groups, device.id, { ...group, order }, policy);
 }
 

@@ -48,6 +48,7 @@ const rpc = vi.hoisted(() => ({
   rpcAppSettingsGet: vi.fn(),
   rpcDeviceRename: vi.fn(),
   rpcFolderPathPreview: vi.fn(),
+  rpcFolderSession: vi.fn(),
   rpcAppSettingsSave: vi.fn(),
   rpcDataFolderApply: vi.fn(),
   rpcDataFolderBackupTrees: vi.fn(),

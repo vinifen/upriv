@@ -1,4 +1,4 @@
-import { usePathPreview } from "@upriv/shared/react";
+import { useFolderPosition, type FolderPosition, usePathPreview } from "@upriv/shared/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { accountMarker, type DeviceSystem, ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
@@ -7,8 +7,57 @@ import { Button } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 
+/** A choice's place in the order, as a number the person types. */
+export function PositionField({
+  position,
+  focus = false,
+  className = "grid gap-1.5",
+}: {
+  position: FolderPosition;
+  /** The field is the only one of its panel: it takes the focus as the panel opens. */
+  focus?: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const field = useFolderPosition(position);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focus) ref.current?.focus({ preventScroll: true });
+  }, [focus]);
+  return (
+    <label className={[className, "text-xs font-medium text-on-surface-variant"].join(" ")}>
+      {t("folder_list.field.position")}
+      <input
+        ref={ref}
+        type="number"
+        min={1}
+        max={position.count}
+        value={field.value}
+        // The next digit replaces the place instead of joining it.
+        onFocus={(event) => event.target.select()}
+        onChange={(event) => field.change(event.target.value)}
+        onBlur={field.onBlur}
+        className={[settingsControlClass, "tabular-nums"].join(" ")}
+      />
+    </label>
+  );
+}
+
+/** The editor of a fixed choice: its place is all the person changes. */
+export function PositionEditor({ position }: { position: FolderPosition }) {
+  return (
+    <div className="mt-2.5 border-t border-outline-variant pt-2.5">
+      <PositionField
+        position={position}
+        focus
+        className="grid grid-cols-[auto_5rem] items-center justify-start gap-3"
+      />
+    </div>
+  );
+}
+
 /**
- * A row's name and path, edited in place under its text. The path is
+ * A row's name, place, and path, edited in place under its text. The path is
  * editable text kept as typed, beside Browse… when this device can pick
  * (`pickFolder`); a pick that fails says why under the path. Another
  * device's rows are text only. A path an open vault holds (`pathHeld`) is
@@ -17,6 +66,7 @@ import { desktopErrorI18nKey } from "@/lib/errorMessages";
  * Edit in the row's menu closes the fields again.
  */
 export function RowEditor({
+  position,
   name,
   path,
   system,
@@ -27,6 +77,7 @@ export function RowEditor({
   onName,
   onPath,
 }: {
+  position: FolderPosition;
   name: string;
   path: string;
   system?: DeviceSystem;
@@ -42,6 +93,14 @@ export function RowEditor({
   const { t } = useTranslation();
   const preview = usePathPreview(path, !!pickFolder);
   const stored = storedAs ?? preview?.stored;
+  const typed = path.trim();
+  /** What the field leaves out: how the path is saved, or where a saved `~` leads here. */
+  let note: string | null = null;
+  if (typed && preview && !stored) note = t("folder_list.preview_unavailable");
+  else if (stored && stored !== typed) note = t("folder_list.stored", { path: stored });
+  else if (preview?.resolved && preview.resolved !== typed) {
+    note = t("folder_list.resolved", { path: preview.resolved });
+  }
   /** Why the last pick failed; `null` once a pick answers. */
   const [pickError, setPickError] = useState<I18nKey | null>(null);
   const nameId = useId();
@@ -76,20 +135,25 @@ export function RowEditor({
   };
 
   return (
-    <div className="mt-3 grid gap-3 border-t border-outline-variant pt-3">
-      <div className="grid gap-1.5">
-        <label htmlFor={nameId} className="text-xs font-medium text-on-surface-variant">
-          {t("folder_list.field.name")}
-        </label>
-        <input
-          id={nameId}
-          type="text"
-          value={name}
-          maxLength={ROW_NAME_MAX_CHARS}
-          placeholder={t("folder_list.field.name_placeholder")}
-          onChange={(event) => onName(event.target.value)}
-          className={settingsControlClass}
-        />
+    <div className="mt-2.5 grid gap-3 border-t border-outline-variant pt-2.5">
+      <div className="flex gap-3">
+        <div className="grid min-w-0 flex-1 gap-1.5">
+          <label htmlFor={nameId} className="text-xs font-medium text-on-surface-variant">
+            {t("folder_list.field.name")}
+          </label>
+          <input
+            id={nameId}
+            type="text"
+            value={name}
+            maxLength={ROW_NAME_MAX_CHARS}
+            placeholder={t("folder_list.field.name_placeholder")}
+            onChange={(event) => onName(event.target.value)}
+            className={settingsControlClass}
+          />
+        </div>
+        {position.count > 1 ? (
+          <PositionField position={position} className="grid w-20 shrink-0 gap-1.5" />
+        ) : null}
       </div>
       <div className="grid gap-1.5">
         <label htmlFor={pathId} className="text-xs font-medium text-on-surface-variant">
@@ -120,14 +184,8 @@ export function RowEditor({
         {pathHeld ? (
           <p className="text-xs leading-relaxed text-on-surface-variant">{pathHeld}</p>
         ) : null}
+        {note ? <p className="break-all text-xs text-on-surface-variant">{note}</p> : null}
       </div>
-      <p className="text-xs text-on-surface-variant">
-        {t("folder_list.privacy")} {stored ? t("folder_list.stored", { path: stored }) : null}{" "}
-        {preview?.resolved && preview.resolved !== path.trim()
-          ? t("folder_list.resolved", { path: preview.resolved })
-          : null}
-        {preview && !preview.stored ? t("folder_list.preview_unavailable") : null}
-      </p>
     </div>
   );
 }

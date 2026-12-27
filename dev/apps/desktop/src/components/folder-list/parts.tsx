@@ -3,22 +3,28 @@ import { Icon } from "@/components/icons";
 import { Button, DropdownMenu, IconButton, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 
-/** A choice's card: the accent border while in use, the attention border while it misses a step. */
-export function rowCardClass(used: boolean, attention: boolean): string {
+/** A choice's card: the accent border while it is the one to use, the attention border while it misses a step. */
+export function rowCardClass(chosen: boolean, attention: boolean): string {
+  // The ring thickens the border and takes no room, so a marked card's text stays in line.
   const border = attention
-    ? "border-2 border-[var(--vault-status-recovery)]"
-    : used
-      ? "border-2 border-[var(--accent)]"
-      : "border border-outline-variant";
-  return ["rounded-xl bg-surface-container p-2.5 transition-colors sm:p-3", border].join(" ");
+    ? "border-[var(--vault-status-recovery)] ring-1 ring-[var(--vault-status-recovery)]"
+    : chosen
+      ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
+      : "border-outline-variant";
+  return [
+    "scroll-my-2 rounded-xl border bg-surface-container px-2.5 py-2 transition-colors",
+    border,
+  ].join(" ");
 }
 
 /** A card that is no part of the order: a row Save takes off, a choice not in the list. */
 export const LOOSE_CARD_CLASS =
-  "rounded-xl border border-dashed border-outline-variant bg-surface-container p-2.5 transition-colors sm:p-3";
+  "rounded-xl border border-dashed border-outline-variant bg-surface-container px-2.5 py-2 transition-colors";
 
-/** Where what belongs to a choice starts under it: past its place, under its text. */
-export const ROW_INSET_CLASS = "pl-[1.875rem] sm:pl-8";
+/** Where a line that belongs to a choice starts under it: under its text, past its place and grip. */
+export function rowInsetClass(count: number): string {
+  return count < 2 ? "pl-7" : "pl-12";
+}
 
 /** A choice's place in the order; an empty mark for one that has none. */
 export function PlaceMark({ place }: { place: number | null }) {
@@ -70,8 +76,8 @@ const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
 };
 
 /**
- * A word beside a choice's name: In use (the folder Upriv uses now), Next
- * unlock (the one the next unlock would use), Not saved (a row a save would
+ * A word beside a choice's name: In use (the saved folder Upriv uses now),
+ * Next unlock (the one the next unlock would use), Not saved (a row a save would
  * write: new, or with another name or path), or what Save does to it.
  */
 export function ListBadge({ kind }: { kind: BadgeKind }) {
@@ -183,7 +189,7 @@ export function RowConfirm({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-outline-variant pt-3">
+    <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-outline-variant pt-2.5">
       <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-on-surface" role="alert">
         {question}
       </p>

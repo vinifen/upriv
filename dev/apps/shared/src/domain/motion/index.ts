@@ -18,3 +18,4 @@ export {
   WHEEL_SCROLL_MS,
   VAULT_LIST_DRAG_THRESHOLD_PX,
 } from "./timings";
+export { edgeScrollBy } from "./edgeScroll";

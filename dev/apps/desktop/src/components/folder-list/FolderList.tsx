@@ -11,25 +11,32 @@ import {
   type LandsAt,
   type RowProblem,
 } from "@upriv/shared";
-import { useDeviceRegistry, useFolderListEditor, type FolderListCard } from "@upriv/shared/react";
+import {
+  useDeviceRegistry,
+  useFolderListEditor,
+  type FolderListCard,
+  type FolderPosition,
+  type NeutralEdit,
+} from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { useCopyPath } from "@/components/CopyPathButton";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, rowMenuEvents, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { DeviceHeading } from "./DeviceName";
+import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
 import {
   ListBadge,
   LOOSE_CARD_CLASS,
   PlaceMark,
-  ROW_INSET_CLASS,
   RowConfirm,
   RowMenu,
   RowText,
   rowCardClass,
+  rowInsetClass,
 } from "./parts";
 import { OtherDevices } from "./OtherDevices";
-import { RowEditor } from "./RowEditor";
+import { PositionEditor, RowEditor } from "./RowEditor";
 
 /** A choice that is not a folder the person added. */
 export interface FixedChoiceOption<F extends string> {
@@ -77,8 +84,10 @@ export interface FolderListProps<F extends string> {
    * gives none: its choices wear attention, and this line says why.
    */
   missing?: string | null;
-  /** The choice Upriv uses: it wears a badge. */
+  /** The saved choice Upriv uses now: it wears a badge. */
   used?: Choice<F> | null;
+  /** The choice the draft leads to once saved, which wears the accent border; `used` when not given. */
+  leads?: Choice<F> | null;
   /** What that badge says. */
   usedBadge?: "in_use" | "next_unlock";
   /** A row whose removal asks first, and the question. */
@@ -114,14 +123,15 @@ export interface FolderListProps<F extends string> {
   choiceActions?: (choice: Choice<F>) => DropdownMenuItem[];
   /** Choice currently showing the caller's inline panel under its card (`null` when none). */
   openChoicePanel?: Choice<F> | null;
-  /** Inline panel rendered inside a choice's card (under `ROW_INSET_CLASS` in a `Collapse`). */
+  /** Inline panel rendered inside a choice's card (in a `Collapse`). */
   renderChoicePanel?: (choice: Choice<F>) => ReactNode;
   /** Called when a row's own inline panel (Edit, or the question of its removal) opens. */
   onRowPanelOpen?: () => void;
   /** Where the folder picker starts. */
   pickStart?: string | null;
   pickFolder: (start: string | null) => Promise<string | null>;
-  onChange: (groups: DeviceGroups<F>, moving?: boolean) => void;
+  /** `edit` names an edit that leaves the folder of this session as it is. */
+  onChange: (groups: DeviceGroups<F>, edit?: NeutralEdit) => void;
 }
 
 const PROBLEM_KEYS: Record<RowProblem, I18nKey> = {
@@ -139,8 +149,10 @@ export function problemKey(problem: RowProblem): I18nKey {
 /**
  * The current device's group of one list, as the order Upriv follows: it
  * uses the first folder that works, from the top down. Each choice shows its
- * place, and Use always puts it first. Its ⋯ menu moves it, and edits or
- * removes a row, whose editor and the question of its removal open under it.
+ * place, and Use always puts it first. Its grip drags it to another place, and
+ * Edit in its ⋯ menu opens its fields under it: its place, and a row's name and
+ * path. The menu also removes a row, and the question it may ask opens there.
+ * A card moved by its grip or Use always stays on screen.
  * Add folder sits above the list, since a new folder goes first. A choice
  * the list does not hold yet waits below it. With another device in the
  * list, this device's group shows under This device with its name, and the
@@ -186,28 +198,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
   });
   const unlisted = fixed.find((option) => option.choice === editor.unlisted) ?? null;
 
-  const moveItems = (card: FolderListCard<F>): DropdownMenuItem[] => {
-    if (card.first && card.last) return [];
-    const items: DropdownMenuItem[] = [];
-    items.push({
-      id: "up",
-      label: t("folder_list.action.move_up"),
-      icon: <Icon name="arrow-up" size={16} />,
-      disabled: locked || card.blocked !== null || card.first,
-      description: card.blocked ?? undefined,
-      onSelect: () => editor.move(card.choice, -1),
-    });
-    items.push({
-      id: "down",
-      label: t("folder_list.action.move_down"),
-      icon: <Icon name="arrow-down" size={16} />,
-      disabled: locked || card.blocked !== null || card.last,
-      description: card.blocked ?? undefined,
-      onSelect: () => editor.move(card.choice, 1),
-    });
-    return items;
-  };
-
+  const drag = useRowDrag();
   const rowItems = (card: FolderListCard<F>, row: FolderRow): DropdownMenuItem[] => {
     const { held, blocked } = card;
     const location = reveal.locate(row.path);
@@ -231,7 +222,6 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
             },
           ]
         : []),
-      ...moveItems(card),
       ...(paths.copyable(row.path)
         ? [
             {
@@ -256,7 +246,18 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
   };
 
   const fixedItems = (card: FolderListCard<F>): DropdownMenuItem[] => [
-    ...moveItems(card),
+    ...(editor.count > 1
+      ? [
+          {
+            id: "edit",
+            label: t("folder_list.action.edit"),
+            icon: <Icon name="pencil" size={16} />,
+            disabled: locked,
+            checked: editor.isEditing(card.choice),
+            onSelect: () => editor.toggleEdit(card.choice),
+          },
+        ]
+      : []),
     ...(card.choice === policy.optional
       ? [
           {
@@ -310,17 +311,19 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
         </Button>
       </div>
       {editor.cards.length > 0 ? (
-        <ol aria-label={label} className="grid gap-2">
+        <ol aria-label={label} className="grid gap-1.5">
           {editor.cards.map((card) =>
             card.removed && card.row ? (
               <RemovedRow
                 key={card.choice}
                 row={card.row}
+                count={editor.count}
                 locked={locked}
                 onUndo={editor.restore}
               />
             ) : (
               <ChoiceCard
+                drag={drag}
                 key={card.choice}
                 card={card}
                 option={fixed.find((option) => option.choice === card.choice) ?? null}
@@ -336,7 +339,8 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
       {unlisted ? (
         <div className={missing ? rowCardClass(false, true) : LOOSE_CARD_CLASS}>
           <div className="flex items-center gap-2">
-            <div className="flex min-w-0 flex-1 gap-2.5 sm:gap-3">
+            <GripRoom count={editor.count} />
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <PlaceMark place={null} />
               <RowText
                 title={unlisted.title}
@@ -374,10 +378,13 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 /** A saved row the draft took off the list: Save drops it, Undo keeps it. */
 function RemovedRow({
   row,
+  count,
   locked,
   onUndo,
 }: {
   row: FolderRow;
+  /** How many choices have a place: with one, no card has a grip. */
+  count: number;
   locked: boolean;
   onUndo: (row: FolderRow) => void;
 }) {
@@ -385,7 +392,8 @@ function RemovedRow({
   return (
     <li className={LOOSE_CARD_CLASS}>
       <div className="flex items-center gap-2">
-        <div className="flex min-w-0 flex-1 gap-2.5 opacity-60 sm:gap-3">
+        <GripRoom count={count} />
+        <div className="flex min-w-0 flex-1 items-center gap-2 opacity-60">
           <PlaceMark place={null} />
           <RowText
             title={rowLabel(row, t)}
@@ -405,6 +413,7 @@ function RemovedRow({
 
 /** One choice of the order: what it is, how its folder is, and what it can do. */
 function ChoiceCard<F extends string>({
+  drag,
   card,
   option,
   items,
@@ -412,6 +421,7 @@ function ChoiceCard<F extends string>({
   editor,
   list,
 }: {
+  drag: ReturnType<typeof useRowDrag>;
   card: FolderListCard<F>;
   /** What the list's caller says of a fixed choice. */
   option: FixedChoiceOption<F> | null;
@@ -422,11 +432,13 @@ function ChoiceCard<F extends string>({
 }) {
   const { t } = useTranslation();
   const { choice, row, problem } = card;
+  const position = drag.position(card.place, editor.count, (by) => editor.move(choice, by));
+  const inset = rowInsetClass(editor.count);
   const { firstFooter, renderChoicePanel, usedBadge = "in_use", missing = null } = list;
   const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
   const shown = row ? folderShownName(row.path) : null;
-  const used = list.used === choice;
-  const selected = (list.pendingSession ?? list.used) === choice;
+  const used = list.used === choice && !card.newFolder;
+  const selected = (list.pendingSession ?? list.leads ?? list.used) === choice;
   const sessionHint =
     selected && !card.first && (list.pendingSession === choice || list.sessionOnly)
       ? t("folder_list.session_only")
@@ -439,7 +451,10 @@ function ChoiceCard<F extends string>({
       icon: <Icon name="star" size={16} />,
       label: t("folder_list.action.use_always"),
       disabled: !card.canLead,
-      onSelect: () => editor.lead(choice),
+      onSelect: () => {
+        drag.follow(1);
+        editor.lead(choice);
+      },
     });
   const { onSession } = list;
   const target = selected ? editor.cards.find((item) => item.first) : card;
@@ -468,8 +483,14 @@ function ChoiceCard<F extends string>({
   const attention =
     problem !== null || missing !== null || (card.first && list.firstAttention === true);
   return (
-    <li {...rowMenuEvents} className={rowCardClass(selected, attention)}>
+    <li
+      ref={drag.row(card.place)}
+      style={drag.target === card.place ? { outline: "2px solid var(--accent)" } : undefined}
+      {...rowMenuEvents}
+      className={rowCardClass(selected, attention)}
+    >
       <div className="flex items-center gap-2">
+        <FolderGrip drag={drag} position={position} disabled={locked || card.blocked !== null} />
         <button
           type="button"
           disabled={!select}
@@ -477,7 +498,7 @@ function ChoiceCard<F extends string>({
           aria-pressed={selected}
           aria-label={label}
           title={label}
-          className="flex min-w-0 flex-1 gap-2.5 text-left enabled:cursor-pointer sm:gap-3"
+          className="flex min-w-0 flex-1 items-center gap-2 text-left enabled:cursor-pointer"
         >
           <PlaceMark place={card.place} />
           <RowText
@@ -520,17 +541,19 @@ function ChoiceCard<F extends string>({
       </div>
       {row && !problem && (card.startsOver || list.folderGone?.(row.path)) ? (
         <StartOver
+          inset={inset}
           marked={card.startsOver}
           locked={locked || card.blocked !== null}
           onMark={(marked) => editor.setStartOver(row, marked)}
         />
       ) : null}
       {card.first && firstFooter && !problem ? (
-        <div className={[ROW_INSET_CLASS, "pt-3"].join(" ")}>{firstFooter}</div>
+        <div className={[inset, "pt-2.5"].join(" ")}>{firstFooter}</div>
       ) : null}
-      {footer ? <div className={[ROW_INSET_CLASS, "pt-3"].join(" ")}>{footer}</div> : null}
+      {footer ? <div className={[inset, "pt-2.5"].join(" ")}>{footer}</div> : null}
       {row ? (
         <RowPanels
+          position={position}
           row={row}
           here={list.here}
           held={card.held}
@@ -539,11 +562,13 @@ function ChoiceCard<F extends string>({
           pickStart={list.pickStart ?? null}
           pickFolder={list.pickFolder}
         />
-      ) : null}
-      {renderChoicePanel ? (
-        <Collapse open={list.openChoicePanel === choice}>
-          <div className={ROW_INSET_CLASS}>{renderChoicePanel(choice)}</div>
+      ) : (
+        <Collapse open={editor.isEditing(choice) && position.count > 1}>
+          <PositionEditor position={position} />
         </Collapse>
+      )}
+      {renderChoicePanel ? (
+        <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
       ) : null}
     </li>
   );
@@ -551,19 +576,19 @@ function ChoiceCard<F extends string>({
 
 /** What the folder Upriv made there being gone leaves to do: start over, once Save says so. */
 function StartOver({
+  inset,
   marked,
   locked,
   onMark,
 }: {
+  inset: string;
   marked: boolean;
   locked: boolean;
   onMark: (marked: boolean) => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div
-      className={[ROW_INSET_CLASS, "flex flex-wrap items-center justify-end gap-2 pt-2"].join(" ")}
-    >
+    <div className={[inset, "flex flex-wrap items-center justify-end gap-2 pt-2"].join(" ")}>
       <p
         className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-on-surface-variant"
         role="status"
@@ -586,6 +611,7 @@ function StartOver({
 function RowPanels<F extends string>({
   row,
   here,
+  position,
   held,
   question,
   editor,
@@ -594,6 +620,7 @@ function RowPanels<F extends string>({
 }: {
   row: FolderRow;
   here: HereDevice | null;
+  position: FolderPosition;
   held: boolean;
   question: string;
   editor: ReturnType<typeof useFolderListEditor<F>>;
@@ -604,28 +631,25 @@ function RowPanels<F extends string>({
   return (
     <>
       <Collapse open={editor.isAsking(row.number)}>
-        <div className={ROW_INSET_CLASS}>
-          <RowConfirm
-            question={question}
-            confirmLabel={t("folder_list.action.remove")}
-            onConfirm={() => editor.remove(row)}
-            onCancel={editor.cancelRemove}
-          />
-        </div>
+        <RowConfirm
+          question={question}
+          confirmLabel={t("folder_list.action.remove")}
+          onConfirm={() => editor.remove(row)}
+          onCancel={editor.cancelRemove}
+        />
       </Collapse>
       <Collapse open={editor.isEditing(row.number)}>
-        <div className={ROW_INSET_CLASS}>
-          <RowEditor
-            name={row.name}
-            path={row.path}
-            system={here?.system}
-            pickStart={row.path.trim() || pickStart}
-            pickFolder={pickFolder}
-            pathHeld={held ? t("folder_list.row.in_use") : null}
-            onName={(name) => editor.rename(row, name)}
-            onPath={(path) => editor.setPath(row, path)}
-          />
-        </div>
+        <RowEditor
+          position={position}
+          name={row.name}
+          path={row.path}
+          system={here?.system}
+          pickStart={row.path.trim() || pickStart}
+          pickFolder={pickFolder}
+          pathHeld={held ? t("folder_list.row.in_use") : null}
+          onName={(name) => editor.rename(row, name)}
+          onPath={(path) => editor.setPath(row, path)}
+        />
       </Collapse>
     </>
   );

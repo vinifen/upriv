@@ -1,5 +1,5 @@
-import { usePathPreview } from "@upriv/shared/react";
-import { StyleSheet, Text, View } from "react-native";
+import { useFolderPosition, type FolderPosition, usePathPreview } from "@upriv/shared/react";
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
 import { ThemedInput } from "@/components/settings/settingsFields";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
+import { CARD_PADDING } from "./parts";
 import { shownPath } from "./shownPath";
 
 /** How a row's folder changes: picked on this phone, typed for another device. */
@@ -27,8 +28,46 @@ export type RowFolderEdit =
       onPath: (path: string) => void;
     };
 
+/** A choice's place in the order, as a number the person types. */
+function PositionField({
+  position,
+  style,
+}: {
+  position: FolderPosition;
+  style: StyleProp<ViewStyle>;
+}) {
+  const { t } = useTranslation();
+  const { colors, typography } = useTheme();
+  const field = useFolderPosition(position);
+  return (
+    <View style={style}>
+      <Text style={[typography.caption, styles.label, { color: colors.onSurfaceVariant }]}>
+        {t("folder_list.field.position")}
+      </Text>
+      <ThemedInput
+        accessibilityLabel={t("folder_list.field.position")}
+        keyboardType="number-pad"
+        selectTextOnFocus
+        value={field.value}
+        onChangeText={field.change}
+        onBlur={field.onBlur}
+      />
+    </View>
+  );
+}
+
+/** The editor of a fixed choice: its place is all the person changes. */
+export function PositionEditor({ position }: { position: FolderPosition }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.editor, { borderTopColor: colors.outlineVariant }]}>
+      <PositionField position={position} style={styles.placeField} />
+    </View>
+  );
+}
+
 /**
- * A row's name and folder, edited in place under its text (desktop
+ * A row's name, place, and folder, edited in place under its text (desktop
  * `RowEditor` parity). This phone's folder is a storage-access grant, so it
  * is picked, never typed: its field shows the folder it holds, read-only
  * with its open button, and Choose folder beside it. Another device's folder
@@ -37,10 +76,12 @@ export type RowFolderEdit =
  * writes it; Edit in the row's menu closes the fields again.
  */
 export function RowEditor({
+  position,
   name,
   onName,
   folder,
 }: {
+  position: FolderPosition;
   name: string;
   onName: (name: string) => void;
   folder: RowFolderEdit;
@@ -53,17 +94,22 @@ export function RowEditor({
 
   return (
     <View style={[styles.editor, { borderTopColor: colors.outlineVariant }]}>
-      <View style={styles.field}>
-        <Text style={label}>{t("folder_list.field.name")}</Text>
-        <ThemedInput
-          value={name}
-          maxLength={ROW_NAME_MAX_CHARS}
-          placeholder={t("folder_list.field.name_placeholder")}
-          accessibilityLabel={t("folder_list.field.name")}
-          returnKeyType="done"
-          blurOnSubmit
-          onChangeText={onName}
-        />
+      <View style={styles.line}>
+        <View style={[styles.field, styles.fill]}>
+          <Text style={label}>{t("folder_list.field.name")}</Text>
+          <ThemedInput
+            value={name}
+            maxLength={ROW_NAME_MAX_CHARS}
+            placeholder={t("folder_list.field.name_placeholder")}
+            accessibilityLabel={t("folder_list.field.name")}
+            returnKeyType="done"
+            blurOnSubmit
+            onChangeText={onName}
+          />
+        </View>
+        {position.count > 1 ? (
+          <PositionField position={position} style={styles.placeField} />
+        ) : null}
       </View>
       <View style={styles.field}>
         <Text style={label}>{t("folder_list.field.path")}</Text>
@@ -103,22 +149,27 @@ export function RowEditor({
             )}
           </>
         )}
+        {stored && stored !== folder.path.trim() ? (
+          <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
+            {t("folder_list.stored", { path: stored })}
+          </Text>
+        ) : null}
       </View>
-      <Text style={label}>
-        {t("folder_list.privacy")} {stored ? t("folder_list.stored", { path: stored }) : null}
-      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   editor: {
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
+    marginTop: CARD_PADDING,
+    paddingTop: CARD_PADDING,
     borderTopWidth: StyleSheet.hairlineWidth,
     gap: spacing.md,
   },
+  line: { flexDirection: "row", gap: spacing.md },
+  fill: { flex: 1 },
   field: { gap: spacing.xs },
+  placeField: { width: 80, gap: spacing.xs },
   label: { fontWeight: "500" },
   start: { alignSelf: "flex-start" },
 });

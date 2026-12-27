@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -180,6 +180,26 @@ describe("FolderList", () => {
     expect(within(card("Data folder")).getByText("folder_list.badge.next_unlock")).toBeDefined();
   });
 
+  it("keeps the badge on the saved folder in use, never on a path just typed", () => {
+    render(createElement(Harness, { initial: HERE_ONLY, used: 1, leads: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+    const added = card("folder_list.row.unnamed 3");
+    fireEvent.change(within(added).getByLabelText("folder_list.field.path"), {
+      target: { value: "/media/new" },
+    });
+    expect(within(added).queryByText("folder_list.badge.in_use")).toBeNull();
+    expect(within(added).getByText("folder_list.badge.unsaved")).toBeDefined();
+    // Save leads to the new row, so it wears the accent border.
+    expect(added.classList.contains("border-[var(--accent)]")).toBe(true);
+    expect(within(card("First")).getByText("folder_list.badge.in_use")).toBeDefined();
+
+    choose("First", "folder_list.action.edit");
+    fireEvent.change(within(card("First")).getByLabelText("folder_list.field.path"), {
+      target: { value: "/media/other" },
+    });
+    expect(screen.queryByText("folder_list.badge.in_use")).toBeNull();
+  });
+
   it("opens the same path menu on right-click without selecting the row", () => {
     const onSession = vi.fn();
     render(createElement(Harness, { initial: HERE_ONLY, onSession }));
@@ -258,22 +278,149 @@ describe("FolderList", () => {
     expect(alwaysButton("Data folder").disabled).toBe(false);
   });
 
-  it("moves the default folder from its menu, which offers neither an edit nor a removal", () => {
+  it("moves the default folder with the grip keyboard controls", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
-    const menu = openMenu("Data folder");
-    expect(entries(menu)).toEqual([
-      "folder_list.action.use_always",
-      "folder_list.action.move_up",
-      "app.menu.more",
-    ]);
-    pressMoreOptions(menu);
-    expect(entries(menu)).toEqual([
-      "folder_list.action.use_always",
-      "folder_list.action.move_up",
-      "folder_list.action.move_down",
-    ]);
-    fireEvent.click(item(menu, "folder_list.action.move_up"));
+    fireEvent.keyDown(
+      within(card("Data folder")).getByRole("button", { name: "action.drag_reorder" }),
+      { key: "ArrowUp" },
+    );
     expect(order()).toEqual(["First", "Data folder", "Second"]);
+  });
+  it("inserts the first folder at the typed position and preserves the other choices", () => {
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    choose("First", "folder_list.action.edit");
+    fireEvent.change(within(card("First")).getByRole("spinbutton"), { target: { value: "3" } });
+    expect(order()).toEqual(["Second", "Data folder", "First"]);
+  });
+
+  it("moves a fixed choice to the place typed in its editor, which opens on that field", () => {
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    choose("Data folder", "folder_list.action.edit");
+    const field = () => within(card("Data folder")).getByRole<HTMLInputElement>("spinbutton");
+    expect(field()).toBe(document.activeElement);
+    expect(field().value).toBe("3");
+    fireEvent.change(field(), { target: { value: "1" } });
+    expect(order()).toEqual(["Data folder", "First", "Second"]);
+    expect(field()).toBe(document.activeElement);
+    choose("Data folder", "folder_list.action.edit");
+    expect(within(card("Data folder")).queryByLabelText("folder_list.field.name")).toBeNull();
+  });
+
+  it("has no place to change while the list holds one choice", () => {
+    render(createElement(Harness, { initial: {} }));
+    expect(screen.queryByRole("button", { name: "action.drag_reorder" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "action.row_options Data folder" })).toBeNull();
+  });
+
+  it("keeps a card moved by its grip or Use always on screen, and leaves the page alone for a Position", () => {
+    const seen: HTMLElement[] = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this);
+    };
+    try {
+      render(createElement(Harness, { initial: HERE_ONLY }));
+      choose("First", "folder_list.action.edit");
+      expect(seen).toEqual([]);
+      fireEvent.change(within(card("First")).getByRole("spinbutton"), { target: { value: "3" } });
+      expect(order()).toEqual(["Second", "Data folder", "First"]);
+      expect(seen).toEqual([]);
+      fireEvent.keyDown(
+        within(card("First")).getByRole("button", { name: "action.drag_reorder" }),
+        { key: "ArrowUp" },
+      );
+      expect(seen).toEqual([card("First")]);
+      choose("First", "folder_list.action.use_always");
+      expect(seen).toEqual([card("First"), card("First")]);
+      expect(order()).toEqual(["First", "Second", "Data folder"]);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("drops a dragged card on the closest one, also between two cards and after a scroll", () => {
+    let scrolled = 0;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    // Cards of 80, with 10 between them.
+    rect.mockImplementation(function (this: HTMLElement) {
+      const top = cards().indexOf(this) * 90 - scrolled;
+      return { top, bottom: top + 80 } as DOMRect;
+    });
+    const element = HTMLElement.prototype;
+    element.setPointerCapture = () => undefined;
+    element.hasPointerCapture = () => false;
+    /** Presses `label`'s grip, and lets go at `to`, with the page scrolled by `scroll` meanwhile. */
+    const drag = (label: string, to: number, scroll = 0) => {
+      const grip = within(card(label)).getByRole("button", { name: "action.drag_reorder" });
+      const at = (clientY: number) => ({ clientX: 0, clientY, button: 0, bubbles: true });
+      fireEvent(grip, new MouseEvent("pointerdown", at(0)));
+      fireEvent(grip, new MouseEvent("pointermove", at(40)));
+      scrolled = scroll;
+      fireEvent(grip, new MouseEvent("pointerup", at(to)));
+      scrolled = 0;
+    };
+    try {
+      render(createElement(Harness, { initial: HERE_ONLY }));
+      drag("First", 172);
+      expect(order()).toEqual(["Second", "First", "Data folder"]);
+      drag("Second", 500);
+      expect(order()).toEqual(["First", "Data folder", "Second"]);
+      drag("First", 40, 90);
+      expect(order()).toEqual(["Data folder", "First", "Second"]);
+    } finally {
+      rect.mockRestore();
+      Reflect.deleteProperty(element, "setPointerCapture");
+      Reflect.deleteProperty(element, "hasPointerCapture");
+    }
+  });
+
+  it("scrolls its pane while a card is dragged near an edge, as far as the list goes", () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => frames.push(run));
+    const cancelled = vi.fn();
+    vi.stubGlobal("cancelAnimationFrame", cancelled);
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const element = HTMLElement.prototype;
+    element.setPointerCapture = () => undefined;
+    element.hasPointerCapture = () => false;
+    try {
+      const { container } = render(createElement(Harness, { initial: HERE_ONLY }));
+      // A pane of 200 around cards of 100 each.
+      container.style.overflowY = "auto";
+      Object.defineProperty(container, "scrollHeight", { value: 1000 });
+      Object.defineProperty(container, "clientHeight", { value: 200 });
+      rect.mockImplementation(function (this: HTMLElement) {
+        if (this === container) return { top: 0, bottom: 200 } as DOMRect;
+        const top = cards().indexOf(this) * 100 - container.scrollTop;
+        return { top, bottom: top + 100 } as DOMRect;
+      });
+      const run = (count: number) => {
+        for (let i = 0; i < count; i++) act(() => frames.pop()?.());
+      };
+      const grip = within(card("First")).getByRole("button", { name: "action.drag_reorder" });
+      const pointer = (type: string, clientY: number) =>
+        fireEvent(grip, new MouseEvent(type, { clientY, button: 0, bubbles: true }));
+
+      pointer("pointerdown", 50);
+      pointer("pointermove", 100);
+      run(3);
+      expect(container.scrollTop).toBe(0);
+      pointer("pointermove", 200);
+      run(1);
+      const first = container.scrollTop;
+      expect(first).toBeGreaterThan(0);
+      run(200);
+      expect(container.scrollTop).toBeGreaterThanOrEqual(100);
+      // The list ends at 300: the pane has nothing of it left to show.
+      expect(container.scrollTop).toBeLessThan(100 + first);
+      pointer("pointerup", 200);
+      expect(order()).toEqual(["Second", "Data folder", "First"]);
+      expect(cancelled).toHaveBeenCalled();
+    } finally {
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(element, "setPointerCapture");
+      Reflect.deleteProperty(element, "hasPointerCapture");
+    }
   });
 
   it("edits, moves, and removes from a row's menu", () => {
@@ -306,22 +453,14 @@ describe("FolderList", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     const menu = openMenu("First");
     // A folder of this computer opens in its file manager.
-    const inSight = [
-      "folder_list.action.edit",
-      "action.open_folder",
-      "folder_list.action.move_down",
-    ];
+    const inSight = ["folder_list.action.edit", "action.open_folder"];
     expect(entries(menu)).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions(menu);
     expect(entries(menu)).toEqual([
       ...inSight,
-      "folder_list.action.move_up",
       "folder_list.action.copy_path",
       "folder_list.action.remove",
     ]);
-    // The first choice has nowhere to go up.
-    expect(item(menu, "folder_list.action.move_up").disabled).toBe(true);
-    expect(item(menu, "folder_list.action.move_down").disabled).toBe(false);
   });
 
   it("keeps each edit in the draft as typed, and Edit again closes the fields", async () => {
@@ -390,11 +529,12 @@ describe("FolderList", () => {
       within(card(label)).queryByText("folder_list.badge.unsaved") !== null;
     expect(badge("First") || badge("Second")).toBe(false);
 
-    choose("Second", "folder_list.action.move_up");
+    choose("Second", "folder_list.action.edit");
+    fireEvent.change(within(card("Second")).getByRole("spinbutton"), { target: { value: "1" } });
     expect(badge("First")).toBe(true);
     expect(badge("Second")).toBe(true);
     expect(badge("Data folder")).toBe(false);
-    choose("Second", "folder_list.action.move_down");
+    fireEvent.change(within(card("Second")).getByRole("spinbutton"), { target: { value: "2" } });
     expect(badge("First") || badge("Second")).toBe(false);
 
     choose("First", "folder_list.action.edit");
@@ -541,7 +681,9 @@ describe("OtherDevices", () => {
     ]);
     // Only the device itself says what it uses.
     expect(others.queryByRole("button", { name: /use_always/ })).toBeNull();
-    choose("folder_list.choice.default_path", "folder_list.action.move_up");
+    fireEvent.keyDown(others.getAllByRole("button", { name: "action.drag_reorder" })[1], {
+      key: "ArrowUp",
+    });
     expect(others.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
     expect(theirs()).toEqual([
       expect.stringContaining("folder_list.choice.default_path"),
@@ -561,8 +703,6 @@ describe("OtherDevices", () => {
     pressMoreOptions(drive);
     expect(entries(drive)).toEqual([
       "folder_list.action.edit",
-      "folder_list.action.move_down",
-      "folder_list.action.move_up",
       "folder_list.action.copy_path",
       "folder_list.action.remove",
     ]);
@@ -771,6 +911,7 @@ describe("RowEditor privacy", () => {
   it("never opens another device's media marker", () => {
     render(
       createElement(RowEditor, {
+        position: { place: 1, count: 1, move: vi.fn() },
         name: "",
         path: "/media/~/Drive",
         onPath: vi.fn(),
@@ -778,6 +919,35 @@ describe("RowEditor privacy", () => {
       }),
     );
     expect(screen.queryByRole("button", { name: "action.open_folder" })).toBeNull();
+  });
+
+  it.each([
+    ["how a path is saved", "/home/me/Up", "~/Up", "/home/me/Up", "folder_list.stored"],
+    ["where a saved path leads here", "~/Up", "~/Up", "/home/me/Up", "folder_list.resolved"],
+    ["that no path can be saved", "/x", null, null, "folder_list.preview_unavailable"],
+    ["nothing when the field says it all", "/mnt/Up", "/mnt/Up", "/mnt/Up", null],
+  ])("says under the folder %s", async (_, path, stored, resolved, note) => {
+    const previewPath = vi.fn(async () => ({ stored, resolved }));
+    render(
+      createElement(DeviceNamesProvider, {
+        names: {},
+        service: { load: vi.fn(), save: vi.fn(), previewPath },
+        children: createElement(RowEditor, {
+          position: { place: 1, count: 1, move: vi.fn() },
+          name: "",
+          path,
+          system: "linux",
+          pickFolder: vi.fn(),
+          onPath: vi.fn(),
+          onName: vi.fn(),
+        }),
+      }),
+    );
+    await act(async () => {
+      await previewPath.mock.results[0]?.value;
+    });
+    const shown = screen.queryAllByText(/^folder_list\.(stored|resolved|preview_unavailable)/);
+    expect(shown.map((line) => line.textContent?.split(" ")[0])).toEqual(note ? [note] : []);
   });
 
   it("uses the resolved picker start and refuses a literal media marker", async () => {
@@ -794,6 +964,7 @@ describe("RowEditor privacy", () => {
           previewPath: async () => ({ stored: path, resolved }),
         },
         children: createElement(RowEditor, {
+          position: { place: 1, count: 1, move: vi.fn() },
           name: "",
           path,
           system: "linux",

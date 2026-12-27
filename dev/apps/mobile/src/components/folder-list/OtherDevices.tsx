@@ -39,18 +39,19 @@ import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 import { DeviceNameInput } from "./DeviceName";
-import { ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
+import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
+import { CARD_PADDING, ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
 import { problemKey } from "./problems";
-import { RowEditor } from "./RowEditor";
+import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
 /**
  * The other devices of a list, one collapsed card each, named by the device
  * and the first choice of its order (desktop `OtherDevices` parity). The
  * card's ⋯ menu renames the device in place and removes it. Opened, a device
- * shows its choices in the order it tries them, each with its ⋯ menu: moves,
- * Copy path for a computer's folder, and text edits checked against that
- * device's own system. A choice its list leaves out waits below them, with
+ * shows its choices in the order it tries them, each with its grip and its ⋯
+ * menu: Edit (its place, and a row's name and path as text, checked against
+ * that device's own system), and Copy path for a computer's folder. A choice its list leaves out waits below them, with
  * Add to the list. A removed row, and a removed device, stay marked until
  * Save, with Undo; Remove device takes only this list's setting for it, and
  * that device keeps working with the list's own order.
@@ -191,7 +192,7 @@ function OtherDevice<F extends string>({
   const deviceRegistry = useDeviceRegistry();
   const { colors, typography } = useTheme();
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Choice<F> | null>(null);
   const device = { id, system: group.system, kind: policy.kind };
   const rename = useDeviceEditor(device);
   const phone = isPhoneSystem(group.system);
@@ -228,49 +229,34 @@ function OtherDevice<F extends string>({
     },
   ];
 
-  const moveItems = (choice: Choice<F>): DropdownMenuItem[] =>
-    group.order.length < 2
-      ? []
-      : [
-          {
-            id: "up",
-            label: t("folder_list.action.move_up"),
-            icon: "arrow-up",
-            disabled: group.order[0] === choice,
-            onSelect: () => onChange(moveChoice(groups, device, choice, -1, policy)),
-          },
-          {
-            id: "down",
-            label: t("folder_list.action.move_down"),
-            icon: "arrow-down",
-            disabled: group.order[group.order.length - 1] === choice,
-            onSelect: () => onChange(moveChoice(groups, device, choice, 1, policy)),
-          },
-        ];
-
+  const drag = useRowDrag();
+  const count = group.order.length;
+  const editItem = (choice: Choice<F>): DropdownMenuItem => ({
+    id: "edit",
+    label: t("folder_list.action.edit"),
+    icon: "pencil",
+    checked: editing === choice,
+    onSelect: () => setEditing(editing === choice ? null : choice),
+  });
   const fixedItems = (choice: Choice<F>): DropdownMenuItem[] => [
-    ...moveItems(choice),
+    ...(count > 1 ? [editItem(choice)] : []),
     ...(choice === policy.optional
       ? [
           {
             id: "stop_using",
             label: t("folder_list.action.stop_using"),
             icon: "remove" as const,
-            onSelect: () => onChange(removeOptional(groups, device, policy)),
+            onSelect: () => {
+              if (editing === choice) setEditing(null);
+              onChange(removeOptional(groups, device, policy));
+            },
           },
         ]
       : []),
   ];
 
   const rowItems = (row: FolderRow): DropdownMenuItem[] => [
-    {
-      id: "edit",
-      label: t("folder_list.action.edit"),
-      icon: "pencil",
-      checked: editing === row.number,
-      onSelect: () => setEditing(editing === row.number ? null : row.number),
-    },
-    ...moveItems(row.number),
+    editItem(row.number),
     // A phone's folder is a storage-access address no app can use as text.
     ...(!phone && row.path.trim()
       ? [
@@ -350,6 +336,9 @@ function OtherDevice<F extends string>({
             <View style={styles.rows}>
               {visible.map(({ choice, row, removed }) => {
                 const place = removed ? null : group.order.indexOf(choice) + 1;
+                const position = drag.position(place, count, (by) =>
+                  onChange(moveChoice(groups, device, choice, by, policy)),
+                );
                 const badge =
                   markUnsaved &&
                   place !== null &&
@@ -362,16 +351,24 @@ function OtherDevice<F extends string>({
                   const items = fixedItems(choice);
                   return (
                     <View
+                      ref={drag.row(place)}
+                      collapsable={false}
                       key={choice}
                       style={[
+                        drag.target === place && { borderWidth: 2, borderColor: colors.accent },
                         styles.row,
-                        styles.top,
                         { backgroundColor: colors.surfaceContainerHigh },
                       ]}
                     >
-                      <PlaceMark place={place} />
-                      <RowText title={title} badges={badge} />
-                      {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
+                      <View style={styles.top}>
+                        <FolderGrip drag={drag} position={position} />
+                        <PlaceMark place={place} />
+                        <RowText title={title} badges={badge} />
+                        {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
+                      </View>
+                      <Collapse open={editing === choice && count > 1}>
+                        <PositionEditor position={position} />
+                      </Collapse>
                     </View>
                   );
                 }
@@ -387,6 +384,7 @@ function OtherDevice<F extends string>({
                         { borderColor: colors.outlineVariant },
                       ]}
                     >
+                      <GripRoom count={count} />
                       <PlaceMark place={place} />
                       <RowText
                         title={rowLabel(row, t)}
@@ -407,14 +405,18 @@ function OtherDevice<F extends string>({
                 const shown = shownPath(row.path);
                 return (
                   <View
+                    ref={drag.row(place)}
+                    collapsable={false}
                     key={row.number}
                     style={[
+                      drag.target === place && { borderWidth: 2, borderColor: colors.accent },
                       styles.row,
                       { backgroundColor: colors.surfaceContainerHigh },
                       problem ? { borderWidth: 2, borderColor: colors.vaultStatusRecovery } : null,
                     ]}
                   >
                     <View style={styles.top}>
+                      <FolderGrip drag={drag} position={position} />
                       <PlaceMark place={place} />
                       <RowText
                         title={rowName}
@@ -443,6 +445,7 @@ function OtherDevice<F extends string>({
                     </View>
                     <Collapse open={editing === row.number}>
                       <RowEditor
+                        position={position}
                         name={row.name}
                         onName={(value) =>
                           onChange(updateRow(groups, id, row.number, { name: value }, policy))
@@ -485,6 +488,7 @@ function OtherDevice<F extends string>({
               ]}
             >
               <View style={styles.top}>
+                <GripRoom count={count} />
                 <PlaceMark place={null} />
                 <RowText
                   title={fixedChoiceLabel(unlisted, t)}
@@ -561,9 +565,9 @@ const styles = StyleSheet.create({
   },
   rows: { gap: spacing.sm, paddingBottom: spacing.sm },
   empty: { paddingBottom: spacing.sm },
-  // A row card inside the device's card (desktop `p-2.5`).
-  row: { borderRadius: radii.sm, padding: 10 },
-  top: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  // A row card inside the device's card.
+  row: { borderRadius: radii.sm, padding: CARD_PADDING },
+  top: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   unlisted: { gap: spacing.sm, marginBottom: spacing.sm },
   end: { alignSelf: "flex-end" },
   footer: {

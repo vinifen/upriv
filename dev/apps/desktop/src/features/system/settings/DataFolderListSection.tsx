@@ -627,8 +627,8 @@ export function DataFolderListSection({
         onRowPanelOpen={() => setOpenPanel(null)}
         pickStart={pickStart}
         pickFolder={pickFolder}
-        onChange={(groups, moving) => {
-          list.setDraft(groups, moving);
+        onChange={(groups, edit) => {
+          list.setDraft(groups, edit);
           onEdit?.();
         }}
       />

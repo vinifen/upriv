@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View, type ScrollView } from "react-native";
 import {
   importCopiesFolder,
   NO_VAULT_GROUPS,
@@ -24,6 +24,7 @@ import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { Button, FooterNotice, Modal, ModalFooterActions, ModalFooterNav } from "@/components/ui";
+import { RevealScrollView } from "@/components/ui/RevealScrollView";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
 import { CreateVaultStepNav } from "./CreateVaultStepNav";
 import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps";
@@ -281,7 +282,7 @@ export function CreateVaultModal({
           goToStep(step);
         }}
       />
-      <ScrollView
+      <RevealScrollView
         // Each step starts at its top.
         key={currentStep}
         ref={paneRef}
@@ -317,7 +318,7 @@ export function CreateVaultModal({
             ...stepFocus,
           })}
         </View>
-      </ScrollView>
+      </RevealScrollView>
     </Modal>
   );
 }

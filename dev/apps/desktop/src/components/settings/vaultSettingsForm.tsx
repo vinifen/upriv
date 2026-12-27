@@ -493,6 +493,7 @@ export function VaultSettingsUnlockedFolderSection({
   const list = useListOnScreen({
     list: "unlocked",
     groups: config.devices,
+    saved: saved.devices,
     policy: VAULT_UNLOCKED_LIST,
     here,
     vaultId,
@@ -599,6 +600,7 @@ export function VaultSettingsUnlockedFolderSection({
           onReorder={list.preserveSession}
           onSession={list.selectSession}
           used={plaintext || folderWanted ? list.used : null}
+          leads={plaintext || folderWanted ? list.leads : null}
           usedBadge="next_unlock"
           rowInUse={rowInUse}
           // A vault being created has nothing saved yet.
@@ -765,6 +767,7 @@ export function VaultSettingsBackupSection({
   const list = useListOnScreen({
     list: "backup",
     groups: config.devices,
+    saved,
     policy: VAULT_BACKUP_LIST,
     here,
     vaultId,
@@ -889,6 +892,7 @@ export function VaultSettingsBackupSection({
           onReorder={list.preserveSession}
           onSession={list.selectSession}
           used={list.used}
+          leads={list.leads}
           markUnsaved={vaultId !== null}
           pickFolder={pickFolder}
           onChange={(devices) => onChange({ devices })}
