@@ -1062,7 +1062,7 @@ fn close_vault_inner(
     // there is no store to seal into.
     if hurried() && anchor.ensure(true).is_ok() {
         if let Some(plain) = session.plain.as_mut() {
-            super::plain::drop_files_before_seal(vault_id, plain);
+            super::plain::drop_files_before_seal(plain);
         }
     }
     let store = anchor.store();

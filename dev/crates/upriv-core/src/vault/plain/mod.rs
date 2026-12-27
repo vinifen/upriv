@@ -829,11 +829,11 @@ pub(crate) fn resume_after_failed_close(vault_dir: &Path, vault_id: &str) {
 }
 
 /// The marker in the folder, when it proves the folder is this session's.
-fn session_marker(vault_id: &str, plain: &PlainSession) -> Option<Marker> {
+fn session_marker(plain: &PlainSession) -> Option<Marker> {
     marker::read(&plain.folder)
         .ok()
         .flatten()
-        .filter(|marker| marker.written_by(vault_id, &plain.token))
+        .filter(|marker| marker.written_by(&plain.token))
 }
 
 /// Close now, before the seal: remove the files, so the system drops what it
@@ -841,8 +841,8 @@ fn session_marker(vault_id: &str, plain: &PlainSession) -> Option<Marker> {
 /// keeps every saved file. Nothing is recorded as synced afterwards, so if the
 /// seal fails the session goes back and the next pass fills the folder again.
 /// A folder the marker does not prove is left to [`clear_folder`].
-pub(crate) fn drop_files_before_seal(vault_id: &str, plain: &mut PlainSession) {
-    if session_marker(vault_id, plain).is_none() {
+pub(crate) fn drop_files_before_seal(plain: &mut PlainSession) {
+    if session_marker(plain).is_none() {
         return;
     }
     let mut skip = vec![MARKER_NAME];
@@ -923,7 +923,7 @@ fn clear_folder(
     // Windows keeps the name of a folder on some drives while it is open.
     plain.anchor = None;
     let folder = plain.folder.as_path();
-    let marker = session_marker(vault_id, &plain);
+    let marker = session_marker(&plain);
     let proven = marker.is_some();
     let mut choose = |rel: &str, stamp: &DiskStamp| {
         let known = saved_or_ours(&plain, rel, stamp);

@@ -530,11 +530,7 @@ fn list_item_from_entry(
     let plain_records = if session == Some("open") {
         Vec::new()
     } else {
-        plain::plain_record_views(
-            root,
-            &entry.id,
-            records.get(&entry.id).cloned().unwrap_or_default(),
-        )
+        plain::plain_record_views(root, records.get(&entry.id).cloned().unwrap_or_default())
     };
     let plain_leftover = plain_records
         .iter()

@@ -68,6 +68,14 @@ pub struct RuntimeVaultEntry {
     pub unreadable_plain: Vec<Value>,
 }
 
+impl RuntimeState {
+    /// True while a record names the plain-text folder of the session `token`.
+    pub(crate) fn records_plain(&self, token: &str) -> bool {
+        let mut records = self.vaults.values().flat_map(|entry| &entry.plain);
+        records.any(|record| record.token == token)
+    }
+}
+
 impl RuntimeVaultEntry {
     fn with_session(session: RecordedSession) -> Self {
         Self {
@@ -841,23 +849,25 @@ pub(crate) fn add_plain_record(
 }
 
 /// Record a plaintext folder found on disk without a record, for a vault
-/// that is not open. Its entry is made when missing.
+/// that is not open. Its entry is made when missing. False, and nothing
+/// changes, when a vault already has that folder on record.
 pub(crate) fn adopt_plain_record(
     root: &DataFolder,
     vault_id: &str,
     record: PlainRecord,
-) -> Result<()> {
+) -> Result<bool> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
+        if state.records_plain(&record.token) {
+            return Ok(false);
+        }
         let entry = state
             .vaults
             .entry(vault_id.to_string())
             .or_insert_with(|| RuntimeVaultEntry::with_session(RecordedSession::Closed));
-        if entry.plain.iter().any(|item| item.token == record.token) {
-            return Ok(());
-        }
         entry.plain.push(record);
-        save_runtime_state(root, &state)
+        save_runtime_state(root, &state)?;
+        Ok(true)
     })
 }
 
@@ -1057,19 +1067,27 @@ pub(crate) fn forget_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
     })
 }
 
-/// Carry every record of the vault `from` over to `to`: its folder took that
-/// id outside Upriv. An id that already has records keeps its own.
+/// Carry the entry of the vault `from` over to `to`, the id its folder took:
+/// how its last session ended, its mount, and the readable files it left. The
+/// readable files on record under `to`, of a vault that is gone from the data
+/// folder, stay on record there too. After an error both entries are as they
+/// were.
 pub(crate) fn move_vault_records(root: &DataFolder, from: &str, to: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
-        if state.vaults.contains_key(to) {
-            return Ok(());
-        }
-        let Some(entry) = state.vaults.remove(from) else {
+        let prior = state.clone();
+        let Some(mut entry) = state.vaults.remove(from) else {
             return Ok(());
         };
+        if let Some(there) = state.vaults.remove(to) {
+            entry.plain.extend(there.plain);
+            entry.unreadable_plain.extend(there.unreadable_plain);
+        }
         state.vaults.insert(to.to_string(), entry);
-        save_runtime_state(root, &state)
+        save_runtime_state(root, &state).inspect_err(|_| {
+            // A write whose flush failed is in place: the entries go back.
+            let _ = save_runtime_state(root, &prior);
+        })
     })
 }
 

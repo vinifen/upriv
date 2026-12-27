@@ -89,18 +89,13 @@ pub struct PlainRecordView {
 }
 
 /// The state of `record` here: a time-limited look at its folder.
-fn record_state(root: &DataFolder, vault_id: &str, record: &PlainRecord) -> PlainRecordState {
-    inspect_record(root, vault_id, record, marker::read)
+fn record_state(root: &DataFolder, record: &PlainRecord) -> PlainRecordState {
+    inspect_record(root, record, marker::read)
 }
 
 type MarkerReader = fn(&Path) -> std::io::Result<Option<marker::Marker>>;
 
-fn inspect_record(
-    root: &DataFolder,
-    vault_id: &str,
-    record: &PlainRecord,
-    read: MarkerReader,
-) -> PlainRecordState {
+fn inspect_record(root: &DataFolder, record: &PlainRecord, read: MarkerReader) -> PlainRecordState {
     if !record.reachable_here() {
         return PlainRecordState::Elsewhere;
     }
@@ -110,22 +105,18 @@ fn inspect_record(
     let Some(container) = folder.parent().map(Path::to_path_buf) else {
         return PlainRecordState::Away;
     };
-    let vault_id = vault_id.to_string();
     let record = record.clone();
     let key = container.clone();
     // Every vault's folder sits in one `upriv-unlocked`.
     let kind = CheckKind::of(
         "plain_record",
-        format!(
-            "{folder:?} {vault_id} {} {}",
-            record.token, record.unlocked_id
-        ),
+        format!("{folder:?} {} {}", record.token, record.unlocked_id),
     );
     within_limit(
         &key,
         kind,
         FOLDER_STATUS_CHECK_LIMIT,
-        move || match check_marker_with(&folder, &vault_id, &record.token, read) {
+        move || match check_marker_with(&folder, &record.token, read) {
             MarkerCheck::Ours(_) => PlainRecordState::Leftover,
             MarkerCheck::Unknown => PlainRecordState::Away,
             MarkerCheck::TooNew => PlainRecordState::TooNew,
@@ -145,7 +136,7 @@ fn settled_record(
     let Some(record) = runtime_state::reachable_plain_record(root, vault_id)? else {
         return Ok(None);
     };
-    match record_state(root, vault_id, &record) {
+    match record_state(root, &record) {
         PlainRecordState::Gone => {
             runtime_state::remove_plain_record(root, vault_id, &record.token)?;
             Ok(None)
@@ -186,7 +177,7 @@ pub fn plain_leftover(root: &DataFolder, vault_id: &str) -> Result<Option<PlainL
         files: 0,
         bytes: 0,
     };
-    if let Some(marker) = verified_marker(&folder, vault_id, &record.token) {
+    if let Some(marker) = verified_marker(&folder, &record.token) {
         leftover.found = true;
         let mut skip = marker.trusted_helpers();
         skip.push(MARKER_NAME);
@@ -247,21 +238,20 @@ pub(crate) fn ensure_no_leftover(root: &DataFolder, vault_id: &str) -> Result<()
 pub(crate) fn holds_leftover(root: &DataFolder, vault_id: &str) -> bool {
     matches!(
         runtime_state::reachable_plain_record(root, vault_id),
-        Ok(Some(record)) if record_state(root, vault_id, &record) == PlainRecordState::Leftover
+        Ok(Some(record)) if record_state(root, &record) == PlainRecordState::Leftover
     )
 }
 
-/// `records` of `vault_id` but those proven gone, for the vault list. Reads
+/// A vault's `records` but those proven gone, for the vault list. Reads
 /// only; another device's record is not looked at.
 pub(crate) fn plain_record_views(
     root: &DataFolder,
-    vault_id: &str,
     records: Vec<PlainRecord>,
 ) -> Vec<PlainRecordView> {
     records
         .into_iter()
         .filter_map(|record| {
-            let state = record_state(root, vault_id, &record);
+            let state = record_state(root, &record);
             (state != PlainRecordState::Gone).then(|| PlainRecordView {
                 device: record.device.clone(),
                 system: record.system,
@@ -437,7 +427,7 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
             for record in &entry.plain {
                 if record.reachable_here() {
                     has_reachable_record = true;
-                    match inspect_record(root, &vault_id, record, marker::read_quiet) {
+                    match inspect_record(root, record, marker::read_quiet) {
                         PlainRecordState::Leftover => {
                             if let Some(folder) = record.folder(root) {
                                 plan.to_wipe.push(PlainWipeTarget {
@@ -489,12 +479,11 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
                     let followed_folder = if device.id.is_some() {
                         record.folder(root).filter(|folder| {
                             let probe = folder.clone();
-                            let id = vault_id.clone();
                             let token = record.token.clone();
-                            let kind = CheckKind::of("plain_follow", format!("{id} {token}"));
+                            let kind = CheckKind::of("plain_follow", token.clone());
                             within_limit(folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
                                 matches!(
-                                    check_marker_with(&probe, &id, &token, marker::read_quiet),
+                                    check_marker_with(&probe, &token, marker::read_quiet),
                                     MarkerCheck::Ours(_)
                                 )
                             })
@@ -536,6 +525,9 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
                         dest::Destination::new(root, place, &config.vault.display_name);
                     let scan = orphan_at(root, &destination, &vault_id, marker::read_quiet);
                     match scan {
+                        // Another vault's, on record: planned with that one.
+                        OrphanScan::Found { token, .. }
+                            if state.is_some_and(|state| state.records_plain(&token)) => {}
                         OrphanScan::Found { token, unlocked_id } => {
                             plan.to_wipe.push(PlainWipeTarget {
                                 vault_id: vault_id.clone(),
@@ -591,7 +583,7 @@ pub(crate) fn wipe_plain_for_data_folder_delete(
     let mut kept = plan.kept.len() as u32;
     for target in &plan.to_wipe {
         job.ensure_running()?;
-        match check_marker(&target.folder, &target.vault_id, &target.token) {
+        match check_marker(&target.folder, &target.token) {
             MarkerCheck::Ours(marker) => {
                 let touch_state = target.state_token.is_some();
                 match wipe_folder_inner(
@@ -654,7 +646,8 @@ pub(crate) fn clear_for_delete(root: &DataFolder, vault_id: &str) -> Result<()> 
 /// Record again a folder a crash left whose record is gone (a lost
 /// `state.json`, or a data folder restored from elsewhere). The folder's
 /// marker names the vault and the session, and its `upriv-unlocked` the
-/// drive: that is all a wipe needs.
+/// drive: that is all a wipe needs. One on record for another vault is that
+/// one's, whatever id its marker holds: a rename leaves the marker as it was.
 pub(crate) fn adopt_orphans(root: &DataFolder, vaults: &[crate::vault::VaultListEntry]) {
     if crate::device::this_device().id.is_none() {
         return;
@@ -685,7 +678,7 @@ pub(crate) fn adopt_orphans(root: &DataFolder, vaults: &[crate::vault::VaultList
             continue;
         };
         let record = PlainRecord::written_here(path, dest.in_data_folder(), token, unlocked_id);
-        if runtime_state::adopt_plain_record(root, id, record).is_ok() {
+        if runtime_state::adopt_plain_record(root, id, record).is_ok_and(|adopted| adopted) {
             crate::logging::log_event(
                 crate::logging::LogLevel::Warn,
                 "vault_plain_orphan_found",
@@ -761,12 +754,11 @@ pub(crate) fn follow_records(root: &DataFolder, vaults: &[crate::vault::VaultLis
             let Some(folder) = record.folder(root) else {
                 continue;
             };
-            let vault_id = id.to_string();
             let token = record.token.clone();
             let probe = folder.clone();
-            let kind = CheckKind::of("plain_follow", format!("{vault_id} {token}"));
+            let kind = CheckKind::of("plain_follow", token.clone());
             let here = within_limit(&folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
-                verified_marker(&probe, &vault_id, &token).is_some()
+                verified_marker(&probe, &token).is_some()
             })
             .unwrap_or(false);
             if here && runtime_state::follow_plain_record(root, id, &record.token).is_ok() {
@@ -808,10 +800,8 @@ pub(crate) fn forget_gone_records_under(root: &DataFolder, container: &Path) {
             if folder.parent() != Some(container) {
                 continue;
             }
-            let gone = matches!(
-                check_marker(&folder, &vault_id, &record.token),
-                MarkerCheck::Absent
-            ) && container_proves(container, record);
+            let gone = matches!(check_marker(&folder, &record.token), MarkerCheck::Absent)
+                && container_proves(container, record);
             if gone {
                 let _ = runtime_state::remove_plain_record(root, &vault_id, &record.token);
             }
@@ -848,7 +838,7 @@ fn wipe_recorded(
     let folder = record
         .folder(root)
         .ok_or_else(|| unreachable(root, record, PlainRecordState::Away))?;
-    let wipe = match check_marker(&folder, vault_id, &record.token) {
+    let wipe = match check_marker(&folder, &record.token) {
         MarkerCheck::Ours(marker) => wipe_folder(root, &folder, &marker, job)?,
         MarkerCheck::Absent if folder.parent().is_some_and(|p| container_proves(p, record)) => {
             PlainWipe::default()
@@ -962,16 +952,11 @@ enum MarkerCheck {
     TooNew,
 }
 
-fn check_marker(folder: &Path, vault_id: &str, token: &str) -> MarkerCheck {
-    check_marker_with(folder, vault_id, token, marker::read)
+fn check_marker(folder: &Path, token: &str) -> MarkerCheck {
+    check_marker_with(folder, token, marker::read)
 }
 
-fn check_marker_with(
-    folder: &Path,
-    vault_id: &str,
-    token: &str,
-    read: MarkerReader,
-) -> MarkerCheck {
+fn check_marker_with(folder: &Path, token: &str, read: MarkerReader) -> MarkerCheck {
     match crate::host_fs::entry_kind(folder) {
         Ok(crate::host_fs::EntryKind::Dir) => {}
         // A file or a link stands where the folder was: Upriv makes neither.
@@ -980,15 +965,15 @@ fn check_marker_with(
         Err(_) => return MarkerCheck::Unknown,
     }
     match read(folder) {
-        Ok(Some(marker)) if marker.written_by(vault_id, token) => MarkerCheck::Ours(marker),
+        Ok(Some(marker)) if marker.written_by(token) => MarkerCheck::Ours(marker),
         Ok(_) => MarkerCheck::Absent,
         Err(error) if marker::is_too_new(&error) => MarkerCheck::TooNew,
         Err(_) => MarkerCheck::Unknown,
     }
 }
 
-fn verified_marker(folder: &Path, vault_id: &str, token: &str) -> Option<Marker> {
-    match check_marker(folder, vault_id, token) {
+fn verified_marker(folder: &Path, token: &str) -> Option<Marker> {
+    match check_marker(folder, token) {
         MarkerCheck::Ours(marker) => Some(marker),
         MarkerCheck::Absent | MarkerCheck::Unknown | MarkerCheck::TooNew => None,
     }
@@ -1213,9 +1198,9 @@ mod tests {
         leftover(&work, "work", "t2");
         let (gone, kept) = (record(&notes, "t1", &id), record(&work, "t2", &id));
         std::thread::scope(|scope| {
-            let first = scope.spawn(|| inspect_record(&root, "notes", &gone, slow_read));
+            let first = scope.spawn(|| inspect_record(&root, &gone, slow_read));
             LOOKING.wait();
-            let second = inspect_record(&root, "work", &kept, marker::read);
+            let second = inspect_record(&root, &kept, marker::read);
             ANSWERED.wait();
             assert_eq!(second, PlainRecordState::Leftover);
             assert_eq!(first.join().unwrap(), PlainRecordState::Gone);
@@ -1257,7 +1242,7 @@ mod tests {
             Err(UprivError::PlainFolderUnreachable { too_new: true, .. })
         ));
         let records = runtime_state::plain_records(&root, "notes").unwrap();
-        let views = plain_record_views(&root, "notes", records);
+        let views = plain_record_views(&root, records);
         assert_eq!(views[0].state, PlainRecordState::TooNew);
         assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"secret a");
         assert_eq!(
@@ -1281,7 +1266,7 @@ mod tests {
             Err(UprivError::PlainFolderUnreachable { .. })
         ));
         let records = runtime_state::plain_records(&root, "notes").unwrap();
-        let views = plain_record_views(&root, "notes", records);
+        let views = plain_record_views(&root, records);
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].state, PlainRecordState::Away);
     }
@@ -1401,6 +1386,61 @@ mod tests {
         let found = plain_leftover(&root, "notes").unwrap().expect("adopted");
         assert!(found.found);
         assert_eq!(remove_leftover(&root).unwrap().kept, 0);
+    }
+
+    /// The open plaintext vault `notes` after a crash of Upriv, with
+    /// `hello.txt` readable in the folder this returns.
+    fn crashed_plain_vault(tmp: &tempfile::TempDir, root: &DataFolder) -> PathBuf {
+        let folder = open_plain_vault(tmp, root);
+        drop(crate::session::take_session(&root.vault_dir("notes").unwrap()).unwrap());
+        folder
+    }
+
+    /// The vault's folder renamed outside Upriv: its marker holds the old id,
+    /// and the vault still says where its readable files are, wipes them, and
+    /// opens again.
+    #[test]
+    fn a_vault_folder_renamed_outside_upriv_keeps_its_readable_files_in_recovery() {
+        let (tmp, root) = data_folder_with(&[]);
+        let folder = crashed_plain_vault(&tmp, &root);
+        std::fs::rename(
+            root.vault_dir("notes").unwrap(),
+            root.vault_dir("work").unwrap(),
+        )
+        .unwrap();
+
+        let listed = crate::list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        let row = &listed[0];
+        assert_eq!((row.id.as_str(), row.plain_leftover), ("work", true));
+        let opened = crate::open_vault(&root, "work", b"pass-word-ok");
+        assert!(matches!(opened, Err(UprivError::PlainLeftover)));
+        assert!(folder.join("hello.txt").is_file());
+
+        let wiped = remove_plain_leftover(&root, "work", &test_job_id()).unwrap();
+        assert_eq!(wiped.kept, 0);
+        assert!(!folder.exists());
+        crate::open_vault(&root, "work", b"pass-word-ok").unwrap();
+        crate::close_vault(&root, "work").unwrap();
+    }
+
+    /// A new vault with the name another one had: the readable files a crash
+    /// of that one left are not taken for its own.
+    #[test]
+    fn readable_files_on_record_for_a_vault_are_never_an_orphan_of_another() {
+        let (tmp, root) = data_folder_with(&[]);
+        let folder = crashed_plain_vault(&tmp, &root);
+        runtime_state::move_vault_records(&root, "notes", "work").unwrap();
+
+        adopt_orphans(&root, &crate::vault::list_vault_entries(&root).unwrap());
+        assert!(runtime_state::plain_records(&root, "notes")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            runtime_state::plain_records(&root, "work").unwrap().len(),
+            1
+        );
+        assert!(folder.join("hello.txt").is_file());
     }
 
     fn own_folder_config(id: &str, name: &str, parent: &Path, plain: bool) -> VaultConfig {

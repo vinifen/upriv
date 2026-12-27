@@ -71,8 +71,10 @@ impl Marker {
         }
     }
 
-    pub(super) fn written_by(&self, vault_id: &str, token: &str) -> bool {
-        self.vault_id == vault_id && self.token == token
+    /// Written by the session `token`, whatever id its vault has since: a
+    /// rename of the vault leaves the marker as it was.
+    pub(super) fn written_by(&self, token: &str) -> bool {
+        self.token == token
     }
 
     /// Helper names this marker may claim, in the order it lists them.
@@ -188,9 +190,8 @@ mod tests {
         write(tmp.path(), &marker).unwrap();
         let read_back = read(tmp.path()).unwrap().expect("marker");
         assert_eq!(read_back, marker);
-        assert!(read_back.written_by("notes", "token-1"));
-        assert!(!read_back.written_by("notes", "token-2"));
-        assert!(!read_back.written_by("other", "token-1"));
+        assert!(read_back.written_by("token-1"));
+        assert!(!read_back.written_by("token-2"));
         let names: Vec<_> = std::fs::read_dir(tmp.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
@@ -225,7 +226,7 @@ mod tests {
         };
         let marker = read_with("").unwrap().unwrap();
         assert_eq!(marker.format_version, 1);
-        assert!(marker.written_by("notes", "t"));
+        assert!(marker.written_by("t"));
         let newer = read_with(r#""format_version":2,"#).unwrap_err();
         assert!(is_too_new(&newer));
         let other = read_with(r#""format_version":"1","#).unwrap_err();

@@ -995,7 +995,7 @@ fn scan_in_place(
 /// Run one pass according to `mode`.
 pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<PlainSyncReport> {
     let closing = mode.is_closing();
-    let (folder, anchor, helpers, bridge, vault_id, token) = with_open_session(dir, |session| {
+    let (folder, anchor, helpers, bridge, token) = with_open_session(dir, |session| {
         let plain = session
             .plain
             .as_ref()
@@ -1005,13 +1005,12 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
             plain.anchor.clone(),
             plain.helpers.clone(),
             plain.bridge,
-            session.vault_id.clone(),
             plain.token.clone(),
         ))
     })?;
     let mut report = PlainSyncReport::default();
     let scanned = anchor.as_deref().and_then(|anchor| {
-        let is_ours = |marker: &marker::Marker| marker.written_by(&vault_id, &token);
+        let is_ours = |marker: &marker::Marker| marker.written_by(&token);
         Some((anchor, scan_in_place(anchor, &folder, &helpers, is_ours)?))
     });
     let Some((anchor, scan)) = scanned else {
