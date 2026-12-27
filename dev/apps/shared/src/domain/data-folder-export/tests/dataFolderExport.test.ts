@@ -111,6 +111,9 @@ describe("data-folder export errors", () => {
       errorDisplayI18nKey(new RpcError(VAULT_ERROR_CODES.EXPORT_FILE_TOO_LARGE, "large")),
     ).toBe("error.export_file_too_large");
     expect(
+      errorDisplayI18nKey(new RpcError(VAULT_ERROR_CODES.EXPORT_FOLDER_NOT_FOUND, "gone")),
+    ).toBe("error.export_folder_not_found");
+    expect(
       errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.NAME_TAKEN, "taken")),
     ).toBe("error.data_folder_export_name_taken");
   });

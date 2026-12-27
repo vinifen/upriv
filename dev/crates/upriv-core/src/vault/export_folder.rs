@@ -27,7 +27,7 @@ use super::unfinished::{forget_file, partial_work, reserve_file};
 pub(super) const PART_SUFFIX: &str = ".upriv-part";
 
 /// Refuse a folder inside a `.upriv`, including a picked Android tree whose
-/// address is, and a path that is not a folder.
+/// address is, and a path that leads to no folder now.
 pub(super) fn check_export_folder(root: &DataFolder, dest_dir: &Path) -> Result<()> {
     // A picked Android folder is reached at its tree's root. Its tree address
     // says whether it sits inside a `.upriv`.
@@ -42,7 +42,7 @@ pub(super) fn check_export_folder(root: &DataFolder, dest_dir: &Path) -> Result<
         ));
     }
     if !dest_dir.host_is_dir() {
-        return Err(std::io::Error::new(ErrorKind::NotFound, "export folder not found").into());
+        return Err(UprivError::ExportFolderNotFound(dest_dir.to_path_buf()));
     }
     Ok(())
 }
@@ -340,7 +340,7 @@ mod tests {
         let gone = tempfile::tempdir().unwrap().path().join("gone");
         assert!(matches!(
             check_export_folder(&root, &gone),
-            Err(UprivError::Io(io)) if io.kind() == ErrorKind::NotFound
+            Err(UprivError::ExportFolderNotFound(path)) if path == gone
         ));
     }
 

@@ -412,6 +412,11 @@ pub enum UprivError {
     #[error("an export cannot write inside .upriv: {0}")]
     ExportDestinationReserved(PathBuf),
 
+    /// The folder chosen for an export is gone, is no folder, or does not
+    /// answer.
+    #[error("the folder chosen for the export was not found: {0}")]
+    ExportFolderNotFound(PathBuf),
+
     #[error("plaintext recovery unavailable for this destination")]
     PlainExportRecoveryUnavailable,
 

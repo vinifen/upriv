@@ -1426,6 +1426,7 @@
   "error.plain_export_recovery_unavailable": "O Upriv não consegue identificar uma exportação sem criptografia interrompida neste destino para apagá-la com segurança. Escolha outro destino ou exporte com criptografia.",
   "error.account_folder_unknown": "O Upriv não consegue identificar sua pasta pessoal e por isso não pode salvar este caminho sem o nome da sua conta. Confira se esta conta tem uma pasta pessoal e escreva o caminho como o sistema o mostra.",
   "error.export_destination_reserved": "Escolha uma pasta fora de .upriv.",
+  "error.export_folder_not_found": "A pasta escolhida para a exportação não existe ou não responde. Escolha outra e exporte de novo.",
   "error.export_file_too_large": "O disco da pasta escolhida não aceita um arquivo deste tamanho (o FAT32 vai até 4 GB). Escolha uma pasta em outro disco.",
   "error.export_space_short": "O disco da pasta escolhida não tem espaço livre suficiente para esta exportação.",
   "error.data_folder_export_name_invalid": "Alguns sistemas não aceitam este nome. Não use / \\ : * ? \" < > |, não comece com ponto nem termine com ponto ou espaço, e evite nomes de dispositivo como CON ou NUL.",

@@ -1426,6 +1426,7 @@
   "error.plain_export_recovery_unavailable": "Upriv cannot safely identify and erase an interrupted export with no encryption here. Choose another destination or use an encrypted export.",
   "error.account_folder_unknown": "Upriv cannot tell where your personal folder is, so it cannot save this path without your account name. Check that this account has a home folder, and spell the path as the system shows it.",
   "error.export_destination_reserved": "Choose a folder outside .upriv.",
+  "error.export_folder_not_found": "The folder chosen for the export does not exist or does not answer. Choose another one and export again.",
   "error.export_file_too_large": "The chosen folder's drive cannot hold a file this large (FAT32 stops at 4 GB). Choose a folder on another drive.",
   "error.export_space_short": "The chosen folder's drive does not have enough free space for this export.",
   "error.data_folder_export_name_invalid": "Some systems cannot use this name. Leave out / \\ : * ? \" < > |, do not start with a dot or end with a dot or space, and avoid device names such as CON or NUL.",

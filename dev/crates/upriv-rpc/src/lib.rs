@@ -1902,6 +1902,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::ExportDestinationReserved(p) => {
             ("export_destination_reserved", Some(p.as_path()))
         }
+        upriv_core::UprivError::ExportFolderNotFound(p) => {
+            ("export_folder_not_found", Some(p.as_path()))
+        }
         upriv_core::UprivError::DataFolderExportNameInvalid => {
             ("data_folder_export_name_invalid", None)
         }
