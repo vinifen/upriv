@@ -36,6 +36,7 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
 use crate::renames::{rename_durable, RenameError};
+use crate::runtime_state::hold_vault;
 use crate::session::{
     ensure_data_folder_idle, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_registry_lock,
@@ -63,14 +64,6 @@ pub(super) fn recover_vault_dir(
     let dir_name = vault_dir.file_name()?.to_str()?.to_string();
     let saved = load_vault_persistence(vault_dir).ok().flatten();
     let written = written_id(&file, saved.as_ref());
-    // The core of an app that went away may still be closing it.
-    if [Some(dir_name.as_str()), written.as_deref()]
-        .into_iter()
-        .flatten()
-        .any(|id| crate::runtime_state::vault_held_elsewhere(root, id))
-    {
-        return None;
-    }
     if is_copy(
         root,
         vault_dir,
@@ -85,6 +78,14 @@ pub(super) fn recover_vault_dir(
         );
         return None;
     }
+    // The core of an app that went away may still be closing it. A folder
+    // whose name is no vault id has no lock.
+    let _held = [Some(dir_name.as_str()), written.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|id| slug_id_is_valid(id))
+        .map(|id| hold_vault(root, id).ok())
+        .collect::<Option<Vec<_>>>()?;
     let recovered = with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let (dir, id) = settle_folder(root, vault_dir, &dir_name)?;

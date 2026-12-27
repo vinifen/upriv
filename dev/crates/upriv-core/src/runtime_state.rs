@@ -25,6 +25,7 @@ use crate::config::tolerant::{
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::lockfile::VaultLock;
 use crate::paths::{self, DataFolder};
 
 /// The layout of `state.json` this Upriv writes, and the highest it reads.
@@ -1087,25 +1088,18 @@ pub(crate) fn vault_is_live(root: &DataFolder, id: &str) -> bool {
 
 /// True while another process holds the lock of the vault `id`: with one
 /// Upriv running, the core of an app that went away, still closing that
-/// vault. A session of this process, open or closing, holds the lock itself,
-/// so then no other process can. An id with no lock path has no holder.
+/// vault. An id with no lock path has no holder.
 pub fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
-    if let Ok(dir) = root.vault_dir(id) {
-        if crate::session::is_vault_open_at(&dir) || crate::session::is_vault_closing_at(&dir) {
-            return false;
-        }
-    }
     root.runtime_lock_path(id)
         .is_ok_and(|lock_path| crate::lockfile::lock_held_elsewhere(&lock_path))
 }
 
-/// [`UprivError::VaultOpenElsewhere`] while [`vault_held_elsewhere`]: work on that
-/// vault's folder waits until the previous session has closed it.
-pub(crate) fn refuse_if_held_elsewhere(root: &DataFolder, id: &str) -> Result<()> {
-    if vault_held_elsewhere(root, id) {
-        return Err(UprivError::VaultOpenElsewhere(root.runtime_lock_path(id)?));
-    }
-    Ok(())
+/// Hold the lock of the vault `id` while work on its folder runs, so another
+/// Upriv neither opens it nor works on it before the work ends
+/// ([`crate::lockfile::hold_vault_lock`]). [`UprivError::VaultOpenElsewhere`]
+/// while one has it: the previous app may still be closing it.
+pub(crate) fn hold_vault(root: &DataFolder, id: &str) -> Result<Option<VaultLock>> {
+    crate::lockfile::hold_vault_lock(root.runtime_lock_path(id)?)
 }
 
 /// Vault ids that need recovery and are not live in this process or behind a

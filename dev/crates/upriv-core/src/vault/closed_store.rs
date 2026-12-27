@@ -1,7 +1,7 @@
 //! A closed vault's store, unlocked by a job that changes it with no session:
 //! the password change and its Finish, the Unlock effort change, and the
-//! rebuild. The job holds the vault's directory lock, so no session opens
-//! meanwhile.
+//! rebuild. The job holds the vault's directory lock and its lock file, so no
+//! session opens meanwhile, in this app or another.
 //!
 //! It seals as a session does: the blobs a seal drops are listed as released
 //! in the index it writes, and taken out once that seal is flushed, by the
@@ -27,7 +27,7 @@ use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
-use crate::runtime_state::refuse_if_held_elsewhere;
+use crate::runtime_state::hold_vault;
 use crate::session::{
     check_unlock_allowed, counts_as_failed_unlock, ensure_vault_session_closed,
     is_vault_closing_at, is_vault_open_at, record_unlock_failure, record_unlock_success,
@@ -428,7 +428,7 @@ pub(crate) fn with_closed_vault<T>(
 }
 
 /// Run `work` on the closed vault `vault_id` under its locks: no file of it
-/// a newer Upriv wrote, the vault closed and not held by another app, no
+/// a newer Upriv wrote, the vault closed and held here against another app, no
 /// plain-text folder left, no delete started.
 pub(crate) fn lock_closed_vault<T>(
     root: &DataFolder,
@@ -439,14 +439,15 @@ pub(crate) fn lock_closed_vault<T>(
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
     }
-    super::refuse_newer_vault_files(root, &vault_dir)?;
     ensure_vault_session_closed(&vault_dir)?;
-    refuse_if_held_elsewhere(root, vault_id)?;
     let _preparing = PreparingGuard::enter_exclusive(&vault_dir)?;
     with_vault_dir_lock(&vault_dir, || {
         if is_vault_open_at(&vault_dir) || is_vault_closing_at(&vault_dir) {
             return Err(UprivError::VaultMustBeClosed);
         }
+        // Before anything of the vault is read, to the end of the work.
+        let _held = hold_vault(root, vault_id)?;
+        super::refuse_newer_vault_files(root, &vault_dir)?;
         super::plain::ensure_no_leftover(root, vault_id)?;
         super::delete::refuse_deleting(&vault_dir)?;
         work(&vault_dir)

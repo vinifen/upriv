@@ -1306,7 +1306,7 @@ mod tests {
     fn delete_refuses_when_another_process_holds_the_lock_and_leaves_no_mark() {
         let (_tmp, root) = notes();
         let lock_path = root.runtime_lock_path("notes").unwrap();
-        let _lock = crate::lockfile::acquire_vault_lock(lock_path).unwrap();
+        let _lock = crate::lockfile::held_by_another_process(&lock_path);
         let err = delete(&root, DeleteMode::Keys, false).unwrap_err();
         assert!(matches!(err, UprivError::VaultOpenElsewhere(_)));
         let dir = root.vault_dir("notes").unwrap();

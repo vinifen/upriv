@@ -22,9 +22,10 @@ use crate::config::vault_config::VaultSevenZipSection;
 use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
+use crate::lockfile::VaultLock;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
-use crate::runtime_state::{refuse_if_held_elsewhere, UnfinishedWork};
+use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
     check_unlock_allowed, ensure_vault_session_closed, is_vault_closing_at, is_vault_open_at,
     record_unlock_failure, record_unlock_success, with_unlock_lock, with_vault_dir_lock, Job,
@@ -62,33 +63,12 @@ pub(super) enum ClosedVaultUse {
     Backups,
 }
 
-fn closed_vault_paths(
-    root: &DataFolder,
-    vault_id: &str,
-    touches: ClosedVaultUse,
-) -> Result<(PathBuf, PathBuf)> {
-    let vault_dir = root.vault_dir(vault_id)?;
-    if !vault_dir.host_is_dir() {
-        return Err(UprivError::VaultNotFound(vault_dir));
-    }
-    if load_vault_config(&vault_dir)?.deleting.is_some() {
-        return Err(UprivError::VaultDeleting);
-    }
-    super::refuse_newer_vault_files(root, &vault_dir)?;
-    if touches == ClosedVaultUse::Store && super::closed_store::change_pending(&vault_dir) {
-        return Err(UprivError::PasswordChangeInterrupted);
-    }
-    ensure_vault_session_closed(&vault_dir)?;
-    refuse_if_held_elsewhere(root, vault_id)?;
-    let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
-    Ok((vault_dir, store))
-}
-
-/// Closed vault plus the exclusive hold that refuses open until the work that
-/// took it ([`ClosedVaultUse`]) returns.
+/// Closed vault plus the exclusive hold that refuses open, in this app and in
+/// another, until the work that took it ([`ClosedVaultUse`]) returns.
 pub(super) struct ClosedVaultHold {
     pub(super) vault_dir: PathBuf,
     pub(super) store: PathBuf,
+    _lock: Option<VaultLock>,
     _preparing: PreparingGuard,
 }
 
@@ -97,11 +77,24 @@ pub(super) fn hold_closed_vault(
     vault_id: &str,
     touches: ClosedVaultUse,
 ) -> Result<ClosedVaultHold> {
-    let (vault_dir, store) = closed_vault_paths(root, vault_id, touches)?;
+    let vault_dir = root.vault_dir(vault_id)?;
+    if !vault_dir.host_is_dir() {
+        return Err(UprivError::VaultNotFound(vault_dir));
+    }
+    ensure_vault_session_closed(&vault_dir)?;
     let preparing = PreparingGuard::enter_exclusive(&vault_dir)?;
+    let lock = hold_vault(root, vault_id)?;
+    if load_vault_config(&vault_dir)?.deleting.is_some() {
+        return Err(UprivError::VaultDeleting);
+    }
+    super::refuse_newer_vault_files(root, &vault_dir)?;
+    if touches == ClosedVaultUse::Store && super::closed_store::change_pending(&vault_dir) {
+        return Err(UprivError::PasswordChangeInterrupted);
+    }
     Ok(ClosedVaultHold {
+        store: vault_dir.join(crate::paths::STORE_DIR_NAME),
         vault_dir,
-        store,
+        _lock: lock,
         _preparing: preparing,
     })
 }

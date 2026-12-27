@@ -418,7 +418,7 @@ fn delete_as(
         HoldDataFolderOptions {
             kind: DataFolderJob::Delete,
             busy_error: || UprivError::DataFolderDeleteBusy,
-            check_held_elsewhere: false,
+            hold_locks: false,
             require_process_idle,
         },
     )?;
@@ -1465,7 +1465,8 @@ mod tests {
         )
         .unwrap();
         let state = std::fs::read(target.state_path()).unwrap();
-        let _lock = acquire_vault_lock(target.runtime_lock_path("alpha").unwrap()).unwrap();
+        let lock_path = target.runtime_lock_path("alpha").unwrap();
+        let _lock = crate::lockfile::held_by_another_process(&lock_path);
         let err =
             delete_confirmed(Some(1), DeleteMode::Keys, false, false, &test_job_id()).unwrap_err();
         match err {

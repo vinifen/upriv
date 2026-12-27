@@ -12,7 +12,7 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, DataFolder};
 use crate::renames::{rename_durable, RenameError};
-use crate::runtime_state::refuse_if_held_elsewhere;
+use crate::runtime_state::hold_vault;
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_dir_locks, with_vault_registry_lock,
@@ -227,9 +227,6 @@ pub fn rename_vault(
         refuse_if_busy(&old_dir)?;
         super::refuse_newer_vault_files(root, &old_dir)?;
         super::delete::refuse_deleting(&old_dir)?;
-        // The core of an app that went away may still be closing it, in the
-        // folder a rename would move.
-        refuse_if_held_elsewhere(root, old_id)?;
         let new_id = allocate_id(root, old_id, &display_name)?;
         if new_id == old_id {
             return rename_display_name_only(root, &old_dir, old_id, &display_name, new_id);
@@ -242,6 +239,8 @@ pub fn rename_vault(
 
         let idle = with_vault_dir_locks(&old_dir, &new_dir, || {
             refuse_if_busy(&old_dir)?;
+            // Another Upriv opens the vault under neither id meanwhile.
+            let _held = (hold_vault(root, old_id)?, hold_vault(root, &new_id)?);
             let prior_config = load_vault_config(&old_dir)?;
             if prior_config.vault.id.trim() != old_id {
                 return Err(UprivError::VaultConfigInvalid {
@@ -351,6 +350,7 @@ fn rename_display_name_only(
 ) -> Result<VaultRenameResult> {
     with_vault_dir_lock(old_dir, || {
         refuse_if_busy(old_dir)?;
+        let _held = hold_vault(root, old_id)?;
         let mut config = load_vault_config(old_dir)?;
         if config.vault.id.trim() != old_id {
             return Err(UprivError::VaultConfigInvalid {

@@ -1593,7 +1593,8 @@ mode = "encrypted"
             FAST_KDF,
         )
         .unwrap();
-        let previous = acquire_vault_lock(root.runtime_lock_path("notes").unwrap()).unwrap();
+        let lock_path = root.runtime_lock_path("notes").unwrap();
+        let previous = crate::lockfile::held_by_another_process(&lock_path);
         let open_as = |job_id: String| {
             let root = root.clone();
             std::thread::spawn(move || open_vault_as_job(&root, "notes", b"pass-word-ok", &job_id))
@@ -1648,7 +1649,8 @@ mode = "encrypted"
             .unwrap()
             .entry
             .stamp;
-        let previous = acquire_vault_lock(root.runtime_lock_path("notes").unwrap()).unwrap();
+        let lock_path = root.runtime_lock_path("notes").unwrap();
+        let previous = crate::lockfile::held_by_another_process(&lock_path);
 
         // Its close writes and prunes this vault's backups.
         let stamps = std::slice::from_ref(&saved);
@@ -1715,7 +1717,65 @@ mode = "encrypted"
         drop(previous);
         crate::vault::export_store_zip(&root, "notes", Default::default(), out.path(), &job())
             .unwrap();
+        let renamed = root.runtime_lock_path("renamed").unwrap();
+        let other = crate::lockfile::held_by_another_process(&renamed);
+        assert!(locked(crate::vault::rename_vault(
+            &root, "notes", "Renamed"
+        )));
+        drop(other);
         crate::vault::rename_vault(&root, "notes", "Renamed").unwrap();
+    }
+
+    /// No other Upriv opens the vault from the first read of closed vault work
+    /// to its end. The work is no session: what a crash left still shows.
+    #[test]
+    fn closed_vault_work_keeps_another_process_out_until_it_ends() {
+        use crate::vault::data_folder_export::{hold_data_folder_for, HoldDataFolderOptions};
+        use crate::vault::export::{hold_closed_vault, ClosedVaultUse};
+
+        let _job_slot = crate::test_support::data_folder_job_lock();
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        mark_session_open(&root, "notes", None).unwrap();
+        let lock_path = root.runtime_lock_path("notes").unwrap();
+        let held = || {
+            let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+            assert_eq!(
+                crate::runtime_state::dirty_close_ids(&root, &state),
+                ["notes"]
+            );
+            assert!(!vault_held_elsewhere(&root, "notes"));
+            crate::lockfile::take_as_another_process(&lock_path).is_none()
+        };
+
+        let during = |_: &Path| Ok(held());
+        assert!(crate::vault::closed_store::with_closed_vault(&root, "notes", during).unwrap());
+        assert!(crate::vault::backup::with_backups_settled(&root, "notes", during).unwrap());
+        let export = hold_closed_vault(&root, "notes", ClosedVaultUse::Store).unwrap();
+        assert!(held());
+        // Work that runs beside it neither waits for that lock nor frees it.
+        assert!(crate::vault::backup::with_backups_settled(&root, "notes", during).unwrap());
+        assert!(held());
+        drop(export);
+        let copy = hold_data_folder_for(
+            &root,
+            HoldDataFolderOptions {
+                kind: crate::session::DataFolderJob::Export,
+                busy_error: || UprivError::DataFolderExportBusy,
+                hold_locks: true,
+                require_process_idle: false,
+            },
+        )
+        .unwrap();
+        assert!(held());
+        drop(copy);
+        assert!(!held(), "free once the work ends");
     }
 
     #[test]

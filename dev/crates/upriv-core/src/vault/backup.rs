@@ -75,7 +75,7 @@ use crate::folder_probe::{
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{default_backup_path, DataFolder, STORE_DIR_NAME};
 use crate::renames::{refused, rename_durable, RenameError, Renames};
-use crate::runtime_state::{refuse_if_held_elsewhere, UnfinishedWork};
+use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
     ensure_backups_not_read, ensure_data_folder_idle, try_with_vault_dir_lock, with_vault_dir_lock,
     BackupReadGuard, Job, JobKind,
@@ -2679,11 +2679,11 @@ fn rotation_targets(
 /// refuse while the data folder is being exported. The export copies each
 /// vault under the same lock, so its zip holds every backup once, before or
 /// after the change. A backup export takes its zips under that lock too, and
-/// each refuses a zip it holds. They also refuse while the core of an app that
-/// went away still holds the vault, since its close writes and prunes these
-/// zips. That check runs under the directory lock, which an open of this
-/// process holds until its session is in: the open's own vault lock is never
-/// taken for another's.
+/// each refuses a zip it holds. They also hold the vault against another
+/// Upriv, whose close writes and prunes these zips: the core of an app that
+/// went away refuses them until it lets go. That lock is taken under the
+/// directory lock, which an open of this process holds until its session, with
+/// the lock, is in.
 pub(super) fn with_backups_settled<T>(
     root: &DataFolder,
     vault_id: &str,
@@ -2693,7 +2693,7 @@ pub(super) fn with_backups_settled<T>(
     ensure_data_folder_idle(root.root())?;
     with_vault_dir_lock(&vault_dir, || {
         ensure_data_folder_idle(root.root())?;
-        refuse_if_held_elsewhere(root, vault_id)?;
+        let _held = hold_vault(root, vault_id)?;
         f(&vault_dir)
     })
 }
@@ -3797,7 +3797,7 @@ fn write_backup_export(
             return Err(UprivError::VaultNotFound(vault_dir.clone()));
         }
         // The close of the core of an app that went away writes and prunes these zips.
-        refuse_if_held_elsewhere(root, vault_id)?;
+        let _held = hold_vault(root, vault_id)?;
         let sources = backup_export_sources(root, vault_id, keys)?;
         let zips = sources.iter().map(|source| source.path.clone()).collect();
         Ok((BackupReadGuard::enter(&vault_dir, zips)?, sources))
@@ -3907,7 +3907,7 @@ pub(super) fn carry_backups(
     let vault_dir = root.vault_dir(vault_id)?;
     // Under the lock delete, pin, and rename hold, so none is halfway through.
     with_vault_dir_lock(&vault_dir, || {
-        refuse_if_held_elsewhere(root, vault_id)?;
+        let _held = hold_vault(root, vault_id)?;
         let mut names = CarriedNames::new();
         let mut seen = HashSet::new();
         let mut carried = Vec::new();
