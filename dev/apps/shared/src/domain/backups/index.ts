@@ -38,4 +38,4 @@ export {
   BACKUP_MOVE_PROGRESS_COPY,
   BACKUP_WRITE_PROGRESS_COPY,
 } from "./progress";
-export { vaultCanSaveBackupNow } from "./saveNow";
+export { backupSavedToast, vaultCanSaveBackupNow } from "./saveNow";

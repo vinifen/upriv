@@ -61,7 +61,7 @@ import {
   filterVaultListRowsBySearch,
   shouldBumpDataFolderEpoch,
   isDataFolderGoneError,
-  switchMessage,
+  backupSavedToast,
   shouldRecordVaultHidden,
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
@@ -607,9 +607,8 @@ export function useVaultListScreen() {
     {
       onSaved: (vaultId, saved) => {
         updateVaultOutsideBackups(vaultId, saved.outsideBackups);
-        const name = vaultName(vaultId);
-        const done = t("toast.backup_now_saved", { name });
-        showToast(saved.switched ? `${done} ${switchMessage(saved.switched, t, name)}` : done);
+        const toast = backupSavedToast(saved, vaultName(vaultId), t);
+        showToast(toast.message, toast.durationMs);
         setBackupListRefresh((token) => token + 1);
       },
       onFailed: (_vaultId, error) => showError(error, "toast.backup_now_failed"),

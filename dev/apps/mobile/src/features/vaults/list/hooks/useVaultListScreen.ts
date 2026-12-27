@@ -89,6 +89,7 @@ import {
   storageModeIsPlaintext,
   vaultConfigEditAllowed,
   vaultRebuiltToast,
+  backupSavedToast,
   vaultRowJobWork,
   windowFailure,
   windowShowsFailure,
@@ -902,7 +903,8 @@ export function useVaultListScreen() {
       onSaved: (vaultId, saved) => {
         setVaultOutsideBackups(vaultId, saved.outsideBackups);
         const name = vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId;
-        show(t("toast.backup_now_saved", { name }));
+        const toast = backupSavedToast(saved, name, t);
+        show(toast.message, toast.durationMs);
         setBackupListRefresh((token) => token + 1);
       },
       onFailed: (_vaultId, error) => {
