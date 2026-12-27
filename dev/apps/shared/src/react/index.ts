@@ -27,7 +27,6 @@ export {
   useDataFolderExportJob,
   type DataFolderExportJob,
   type DataFolderExportJobEvents,
-  type DataFolderExportFailure,
 } from "./useDataFolderExportJob";
 export { JOB_PROGRESS_POLL_MS, useJobProgress, type JobTrack } from "./useJobProgress";
 export {
@@ -243,7 +242,7 @@ export { useVaultLinks } from "./useVaultLinks";
 export { useOnRefusedCreate } from "./useOnRefusedCreate";
 export { useOpenOnProblem } from "./useOpenOnProblem";
 export { useWindowSave } from "./useWindowSave";
-export type { CoreJob } from "./useCoreJob";
+export type { CoreJob, JobFailure } from "./useCoreJob";
 export { useBackupMoveJob, type BackupMoveJob, type BackupMoveJobEvents } from "./useBackupMoveJob";
 export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep";
 export { useBackupScopeOptions } from "./useBackupPreview";

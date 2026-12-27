@@ -250,9 +250,8 @@ export function VaultListScreen() {
     setSettingsArea,
     exportVault,
     setExportVault,
-    exportPasswordError,
-    setExportPasswordError,
     importBlocked,
+    exportWindow,
     importIntoWindow,
     openImportInto,
     backupsVault,
@@ -1466,19 +1465,11 @@ export function VaultListScreen() {
         vault={exportVault}
         open={exportVault !== null}
         running={exportRun}
-        passwordError={
-          exportPasswordError && exportPasswordError.vaultId === exportVault?.id
-            ? exportPasswordError.message
-            : null
-        }
+        {...exportWindow}
         folders={exportFolders}
-        onClose={() => {
-          setExportVault(null);
-          setExportPasswordError(null);
-        }}
+        onClose={() => setExportVault(null)}
         onConfirm={handleConfirmExportVault}
         onStop={handleStopExportVault}
-        onPasswordEdited={() => setExportPasswordError(null)}
         onSettingsLoadError={(error) => {
           show(t(mobileErrorI18nKey(error, "error.unexpected")));
         }}

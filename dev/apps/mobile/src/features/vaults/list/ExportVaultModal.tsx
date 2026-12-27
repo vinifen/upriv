@@ -23,6 +23,7 @@ import {
   type VaultExportRun,
   type VaultListItem,
   type VaultSettingsConfig,
+  type WindowFailure,
 } from "@upriv/shared";
 import { usePasswordWeakness, useSecondPress } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
@@ -46,6 +47,7 @@ import { ExportFolderField } from "@/components/ExportFolderField";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
 import {
   Button,
+  FooterFailure,
   FooterNotice,
   JobProgressBar,
   JobStopButton,
@@ -195,8 +197,12 @@ interface ExportVaultModalProps {
    * written shows how far it got in place of its fields.
    */
   running?: VaultExportRun | null;
-  /** Why the last export refused its password (wrong, or the unlock limit). */
-  passwordError?: string | null;
+  /** Why the last export failed. */
+  failure: WindowFailure;
+  /** What was refused changed, so the reason no longer applies. */
+  onClearFailure: () => void;
+  /** A readable export may have left its unfinished file in the picked folder. */
+  fileLeft: boolean;
   /** Each format's folder, kept by the vault list for the next export. */
   folders: VaultExportFolders;
   onClose: () => void;
@@ -204,8 +210,6 @@ interface ExportVaultModalProps {
   onConfirm: (request: VaultExportRequest, destDir: string) => void;
   /** Ask the running export to stop (`job_stop`); core removes its unfinished file. */
   onStop: () => void;
-  /** The password changed, so its refusal no longer applies. */
-  onPasswordEdited?: () => void;
   onSettingsLoadError?: (error: unknown) => void;
 }
 
@@ -213,12 +217,13 @@ export function ExportVaultModal({
   vault,
   open,
   running = null,
-  passwordError = null,
+  failure,
+  onClearFailure,
+  fileLeft,
   folders,
   onClose,
   onConfirm,
   onStop,
-  onPasswordEdited,
   onSettingsLoadError,
 }: ExportVaultModalProps) {
   const { t } = useTranslation();
@@ -248,6 +253,7 @@ export function ExportVaultModal({
   const { cancelPick: cancelSevenZipPick } = folders.seven_zip;
   const { cancelPick: cancelPlainPick } = folders.plain_zip;
   const vaultId = vault?.id ?? null;
+  const { passwordError, reason } = failure;
   const vaultText = useMemo(
     () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
     [vault?.displayName],
@@ -273,20 +279,28 @@ export function ExportVaultModal({
   const secondPress = useSecondPress(riskKey !== null);
   const { disarm } = secondPress;
   const chosenFolderPath = folders[chosenFormat].path;
-  useEffect(
-    () => disarm(),
-    [
-      disarm,
-      open,
-      vaultId,
-      chosenFormat,
-      passwords,
-      archiveFields,
-      sevenZip,
-      includes,
-      chosenFolderPath,
-    ],
-  );
+  const clearReasonRef = useRef(() => {});
+  clearReasonRef.current = () => {
+    if (reason !== null) onClearFailure();
+  };
+  // Something the export would run with changed: an armed Export asks again,
+  // and the reason the last one failed goes. A refused password stays marked
+  // until it is edited itself.
+  useEffect(() => {
+    disarm();
+    clearReasonRef.current();
+  }, [
+    disarm,
+    open,
+    vaultId,
+    chosenFormat,
+    passwords,
+    archiveFields,
+    sevenZip,
+    includes,
+    storeBackups,
+    chosenFolderPath,
+  ]);
   const disarmOnBodyTap = useTapNotPan(disarm, secondPress.armed);
   const passwordSettings = useOptionalPasswordSettings();
   const archivePasswordGen = useGeneratePassword({
@@ -359,6 +373,7 @@ export function ExportVaultModal({
 
   if (!open || !vault) return null;
 
+  const fileLeftNote = t("error.plain_export_cleanup_failed");
   // While an export runs, the window shows the format being written.
   const format = running?.format ?? chosenFormat;
   const filenameKind = exportFilenameSanitizeKind(vault.displayName);
@@ -466,7 +481,7 @@ export function ExportVaultModal({
 
   /** A refusal belongs to the option that got it. */
   const chooseFormat = (option: VaultExportFormat) => {
-    if (option !== chosenFormat) onPasswordEdited?.();
+    if (option !== chosenFormat) onClearFailure();
     setChosenFormat(option);
   };
 
@@ -486,7 +501,7 @@ export function ExportVaultModal({
       onEnter={() => passwordEntered(option)}
       onChange={(value) => {
         setPasswords((current) => ({ ...current, [option]: value }));
-        onPasswordEdited?.();
+        onClearFailure();
       }}
     />
   );
@@ -580,8 +595,12 @@ export function ExportVaultModal({
       dismissible
       panelClassName="max-w-3xl"
       footer={
-        <View>
+        <View style={styles.footerCol}>
           {secondPress.armed && riskKey ? <FooterNotice>{t(riskKey)}</FooterNotice> : null}
+          {reason !== null && reason !== fileLeftNote ? (
+            <FooterFailure>{reason}</FooterFailure>
+          ) : null}
+          {fileLeft ? <FooterFailure>{fileLeftNote}</FooterFailure> : null}
           <ModalFooterActions layout="confirm">
             {running ? (
               <JobStopButton
@@ -792,5 +811,6 @@ const styles = StyleSheet.create({
   body: { gap: spacing.md },
   radios: { gap: spacing.sm },
   footer: { gap: spacing.sm },
+  footerCol: { gap: spacing.sm },
   passwordBlock: { gap: spacing.xs },
 });

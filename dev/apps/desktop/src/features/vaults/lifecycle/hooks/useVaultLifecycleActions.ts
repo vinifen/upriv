@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import {
   appConfigEditAllowed,
   canRunIdleAutoClose,
-  errorOnPasswordField,
   idleWarningText,
   insufficientRamText,
   sizedErrorMessage,
@@ -16,6 +15,7 @@ import {
   isVaultPipelineDisplayBusy,
   offersVaultRebuild,
   vaultExportToast,
+  windowShowsFailure,
   vaultRowJobWork,
   type VaultRowWork,
   createdVaultText,
@@ -272,7 +272,6 @@ export function useVaultLifecycleActions({
     exportVaultId,
     setExportVaultId,
     exportVault,
-    setExportPasswordError,
   } = modals;
   /** The vault the Export window shows now, read when an export settles. */
   const exportWindowVaultIdRef = useRef(exportVaultId);
@@ -284,18 +283,15 @@ export function useVaultLifecycleActions({
       setExportVaultId(null);
     },
     onFailed: (error, target) => {
-      const key = desktopErrorI18nKey(error, "vault.export.failed");
-      if (!errorOnPasswordField(key)) {
-        showError(error, "vault.export.failed");
+      // The open window says why, and keeps what was typed.
+      if (
+        !shouldBumpDataFolderEpoch(error) &&
+        windowShowsFailure(error, target.vaultId, exportWindowVaultIdRef.current)
+      ) {
         return;
       }
-      // The window marks its password field; a window already closed gets a toast.
-      const message = t(key);
-      if (exportWindowVaultIdRef.current === target.vaultId) {
-        setExportPasswordError({ vaultId: target.vaultId, message });
-      } else {
-        showToast(message);
-      }
+      showError(error, "vault.export.failed");
+      setExportVaultId(null);
     },
     onCancelled: () => {
       showToast(t("toast.vault_export_cancelled"));
@@ -304,6 +300,7 @@ export function useVaultLifecycleActions({
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
   const exportJobVaultId = vaultExport.job?.vaultId ?? null;
+  const { clearFailure: clearExportFailure } = vaultExport;
   const plainLeftoverRemove = usePlainLeftoverRemoveJob(rpcVaultPlainLeftoverRemove, jobs, {
     onRemoved: (vaultId, wipe) => {
       if (wipe.kept > 0) {
@@ -1583,9 +1580,11 @@ export function useVaultLifecycleActions({
         showToast(t("vault.export.blocked_unlocked"));
         return;
       }
+      clearExportFailure();
       setExportVaultId(vault.id);
     },
     [
+      clearExportFailure,
       exportJobVaultId,
       pipelineListStatus,
       setExportVaultId,
@@ -1599,10 +1598,9 @@ export function useVaultLifecycleActions({
   const { start: startVaultExport } = vaultExport;
   const handleConfirmExportVault = useCallback(
     (request: VaultExportRequest, destDir: string) => {
-      if (!exportVault) return;
-      if (startVaultExport(exportVault, request, destDir)) setExportPasswordError(null);
+      if (exportVault) startVaultExport(exportVault, request, destDir);
     },
-    [exportVault, setExportPasswordError, startVaultExport],
+    [exportVault, startVaultExport],
   );
 
   const showIdleNotice = useCallback(
@@ -1883,6 +1881,9 @@ export function useVaultLifecycleActions({
     handleConfirmExportVault,
     /** The vault export in flight; it keeps running whether its window is open or not. */
     exportJob: vaultExport.job,
+    /** Why the last export failed, for its open window. */
+    exportFailure: vaultExport.failure,
+    clearExportFailure,
     handleStopExportVault: vaultExport.stop,
     /** The wipe of a leftover folder in flight; its row shows `recovering`. */
     plainLeftoverRemoveJob: plainLeftoverRemove.job,

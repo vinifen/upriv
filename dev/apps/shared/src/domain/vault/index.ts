@@ -103,6 +103,7 @@ export {
   vaultErrorI18nKey,
 } from "./errors/messages";
 export type { VaultErrorI18nKey } from "./errors/messages";
+export { windowFailure, windowShowsFailure, type WindowFailure } from "./windowFailure";
 export { parseVaultRebuildResult, vaultRebuiltToast } from "./rebuild";
 export { parseStorageChangeResult, type StorageChangeResult } from "./storageChange";
 export {

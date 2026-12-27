@@ -183,8 +183,8 @@ export function VaultListPage() {
         vault={importInto.vault}
         pipelineListStatus={list.pipelineListStatus}
         job={importInto.job}
-        passwordError={importInto.passwordError}
-        onPasswordEdited={importInto.onPasswordEdited}
+        failure={importInto.failure}
+        onClearFailure={importInto.onClearFailure}
         onClose={importInto.onClose}
         onImport={importInto.onImport}
         onStop={importInto.onStop}
@@ -193,12 +193,12 @@ export function VaultListPage() {
         vault={exportVault.vault}
         open={exportVault.open}
         running={exportVault.running}
-        passwordError={exportVault.passwordError}
+        failure={exportVault.failure}
+        onClearFailure={exportVault.onClearFailure}
         folders={exportVault.folders}
         onClose={exportVault.onClose}
         onConfirm={exportVault.onConfirm}
         onStop={exportVault.onStop}
-        onPasswordEdited={exportVault.onPasswordEdited}
       />
       <VaultSettingsModal
         vault={settings.vault}

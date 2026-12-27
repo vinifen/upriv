@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VaultListItem, VaultPipelineListStatus } from "@upriv/shared";
+import type { VaultListItem, VaultPipelineListStatus, WindowFailure } from "@upriv/shared";
 import type { ImportIntoJob } from "@upriv/shared/react";
 import { pressStop } from "@/lib/tests/pressStop";
 import { ImportIntoVaultModal } from "../ImportIntoVaultModal";
@@ -38,6 +38,8 @@ const CLOSED: VaultListItem = {
 
 const PHOTOS = { path: "/home/a/Photos", fileName: "Photos" };
 
+const NO_FAILURE: WindowFailure = { passwordError: null, reason: null };
+
 function settings(backupEnabled: boolean) {
   return { backup: { enabled: backupEnabled } };
 }
@@ -51,22 +53,22 @@ function show(
   const onImport = vi.fn(() => true);
   const onClose = vi.fn();
   const onStop = vi.fn();
-  const onPasswordEdited = vi.fn();
-  const element = (job: ImportIntoJob | null, passwordError: string | null) =>
+  const onClearFailure = vi.fn();
+  const element = (job: ImportIntoJob | null, failure: WindowFailure) =>
     createElement(ImportIntoVaultModal, {
       vault: CLOSED,
       pipelineListStatus: options.pipeline ?? {},
       job,
-      passwordError,
-      onPasswordEdited,
+      failure,
+      onClearFailure,
       onClose,
       onImport,
       onStop,
     });
-  const view = render(element(options.job ?? null, null));
-  const update = (job: ImportIntoJob | null, passwordError: string | null = null) =>
-    view.rerender(element(job, passwordError));
-  return { onImport, onClose, onStop, onPasswordEdited, update };
+  const view = render(element(options.job ?? null, NO_FAILURE));
+  const update = (job: ImportIntoJob | null, failure = NO_FAILURE) =>
+    view.rerender(element(job, failure));
+  return { onImport, onClose, onStop, onClearFailure, update };
 }
 
 const RUNNING: ImportIntoJob = {
@@ -192,24 +194,47 @@ describe("ImportIntoVaultModal", () => {
   });
 
   it("marks a refused password in place, with what was chosen, until it is edited", async () => {
-    const { update, onPasswordEdited } = show();
+    const { update, onClearFailure } = show();
     fireEvent.change(passwordField(), { target: { value: "wrong" } });
     await chooseFolder();
     fireEvent.click(backupSwitch());
 
     update(RUNNING);
     expect(screen.queryByLabelText("modal.import_into.password")).toBeNull();
-    update(null, "Wrong password.");
+    update(null, { passwordError: "Wrong password.", reason: null });
     expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
     expect(screen.getByText("modal.import_into.lands Photos Photos_2")).toBeTruthy();
     expect(backupSwitch().getAttribute("aria-checked")).toBe("false");
     expect(importButton().disabled).toBe(true);
 
+    onClearFailure.mockClear();
+    fireEvent.click(backupSwitch());
+    expect(onClearFailure).not.toHaveBeenCalled();
     fireEvent.change(passwordField(), { target: { value: "right" } });
-    expect(onPasswordEdited).toHaveBeenCalledTimes(2);
+    expect(onClearFailure).toHaveBeenCalledTimes(1);
     update(null);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(importButton().disabled).toBe(false);
+  });
+
+  it("says any other reason above the buttons, with what was typed and chosen", async () => {
+    const { update, onClearFailure, onImport } = show();
+    fireEvent.change(passwordField(), { target: { value: "secret" } });
+    await chooseFolder();
+    onClearFailure.mockClear();
+    update(RUNNING);
+    update(null, { passwordError: null, reason: "No room." });
+
+    expect(screen.getByRole("alert").textContent).toBe("No room.");
+    expect(passwordField().value).toBe("secret");
+    expect(passwordField().getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(importButton());
+    expect(onImport).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(backupSwitch());
+    expect(onClearFailure).toHaveBeenCalledTimes(1);
+    await chooseFolder();
+    expect(onClearFailure).toHaveBeenCalledTimes(2);
   });
 
   it("waits while the vault is not closed, and says why", () => {

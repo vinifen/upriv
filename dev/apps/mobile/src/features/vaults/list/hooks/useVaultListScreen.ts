@@ -24,7 +24,6 @@ import {
   hiddenOmittedRootGroups,
   hiddenUngroupedRootVaults,
   insertUngroupedVaultAtRoot,
-  errorOnPasswordField,
   importedIntoText,
   importSpaceShortText,
   isVaultPipelineDisplayBusy,
@@ -91,6 +90,8 @@ import {
   vaultConfigEditAllowed,
   vaultRebuiltToast,
   vaultRowJobWork,
+  windowFailure,
+  windowShowsFailure,
 } from "@upriv/shared";
 import {
   useBackupService,
@@ -218,7 +219,6 @@ export function useVaultListScreen() {
     setDeleteVaultId,
     exportVault,
     setExportVault,
-    setExportPasswordError,
     setBackupsVault,
     settingsGroup,
     setSettingsGroup,
@@ -233,6 +233,11 @@ export function useVaultListScreen() {
   /** The vault the Export window shows now, read when an export settles. */
   const exportWindowVaultIdRef = useRef<string | null>(null);
   exportWindowVaultIdRef.current = exportVault?.id ?? null;
+  /**
+   * A readable export of the open window may have left its unfinished file in
+   * the picked folder: the window says so until it closes.
+   */
+  const [exportFileLeft, setExportFileLeft] = useState(false);
   const vaultExport = useVaultExportJob(vaultService, jobs, {
     onExported: (written, target) => {
       const toast = vaultExportToast(target, written, t);
@@ -241,22 +246,23 @@ export function useVaultListScreen() {
     },
     onFailed: (error, target) => {
       if (shouldBumpDataFolderEpoch(error)) {
+        setExportVault(null);
         void reportDataFolderIntegrityFailure(error);
         return;
       }
       const key = mobileErrorI18nKey(error, "vault.export.failed");
-      // A refused password goes on the window's password field; a window
-      // already closed, and every other failure, gets a toast.
-      if (errorOnPasswordField(key) && exportWindowVaultIdRef.current === target.vaultId) {
-        setExportPasswordError({ vaultId: target.vaultId, message: t(key) });
-        return;
-      }
       // After a panic the job reports only the internal error, even if
       // the Android provider refused to remove the partial archive.
       const checkPartial =
         Platform.OS === "android" &&
         key === "error.internal" &&
-        (target.format === "plain_zip" || target.archiveUnencrypted);
+        (target.format === "plain_zip" || target.archiveUnencrypted === true);
+      // The open window says why, and keeps what was typed.
+      if (windowShowsFailure(error, target.vaultId, exportWindowVaultIdRef.current)) {
+        if (checkPartial || key === "error.plain_export_cleanup_failed") setExportFileLeft(true);
+        return;
+      }
+      setExportVault(null);
       const message = mobileErrorText(error, t, "vault.export.failed");
       show(checkPartial ? message + " " + t("error.plain_export_cleanup_failed") : message);
     },
@@ -812,8 +818,6 @@ export function useVaultListScreen() {
   const [leftOutImports, setLeftOutImports] = useState<ImportBlockedReport[]>([]);
   /** The vault whose Import into vault window is open. */
   const [importIntoVaultId, setImportIntoVaultId] = useState<string | null>(null);
-  /** Why core refused the password that window sent, until it is edited. */
-  const [importIntoPasswordError, setImportIntoPasswordError] = useState<string | null>(null);
   /** An import into a vault the walk refused, until its window is closed. */
   const [refusedImportInto, setRefusedImportInto] = useState<ImportBlockedReport | null>(null);
   /** Runs that import again without the refused items. It holds the password, so it is no state. */
@@ -828,21 +832,22 @@ export function useVaultListScreen() {
   useEffect(() => () => importIntoSource.clear(), [importIntoSource]);
   const closeImportInto = (vaultId: string) =>
     setImportIntoVaultId((current) => (current === vaultId ? null : current));
-  // The import's window closes, and the vault's rows and its Backups window
-  // change once the import closes it.
-  const importIntoEnded = (vaultId: string) => {
+  // The vault's rows and its Backups window change once the import closes it.
+  const importIntoSettled = () => {
     importIntoSource.clear();
-    closeImportInto(vaultId);
     setBackupListRefresh((token) => token + 1);
     reloadVaults();
   };
+  const importIntoErrorText = (error: unknown) =>
+    importSpaceShortText(error, t) ?? mobileErrorText(error, t);
   const importInto = useImportIntoJob(vaultService, lifecycleService, jobs, {
     onImported: (result, target) => {
       if (result.storageReset) setVaultStorageMode(target.vaultId, "encrypted");
       show(importedIntoText(result, target.vaultName, t), 8000);
       const leftOut = leftOutReport(target.vaultName, result);
       if (leftOut) setLeftOutImports((waiting) => [...waiting, leftOut]);
-      importIntoEnded(target.vaultId);
+      closeImportInto(target.vaultId);
+      importIntoSettled();
     },
     onBlocked: (blocked, target, leaveOut) => {
       importIntoLeaveOutRef.current = leaveOut;
@@ -856,19 +861,17 @@ export function useVaultListScreen() {
         void reportDataFolderIntegrityFailure(error);
         return;
       }
-      // A refused password is marked on the open window's field.
-      const errorKey = mobileErrorI18nKey(error, "error.unexpected");
-      if (errorOnPasswordField(errorKey) && importIntoVaultId === target.vaultId) {
-        importIntoSource.clear();
-        setImportIntoPasswordError(t(errorKey));
-        return;
+      // The open window says why, and keeps what was typed and chosen.
+      if (!windowShowsFailure(error, target.vaultId, importIntoVaultId)) {
+        closeImportInto(target.vaultId);
+        show(importIntoErrorText(error), 8000);
       }
-      show(importSpaceShortText(error, t) ?? mobileErrorText(error, t), 8000);
-      importIntoEnded(target.vaultId);
+      importIntoSettled();
     },
     onCancelled: (target) => {
       show(t("toast.import_into_stopped_nothing", { name: target.vaultName }));
-      importIntoEnded(target.vaultId);
+      closeImportInto(target.vaultId);
+      importIntoSettled();
     },
     onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
   });
@@ -1349,13 +1352,16 @@ export function useVaultListScreen() {
   }, [backupJob, backupsVault, pipelineStatus]);
 
   /** Write the export into the folder chosen in its window, named after the vault. */
-  const { start: startVaultExport, stop: handleStopExportVault } = vaultExport;
+  const {
+    start: startVaultExport,
+    stop: handleStopExportVault,
+    clearFailure: clearExportFailure,
+  } = vaultExport;
   const handleConfirmExportVault = useCallback(
     (request: VaultExportRequest, destDir: string) => {
-      if (!exportVault) return;
-      if (startVaultExport(exportVault, request, destDir)) setExportPasswordError(null);
+      if (exportVault) startVaultExport(exportVault, request, destDir);
     },
-    [exportVault, setExportPasswordError, startVaultExport],
+    [exportVault, startVaultExport],
   );
 
   const handleRowExport = useCallback(
@@ -1370,6 +1376,7 @@ export function useVaultListScreen() {
         show(t("vault.export.busy"));
         return;
       }
+      setExportFileLeft(false);
       if (exportJob?.vaultId === vault.id) {
         const current = vaults.find((item) => item.id === vault.id) ?? vault;
         setExportVault(current);
@@ -1383,9 +1390,11 @@ export function useVaultListScreen() {
         show(t("vault.export.blocked_unlocked"));
         return;
       }
+      clearExportFailure();
       setExportVault(vault);
     },
     [
+      clearExportFailure,
       dataFolderExportJob,
       exportJob,
       pipelineStatus,
@@ -2050,17 +2059,28 @@ export function useVaultListScreen() {
         setLeftOutImports((waiting) => waiting.slice(1));
       },
     },
+    exportWindow: {
+      failure: windowFailure(vaultExport.failure, exportVault?.id ?? null, (error) => ({
+        key: mobileErrorI18nKey(error, "vault.export.failed"),
+        message: mobileErrorText(error, t, "vault.export.failed"),
+      })),
+      onClearFailure: clearExportFailure,
+      fileLeft: exportFileLeft,
+    },
     importIntoWindow: {
       vault: vaults.find((vault) => vault.id === importIntoVaultId) ?? null,
       job: importIntoJob,
-      passwordError: importIntoPasswordError,
-      onPasswordEdited: () => setImportIntoPasswordError(null),
+      failure: windowFailure(importInto.failure, importIntoVaultId, (error) => ({
+        key: mobileErrorI18nKey(error, "error.unexpected"),
+        message: importIntoErrorText(error),
+      })),
+      onClearFailure: importInto.clearFailure,
       onClose: () => setImportIntoVaultId(null),
       onImport: startImportInto,
       onStop: importInto.stop,
     },
     openImportInto: (vault: VaultListItem) => {
-      setImportIntoPasswordError(null);
+      importInto.clearFailure();
       setImportIntoVaultId(vault.id);
     },
     openFromVault,

@@ -2,6 +2,7 @@ import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Button,
+  FooterFailure,
   FooterNotice,
   GeneratePasswordButton,
   JobProgressBar,
@@ -47,6 +48,7 @@ import {
   type VaultExportRun,
   type VaultListItem,
   type VaultSettingsConfig,
+  type WindowFailure,
 } from "@upriv/shared";
 import { usePasswordWeakness, useSecondPress } from "@upriv/shared/react";
 import type { VaultExportFolders } from "../hooks/useVaultExportFolders";
@@ -186,8 +188,10 @@ interface ExportVaultModalProps {
    * written shows how far it got in place of its fields.
    */
   running?: VaultExportRun | null;
-  /** Why the last export refused its password (wrong, or the unlock limit). */
-  passwordError?: string | null;
+  /** Why the last export failed. */
+  failure: WindowFailure;
+  /** What was refused changed, so the reason no longer applies. */
+  onClearFailure: () => void;
   /** Each format's folder, kept by the vault list for the next export. */
   folders: VaultExportFolders;
   onClose: () => void;
@@ -195,20 +199,18 @@ interface ExportVaultModalProps {
   onConfirm: (request: VaultExportRequest, destDir: string) => void;
   /** Ask the running export to stop (`job_stop`); core removes its unfinished file. */
   onStop: () => void;
-  /** The password changed, so its refusal no longer applies. */
-  onPasswordEdited?: () => void;
 }
 
 export function ExportVaultModal({
   vault,
   open,
   running = null,
-  passwordError = null,
+  failure,
+  onClearFailure,
   folders,
   onClose,
   onConfirm,
   onStop,
-  onPasswordEdited,
 }: ExportVaultModalProps) {
   const { t } = useTranslation();
   const { toast, dismiss, showError } = useErrorToast();
@@ -238,6 +240,7 @@ export function ExportVaultModal({
   const { cancelPick: cancelSevenZipPick } = folders.seven_zip;
   const { cancelPick: cancelPlainPick } = folders.plain_zip;
   const vaultId = vault?.id ?? null;
+  const { passwordError, reason } = failure;
   const vaultText = useMemo(
     () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
     [vault?.displayName],
@@ -263,20 +266,28 @@ export function ExportVaultModal({
   const secondPress = useSecondPress(riskKey !== null);
   const { disarm } = secondPress;
   const chosenFolderPath = folders[chosenFormat].path;
-  useEffect(
-    () => disarm(),
-    [
-      disarm,
-      open,
-      vaultId,
-      chosenFormat,
-      passwords,
-      archiveFields,
-      sevenZip,
-      includes,
-      chosenFolderPath,
-    ],
-  );
+  const clearReasonRef = useRef(() => {});
+  clearReasonRef.current = () => {
+    if (reason !== null) onClearFailure();
+  };
+  // Something the export would run with changed: an armed Export asks again,
+  // and the reason the last one failed goes. A refused password stays marked
+  // until it is edited itself.
+  useEffect(() => {
+    disarm();
+    clearReasonRef.current();
+  }, [
+    disarm,
+    open,
+    vaultId,
+    chosenFormat,
+    passwords,
+    archiveFields,
+    sevenZip,
+    includes,
+    storeBackups,
+    chosenFolderPath,
+  ]);
   const passwordSettings = useOptionalPasswordSettings();
   const archivePasswordGen = useGeneratePassword({
     length: passwordSettings.generated_seven_zip_length,
@@ -450,7 +461,7 @@ export function ExportVaultModal({
 
   /** A refusal belongs to the option that got it. */
   const chooseFormat = (option: VaultExportFormat) => {
-    if (option !== chosenFormat) onPasswordEdited?.();
+    if (option !== chosenFormat) onClearFailure();
     setChosenFormat(option);
   };
 
@@ -469,7 +480,7 @@ export function ExportVaultModal({
       onEnter={() => passwordEntered(option)}
       onChange={(value) => {
         setPasswords((current) => ({ ...current, [option]: value }));
-        onPasswordEdited?.();
+        onClearFailure();
       }}
     />
   );
@@ -567,6 +578,7 @@ export function ExportVaultModal({
           <div aria-live="polite">
             {secondPress.armed && riskKey ? <FooterNotice>{t(riskKey)}</FooterNotice> : null}
           </div>
+          {reason ? <FooterFailure>{reason}</FooterFailure> : null}
           {running ? (
             <JobStopButton
               size="sm"

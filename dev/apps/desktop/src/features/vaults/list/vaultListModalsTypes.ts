@@ -73,15 +73,6 @@ export interface VaultListModalsHandle {
   exportVaultId: string | null;
   setExportVaultId: (id: string | null) => void;
   exportVault: VaultListItem | null;
-  /** The password a `.7z` export of this vault was refused with, shown on its field. */
-  exportPasswordError: VaultExportPasswordError | null;
-  setExportPasswordError: (error: VaultExportPasswordError | null) => void;
-}
-
-/** A `.7z` export refused its password: wrong, or the unlock limit. */
-export interface VaultExportPasswordError {
-  vaultId: string;
-  message: string;
 }
 
 /** Subset of modal handles that vault lifecycle actions need. */
@@ -95,7 +86,6 @@ export type VaultListLifecycleModals = Pick<
   | "exportVaultId"
   | "setExportVaultId"
   | "exportVault"
-  | "setExportPasswordError"
   | "setCreateVaultOpen"
   | "setCreateVaultInitialDraft"
   | "setCreateVaultInitialStep"

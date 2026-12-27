@@ -557,16 +557,49 @@ describe("useVaultListScreen: an import into a vault", () => {
     const first = await startImport(hook);
     await act(async () => first.answer.reject(refused));
     expect(hook.result.current.importInto.vault?.id).toBe("notes");
-    expect(hook.result.current.importInto.passwordError).toBe("error.wrong_password");
+    expect(hook.result.current.importInto.failure).toEqual({
+      passwordError: "error.wrong_password",
+      reason: null,
+    });
     expect(hook.result.current.toast.toast).toBeNull();
-    act(() => hook.result.current.importInto.onPasswordEdited());
-    expect(hook.result.current.importInto.passwordError).toBeNull();
+    act(() => hook.result.current.importInto.onClearFailure());
+    expect(hook.result.current.importInto.failure.passwordError).toBeNull();
 
     const second = await startImport(hook);
     act(() => hook.result.current.importInto.onClose());
     await act(async () => second.answer.reject(refused));
     expect(hook.result.current.importInto.vault).toBeNull();
     expect(hook.result.current.toast.toast?.message).toBe("error.wrong_password");
+  });
+
+  it("keeps a failed import's window open with the reason, and toasts it once that closed", async () => {
+    const hook = await renderScreen([NOTES]);
+    const failed = new RpcError("io_error", "io_error");
+    const first = await startImport(hook);
+    await act(async () => first.answer.reject(failed));
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
+    const { reason } = hook.result.current.importInto.failure;
+    expect(reason).toBe("modal.data_folder_setup.error_io");
+    expect(hook.result.current.toast.toast).toBeNull();
+
+    // Opening it again starts with no reason from before.
+    act(() => hook.result.current.importInto.onClose());
+    const second = await startImport(hook);
+    expect(hook.result.current.importInto.failure.reason).toBeNull();
+    act(() => hook.result.current.importInto.onClose());
+    await act(async () => second.answer.reject(failed));
+    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.toast.toast?.message).toBe(reason);
+  });
+
+  it("closes the window of a vault that is gone, and says so in a toast", async () => {
+    const hook = await renderScreen([NOTES]);
+    const run = await startImport(hook);
+    await act(async () =>
+      run.answer.reject(new RpcError(VAULT_ERROR_CODES.NOT_FOUND, "vault_not_found")),
+    );
+    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.toast.toast?.message).toBe("error.vault_not_found");
   });
 
   it("asks about the walk's blocked items, and Import without them runs it again", async () => {

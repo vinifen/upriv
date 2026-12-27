@@ -13,7 +13,7 @@ import type {
   VaultLifecycleService,
   VaultService,
 } from "../services";
-import { useCoreJob, type CoreJob } from "./useCoreJob";
+import { useCoreJob, type CoreJob, type JobFailure } from "./useCoreJob";
 import type { VaultCloseBackupWork } from "./useVaultPipelineRun";
 
 /** What an import into a closed vault was started for. */
@@ -67,6 +67,10 @@ type Run = (target: ImportIntoTarget, input: ImportIntoInput) => boolean;
  * list, so it keeps running when its window closes; one at a time. While its
  * close writes the backup, `closeBackup` says how far the zip got, and
  * `stopBackup` ends that zip as Close now ends a close's.
+ *
+ * `failure` is why the last import failed, a refused password included, until
+ * another one starts or `clearFailure` drops it: its window shows it. Blocked
+ * items are a question of their own, never a failure.
  */
 export function useImportIntoJob(
   vaults: VaultService,
@@ -74,6 +78,7 @@ export function useImportIntoJob(
   jobs: JobService,
   events: ImportIntoJobEvents,
 ) {
+  const [failure, setFailure] = useState<JobFailure<ImportIntoTarget> | null>(null);
   const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [closeBackup, setCloseBackup] = useState<ImportIntoCloseBackup | null>(null);
   const closeBackupRef = useRef(closeBackup);
@@ -111,6 +116,7 @@ export function useImportIntoJob(
       if (!asked) return;
       const blocked = parseImportBlocked(error);
       if (!blocked) {
+        setFailure({ target, error });
         eventsRef.current.onFailed(error, target);
         return;
       }
@@ -154,7 +160,10 @@ export function useImportIntoJob(
             commitBackup(null);
           });
       });
-      if (started) askedRef.current = input;
+      if (started) {
+        askedRef.current = input;
+        setFailure(null);
+      }
       return started;
     },
     [commitBackup, startJob, vaults],
@@ -176,6 +185,8 @@ export function useImportIntoJob(
     [run],
   );
 
+  const clearFailure = useCallback(() => setFailure(null), []);
+
   /** End the zip the import's close writes, as Close now ends a close's: no zip is left, and the close ends. */
   const stopBackup = useCallback(() => {
     const current = closeBackupRef.current;
@@ -187,5 +198,14 @@ export function useImportIntoJob(
     );
   }, [commitBackup, lifecycle]);
 
-  return { job, rotatingId, closeBackup, importInto, stop, stopBackup };
+  return {
+    job,
+    failure,
+    clearFailure,
+    rotatingId,
+    closeBackup,
+    importInto,
+    stop,
+    stopBackup,
+  };
 }

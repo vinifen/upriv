@@ -16,6 +16,7 @@ export {
 } from "./Modal";
 export { GeneratePasswordButton, type GeneratePasswordButtonProps } from "./GeneratePasswordButton";
 export { PasswordInput, type PasswordInputProps } from "./PasswordInput";
+export { FooterFailure } from "./FooterFailure";
 export { FooterNotice } from "./FooterNotice";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";
 export { PathLine } from "./PathLine";

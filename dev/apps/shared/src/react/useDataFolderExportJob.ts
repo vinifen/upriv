@@ -1,16 +1,10 @@
 import { useCallback, useState } from "react";
 import type { DataFolderExportInclude, DataFolderExportTarget } from "../domain";
 import type { DataFolderExportService, JobService, VaultPathWriteResult } from "../services";
-import { useCoreJob, type CoreJob } from "./useCoreJob";
+import { useCoreJob, type CoreJob, type JobFailure } from "./useCoreJob";
 
 /** The export in flight, with the choice of the data folder list it copies. */
 export type DataFolderExportJob = CoreJob<{ target: DataFolderExportTarget }>;
-
-/** Why the last export failed, with the choice it was copying. */
-export interface DataFolderExportFailure {
-  target: DataFolderExportTarget;
-  error: unknown;
-}
 
 export interface DataFolderExportJobEvents {
   onExported: (result: VaultPathWriteResult) => void;
@@ -35,7 +29,7 @@ export function useDataFolderExportJob(
   jobs: JobService,
   events: DataFolderExportJobEvents,
 ) {
-  const [failure, setFailure] = useState<DataFolderExportFailure | null>(null);
+  const [failure, setFailure] = useState<JobFailure<DataFolderExportTarget> | null>(null);
   const {
     job,
     start: startJob,

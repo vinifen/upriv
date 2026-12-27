@@ -6,6 +6,7 @@ export { DropdownMenu, type DropdownMenuItem } from "./DropdownMenu";
 export { DropdownPanel, MenuGroupLabel, type DropdownPanelHandle } from "./DropdownPanel";
 export { DropdownOverlayProvider } from "./DropdownOverlayHost";
 export { Modal, type ModalProps, type ModalPanelClassName } from "./Modal";
+export { FooterFailure } from "./FooterFailure";
 export { FooterNotice } from "./FooterNotice";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";
 export { Collapse } from "./Collapse";

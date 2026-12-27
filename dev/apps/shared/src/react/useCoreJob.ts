@@ -15,6 +15,12 @@ export type CoreJob<Meta extends object> = Meta & {
   stoppingSince: number | null;
 };
 
+/** Why the last job of a kind failed, with what it was started for. */
+export interface JobFailure<Target> {
+  target: Target;
+  error: unknown;
+}
+
 type RunningJob<Meta extends object> = Meta & { id: string; stoppingSince: number | null };
 
 export interface CoreJobEvents<Meta extends object, Result> {
