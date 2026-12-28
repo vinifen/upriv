@@ -127,7 +127,7 @@ export function ExplorerToggle({ fm, showLabel }: { fm: FileManagerApi; showLabe
  */
 interface FileTreeRowActions {
   activate: (path: string, isFolder: boolean) => void;
-  commitRename: (path: string, name: string) => void;
+  commitRename: (path: string, name: string, thenWrite: boolean) => void;
   cancelRename: () => void;
   startRename: (path: string) => void;
   createFile: (parentPath: string) => void;
@@ -221,7 +221,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       }
       fmRef.current.openFile(path);
     },
-    commitRename: (path, name) => fmRef.current.commitRename(path, name),
+    commitRename: (path, name, thenWrite) => fmRef.current.commitRename(path, name, thenWrite),
     cancelRename: () => fmRef.current.dispatch({ type: "cancel_rename" }),
     startRename: (path) => fmRef.current.dispatch({ type: "start_rename", path }),
     createFile: (parentPath) => fmRef.current.createFile(parentPath),
@@ -1157,7 +1157,6 @@ const FileTreeRow = memo(function FileTreeRow({
     if (isRenaming || actions.isDragging()) return;
     actions.activate(path, isFolder);
   };
-  const onCommitRename = (nextName: string) => actions.commitRename(path, nextName);
   const onCancelRename = actions.cancelRename;
 
   const setDropRef = useCallback(
@@ -1479,12 +1478,14 @@ const FileTreeRow = memo(function FileTreeRow({
                   onCancelRename();
                   return;
                 }
-                onCommitRename(typedName);
+                actions.commitRename(path, typedName, false);
               }}
               onSubmitEditing={() => {
                 if (renameError) return;
-                onCommitRename(typedName);
+                actions.commitRename(path, typedName, isNewFile);
               }}
+              // The keyboard stays up for the text that comes next.
+              blurOnSubmit={!isNewFile}
               autoCorrect={false}
               spellCheck={false}
               onTouchStart={(event) => event.stopPropagation()}

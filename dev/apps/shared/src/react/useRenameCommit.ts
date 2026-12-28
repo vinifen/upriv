@@ -21,21 +21,25 @@ export interface UseRenameCommitOptions {
   toast: (key: I18nKey) => void;
 }
 
-/** Give the row at `path` the name typed in its field, which closes once core answered. */
+/**
+ * Give the row at `path` the name typed in its field, which closes once core
+ * answered. With `thenWrite`, the cursor then goes to that file's text.
+ */
 export function useRenameCommit({
   vaultId,
   fs,
   dispatch,
   remapTree,
   toast,
-}: UseRenameCommitOptions): (path: string, typed: string) => void {
+}: UseRenameCommitOptions): (path: string, typed: string, thenWrite?: boolean) => void {
   const runningRef = useRef<string | null>(null);
 
   return useCallback(
-    (path, typed) => {
+    (path, typed, thenWrite = false) => {
       // Enter sends the name, and so does the blur that follows it.
       if (runningRef.current === path) return;
 
+      let named = path;
       const rename = async (): Promise<I18nKey | null> => {
         const name = persistLogicalFileName(typed);
         if (isInternalVaultFileName(name)) return "modal.file_manager.toast.rename_reserved";
@@ -50,6 +54,7 @@ export function useRenameCommit({
         }
         const renamed = await fs.renamePath(vaultId, path, name);
         if (!renamed) return "modal.file_manager.toast.rename_failed";
+        named = renamed;
         await remapTree({ [path]: renamed });
         return null;
       };
@@ -61,6 +66,7 @@ export function useRenameCommit({
           runningRef.current = null;
           if (refused) toast(refused);
           dispatch({ type: "cancel_rename" });
+          if (thenWrite && !refused) dispatch({ type: "write_in", path: named });
         });
     },
     [dispatch, fs, remapTree, toast, vaultId],

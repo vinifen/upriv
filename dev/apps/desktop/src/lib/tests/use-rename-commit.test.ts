@@ -28,7 +28,9 @@ function setup(fs: Partial<UseRenameCommitOptions["fs"]> = {}) {
   const { result } = renderHook(() => useRenameCommit(options));
   const commit = (...typed: string[]) =>
     act(async () => typed.forEach((name) => result.current("/d/a.md", name)));
-  return { commit, dispatch, remapTree, toast, renamePath };
+  const rename = (typed: string, thenWrite: boolean) =>
+    act(async () => result.current("/d/a.md", typed, thenWrite));
+  return { commit, rename, dispatch, remapTree, toast, renamePath };
 }
 
 describe("useRenameCommit", () => {
@@ -39,6 +41,18 @@ describe("useRenameCommit", () => {
     expect(toast).not.toHaveBeenCalled();
     expect(remapTree.mock.calls).toEqual([[{ "/d/a.md": "/d/c.md" }]]);
     expect(dispatch.mock.calls).toEqual([[{ type: "cancel_rename" }]]);
+  });
+
+  it("sends the cursor to the text of a file named to be written in", async () => {
+    const { rename, dispatch } = setup();
+    await rename("c.md", true);
+    await rename("b.md", true);
+    expect(dispatch.mock.calls.flat()).toEqual([
+      { type: "cancel_rename" },
+      { type: "write_in", path: "/d/c.md" },
+      // The name taken in the folder.
+      { type: "cancel_rename" },
+    ]);
   });
 
   it("takes the next name once the first one is done", async () => {

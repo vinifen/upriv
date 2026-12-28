@@ -40,6 +40,7 @@ import {
   useOutlineWidthDrag,
   useSettledValue,
   useValueAfterPaint,
+  useWriteInNewFile,
 } from "@upriv/shared/react";
 import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { allowFileManagerDrop, beginOsFileImport } from "../lib/osFileDrop";
@@ -601,6 +602,11 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
   const previewRef = useRef<MarkdownPreviewHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const searchHandleRef = useRef<FileEditorSearchHandle>(null);
+  useWriteInNewFile(workspace, dispatch, (path) => {
+    if (path !== activeTabPath || !textareaRef.current) return false;
+    textareaRef.current.focus();
+    return true;
+  });
 
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [previewMatchesCount, setPreviewMatchesCount] = useState(0);

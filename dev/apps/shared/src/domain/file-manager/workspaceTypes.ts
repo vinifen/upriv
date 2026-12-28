@@ -101,6 +101,8 @@ export interface VaultWorkspaceState {
   renamingPath: string | null;
   /** The name being typed is the first one of a file just created. */
   namingNewFile: boolean;
+  /** The new file, just named, whose text takes the cursor once its editor shows. */
+  writeInPath: string | null;
   contextMenu: FileContextMenuState | null;
   /** What the delete window asks about: one row, or a group. Empty while it is closed. */
   deleteTargets: readonly FileDeleteTarget[];
@@ -151,6 +153,7 @@ export function createDefaultWorkspaceState(): VaultWorkspaceState {
     sessionModifiedPaths: [],
     renamingPath: null,
     namingNewFile: false,
+    writeInPath: null,
     contextMenu: null,
     deleteTargets: [],
     unsavedPrompt: null,

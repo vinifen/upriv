@@ -72,7 +72,7 @@ interface FileTreeRowActions {
   dispatch: (action: VaultWorkspaceAction) => void;
   toggleFolder: (path: string) => void;
   openFile: (path: string) => void;
-  commitRename: (path: string, name: string) => void;
+  commitRename: (path: string, name: string, thenWrite: boolean) => void;
   movePaths: (fromPaths: readonly string[], toFolderPath: string) => void;
   requestDelete: (paths: readonly string[]) => void;
   importOsDrop: FileManagerApi["importOsDrop"];
@@ -335,7 +335,7 @@ const FileTreeRow = memo(function FileTreeRow({
       if (fromBlur) dispatch({ type: "cancel_rename" });
       return;
     }
-    actions.commitRename(path, typedName);
+    actions.commitRename(path, typedName, isNewFile && !fromBlur);
   };
 
   return (
@@ -793,7 +793,7 @@ function FileTreeRows({
     dispatch: (action) => fmRef.current.dispatch(action),
     toggleFolder: (path) => toggleFolderRef.current(path),
     openFile: (path) => fmRef.current.openFile(path),
-    commitRename: (path, name) => fmRef.current.commitRename(path, name),
+    commitRename: (path, name, thenWrite) => fmRef.current.commitRename(path, name, thenWrite),
     movePaths: (fromPaths, toFolderPath) => fmRef.current.movePaths(fromPaths, toFolderPath),
     requestDelete: (paths) => fmRef.current.requestDelete(paths),
     importOsDrop: (parentPath, snapshot) => fmRef.current.importOsDrop(parentPath, snapshot),

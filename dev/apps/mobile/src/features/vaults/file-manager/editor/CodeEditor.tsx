@@ -61,6 +61,8 @@ const NO_MATCHES: readonly IndexedMatch[] = [];
 export interface CodeEditorHandle {
   /** Scroll the row holding `offset` near the top, without focusing the input. */
   revealOffset: (offset: number) => void;
+  /** Put the cursor in the text, with the keyboard up. */
+  focus: () => void;
 }
 
 interface CodeEditorProps {
@@ -308,6 +310,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   useImperativeHandle(
     ref,
     () => ({
+      focus: () => inputRef.current?.focus(),
       revealOffset: (offset) => {
         scrollRef.current?.scrollTo({
           y: Math.max(0, offsetTop(offset) - REVEAL_MARGIN),

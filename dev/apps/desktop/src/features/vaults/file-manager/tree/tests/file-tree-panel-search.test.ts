@@ -347,7 +347,13 @@ describe("FileTreePanel name field", () => {
       expect(input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0)).toBe(over);
       fireEvent.change(input, { target: { value: "nota" } });
       fireEvent.keyDown(input, { key: "Enter" });
-      expect(commitRename.mock.calls).toEqual([[path, name]]);
+      expect(commitRename.mock.calls).toEqual([[path, name, namingNewFile]]);
     },
   );
+
+  it("moves no cursor when the field of a new file is left without Enter", async () => {
+    await renderPanel({ renamingPath: "/report.md", namingNewFile: true });
+    fireEvent.blur(await screen.findByDisplayValue("report.md"));
+    expect(commitRename.mock.calls).toEqual([["/report.md", "report.md", false]]);
+  });
 });

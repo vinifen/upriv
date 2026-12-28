@@ -82,6 +82,23 @@ describe("FileEditorPane preview notice", () => {
   });
 });
 
+describe("FileEditorPane new file", () => {
+  it("puts the cursor in the text of a file just named", async () => {
+    const { fm, dispatch } = createMockFm();
+    fm.workspace.fileStates = { "/notes.md": { markdownView: "source" } };
+    fm.workspace.writeInPath = "/notes.md";
+    render(
+      createElement(I18nProvider, {
+        locale: "en",
+        children: createElement(FileEditorPane, { fm, vaultName: "Personal", active: true }),
+      }),
+    );
+    const text = await screen.findByRole("textbox", { name: /notes\.md/ });
+    await waitFor(() => expect(document.activeElement).toBe(text));
+    expect(dispatch).toHaveBeenCalledWith({ type: "write_in", path: null });
+  });
+});
+
 describe("FileEditorPane viewers", () => {
   function renderTab(path: string, overrides: Partial<FileManagerApi>) {
     const { fm } = createMockFm(overrides);
