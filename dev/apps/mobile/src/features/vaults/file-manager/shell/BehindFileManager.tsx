@@ -1,18 +1,15 @@
 import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet } from "react-native";
 import { useFileManagerShell } from "@upriv/shared/react";
+import { CoveredScreen } from "@/components/ui";
 
-/** The screen a file manager opens over. While one covers it, a screen reader skips it. */
+/** The screen a file manager opens over. */
 export function BehindFileManager({ children }: { children: ReactNode }) {
   const covered = useFileManagerShell().maximizedVaultId !== null;
   return (
-    <View
-      style={styles.root}
-      accessibilityElementsHidden={covered}
-      importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
-    >
+    <CoveredScreen covered={covered} style={styles.root}>
       {children}
-    </View>
+    </CoveredScreen>
   );
 }
 

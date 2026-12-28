@@ -4,25 +4,21 @@ import { expect, it, vi } from "vitest";
 import { BehindFileManager } from "../BehindFileManager";
 
 const shell = vi.hoisted(() => ({ maximizedVaultId: null as string | null }));
-vi.mock("react-native", () => ({
-  StyleSheet: { create: (styles: unknown) => styles },
-  View: "view",
-}));
+vi.mock("react-native", () => ({ StyleSheet: { create: (styles: unknown) => styles } }));
+vi.mock("@/components/ui", () => ({ CoveredScreen: "covered-screen" }));
 vi.mock("@upriv/shared/react", () => ({ useFileManagerShell: () => shell }));
 
-it("takes the screen out of a screen reader's way while a file manager covers it", () => {
-  const read = (maximizedVaultId: string | null) => {
+it("counts the screen as covered while a file manager is over it", () => {
+  const covered = (maximizedVaultId: string | null) => {
     shell.maximizedVaultId = maximizedVaultId;
     let tree!: ReactTestRenderer;
     act(() => {
       tree = create(createElement(BehindFileManager, null, "list"));
     });
-    const { importantForAccessibility, accessibilityElementsHidden } = tree.root.findByType(
-      "view" as never,
-    ).props as Record<string, unknown>;
+    const { props } = tree.root.findByType("covered-screen" as never);
     act(() => tree.unmount());
-    return [importantForAccessibility, accessibilityElementsHidden];
+    return (props as { covered: boolean }).covered;
   };
-  expect(read(null)).toEqual(["auto", false]);
-  expect(read("fotos")).toEqual(["no-hide-descendants", true]);
+  expect(covered(null)).toBe(false);
+  expect(covered("fotos")).toBe(true);
 });

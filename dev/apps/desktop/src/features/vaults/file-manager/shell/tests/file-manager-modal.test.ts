@@ -60,4 +60,19 @@ describe("FileManagerModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Notes" }));
     expect(document.activeElement).toBe(field);
   });
+
+  it("keeps Tab inside, off the list it covers", () => {
+    render(createElement(List));
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+    const panel = screen.getByRole("dialog", { name: "Files" });
+    const [first, last] = [/minimize/, /dismiss/].map((name) =>
+      screen.getByRole("button", { name }),
+    );
+    fireEvent.keyDown(panel, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+  });
 });

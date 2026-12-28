@@ -10,6 +10,7 @@ export { FooterFailure } from "./FooterFailure";
 export { FooterNotice } from "./FooterNotice";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";
 export { Collapse } from "./Collapse";
+export { CoveredScreen } from "./CoveredScreen";
 export { DisclosureChevron } from "./DisclosureChevron";
 export {
   ModalFooterActions,

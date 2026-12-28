@@ -18,12 +18,10 @@ import {
   releaseOpenModal,
 } from "@upriv/shared";
 import { acquireScrollLock, releaseScrollLock } from "./scrollLock";
+import { cycleTabInside } from "./tabCycle";
 
 const modalChromeButtonClass =
   "inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 leading-none text-on-surface hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background";
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Header chrome control (close, minimize) — icon-sized, no text-button font strut. */
 export function ModalChromeButton({
@@ -223,11 +221,6 @@ export function Modal({
     const panel = panelRef.current;
     if (!panel) return;
 
-    const focusables = () =>
-      Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-        (el) => !el.hasAttribute("disabled") && el.tabIndex !== -1,
-      );
-
     const focusTimer = window.setTimeout(() => {
       const active = document.activeElement;
       if (active instanceof HTMLElement && panel.contains(active) && active !== panel) {
@@ -235,26 +228,6 @@ export function Modal({
       }
       panel.focus({ preventScroll: true });
     }, MODAL_OPEN_MS);
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-      // Panel itself is focusable (tabIndex=-1) for initial focus — treat as outside the cycle.
-      const onPanelChrome = active === panel || !panel.contains(active);
-      if (event.shiftKey) {
-        if (active === first || onPanelChrome) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (active === last || onPanelChrome) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
 
     // Recover when focus escapes the dialog (e.g. Continue unmounted mid-step).
     // Leave focus alone when it moved into another dialog, or into a portaled
@@ -288,11 +261,11 @@ export function Modal({
     });
     observer.observe(panel, { childList: true, subtree: true });
 
-    panel.addEventListener("keydown", onKeyDown);
+    const stopCycle = cycleTabInside(panel);
     document.addEventListener("focusin", onFocusIn);
     return () => {
       window.clearTimeout(focusTimer);
-      panel.removeEventListener("keydown", onKeyDown);
+      stopCycle();
       document.removeEventListener("focusin", onFocusIn);
       observer.disconnect();
     };

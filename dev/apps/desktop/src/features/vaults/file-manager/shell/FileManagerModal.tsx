@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon, type IconName } from "@/components/icons";
 import { ModalChromeButton, ModalTitleCluster } from "@/components/ui";
 import { acquireScrollLock, releaseScrollLock } from "@/components/ui/scrollLock";
+import { cycleTabInside } from "@/components/ui/tabCycle";
 import { useTranslation } from "@/i18n";
 import {
   MODAL_CLOSE_MS,
@@ -101,6 +102,11 @@ export function FileManagerModal({
     if (!open || collapsed || document.activeElement?.closest("[role='dialog']")) return;
     panelRef.current?.focus({ preventScroll: true });
   }, [open, mounted, collapsed]);
+
+  useEffect(() => {
+    if (!open || !mounted || !panelRef.current) return;
+    return cycleTabInside(panelRef.current);
+  }, [open, mounted]);
 
   useEffect(() => {
     if (!open) return;

@@ -8,6 +8,7 @@ import android.text.Spanned
 import android.text.method.PasswordTransformationMethod
 import android.text.method.SingleLineTransformationMethod
 import android.text.style.LineHeightSpan
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import uniffi.upriv_ffi.SafFsCallback
 import uniffi.upriv_ffi.appVersion
@@ -302,6 +304,22 @@ class UprivCoreModule : Module() {
       appContext.currentActivity?.window?.let { setSystemBarsHidden(it, hidden) }
     }.runOnQueue(Queues.MAIN)
 
+    // ---- Focus ------------------------------------------------------
+
+    /**
+     * Keeps the focus of a keyboard out of all that the view with the tag `tag`
+     * holds, or lets it in.
+     */
+    AsyncFunction("setFocusBlocked") Coroutine { tag: Int, blocked: Boolean ->
+      withContext(Dispatchers.Main) {
+        mountedGroup(tag)?.let { group ->
+          group.descendantFocusability =
+            if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_BEFORE_DESCENDANTS
+          if (blocked) group.clearFocus()
+        }
+      }
+    }
+
     // ---- Text fields ------------------------------------------------
 
     /**
@@ -370,6 +388,15 @@ class UprivCoreModule : Module() {
   private fun requireContext(): Context =
     appContext.reactContext ?: throw IllegalStateException("UprivCore: React context not ready")
 
+  /** The view with the tag `tag`. One React just made reaches the screen some frames later. */
+  private suspend fun mountedGroup(tag: Int): ViewGroup? {
+    repeat(FRAMES_TO_MOUNT) {
+      appContext.findView<ViewGroup>(tag)?.let { return it }
+      delay(FRAME_MS)
+    }
+    return null
+  }
+
   private inline fun <T> runSafOrThrow(block: () -> T): T {
     return try {
       block()
@@ -410,6 +437,9 @@ private fun deviceIdentityJson(ctx: Context): String {
     Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
   return org.json.JSONObject().put("machineId", machineId).toString()
 }
+
+private const val FRAMES_TO_MOUNT = 10
+private const val FRAME_MS = 16L
 
 /** Light RPCs that may run beside a long heavy call. */
 private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")

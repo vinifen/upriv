@@ -98,6 +98,8 @@ export type UprivCoreNativeModule = {
   thirdPartyNotices(): Promise<string>;
   /** Hides or shows the status and navigation bars, while an image fills the screen. */
   setSystemBarsHidden(hidden: boolean): Promise<void>;
+  /** Keeps the focus of a keyboard out of all that the view with this tag holds, or lets it in. */
+  setFocusBlocked(tag: number, blocked: boolean): Promise<void>;
   /** Asks the keyboard to learn nothing from the text field with this view tag. */
   keepOutOfKeyboardLearning(tag: number): Promise<void>;
   /** Shows or hides what the password field with this view tag holds; it stays a password field. */
