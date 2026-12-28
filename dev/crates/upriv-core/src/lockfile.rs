@@ -85,12 +85,12 @@ struct FileIdentity {
     ino: u64,
 }
 
-/// Tries an acquire makes while the flock reads as held, [`BUSY_PAUSE`] apart.
-const BUSY_TRIES: u32 = 10;
-/// Tries an acquire makes while the lock file is replaced under it.
-const REPLACED_TRIES: u32 = 8;
+/// Tries an acquire makes, [`TAKE_PAUSE`] apart, while the flock reads as held
+/// or the lock file is removed or replaced under it. One that meets a lock this
+/// process is letting go of is not counted.
+const TAKE_TRIES: u32 = 20;
 /// Far longer than a probe ([`probe_lock`]) keeps the flock to test it.
-const BUSY_PAUSE: Duration = Duration::from_millis(5);
+const TAKE_PAUSE: Duration = Duration::from_millis(5);
 
 /// Acquire `runtime/<id>.lock` for a session or a delete: the vault then
 /// counts as live ([`lock_held_by_live_process`]). It refuses a lock this
@@ -116,27 +116,40 @@ pub(crate) fn hold_vault_lock(path: PathBuf) -> Result<Option<VaultLock>> {
 /// The holder keeps an exclusive flock. A lock is taken over only when that
 /// flock is free (the previous process is gone). A flock that reads as held is
 /// tried again for a moment first: a probe takes it for a few microseconds to
-/// test it, and a live holder keeps it far longer.
+/// test it, and a live holder keeps it far longer. So is a file its last holder
+/// is removing.
 fn take_lock(path: PathBuf, live: bool) -> Result<VaultLock> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all_private(parent)?;
     }
-    let mut busy = 0;
-    let mut replaced = 0;
+    let mut tries = 0;
+    let mut again = |refused: UprivError| {
+        if own_lock(&path).is_none_or(|own| own.held.strong_count() > 0) {
+            tries += 1;
+        }
+        if tries == TAKE_TRIES {
+            return Err(refused);
+        }
+        std::thread::sleep(TAKE_PAUSE);
+        Ok(())
+    };
     loop {
         // Asked each time: work beside this one may be taking it now.
         let shared = own_lock(&path).filter(|_| !live);
         if let Some(held) = shared.and_then(|own| own.held.upgrade()) {
             return Ok(VaultLock(held));
         }
-        let file = open_lock_file(&path, true)?;
-        if !try_exclusive_lock(&file)? {
-            busy += 1;
-            if busy == BUSY_TRIES {
-                return Err(UprivError::VaultOpenElsewhere(path));
+        let file = match open_lock_file(&path, true) {
+            Ok(file) => file,
+            Err(error) if is_being_removed(&error) => {
+                again(error)?;
+                continue;
             }
+            Err(error) => return Err(error),
+        };
+        if !try_exclusive_lock(&file)? {
             drop(file);
-            std::thread::sleep(BUSY_PAUSE);
+            again(UprivError::VaultOpenElsewhere(path.clone()))?;
             continue;
         }
         let mut body = file.try_clone()?;
@@ -156,10 +169,8 @@ fn take_lock(path: PathBuf, live: bool) -> Result<VaultLock> {
             Ok(on_disk) if on_disk == held.identity => {}
             // The holder unlinked the file after we opened it: open it anew.
             Ok(_) | Err(_) => {
-                replaced += 1;
-                if replaced == REPLACED_TRIES {
-                    return Err(UprivError::VaultOpenElsewhere(path));
-                }
+                drop((body, held));
+                again(UprivError::VaultOpenElsewhere(path.clone()))?;
                 continue;
             }
         }
@@ -188,6 +199,14 @@ fn write_lock_body(file: &mut File) -> Result<()> {
     file.set_len(bytes.len() as u64)?;
     file.sync_all()?;
     Ok(())
+}
+
+/// Windows keeps the name of a removed file while any handle of it is open, on
+/// FAT32 and exFAT, and opens no other file by that name until then.
+fn is_being_removed(error: &UprivError) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    cfg!(windows)
+        && matches!(error, UprivError::Io(io) if io.raw_os_error() == Some(ERROR_ACCESS_DENIED))
 }
 
 fn open_lock_file(path: &Path, create: bool) -> Result<File> {
