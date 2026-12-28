@@ -47,9 +47,9 @@ interface DataFolderModalProps {
 
 /**
  * The data folder list (⋯ menu → Data folder): this device's folders in
- * their order, with the one in use. Apply saves the list and, when the first
- * place changed, opens the first one, in one `data_folder_apply`. Not part
- * of System settings Save. The ⋯ menu of each choice that holds a data
+ * their order, with the one in use. Apply saves the list and opens the one
+ * that wears the accent border, in one `data_folder_apply`. Not part of
+ * System settings Save. The ⋯ menu of each choice that holds a data
  * folder, Default included, stages it for this run and
  * exports it in a panel in that choice's card; the footer holds Apply alone.
  * The export's folder stays while the vault list is up.
@@ -288,7 +288,7 @@ export function DataFolderModal({
               first: choiceNameLabel(firstAway.choice, t),
               reason: t(`folder_list.status.${firstAway.reason}`),
             })
-          : list.pending !== null
+          : switched && list.pending !== null
             ? t("folder_list.switch.data_folder_opened", {
                 folder: choiceLabel(list.pending, here ? list.saved[here.id] : undefined, t),
               })

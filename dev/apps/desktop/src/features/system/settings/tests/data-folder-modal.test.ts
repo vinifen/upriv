@@ -620,6 +620,61 @@ describe("DataFolderModal apply", () => {
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ open: "default" }));
   });
 
+  describe("with another folder put at the top", () => {
+    /** The name of the card that wears the accent border, the only one pressed. */
+    function chosenCard(): string {
+      const pressed = document.querySelectorAll("[aria-pressed=true]");
+      expect(pressed).toHaveLength(1);
+      return pressed[0].textContent ?? "";
+    }
+
+    async function openList() {
+      show(controls());
+      await screen.findByText(ROW_TITLE);
+      expect(chosenCard()).toContain("folder_list.badge.in_use");
+    }
+
+    async function addFolder() {
+      await openList();
+      fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+      fireEvent.change(await screen.findByLabelText("folder_list.field.path"), {
+        target: { value: "/data/new" },
+      });
+      await waitFor(() => expect(footerButton("action.apply")).toHaveProperty("disabled", false));
+    }
+
+    const applied = (switched: boolean): DataFolderApplied => ({
+      rootPath: switched ? "/data/new" : "/app",
+      source: switched ? "row" : "default",
+      switched,
+      firstAway: null,
+      ended: [],
+    });
+
+    it("marks a new folder, which Apply opens", async () => {
+      apply.mockResolvedValueOnce(applied(true));
+      await addFolder();
+      expect(chosenCard()).toContain("/data/new");
+      await act(async () => footerButton("action.apply")!.click());
+      expect(apply.mock.calls[0][0]).not.toHaveProperty("open");
+      expect(adoptDataFolder).toHaveBeenCalledTimes(1);
+    });
+
+    it("marks the folder of Use always, and keeps the one in use open once that is picked", async () => {
+      apply.mockResolvedValueOnce(applied(false));
+      await openList();
+      await openChoiceMenu(1);
+      fireEvent.click(menuItem("folder_list.action.use_always"));
+      expect(chosenCard()).toContain(ROW_TITLE);
+      fireEvent.click(screen.getByText("folder_list.badge.in_use"));
+      expect(chosenCard()).toContain("folder_list.badge.in_use");
+      expect(screen.getByText("folder_list.session_only")).toBeDefined();
+      await act(async () => footerButton("action.apply")!.click());
+      expect(apply).toHaveBeenCalledWith(expect.objectContaining({ open: "default" }));
+      expect(adoptDataFolder).not.toHaveBeenCalled();
+    });
+  });
+
   it.each([true, false])(
     "shows a session hint only for an explicit choice (sessionOnly=%s)",
     async (sessionOnly) => {
@@ -738,8 +793,9 @@ describe("DataFolderModal apply", () => {
   it("keeps Select in the main menu after reordering saved choices", async () => {
     show(controls());
     await screen.findByText(ROW_TITLE);
-    fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
-    fireEvent.click(menuItem("folder_list.action.use_always"));
+    fireEvent.keyDown(screen.getAllByRole("button", { name: "action.drag_reorder" })[1], {
+      key: "ArrowUp",
+    });
     await openChoiceMenu(0);
     expect(menuItem(SELECT).disabled).toBe(false);
     const row = screen.getByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });

@@ -885,16 +885,21 @@ describe("DataFolderSetupModal inline staged delete", () => {
     await waitFor(() =>
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
-    // Setup can open a saved choice for this run and offers no export.
+    // Continue opens the first choice, so only the other one offers Select. Setup has no export.
     const defaultMenu = screen.getByRole("button", {
       name: 'action.row_options:{"name":"folder_list.choice.default"}',
     });
     fireEvent.click(defaultMenu);
     pressMoreOptions();
     expect(screen.getByText("modal.data_folder_delete.action")).toBeDefined();
-    expect(screen.getByText("folder_list.action.select")).toBeDefined();
+    expect(screen.queryByText("folder_list.action.select")).toBeNull();
     expect(screen.queryByText("modal.data_folder_export.action")).toBeNull();
     fireEvent.click(defaultMenu);
+    await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
+    const rowMenu = screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' });
+    fireEvent.click(rowMenu);
+    expect(screen.getByText("folder_list.action.select")).toBeDefined();
+    fireEvent.click(rowMenu);
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
 
     chooseMore("USB", "modal.data_folder_delete.action");

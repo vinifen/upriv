@@ -556,6 +556,7 @@ export function DataFolderListSection({
         sessionOnly={list.sessionOnly}
         pendingSession={list.pending}
         used={inUse}
+        leads={list.leads}
         confirmRemove={confirmRemove}
         pickFolder={pickFolder}
         pickedChoice={(picked) => (isAndroidDocumentsDefaultGrant(picked) ? "default" : null)}
