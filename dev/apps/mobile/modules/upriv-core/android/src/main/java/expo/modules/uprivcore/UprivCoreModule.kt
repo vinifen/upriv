@@ -4,11 +4,15 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.text.Spanned
 import android.text.method.PasswordTransformationMethod
 import android.text.method.SingleLineTransformationMethod
+import android.text.style.LineHeightSpan
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import com.facebook.react.uimanager.PixelUtil
+import com.facebook.react.views.text.internal.span.CustomLineHeightSpan
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -320,6 +324,21 @@ class UprivCoreModule : Module() {
           if (shown) SingleLineTransformationMethod.getInstance()
           else PasswordTransformationMethod.getInstance()
         field.setSelection(start, end)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    /**
+     * Gives the empty text field with the view tag `tag` its line height, in
+     * dp. React Native sets the height on the text it puts in, so what is typed
+     * into an empty field takes the font's own. This one covers no text yet and
+     * grows with what is typed.
+     */
+    AsyncFunction("setEmptyFieldLineHeight") { tag: Int, height: Float ->
+      appContext.findView<EditText>(tag)?.text?.let { text ->
+        if (text.getSpans(0, text.length, LineHeightSpan::class.java).isEmpty()) {
+          val span = CustomLineHeightSpan(PixelUtil.toPixelFromDIP(height))
+          text.setSpan(span, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
       }
     }.runOnQueue(Queues.MAIN)
 

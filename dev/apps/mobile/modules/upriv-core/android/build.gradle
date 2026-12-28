@@ -29,6 +29,8 @@ repositories {
 
 dependencies {
   implementation project(':expo-modules-core')
+  // React Native's text spans, for the text fields it draws.
+  implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${rootProject.ext.kotlinVersion}"
   // UniFFI Kotlin bindings load libupriv_ffi.so via JNA.
   implementation "net.java.dev.jna:jna:5.14.0@aar"

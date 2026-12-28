@@ -99,6 +99,8 @@ export type UprivCoreNativeModule = {
   keepOutOfKeyboardLearning(tag: number): Promise<void>;
   /** Shows or hides what the password field with this view tag holds; it stays a password field. */
   setPasswordShown(tag: number, shown: boolean): Promise<void>;
+  /** Gives the empty text field with this view tag its line height, in dp, for what is typed into it. */
+  setEmptyFieldLineHeight(tag: number, height: number): Promise<void>;
   /**
    * Stream one `content://` file into an open vault as `name` in the folder
    * `parentPath`, as the job `job` (`job_stop` stops it).

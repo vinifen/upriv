@@ -20,6 +20,7 @@ import {
   type TextInputScrollEventData,
   type TextLayoutEventData,
 } from "react-native";
+import { getUprivCoreNative } from "upriv-core";
 import { AppTextInput } from "@/components/ui/AppTextInput";
 import {
   activeOutlineIndex,
@@ -364,8 +365,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       onSelectionChange={(event) => {
         selectionRef.current = event.nativeEvent.selection;
       }}
-      onFocus={() => {
+      onFocus={(event) => {
         focusedRef.current = true;
+        // With no text, the input has nothing that carries `lineHeight`, and the
+        // lines typed would drift away from their numbers.
+        if (typedRef.current.length > 0) return;
+        void getUprivCoreNative()
+          ?.setEmptyFieldLineHeight(event.nativeEvent.target, EDITOR_LINE_HEIGHT)
+          .catch(() => undefined);
       }}
       onBlur={() => {
         focusedRef.current = false;
