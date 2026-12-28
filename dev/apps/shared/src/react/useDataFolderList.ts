@@ -235,6 +235,7 @@ export function useDataFolderList({
       hereId !== null &&
       draft[hereId]?.start_over?.includes(first) === true,
     mayWait,
+    phoneDefault: system === "android" && first === "default",
     primaryAction,
   });
   const dirty = pending !== null || !isEmptyListChanges(changes);

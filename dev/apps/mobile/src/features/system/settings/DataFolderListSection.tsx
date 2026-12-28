@@ -477,7 +477,14 @@ export function DataFolderListSection({
   const defaultStatus =
     list.defaultStatus &&
     (list.defaultStatus.content !== null || list.defaultStatus.state !== "ok") ? (
-      <StatusLine line={dataFolderStatusLine(list.defaultStatus, t)} />
+      <StatusLine
+        line={
+          // Empty until Documents is confirmed, also when a data folder is there.
+          list.defaultStatus.content === "empty"
+            ? { tone: "ok", text: t("folder_list.data_folder.phone_default") }
+            : dataFolderStatusLine(list.defaultStatus, t)
+        }
+      />
     ) : null;
   // What the first folder still needs, inside its card under the status that
   // names the problem (desktop parity): Retry for a folder whose check

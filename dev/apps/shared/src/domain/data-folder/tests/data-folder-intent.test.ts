@@ -45,6 +45,18 @@ describe("dataFolderGate", () => {
     expect(dataFolderGate({ ...base, status: refused, mayWait: true }).blocksPrimary).toBe(true);
   });
 
+  it("never says a phone's Default is new, since it reads as empty until Documents is confirmed", () => {
+    const base = { switching: true, status: ok("empty"), folder: "Documents/Upriv" };
+    for (const [primaryAction, key] of [
+      ["continue", "modal.data_folder_gate.continue_confirm_note.phone_default"],
+      ["apply", "modal.data_folder.apply_confirm_note.phone_default"],
+    ] as const) {
+      expect(dataFolderGate({ ...base, primaryAction, phoneDefault: true }).confirmNotes).toEqual([
+        { key, params: { folder: "Documents/Upriv" } },
+      ]);
+    }
+  });
+
   it("makes a data folder where the person says the last one is gone for good", () => {
     const status = { state: "upriv_folder_gone" as const, content: null, details: null };
     const folder = "/mnt/usb/Upriv";

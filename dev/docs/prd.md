@@ -190,7 +190,7 @@ encrypted / plain_text:
 ### UC-5 — Vault on Android (OTG HD)
 
 1. **First time on phone:** user installs Upriv from its APK (a copy kept on the HD, or another source); opens app from Android launcher.
-2. **Link the data folder:** setup opens the system screen on Documents; the user confirms once and Upriv creates `Documents/Upriv` inside that grant — or the user adds another folder to the list (an OTG HD included). Each grant persists.
+2. **Link the data folder:** setup opens the system screen on Documents; the user confirms once and Upriv opens the data folder already in `Documents/Upriv`, or makes one there (before that confirmation it cannot tell which, and its texts say both) — or the user adds another folder to the list (an OTG HD included). Each grant persists.
 3. **Open vault:** enter password → the vault opens in the **in-app file manager**; in `encrypted` decrypted files stay in RAM. `plain_text` writes its plaintext folder into the unlocked folder its list selects on this phone (a picked folder, an SD card included).
 4. **Work:** edit in the in-app file manager. **Open unlocked folder** hands a plain-text vault's folder to the system Files app.
 5. **Close vault:** in Upriv → flush the session into `store/`; `plain_text` also wipes and removes its plaintext folder.
