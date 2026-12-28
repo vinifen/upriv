@@ -441,9 +441,17 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
   titleMarks: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8 },
   title: { flexShrink: 1, minWidth: 0, fontWeight: "600", includeFontPadding: false },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
-  metaWhen: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 },
-  meta: { flex: 1, minWidth: 0 },
+  /** The date goes under the status when both do not fit on one line. */
+  metaRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 8,
+    rowGap: 2,
+    minWidth: 0,
+  },
+  metaWhen: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 },
+  meta: { flexShrink: 1, minWidth: 0 },
   avatarCircle: {
     borderRadius: radii.full,
     alignItems: "center",
