@@ -406,7 +406,7 @@ mod tests {
     use super::*;
     use crate::config::{create_vault_group_with_sort, load_vault_groups};
     use crate::host_fs::HostFsQuery;
-    use crate::runtime_state::{dirty_close_ids, load_runtime_state, PlainRecord};
+    use crate::runtime_state::{load_runtime_state, PlainRecord, RecordedSession};
     use crate::session::PreparingGuard;
     use crate::test_support::{data_folder_with, VaultSpec, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
@@ -764,20 +764,28 @@ mode = "encrypted"
         crate::runtime_state::adopt_plain_record(root, id, record).unwrap();
     }
 
+    fn recorded_open(root: &DataFolder) -> Vec<String> {
+        let vaults = load_runtime_state(root).unwrap().vaults;
+        vaults
+            .into_iter()
+            .filter(|(_, entry)| entry.session == RecordedSession::Open)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     fn records_of(root: &DataFolder, id: &str) -> Vec<String> {
         let records = crate::runtime_state::plain_records(root, id).unwrap();
         records.into_iter().map(|record| record.token).collect()
     }
 
     #[test]
-    fn a_rename_takes_the_recovery_and_the_records_of_readable_files_along() {
+    fn a_rename_takes_the_open_session_and_the_records_of_readable_files_along() {
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         crashed_with_plain_text_elsewhere(&root, "notes");
         rename_vault(&root, "notes", "Work").unwrap();
         assert_eq!(records_of(&root, "work"), ["token of notes"]);
         assert_eq!(records_of(&root, "notes"), [""; 0]);
-        let state = load_runtime_state(&root).unwrap();
-        assert_eq!(dirty_close_ids(&root, &state), ["work"]);
+        assert_eq!(recorded_open(&root), ["work"]);
 
         let deleted = crate::vault::plain::refuse_if_elsewhere(&root, "work");
         assert!(matches!(
@@ -807,8 +815,7 @@ mode = "encrypted"
         set_rename_fail_at(Some("after_groups"));
         assert!(rename_vault(&root, "notes", "Work").is_err());
         assert_eq!(records_of(&root, "notes"), ["token of notes"]);
-        let state = load_runtime_state(&root).unwrap();
-        assert_eq!(dirty_close_ids(&root, &state), ["notes"]);
+        assert_eq!(recorded_open(&root), ["notes"]);
     }
 
     #[test]

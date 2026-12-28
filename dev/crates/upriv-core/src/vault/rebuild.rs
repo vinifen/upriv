@@ -462,7 +462,9 @@ mod tests {
         open_store, VaultHeader, ARGON2_LANES, CHUNK_SIZE, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
         INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
     };
-    use crate::test_support::{backup_rows, data_folder_with, test_job_id, FAST_KDF, OTHER_KDF};
+    use crate::test_support::{
+        backup_rows, data_folder_with, listed_session, test_job_id, FAST_KDF, OTHER_KDF,
+    };
     use crate::vault::fs::fs_full_tree;
     use crate::vault::{
         change_vault_kdf, change_vault_password, close_vault, create_vault, fs_delete, fs_mkdir,
@@ -735,19 +737,12 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_lost_index_lists_as_recovery_until_it_is_rebuilt() {
-        let session = |root: &DataFolder| {
-            crate::vault::list_vaults(root)
-                .unwrap()
-                .into_iter()
-                .find(|item| item.id == "notes")
-                .unwrap()
-                .session
-        };
+    fn a_lost_index_lists_as_not_locked_normally_until_it_is_rebuilt() {
+        let session = |root: &DataFolder| listed_session(root, "notes");
         // Both index files torn.
         let (_tmp, root) = notes();
         lose_index(&root);
-        assert_eq!(session(&root), Some("recovery"));
+        assert_eq!(session(&root), Some("unclean_close"));
         rebuild_now(&root, PW).unwrap();
         assert_eq!(session(&root), None);
 
@@ -756,7 +751,7 @@ mode = "encrypted"
         let index = store(&root).join(INDEX_DIR_NAME);
         crate::host_fs::remove_file(index.join(INDEX_FILE_NAME)).unwrap();
         crate::host_fs::remove_file(index.join(INDEX_COPY_FILE_NAME)).unwrap();
-        assert_eq!(session(&root), Some("recovery"));
+        assert_eq!(session(&root), Some("unclean_close"));
         rebuild_now(&root, PW).unwrap();
         assert_eq!(session(&root), None);
     }

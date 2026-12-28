@@ -204,7 +204,6 @@ pub fn remove_plain_leftover(root: &DataFolder, vault_id: &str, job_id: &str) ->
             crate::session::with_vault_dir_lock(&vault_dir, || {
                 ensure_closed(root, vault_id)?;
                 let Some((record, state)) = settled_record(root, vault_id)? else {
-                    runtime_state::acknowledge_dirty_close(root, vault_id)?;
                     return Ok(PlainWipe::default());
                 };
                 if state != PlainRecordState::Leftover {
@@ -299,11 +298,6 @@ pub fn plain_record_forget(
                 }
                 runtime_state::remove_unreadable_plain_records(root, vault_id)?;
             }
-        }
-        if runtime_state::reachable_plain_record(root, vault_id)?.is_none()
-            && !runtime_state::has_unreadable_plain_record(root, vault_id)?
-        {
-            runtime_state::acknowledge_dirty_close(root, vault_id)?;
         }
         crate::logging::log_event(
             crate::logging::LogLevel::Warn,
@@ -826,9 +820,7 @@ pub(super) fn record_path(root: &DataFolder, dest: &dest::Destination) -> Option
     Some(parts?.join("/"))
 }
 
-/// Wipe a recorded folder and forget it once nothing is left. That settles
-/// the recovery too: the store was saved after every change, so a crash
-/// left nothing else to decide.
+/// Wipe a recorded folder and forget it once nothing is left.
 fn wipe_recorded(
     root: &DataFolder,
     vault_id: &str,
@@ -850,7 +842,6 @@ fn wipe_recorded(
     };
     if wipe.kept == 0 {
         runtime_state::remove_plain_record(root, vault_id, &record.token)?;
-        runtime_state::acknowledge_dirty_close(root, vault_id)?;
     }
     crate::logging::log_event(
         crate::logging::LogLevel::Info,

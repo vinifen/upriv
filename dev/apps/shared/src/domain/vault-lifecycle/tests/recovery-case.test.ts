@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlainLeftover } from "../../vault-plain/types";
-import { vaultRecoveryCase } from "../recoveryCase";
+import { unlockNoticeKey, vaultRecoveryCase } from "../recoveryCase";
 
 const leftover = (found: boolean): PlainLeftover => ({
   path: "/data/upriv-unlocked/Notes",
@@ -32,16 +32,33 @@ describe("vaultRecoveryCase", () => {
     );
   });
 
-  it("names a cut-off import before a close that did not finish", () => {
+  it("offers to keep a cut-off import", () => {
     expect(vaultRecoveryCase({ importUnfinished: true }, null)).toBe("import_unfinished");
     expect(vaultRecoveryCase({ importUnfinished: true }, leftover(false))).toBe(
       "import_unfinished",
     );
   });
 
-  it("asks for the new password of a pending change, else unlocks as it is", () => {
+  it("asks for the new password of a pending change", () => {
     expect(vaultRecoveryCase({ passwordChange: "pending" }, null)).toBe("password_change_pending");
-    expect(vaultRecoveryCase({}, null)).toBe("unfinished_close");
-    expect(vaultRecoveryCase({ plainLeftover: true }, leftover(false))).toBe("unfinished_close");
+  });
+
+  it("leaves everything else to the unlock window", () => {
+    expect(vaultRecoveryCase({}, undefined)).toBeNull();
+    expect(vaultRecoveryCase({ plainLeftover: true }, null)).toBeNull();
+    expect(vaultRecoveryCase({ plainLeftover: true }, leftover(false))).toBeNull();
+  });
+});
+
+describe("unlockNoticeKey", () => {
+  it("names a password change to finish, or a vault that was not locked", () => {
+    expect(unlockNoticeKey({ passwordChange: "pending", uncleanClose: true })).toBe(
+      "unlock.password_change_pending",
+    );
+    expect(unlockNoticeKey({ passwordChange: "none", uncleanClose: true })).toBe(
+      "unlock.unclean_close",
+    );
+    expect(unlockNoticeKey({ passwordChange: "unfinished", uncleanClose: false })).toBeNull();
+    expect(unlockNoticeKey({})).toBeNull();
   });
 });

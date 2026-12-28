@@ -938,6 +938,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "id": item.id,
         "displayName": item.display_name,
         "session": item.session,
+        "uncleanClose": item.unclean_close,
         "storageMode": item.storage_mode.as_str(),
         "order": item.order,
         "hidden": item.hidden,

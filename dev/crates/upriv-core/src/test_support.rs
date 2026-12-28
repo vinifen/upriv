@@ -88,6 +88,14 @@ pub fn data_folder_with(specs: &[VaultSpec]) -> (TempDir, DataFolder) {
     (tmp, root)
 }
 
+/// How the vault `id` lists: its row's session, `unclean_close` for a closed
+/// one Upriv did not lock the last time, and `None` for a closed one it did.
+pub fn listed_session(root: &DataFolder, id: &str) -> Option<&'static str> {
+    let row = crate::vault::vault_list_item(root, id).unwrap();
+    assert!(!row.unclean_close || row.session.is_none());
+    row.session.or(row.unclean_close.then_some("unclean_close"))
+}
+
 /// Write `ui_path` in the open vault, making the folders above it first the
 /// way the file manager does: a write refuses a folder that is not there.
 pub fn write_with_folders(root: &DataFolder, vault_id: &str, ui_path: &str, bytes: &[u8]) {

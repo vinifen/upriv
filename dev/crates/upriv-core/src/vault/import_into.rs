@@ -50,7 +50,7 @@ use crate::session::{is_quitting, with_open_session, CloseBackup, Job, JobKind};
 use crate::store::{unique_file_name, unique_folder_name};
 
 use super::fs::fs_seal_staged_imports;
-use super::import_job::leave_for_recovery;
+use super::import_job::leave_unsealed;
 use super::import_slots::import_slots;
 use super::open_close::{close_vault, open_vault_for_ingest, CloseVaultOutcome, StorageReset};
 use super::os_import::{
@@ -126,7 +126,7 @@ pub fn import_into_vault(
         job.ensure_running()?;
         let opened = open_vault_for_ingest(root, vault_id, password)?;
         let destination = super::import_job::ImportDestination::capture(root, vault_id)
-            .inspect_err(|_| leave_for_recovery(root, vault_id))?;
+            .inspect_err(|_| leave_unsealed(root, vault_id))?;
         // From here the import's session holds the vault: every end below
         // seals what got in and closes it, or lets the session go.
         let mut name = None;
@@ -347,7 +347,7 @@ fn seal_and_close(root: &DataFolder, vault_id: &str, whole: bool) -> Result<Clos
         })?;
     }
     if let Err(error) = fs_seal_staged_imports(root, vault_id) {
-        leave_for_recovery(root, vault_id);
+        leave_unsealed(root, vault_id);
         return Err(error);
     }
     close_vault(root, vault_id)
@@ -366,12 +366,13 @@ mod tests {
     use crate::folder_list::UNLOCKED_CONTAINER;
     use crate::store::{is_reserved_logical, VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{data_folder_with, quiet_config, test_job_id, unlocked_rows};
+    use crate::test_support::{
+        data_folder_with, listed_session, quiet_config, test_job_id, unlocked_rows,
+    };
     use crate::vault::create::{create_vault_with_welcome, NewVault};
     use crate::vault::fs::{fs_ensure_folder_path_staged, fs_read_file, fs_write_staged};
     use crate::vault::{
-        attach_unlocked_folder, close_all_vaults_now, list_backups, list_vaults, open_vault,
-        AttachAnswer,
+        attach_unlocked_folder, close_all_vaults_now, list_backups, open_vault, AttachAnswer,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -431,7 +432,7 @@ mod tests {
     }
 
     fn session(root: &DataFolder) -> Option<&'static str> {
-        list_vaults(root).unwrap().remove(0).session
+        listed_session(root, "notes")
     }
 
     /// Every path the vault holds, folders and files, as an unlock finds it.
@@ -986,7 +987,7 @@ mod tests {
             );
             crate::host_fs::set_permissions(&index_dir, restore).unwrap();
             assert!(ended.is_err());
-            assert_eq!(session(&root), Some("recovery"), "a dirty close");
+            assert_eq!(session(&root), Some("unclean_close"), "as after a crash");
 
             // The next unlock finds unclaimed, named, what no seal named.
             open_vault(&root, "notes", PW).unwrap();

@@ -1691,7 +1691,7 @@ mod tests {
             "format_version": 1,
             "vaults": {
                 "plain-v": {
-                    "dirty_close": true,
+                    "session": "open",
                     "plain": [
                         {
                             "device": "deadbeef12345678",

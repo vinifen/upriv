@@ -27,7 +27,7 @@ use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
-use crate::runtime_state::hold_vault;
+use crate::runtime_state::{hold_vault, mark_session_closed};
 use crate::session::{
     check_unlock_allowed, counts_as_failed_unlock, ensure_vault_session_closed,
     is_vault_closing_at, is_vault_open_at, record_unlock_failure, record_unlock_success,
@@ -431,9 +431,11 @@ pub(crate) fn with_closed_vault<T>(
     })
 }
 
-/// Run `work` on the closed vault `vault_id` under its locks: no file of it
-/// a newer Upriv wrote, the vault closed and held here against another app, no
-/// plain-text folder left, no delete started.
+/// Run `work`, which unlocks the closed vault `vault_id` and seals it, under
+/// its locks: no file of it a newer Upriv wrote, the vault closed and held here
+/// against another app, no plain-text folder left, no delete started. Once it
+/// succeeds, a session on record that nothing closed is settled, as an unlock
+/// and its close settle it. The unlock says what a failed write of that leaves.
 pub(crate) fn lock_closed_vault<T>(
     root: &DataFolder,
     vault_id: &str,
@@ -454,7 +456,9 @@ pub(crate) fn lock_closed_vault<T>(
         super::refuse_newer_vault_files(root, &vault_dir)?;
         super::plain::ensure_no_leftover(root, vault_id)?;
         super::delete::refuse_deleting(&vault_dir)?;
-        work(&vault_dir)
+        let done = work(&vault_dir)?;
+        let _ = mark_session_closed(root, vault_id);
+        Ok(done)
     })
 }
 

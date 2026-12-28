@@ -901,7 +901,7 @@ mod tests {
     use crate::session::stop_job;
     use crate::store::{open_store, read_key_copy, read_prefix, write_logical_range, CHUNK_SIZE};
     use crate::test_support::{copy_dir, data_folder_with, dir_bytes, quiet_config, test_job_id};
-    use crate::test_support::{FAST_KDF, OTHER_KDF};
+    use crate::test_support::{listed_session, FAST_KDF, OTHER_KDF};
     use crate::vault::{
         close_vault, create_vault, fs_delete, fs_read_file, fs_unclaimed_list,
         fs_unclaimed_put_back, fs_write_file, list_backups, open_vault,
@@ -1964,19 +1964,14 @@ mod tests {
         reads_whole(&root, OLD, &files);
     }
 
-    /// A header file put back from an earlier time puts the row in recovery
-    /// before any unlock; the changes record what they write, so they leave
-    /// the row as it was.
+    /// A header file put back from an earlier time shows before any unlock;
+    /// the changes record what they write, so they leave the row as it was.
     #[test]
-    fn a_header_put_back_shows_as_recovery_and_a_change_leaves_the_row_as_it_was() {
+    fn a_header_put_back_shows_in_the_row_and_a_change_leaves_it_as_it_was() {
         let files = sample_files();
         let (_tmp, root) = notes_with(&files);
         let store = store_of(&root);
-        let session = |root: &DataFolder| {
-            crate::vault::vault_list_item(root, "notes")
-                .unwrap()
-                .session
-        };
+        let session = |root: &DataFolder| listed_session(root, "notes");
         let earlier = crate::host_fs::read(VaultHeader::copy_path(&store)).unwrap();
         change(&root, true).unwrap();
         assert_eq!(session(&root), None);
@@ -1985,7 +1980,7 @@ mod tests {
 
         let current = crate::host_fs::read(VaultHeader::copy_path(&store)).unwrap();
         crate::host_fs::write(VaultHeader::copy_path(&store), &earlier).unwrap();
-        assert_eq!(session(&root), Some("recovery"));
+        assert_eq!(session(&root), Some("unclean_close"));
         crate::host_fs::write(VaultHeader::copy_path(&store), &current).unwrap();
         assert_eq!(session(&root), None);
     }

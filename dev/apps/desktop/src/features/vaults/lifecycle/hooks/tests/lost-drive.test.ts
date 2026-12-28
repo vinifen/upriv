@@ -119,7 +119,7 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("leaves its row in recovery, closes its file manager, and names every one in a toast", async () => {
+  it("reads its row again, closes its file manager, and names every one in a toast", async () => {
     const { setVaultRuntimeState, messages, reloadVaults } = setup([NOTES, WORK]);
     await settle();
     expect(messages()).toEqual([]);
@@ -127,7 +127,7 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
     await settle(ENDED_SESSIONS_POLL_MS);
     for (const { id } of [NOTES, WORK]) {
       expect(setVaultRuntimeState).toHaveBeenCalledWith(id, {
-        session: "recovery",
+        session: null,
         autoClosed: false,
       });
       expect(mocks.fileManager.purgeForVaultClose).toHaveBeenCalledWith(id);
@@ -144,7 +144,7 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
     act(() => hook.result.current.handleLockVault(NOTES));
     await settle();
     expect(setVaultRuntimeState).toHaveBeenLastCalledWith("notes", {
-      session: "recovery",
+      session: null,
       autoClosed: false,
     });
     expect(messages()).toEqual(["toast.vault_drive_lost_one Notes"]);
@@ -164,7 +164,7 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
     await settle();
     expect(messages()).toEqual(["toast.vault_drive_lost_one Notes"]);
     expect(setVaultRuntimeState).toHaveBeenLastCalledWith("notes", {
-      session: "recovery",
+      session: null,
       autoClosed: false,
     });
   });

@@ -25,6 +25,11 @@ export interface VaultListItem extends VaultRow {
 export type VaultRuntimePatch = { session: VaultSession | null } & Partial<
   Pick<
     VaultListItem,
-    "lastAccessedAt" | "lastAccessedWhen" | "autoClosed" | "plainLeftover" | "importUnfinished"
+    | "lastAccessedAt"
+    | "lastAccessedWhen"
+    | "autoClosed"
+    | "plainLeftover"
+    | "importUnfinished"
+    | "uncleanClose"
   >
 >;

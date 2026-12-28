@@ -292,6 +292,12 @@ export interface VaultRow {
   id: string;
   displayName: string;
   session: VaultSession | null;
+  /**
+   * The row is closed, and Upriv did not lock the vault the last time: it
+   * ended with the vault open, or its encrypted files are not the ones the
+   * last lock left. The unlock window says so.
+   */
+  uncleanClose?: boolean;
   storageMode: StorageMode;
   order?: number;
   /** `[vault] hidden` — omitted from list and pickers unless show-hidden is active. */

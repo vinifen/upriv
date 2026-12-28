@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { cloneElement, createElement, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { requireVaultErrorI18nKey, VAULT_ERROR_CODES, type VaultListItem } from "@upriv/shared";
@@ -88,4 +88,20 @@ it("only restores a pending unlock and never shares the field across vaults", ()
   expect(onConfirm).not.toHaveBeenCalled();
   act(() => tree.update(dialog("b")));
   expect(field().value).toBe("");
+});
+
+it("says that the vault was not locked the last time, until an error shows", () => {
+  const vault = {
+    id: "a",
+    displayName: "a",
+    storageMode: "encrypted",
+    uncleanClose: true,
+  } as VaultListItem;
+  const lines = () => tree.root.findAllByType("text").map((node) => node.props.children as string);
+  act(() => {
+    tree = create(cloneElement(dialog("a"), { vault }));
+  });
+  expect(lines()).toContain("unlock.unclean_close");
+  act(() => tree.update(cloneElement(dialog("a", undefined, true), { vault })));
+  expect(lines()).not.toContain("unlock.unclean_close");
 });

@@ -1529,7 +1529,7 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::session::Job;
     use crate::store::open_store;
-    use crate::test_support::{data_folder_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, listed_session, FAST_KDF};
     use crate::vault::create_vault;
 
     fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
@@ -1606,8 +1606,7 @@ mode = "encrypted"
                 Err(UprivError::VaultSessionBroken)
             ));
             assert_eq!(close_state(&root, "notes").unwrap(), CloseState::Closed);
-            let rows = crate::vault::list_vaults(&root).unwrap();
-            assert_eq!(rows[0].session, Some("recovery"));
+            assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
 
             open_vault(&root, "notes", password).unwrap();
             let kept = crate::vault::fs_read_file(&root, "notes", "/kept.txt").unwrap();
@@ -1781,11 +1780,6 @@ mode = "encrypted"
         mark_session_open(&root, "notes", None).unwrap();
         let lock_path = root.runtime_lock_path("notes").unwrap();
         let held = || {
-            let state = crate::runtime_state::load_runtime_state(&root).unwrap();
-            assert_eq!(
-                crate::runtime_state::dirty_close_ids(&root, &state),
-                ["notes"]
-            );
             assert!(!vault_held_elsewhere(&root, "notes"));
             crate::lockfile::take_as_another_process(&lock_path).is_none()
         };
@@ -1903,9 +1897,10 @@ mode = "encrypted"
             assert!(is_vault_closing_at(&dir), "nothing can touch it yet");
             let state = crate::runtime_state::load_runtime_state(&at).unwrap();
             assert!(
-                !crate::runtime_state::dirty_close_ids(&at, &state).contains(&"notes".to_string()),
-                "a crash from here on is no dirty close"
+                !state.vaults.contains_key("notes"),
+                "a crash from here on leaves the vault locked"
             );
+            assert_eq!(listed_session(&at, "notes"), None);
             assert!(
                 acquire_vault_lock(at.runtime_lock_path("notes").unwrap()).is_err(),
                 "the lock outlives the keys"
@@ -2825,7 +2820,7 @@ mode = "encrypted"
         assert_eq!(listed_session(&root, "records"), None);
 
         replace_tree(&snapshot, &store);
-        assert_eq!(listed_session(&root, "records"), Some("recovery"));
+        assert_eq!(listed_session(&root, "records"), Some("unclean_close"));
         open_vault(&root, "records", b"pass-word-ok").unwrap();
         close_vault(&root, "records").unwrap();
         assert_eq!(crate::vault::persistence::skipped_hash(&dir), None);
@@ -3293,15 +3288,6 @@ mode = "encrypted"
         );
     }
 
-    fn listed_session(root: &crate::paths::DataFolder, id: &str) -> Option<&'static str> {
-        crate::vault::list_vaults(root)
-            .unwrap()
-            .into_iter()
-            .find(|item| item.id == id)
-            .expect("vault row")
-            .session
-    }
-
     fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
         std::fs::create_dir_all(dst).unwrap();
         for entry in std::fs::read_dir(src).unwrap() {
@@ -3325,7 +3311,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn rolled_back_store_is_recovery_and_unlock_keeps_that_store() {
+    fn a_rolled_back_store_lists_as_not_locked_normally_and_unlock_keeps_it() {
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3359,7 +3345,7 @@ mode = "encrypted"
             .unwrap()
             .expect("persistence");
         assert_eq!(persistence.content_hash.as_deref(), Some(newer.as_str()));
-        assert_eq!(listed_session(&root, "notes"), Some("recovery"));
+        assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(
@@ -3391,7 +3377,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_damaged_chunk_is_not_content_hash_recovery() {
+    fn a_damaged_chunk_does_not_change_how_the_vault_lists() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3433,7 +3419,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_missing_content_hash_or_unreadable_store_is_not_recovery() {
+    fn a_store_with_no_hash_on_record_lists_as_locked_until_its_header_is_gone() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3466,11 +3452,11 @@ mode = "encrypted"
         )
         .unwrap();
         assert!(crate::store::content_hash_hex(&store).is_err());
-        assert_eq!(listed_session(&root, "notes"), None);
+        assert_eq!(listed_session(&root, "notes"), Some("recovery"));
     }
 
     #[test]
-    fn a_torn_primary_index_still_unlocks_and_close_clears_recovery() {
+    fn a_torn_primary_index_still_unlocks_and_the_close_settles_the_row() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3490,7 +3476,7 @@ mode = "encrypted"
             .join(crate::store::INDEX_FILE_NAME);
         let original = std::fs::read(&index).unwrap();
         std::fs::write(&index, b"torn").unwrap();
-        assert_eq!(listed_session(&root, "notes"), Some("recovery"));
+        assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(

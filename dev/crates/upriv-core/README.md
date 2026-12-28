@@ -28,7 +28,7 @@ See `dev/docs/ARCHITECTURE.md` and `dev/docs/sdd.md` §4.
 | `mount/` | Linux FUSE host, Windows WinFsp |
 | `paths/` | Layout, launch resolution of the data folder, reserved paths, `initialize_data_folder` |
 | `logging/` | Structured `.upriv/logs/` writers |
-| `runtime_state` / `lockfile` | `.upriv/state.json` open records and `runtime/<id>.lock` (dirty-close recovery) |
+| `runtime_state` / `lockfile` | `.upriv/state.json` open records and `runtime/<id>.lock` (unclean closes, plain-text folders) |
 | `host_fs` | Filesystem access, including Android storage-access trees |
 | `time/`, `error` | UTC stamps; `UprivError` / `Result` |
 | `app_version()` | From repo-root `VERSION` via `build.rs` |

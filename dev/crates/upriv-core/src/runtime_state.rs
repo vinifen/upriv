@@ -46,8 +46,8 @@ pub struct RuntimeState {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordedSession {
-    /// Open, or recorded as open and never closed: a crash. A session that
-    /// does not read counts as open.
+    /// Open, or recorded as open and never closed: Upriv ended without
+    /// locking the vault. A session that does not read counts as open.
     #[default]
     Open,
     Closed,
@@ -605,12 +605,6 @@ pub(crate) fn export_snapshot(root: &DataFolder) -> Result<Option<Vec<u8>>> {
     })
 }
 
-/// `state.json` as this Upriv reads it. No file, or an empty one (a write
-/// torn by a pulled drive), holds no record: the records are volatile, and
-/// dirty-close detection also uses the lock files. A file that does not
-/// parse, or is not the shape of `state.json`, is quarantined and read as
-/// empty; one that cannot be moved aside fails the read, so nothing writes
-/// over its records.
 /// Strictly read-only read of `.upriv/state.json`. Never quarantines, writes,
 /// logs, or updates `too_new`. Returns `Err(FileTooNew)` when a newer Upriv
 /// wrote it.
@@ -627,6 +621,11 @@ pub(crate) fn load_runtime_state_readonly(root: &DataFolder) -> Result<Option<Ru
     }
 }
 
+/// `state.json` as this Upriv reads it. No file, or an empty one (a write
+/// torn by a pulled drive), holds no record: the records are volatile. A file
+/// that does not parse, or is not the shape of `state.json`, is quarantined
+/// and read as empty; one that cannot be moved aside fails the read, so
+/// nothing writes over its records.
 pub fn load_runtime_state(root: &DataFolder) -> Result<RuntimeState> {
     with_state_lock(|| load_runtime_state_locked(root))
 }
@@ -735,6 +734,10 @@ fn mark_session_open_locked(
     save_runtime_state(root, &state)
 }
 
+/// Record the session of `vault_id` as closed: its close sealed the store, its
+/// unlock did not finish, or a change of the closed vault sealed what an
+/// earlier session left. Its plaintext records and a mount still to release
+/// stay.
 pub fn mark_session_closed(root: &DataFolder, vault_id: &str) -> Result<()> {
     with_state_lock(|| mark_session_closed_locked(root, vault_id))
 }
@@ -836,14 +839,14 @@ fn release_mount(root: &DataFolder, id: &str, record: &RuntimeVaultEntry) -> Res
     })
 }
 
-/// Keep pending mounts and plaintext evidence independently of the session.
 fn mark_session_closed_locked(root: &DataFolder, vault_id: &str) -> Result<()> {
     let mut state = load_runtime_state_locked(root)?;
     match state.vaults.get_mut(vault_id) {
+        None => return Ok(()),
         Some(entry) if entry.holds_plain() || entry.mount_point.is_some() => {
             entry.session = RecordedSession::Closed;
         }
-        _ => {
+        Some(_) => {
             state.vaults.remove(vault_id);
         }
     }
@@ -1139,33 +1142,6 @@ pub fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
 /// while one has it: the previous app may still be closing it.
 pub(crate) fn hold_vault(root: &DataFolder, id: &str) -> Result<Option<VaultLock>> {
     crate::lockfile::hold_vault_lock(root.runtime_lock_path(id)?)
-}
-
-/// Vault ids that need recovery and are not live in this process or behind a
-/// live lock: a session recorded as open (a crash), a plaintext folder this
-/// device can reach that was never wiped, or a plain-text record that does
-/// not read. `state` is `state.json` of `root` as its caller read it.
-pub(crate) fn dirty_close_ids(root: &DataFolder, state: &RuntimeState) -> Vec<String> {
-    let mut dirty = Vec::new();
-    for (id, entry) in &state.vaults {
-        let leftover = entry.plain.iter().any(PlainRecord::reachable_here)
-            || !entry.unreadable_plain.is_empty();
-        if entry.session != RecordedSession::Open && !leftover {
-            continue;
-        }
-        if vault_is_live(root, id) {
-            continue;
-        }
-        dirty.push(id.clone());
-    }
-    dirty
-}
-
-/// Clear a dirty-close record once a leftover plaintext folder was wiped: the
-/// store was saved after every change, so the crash left nothing else to
-/// decide. Other plaintext records stay; only a wipe of that folder removes one.
-pub(crate) fn acknowledge_dirty_close(root: &DataFolder, vault_id: &str) -> Result<()> {
-    mark_session_closed(root, vault_id)
 }
 
 pub fn sweep_stale_mount_leaves(root: &DataFolder) -> Result<Vec<String>> {
