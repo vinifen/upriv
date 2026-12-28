@@ -153,7 +153,10 @@ export interface UprivPdfViewEvents {
   /** `zoom` is `fit` or a scale as text; `scale` is what it shows (1 is 100%). */
   onZoom: { zoom: string; scale: number };
   onPassword: { wrong: boolean };
-  /** `read` (with core's `code`), `invalid`, `unsupported` (a WebView too old for the page), or `crashed`. */
+  /**
+   * `read` (with core's `code`), `invalid`, `unsupported` (a WebView too old for
+   * the page), `missing` (the phone's WebView is off or not there), or `crashed`.
+   */
   onFailed: { kind: string; code: string };
 }
 

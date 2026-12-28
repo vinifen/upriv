@@ -690,6 +690,7 @@
   "modal.file_manager.pdf.failed_kicker": "No se puede mostrar este PDF",
   "modal.file_manager.pdf.invalid_body": "“{name}” está dañado o no es un PDF que este lector pueda leer.",
   "modal.file_manager.pdf.unsupported_body": "El WebView del sistema Android de este teléfono es demasiado antiguo para mostrar PDF. Actualízalo, y también Chrome, en la tienda de apps del teléfono.",
+  "modal.file_manager.pdf.missing_body": "Upriv muestra los PDF con el WebView del sistema Android, que está desactivado o no existe en este teléfono. Actívalo en los ajustes del teléfono, o instálalo desde la tienda de apps, y vuelve a abrir este PDF.",
   "modal.file_manager.pdf.read_failed_body": "No se pudo leer “{name}” de la bóveda.",
   "modal.file_manager.zoom.out": "Alejar",
   "modal.file_manager.zoom.in": "Acercar",

@@ -78,7 +78,8 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
       .setDomain(ASSET_HOST)
       .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
       .build()
-  private var webView: WebView? = WebView(context)
+  /** `null` once destroyed, and on a phone whose WebView is off or missing, where building one throws. */
+  private var webView: WebView? = runCatching { WebView(context) }.getOrNull()
   private var reply: JavaScriptReplyProxy? = null
   private var loaded = false
 
@@ -88,7 +89,10 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
   private data class Source(val vaultId: String, val path: String)
 
   init {
-    val web = requireNotNull(webView)
+    webView?.let(::setUp)
+  }
+
+  private fun setUp(web: WebView) {
     web.setBackgroundColor(Color.TRANSPARENT)
     web.settings.apply {
       javaScriptEnabled = true
@@ -112,9 +116,13 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
 
   /** Loads the page once every prop is set. */
   fun load() {
-    val web = webView ?: return
     if (loaded || vaultId.isEmpty() || path.isEmpty() || options.isEmpty()) return
     loaded = true
+    val web = webView
+    if (web == null) {
+      onFailed(mapOf("kind" to "missing", "code" to ""))
+      return
+    }
     source = Source(vaultId, path)
     if (tooOld(web) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
       onFailed(mapOf("kind" to "unsupported", "code" to ""))
