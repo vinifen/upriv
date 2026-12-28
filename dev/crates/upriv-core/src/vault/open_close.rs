@@ -1,5 +1,6 @@
 //! Open / close against `store/` with an in-process session.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1078,7 +1079,8 @@ fn close_vault_inner(
         .as_ref()
         .map_or(DeleteMode::default(), |config| config.security.overwrite);
     let mut backup_pinned = false;
-    let persist = (|| {
+    let pack_undone = Cell::new(false);
+    let mut save = |pack: bool| {
         // Only blobs this session left dead bytes in. Every other blob was
         // already measured by the close after its last write. A hurried close
         // leaves them: dead bytes cost space, and the next write packs them.
@@ -1094,7 +1096,7 @@ fn close_vault_inner(
             .iter()
             .cloned()
             .collect();
-        let packed = if hurried() {
+        let packed = if hurried() || !pack {
             ChunkBlobMutation::default()
         } else {
             match pack_blob_waste(
@@ -1137,6 +1139,7 @@ fn close_vault_inner(
             if packed_ok {
                 packed.restore_packed_nodes(&mut session.index);
                 packed.discard_created();
+                pack_undone.set(true);
             }
         };
         if !mode.overwrites() {
@@ -1293,8 +1296,14 @@ fn close_vault_inner(
             outside_backups: Some(persistence.has_outside_backups()),
             persistence_skipped: None,
         })
-    })();
-    let flushed = match persist {
+    };
+    let mut saved = save(true);
+    // On a nearly full disk the packed blobs can take the room the index
+    // needs. The save comes first, so it runs again without them.
+    if saved.is_err() && pack_undone.get() {
+        saved = save(false);
+    }
+    let flushed = match saved {
         Ok(flushed) => flushed,
         Err(error) => return Err(settle_failed_close(session, kind, error)),
     };
@@ -3147,6 +3156,49 @@ mode = "encrypted"
         write_in_pieces(&root, "/big.bin", &big, 100 * 1024);
         close_vault(&root, "notes").unwrap();
         assert_eq!(backup_names(&root), first);
+    }
+
+    /// A close whose save fails once its pack is made, as on a disk the packed
+    /// blob filled, saves without it: the edit is kept, in the blob it was
+    /// written to.
+    #[cfg(unix)]
+    #[test]
+    fn a_close_that_cannot_save_a_pack_saves_without_it() {
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        write_in_pieces(&root, "/a.txt", b"hello world", 5);
+        let dir = root.vault_dir("notes").unwrap();
+        let blob = |store: &crate::store::VaultIndex| {
+            let node = store.find("a.txt").unwrap();
+            node.as_file().unwrap().0.to_string()
+        };
+        let written =
+            crate::session::with_open_session(&dir, |session| Ok(blob(&session.index))).unwrap();
+        crate::paths::write_aside(true);
+        crate::paths::fail_aside_place_after(0);
+        let closed = close_vault(&root, "notes");
+        crate::paths::write_aside(false);
+        closed.unwrap();
+
+        let store = dir.join(crate::paths::STORE_DIR_NAME);
+        let opened = open_store(&store, b"pass-word-ok").unwrap();
+        assert_eq!(blob(&opened.index), written, "not packed");
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(
+            crate::vault::fs_read_file(&root, "notes", "/a.txt").unwrap(),
+            b"hello world"
+        );
+        assert!(crate::vault::fs_unclaimed_list(&root, "notes")
+            .unwrap()
+            .is_empty());
+        close_vault(&root, "notes").unwrap();
     }
 
     #[test]
