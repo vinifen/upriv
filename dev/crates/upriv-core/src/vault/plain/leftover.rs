@@ -31,6 +31,7 @@ use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord, RuntimeState};
 use crate::session::{Job, JobKind};
+use crate::vault::new_files::flush_folders;
 
 /// `vault_plain_leftover`: what recovery shows for this computer.
 #[derive(Debug, Clone, Serialize)]
@@ -880,9 +881,8 @@ fn wipe_folder_inner(
         kept: swept.kept.len() as u32,
     };
     if wipe.kept == 0 {
-        marker::remove(folder)?;
+        take_out(folder, marker)?;
         if marker.made_folder {
-            crate::host_fs::remove_dir(folder)?;
             if touch_state {
                 release_container_of(root, folder);
             } else if let Some(container) = folder.parent() {
@@ -904,17 +904,28 @@ fn wipe_folder(root: &DataFolder, folder: &Path, marker: &Marker, job: &Job) -> 
 /// goes with it, and so does its `upriv-unlocked`
 /// ([`release_container_of`]). A folder the user made is left empty, with their
 /// permissions.
-pub(super) fn finish_folder(
-    root: &DataFolder,
-    folder: &Path,
-    marker: &Marker,
-) -> std::io::Result<()> {
-    marker::remove(folder)?;
+pub(super) fn finish_folder(root: &DataFolder, folder: &Path, marker: &Marker) -> Result<()> {
+    take_out(folder, marker)?;
     if marker.made_folder {
-        crate::host_fs::remove_dir(folder)?;
         release_container_of(root, folder);
     }
     Ok(())
+}
+
+/// Remove the marker of a folder with nothing else of its session in it, and
+/// the folder when Upriv made it. A power cut can bring back what was removed
+/// until the drive holds the removal, so the files' goes there before the
+/// marker, and the folder's before its record is dropped.
+fn take_out(folder: &Path, marker: &Marker) -> Result<()> {
+    flush_folders([folder.to_path_buf()])?;
+    marker::remove(folder)?;
+    let changed = if marker.made_folder {
+        crate::host_fs::remove_dir(folder)?;
+        folder.parent()
+    } else {
+        Some(folder)
+    };
+    flush_folders(changed.map(Path::to_path_buf))
 }
 
 /// An `upriv-unlocked` no row leads to goes with its last vault folder. The
@@ -1058,6 +1069,48 @@ mod tests {
 
         assert_eq!(remove_leftover(&root).unwrap().kept, 0);
         assert!(!holds_leftover(&root, "notes"));
+    }
+
+    /// The marker goes once the drive holds the files' removal, and the record
+    /// once it holds the folder's, at a lock and at a wipe of what a crash left.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_whose_removal_the_drive_may_not_hold_keeps_its_record() {
+        for crashed in [false, true] {
+            for files in [true, false] {
+                let (tmp, root) = data_folder_with(&[]);
+                let folder = if crashed {
+                    crashed_plain_vault(&tmp, &root)
+                } else {
+                    open_plain_vault(&tmp, &root)
+                };
+                let unflushed = if files {
+                    folder.as_path()
+                } else {
+                    folder.parent().unwrap()
+                };
+                crate::paths::fail_next_name_flush_of(unflushed);
+                if crashed {
+                    remove_leftover(&root).unwrap_err();
+                } else {
+                    crate::close_vault(&root, "notes").unwrap();
+                }
+                assert!(!folder.join("hello.txt").exists());
+                assert_eq!(folder.join(MARKER_NAME).exists(), files, "{crashed}");
+                let records = runtime_state::plain_records(&root, "notes").unwrap();
+                assert_eq!(records.len(), 1, "{crashed}, {files}");
+
+                assert_eq!(holds_leftover(&root, "notes"), files, "{crashed}");
+                if files {
+                    remove_leftover(&root).unwrap();
+                }
+                assert!(!folder.exists());
+                crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+                crate::close_vault(&root, "notes").unwrap();
+                let records = runtime_state::plain_records(&root, "notes").unwrap();
+                assert!(records.is_empty());
+            }
+        }
     }
 
     #[test]
