@@ -369,7 +369,9 @@ mod tests {
     use crate::paths::observe_atomic_writes;
     use crate::session::{stop_job, PreparingGuard};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{backup_rows, data_folder_with, quiet_config, test_job_id};
+    use crate::test_support::{
+        backup_rows, data_folder_with, exact_tempdir, quiet_config, test_job_id,
+    };
     use crate::vault::backup::{
         backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
         WrittenBackup,
@@ -945,7 +947,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_does_not_answer_keeps_its_records_until_it_is_forgotten() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let drive = tmp.path().join("drive");
         crate::host_fs::create_dir_all(&drive).unwrap();
         let (_keep, root) = notes(&[&drive]);
@@ -973,7 +975,7 @@ mod tests {
 
     #[test]
     fn a_zip_in_the_folder_in_use_records_that_folder_under_a_reference_of_its_own() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let drive = tmp.path().join("drive");
         crate::host_fs::create_dir_all(&drive).unwrap();
         let (_keep, root) = notes(&[&drive]);
@@ -1009,7 +1011,7 @@ mod tests {
             saved
                 .folder(&recorded[0].folder)
                 .map(|folder| folder.path.clone()),
-            Some(dir.to_string_lossy().into_owned())
+            Some(crate::host_fs::path_text(&dir))
         );
 
         let key = entry_key(&recorded[0].folder, false, &file_name(&written));

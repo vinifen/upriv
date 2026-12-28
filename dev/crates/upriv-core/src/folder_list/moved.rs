@@ -17,6 +17,7 @@ use std::time::Duration;
 use super::folder_id::{folder_id, IdFile};
 use crate::device::DeviceSystem;
 use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
+use crate::host_fs::exact_path;
 use crate::session::lock_table;
 use crate::volumes::MountedVolume;
 
@@ -101,7 +102,8 @@ enum Search {
 
 /// One drive can show a folder at two mount points, which is one folder.
 fn only_one(mut found: Vec<PathBuf>, sought: &Sought<'_>, taken: &[PathBuf]) -> Search {
-    found.retain(|path| !taken.contains(path) && path.as_os_str() != sought.path);
+    let saved = exact_path(Path::new(sought.path));
+    found.retain(|path| !taken.contains(path) && *path != saved);
     let Some(first) = found.first().cloned() else {
         return Search::Nothing;
     };
@@ -121,10 +123,10 @@ fn only_one(mut found: Vec<PathBuf>, sought: &Sought<'_>, taken: &[PathBuf]) -> 
 /// drive answers after `limit` waits for the next search.
 fn look_on(root: &Path, parts: &[String], sought: &Sought<'_>, limit: Duration) -> Vec<PathBuf> {
     let candidates: Vec<PathBuf> = (0..parts.len())
-        .map(|from| root.join(parts[from..].iter().collect::<PathBuf>()))
+        .map(|from| exact_path(root).join(parts[from..].iter().collect::<PathBuf>()))
         .collect();
     let (id, file) = (sought.id.to_string(), sought.file);
-    let saved = PathBuf::from(sought.path);
+    let saved = exact_path(Path::new(sought.path));
     // Another ID, or another saved path, is another search of the same drive.
     let kind = CheckKind::of(search_kind(file), format!("{id} {}", sought.path));
     within_limit(root, kind, limit, move || {
@@ -184,6 +186,8 @@ fn volumes() -> Vec<MountedVolume> {
 pub(crate) mod tests {
     use super::super::folder_id::ensure_folder_id;
     use super::*;
+    use crate::host_fs::path_text;
+    use crate::test_support::exact_tempdir;
 
     /// Folders the tests of this run treat as mounted drives.
     pub(super) static PRETEND: Mutex<Vec<MountedVolume>> = Mutex::new(Vec::new());
@@ -216,12 +220,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_folder_is_found_at_the_same_place_on_another_drive() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
         let id = folder_with_id(&new.join("Backups/upriv-backups"));
         std::fs::create_dir_all(&old).unwrap();
-        let saved = old.join("Backups/upriv-backups");
-        let saved = saved.to_str().unwrap();
+        let saved = &path_text(&old.join("Backups/upriv-backups"));
         let drives = [drive(&old, false), drive(&new, false)];
         let found = find_in(&drives, &sought(saved, &id), &[], SlowDrives::Later);
         assert_eq!(found, Some(new.join("Backups/upriv-backups")));
@@ -253,7 +256,7 @@ pub(crate) mod tests {
     /// Rows of one list are searched for at the same time, on the same drives.
     #[test]
     fn searches_of_one_drive_at_once_each_find_their_own_folder() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let drives = [drive(tmp.path(), false)];
         let folders: Vec<_> = (0..8)
             .map(|n| {
@@ -279,7 +282,7 @@ pub(crate) mod tests {
 
     #[test]
     fn two_folders_with_one_id_are_not_guessed_between() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
         let id = folder_with_id(&one.join("upriv-backups"));
         std::fs::create_dir_all(two.join("upriv-backups")).unwrap();
@@ -319,7 +322,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_slow_drive_is_looked_at_behind_the_answer_or_waited_for() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let folder = tmp.path().join("nas/upriv-backups");
         let id = folder_with_id(&folder);
         let drives = [drive(&tmp.path().join("nas"), true)];

@@ -902,7 +902,7 @@ mod tests {
         DataFolderContent, EnvGuard, ResolveDataFolder, ResolveDataFolderOptions,
         DATA_FOLDER_SETTINGS_REL, ENV_LOCK,
     };
-    use crate::test_support::{test_job_id, FAST_KDF};
+    use crate::test_support::{exact_tempdir, test_job_id, FAST_KDF};
     use crate::vault::lost_sessions::{data_folder_entered, forget_data_folder_in_use};
     use crate::vault::{
         apply_data_folder, create_vault, data_folder_status, search_data_folder, DataFolderApply,
@@ -1761,9 +1761,9 @@ mod tests {
     fn a_continue_takes_the_zip_a_cut_delete_was_overwriting() {
         let home = TestHome::new();
         for in_a_row in [false, true] {
-            let target_dir = tempfile::tempdir().unwrap();
+            let target_dir = exact_tempdir();
             let target = initialize_data_folder(target_dir.path()).unwrap();
-            let drive = tempfile::tempdir().unwrap();
+            let drive = exact_tempdir();
             let rows: &[&Path] = if in_a_row { &[drive.path()] } else { &[] };
             let zip = make_vault_backed_up(&target, "notes", rows);
             assert_eq!(zip.starts_with(drive.path()), in_a_row);
@@ -1787,9 +1787,9 @@ mod tests {
     fn outside_backups_toggle_controls_whether_external_zips_are_erased() {
         let home = TestHome::new();
         for erase_outside in [false, true] {
-            let target_dir = tempfile::tempdir().unwrap();
+            let target_dir = exact_tempdir();
             let target = initialize_data_folder(target_dir.path()).unwrap();
-            let ext_dir = tempfile::tempdir().unwrap();
+            let ext_dir = exact_tempdir();
 
             let zip_path = make_vault_backed_up(&target, "notes", &[ext_dir.path()]);
             assert!(zip_path.starts_with(ext_dir.path()));

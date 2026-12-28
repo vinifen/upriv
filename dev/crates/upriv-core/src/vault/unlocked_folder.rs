@@ -6,7 +6,7 @@
 //! vault's unlocked folders on this device and mounts in the first one that
 //! works. A close stops it, and none starts once a close has begun.
 
-use crate::host_fs::HostFsQuery;
+use crate::host_fs::{path_text, HostFsQuery};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -60,9 +60,7 @@ pub enum AttachDecision {
 impl AttachDecision {
     fn approves(&self, folder: &Path) -> bool {
         match self {
-            Self::Approve { path } | Self::ApproveAlways { path } => {
-                *path == folder.display().to_string()
-            }
+            Self::Approve { path } | Self::ApproveAlways { path } => *path == path_text(folder),
             Self::Reject => false,
         }
     }
@@ -163,10 +161,10 @@ fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
     }
     with_open_session(vault_dir, |session| {
         if let Some(mount) = session.mount.as_ref() {
-            return Ok(Some(mount.mount_point().display().to_string()));
+            return Ok(Some(path_text(mount.mount_point())));
         }
         if let Some(plain) = session.plain.as_ref() {
-            return Ok(Some(plain.folder().display().to_string()));
+            return Ok(Some(path_text(plain.folder())));
         }
         if matches!(session.attach, AttachState::Running(_)) {
             return Err(UprivError::VaultBusy);
@@ -260,7 +258,7 @@ fn attach(
             let Some(approval) = approval else {
                 let class = super::plain::classify_folder(&folder);
                 return Try::Stop(Stop::NeedsConfirmation {
-                    path: folder.display().to_string(),
+                    path: path_text(&folder),
                     class,
                 });
             };
@@ -326,7 +324,7 @@ fn attach(
                 &[("id", vault_id), ("reason", reason.as_str())],
             );
             Ok(AttachAnswer::Unavailable {
-                path: chain[0].container(root.root()).display().to_string(),
+                path: path_text(&chain[0].container(root.root())),
                 reason,
             })
         }
@@ -389,7 +387,7 @@ fn attach_plain(
     if !trusted {
         let Some(approval) = decision.filter(|it| it.approves(&folder)) else {
             return Ok(AttachAnswer::NeedsConfirmation {
-                path: folder.display().to_string(),
+                path: path_text(&folder),
                 class,
             });
         };
@@ -426,7 +424,7 @@ fn attach_plain(
     })?;
     let path = with_open_session(vault_dir, |session| {
         let plain = session.plain.as_ref();
-        Ok(plain.map(|plain| plain.folder().display().to_string()))
+        Ok(plain.map(|plain| path_text(plain.folder())))
     })?;
     Ok(
         path.map_or(AttachAnswer::Off, |path| AttachAnswer::Mounted {
@@ -560,7 +558,7 @@ fn found_elsewhere(
         .map(|other| other.container(root.root()))
         .collect();
     let sought = Sought {
-        path: &container.to_string_lossy(),
+        path: &path_text(&container),
         system: DeviceSystem::current(),
         id,
         file: IdFile::Unlocked,
@@ -602,9 +600,7 @@ pub(crate) fn note_place_in_use(
             choice: first.choice_name(),
             reason,
         }),
-        found_at: used
-            .found()
-            .map(|_| used.base(root.root()).display().to_string()),
+        found_at: used.found().map(|_| path_text(&used.base(root.root()))),
     };
     switched.log();
     Some(switched)
@@ -626,10 +622,10 @@ fn try_mount(
         return Try::Fails(state);
     }
     let mount_point = place.vault_folder(root.root(), display_name);
-    let Some(raw) = mount_point.to_str() else {
+    if mount_point.to_str().is_none() {
         return Try::Fails(FolderState::Refused);
-    };
-    let recorded = mark_session_open(root, vault_id, Some(raw.into()));
+    }
+    let recorded = mark_session_open(root, vault_id, Some(path_text(&mount_point)));
     let result = recorded.and_then(|()| {
         crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point)
             .inspect_err(|_| crate::runtime_state::release_recorded_mount(root, vault_id))
@@ -667,7 +663,7 @@ fn install(
     mounted: MountedVault,
     job: &Job,
 ) -> Result<String> {
-    let path = mounted.mount_point().display().to_string();
+    let path = path_text(mounted.mount_point());
     let mut pending = Some(mounted);
     let installed = with_open_session(vault_dir, |session| {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
@@ -754,7 +750,7 @@ pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]
         let container = place.container(root.root());
         if in_use.iter().any(|folder| folder.starts_with(&container)) {
             return Err(UprivError::FolderInUse {
-                path: container.display().to_string(),
+                path: path_text(&container),
             });
         }
     }
@@ -837,7 +833,7 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
     });
     Ok(UnlockedFolderInfo {
         choice: unlocked::vault_choice_name(&selected, device),
-        path: path.map(|path| path.display().to_string()),
+        path: path.as_deref().map(path_text),
         mounted,
     })
 }
@@ -862,7 +858,7 @@ mod tests {
     use super::*;
     use crate::folder_list::moved::tests::pretend_drive;
     use crate::folder_list::Choice;
-    use crate::test_support::data_folder_with;
+    use crate::test_support::{data_folder_with, exact_tempdir};
 
     const LIMIT: Duration = FOLDER_STATUS_CHECK_LIMIT;
 
@@ -870,7 +866,7 @@ mod tests {
         let row = Row {
             number: 1,
             name: String::new(),
-            path: path.display().to_string(),
+            path: path_text(path),
             id: id.map(str::to_string),
         };
         UnlockedPlace::AppRow(UnlockedRow::new(row, None))
@@ -878,8 +874,9 @@ mod tests {
 
     #[test]
     fn a_folder_is_found_again_on_another_drive_letter() {
-        let (tmp, root) = data_folder_with(&[]);
-        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        let (_tmp, root) = data_folder_with(&[]);
+        let drives = exact_tempdir();
+        let (old, new) = (drives.path().join("old"), drives.path().join("new"));
         let container = new.join("Vaults/upriv-unlocked");
         std::fs::create_dir_all(new.join("Vaults")).unwrap();
         let id = ensure_container(&container).unwrap();

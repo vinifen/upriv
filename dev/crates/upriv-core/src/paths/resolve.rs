@@ -398,7 +398,7 @@ pub(crate) fn data_folder_of_row(row: &Row) -> PathBuf {
     if crate::paths::is_content_uri(row.path.trim()) {
         PathBuf::from(crate::host_fs::SAF_DATA_FOLDER)
     } else {
-        PathBuf::from(row.path.trim())
+        crate::folder_list::row_folder(&row.path)
     }
 }
 

@@ -539,29 +539,10 @@ fn wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
+/// `path` without the `\\?\` prefix: WinFsp takes `\\?\C:\...` for a Mount
+/// Manager path, and a plain `C:\...` for the directory of a junction mount.
 fn wide_z_os(path: &Path) -> Vec<u16> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    let mut text = strip_verbatim_prefix(&wide);
-    text.push(0);
-    text
-}
-
-/// `\\?\C:\...` is a Mount Manager path in WinFsp. A plain `C:\...` directory
-/// is the junction mount. `\\?\UNC\server\share` becomes `\\server\share`.
-fn strip_verbatim_prefix(wide: &[u16]) -> Vec<u16> {
-    const VERBATIM: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
-    const UNC: [u16; 4] = [b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16];
-    let Some(rest) = wide.strip_prefix(&VERBATIM) else {
-        return wide.to_vec();
-    };
-    if let Some(unc) = rest.strip_prefix(&UNC) {
-        let mut out = Vec::with_capacity(2 + unc.len());
-        out.push(b'\\' as u16);
-        out.push(b'\\' as u16);
-        out.extend_from_slice(unc);
-        return out;
-    }
-    rest.to_vec()
+    wide_z(&crate::host_fs::path_text(path))
 }
 
 fn write_wide_field(dst: &mut [u16], text: &str) {
@@ -1691,7 +1672,7 @@ pub(super) fn spawn(
 fn mount_failed(mount_point: &Path, status: i32) -> UprivError {
     UprivError::VaultMountFailed(format!(
         "WinFsp mount failed at {}: status {status:#010x}",
-        mount_point.display()
+        crate::host_fs::path_text(mount_point)
     ))
 }
 

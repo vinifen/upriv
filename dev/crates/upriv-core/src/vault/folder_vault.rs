@@ -12,7 +12,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::{ImportBlockReason, Result, UprivError};
-use crate::host_fs::{entry_kind, symlink_metadata, DirEntry, EntryKind, HostFsQuery};
+use crate::host_fs::{entry_kind, exact_path, symlink_metadata, DirEntry, EntryKind, HostFsQuery};
 use crate::paths::{open_nofollow, NofollowMode, STORE_DIR_NAME, UPRIV_DIR_NAME};
 use crate::session::Job;
 use crate::store::{DATA_DIR_NAME, HEADER_DIR_NAME, INDEX_DIR_NAME};
@@ -100,7 +100,7 @@ pub(super) fn look_into<'j>(chosen: ChosenItem<'_>, job: &'j Job) -> Result<Chos
         return Err(UprivError::ImportArchiveNotFound(chosen.path.into()));
     }
     let (_, name, _) = ChosenName::Kept(chosen.name).of(chosen.path);
-    let mut items = vec![Item::top(name, chosen.path)];
+    let mut items = vec![Item::top(name, &exact_path(chosen.path))];
     let mut met = 0;
     let mut looked_into = 0;
     while let Some(item) = items.get(met) {
@@ -268,7 +268,7 @@ mod tests {
 
     use super::*;
     use crate::session::{stop_job, JobKind};
-    use crate::test_support::test_job_id;
+    use crate::test_support::{exact_tempdir, test_job_id};
     use crate::vault::{probe_import_folder, ImportProbe, ImportProbeKind};
 
     const MARK: &str = "store/header/vault.header";
@@ -276,7 +276,7 @@ mod tests {
     /// A folder that holds `names`: a folder for each that ends in `/`, and an
     /// empty file for any other.
     fn holding(names: &[&str]) -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = exact_tempdir();
         for name in names {
             let path = dir.path().join(name);
             if name.ends_with('/') {

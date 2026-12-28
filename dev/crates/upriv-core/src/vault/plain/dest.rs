@@ -266,7 +266,7 @@ mod tests {
     use super::*;
     use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Row;
-    use crate::test_support::data_folder_with;
+    use crate::test_support::{data_folder_with, exact_tempdir};
 
     #[test]
     fn a_folder_inside_upriv_or_around_the_data_folder_is_reserved() {
@@ -367,15 +367,16 @@ mod tests {
 
     #[test]
     fn an_unplugged_row_moves_the_walk_on_and_a_free_one_takes_it() {
-        let (tmp, root) = data_folder_with(&[]);
-        let gone = tmp.path().join("unplugged");
-        let drive = tmp.path().join("drive");
+        let (_tmp, root) = data_folder_with(&[]);
+        let drives = exact_tempdir();
+        let gone = drives.path().join("unplugged");
+        let drive = drives.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         let place = |path: &Path| {
             let row = Row {
                 number: 1,
                 name: String::new(),
-                path: path.display().to_string(),
+                path: crate::host_fs::path_text(path),
                 id: None,
             };
             UnlockedPlace::AppRow(UnlockedRow::new(row, None))

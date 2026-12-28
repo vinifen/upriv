@@ -172,7 +172,7 @@ pub fn plain_leftover(root: &DataFolder, vault_id: &str) -> Result<Option<PlainL
         .folder(root)
         .ok_or_else(|| unreachable(root, &record, PlainRecordState::Away))?;
     let mut leftover = PlainLeftover {
-        path: folder.display().to_string(),
+        path: crate::host_fs::path_text(&folder),
         created_at: record.created_at.clone(),
         found: false,
         files: 0,
@@ -538,7 +538,7 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
                                 reason: PlainKeptReason::TooNew,
                                 device: Some(device.record_key()),
                                 system: Some(DeviceSystem::current()),
-                                path: Some(destination.folder.display().to_string()),
+                                path: Some(crate::host_fs::path_text(&destination.folder)),
                             });
                         }
                         OrphanScan::None => {}
@@ -808,7 +808,8 @@ pub(crate) fn forget_gone_records_under(root: &DataFolder, container: &Path) {
 /// separators when it is inside it, so a moved data folder still finds it.
 pub(super) fn record_path(root: &DataFolder, dest: &dest::Destination) -> Option<String> {
     if !dest.in_data_folder() {
-        return crate::paths::stored::stored_here(dest.folder.to_str()?).ok();
+        dest.folder.to_str()?;
+        return crate::paths::stored::stored_here(&crate::host_fs::path_text(&dest.folder)).ok();
     }
     let relative = dest.folder.strip_prefix(root.root()).ok()?;
     let parts: Option<Vec<&str>> = relative

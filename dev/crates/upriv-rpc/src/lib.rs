@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use upriv_core::host_fs::HostFsQuery;
+use upriv_core::host_fs::{path_text, HostFsQuery};
 use upriv_core::logging::{
     clear_logging_session, data_folder_was_ready, delete_session_log_files, ensure_logging_session,
     list_session_log_files, log_app_started, log_data_folder_entered, log_data_folder_leaving_on,
@@ -263,7 +263,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
 /// UTF-8 strict path for JSON wire — never silent lossy conversion.
 fn path_utf8(path: &Path) -> Result<String, RpcResponse> {
     path.to_str()
-        .map(|s| s.to_string())
+        .map(|_| path_text(path))
         .ok_or_else(|| err("invalid_path_encoding", "path is not valid UTF-8".into()))
 }
 
@@ -1954,7 +1954,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         }
         upriv_core::UprivError::PasswordChangeFileUnread { path } => Some(json!({ "path": path })),
         upriv_core::UprivError::PlainDestinationInvalid { reason, .. } => {
-            let path = path.and_then(|p| p.to_str()).unwrap_or("");
+            let path = path.map(path_text).unwrap_or_default();
             Some(json!({ "path": path, "reason": reason.as_str() }))
         }
         upriv_core::UprivError::PlainNamesUnsupported { count, examples } => {
@@ -1970,7 +1970,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             Some(json!({ "count": count, "items": items, "whole": whole }))
         }
         upriv_core::UprivError::ImportSourceUnreadable { path, reason } => Some(json!({
-            "path": path.to_string_lossy(),
+            "path": path_text(path),
             "reason": reason.as_str(),
         })),
         upriv_core::UprivError::PlainSpaceShort { needed, available }
@@ -2026,7 +2026,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::DataFolderDeleteIncomplete { left } => {
             Some(json!({ "left": left }))
         }
-        _ => path.and_then(|p| p.to_str().map(|s| json!({ "path": s }))),
+        _ => path.map(|p| json!({ "path": path_text(p) })),
     };
     err_with_details(code, message, details)
 }

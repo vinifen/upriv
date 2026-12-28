@@ -152,7 +152,7 @@ impl BackupTarget {
             .filter_map(|other| other.container.clone())
             .collect();
         let sought = Sought {
-            path: &container.to_string_lossy(),
+            path: &crate::host_fs::path_text(container),
             system: DeviceSystem::current(),
             id,
             file: IdFile::Backups,
@@ -354,7 +354,7 @@ pub(super) fn follow_moved_folders(saved: &mut VaultPersistence) -> HashMap<Stri
             continue;
         }
         let sought = Sought {
-            path: &container.to_string_lossy(),
+            path: &crate::host_fs::path_text(container),
             system: DeviceSystem::current(),
             id: &id,
             file: IdFile::Backups,
@@ -364,7 +364,7 @@ pub(super) fn follow_moved_folders(saved: &mut VaultPersistence) -> HashMap<Stri
                 Ok(rest) if !rest.as_os_str().is_empty() => found.join(rest),
                 _ => found,
             };
-            folder.path = now.to_string_lossy().into_owned();
+            folder.path = crate::host_fs::path_text(&now);
             moved.insert(folder.reference.clone(), folder.path.clone());
         }
     }

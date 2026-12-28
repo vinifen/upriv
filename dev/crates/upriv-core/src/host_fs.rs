@@ -1400,33 +1400,100 @@ fn free_bytes_local(_path: &Path) -> Option<u64> {
     None
 }
 
-/// NUL-terminated wide path with the `\\?\` prefix, so a path past
-/// `MAX_PATH` still works the way it does through `std::fs`. Under that prefix
-/// Windows takes `/` for part of a name, so every separator is a `\`.
+/// `path` the way Windows takes every name in it as it is, with the `\\?\`
+/// prefix: without it Windows drops the dot or the spaces a name ends in, so
+/// what is asked of `notes.` reaches `notes`, or nothing. Other programs make
+/// such names, so the folders whose files Upriv lists are held this way. A
+/// relative path stays as it is, and so does every path on another system.
+/// [`path_text`] is the same path as text.
+#[cfg(not(windows))]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+/// Under the prefix Windows takes `/`, `.`, and `..` for names, so each is
+/// worked out here as Windows does without it: by the text alone.
+#[cfg(windows)]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Component, Prefix};
+    let units = path.as_os_str().encode_wide();
+    let units: Vec<u16> = units
+        .map(|unit| match unit {
+            0x2F => 0x5C,
+            other => other,
+        })
+        .collect();
+    let path = PathBuf::from(OsString::from_wide(&units));
+    let mut parts = path.components();
+    let Some(Component::Prefix(drive)) = parts.next() else {
+        return path;
+    };
+    let mut exact = OsString::from(r"\\?\");
+    match drive.kind() {
+        Prefix::Disk(_) => exact.push(drive.as_os_str()),
+        Prefix::UNC(server, share) => {
+            exact.push(r"UNC\");
+            exact.push(server);
+            exact.push(r"\");
+            exact.push(share);
+        }
+        _ => return path,
+    }
+    if !path.is_absolute() {
+        return path;
+    }
+    exact.push(r"\");
+    let mut exact = PathBuf::from(exact);
+    for part in parts {
+        match part {
+            Component::Normal(name) => exact.push(name),
+            Component::ParentDir => {
+                exact.pop();
+            }
+            _ => {}
+        }
+    }
+    exact
+}
+
+/// `path` as the person, the app, and Upriv's files spell it: without the
+/// `\\?\` prefix [`exact_path`] adds on Windows, where Explorer and a
+/// terminal take no path that has it.
+pub fn path_text(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let prefix = path.components().next();
+        if let Some(Component::Prefix(prefix)) = prefix {
+            match prefix.kind() {
+                Prefix::VerbatimDisk(_) => return text[r"\\?\".len()..].to_string(),
+                Prefix::VerbatimUNC(..) => return format!(r"\\{}", &text[r"\\?\UNC\".len()..]),
+                _ => {}
+            }
+        }
+    }
+    text.into_owned()
+}
+
+/// A path in an answer to the app, as [`path_text`] spells it.
+pub(crate) fn serialize_path<S: serde::Serializer>(
+    path: &Path,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path_text(path))
+}
+
+/// [`exact_path`] as the NUL-terminated wide text the system's own calls
+/// take, so a path past `MAX_PATH` still works the way it does through
+/// `std::fs`.
 #[cfg(windows)]
 pub(crate) fn windows_verbatim_wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    let units = path.as_os_str().encode_wide();
-    let raw: Vec<u16> = units
-        .map(|unit| {
-            if unit == u16::from(b'/') {
-                u16::from(b'\\')
-            } else {
-                unit
-            }
-        })
-        .collect();
-    let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
-    let (prefix, rest) = if raw.starts_with(&wide(r"\\?\")) || raw.starts_with(&wide(r"\\.\")) {
-        ("", &raw[..])
-    } else if let Some(share) = raw.strip_prefix(&wide(r"\\")[..]) {
-        (r"\\?\UNC\", share)
-    } else if path.is_absolute() {
-        (r"\\?\", &raw[..])
-    } else {
-        ("", &raw[..])
-    };
-    [&wide(prefix), rest, &[0]].concat()
+    let exact = exact_path(path);
+    exact.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
 /// What Windows reports for one open file or folder.
@@ -2610,6 +2677,45 @@ mod tests {
         let folder = tmp.path().join(".upriv/vaults");
         std::fs::create_dir_all(&folder).unwrap();
         assert!(free_bytes(&folder).is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_is_held_exact_and_told_without_the_prefix() {
+        use super::{exact_path, path_text};
+        for (path, exact, text) in [
+            (r"C:\", r"\\?\C:\", r"C:\"),
+            (r"C:\Notes\", r"\\?\C:\Notes", r"C:\Notes"),
+            (r"c:/a//b/.\c. ", r"\\?\c:\a\b\c. ", r"c:\a\b\c. "),
+            (r"\\nas\share", r"\\?\UNC\nas\share\", r"\\nas\share\"),
+            (r"\\nas\share\a", r"\\?\UNC\nas\share\a", r"\\nas\share\a"),
+            (r"\\?\C:\a", r"\\?\C:\a", r"C:\a"),
+            // No drive letter: the prefix is part of the only name it has.
+            (
+                r"\\?\Volume{b75e2c83-0000-0000-0000-602f00000000}\a",
+                r"\\?\Volume{b75e2c83-0000-0000-0000-602f00000000}\a",
+                r"\\?\Volume{b75e2c83-0000-0000-0000-602f00000000}\a",
+            ),
+            (r"C:\a\..\b", r"\\?\C:\b", r"C:\b"),
+            (r"C:\..\..\b", r"\\?\C:\b", r"C:\b"),
+            (r"C:a", r"C:a", r"C:a"),
+            (r"a\b", r"a\b", r"a\b"),
+        ] {
+            let held = exact_path(Path::new(path));
+            assert_eq!(held.to_str(), Some(exact), "{path}");
+            assert_eq!(path_text(&held), text, "{path}");
+            assert_eq!(exact_path(Path::new(&path_text(&held))), held, "{path}");
+        }
+
+        // Each file is the one its name says.
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = exact_path(tmp.path());
+        for name in ["notes", "notes.", "notes "] {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        for name in ["notes", "notes.", "notes "] {
+            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), name);
+        }
     }
 
     /// A tree is reached at the folder its key names, and `state.json` keeps

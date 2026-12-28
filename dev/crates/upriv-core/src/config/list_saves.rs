@@ -405,7 +405,7 @@ pub(crate) fn release_rows(
         if !crate::vault::row_leads_to(root, &container)
             && !crate::vault::release_unlocked_container(root, &container)
         {
-            kept.push(container.display().to_string());
+            kept.push(crate::host_fs::path_text(&container));
         }
     }
     kept

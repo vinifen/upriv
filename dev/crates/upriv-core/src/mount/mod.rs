@@ -196,7 +196,7 @@ fn prepare_linux_mount_leaf(mount_point: &Path) -> Result<()> {
             if crate::host_fs::create_dir_private(mount_point).is_err() {
                 return Err(UprivError::VaultMountFailed(format!(
                     "mount point busy: {}",
-                    mount_point.display()
+                    crate::host_fs::path_text(mount_point)
                 )));
             }
             Ok(())
@@ -215,7 +215,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
         Ok(meta) if !meta.is_dir() => {
             return Err(UprivError::VaultMountFailed(format!(
                 "mount point busy: {}",
-                mount_point.display()
+                crate::host_fs::path_text(mount_point)
             )));
         }
         Ok(_) => {}
@@ -230,7 +230,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
     }
     Err(UprivError::VaultMountFailed(format!(
         "mount point busy: {}",
-        mount_point.display()
+        crate::host_fs::path_text(mount_point)
     )))
 }
 

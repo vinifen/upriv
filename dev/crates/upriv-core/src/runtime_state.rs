@@ -542,17 +542,17 @@ impl PlainRecord {
         } else {
             self.path.clone()
         };
-        let path = std::path::PathBuf::from(path);
+        let path = Path::new(&path);
         (path.is_absolute()
             && !path
                 .components()
                 .any(|c| c == std::path::Component::ParentDir))
-        .then_some(path)
+        .then(|| crate::host_fs::exact_path(path))
     }
 
     pub(crate) fn shown(&self, root: &DataFolder) -> String {
         self.folder(root)
-            .map_or_else(|| self.path.clone(), |p| p.display().to_string())
+            .map_or_else(|| self.path.clone(), |p| crate::host_fs::path_text(&p))
     }
 }
 
@@ -732,8 +732,9 @@ fn mark_session_open_locked(
         }
         entry.mount_container = mount_point
             .as_deref()
-            .and_then(|p| Path::new(p).parent())
-            .map(|container| folder_id(container, IdFile::Unlocked))
+            .map(|p| crate::host_fs::exact_path(Path::new(p)))
+            .and_then(|point| point.parent().map(Path::to_path_buf))
+            .map(|container| folder_id(&container, IdFile::Unlocked))
             .transpose()?
             .flatten();
         entry.mount_device = mount_point.as_ref().map(|_| this_device().record_key());
@@ -773,7 +774,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<std::path::Pat
     if entry.mount_device.as_deref() != Some(this_device().record_key().as_str()) {
         return None;
     }
-    let path = std::path::PathBuf::from(paths::stored::expand_here(mount)?);
+    let path = crate::host_fs::exact_path(Path::new(&paths::stored::expand_here(mount)?));
     if !path.is_absolute()
         || path
             .components()

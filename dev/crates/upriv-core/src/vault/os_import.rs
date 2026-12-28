@@ -218,7 +218,7 @@ impl<'a> ChosenName<'a> {
             }
             // A drive or the root has no name of its own: its path stands in.
             None => {
-                let shown = source.to_string_lossy().into_owned();
+                let shown = fs::path_text(source);
                 let landing = portable_name(&shown);
                 let changed = landing != shown;
                 (shown, landing, changed)
@@ -426,7 +426,8 @@ fn listed(path: &Path) -> std::io::Result<Listed> {
 }
 
 /// Names, kinds, sizes, and source paths only: no file is opened, and file
-/// bytes stay on the user's disk until the copy. Links inside a folder are
+/// bytes stay on the user's disk until the copy. Every name is read as it is
+/// ([`fs::exact_path`]). Links inside a folder are
 /// skipped, never followed. The chosen path itself must not be a link.
 /// Plaintext-folder names and the settings folder of an unpacked export are
 /// skipped in every mode. An item that cannot be imported is noted and the
@@ -438,6 +439,7 @@ pub(super) fn plan_os_path(source: &Path, chosen_name: ChosenName<'_>) -> Result
     if !source.is_absolute() {
         return Err(layout_error(source, "choose an absolute file or folder"));
     }
+    let source = &fs::exact_path(source);
     let (name, landing, renamed) = chosen_name.of(source);
     let mut planned = PlannedOs {
         source: source.to_path_buf(),
@@ -1512,6 +1514,26 @@ mode = "encrypted"
             (1, vec![("gone.txt".into(), ImportBlockReason::Missing)])
         );
         assert!(!root.vault_dir("notes").unwrap().host_exists());
+    }
+
+    /// Windows reads `a.` as `a` in a path that is not exact.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_whose_name_ends_in_a_dot_goes_in_with_what_it_holds() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        let album = _tmp.path().join("album");
+        std::fs::create_dir(&album).unwrap();
+        for name in ["a", "a."] {
+            std::fs::write(crate::host_fs::exact_path(&album).join(name), name).unwrap();
+        }
+        assert_eq!(import(&root, &album).unwrap().renamed, 1);
+        crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        // No name of a vault ends in a dot, so the second one takes a number.
+        for (path, held) in [("/a", "a"), ("/a_2", "a.")] {
+            let read = crate::vault::fs::fs_read_file(&root, "notes", path).unwrap();
+            assert_eq!(read, held.as_bytes(), "{path}");
+        }
+        crate::close_vault(&root, "notes").unwrap();
     }
 
     #[test]

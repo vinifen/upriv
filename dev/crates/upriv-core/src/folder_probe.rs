@@ -440,7 +440,6 @@ fn is_fat32(path: &Path) -> bool {
 /// The file system of the volume that holds `path` (`NTFS`, `exFAT`, …).
 #[cfg(windows)]
 pub(crate) fn file_system_name(path: &Path) -> Option<String> {
-    use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     extern "system" {
         fn GetVolumePathNameW(file: *const u16, buffer: *mut u16, size: u32) -> i32;
@@ -455,7 +454,7 @@ pub(crate) fn file_system_name(path: &Path) -> Option<String> {
             fs_name_size: u32,
         ) -> i32;
     }
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide = crate::host_fs::windows_verbatim_wide(path);
     let mut root = [0u16; 260];
     if unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
         return None;

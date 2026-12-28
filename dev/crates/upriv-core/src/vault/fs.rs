@@ -1974,6 +1974,7 @@ pub fn fs_import_from_os_path(
             let parent = logical(parent_ui)?;
             let name = portable_name(base_name);
             import_in_call(&dir, job, || {
+                let os_path = &crate::host_fs::exact_path(os_path);
                 let (path, size_hint) = validate_import_os_path(root, vault_id, os_path)?;
                 let (mut source, before) = open_import_source(&path)?;
                 let mut file = job.progress_reader(&mut source);

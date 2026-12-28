@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use upriv_core::config::vault_config::VaultDeletingSection;
-use upriv_core::host_fs::HostFsQuery;
+use upriv_core::host_fs::{path_text, HostFsQuery};
 use upriv_core::{
     abort_import_vault, backup_listing, close_all_vaults, close_all_vaults_now, delete_backups,
     delete_vault, export_backups, export_logical_seven_zip, export_plain_zip, export_store_zip,
@@ -1026,7 +1026,7 @@ pub(super) fn vault_delete(params: Value) -> RpcResponse {
             "folders": outcome
                 .folders
                 .iter()
-                .map(|folder| folder.to_string_lossy().into_owned())
+                .map(|folder| path_text(folder))
                 .collect::<Vec<_>>(),
         })),
         Err(error) => map_core_err(error),
@@ -1619,7 +1619,7 @@ pub(super) fn backup_delete(params: Value) -> RpcResponse {
             "keptFolders": outcome
                 .kept_folders
                 .iter()
-                .map(|folder| folder.to_string_lossy().into_owned())
+                .map(|folder| path_text(folder))
                 .collect::<Vec<_>>(),
         })),
         Err(error) => map_core_err(error),

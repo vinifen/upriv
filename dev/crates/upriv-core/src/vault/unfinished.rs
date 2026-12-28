@@ -77,10 +77,10 @@ pub(super) fn reserve_file(
 ) -> Result<(crate::host_fs::File, UnfinishedFileRecord)> {
     use crate::runtime_state::PartialIdentity;
     use std::io::{Error, ErrorKind};
-    let raw = partial
-        .to_str()
-        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
-    let stored = crate::paths::stored::stored_here(raw)?;
+    if partial.to_str().is_none() {
+        return Err(Error::from(ErrorKind::InvalidInput).into());
+    }
+    let stored = crate::paths::stored::stored_here(&crate::host_fs::path_text(partial))?;
     let tree = tree_uri_of(partial);
     let plain = work == UnfinishedWork::PlainExport;
     if plain {
@@ -356,7 +356,7 @@ fn sweep_files(root: &DataFolder) -> Result<bool> {
         let Some(expanded) = crate::paths::stored::expand_here(&record.path) else {
             continue;
         };
-        let path = Path::new(&expanded);
+        let path = &crate::host_fs::exact_path(Path::new(&expanded));
         if !path.is_absolute() || is_leaving(path) || record.tree != tree_uri_of(path) {
             continue;
         }

@@ -115,6 +115,7 @@ pub struct BackupEntry {
     pub created_at: String,
     pub size_bytes: u64,
     pub saved: bool,
+    #[serde(serialize_with = "crate::host_fs::serialize_path")]
     pub path: PathBuf,
     /// Its header opens with less effort than the vault's: less memory or
     /// fewer passes. Someone who has this zip guesses the password at that
@@ -160,6 +161,7 @@ pub struct BackupSection {
     /// vault is recorded in ([`BackupPlace::key`]).
     pub folder: String,
     pub kind: SectionKind,
+    #[serde(serialize_with = "crate::host_fs::serialize_path")]
     pub path: PathBuf,
     /// The device that wrote there; none for the default path.
     pub device: Option<SectionDevice>,
@@ -359,7 +361,7 @@ struct NameRoom {
 
 impl NameRoom {
     fn of(backups: &Path) -> Self {
-        let units_of = |dir: &Path| dir.to_string_lossy().encode_utf16().count();
+        let units_of = |dir: &Path| crate::host_fs::path_text(dir).encode_utf16().count();
         let folder = zips_dirs(backups).map(|(dir, _)| units_of(&dir));
         let folder = folder.into_iter().max().unwrap_or_default();
         // The separator before the file name.
@@ -638,6 +640,7 @@ impl BackupSection {
 #[derive(Serialize)]
 pub struct BackupPreview {
     vault: String,
+    #[serde(serialize_with = "crate::host_fs::serialize_path")]
     path: PathBuf,
     active: bool,
     availability: ExportAvailability,
@@ -1760,7 +1763,7 @@ fn write_backup(
             choice: first.choice_name(),
             reason,
         }),
-        found_at: moved.then(|| target.base.to_string_lossy().into_owned()),
+        found_at: moved.then(|| crate::host_fs::path_text(&target.base)),
     });
     if let Some(switched) = &switched {
         switched.log();
@@ -2748,7 +2751,7 @@ fn pin_into_saves(
     let file = src
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| UprivError::VaultPathNotFound(src.to_string_lossy().into_owned()))?;
+        .ok_or_else(|| UprivError::VaultPathNotFound(crate::host_fs::path_text(src)))?;
     let refused = || UprivError::VaultPathNotFound(file.into());
     let backups = backups_of(src).ok_or_else(refused)?;
     let saves = zips_dir(backups, true);
@@ -3034,7 +3037,7 @@ impl RenameMoves<'_> {
         let previous = from
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| UprivError::VaultPathNotFound(from.to_string_lossy().into_owned()))?;
+            .ok_or_else(|| UprivError::VaultPathNotFound(crate::host_fs::path_text(from)))?;
         ensure_backups_not_read(self.vault_dir, &[from.to_path_buf()])?;
         crate::host_fs::create_dir_all_private(self.saves)?;
         let mut renames = Renames::default();
@@ -4227,8 +4230,10 @@ fn sync_closed_file(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host_fs::HostFsQuery;
-    use crate::test_support::{backup_rows, data_folder_with, test_job_id, FAST_KDF, OTHER_KDF};
+    use crate::host_fs::{path_text, HostFsQuery};
+    use crate::test_support::{
+        backup_rows, data_folder_with, exact_tempdir, test_job_id, FAST_KDF, OTHER_KDF,
+    };
     use crate::vault::create_vault;
     use crate::vault::import_probe::probe_import_zip_bytes;
 
@@ -4671,7 +4676,7 @@ mode = "encrypted"
             changes
         }
         for (app, emptied) in [(false, false), (false, true), (true, false), (true, true)] {
-            let drive = tempfile::tempdir().unwrap();
+            let drive = exact_tempdir();
             let own: &[&Path] = if app { &[] } else { &[drive.path()] };
             let (_tmp, root) = vault_with_rows(own, 5);
             if app {
@@ -5911,7 +5916,7 @@ mode = "encrypted"
 
     #[test]
     fn the_first_row_takes_the_backups_and_lists_them_as_the_folder_in_use() {
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
         let written = close_backup(&root);
         let dir = drive.path().join("upriv-notes-backups");
@@ -5926,6 +5931,8 @@ mode = "encrypted"
             .find(|section| section.kind == SectionKind::InUse)
             .expect("the folder in use");
         assert_eq!(in_use.path, dir);
+        let told = serde_json::to_value(in_use).unwrap();
+        assert_eq!(told["path"], path_text(&dir));
         assert_eq!(in_use.status, FolderState::Ok);
         assert_eq!(in_use.entries.len(), 1);
         assert_eq!(
@@ -5961,7 +5968,7 @@ mode = "encrypted"
     /// false once a delete removes the last one.
     #[test]
     fn a_close_and_back_up_now_answer_whether_zips_are_outside_the_data_folder() {
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
         let close = |root: &DataFolder| {
             open_vault(root, "notes", PASSWORD).unwrap();
@@ -6063,9 +6070,9 @@ mode = "encrypted"
 
     #[test]
     fn move_offers_this_devices_folders_as_their_lists_name_them() {
-        let own = tempfile::tempdir().unwrap();
-        let named = tempfile::tempdir().unwrap();
-        let shared = tempfile::tempdir().unwrap();
+        let own = exact_tempdir();
+        let named = exact_tempdir();
+        let shared = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[own.path(), named.path()], 1);
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut config = load_vault_config(&vault_dir).unwrap();
@@ -6079,7 +6086,7 @@ mode = "encrypted"
             number,
             name: name.into(),
         };
-        let folder = |dir: &Path| Some(dir.display().to_string());
+        let folder = |dir: &Path| Some(path_text(dir));
         assert_eq!(
             backup_destinations(&root, "notes").unwrap(),
             [
@@ -6111,7 +6118,7 @@ mode = "encrypted"
 
     #[test]
     fn an_app_row_keeps_each_vault_in_its_own_folder() {
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         app_backup_row(&root, drive.path());
@@ -6126,7 +6133,7 @@ mode = "encrypted"
     /// told once, and takes the next backup once it is back.
     #[test]
     fn a_backup_skips_a_folder_that_is_away_and_returns_to_it_once_it_is_back() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let (first, away) = (tmp.path().join("first"), tmp.path().join("away"));
         let second = tmp.path().join("second");
         crate::host_fs::create_dir_all(&away).unwrap();
@@ -6177,7 +6184,7 @@ mode = "encrypted"
     /// zip goes there until the person starts over in it.
     #[test]
     fn a_folder_upriv_wrote_to_that_is_gone_takes_none_until_the_person_starts_over() {
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
         close_backup(&root);
         let dir = drive.path().join("upriv-notes-backups");
@@ -6210,7 +6217,7 @@ mode = "encrypted"
     /// or with a broken one, every backup is listed and the next goes there.
     #[test]
     fn a_folder_keeps_working_whatever_happens_to_its_id_file() {
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 9);
         let dir = drive.path().join("upriv-notes-backups");
         let id_file = dir.join(IdFile::Backups.name());
@@ -6247,7 +6254,7 @@ mode = "encrypted"
     /// or without it, are listed in the folder the person put them in.
     #[test]
     fn a_folder_of_backups_copied_by_hand_is_listed_and_used_where_it_is() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
         crate::host_fs::create_dir_all(&old).unwrap();
         crate::host_fs::create_dir_all(&new).unwrap();
@@ -6299,7 +6306,7 @@ mode = "encrypted"
     /// there, listed, rotated, and added to, and the person is told where.
     #[test]
     fn a_drive_at_another_letter_keeps_its_backups_and_its_place_in_the_list() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
         crate::host_fs::create_dir_all(old.join("Backups")).unwrap();
         let (_keep, root) = vault_with_rows(&[&old.join("Backups")], 1);
@@ -6330,7 +6337,7 @@ mode = "encrypted"
         assert!(!old.host_exists());
         let config = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
         let row = &config.backup.devices.rows_here(this_device())[0];
-        assert_eq!(row.path, old.join("Backups").display().to_string());
+        assert_eq!(row.path, path_text(&old.join("Backups")));
     }
 
     /// While the first folder is away and holds the vault as it is, an
@@ -7767,7 +7774,7 @@ mode = "encrypted"
 
     #[test]
     fn forgetting_a_folder_drops_its_zips_from_the_list_and_leaves_the_files() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let first = tmp.path().join("first");
         crate::host_fs::create_dir_all(&first).unwrap();
         let (_keep, root) = vault_with_rows(&[&first], 1);
@@ -7882,7 +7889,7 @@ mode = "encrypted"
     fn importing_backups_uses_the_new_vaults_chosen_folder() {
         let (_tmp, root) = vault_with_rows(&[], 5);
         let written = close_backup(&root);
-        let out = tempfile::tempdir().unwrap();
+        let out = exact_tempdir();
         let zip = crate::vault::export_store_zip(
             &root,
             "notes",
@@ -7893,7 +7900,7 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let mut config = sample_config("copy", "Copy");
         backup_rows(&mut config, &[drive.path()]);
         let saves = drive.path().join("upriv-copy-backups").join("saves");
@@ -8012,7 +8019,7 @@ mode = "encrypted"
     /// and closes meanwhile, with a backup into the same folder.
     #[test]
     fn a_vault_opens_and_closes_while_one_of_its_backups_is_copied() {
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[], 5);
         let source = close_backup(&root);
         app_backup_row(&root, drive.path());
@@ -8030,7 +8037,7 @@ mode = "encrypted"
         crate::vault::open_vault(&root, "notes", PASSWORD).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/new.txt", b"new").unwrap();
         let closed = crate::vault::close_vault(&root, "notes").unwrap();
-        assert_eq!(closed.backup_folder.as_deref(), target.to_str());
+        assert_eq!(closed.backup_folder, Some(path_text(&target)));
         assert!(matches!(
             save_backup(&root, "notes", &key),
             Err(UprivError::BackupInUse)
@@ -8218,7 +8225,7 @@ mode = "encrypted"
     /// file's creation time.
     #[test]
     fn a_backup_moved_away_comes_back_right_after() {
-        let drive = tempfile::tempdir().unwrap();
+        let drive = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[], 5);
         let source = close_backup(&root).path;
         app_backup_row(&root, drive.path());
@@ -8572,7 +8579,7 @@ mode = "encrypted"
 
     #[test]
     fn a_zip_whose_delete_did_not_finish_stays_in_a_folder_that_does_not_answer() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let drive = tmp.path().join("drive");
         crate::host_fs::create_dir_all(&drive).unwrap();
         let (_keep, root) = vault_with_rows(&[&drive], 1);
@@ -8591,7 +8598,7 @@ mode = "encrypted"
 
     #[test]
     fn with_the_switch_off_the_written_zips_stay_and_the_unfinished_ones_go() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let first = tmp.path().join("first");
         let second = tmp.path().join("second");
         crate::host_fs::create_dir_all(&first).unwrap();

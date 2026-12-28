@@ -555,7 +555,7 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{data_folder_with, quiet_config, test_job_id};
+    use crate::test_support::{data_folder_with, exact_tempdir, quiet_config, test_job_id};
     use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
     #[cfg(unix)]
     use {
@@ -1213,17 +1213,17 @@ mod tests {
     #[test]
     fn a_continue_takes_the_zip_a_cut_delete_was_overwriting() {
         for in_a_row in [false, true] {
-            let (tmp, root) = notes();
-            let row = tmp.path().join("drive");
-            std::fs::create_dir(&row).unwrap();
+            let (_tmp, root) = notes();
+            let drive = exact_tempdir();
+            let row = drive.path();
             if in_a_row {
                 let vault_dir = root.vault_dir("notes").unwrap();
                 let mut config = load_vault_config(&vault_dir).unwrap();
-                crate::test_support::backup_rows(&mut config, &[&row]);
+                crate::test_support::backup_rows(&mut config, &[row]);
                 save_vault_config(&vault_dir, &config).unwrap();
             }
             let zip = saved_backup(&root);
-            assert_eq!(zip.starts_with(&row), in_a_row);
+            assert_eq!(zip.starts_with(row), in_a_row);
             let asked = VaultDeletingSection {
                 outside_backups: true,
                 ..choice(DeleteMode::All)

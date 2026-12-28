@@ -19,6 +19,7 @@ use std::io::{Read, Write};
 pub struct BackupDestination {
     /// The folder that holds the vault's zips there, which [`move_backups`]
     /// takes.
+    #[serde(serialize_with = "crate::host_fs::serialize_path")]
     pub path: PathBuf,
     /// The choice, as its list names it.
     pub choice: ChoiceName,
@@ -36,7 +37,7 @@ pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<BackupDest
         .filter(|(target, _)| seen.insert(target.dir.clone()))
         .map(|(target, _)| BackupDestination {
             choice: target.place.choice_name(),
-            folder: (!target.is_default_path()).then(|| target.base.to_string_lossy().into_owned()),
+            folder: (!target.is_default_path()).then(|| crate::host_fs::path_text(&target.base)),
             path: target.dir,
         })
         .collect())
@@ -49,6 +50,7 @@ pub fn move_backups(
     destination: &Path,
     job_id: &str,
 ) -> Result<()> {
+    let destination = &fs::exact_path(destination);
     Job::run(job_id, JobKind::BackupMove, Some(id), |job| {
         let mut unique = HashSet::new();
         let mut sources = Vec::new();

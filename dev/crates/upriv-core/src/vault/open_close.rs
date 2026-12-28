@@ -473,7 +473,7 @@ fn open_unlocked_session(
                     } else {
                         opened.unlocked_folder_confirm =
                             Some(super::unlocked_trust::UnlockedFolderConfirm {
-                                path: folder.display().to_string(),
+                                path: crate::host_fs::path_text(&folder),
                                 class,
                             });
                     }
@@ -772,7 +772,7 @@ fn write_close_backup(
                 .ensure_there()
                 .ok()
                 .and_then(|()| note_last_backup(vault_dir, vault_id, &written)),
-            folder: backups_of(&written.path).map(|folder| folder.to_string_lossy().into_owned()),
+            folder: backups_of(&written.path).map(|folder| crate::host_fs::path_text(&folder)),
             switched: written.switched,
             reason,
             kept: written.kept,

@@ -789,7 +789,9 @@ impl BackupReadGuard {
 
         let mut reads = lock_backup_reads();
         if let Some(gone) = zips.iter().find(|zip| !zip.host_is_file()) {
-            return Err(UprivError::VaultPathNotFound(gone.display().to_string()));
+            return Err(UprivError::VaultPathNotFound(crate::host_fs::path_text(
+                gone,
+            )));
         }
         reads
             .entry(vault_dir.to_path_buf())
@@ -1004,7 +1006,7 @@ fn not_open(vault_dir: &Path) -> UprivError {
     if is_ended(vault_dir) {
         UprivError::VaultDriveLost
     } else {
-        UprivError::VaultNotOpen(vault_dir.display().to_string())
+        UprivError::VaultNotOpen(crate::host_fs::path_text(vault_dir))
     }
 }
 

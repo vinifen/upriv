@@ -567,10 +567,10 @@ mod windows {
             .iter()
             .position(|unit| *unit == 0)
             .unwrap_or(root.len());
-        let root = String::from_utf16_lossy(&root[..end]);
-        let root = root.strip_prefix(r"\\?\").unwrap_or(&root).to_string();
-        let prefix = comparable(&folder.to_string_lossy());
-        let Ok(users) = std::fs::read_dir(Path::new(&root).join("$Recycle.Bin")) else {
+        // Exact, for the names a folder thrown away there holds.
+        let root = crate::host_fs::exact_path(Path::new(&String::from_utf16_lossy(&root[..end])));
+        let prefix = comparable(&crate::host_fs::path_text(folder));
+        let Ok(users) = std::fs::read_dir(root.join("$Recycle.Bin")) else {
             return;
         };
         let mut wiped = 0u32;
@@ -609,7 +609,6 @@ mod windows {
     }
 
     fn comparable(path: &str) -> String {
-        let path = path.strip_prefix(r"\\?\").unwrap_or(path);
         path.replace('/', "\\")
             .trim_end_matches('\\')
             .to_lowercase()

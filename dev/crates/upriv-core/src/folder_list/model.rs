@@ -255,7 +255,7 @@ impl<F: FixedChoice> DeviceGroup<F> {
             .map(|(number, folder)| Row {
                 number,
                 name: String::new(),
-                path: folder.display().to_string(),
+                path: crate::host_fs::path_text(folder),
                 id: None,
             })
             .collect();

@@ -19,7 +19,7 @@
 //! no close or open of one runs, and it reports the vaults that ended with
 //! it.
 
-use crate::host_fs::HostFsQuery;
+use crate::host_fs::{path_text, HostFsQuery};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -226,7 +226,7 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
         if let Some(found) = found_elsewhere(&row, SlowDrives::Later) {
             let check = check_within(&found, false, FOLDER_STATUS_CHECK_LIMIT);
             return Ok(DataFolderStatus {
-                found_at: Some(found.display().to_string()),
+                found_at: Some(path_text(&found)),
                 ..status_of(&found, check, None)
             });
         }
@@ -295,9 +295,9 @@ fn found_elsewhere(row: &Row, slow: SlowDrives) -> Option<PathBuf> {
     if is_content_uri(row.path.trim()) {
         return None;
     }
-    let marker = Path::new(row.path.trim()).join(".upriv");
+    let marker = row_folder(&row.path).join(".upriv");
     let sought = Sought {
-        path: &marker.to_string_lossy(),
+        path: &path_text(&marker),
         system: DeviceSystem::current(),
         id,
         file: IdFile::DataFolder,
@@ -308,7 +308,7 @@ fn found_elsewhere(row: &Row, slow: SlowDrives) -> Option<PathBuf> {
         .rows_here(this_device())
         .iter()
         .filter(|other| other.number != row.number)
-        .map(|other| Path::new(other.path.trim()).join(".upriv"))
+        .map(|other| row_folder(&other.path).join(".upriv"))
         .collect();
     find_moved(&sought, &taken, slow)?
         .parent()
@@ -997,7 +997,7 @@ fn landed_path(landing: &Landing) -> Option<String> {
         }
         return crate::host_fs::document_address(&landing.folder).ok();
     }
-    Some(landing.folder.display().to_string())
+    Some(path_text(&landing.folder))
 }
 
 /// Get the row ready to open from where it landed, and save the
@@ -1079,7 +1079,7 @@ fn fixed_folders(default: &Path) -> Vec<String> {
     match DeviceSystem::current() {
         // A phone's Default is a tree the platform mounts, not a path.
         DeviceSystem::Android => Vec::new(),
-        _ => vec![default.display().to_string()],
+        _ => vec![path_text(default)],
     }
 }
 
@@ -1290,10 +1290,7 @@ fn stay_on(opened: OpenedChoice, skipped: Option<Skipped>) -> Option<DataFolderS
             vault: None,
             to: opened.place.choice_name(),
             skipped,
-            found_at: opened
-                .found_at
-                .as_ref()
-                .map(|found| found.display().to_string()),
+            found_at: opened.found_at.as_deref().map(path_text),
         },
         last: last
             .filter(|(_, last)| last.choice != used.choice)

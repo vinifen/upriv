@@ -237,7 +237,8 @@ pub(crate) fn data_folder_name(root: &DataFolder) -> String {
     let stored = root
         .root()
         .to_str()
-        .and_then(|s| crate::paths::stored::stored_here(s).ok());
+        .map(|_| crate::host_fs::path_text(root.root()))
+        .and_then(|s| crate::paths::stored::stored_here(&s).ok());
     if stored
         .as_deref()
         .is_none_or(|s| matches!(s, "~" | "/media/~" | "/run/media/~"))

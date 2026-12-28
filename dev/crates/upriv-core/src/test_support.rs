@@ -70,6 +70,12 @@ pub fn write_vault_dir(vaults_parent: &Path, spec: &VaultSpec) -> PathBuf {
     dir
 }
 
+/// A temporary folder whose path is the exact one a row's folder is held by
+/// ([`crate::host_fs::exact_path`]), for a test that compares the two.
+pub fn exact_tempdir() -> TempDir {
+    tempfile::tempdir_in(crate::host_fs::exact_path(&std::env::temp_dir())).unwrap()
+}
+
 /// Minimal discoverable data folder with the given vaults.
 pub fn data_folder_with(specs: &[VaultSpec]) -> (TempDir, DataFolder) {
     let tmp = TempDir::new().unwrap();

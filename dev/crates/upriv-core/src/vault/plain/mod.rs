@@ -1022,7 +1022,7 @@ pub fn plain_status(root: &DataFolder, vault_id: &str) -> Result<PlainStatus> {
             return Ok(PlainStatus::default());
         };
         Ok(PlainStatus {
-            folder: plain.folder.display().to_string(),
+            folder: crate::host_fs::path_text(&plain.folder),
             since: plain.since.clone(),
             last: plain.last.clone(),
             held_removed: plain.held_like(|loss| *loss == Loss::Removed),
@@ -1228,6 +1228,35 @@ mod tests {
             open.assert_whole(&case);
             close_vault(&open.root, "notes").unwrap();
         }
+    }
+
+    /// Without the exact path Windows would drop the end of each of these
+    /// names: `a.` would read as `a`, and stay on the disk after the close.
+    #[cfg(windows)]
+    #[test]
+    fn names_that_end_in_a_dot_or_a_space_are_saved_and_leave_with_the_folder() {
+        let open = Open::new(1, VaultPlainFiles::Whole);
+        let folder = crate::host_fs::exact_path(&open.folder);
+        let typed: PathBuf = open.folder.components().collect();
+        assert_eq!(open.status().folder, typed.display().to_string());
+        let odd = ["a", "a.", "a ", "dir.\\in"];
+        std::fs::create_dir(folder.join("dir.")).unwrap();
+        for name in odd {
+            std::fs::write(folder.join(name), format!("what {name} holds")).unwrap();
+        }
+        open.sync();
+        open.sync();
+        for name in odd {
+            let held = format!("what {name} holds").into_bytes();
+            assert_eq!(open.read(&name.replace('\\', "/")), Some(held), "{name}");
+        }
+        let closed = close_vault(&open.root, "notes").unwrap().plain.unwrap();
+        assert!(!closed.leftover && !closed.folder_missing && closed.kept == 0);
+        assert_eq!(
+            std::fs::symlink_metadata(&folder).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert!(plain_leftover(&open.root, "notes").unwrap().is_none());
     }
 
     /// The next pass seals what a failed seal left in RAM, and only then does

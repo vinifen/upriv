@@ -24,6 +24,7 @@ use crate::config::tolerant::{
 };
 use crate::device::{DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
+use crate::host_fs::path_text;
 use crate::paths::stored::stored_here;
 
 /// The file in the app home.
@@ -104,7 +105,7 @@ impl LastUsed {
     pub(crate) fn of(place: &DataFolderPlace, found_at: Option<&Path>) -> Self {
         Self {
             choice: place.choice(),
-            found_at: found_at.and_then(|found| stored_here(&found.display().to_string()).ok()),
+            found_at: found_at.and_then(|found| stored_here(&path_text(found)).ok()),
         }
     }
 }

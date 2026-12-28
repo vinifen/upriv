@@ -4,7 +4,7 @@
 //! up another row. A saved row is looked for as a use looks for it: at its
 //! path, then by the ID of the folder Upriv made there.
 
-use crate::host_fs::HostFsQuery;
+use crate::host_fs::{path_text, HostFsQuery};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -127,7 +127,7 @@ fn unlocked_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Fol
         .unwrap_or_else(|| UnlockedPlace::AppRow(UnlockedRow::new(new_row(path), None)));
     let (place, state) = reach_place(root, &chain, &place, FOLDER_STATUS_CHECK_LIMIT);
     let base = place.base(root.root());
-    let found_at = place.found().map(|_| base.display().to_string());
+    let found_at = place.found().map(|_| path_text(&base));
     let on_disk = state.is_ok().then(|| {
         let at = base.clone();
         within_limit(
@@ -188,7 +188,7 @@ fn backup_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Folde
     }
     let at = chain.iter().position(is_row).unwrap_or(0);
     let (target, state) = reach(&chain, at, None, FOLDER_STATUS_CHECK_LIMIT, &|| false);
-    let found_at = target.moved.then(|| target.base.display().to_string());
+    let found_at = target.moved.then(|| path_text(&target.base));
     let per_vault = vault_id.is_none();
     let details = state.is_ok().then(|| {
         let (base, dir) = (target.base.clone(), target.dir.clone());
