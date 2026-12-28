@@ -275,7 +275,7 @@ impl PartialIdentity {
         let [_, index, created] = self.parent;
         Self::capture(path, file).is_ok_and(|found| {
             same_object(found.file, self.file)
-                && ((index, created) == (0, 0) || same_object(found.parent, self.parent))
+                && ((index, created) == (0, 0) || same_folder(found.parent, self.parent))
         })
     }
 }
@@ -292,6 +292,15 @@ fn same_object(a: [u64; 3], b: [u64; 3]) -> bool {
     } else {
         a_index == b_index && a_index != 0
     }
+}
+
+/// Two readings of `[device, index, created]` of a file's folder name the same
+/// one when either number says so: on Linux, exFAT gives a folder another
+/// creation time whenever a file in it is renamed, and another index whenever
+/// its drive is connected.
+fn same_folder(a: [u64; 3], b: [u64; 3]) -> bool {
+    let equal = |i: usize| a[i] == b[i] && a[i] != 0;
+    equal(1) || equal(2)
 }
 
 /// A file a job writes outside the vault, recorded before its first byte.
@@ -1192,6 +1201,16 @@ mode = "encrypted"
         assert!(!same_object([1, 0, 0], [1, 0, 0]));
     }
 
+    /// A rename in it changes the creation time of a folder on exFAT, and a
+    /// drive connected again numbers its folders anew.
+    #[test]
+    fn a_folder_is_known_by_its_creation_time_or_by_its_index() {
+        assert!(same_folder([1, 10, 500], [1, 10, 501]));
+        assert!(same_folder([1, 10, 500], [2, 77, 500]));
+        assert!(!same_folder([1, 10, 500], [1, 11, 501]));
+        assert!(!same_folder([1, 0, 0], [1, 0, 0]));
+    }
+
     /// The top of a FAT drive has no creation time and always the same index,
     /// so another drive at that path says nothing about the file.
     #[test]
@@ -1224,6 +1243,8 @@ mode = "encrypted"
         reserved.file = other.file;
         reserved.parent[2] = other.parent[2] + 1;
         assert!(!reserved.matches(&other_path));
+        reserved.parent[1] = other.parent[1];
+        assert!(reserved.matches(&other_path));
         reserved.parent = [reserved.parent[0], 0, 0];
         assert!(reserved.matches(&other_path));
     }
