@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor } from "electron";
@@ -39,6 +40,8 @@ import {
 import { createDefaultTerminalHost, openOsPathInTerminal } from "./openInTerminal";
 import { cleanSearchLists, terminalEnv } from "./childEnv";
 import { keepMemoryOutOfCrashDumps } from "./coreDumps";
+import { withSocketTmpdir } from "./instanceLock";
+import { fontFolders, holdsFont, ownFontConfig } from "./systemFonts";
 import { systemOpener } from "./systemOpener";
 import { thirdPartyNoticesPath } from "./thirdPartyNotices";
 import {
@@ -56,6 +59,10 @@ import {
 } from "./mediaStream";
 
 if (process.platform === "linux") cleanSearchLists(process.env);
+// Before the app is ready, when Chromium reads the system's fonts.
+if (process.platform === "linux" && app.isPackaged && !holdsFont(fontFolders(os.homedir()))) {
+  process.env.FONTCONFIG_FILE ??= ownFontConfig(process.resourcesPath);
+}
 
 // Both before the app is ready: the scheme audio and video play from, and no
 // media keys or system media surface (MPRIS, the Windows media overlay).
@@ -877,7 +884,7 @@ function canAccessFile(file: string, mode: number): boolean {
   }
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const gotSingleInstanceLock = withSocketTmpdir(process.env, () => app.requestSingleInstanceLock());
 // Single-instance is the concurrency guard for data folder mutations (setup / alias write).
 // A second process only focuses the existing window — it does not run another daemon setup.
 if (!gotSingleInstanceLock) {

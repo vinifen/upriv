@@ -132,6 +132,8 @@ Adding folders to the data folder list (⋯ → Data folder) works with either p
 
 Build: `npm run electron:build` (or `electron:build:linux`).
 
+Both start under a `TMPDIR` of any length: Chromium's single-instance socket goes in `/tmp` when that path is too long for one (`instanceLock.ts`). Both carry one font, Liberation Sans, used only on a system with none installed (`systemFonts.ts`, `build/linux/fonts.conf`), where Chromium would end the app at the first character its web fonts do not have; a character no font has shows as a box.
+
 Both packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8, and later). `npm run daemon:build:linux`, the step of `electron:build` that builds `upriv-daemon` and `libupriv_fuse.so`, links them against glibc 2.28 with zig through `cargo-zigbuild` (versions in `docs/VERSIONS.md`) and stops when either needs a newer glibc. A plain `cargo build` needs the glibc of the machine that built it. The `.deb` depends on `libc6 (>= 2.28)`. A release build of both leaves out their symbol table (`strip = "symbols"` in `Cargo.toml`); a panic's log line still names its file and line.
 
 Artifacts: `dev/target/release/bundle/electron/` — `Upriv-<version>-linux-amd64.deb`, `Upriv-<version>-linux-x86_64.AppImage`.

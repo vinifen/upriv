@@ -112,6 +112,13 @@ describe("terminalEnv", () => {
     expect(terminalEnv(host, "linux")).toEqual(host);
   });
 
+  it("keeps the person's font list, and leaves out Upriv's own", () => {
+    const own = "/opt/Upriv/resources";
+    const mine = { FONTCONFIG_FILE: "/home/someone/fonts.conf" };
+    expect(terminalEnv(mine, "linux", own)).toEqual(mine);
+    expect(terminalEnv({ FONTCONFIG_FILE: `${own}/fonts/fonts.conf` }, "linux", own)).toEqual({});
+  });
+
   it("strips npm dev-launcher variables such as npm_config_prefix while keeping user env", () => {
     const env = terminalEnv(
       {

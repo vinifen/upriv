@@ -8,12 +8,10 @@ const roots: ImportCacheRoots = {
 
 describe("classifyImportCachePath", () => {
   it("treats a document-picker copy in cache as one file", () => {
-    expect(classifyImportCachePath("/data/user/0/app/cache/picked/note.txt", roots)).toBe(
+    expect(classifyImportCachePath("/data/user/0/app/cache/picked/note.txt", roots)).toBe("file");
+    expect(classifyImportCachePath("file:///data/user/0/app/cache/picked/note.txt", roots)).toBe(
       "file",
     );
-    expect(
-      classifyImportCachePath("file:///data/user/0/app/cache/picked/note.txt", roots),
-    ).toBe("file");
   });
 
   it("leaves the user's own files and the cache directory itself", () => {
