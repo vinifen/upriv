@@ -339,12 +339,15 @@ describe("FileTreePanel name field", () => {
   it.each([
     ["a new file", true, "report.md", "/report.md", "nota.md"],
     ["a file renamed", false, "report", "/report.md", "nota"],
-  ])("selects what typing replaces in the field of %s", async (_case, namingNewFile, over, path, name) => {
-    await renderPanel({ renamingPath: "/report.md", namingNewFile });
-    const input = await screen.findByDisplayValue<HTMLInputElement>("report.md");
-    expect(input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0)).toBe(over);
-    fireEvent.change(input, { target: { value: "nota" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(commitRename.mock.calls).toEqual([[path, name]]);
-  });
+  ])(
+    "selects what typing replaces in the field of %s",
+    async (_case, namingNewFile, over, path, name) => {
+      await renderPanel({ renamingPath: "/report.md", namingNewFile });
+      const input = await screen.findByDisplayValue<HTMLInputElement>("report.md");
+      expect(input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0)).toBe(over);
+      fireEvent.change(input, { target: { value: "nota" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(commitRename.mock.calls).toEqual([[path, name]]);
+    },
+  );
 });
