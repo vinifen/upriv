@@ -15,6 +15,7 @@ import {
   useDataFolderList,
   useDeviceInfo,
   type StagedDataFolderDelete,
+  type ToastState,
 } from "@upriv/shared/react";
 import { useDeviceService, useDataFolderService } from "@/platform/services";
 import {
@@ -24,7 +25,7 @@ import {
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
-import { Button, Modal } from "@/components/ui";
+import { Button, Modal, Toast } from "@/components/ui";
 import { ModalFooterActions } from "@/components/ui/ModalFooterActions";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -49,6 +50,9 @@ interface DataFolderModalProps {
   exportControls?: DataFolderExportControls;
   /** List toast. An Apply keeps running after the window closes and reports here. */
   onNotice?: (message: string) => void;
+  /** The list's own toast, which this window covers: shown here while it is open. */
+  listToast: ToastState | null;
+  onDismissListToast: () => void;
 }
 
 /**
@@ -71,6 +75,8 @@ export function DataFolderModal({
   exportControls,
   canDeleteDataFolder = !vaultActivityBlocksChange,
   onNotice,
+  listToast,
+  onDismissListToast,
 }: DataFolderModalProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
@@ -375,6 +381,7 @@ export function DataFolderModal({
       onClose={requestClose}
       panelClassName="max-w-lg"
       footer={footer}
+      overlay={<Toast toast={listToast} onDismiss={onDismissListToast} />}
     >
       <View style={styles.body}>
         <Text style={typography.bodyMuted}>{t("modal.data_folder.body")}</Text>

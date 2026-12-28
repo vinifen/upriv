@@ -10,12 +10,12 @@ What a window does when its work ends, when the phone's keyboard and a file pick
 4. **A question closes on its answer.**
 5. **A window whose work goes on in the vault's row closes when that work starts** (Rebuild, Delete the folder, Create vault).
 6. **It can be closed while it saves or its job runs.** The work goes on, and a list toast says how it ended ([`operation-durations.md`](operation-durations.md) rule 6). The groups' windows share `useWindowSave`.
-7. **Places to work in stay open:** Backups, Logs, Unclaimed data, and the Data folder window while folders marked for deletion are being deleted, since their progress shows only there.
+7. **Places to work in stay open:** Backups, Logs, Unclaimed data, and the Data folder window while folders marked for deletion are being deleted, since their progress shows only there. On a phone the list's toast shows above Backups and the Data folder window (`overlay`), which report there.
 8. A toast lasts 5 s, and 8 s when it has more than one sentence. On a phone the window closes first, then the toast shows.
 
 ## What opens inside a window
 
-A panel that opens inside a window (a confirmation, a row's editor) scrolls into sight, however long the list above it is: `useRevealWhen` on desktop, `RevealedView` on a phone.
+A panel that opens inside a window (a confirmation, a row's editor) scrolls into sight, however long the list above it is: `useRevealWhen` on desktop, `RevealedView` on a phone. On a phone the layout alone sizes a window, with or without a footer; no measured height does.
 
 ## When the phone's keyboard opens
 

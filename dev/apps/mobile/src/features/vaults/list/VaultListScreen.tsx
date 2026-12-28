@@ -1756,6 +1756,8 @@ export function VaultListScreen() {
         vaultActivityBlocksChange={!appConfigEditAllowed("data_folder", vaults, pipelineStatus)}
         exportControls={dataFolderExportControls}
         onNotice={show}
+        listToast={toast}
+        onDismissListToast={dismiss}
       />
       <LogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
