@@ -899,8 +899,28 @@ function sendPower(payload: "suspend" | "resume"): void {
   }
 }
 
+/**
+ * The signals that end the process. Called once the app is ready: Electron
+ * puts its own handlers in after this file has run, theirs take the place of
+ * any set before, and they quit the normal way, which asks first.
+ */
+function handleSignals(): void {
+  // The system or a service manager ends the process: Close now. A Linux
+  // log-off sends both, one right after the other.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => void gracefulShutdown(0, true));
+  }
+  if (isDev) {
+    // Ctrl+C in the dev terminal quits the normal way.
+    process.on("SIGINT", () => {
+      if (!quitting) void gracefulShutdown(0);
+    });
+  }
+}
+
 app.whenReady().then(() => {
-  // First, before the session's own startup task: with no language, Chromium
+  handleSignals();
+  // Before the session's own startup task: with no language, Chromium
   // downloads no Hunspell dictionary from its servers (Linux and Windows).
   // `spellcheck: false` on the window does not stop that download.
   session.defaultSession.setSpellCheckerLanguages([]);
@@ -948,19 +968,6 @@ app.on("before-quit", (event) => {
     if (!mainWindow || mainWindow.isDestroyed()) await createWindow();
   });
 });
-
-// The system or a service manager ends the process: Close now. A Linux
-// log-off sends both, one right after the other.
-for (const signal of ["SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => void gracefulShutdown(0, true));
-}
-
-if (isDev) {
-  // Ctrl+C in the dev terminal quits the normal way.
-  process.on("SIGINT", () => {
-    if (!quitting) void gracefulShutdown(0);
-  });
-}
 
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) {
