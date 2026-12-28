@@ -40,7 +40,7 @@ private const val READ_METHOD = "vault_fs_read_range"
 /** Same cap as core's `VAULT_FS_MAX_INLINE_BYTES`; the page asks for 1 MiB at most. */
 private const val MAX_READ_BYTES = 4 * 1024 * 1024
 /** The oldest Chromium that runs the page and pdf.js's worker (`target` of `pdf-viewer/vite.config.mjs`). */
-private const val MIN_CHROMIUM = 94
+private const val MIN_CHROMIUM = 119
 private val CHROMIUM_IN_USER_AGENT = Regex("Chrome/(\\d+)")
 
 /** The link schemes a PDF may open, as `markdownLinkHref` allows them. */

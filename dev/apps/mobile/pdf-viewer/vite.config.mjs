@@ -23,8 +23,9 @@ export default defineConfig({
     },
   },
   build: {
-    // `MIN_CHROMIUM` of `UprivPdfView`: pdf.js's worker goes in as it is, and needs this one.
-    target: "chrome94",
+    // `MIN_CHROMIUM` of `UprivPdfView`: the oldest one pdf.js's legacy build runs on
+    // (it calls `Promise.withResolvers` and brings no copy of it).
+    target: "chrome119",
     outDir: path.resolve(root, "../modules/upriv-core/android/src/main/assets/pdf-viewer"),
     emptyOutDir: true,
     modulePreload: { polyfill: false },
