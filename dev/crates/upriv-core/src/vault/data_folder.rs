@@ -34,7 +34,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::data_folder::{
     chain, data_folder_list_in_use, first_place, list_path, load_data_folder_list,
     lock_data_folder_list, place_of, save_data_folder_list, DataFolderChoice, DataFolderList,
-    DataFolderPlace, DataFolderSwitch,
+    DataFolderPlace, DataFolderSwitch, LastUsed,
 };
 use crate::folder_list::folder_id::claim_folder_id;
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
@@ -806,7 +806,10 @@ fn open_place(
         list.devices.rows_here(device),
         &fixed_folders(default),
     )
-    .and_then(|()| open_landed(request, &mut list, place, &opening.folder, save));
+    .and_then(|()| {
+        let used = LastUsed::of(place, found_at.as_deref());
+        open_landed(request, &mut list, place, used, &opening.folder, save)
+    });
     let (opened, prior) = match opened {
         Ok(opened) => opened,
         Err(error) => {
@@ -843,12 +846,13 @@ struct Opening {
 }
 
 /// Open `folder`, making a data folder there when it holds none, then save
-/// the list, with `place` as the one this device used last. A failure leaves
+/// the list, with `used` as the one this device used last. A failure leaves
 /// the folder as it found it.
 fn open_landed(
     request: &DataFolderApply,
     list: &mut DataFolderList,
     place: &DataFolderPlace,
+    used: LastUsed,
     folder: &Path,
     save: &dyn Fn(&DataFolderList) -> Result<()>,
 ) -> Result<(crate::paths::OpenedDataFolder, DataFolderContent)> {
@@ -866,7 +870,7 @@ fn open_landed(
     let prior = inspect_data_folder_at(folder);
     let opened =
         open_or_initialize_data_folder(folder, Some(&request.bootstrap)).and_then(|opened| {
-            note_used(list, place, folder);
+            note_used(list, place, used, folder);
             save(list).map(|()| opened)
         });
     match opened {
@@ -898,11 +902,11 @@ fn folder_of(opened: &OpenedChoice, default: &Path) -> PathBuf {
 }
 
 /// Note in `list` that this device opened `place`, whose data folder is in
-/// `folder`: the choice it used last, and on a computer the ID that finds a
-/// row's data folder again when its drive has another letter or mount point.
-fn note_used(list: &mut DataFolderList, place: &DataFolderPlace, folder: &Path) {
+/// `folder`: `used`, and on a computer the ID that finds a row's data folder
+/// again when its drive has another letter or mount point.
+fn note_used(list: &mut DataFolderList, place: &DataFolderPlace, used: LastUsed, folder: &Path) {
     let device = this_device();
-    list.note_used(device, place);
+    list.note_used(device, used);
     let DataFolderPlace::Row(row) = place else {
         return;
     };
@@ -1254,9 +1258,11 @@ pub fn enter_choice(place: &DataFolderPlace) -> Option<DataFolderSwitch> {
 }
 
 /// Keep this run on `opened`, and note it in the list as the one this device
-/// used last. `skipped` is the first choice, when it does not answer.
+/// used last. `skipped` is the first choice, when it does not answer. A place
+/// it was found in is told once: a copy of the folder has the same ID, so the
+/// person hears which one is open.
 fn stay_on(opened: OpenedChoice, skipped: Option<Skipped>) -> Option<DataFolderSwitch> {
-    let device = this_device();
+    let used = LastUsed::of(&opened.place, opened.found_at.as_deref());
     let last = {
         let _list = lock_data_folder_list();
         // A list a newer Upriv wrote, or one the disk does not read, says
@@ -1264,17 +1270,20 @@ fn stay_on(opened: OpenedChoice, skipped: Option<Skipped>) -> Option<DataFolderS
         load_data_folder_list(&opened.home).ok().and_then(|list| {
             let mut after = list.clone();
             let default = default_data_folder().unwrap_or_default();
-            note_used(&mut after, &opened.place, &folder_of(&opened, &default));
+            let folder = folder_of(&opened, &default);
+            note_used(&mut after, &opened.place, used.clone(), &folder);
             if after != list {
                 let _ = save_data_folder_list(&opened.home, &after);
             }
-            list.last_used_here(device)
+            let (place, last) = list.last_used_here(this_device())?;
+            Some((place, last.clone()))
         })
     };
-    let news = match &last {
-        Some(last) => last.choice() != opened.place.choice(),
-        None => skipped.is_some(),
+    let (another, known_place) = match &last {
+        Some((_, last)) => (last.choice != used.choice, last.found_at == used.found_at),
+        None => (skipped.is_some(), false),
     };
+    let news = another || (used.found_at.is_some() && !known_place);
     let switch = news.then(|| DataFolderSwitch {
         switch: Switch {
             list: ListName::DataFolder,
@@ -1286,7 +1295,9 @@ fn stay_on(opened: OpenedChoice, skipped: Option<Skipped>) -> Option<DataFolderS
                 .as_ref()
                 .map(|found| found.display().to_string()),
         },
-        last: last.map(|last| last.choice_name()),
+        last: last
+            .filter(|(_, last)| last.choice != used.choice)
+            .map(|(place, _)| place.choice_name()),
     });
     if let Some(switch) = &switch {
         switch.switch.log();
@@ -1604,8 +1615,11 @@ mod tests {
         let list = load_data_folder_list(home.path()).unwrap();
         assert!(list.devices.rows_here(this_device())[0].id.is_some());
         assert_eq!(
-            list.last_used_here(this_device()).unwrap().choice(),
-            Choice::Row(1)
+            list.last_used_here(this_device()).unwrap().1,
+            &LastUsed {
+                choice: Choice::Row(1),
+                found_at: None
+            }
         );
     }
 
@@ -2301,8 +2315,9 @@ mod tests {
     }
 
     /// A row that opened a data folder keeps its ID: once the drive has
-    /// another letter or mount point, the launch finds it there. The saved
-    /// path comes first, whatever data folder it holds.
+    /// another letter or mount point, the launch finds it there, and says so
+    /// once for each place. The saved path comes first, whatever data folder
+    /// it holds.
     #[test]
     fn a_data_folder_is_found_again_on_another_drive_letter() {
         let home = Home::new();
@@ -2316,9 +2331,20 @@ mod tests {
 
         std::fs::rename(&old, &new).unwrap();
         pretend_drive(&new);
-        let (opened, told) = launch();
-        assert_eq!(opened, Some(row_named(1)));
-        assert_eq!(told, None, "the same data folder as last time");
+        let place = new.join("Data").display().to_string();
+        let found_there = DataFolderSwitch {
+            switch: Switch {
+                list: ListName::DataFolder,
+                vault: None,
+                to: row_named(1),
+                skipped: None,
+                found_at: Some(place),
+            },
+            last: None,
+        };
+        assert_eq!(launch(), (Some(row_named(1)), Some(found_there)));
+        assert_eq!(root_now(), new.join("Data").canonicalize().unwrap());
+        assert_eq!(launch(), (Some(row_named(1)), None), "the same place");
         assert_eq!(root_now(), new.join("Data").canonicalize().unwrap());
         let status = data_folder_status(Some(&saved.display().to_string())).unwrap();
         assert_eq!(status.state, FolderState::Ok);
@@ -2340,8 +2366,13 @@ mod tests {
 
         // Another data folder at the saved path is the one the person chose.
         initialize_data_folder(&saved).unwrap();
-        launch();
+        assert_eq!(launch(), (Some(row_named(1)), None));
         assert_eq!(root_now(), saved.canonicalize().unwrap());
+
+        // The place is told again once the row was open at its own path.
+        std::fs::remove_dir_all(&old).unwrap();
+        assert!(launch().1.is_some());
+        assert_eq!(root_now(), new.join("Data").canonicalize().unwrap());
     }
 
     /// Export and Delete act on the data folder the window shows, wherever its

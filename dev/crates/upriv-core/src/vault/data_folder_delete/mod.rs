@@ -862,9 +862,8 @@ fn forget_in_list(target: &DataFolderTarget) {
         }
         _ => Choice::Fixed(DataFolderChoice::Default),
     };
-    if list.last_used.get(device_id) == Some(&deleted) {
-        list.last_used.remove(device_id);
-    }
+    list.last_used
+        .retain(|id, last| id != device_id || last.choice != deleted);
     if list != before {
         let _ = save_data_folder_list(&home, &list);
     }
