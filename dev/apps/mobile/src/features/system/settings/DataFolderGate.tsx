@@ -230,6 +230,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         style={styles.children}
         pointerEvents={blocking ? "none" : "auto"}
         accessibilityElementsHidden={blocking}
+        importantForAccessibility={blocking ? "no-hide-descendants" : "auto"}
       >
         <DataFolderNoticeProvider value={view}>{children}</DataFolderNoticeProvider>
       </View>
