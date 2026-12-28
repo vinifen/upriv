@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Animated,
   BackHandler,
@@ -61,6 +61,7 @@ export function FileManagerModal({
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const [mounted, setMounted] = useState(open);
   const [collapsed, setCollapsed] = useState(!open);
+  const [rootHeight, setRootHeight] = useState(0);
   // Hidden from the first frame: opened on mount, the panel fades in from
   // here, so it never paints whole before its entrance starts.
   const opacity = useRef(new Animated.Value(0)).current;
@@ -72,10 +73,10 @@ export function FileManagerModal({
   const framePadTop = Math.max(insets.top, 12);
   const framePadBottom = Math.max(insets.bottom, 12);
   const framePadH = spacing.sm;
-  const panelMaxH = useMemo(
-    () => Math.max(280, windowHeight - framePadTop - framePadBottom),
-    [windowHeight, framePadTop, framePadBottom],
-  );
+  // The room the keyboard leaves, which the window's height does not follow: a
+  // taller panel would push its top, with the name being typed, off the screen.
+  const frameHeight = rootHeight > 0 ? rootHeight : windowHeight;
+  const panelHeight = Math.max(0, frameHeight - framePadTop - framePadBottom);
   // Near-full width like desktop `sm:w-[calc(100vw-72px)]`.
   const panelWidth = Math.min(windowWidth - framePadH * 2, windowWidth - 16);
 
@@ -171,6 +172,10 @@ export function FileManagerModal({
       pointerEvents={showChrome ? "box-none" : "none"}
       style={showChrome ? styles.root : styles.collapsedHost}
       accessibilityViewIsModal={showChrome}
+      onLayout={(event) => {
+        // Hidden, it has no size, and the panel keeps the one it had.
+        if (showChrome) setRootHeight(event.nativeEvent.layout.height);
+      }}
     >
       <Animated.View
         pointerEvents="none"
@@ -203,8 +208,7 @@ export function FileManagerModal({
             {
               backgroundColor: colors.surfaceContainerHigh,
               width: panelWidth,
-              height: panelMaxH,
-              maxHeight: panelMaxH,
+              height: panelHeight,
               opacity,
               transform: [{ scale }],
             },

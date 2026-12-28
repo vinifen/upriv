@@ -18,6 +18,7 @@ What a window does when its work ends, when the phone's keyboard and a file pick
 1. **It opens when typing is the next step:** what the person just opened starts with an empty field to type in, or is a rename.
 2. **It stays closed** where there is something to read or choose first, where the field is already filled, when the person comes back to a place, and on a press on a radio card that is already chosen.
 3. A field that shows up together with its window takes the ref of `useOpeningFocus`. `autoFocus` lands before Android lets the window take the keyboard, so it works only for a field that shows up inside a window already open.
+4. **What is being typed stays in sight.** A window measures its height from the room the keyboard leaves (`onLayout` of its root), never from the height of the screen, and a list that holds a name being typed keeps its rows attached (`removeClippedSubviews={false}`): Android takes the focus from a row it takes out.
 
 ## When a picker opens
 

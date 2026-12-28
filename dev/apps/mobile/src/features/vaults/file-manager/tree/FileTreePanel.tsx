@@ -710,6 +710,9 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
             scrollEventThrottle={16}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="none"
+            // A row Android takes out of the list as the keyboard shortens it would
+            // lose its focus, and its name would be saved half typed.
+            removeClippedSubviews={false}
             style={styles.list}
             contentContainerStyle={styles.listContent}
             ListEmptyComponent={
