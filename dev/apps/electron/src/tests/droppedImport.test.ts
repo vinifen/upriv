@@ -246,6 +246,13 @@ describe("statListFitsInFreeMemory", () => {
     expect(statListFitsInFreeMemory(0, 400, 2 * 1024 * 1024 * 1024, ceiling)).toBe(true);
   });
 
+  it("takes the few paths of a drop on a machine with little memory free", () => {
+    const gib = 1024 * 1024 * 1024;
+    expect(statListFitsInFreeMemory(0, 400, 1 * gib, 8 * gib)).toBe(true);
+    expect(statListFitsInFreeMemory(0, 400, 2 * gib, 32 * gib)).toBe(true);
+    expect(statListFitsInFreeMemory(0, 400, gib / 4, gib / 2)).toBe(true);
+  });
+
   it("refuses another path when free memory is below the reserve", () => {
     const ceiling = 8 * 1024 * 1024 * 1024;
     expect(statListFitsInFreeMemory(0, 400, 32 * 1024 * 1024, ceiling)).toBe(false);

@@ -11,8 +11,8 @@ import path from "node:path";
 function skippedOnImport(name: string): boolean {
   return name === ".upriv-meta" || name.startsWith(".upriv-plain");
 }
-/** Leave at least this much RAM for the OS and the vault process. */
-const MIN_MEMORY_RESERVE_BYTES = 256 * 1024 * 1024;
+/** RAM the path list leaves for the OS and the vault process, or a quarter of a smaller machine's. */
+const MEMORY_RESERVE_BYTES = 256 * 1024 * 1024;
 
 export type DroppedImportStat = {
   relativePath: string;
@@ -131,8 +131,7 @@ export function statListFitsInFreeMemory(
   freeBytes: number,
   ceilingBytes: number,
 ): boolean {
-  const preferred = Math.max(MIN_MEMORY_RESERVE_BYTES, Math.floor(ceilingBytes * 0.15));
-  const reserve = ceilingBytes < preferred ? Math.floor(ceilingBytes * 0.25) : preferred;
+  const reserve = Math.min(MEMORY_RESERVE_BYTES, Math.floor(ceilingBytes * 0.25));
   // Main process holds the list, and IPC clones that whole list into the renderer.
   const bothCopies = (retainedBytes + incomingBytes) * 2;
   return freeBytes >= reserve + bothCopies;
