@@ -2090,7 +2090,7 @@ The app home holds one file, `.upriv-data-folders.toml`: the data folder list, e
 |--------|----------|
 | `npm run electron:dev` | `dev/` (`UPRIV_DEFAULT_DATA_FOLDER_ANCHOR`) |
 | AppImage / portable exe | Beside the downloaded file |
-| Installed, Linux | `$XDG_DATA_HOME/upriv` or `~/.local/share/upriv` |
+| Installed, Linux | `$XDG_DATA_HOME/upriv` or `~/.local/share/upriv`; Electron makes the folder it sits in (`0700`) on an account that has none |
 | Installed, Windows | `%LOCALAPPDATA%\Upriv` |
 | Installed, macOS | `~/Library/Application Support/Upriv` |
 

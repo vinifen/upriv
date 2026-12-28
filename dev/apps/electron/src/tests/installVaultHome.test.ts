@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { packagedVaultHome, windowsInstalledAppHome } from "../installVaultHome";
+import { linuxUserDataHome, packagedVaultHome, windowsInstalledAppHome } from "../installVaultHome";
 
 describe("packagedVaultHome", () => {
   it("keeps a portable exe and an AppImage beside the program", () => {
@@ -20,6 +20,40 @@ describe("packagedVaultHome", () => {
     expect(packagedVaultHome({ platform: "win32" })).toBe("installed");
     expect(packagedVaultHome({ platform: "linux", appImageFile: false })).toBe("installed");
     expect(packagedVaultHome({ platform: "darwin" })).toBe("installed");
+  });
+});
+
+describe("linuxUserDataHome", () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "upriv-linux-home-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it("makes the folder it sits in for an account that has none yet", () => {
+    const share = path.join(home, ".local", "share");
+    expect(linuxUserDataHome({ HOME: home })).toBe(path.join(share, "upriv"));
+    expect(fs.readdirSync(share)).toEqual([]);
+    expect(fs.statSync(share).mode & 0o777).toBe(0o700);
+  });
+
+  it("follows XDG_DATA_HOME, and only an absolute one", () => {
+    const data = path.join(home, "data");
+    expect(linuxUserDataHome({ HOME: home, XDG_DATA_HOME: data })).toBe(path.join(data, "upriv"));
+    expect(fs.existsSync(data)).toBe(true);
+    expect(linuxUserDataHome({ HOME: home, XDG_DATA_HOME: "data" })).toBe(
+      path.join(home, ".local", "share", "upriv"),
+    );
+  });
+
+  it("still answers when the folder cannot be made", () => {
+    fs.writeFileSync(path.join(home, ".local"), "");
+    expect(linuxUserDataHome({ HOME: home })).toBe(path.join(home, ".local", "share", "upriv"));
+    expect(linuxUserDataHome({})).toBeNull();
   });
 });
 
