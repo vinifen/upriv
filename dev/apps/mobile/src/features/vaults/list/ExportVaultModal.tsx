@@ -44,6 +44,7 @@ import { RadioGroup, Warning } from "@/components/settings/settingsFields";
 import { useOptionalPasswordSettings } from "@/features/system/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { ExportFolderField } from "@/components/ExportFolderField";
+import { useScrollPane } from "@/components/ui/RevealScrollView";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
 import {
   Button,
@@ -101,9 +102,15 @@ function ExportPasswordField({
 }: ExportPasswordFieldProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
+  const { reveal } = useScrollPane();
+  const blockRef = useRef<View>(null);
   const fieldLabel = label ?? t("vault.export.dialog.vault_password");
+  // The cursor brings only the field into view, not the reason under it.
+  useEffect(() => {
+    if (error !== null && blockRef.current) reveal(blockRef.current);
+  }, [error, reveal]);
   return (
-    <View style={styles.passwordBlock}>
+    <View ref={blockRef} style={styles.passwordBlock}>
       {labelAction ? (
         <FieldLabelRow label={fieldLabel} action={labelAction} />
       ) : (
