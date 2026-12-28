@@ -74,7 +74,7 @@
   "vault.password_change.busy": "Uma troca de senha ainda está em andamento. Espere ela terminar antes de começar outra.",
   "vault.change_kdf.busy": "Uma troca do esforço de desbloqueio ainda está em andamento. Espere ela terminar antes de começar outra.",
   "vault.change_storage.busy": "Uma troca de armazenamento ainda está em andamento. Espere ela terminar antes de começar outra.",
-  "vault.export.success": "Cópia salva como {name}.",
+  "vault.export.success": "Cópia salva como {filename}.",
   "vault.export.success_numbered": "{filename} já estava nessa pasta, então a cópia de {name} foi salva como {saved}.",
   "vault.export.kept_unreadable": "{count} arquivo(s) não puderam ser lidos por inteiro e estão na exportação com zeros onde os dados faltam ou estão danificados: {names}",
   "vault.export.failed": "Não foi possível exportar o cofre.",

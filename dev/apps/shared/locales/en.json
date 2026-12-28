@@ -109,7 +109,7 @@
   "vault.password_change.busy": "A password change is still running. Wait until it finishes before starting another.",
   "vault.change_kdf.busy": "An unlock effort change is still running. Wait until it finishes before starting another.",
   "vault.change_storage.busy": "A storage change is still running. Wait until it finishes before starting another.",
-  "vault.export.success": "Saved a copy as {name}.",
+  "vault.export.success": "Saved a copy as {filename}.",
   "vault.export.success_numbered": "{filename} was already in that folder, so the copy of {name} was saved as {saved}.",
   "vault.export.kept_unreadable": "{count} file(s) could not be read in full and are in the export with zeros where data is missing or damaged: {names}",
   "vault.export.failed": "Could not export the vault.",

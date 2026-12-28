@@ -109,7 +109,7 @@
   "vault.password_change.busy": "Hay un cambio de contraseña en curso. Espera a que termine antes de empezar otro.",
   "vault.change_kdf.busy": "Hay un cambio del esfuerzo de desbloqueo en curso. Espera a que termine antes de empezar otro.",
   "vault.change_storage.busy": "Hay un cambio de almacenamiento en curso. Espera a que termine antes de empezar otro.",
-  "vault.export.success": "Copia guardada como {name}.",
+  "vault.export.success": "Copia guardada como {filename}.",
   "vault.export.success_numbered": "{filename} ya estaba en esa carpeta, así que la copia de {name} se guardó como {saved}.",
   "vault.export.kept_unreadable": "{count} archivo(s) no se pudieron leer por completo y están en la exportación con ceros donde faltan datos o están dañados: {names}",
   "vault.export.failed": "No se pudo exportar la bóveda.",
