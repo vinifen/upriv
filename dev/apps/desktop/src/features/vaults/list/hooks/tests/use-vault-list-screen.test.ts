@@ -53,6 +53,7 @@ const mocks = vi.hoisted(() => {
     hurry: vi.fn(async () => false),
   };
   const lifecycleService = { hurryClose: vi.fn(async () => true) };
+  const securityService = { changeKdf: vi.fn(), changeStorage: vi.fn() };
   const backupService = { saveNow: vi.fn() };
   /** What the list passed the lifecycle hook last, so a test can answer as a close. */
   const lifecycleOptions: {
@@ -91,6 +92,7 @@ const mocks = vi.hoisted(() => {
     vaultService,
     jobs,
     lifecycleService,
+    securityService,
     backupService,
     lifecycleOptions,
     lifecycle,
@@ -139,7 +141,7 @@ vi.mock("@/platform/services", () => ({
   useVaultGroupService: () => mocks.groups,
   useLogService: () => mocks.empty,
   useVaultLifecycleService: () => mocks.lifecycleService,
-  useVaultSecurityService: () => mocks.empty,
+  useVaultSecurityService: () => mocks.securityService,
   useVaultService: () => mocks.vaultService,
   useDataFolderService: () => mocks.empty,
 }));
@@ -677,6 +679,34 @@ describe("useVaultListScreen: an import into a vault", () => {
       expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes", true),
     );
     expect(mocks.lifecycle.hurryRunningClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("useVaultListScreen: a change of a closed vault not locked normally", () => {
+  const unclean: VaultListItem = { ...NOTES, uncleanClose: true };
+  const row = (hook: Awaited<ReturnType<typeof renderScreen>>) =>
+    hook.result.current.list.vaults.find((vault) => vault.id === "notes");
+
+  it("reads the row again once a new Unlock effort settled it", async () => {
+    const hook = await renderScreen([unclean]);
+    mocks.securityService.changeKdf.mockResolvedValueOnce({ keyCopies: "done" });
+    mocks.vaultService.listVaults.mockResolvedValue([NOTES]);
+    act(() => {
+      const kdf = { memoryMib: 128, passes: 4 };
+      expect(hook.result.current.settings.onChangeKdf("notes", "secret", kdf)).toBe(true);
+    });
+    await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
+  });
+
+  it("reads the row again once a new Storage settled it", async () => {
+    const hook = await renderScreen([unclean]);
+    const storage = { mode: "encrypted", plain_files: "whole" } as const;
+    mocks.securityService.changeStorage.mockResolvedValueOnce({ storage });
+    mocks.vaultService.listVaults.mockResolvedValue([NOTES]);
+    act(() => {
+      expect(hook.result.current.settings.onChangeStorage("notes", "secret", storage)).toBe(true);
+    });
+    await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
   });
 });
 

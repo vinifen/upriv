@@ -680,6 +680,7 @@ export function useVaultListScreen() {
   const kdfEnded = (target: KdfChangeTarget, result: KdfChangeResult | null) => {
     setKdfOutcome({ ...target, error: null, seq: ++changeSeqRef.current });
     changeEnded(target.vaultId, "kdf", kdfChangeToast(result, vaultName(target.vaultId), t));
+    reloadVaults();
   };
   const kdfChange = useKdfChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
@@ -691,6 +692,7 @@ export function useVaultListScreen() {
       if (!settingsShows(target.vaultId, "kdf")) {
         showError(error, "error.settings_save_failed", { lower: true });
       }
+      reloadVaults();
     },
     onCancelled: (target) => kdfEnded(target, null),
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
@@ -702,6 +704,7 @@ export function useVaultListScreen() {
   ) => {
     setStorageOutcome({ ...target, error: null, seq: ++changeSeqRef.current });
     changeEnded(target.vaultId, "storage", t(key, { name: vaultName(target.vaultId) }));
+    reloadVaults();
   };
   const storageChange = useStorageChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
@@ -713,6 +716,7 @@ export function useVaultListScreen() {
       if (!settingsShows(target.vaultId, "storage")) {
         showError(error, "error.settings_save_failed");
       }
+      reloadVaults();
     },
     onCancelled: (target) => storageEnded(target, "toast.storage_change_stopped"),
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
