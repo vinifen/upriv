@@ -111,12 +111,18 @@ class UprivCoreModule : Module() {
     }
 
     /**
-     * Document URI for the shared Documents directory.
+     * Document URI for the shared Documents directory, or for the top of the
+     * phone's storage while it has none.
      * Passed as the system screen's starting location so the user can confirm
      * it without browsing. This does not grant it. `Upriv` is created after.
      */
     Function("safDocumentsInitialUri") {
       SafDataFolder.documentsUprivInitialUri()
+    }
+
+    /** Whether the phone has the shared Documents directory. */
+    Function("safHasDocuments") {
+      SafDataFolder.hasSharedDocuments()
     }
 
     /**

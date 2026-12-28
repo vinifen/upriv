@@ -51,9 +51,12 @@ export type UprivCoreNativeModule = {
    */
   safDocumentsGrant(): string;
   /**
-   * Document URI for the shared Documents directory, used as the folder screen's start.
+   * Document URI for the shared Documents directory, used as the folder screen's
+   * start: the top of the phone's storage while it has no Documents.
    */
   safDocumentsInitialUri(): string;
+  /** Whether the phone has the shared Documents directory. */
+  safHasDocuments(): boolean;
   /**
    * Mount Rust `/upriv-saf-root` on this persisted tree: the data folder the
    * list selects (a row, or Default's Documents grant). Throws

@@ -24,6 +24,8 @@ it("joins a folder inside a storage-access folder as that folder's own address",
   expect(upriv).toBe(`${tree}/document/primary%3ADocuments%2FUpriv`);
   const unlocked = joinFolder("android", upriv, "upriv-unlocked");
   expect(unlocked).toBe(`${tree}/document/primary%3ADocuments%2FUpriv%2Fupriv-unlocked`);
+  const card = "content://com.android.externalstorage.documents/tree/1234-5678%3A";
+  expect(joinFolder("android", card, "Upriv")).toBe(`${card}/document/1234-5678%3AUpriv`);
   expect(folderShownName(joinFolder("android", unlocked, "50% off"))).toBe(
     "Documents/Upriv/upriv-unlocked/50% off",
   );

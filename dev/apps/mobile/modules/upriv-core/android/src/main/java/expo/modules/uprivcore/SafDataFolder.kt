@@ -3,6 +3,7 @@ package expo.modules.uprivcore
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
@@ -19,17 +20,25 @@ internal object SafDataFolder {
   private const val TAG = "UprivSaf"
 
   /**
-   * Document URI for the shared Documents directory.
+   * Whether the phone has the shared Documents directory. Android 9 makes
+   * the other shared folders without it, and anyone can delete it.
+   */
+  fun hasSharedDocuments(): Boolean =
+    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).exists()
+
+  /**
+   * Document URI the picker opens on: the shared Documents directory.
    *
    * The picker must open on a folder that already exists. `Documents/Upriv`
    * often does not, and the system then lands on a location where the user
    * cannot confirm. Confirming Documents is the one step; `Upriv` is created
-   * inside that grant.
+   * inside that grant. A phone with no Documents yet opens on the top of its
+   * own storage, where the person makes it.
    */
   fun documentsUprivInitialUri(): String {
     return DocumentsContract.buildDocumentUri(
       "com.android.externalstorage.documents",
-      "primary:Documents",
+      if (hasSharedDocuments()) "primary:Documents" else "primary:",
     ).toString()
   }
 
@@ -40,20 +49,25 @@ internal object SafDataFolder {
       null
     }
 
-  /** True when the persisted tree is the shared Documents directory itself. */
+  /**
+   * True when the persisted tree is the shared Documents directory itself:
+   * a folder of the phone's storage, or a storage of its own (`home:`), as
+   * Android 9 gives it.
+   */
   fun isSharedDocumentsTree(treeUri: String): Boolean {
     val id = treeId(treeUri)
-    return id == "primary:Documents" || id == "home:Documents"
+    return id == "primary:Documents" || id == "home:"
   }
 
   /** Documents itself, or the `Upriv` folder inside it: what Default uses. */
   private fun isDocumentsDefaultTree(treeUri: String): Boolean {
     val id = treeId(treeUri)
-    return id == "primary:Documents" ||
-      id == "home:Documents" ||
-      id == "primary:Documents/Upriv" ||
-      id == "home:Documents/Upriv"
+    return isSharedDocumentsTree(treeUri) || id == "primary:Documents/Upriv" || id == "home:Upriv"
   }
+
+  /** The document id of `name` in the folder `parent`. The top of a volume (`1234-5678:`) takes no slash. */
+  fun childId(parent: String, name: String): String =
+    if (parent.endsWith(":")) "$parent$name" else "$parent/$name"
 
   /**
    * The grant Default lives in: a held read/write grant on Documents or on

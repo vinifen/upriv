@@ -219,6 +219,11 @@ export function safDocumentsInitialUri(): string | null {
   return uri && uri.length > 0 ? uri : null;
 }
 
+/** False on a phone with no shared Documents folder: the person makes it on the system screen. */
+export function safHasDocuments(): boolean {
+  return getUprivCoreNative()?.safHasDocuments() ?? true;
+}
+
 /** Permission is independent of a removable volume being online. */
 export async function safHasGrant(uri: string): Promise<boolean | null> {
   if (!isSafTreeUri(uri)) return null;

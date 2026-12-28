@@ -125,7 +125,7 @@ private fun documentUnder(
     relative
   }
   while (rel.isNotEmpty()) {
-    val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, "$folderId/$rel")
+    val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, SafDataFolder.childId(folderId, rel))
     if (queryMime(context, uri) != null) return uri
     rel = rel.substringBeforeLast('/', "")
   }

@@ -36,7 +36,8 @@ describe("folderShownName", () => {
   it("names a phone's tree by its folder in the phone's own storage", () => {
     expect(folderShownName(`${tree}primary%3ADocuments`)).toBe("Documents");
     expect(folderShownName(` ${tree}primary%3ADocuments%2FUpriv `)).toBe("Documents/Upriv");
-    expect(folderShownName(`${tree}home%3ADocuments`)).toBe("Documents");
+    expect(folderShownName(`${tree}home%3A`)).toBe("Documents");
+    expect(folderShownName(`${tree}home%3AUpriv`)).toBe("Documents/Upriv");
   });
 
   it("puts another volume's id before its folder", () => {

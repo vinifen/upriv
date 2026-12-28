@@ -584,10 +584,10 @@ internal abstract class SafTreeFs(
 
   /**
    * Rename the document at `uri` in `parent` from `fromName` to `toName`,
-   * whose path is `toRel`. The provider numbers a name that is taken
-   * (`name (1)`) and answers success, so the name is read after the rename.
-   * One that is not `toName` is put back. Another document that has the name
-   * is left untouched.
+   * whose path is `toRel`. Every caller found `toName` free just before. The
+   * provider numbers a name taken meanwhile (`name (1)`) and answers success,
+   * so the name is read after the rename. One that is not `toName` is put
+   * back. Another document that has the name is left untouched.
    */
   private fun renameTo(
     context: Context,
@@ -610,18 +610,15 @@ internal abstract class SafTreeFs(
         Renamed.Failed
       }
     }
-    // Some providers rename the document and still return null.
+    // Some providers rename the document and still return null, or throw: the
+    // one of Android 9 looks for the old name after its rename, and fails.
     val current = displayName(context, uri)
     if (current == toName) return Renamed.Done(uri)
-    // The provider kept this document's old name, or its name could not be
-    // read. What has `toName` is this rename only when it is the same document.
     if (current != null) return Renamed.Failed
-    val found = childNow(context, tree, parent, toName, toRel)
-    return if (found != null && sameDocument(found.uri, uri)) {
-      Renamed.Done(found.uri)
-    } else {
-      Renamed.Failed
-    }
+    // Nothing has the old name. `toName` was free, so what has it now is this
+    // document.
+    val found = childNow(context, tree, parent, toName, toRel) ?: return Renamed.Failed
+    return Renamed.Done(found.uri)
   }
 
   private fun renameDocument(context: Context, uri: Uri, name: String): Uri? =
@@ -850,7 +847,7 @@ internal abstract class SafTreeFs(
     val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, treeId)
     val base = Node(uri, true)
     if (!documentsHoldsUpriv) return base
-    if (treeId != "primary:Documents" && treeId != "home:Documents") return base
+    if (!SafDataFolder.isSharedDocumentsTree(tree)) return base
     // The remember key is not a vault path. A file named Upriv inside the
     // data folder must not reuse this cache entry.
     val existing = findChild(context, tree, base, "Upriv", "\u0000Upriv")
@@ -894,7 +891,7 @@ internal abstract class SafTreeFs(
     } catch (_: Throwable) {
       return null
     }
-    val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), "$parentId/$name")
+    val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), SafDataFolder.childId(parentId, name))
     queryNode(context, uri, name)?.let { node ->
       remember(childRel, node)
       return node
@@ -1133,7 +1130,7 @@ internal abstract class SafTreeFs(
     } catch (_: Throwable) {
       return null
     }
-    val guessed = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), "$parentId/$name")
+    val guessed = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), SafDataFolder.childId(parentId, name))
     return if (queryNode(context, guessed, name) != null) guessed else null
   }
 

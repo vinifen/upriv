@@ -31,6 +31,7 @@ import { Button, JobProgressBar, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { isAndroidDocumentsDefaultGrant } from "@/platform/native/documentsGrant";
+import { safHasDocuments } from "@/platform/native/safDataFolder";
 import { useTooNew, useDataFolderService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -567,7 +568,13 @@ export function DataFolderListSection({
       />
       {volumeWarning ? <Text style={typography.caption}>{t(volumeWarning)}</Text> : null}
       {list.first === "default" && list.defaultStatus?.content === "empty" ? (
-        <Text style={typography.caption}>{t("modal.data_folder.android_documents_note")}</Text>
+        <Text style={typography.caption}>
+          {t(
+            safHasDocuments()
+              ? "modal.data_folder.android_documents_note"
+              : "modal.data_folder.android_documents_missing_note",
+          )}
+        </Text>
       ) : null}
       <DeleteNowModal
         open={confirmDeleteNow && deleteNowOffered}

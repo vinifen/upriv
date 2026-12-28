@@ -74,8 +74,19 @@ export function isAbsoluteOsFilesystemPath(path: string): boolean {
   return !isContentUri(path) && isAbsoluteAddress(path);
 }
 
-/** Volumes of a phone's own storage: a tree there is named by its folder alone. */
-const PHONE_STORAGE_VOLUMES = new Set(["primary", "home"]);
+/**
+ * The volume a storage-access id names, and the path in it
+ * (`primary:Download/Upriv`). Documents given as a storage of its own
+ * (`home:`, as Android 9 does) is the folder of the phone's storage it is.
+ */
+function volumeFolder(id: string): { volume: string; inside: string } {
+  const colon = id.indexOf(":");
+  const volume = colon < 0 ? id : id.slice(0, colon);
+  const inside = colon < 0 ? "" : id.slice(colon + 1);
+  return volume === "home"
+    ? { volume: "primary", inside: inside ? `Documents/${inside}` : "Documents" }
+    : { volume, inside };
+}
 
 /**
  * A folder as a list shows it. A phone's storage-access folder reads as
@@ -87,11 +98,10 @@ export function folderShownName(path: string): string {
   const trimmed = path.trim();
   const id = contentFolderId(trimmed);
   if (id === null) return trimmed;
-  const colon = id.indexOf(":");
-  const volume = colon < 0 ? id : id.slice(0, colon);
-  const folder = colon < 0 ? "" : id.slice(colon + 1).replace(/\/+$/, "");
+  const { volume, inside } = volumeFolder(id);
+  const folder = inside.replace(/\/+$/, "");
   if (!folder) return volume;
-  return PHONE_STORAGE_VOLUMES.has(volume) ? folder : `${volume}/${folder}`;
+  return volume === "primary" ? folder : `${volume}/${folder}`;
 }
 
 /**
@@ -225,9 +235,7 @@ function treeParts(path: string): PathParts | null {
   const folder = contentFolder(path);
   if (!folder) return null;
   const { authority, id } = folder;
-  const colon = id.indexOf(":");
-  const volume = colon < 0 ? id : id.slice(0, colon);
-  const inside = colon < 0 ? "" : id.slice(colon + 1);
+  const { volume, inside } = volumeFolder(id);
   if (!authority || !volume) return null;
   return { root: `${authority}/${volume}`, segments: splitSegments(inside, /\//, false) };
 }
@@ -263,7 +271,8 @@ export function joinFolder(system: DeviceSystem, folder: string, name: string): 
   const address = contentFolder(folder);
   if (address) {
     const [tree] = folder.trim().split("/document/");
-    const id = `${address.id.replace(/\/+$/, "")}/${name}`;
+    const parent = address.id.replace(/\/+$/, "");
+    const id = parent.endsWith(":") ? parent + name : `${parent}/${name}`;
     return `${tree.replace(/\/+$/, "")}/document/${encodeURIComponent(id)}`;
   }
   const separator = system === "windows" ? "\\" : "/";
