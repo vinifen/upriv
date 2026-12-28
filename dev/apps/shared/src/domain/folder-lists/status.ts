@@ -4,7 +4,7 @@ import { folderShownName, joinFolder } from "./paths";
 import { parseFolderState, type FolderState } from "./switches";
 
 /** The folder Upriv makes, and looks for, in a folder of the data folder list. */
-export const UPRIV_FOLDER_NAME = "Upriv";
+const UPRIV_FOLDER_NAME = "Upriv";
 
 /** Default on a phone: the Upriv folder in the Documents grant. */
 export const PHONE_DEFAULT_DATA_FOLDER = `Documents/${UPRIV_FOLDER_NAME}`;

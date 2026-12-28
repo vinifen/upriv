@@ -1833,6 +1833,7 @@
   "folder_list.data_folder.empty_child": "No data folder yet: Upriv makes one in its {name} folder",
   "folder_list.data_folder.phone_default": "Upriv opens the data folder already there, or makes one",
   "folder_list.data_folder.new_folder": "No data folder here: Upriv makes the folder {name} with one in it",
+  "folder_list.data_folder.new_folder_here": "No data folder yet: Upriv makes this folder with one in it",
   "folder_list.data_folder.others": "{count} other data folders here",
   "folder_list.data_folder.others_one": "1 other data folder here",
   "folder_list.data_folder.unreadable": "Its data folder cannot be read",

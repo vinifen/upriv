@@ -98,7 +98,6 @@ export {
 export type { ChoiceName, FolderState, FolderSwitch, SkippedChoice, SwitchList } from "./switches";
 export {
   PHONE_DEFAULT_DATA_FOLDER,
-  UPRIV_FOLDER_NAME,
   landedFolderShown,
   parseDataFolderStatus,
   parseFolderStatus,

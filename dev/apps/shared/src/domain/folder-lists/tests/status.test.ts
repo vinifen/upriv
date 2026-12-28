@@ -109,9 +109,12 @@ describe("where a choice of the data folder list lands", () => {
       `folder_list.data_folder.empty_child {"name":"upriv"}`,
     );
     expect(
-      line({ state: "ok", content: "empty", details: null, lands: lands(null, true, 3) }),
+      line({ state: "ok", content: "empty", details: null, lands: lands("Upriv", true, 3) }),
     ).toBe(
       `folder_list.data_folder.new_folder {"name":"Upriv"} · folder_list.data_folder.others {"count":3}`,
+    );
+    expect(line({ state: "ok", content: "empty", details: null, lands: lands(null, true) })).toBe(
+      "folder_list.data_folder.new_folder_here",
     );
   });
 

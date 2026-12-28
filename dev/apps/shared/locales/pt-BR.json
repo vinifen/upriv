@@ -1833,6 +1833,7 @@
   "folder_list.data_folder.empty_child": "Ainda sem pasta de dados: o Upriv cria uma na pasta {name} dela",
   "folder_list.data_folder.phone_default": "O Upriv abre a pasta de dados que já está lá, ou cria uma",
   "folder_list.data_folder.new_folder": "Sem pasta de dados aqui: o Upriv cria a pasta {name} com uma dentro",
+  "folder_list.data_folder.new_folder_here": "Ainda sem pasta de dados: o Upriv cria esta pasta com uma dentro",
   "folder_list.data_folder.others": "Mais {count} pastas de dados aqui",
   "folder_list.data_folder.others_one": "Mais 1 pasta de dados aqui",
   "folder_list.data_folder.unreadable": "A pasta de dados não pode ser lida",
