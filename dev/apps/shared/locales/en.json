@@ -87,7 +87,6 @@
   "vault.group.settings.save": "Save",
   "vault.group.settings.delete": "Delete group",
   "vault.group.settings.delete_entry": "Delete group…",
-  "vault.group.settings.delete_help": "Deletes the group only. Vaults stay on disk. Hidden vaults stay hidden.",
   "vault.group.settings.delete_confirm": "Deleting this group does not delete its vaults. They stay on disk ungrouped. Hidden vaults stay hidden.",
   "vault.group.settings.hidden": "Hide this group in the list",
   "vault.group.settings.hidden_help": "The group and every vault in it disappear from the list, pickers, and Info until you show hidden vaults in system settings. Unhiding the group shows its vaults again.",

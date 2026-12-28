@@ -87,7 +87,6 @@
   "vault.group.settings.save": "Guardar",
   "vault.group.settings.delete": "Eliminar grupo",
   "vault.group.settings.delete_entry": "Eliminar grupo…",
-  "vault.group.settings.delete_help": "Solo elimina el grupo. Las bóvedas permanecen en disco. Las ocultas siguen ocultas.",
   "vault.group.settings.delete_confirm": "Eliminar este grupo no elimina las bóvedas. Permanecen en disco sin grupo. Las ocultas siguen ocultas.",
   "vault.group.settings.hidden": "Ocultar este grupo en la lista",
   "vault.group.settings.hidden_help": "El grupo y todas sus bóvedas desaparecen de la lista, selectores e Info hasta que muestres las bóvedas ocultas en la configuración del sistema. Mostrar el grupo también muestra las bóvedas.",

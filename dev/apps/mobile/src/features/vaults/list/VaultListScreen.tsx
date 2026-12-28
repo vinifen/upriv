@@ -1533,10 +1533,7 @@ export function VaultListScreen() {
           </View>
         }
       >
-        <View style={{ gap: spacing.sm }}>
-          <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_help")}</Text>
-          <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_confirm")}</Text>
-        </View>
+        <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_confirm")}</Text>
       </Modal>
 
       {/* Group settings, the first entry of the group's Settings menu. */}

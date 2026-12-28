@@ -151,7 +151,6 @@
   "vault.group.settings.save": "Salvar",
   "vault.group.settings.delete": "Excluir grupo",
   "vault.group.settings.delete_entry": "Excluir grupo…",
-  "vault.group.settings.delete_help": "Exclui só o grupo. Os cofres ficam no disco. Cofres ocultos continuam ocultos.",
   "vault.group.settings.delete_confirm": "Excluir este grupo não exclui os cofres. Eles ficam no disco sem grupo. Cofres ocultos continuam ocultos.",
   "vault.group.settings.hidden": "Ocultar este grupo na lista",
   "vault.group.settings.hidden_help": "O grupo e todos os cofres dele somem da lista, dos seletores e do Info até você mostrar cofres ocultos nas configurações do sistema. Mostrar o grupo de novo também mostra os cofres.",
