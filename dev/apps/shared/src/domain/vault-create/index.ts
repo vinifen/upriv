@@ -101,6 +101,7 @@ export {
 export {
   firstInvalidCreateVaultField,
   resolveCreateVaultFocusTarget,
+  resolveCreateVaultKeyboardTarget,
   resolveCreateVaultNextKeyField,
   resolveCreateVaultOpenStep,
   shouldSelectCreateVaultFocusText,

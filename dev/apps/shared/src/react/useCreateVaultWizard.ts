@@ -33,6 +33,7 @@ import {
   ROW_ROLE_GUARD_MS,
   resolveCreateVaultCloseIntent,
   resolveCreateVaultFocusTarget,
+  resolveCreateVaultKeyboardTarget,
   resolveCreateVaultNextKeyField,
   resolveCreateVaultOpenStep,
   selectCreateVaultWizardView,
@@ -82,6 +83,8 @@ export interface UseCreateVaultWizardOptions {
   lists?: CreateVaultLists;
   initialDraft?: CreateVaultDraft | null;
   initialStep?: CreateVaultStepId | null;
+  /** A phone: focus opens the keyboard, so only a step's empty field takes it. */
+  focusOpensKeyboard?: boolean;
   /**
    * Enqueue create (list row + pipeline). Must throw synchronously to keep the
    * wizard open (import / duplicate id). Do not await Argon2 here.
@@ -115,6 +118,7 @@ export function useCreateVaultWizard<
   lists = NO_CREATE_VAULT_LISTS,
   initialDraft = null,
   initialStep = null,
+  focusOpensKeyboard = false,
   onCreate,
   onClose,
   testImportPassword,
@@ -495,15 +499,15 @@ export function useCreateVaultWizard<
     const step = state.currentStep;
     const pending = pendingStepFocus.current;
     pendingStepFocus.current = null;
-    const target =
-      pending?.step === step
-        ? pending.field
-        : resolveCreateVaultFocusTarget(
-            step,
-            lastFocusByStep.current[step],
-            visitedSteps.current.has(step),
-            draftRef.current,
-          );
+    const visited = visitedSteps.current.has(step);
+    const draft = draftRef.current;
+    let target: CreateVaultFocusField | null;
+    if (pending?.step === step) target = pending.field;
+    else if (focusOpensKeyboard) target = resolveCreateVaultKeyboardTarget(step, visited, draft);
+    else {
+      const last = lastFocusByStep.current[step];
+      target = resolveCreateVaultFocusTarget(step, last, visited, draft);
+    }
     visitedSteps.current.add(step);
     if (!target) return;
 
@@ -525,7 +529,7 @@ export function useCreateVaultWizard<
       cancelTimeout();
       cancelFrame?.();
     };
-  }, [focusField, open, state.currentStep]);
+  }, [focusField, focusOpensKeyboard, open, state.currentStep]);
 
   return {
     draft: state.draft,

@@ -3,6 +3,7 @@ import {
   firstInvalidCreateVaultField,
   getCreateVaultStepStatus,
   resolveCreateVaultFocusTarget,
+  resolveCreateVaultKeyboardTarget,
   resolveCreateVaultNextKeyField,
   resolveCreateVaultOpenStep,
   shouldSelectCreateVaultFocusText,
@@ -103,6 +104,31 @@ describe("resolveCreateVaultFocusTarget", () => {
       "passwordConfirm",
     );
     expect(resolveCreateVaultFocusTarget("password", "archivePassword", true, open)).toBeNull();
+  });
+});
+
+describe("resolveCreateVaultKeyboardTarget", () => {
+  const empty = createVaultDraftFixture([], { displayName: "", password: "" });
+
+  it("opens the keyboard for a step's empty field", () => {
+    expect(resolveCreateVaultKeyboardTarget("name", false, empty)).toBe("displayName");
+    expect(resolveCreateVaultKeyboardTarget("password", false, empty)).toBe("password");
+  });
+
+  it("keeps it closed for a field the import or a backup filled", () => {
+    const filled = createVaultDraftFixture([], { displayName: "Notes 2", password: "typed" });
+    expect(resolveCreateVaultKeyboardTarget("name", false, filled)).toBeNull();
+    expect(resolveCreateVaultKeyboardTarget("password", false, filled)).toBeNull();
+  });
+
+  it("keeps it closed when the person comes back to a step", () => {
+    expect(resolveCreateVaultKeyboardTarget("name", true, empty)).toBeNull();
+    expect(resolveCreateVaultKeyboardTarget("password", true, empty)).toBeNull();
+  });
+
+  it("keeps it closed on a step with nothing to type", () => {
+    expect(resolveCreateVaultKeyboardTarget("source", false, empty)).toBeNull();
+    expect(resolveCreateVaultKeyboardTarget("settings", false, empty)).toBeNull();
   });
 });
 
