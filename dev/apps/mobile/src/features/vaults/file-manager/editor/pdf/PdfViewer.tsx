@@ -23,6 +23,7 @@ type ViewerState =
   | { kind: "shown" }
   | { kind: "password"; wrong: boolean }
   | { kind: "invalid" }
+  | { kind: "unsupported" }
   | { kind: "read_failed" };
 
 export interface PdfViewerHandle {
@@ -43,7 +44,7 @@ export interface PdfViewerProps {
   onZoom: (zoom: PdfZoom, scale: number) => void;
   /** A range could not be read; `code` is core's. */
   onReadFailed: (code: string) => void;
-  /** What a PDF pdf.js cannot read offers: Send to folder or Show in unlocked folder. */
+  /** What a PDF this viewer cannot show offers: Send to folder or Show in unlocked folder. */
   invalidAction?: ReactNode;
 }
 
@@ -96,7 +97,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
       setState({ kind: "loading" });
     };
 
-    const failed = state.kind === "invalid" || state.kind === "read_failed";
+    const failed =
+      state.kind === "invalid" || state.kind === "unsupported" || state.kind === "read_failed";
     const notice = (body: string, children?: ReactNode) => (
       <View style={[styles.cover, { backgroundColor: colors.surfaceContainerHigh }]}>
         <Text style={[typography.caption, styles.kicker, { color: colors.onSurfaceVariant }]}>
@@ -136,7 +138,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
                 props.onReadFailed(nativeEvent.code);
                 setState({ kind: "read_failed" });
               } else {
-                setState({ kind: "invalid" });
+                setState({ kind: nativeEvent.kind === "unsupported" ? "unsupported" : "invalid" });
               }
             }}
           />
@@ -191,6 +193,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
               t("modal.file_manager.pdf.invalid_body", { name: props.name }),
               props.invalidAction,
             )
+          : null}
+        {state.kind === "unsupported"
+          ? notice(t("modal.file_manager.pdf.unsupported_body"), props.invalidAction)
           : null}
         {state.kind === "read_failed"
           ? notice(t("modal.file_manager.pdf.read_failed_body", { name: props.name }))

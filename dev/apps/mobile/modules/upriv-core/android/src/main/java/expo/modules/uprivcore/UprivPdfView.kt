@@ -39,6 +39,9 @@ private const val CHANNEL = "uprivPdf"
 private const val READ_METHOD = "vault_fs_read_range"
 /** Same cap as core's `VAULT_FS_MAX_INLINE_BYTES`; the page asks for 1 MiB at most. */
 private const val MAX_READ_BYTES = 4 * 1024 * 1024
+/** The oldest Chromium that runs the page and pdf.js's worker (`target` of `pdf-viewer/vite.config.mjs`). */
+private const val MIN_CHROMIUM = 94
+private val CHROMIUM_IN_USER_AGENT = Regex("Chrome/(\\d+)")
 
 /** The link schemes a PDF may open, as `markdownLinkHref` allows them. */
 private val LINK_SCHEMES = setOf("http", "https", "mailto")
@@ -113,7 +116,7 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
     if (loaded || vaultId.isEmpty() || path.isEmpty() || options.isEmpty()) return
     loaded = true
     source = Source(vaultId, path)
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+    if (tooOld(web) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
       onFailed(mapOf("kind" to "unsupported", "code" to ""))
       return
     }
@@ -121,6 +124,12 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
       if (isMainFrame && origin == Uri.parse(ASSET_ORIGIN)) received(message.data, proxy)
     }
     web.loadUrl(PAGE_URL)
+  }
+
+  /** An older WebView loads the page and never runs its script, and says nothing about it. */
+  private fun tooOld(web: WebView): Boolean {
+    val version = CHROMIUM_IN_USER_AGENT.find(web.settings.userAgentString)?.groupValues?.get(1)
+    return (version?.toIntOrNull() ?: MIN_CHROMIUM) < MIN_CHROMIUM
   }
 
   fun goToPage(page: Int) = post(JSONObject().put("type", "goToPage").put("page", page))
