@@ -15,8 +15,8 @@ export interface UseRenameCommitOptions {
   vaultId: string;
   fs: Pick<VaultFileSystemService, "listFolders" | "renamePath">;
   dispatch: (action: VaultWorkspaceAction) => void;
-  /** Show the tree core holds now. */
-  syncTree: () => Promise<void>;
+  /** Show the tree core holds now, with what was open at a key of `map` at its value. */
+  remapTree: (map: Record<string, string>) => Promise<void>;
   /** Say why a name was not taken. */
   toast: (key: I18nKey) => void;
 }
@@ -26,7 +26,7 @@ export function useRenameCommit({
   vaultId,
   fs,
   dispatch,
-  syncTree,
+  remapTree,
   toast,
 }: UseRenameCommitOptions): (path: string, typed: string) => void {
   const runningRef = useRef<string | null>(null);
@@ -50,8 +50,7 @@ export function useRenameCommit({
         }
         const renamed = await fs.renamePath(vaultId, path, name);
         if (!renamed) return "modal.file_manager.toast.rename_failed";
-        await syncTree();
-        dispatch({ type: "remap_paths", map: { [path]: renamed } });
+        await remapTree({ [path]: renamed });
         return null;
       };
 
@@ -64,6 +63,6 @@ export function useRenameCommit({
           dispatch({ type: "cancel_rename" });
         });
     },
-    [dispatch, fs, syncTree, toast, vaultId],
+    [dispatch, fs, remapTree, toast, vaultId],
   );
 }

@@ -322,6 +322,17 @@ export function useVaultFileManager({
     treeMutated(await fs.getTreeRevision(vaultId));
   }, [fs, treeMutated, vaultId]);
 
+  /** Show the tree once core moved these paths, each open tab at its new one. */
+  const remapTree = useCallback(
+    async (map: Record<string, string>) => {
+      const revision = await fs.getTreeRevision(vaultId);
+      // Both at once: at the new revision, a tab is read again wherever it says its file is.
+      dispatch({ type: "remap_paths", map });
+      treeMutated(revision);
+    },
+    [dispatch, fs, treeMutated, vaultId],
+  );
+
   /** Show the tree core holds now: every shown folder listed again. */
   const reloadTree = useCallback(async () => {
     const answer = await relistTree();
@@ -788,7 +799,7 @@ export function useVaultFileManager({
   );
 
   const toastKey = useCallback((key: I18nKey) => showToast(t(key)), [showToast, t]);
-  const commitRename = useRenameCommit({ vaultId, fs, dispatch, syncTree, toast: toastKey });
+  const commitRename = useRenameCommit({ vaultId, fs, dispatch, remapTree, toast: toastKey });
 
   /**
    * Take `targets` off the tree at once, with any import still on its way
@@ -895,18 +906,15 @@ export function useVaultFileManager({
       const moving = topMostPaths(fromPaths).filter((path) => getParentPath(path) !== toFolderPath);
       if (moving.length === 0) return;
       void fs.movePaths(vaultId, moving, toFolderPath).then(
-        async (moved) => {
-          await syncTree();
-          const map = Object.fromEntries(
-            moved.filter(({ from, to }) => from !== to).map(({ from, to }) => [from, to]),
-          );
-          if (Object.keys(map).length > 0) dispatch({ type: "remap_paths", map });
+        (moved) => {
+          const changed = moved.filter(({ from, to }) => from !== to);
+          return remapTree(Object.fromEntries(changed.map(({ from, to }) => [from, to])));
         },
         (error: unknown) =>
           showToast(t(desktopErrorI18nKey(error, "modal.file_manager.toast.move_failed"))),
       );
     },
-    [dispatch, fs, showToast, syncTree, t, vaultId],
+    [fs, remapTree, showToast, t, vaultId],
   );
 
   const revealPendingImport = useCallback(

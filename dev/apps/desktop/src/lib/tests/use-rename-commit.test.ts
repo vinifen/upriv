@@ -17,29 +17,28 @@ function setup(fs: Partial<UseRenameCommitOptions["fs"]> = {}) {
       children: NAMES.map((name) => ({ name, path: `${path}/${name}`, type: "file" as const })),
     })),
   }));
+  const remapTree = vi.fn(async () => undefined);
   const options = {
     vaultId: "notes",
     fs: { listFolders, renamePath, ...fs } as UseRenameCommitOptions["fs"],
     dispatch,
-    syncTree: vi.fn(async () => undefined),
+    remapTree,
     toast,
   };
   const { result } = renderHook(() => useRenameCommit(options));
   const commit = (...typed: string[]) =>
     act(async () => typed.forEach((name) => result.current("/d/a.md", name)));
-  return { commit, dispatch, toast, renamePath };
+  return { commit, dispatch, remapTree, toast, renamePath };
 }
 
 describe("useRenameCommit", () => {
   it("renames once when the field's blur follows Enter", async () => {
-    const { commit, dispatch, toast, renamePath } = setup();
+    const { commit, dispatch, remapTree, toast, renamePath } = setup();
     await commit("c.md", "c.md");
     expect(renamePath).toHaveBeenCalledTimes(1);
     expect(toast).not.toHaveBeenCalled();
-    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-      { type: "remap_paths", map: { "/d/a.md": "/d/c.md" } },
-      { type: "cancel_rename" },
-    ]);
+    expect(remapTree.mock.calls).toEqual([[{ "/d/a.md": "/d/c.md" }]]);
+    expect(dispatch.mock.calls).toEqual([[{ type: "cancel_rename" }]]);
   });
 
   it("takes the next name once the first one is done", async () => {
