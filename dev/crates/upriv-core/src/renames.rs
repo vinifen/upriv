@@ -204,11 +204,17 @@ fn open_moved(path: &Path, patience: &mut Patience) -> io::Result<Option<File>> 
     }
     #[cfg(target_os = "linux")]
     {
+        use std::os::unix::fs::OpenOptionsExt;
         // Open for reading only: many desktops mount FAT so that closing a
         // file open for writing waits a tenth of a second.
         let file = match kind {
             EntryKind::File => open_nofollow(path, NofollowMode::Read)?,
-            EntryKind::Dir => File::open(path)?,
+            // A special file reads as a folder here, and a pipe would keep a
+            // blocking open waiting for its other end.
+            EntryKind::Dir => host_fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(path)?,
             _ => return Ok(None),
         };
         Ok(file

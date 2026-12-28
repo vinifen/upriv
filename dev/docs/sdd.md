@@ -1149,7 +1149,7 @@ Every file Upriv keeps there:
 | `logs/` | Session logs (§3.1 Logs) |
 | `runtime/<id>.lock` | A vault's lock while this process works on it (§2.5) |
 | `vaults/<id>/config.toml`, `persistence.json`, `store/`, `unclaimed/`, `erasing/` | One vault (§3.2) |
-| `<file>.corrupt.<stamp>` | Unrecoverable TOML or invalid JSON, set aside beside the original path (`_2`, `_3` when taken) and started over with defaults |
+| `<file>.corrupt.<stamp>` | Unrecoverable TOML or invalid JSON, set aside beside the original path (`_2`, `_3` when taken) and started over with defaults. In `store/header/` or `store/index/`, what stood in the place of one of its files and is no file (SECURITY-CRYPTO) |
 | `<name>.tmp.<pid>.<nonce>` | One atomic write of `<name>` not finished. The first write of `<name>` in a run removes the ones another process left; a header's or an index's is erased first by the vault's Overwriting mode |
 | `<name>.old.<pid>.<nonce>` | A replaced file set aside on Windows or in a storage-access folder until its overwrite. The next save of a header or index erases any such copies a crash left. Export data folder skips names containing `.old.` |
 

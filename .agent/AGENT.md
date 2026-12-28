@@ -360,7 +360,7 @@ Marker: a **`.upriv`** folder in the data folder. Per-vault: **`vaults/<vault_id
 | `.upriv/vault_groups.toml` | The vault groups and which vaults each holds, in order |
 | `.upriv/logs/` | The app's session logs (`current-<seq>-<stamp>.log`, then `<seq>-<stamp>.log`), never vault plaintext (SDD §3.1 Logs) |
 | `.upriv/runtime/<id>.lock` | The lock of a vault while this process works on it |
-| `<file>.corrupt.<stamp>` | Unrecoverable TOML or invalid JSON moved aside beside the original path (`_2`, `_3` when taken) and started over with defaults |
+| `<file>.corrupt.<stamp>` | Unrecoverable TOML or invalid JSON moved aside beside the original path (`_2`, `_3` when taken) and started over with defaults. In a store, what stood in the place of a header or index file and is no file (a folder, a link), moved aside by the write that brings that file back |
 | `<name>.tmp.<pid>.<nonce>` | One atomic write of `<name>` not finished; another process's is removed by the first write of `<name>` in a run, a header's or an index's erased first in a mode that overwrites |
 | `<name>.old.<pid>.<nonce>` | A header or index file a write replaced, set aside on Windows and in a storage-access folder until its overwrite; a crash's is erased by the next save of `<name>` |
 | `.upriv/vaults/<id>/config.toml` | Vault config (list/name; no password); `[deleting]` while a delete is in progress (in a mode that overwrites, the file then holds only what lists the row, its storage copy, and the mark), the file removed last; `[importing]` while an import fills a new vault, kept by a cut-off one |

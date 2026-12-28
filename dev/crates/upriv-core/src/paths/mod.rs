@@ -9,7 +9,7 @@
 //! data folder list (`.upriv-data-folders.toml` in the app home) lives in
 //! [`crate::folder_list::data_folder`].
 
-use crate::host_fs::{rename_through, replace_through, HostFsQuery};
+use crate::host_fs::{rename_through, replace_through, EntryKind, HostFsQuery};
 mod distribution;
 pub(crate) mod fs_env;
 mod init;
@@ -1159,10 +1159,56 @@ pub(crate) fn quarantine_corrupt_file(
     vault: Option<crate::config::file_notices::NoticeVault<'_>>,
     failed: &[u8],
 ) -> Quarantine {
+    let renamed = rename_to_corrupt(path, &|| {
+        if crate::host_fs::entry_kind(path)? != EntryKind::File {
+            return Ok(Some(Quarantine::Stays));
+        }
+        if crate::host_fs::read(path)? != failed {
+            return Ok(Some(Quarantine::Changed));
+        }
+        Ok(None)
+    });
+    let name = match renamed {
+        Ok(name) => name,
+        Err(stays) => return stays,
+    };
+    let mut line = vec![("file", file.as_str())];
+    if let Some(vault) = vault {
+        line.push(("id", vault.id));
+    }
+    crate::logging::log_event(crate::logging::LogLevel::Warn, "file_quarantined", &line);
+    crate::config::file_notices::note_quarantined(file, vault, name);
+    Quarantine::Moved
+}
+
+/// Rename what has the place of the file `path` and is no file (a folder, a
+/// link, a special file) to `<name>.corrupt.<stamp>`. True when it moved. One
+/// that cannot move fails the write that follows, with the system's reason.
+pub(crate) fn move_intruder_aside(path: &Path) -> bool {
+    if matches!(
+        crate::host_fs::entry_kind(path),
+        Ok(EntryKind::File) | Err(_)
+    ) {
+        return false;
+    }
+    let is_file = || match crate::host_fs::entry_kind(path)? {
+        EntryKind::File => Ok(Some(Quarantine::Changed)),
+        EntryKind::Dir | EntryKind::Symlink => Ok(None),
+    };
+    rename_to_corrupt(path, &is_file).is_ok()
+}
+
+/// Rename `path` to `<name>.corrupt.<stamp>` (`_2`, `_3`, … while taken), then
+/// flush its folder, and answer the new name. `stays`, asked right before each
+/// rename, says why `path` keeps its name.
+fn rename_to_corrupt(
+    path: &Path,
+    stays: &dyn Fn() -> std::io::Result<Option<Quarantine>>,
+) -> std::result::Result<String, Quarantine> {
     let (Some(parent), Some(file_name)) =
         (path.parent(), path.file_name().and_then(|n| n.to_str()))
     else {
-        return Quarantine::Stays;
+        return Err(Quarantine::Stays);
     };
     let stamp = crate::time::utc_filename_stamp();
     let mut patience = Patience::default();
@@ -1175,40 +1221,26 @@ pub(crate) fn quarantine_corrupt_file(
         let target = parent.join(&name);
         let moved = patience.wait(|| {
             let _guard = crate::session::lock_table(&FILE_COMMIT);
-            let meta = crate::host_fs::symlink_metadata(path)?;
-            if meta.file_type().is_symlink() || !meta.host_is_file() {
-                return Ok(Some(Quarantine::Stays));
+            match stays()? {
+                None => rename_through(path, &target).map(|()| None),
+                reason => Ok(reason),
             }
-            if crate::host_fs::read(path)? != failed {
-                return Ok(Some(Quarantine::Changed));
-            }
-            rename_through(path, &target).map(|()| None)
         });
         match moved {
-            Ok(Some(not_moved)) => return not_moved,
+            Ok(Some(reason)) => return Err(reason),
             Ok(None) => {
-                // Its bytes are unreadable settings, and the file is out of
-                // the way: a flush that fails changes nothing.
+                // Nothing reads it, and it is out of the way: a flush that
+                // fails changes nothing.
                 let mut renames = Renames::default();
                 renames.note(path, &target);
                 let _ = renames.flush();
-                let mut line = vec![("file", file.as_str())];
-                if let Some(vault) = vault {
-                    line.push(("id", vault.id));
-                }
-                crate::logging::log_event(
-                    crate::logging::LogLevel::Warn,
-                    "file_quarantined",
-                    &line,
-                );
-                crate::config::file_notices::note_quarantined(file, vault, name);
-                return Quarantine::Moved;
+                return Ok(name);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Quarantine::failed(error),
+            Err(error) => return Err(Quarantine::failed(error)),
         }
     }
-    Quarantine::Stays
+    Err(Quarantine::Stays)
 }
 
 #[cfg(test)]

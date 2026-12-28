@@ -1546,6 +1546,38 @@ mode = "encrypted"
         .expect("config")
     }
 
+    /// A folder put in the place of a header or index file of an open vault
+    /// holds neither its save nor its close, and the next open brings that file
+    /// back.
+    #[test]
+    fn a_folder_in_the_place_of_a_store_file_holds_no_close() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let password = b"pass-word-ok";
+        create_vault(&root, sample_config("notes", "Notes"), password, FAST_KDF).unwrap();
+        let store = root.vault_store_dir("notes").unwrap();
+        let index = store.join(crate::store::INDEX_DIR_NAME);
+        let places = [
+            crate::store::VaultHeader::path(&store),
+            crate::store::VaultHeader::copy_path(&store),
+            index.join(crate::store::INDEX_FILE_NAME),
+            index.join(crate::store::INDEX_COPY_FILE_NAME),
+        ];
+        for (at, place) in places.iter().enumerate() {
+            open_vault(&root, "notes", password).unwrap();
+            std::fs::remove_file(place).unwrap();
+            std::fs::create_dir(place).unwrap();
+            let text = format!("text {at}");
+            crate::vault::fs_write_file(&root, "notes", "/a.txt", text.as_bytes()).unwrap();
+            close_vault(&root, "notes").unwrap();
+
+            open_vault(&root, "notes", password).unwrap();
+            let read = crate::vault::fs_read_file(&root, "notes", "/a.txt").unwrap();
+            assert_eq!(read, text.as_bytes());
+            assert!(places.iter().all(|place| place.is_file()));
+            close_vault(&root, "notes").unwrap();
+        }
+    }
+
     /// Work that panics while it holds the session leaves it unusable. A close
     /// still lets go of it, saving nothing more, and the vault recovers at its
     /// next open with every file saved before.

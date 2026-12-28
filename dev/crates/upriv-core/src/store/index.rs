@@ -28,6 +28,7 @@ use super::anchor::StoreAnchor;
 use super::chunk::validate_logical_path;
 use super::header::index_aad;
 use super::keys::{KeyId, Keyring};
+use super::log_store_event;
 use super::padme::padded_len;
 use super::storage::VaultStorage;
 use super::tree::parent_logical;
@@ -1702,7 +1703,8 @@ impl LoadedIndex {
         }
         let twin = self.slot.twin();
         previous.write_alone(store_dir, &twin.path(store_dir), &self.raw, INDEX_FILE_PART)?;
-        log_index_restored(store_dir, twin.file_name());
+        let fields = [("file", twin.file_name())];
+        log_store_event(store_dir, "vault_index_restored", &fields);
         Ok(true)
     }
 }
@@ -1740,7 +1742,7 @@ pub(crate) fn load_index_files(
 ) -> Result<LoadedIndex> {
     let open = |slot: IndexSlot| -> IndexRead {
         let path = slot.path(store_dir);
-        let raw = match crate::host_fs::read(&path) {
+        let raw = match super::read_store_file(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return IndexRead::Missing;
@@ -1787,11 +1789,11 @@ pub(crate) fn load_index_files(
             (copy, IndexSlot::Copy, true)
         }
         (IndexRead::Opened(primary), IndexRead::IoError(_)) => {
-            log_index_twin_unreadable(store_dir, IndexSlot::Copy.file_name());
+            log_index_twin_unreadable(store_dir, IndexSlot::Copy);
             (primary, IndexSlot::Primary, false)
         }
         (IndexRead::IoError(_), IndexRead::Opened(copy)) => {
-            log_index_twin_unreadable(store_dir, IndexSlot::Primary.file_name());
+            log_index_twin_unreadable(store_dir, IndexSlot::Primary);
             (copy, IndexSlot::Copy, false)
         }
         (IndexRead::Invalid(error), _) | (_, IndexRead::Invalid(error)) => {
@@ -1834,30 +1836,14 @@ fn unseal_index(
     decode_index(&plain)
 }
 
-fn log_index_restored(store_dir: &Path, file_name: &str) {
-    log_store_event(store_dir, "vault_index_restored", Some(file_name));
-}
-
-fn log_index_twin_unreadable(store_dir: &Path, file_name: &str) {
-    log_store_event(store_dir, "vault_index_twin_unreadable", Some(file_name));
+fn log_index_twin_unreadable(store_dir: &Path, slot: IndexSlot) {
+    let fields = [("file", slot.file_name())];
+    log_store_event(store_dir, "vault_index_twin_unreadable", &fields);
 }
 
 /// A save put its index in place, but the folder that names it did not flush.
 pub(super) fn log_index_unflushed(store_dir: &Path) {
-    log_store_event(store_dir, "vault_index_unflushed", None);
-}
-
-/// A warning about this store's index files, with the vault folder id and,
-/// when it matters, which index file.
-fn log_store_event(store_dir: &Path, event: &str, file_name: Option<&str>) {
-    let id = store_dir
-        .parent()
-        .and_then(|parent| parent.file_name())
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
-    let mut fields = vec![("id", id)];
-    fields.extend(file_name.map(|name| ("file", name)));
-    crate::logging::log_event(crate::logging::LogLevel::Warn, event, &fields);
+    log_store_event(store_dir, "vault_index_unflushed", &[]);
 }
 
 #[cfg(test)]

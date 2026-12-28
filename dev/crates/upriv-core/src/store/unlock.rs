@@ -45,6 +45,7 @@ use super::index::{load_index_files, IndexPair, LoadedIndex, VaultIndex, DATA_DI
 use super::kdf::Kek;
 use super::key_copy::{read_key_copy, read_prefix, KeyCopyPrefix};
 use super::keys::Keyring;
+use super::log_store_event;
 use crate::error::{Result, UprivError};
 use crate::vault::wipe::{CopyPart, PreviousCopies};
 
@@ -404,8 +405,9 @@ fn repair_header_twin(
         HeaderSlot::Primary => (HeaderSlot::Copy, 1),
         HeaderSlot::Copy => (HeaderSlot::Primary, 0),
     };
+    let fields = [("file", twin.file_name())];
     if files[twin_slot_index].is_io_error() {
-        log_store_event(store_dir, "vault_header_twin_unreadable", twin.file_name());
+        log_store_event(store_dir, "vault_header_twin_unreadable", &fields);
         return Ok(false);
     }
     let twin_raw = files[twin_slot_index]
@@ -421,7 +423,7 @@ fn repair_header_twin(
         candidate.raw,
         CopyPart::Whole,
     )?;
-    log_store_event(store_dir, "vault_header_restored", twin.file_name());
+    log_store_event(store_dir, "vault_header_restored", &fields);
     super::header::ensure_danger_notice(store_dir)?;
     Ok(true)
 }
@@ -619,27 +621,100 @@ pub(crate) fn open_index_under(store_dir: &Path, keys: &Keyring) -> Result<Vault
     load_index_files(store_dir, &pairs, &held).map(|loaded| loaded.index)
 }
 
-fn log_store_event(store_dir: &Path, event: &str, file_name: &str) {
-    let id = store_dir
-        .parent()
-        .and_then(|parent| parent.file_name())
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
-    crate::logging::log_event(
-        crate::logging::LogLevel::Warn,
-        event,
-        &[("id", id), ("file", file_name)],
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::chunk::write_logical_file;
+    use crate::store::index::{index_copy_path, index_path};
     use crate::store::{create_empty_store, flush_index, open_store};
     use crate::test_support::FAST_KDF;
 
     const PW: &[u8] = b"unlock-rule-ok";
+
+    /// What stands in the place of a header or index file and is none reads as
+    /// a missing file. The unlock writes that file again from its twin, and
+    /// what was there goes aside whole.
+    #[test]
+    fn what_is_no_file_in_the_place_of_a_store_file_goes_aside_whole() {
+        let folder: fn(&Path) = |path| {
+            std::fs::create_dir(path).unwrap();
+            std::fs::write(path.join("mine.txt"), b"mine").unwrap();
+        };
+        #[cfg(unix)]
+        let link: fn(&Path) = |path| std::os::unix::fs::symlink("nowhere", path).unwrap();
+        #[cfg(unix)]
+        let pipe: fn(&Path) = |path| {
+            use std::os::unix::ffi::OsStrExt;
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        };
+        let intruders = [
+            folder,
+            #[cfg(unix)]
+            link,
+            #[cfg(unix)]
+            pipe,
+        ];
+        for put in intruders {
+            let files: [fn(&Path) -> PathBuf; 4] = [
+                |dir| VaultHeader::path(dir),
+                |dir| VaultHeader::copy_path(dir),
+                |dir| index_path(dir),
+                |dir| index_copy_path(dir),
+            ];
+            for file in files {
+                let tmp = tempfile::tempdir().unwrap();
+                let dir = tmp.path().join("store");
+                create_empty_store(&dir, PW, FAST_KDF).unwrap();
+                let path = file(&dir);
+                let bytes = std::fs::read(&path).unwrap();
+                std::fs::remove_file(&path).unwrap();
+                put(&path);
+                let kind_of = |path: &Path| std::fs::symlink_metadata(path).unwrap().file_type();
+                let kind = kind_of(&path);
+
+                open_store(&dir, PW).unwrap();
+                assert!(kind_of(&path).is_file());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                let mark = format!("{}.corrupt.", path.file_name().unwrap().to_str().unwrap());
+                let aside: Vec<PathBuf> = std::fs::read_dir(path.parent().unwrap())
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|path| {
+                        path.file_name()
+                            .unwrap()
+                            .to_str()
+                            .unwrap()
+                            .starts_with(&mark)
+                    })
+                    .collect();
+                assert_eq!(aside.len(), 1);
+                assert_eq!(kind_of(&aside[0]), kind);
+                if kind.is_dir() {
+                    assert_eq!(std::fs::read(aside[0].join("mine.txt")).unwrap(), b"mine");
+                }
+            }
+        }
+    }
+
+    /// A read that finds nothing to unlock with leaves every place as it is.
+    #[test]
+    fn a_store_whose_header_places_hold_folders_is_left_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("store");
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
+        for file in [VaultHeader::path, VaultHeader::copy_path] {
+            std::fs::remove_file(file(&dir)).unwrap();
+            std::fs::create_dir(file(&dir)).unwrap();
+        }
+        assert!(matches!(
+            open_store(&dir, PW),
+            Err(UprivError::VaultHeaderUnreadable)
+        ));
+        for file in [VaultHeader::path, VaultHeader::copy_path] {
+            assert!(file(&dir).is_dir());
+        }
+    }
 
     /// A derive that cannot run fails the unlock as itself; only settings that
     /// derive nothing let the unlock try the other blocks.

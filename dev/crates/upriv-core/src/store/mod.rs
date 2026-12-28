@@ -30,6 +30,7 @@ mod tree;
 mod unclaimed;
 mod unlock;
 
+use std::io::Read;
 use std::path::Path;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -392,6 +393,45 @@ pub(crate) fn flush_index_parts(
     Ok((bytes, sealed))
 }
 
+/// A warning about the store at `store_dir`: the id of its vault's folder, then
+/// `fields`.
+pub(crate) fn log_store_event(store_dir: &Path, event: &str, fields: &[(&str, &str)]) {
+    let id = store_dir
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let mut line = vec![("id", id)];
+    line.extend_from_slice(fields);
+    crate::logging::log_event(crate::logging::LogLevel::Warn, event, &line);
+}
+
+/// The bytes of a header or index file. What stands in its place and is no
+/// file, such as a folder, is not the store's: the file reads as missing, or a
+/// pipe as an empty one, and the next write of it moves that aside
+/// ([`PreviousCopies::write`]).
+pub(crate) fn read_store_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut options = crate::host_fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A pipe would keep a blocking open waiting for its other end.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut bytes = Vec::new();
+    let read = options
+        .open(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes));
+    match read {
+        Ok(_) => Ok(bytes),
+        Err(_) if crate::host_fs::metadata(path).is_ok_and(|found| !found.host_is_file()) => {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// SHA-256 of both header files and the primary index file (recovery A /
 /// persistence `content_hash`): a header file that comes back from an earlier
 /// time, either one, shows as a change outside Upriv. A missing file counts as
@@ -399,10 +439,10 @@ pub(crate) fn flush_index_parts(
 /// not part of it.
 pub fn content_hash_hex(store_dir: impl AsRef<Path>) -> Result<String> {
     let store_dir = store_dir.as_ref();
-    let index_bytes = match crate::host_fs::read(index::index_path(store_dir)) {
+    let index_bytes = match read_store_file(&index::index_path(store_dir)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            crate::host_fs::read(index::index_copy_path(store_dir)).map_err(UprivError::from)?
+            read_store_file(&index::index_copy_path(store_dir)).map_err(UprivError::from)?
         }
         Err(error) => return Err(error.into()),
     };
