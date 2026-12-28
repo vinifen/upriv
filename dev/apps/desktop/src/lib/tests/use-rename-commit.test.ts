@@ -1,0 +1,77 @@
+/** @vitest-environment jsdom */
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { VaultWorkspaceAction } from "@upriv/shared";
+import { useRenameCommit, type UseRenameCommitOptions } from "@upriv/shared/react";
+
+const NAMES = ["a.md", "b.md"];
+
+function setup(fs: Partial<UseRenameCommitOptions["fs"]> = {}) {
+  const dispatch = vi.fn<(action: VaultWorkspaceAction) => void>();
+  const toast = vi.fn<UseRenameCommitOptions["toast"]>();
+  const renamePath = vi.fn(async (_vault: string, _path: string, name: string) => `/d/${name}`);
+  const listFolders = vi.fn(async (_vault: string, paths: readonly string[]) => ({
+    revision: 1,
+    folders: paths.map((path) => ({
+      path,
+      children: NAMES.map((name) => ({ name, path: `${path}/${name}`, type: "file" as const })),
+    })),
+  }));
+  const options = {
+    vaultId: "notes",
+    fs: { listFolders, renamePath, ...fs } as UseRenameCommitOptions["fs"],
+    dispatch,
+    syncTree: vi.fn(async () => undefined),
+    toast,
+  };
+  const { result } = renderHook(() => useRenameCommit(options));
+  const commit = (...typed: string[]) =>
+    act(async () => typed.forEach((name) => result.current("/d/a.md", name)));
+  return { commit, dispatch, toast, renamePath };
+}
+
+describe("useRenameCommit", () => {
+  it("renames once when the field's blur follows Enter", async () => {
+    const { commit, dispatch, toast, renamePath } = setup();
+    await commit("c.md", "c.md");
+    expect(renamePath).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
+    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
+      { type: "remap_paths", map: { "/d/a.md": "/d/c.md" } },
+      { type: "cancel_rename" },
+    ]);
+  });
+
+  it("takes the next name once the first one is done", async () => {
+    const { commit, renamePath } = setup();
+    await commit("c.md");
+    await commit("d.md");
+    expect(renamePath).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes the field without a rename for the name it has", async () => {
+    const { commit, dispatch, toast, renamePath } = setup();
+    await commit("a.md");
+    expect(renamePath).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith({ type: "cancel_rename" });
+  });
+
+  it.each([
+    ["a name taken in the folder", "b.md", {}, "duplicate"],
+    ["a name Upriv keeps", ".upriv-workspace.json", {}, "rename_reserved"],
+    ["a rename core refused", "c.md", { renamePath: async () => null }, "rename_failed"],
+    [
+      "a folder that does not list",
+      "c.md",
+      { listFolders: () => Promise.reject(new Error("gone")) },
+      "rename_failed",
+    ],
+  ])("says why and closes the field for %s", async (_case, typed, fs, key) => {
+    const { commit, dispatch, toast } = setup(fs);
+    await commit(typed, typed);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toContain(key);
+    expect(dispatch.mock.calls).toEqual([[{ type: "cancel_rename" }]]);
+  });
+});

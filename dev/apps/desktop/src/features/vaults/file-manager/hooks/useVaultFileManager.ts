@@ -5,7 +5,6 @@ import {
   editorFileProblem,
   fileBaseName,
   fileProblemOfError,
-  fileNameErrorI18nKey,
   treeMarkBehindRead,
   findNode,
   formatImportOutcomeToast,
@@ -21,10 +20,7 @@ import {
   getParentPath,
   isInternalVaultPath,
   isMediaLanguage,
-  isInternalVaultFileName,
   resolveUnsavedPrompt,
-  validateFileName,
-  persistLogicalFileName,
   attachImportedPath,
   newJobId,
   dropResolvedPending,
@@ -58,7 +54,6 @@ import {
   type DeleteMode,
   type FileDeleteTarget,
   type FileManagerEntry,
-  type FileNameErrorCode,
   type FileProblem,
   type FileTreeNode,
   type ImportBlocked,
@@ -83,6 +78,7 @@ import {
   useMediaPositions,
   useOsFolderReady,
   useOsFolderSync,
+  useRenameCommit,
   useToast,
   useTreeFolderPresence,
   useExplorerSearchResults,
@@ -791,53 +787,8 @@ export function useVaultFileManager({
     [createFailed, dispatch, fs, syncTree, t, vaultId],
   );
 
-  const nameErrorMessage = useCallback(
-    (code: FileNameErrorCode) => t(fileNameErrorI18nKey(code)),
-    [t],
-  );
-
-  const commitRename = useCallback(
-    (path: string, rawName: string) => {
-      const name = persistLogicalFileName(rawName);
-      if (isInternalVaultFileName(name)) {
-        showToast(t("modal.file_manager.toast.rename_reserved"));
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      const error = validateFileName(name);
-      if (error) {
-        showToast(nameErrorMessage(error));
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      if (fileBaseName(path) === name) {
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      void (async () => {
-        const parent = getParentPath(path);
-        const listed = await fs.listFolders(vaultId, [parent]);
-        const siblings = (listed.folders[0]?.children ?? [])
-          .map((child) => child.name)
-          .filter((n) => n !== fileBaseName(path));
-        if (siblings.includes(name)) {
-          showToast(nameErrorMessage("duplicate"));
-          dispatch({ type: "cancel_rename" });
-          return;
-        }
-        const newPath = await fs.renamePath(vaultId, path, name);
-        if (!newPath) {
-          showToast(t("modal.file_manager.toast.rename_failed"));
-          dispatch({ type: "cancel_rename" });
-          return;
-        }
-        await syncTree();
-        dispatch({ type: "remap_paths", map: { [path]: newPath } });
-        dispatch({ type: "cancel_rename" });
-      })();
-    },
-    [dispatch, fs, nameErrorMessage, showToast, syncTree, t, vaultId],
-  );
+  const toastKey = useCallback((key: I18nKey) => showToast(t(key)), [showToast, t]);
+  const commitRename = useRenameCommit({ vaultId, fs, dispatch, syncTree, toast: toastKey });
 
   /**
    * Take `targets` off the tree at once, with any import still on its way

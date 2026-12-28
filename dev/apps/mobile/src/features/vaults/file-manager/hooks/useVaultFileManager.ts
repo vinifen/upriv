@@ -6,7 +6,6 @@ import {
   applyFolderListings,
   editorFileProblem,
   fileBaseName,
-  fileNameErrorI18nKey,
   treeMarkBehindRead,
   VAULT_ERROR_CODES,
   findNode,
@@ -23,10 +22,7 @@ import {
   withTooLarge,
   getParentPath,
   isInternalVaultPath,
-  isInternalVaultFileName,
   resolveUnsavedPrompt,
-  validateFileName,
-  persistLogicalFileName,
   attachImportedPath,
   newJobId,
   dropResolvedPending,
@@ -60,7 +56,6 @@ import {
   type FileDeleteTarget,
   type FileManagerEntry,
   type FileTreeNode,
-  type FileNameErrorCode,
   type FileProblem,
   type ImportBlockedReport,
   type JobStopBy,
@@ -77,6 +72,7 @@ import {
   useOpenTabContents,
   useOsFolderReady,
   useOsFolderSync,
+  useRenameCommit,
   useToast,
   useTreeFolderPresence,
   useVaultFileTree,
@@ -86,7 +82,7 @@ import {
 import { nativePickedTrees } from "@/platform/native/pickedTrees";
 import { useJobService, useVaultFileSystemService, useVaultService } from "@/platform/services";
 import { rpcImportContentUri } from "@/lib/rpc";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
 import { useFileManager } from "../FileManagerContext";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { revealInOsFileManager } from "@/lib/revealInFileManager";
@@ -991,52 +987,8 @@ export function useVaultFileManager({
     onDismissConfirmed?.();
   }, [cancelImports, dispatch, onDismissConfirmed, workspace]);
 
-  const nameErrorMessage = useCallback(
-    (code: FileNameErrorCode) => t(fileNameErrorI18nKey(code)),
-    [t],
-  );
-
-  const commitRename = useCallback(
-    (path: string, rawName: string) => {
-      const name = persistLogicalFileName(rawName);
-      if (isInternalVaultFileName(name)) {
-        showToast(t("modal.file_manager.toast.rename_reserved"));
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      const error = validateFileName(name);
-      if (error) {
-        showToast(nameErrorMessage(error));
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      if (fileBaseName(path) === name) {
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      void (async () => {
-        const listed = await fs.listFolders(vaultId, [getParentPath(path)]);
-        const siblings = (listed.folders[0]?.children ?? [])
-          .map((child) => child.name)
-          .filter((n) => n !== fileBaseName(path));
-        if (siblings.includes(name)) {
-          showToast(nameErrorMessage("duplicate"));
-          dispatch({ type: "cancel_rename" });
-          return;
-        }
-        const newPath = await fs.renamePath(vaultId, path, name);
-        if (!newPath) {
-          showToast(t("modal.file_manager.toast.rename_failed"));
-          dispatch({ type: "cancel_rename" });
-          return;
-        }
-        await syncTree();
-        dispatch({ type: "remap_paths", map: { [path]: newPath } });
-        dispatch({ type: "cancel_rename" });
-      })();
-    },
-    [dispatch, fs, nameErrorMessage, showToast, syncTree, t, vaultId],
-  );
+  const toastKey = useCallback((key: I18nKey) => showToast(t(key)), [showToast, t]);
+  const commitRename = useRenameCommit({ vaultId, fs, dispatch, syncTree, toast: toastKey });
 
   /**
    * Move these rows, the top-most of them, into `toFolderPath` in one seal.

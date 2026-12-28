@@ -15,6 +15,7 @@ export { ENDED_SESSIONS_POLL_MS, useEndedSessions } from "./useEndedSessions";
 export { useUnfinishedSweep } from "./useUnfinishedSweep";
 export { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "./useRefreshWhileImporting";
 export { useReloadAfterCopies } from "./useReloadAfterCopies";
+export { useRenameCommit, type UseRenameCommitOptions } from "./useRenameCommit";
 export { useOrphanedVaultJobs, type OrphanedVaultJobsEvents } from "./useOrphanedVaultJobs";
 export { useOptimisticValue } from "./useOptimisticValue";
 export { useSettledValue } from "./useSettledValue";
