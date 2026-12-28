@@ -614,17 +614,46 @@ describe("useVaultListScreen: an import into a vault", () => {
       ),
     );
     expect(hook.result.current.importBlocked.report).toMatchObject({ stage: "refused" });
-    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.importInto.asideForQuestion).toBe(true);
 
-    mocks.vaultService.importInto.mockReturnValueOnce(deferred<ImportedInto>().promise);
+    const again = deferred<ImportedInto>();
+    mocks.vaultService.importInto.mockReturnValueOnce(again.promise);
     act(() => hook.result.current.importBlocked.onProceed());
     expect(hook.result.current.importBlocked.report).toBeNull();
+    expect(hook.result.current.importInto.asideForQuestion).toBe(false);
     expect(mocks.vaultService.importInto).toHaveBeenLastCalledWith(
       "notes",
       { password: "secret", source: "/home/a/Photos", leaveOut: true, backup: true },
       expect.any(String),
       expect.anything(),
     );
+
+    // The walk comes before the unlock, so a wrong password shows only here.
+    await act(async () =>
+      again.reject(new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong password")),
+    );
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
+    expect(hook.result.current.importInto.failure.passwordError).toBe("error.wrong_password");
+    expect(hook.result.current.toast.toast).toBeNull();
+  });
+
+  it("brings the window back when the question about blocked items is cancelled", async () => {
+    const hook = await renderScreen([NOTES]);
+    const { answer } = await startImport(hook);
+    await act(async () =>
+      answer.reject(
+        new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
+          count: 1,
+          whole: true,
+          items: [{ path: "Photos", reason: "permission" }],
+        }),
+      ),
+    );
+    act(() => hook.result.current.importBlocked.onClose());
+    expect(hook.result.current.importBlocked.report).toBeNull();
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
+    expect(hook.result.current.importInto.asideForQuestion).toBe(false);
+    expect(mocks.vaultService.importInto).toHaveBeenCalledTimes(1);
   });
 
   it("shows its close's backup on the row and in Backups, and either Stop ends that zip", async () => {

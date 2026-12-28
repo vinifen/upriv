@@ -730,6 +730,8 @@ export function useVaultListScreen() {
     setBackupListRefresh((token) => token + 1);
     reloadVaults();
   };
+  /** What the import questions' window shows. An import that asks goes first; the files an import left out wait their turn. */
+  const importBlockedReport = askedImport ?? refusedImportInto ?? leftOutImports[0] ?? null;
   const importIntoErrorText = (error: unknown) =>
     importSpaceShortText(error, t) ?? errorText(error, "error.unexpected");
   const importInto = useImportIntoJob(vaultService, lifecycleService, jobs, {
@@ -743,7 +745,6 @@ export function useVaultListScreen() {
     },
     onBlocked: (blocked, target, leaveOut) => {
       importIntoLeaveOutRef.current = leaveOut;
-      closeImportInto(target.vaultId);
       setRefusedImportInto({ vaultName: target.vaultName, blocked, stage: "refused" });
     },
     onFailed: (error, target) => {
@@ -2204,8 +2205,7 @@ export function useVaultListScreen() {
       onDismiss: dismissToast,
     },
     importBlocked: {
-      // An import that asks goes first; the files an import left out wait their turn.
-      report: askedImport ?? refusedImportInto ?? leftOutImports[0] ?? null,
+      report: importBlockedReport,
       onProceed: () => {
         if (askedImport) {
           answerAskedImport(askedImport.vaultId, true);
@@ -2285,6 +2285,7 @@ export function useVaultListScreen() {
     },
     importInto: {
       vault: vaults.find((vault) => vault.id === importIntoVaultId) ?? null,
+      asideForQuestion: importBlockedReport !== null,
       job: importIntoJob,
       failure: windowFailure(importInto.failure, importIntoVaultId, (error) => ({
         key: desktopErrorI18nKey(error, "error.unexpected"),

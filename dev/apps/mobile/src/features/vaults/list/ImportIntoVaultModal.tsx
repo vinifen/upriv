@@ -33,6 +33,8 @@ import { spacing } from "@/theme/tokens";
 interface ImportIntoVaultModalProps {
   /** The vault whose window is open; `null` keeps the window closed. */
   vault: VaultListItem | null;
+  /** An import's question shows: the window waits out of sight, with what it holds. */
+  asideForQuestion: boolean;
   pipelineListStatus: VaultPipelineListStatus;
   /** The import into a vault the list runs, if any. */
   job: ImportIntoJob | null;
@@ -62,11 +64,13 @@ export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalPr
  * closes. Import starts the job, which the list owns: the window shows it with
  * Stop, which keeps what got in, and the list closes the window when it ends.
  * A failure brings back what was typed and chosen, with a refused password
- * marked on its field and any other reason above the buttons. Closed
- * meanwhile, the import keeps running.
+ * marked on its field and any other reason above the buttons, and so does the
+ * answer to a question about items that cannot be imported. Closed meanwhile,
+ * the import keeps running.
  */
 function ImportIntoVaultWindow({
   vault,
+  asideForQuestion,
   pipelineListStatus,
   job,
   failure,
@@ -152,7 +156,7 @@ function ImportIntoVaultWindow({
 
   return (
     <Modal
-      open
+      open={!asideForQuestion}
       title={t("modal.import_into.title")}
       titleIcon="add"
       contextTitle={vault.displayName}

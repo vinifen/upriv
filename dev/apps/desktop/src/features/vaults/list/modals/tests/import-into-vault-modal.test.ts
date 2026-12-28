@@ -54,9 +54,10 @@ function show(
   const onClose = vi.fn();
   const onStop = vi.fn();
   const onClearFailure = vi.fn();
-  const element = (job: ImportIntoJob | null, failure: WindowFailure) =>
+  const element = (job: ImportIntoJob | null, failure: WindowFailure, asideForQuestion = false) =>
     createElement(ImportIntoVaultModal, {
       vault: CLOSED,
+      asideForQuestion,
       pipelineListStatus: options.pipeline ?? {},
       job,
       failure,
@@ -66,8 +67,8 @@ function show(
       onStop,
     });
   const view = render(element(options.job ?? null, NO_FAILURE));
-  const update = (job: ImportIntoJob | null, failure = NO_FAILURE) =>
-    view.rerender(element(job, failure));
+  const update = (job: ImportIntoJob | null, failure = NO_FAILURE, asideForQuestion = false) =>
+    view.rerender(element(job, failure, asideForQuestion));
   return { onImport, onClose, onStop, onClearFailure, update };
 }
 
@@ -235,6 +236,19 @@ describe("ImportIntoVaultModal", () => {
     expect(onClearFailure).toHaveBeenCalledTimes(1);
     await chooseFolder();
     expect(onClearFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits out of sight while a question shows, and comes back with what it holds", async () => {
+    const { update } = show();
+    fireEvent.change(passwordField(), { target: { value: "wrong" } });
+    await chooseFolder();
+    update(null, NO_FAILURE, true);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    update(null, { passwordError: "Wrong password.", reason: null });
+    expect(passwordField().value).toBe("wrong");
+    expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
+    expect(screen.getByText("modal.import_into.lands Photos Photos_2")).toBeTruthy();
   });
 
   it("waits while the vault is not closed, and says why", () => {

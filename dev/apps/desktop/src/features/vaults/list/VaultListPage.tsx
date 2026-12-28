@@ -181,6 +181,7 @@ export function VaultListPage() {
       <DeleteNowModal {...list.deleteNow} />
       <ImportIntoVaultModal
         vault={importInto.vault}
+        asideForQuestion={importInto.asideForQuestion}
         pipelineListStatus={list.pipelineListStatus}
         job={importInto.job}
         failure={importInto.failure}
