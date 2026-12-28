@@ -772,7 +772,7 @@ fn write_close_backup(
                 .ensure_there()
                 .ok()
                 .and_then(|()| note_last_backup(vault_dir, vault_id, &written)),
-            folder: backups_of(&written.path).map(|folder| crate::host_fs::path_text(&folder)),
+            folder: backups_of(&written.path).map(crate::host_fs::path_text),
             switched: written.switched,
             reason,
             kept: written.kept,
