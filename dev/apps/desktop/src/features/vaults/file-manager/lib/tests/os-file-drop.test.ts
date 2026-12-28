@@ -104,7 +104,7 @@ describe("listFilesFromOsDropSnapshot", () => {
     } as unknown as DataTransfer;
     const snapshot = snapshotOsFileDrop(dragEvent(transfer), { pathsOnly: true });
     expect(snapshot.osPaths).toEqual(["/tmp/Photos"]);
-    expect(await snapshot.pending).toEqual([]);
+    expect(await snapshot.pending).toEqual({ files: [], blocked: [] });
     expect(readEntries).not.toHaveBeenCalled();
   });
 
@@ -446,6 +446,67 @@ describe("listFilesFromOsDropSnapshot", () => {
         { path: "Work/db", reason: "permission" },
         { path: "gone.txt", reason: "missing" },
       ],
+      whole: false,
+    });
+  });
+
+  /** A dropped `old` folder: `a.txt`, and a file whose name is not text. */
+  function oldFolderDrop(): DragEvent {
+    const readable = {
+      isFile: true,
+      isDirectory: false,
+      name: "a.txt",
+      file: (done: (file: File) => void) => done(new File(["a"], "a.txt")),
+    };
+    const unreadable = {
+      isFile: true,
+      isDirectory: false,
+      name: "f\uFFFDrias.txt",
+      file: (_done: unknown, fail: (error: DOMException) => void) =>
+        fail(new DOMException("malformed", "EncodingError")),
+    };
+    const batches = [[readable, unreadable], []];
+    const folder = {
+      isFile: false,
+      isDirectory: true,
+      name: "old",
+      createReader: () => ({
+        readEntries: (done: (batch: unknown[]) => void) => done(batches.shift() ?? []),
+      }),
+    };
+    return dragEvent({
+      items: [{ kind: "file", getAsFile: () => null, webkitGetAsEntry: () => folder }],
+      files: [new File([], "old")],
+      getData: () => "",
+    } as unknown as DataTransfer);
+  }
+
+  it("takes the main process's walk over what the browser cannot read", async () => {
+    vi.stubGlobal("window", {
+      upriv: {
+        getPathForFile: () => "/tmp/old",
+        statDroppedPaths: async () => ({
+          files: [{ relativePath: "old/a.txt", osPath: "/tmp/old/a.txt", size: 1 }],
+          blocked: [{ path: "old/f\uFFFDrias.txt", reason: "name" }],
+          blockedCount: 1,
+        }),
+      },
+    });
+    const listed = await listFilesFromOsDropSnapshot(snapshotOsFileDrop(oldFolderDrop()));
+    expect(listed.files.map((file) => file.osPath)).toEqual(["/tmp/old/a.txt"]);
+    expect(listed.blocked).toEqual({
+      count: 1,
+      items: [{ path: "old/f\uFFFDrias.txt", reason: "name" }],
+      whole: false,
+    });
+  });
+
+  it("names what the browser cannot read when the drop tells no path", async () => {
+    const listed = await listFilesFromOsDropSnapshot(snapshotOsFileDrop(oldFolderDrop()));
+    expect(listed.files.map((file) => file.relativePath)).toEqual(["old/a.txt"]);
+    expect(listed.blocked).toEqual({
+      count: 1,
+      items: [{ path: "old/f\uFFFDrias.txt", reason: "name" }],
       whole: false,
     });
   });
