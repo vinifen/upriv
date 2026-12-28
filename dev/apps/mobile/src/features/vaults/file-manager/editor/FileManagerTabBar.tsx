@@ -80,6 +80,25 @@ export function FileManagerTabBar({
   const [dragSourcePath, setDragSourcePath] = useState<string | null>(null);
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
 
+  const barRef = useRef<ScrollView>(null);
+  const contentRef = useRef<View>(null);
+  // React Native takes this prop, and its types leave it out.
+  const innerRef = { innerViewRef: contentRef };
+  const shownRef = useRef({ x: 0, width: 0 });
+
+  /** Scrolls the bar until the active tab shows, as desktop does. */
+  const showActiveTab = useCallback(() => {
+    const tab = activeTabPath ? tabViewsRef.current.get(activeTabPath) : undefined;
+    if (!tab || !contentRef.current) return;
+    tab.measureLayout(contentRef.current, (x, _y, width) => {
+      const { x: from, width: room } = shownRef.current;
+      if (x < from) barRef.current?.scrollTo({ x });
+      else if (x + width > from + room) barRef.current?.scrollTo({ x: x + width - room });
+    });
+  }, [activeTabPath]);
+
+  useEffect(showActiveTab, [showActiveTab]);
+
   const refreshTabRects = useCallback(() => {
     tabViewsRef.current.forEach((view, key) => {
       measurePageRect(view, (rect) => {
@@ -192,8 +211,20 @@ export function FileManagerTabBar({
     <View style={[styles.bar, { height: barHeight, backgroundColor: colors.surfaceContainer }]}>
       {leadingSlot}
       <ScrollView
+        {...innerRef}
+        ref={barRef}
         horizontal
         scrollEnabled={!isDragging}
+        scrollEventThrottle={16}
+        onScroll={(event) => {
+          shownRef.current.x = event.nativeEvent.contentOffset.x;
+        }}
+        onLayout={(event) => {
+          shownRef.current.width = event.nativeEvent.layout.width;
+          showActiveTab();
+        }}
+        // A tab just opened widens the bar after the effect ran.
+        onContentSizeChange={showActiveTab}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.tabs}
         accessibilityRole="tablist"
