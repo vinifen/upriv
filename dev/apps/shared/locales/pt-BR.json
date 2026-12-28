@@ -497,6 +497,8 @@
   "toast.data_folder_blocked_dirty": "Aplique ou descarte as alterações de Pasta de dados antes de abrir Configurações do sistema.",
   "toast.logs_delete_failed": "Não foi possível excluir o(s) arquivo(s) de log.",
   "toast.logs_load_failed": "Não foi possível carregar o(s) arquivo(s) de log.",
+  "toast.logs_saved": "Logs salvos.",
+  "toast.logs_save_failed": "Não foi possível salvar o(s) arquivo(s) de log.",
   "toast.logs_file_too_large": "Esse arquivo de log é grande demais para abrir aqui (máx. cerca de 2 MB). Baixe-o ou reduza o arquivo no disco.",
   "error.settings_save_failed": "Não foi possível salvar as configurações. A última alteração pode não ter sido gravada.",
   "error.settings_invalid_request": "Não foi possível salvar — mudanças de pasta de dados devem usar Pasta de dados (menu ⋯), não Salvar em Configurações do sistema.",

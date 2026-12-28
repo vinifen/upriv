@@ -12,6 +12,15 @@ export interface SafDocument {
   size: number;
 }
 
+/** One document picked on the system's file screen. */
+export interface PickedFile {
+  /** Its `content://` address, or the `file://` address of its copy in the app's cache. */
+  uri: string;
+  name: string;
+  /** Bytes; `-1` when the provider does not tell. */
+  size: number;
+}
+
 /**
  * Native surface exposed by the Android Expo module (Kotlin).
  *
@@ -94,6 +103,19 @@ export type UprivCoreNativeModule = {
    * Encrypted vaults have no OS folder — only a live mount / `plain_text` path.
    */
   revealInFileManager(osPath: string): void;
+  /**
+   * Asks for a file, or for several, on the system's file screen, which opens
+   * on the `content://` folder `openingAt` (empty: where the system chooses).
+   * With `copy` each answer is a copy in the app's cache. Empty when the
+   * person goes back.
+   */
+  pickFiles(openingAt: string, multiple: boolean, copy: boolean): Promise<PickedFile[]>;
+  /**
+   * Saves `base64` where the person says, on the system's save screen, which
+   * offers `name` in the `content://` folder `openingAt`. False when the
+   * person goes back.
+   */
+  saveFile(openingAt: string, name: string, mimeType: string, base64: string): Promise<boolean>;
   /** The third-party notices the APK carries, from its assets. */
   thirdPartyNotices(): Promise<string>;
   /** Hides or shows the status and navigation bars, while an image fills the screen. */

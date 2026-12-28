@@ -8,12 +8,14 @@ import android.text.Spanned
 import android.text.method.PasswordTransformationMethod
 import android.text.method.SingleLineTransformationMethod
 import android.text.style.LineHeightSpan
+import android.util.Base64
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import com.facebook.react.uimanager.PixelUtil
 import com.facebook.react.views.text.internal.span.CustomLineHeightSpan
+import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -27,6 +29,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import uniffi.upriv_ffi.SafFsCallback
 import uniffi.upriv_ffi.appVersion
@@ -61,12 +64,23 @@ class UprivCoreModule : Module() {
   @Volatile
   private var runtimeConfigured = false
 
+  private lateinit var filesScreen: AppContextActivityResultLauncher<PickFilesRequest, List<Uri>>
+  private lateinit var saveScreen: AppContextActivityResultLauncher<SaveFileRequest, Uri?>
+
+  /** Held while the system's file or save screen is open: a second one would leave the first unanswered. */
+  private val systemScreen = Mutex()
+
   override fun definition() = ModuleDefinition {
     Name("UprivCore")
 
     OnCreate {
       // React context is often still null here. Pin UniFFI runtime on the first
       // Function / AsyncFunction instead of throwing during module registration.
+    }
+
+    RegisterActivityContracts {
+      filesScreen = registerForActivityResult(PickFiles())
+      saveScreen = registerForActivityResult(SaveFile())
     }
 
     Function("appVersion") {
@@ -297,6 +311,40 @@ class UprivCoreModule : Module() {
       requireContext().assets.open("third-party-notices.txt").bufferedReader().use { it.readText() }
     }
 
+    // ---- The system's file and save screens -------------------------
+
+    /**
+     * Asks for a file, or for several, on the system's file screen, which opens
+     * on the `content://` folder `openingAt` (empty: where the system chooses).
+     * With `copy` each answer is a copy in the app's cache, for work that needs
+     * a path. Empty when the person goes back.
+     */
+    AsyncFunction("pickFiles") Coroutine { openingAt: String, multiple: Boolean, copy: Boolean ->
+      val context = requireContext()
+      val picked = withSystemScreen { filesScreen.launch(PickFilesRequest(multiple, openingAt)) }
+      withContext(Dispatchers.IO) {
+        picked.orEmpty()
+          .map { pickedFile(context, it) }
+          .map { (if (copy) cachedCopy(context, it) else it).toMap() }
+      }
+    }
+
+    /**
+     * Saves `base64` where the person says, on the system's save screen, which
+     * offers `name` in the `content://` folder `openingAt`. False when the
+     * person goes back.
+     */
+    AsyncFunction("saveFile") Coroutine { openingAt: String, name: String, mimeType: String, base64: String ->
+      val context = requireContext()
+      val uri = withSystemScreen { saveScreen.launch(SaveFileRequest(name, mimeType, openingAt)) }
+      if (uri != null) {
+        withContext(Dispatchers.IO) {
+          writeDocument(context, uri, Base64.decode(base64, Base64.DEFAULT))
+        }
+      }
+      uri != null
+    }
+
     // ---- Viewers ----------------------------------------------------
 
     /** Hides or shows the status and navigation bars while an image fills the screen. */
@@ -387,6 +435,16 @@ class UprivCoreModule : Module() {
 
   private fun requireContext(): Context =
     appContext.reactContext ?: throw IllegalStateException("UprivCore: React context not ready")
+
+  /** What `ask` answers, or `null` while another of the system's screens is open. */
+  private suspend fun <T> withSystemScreen(ask: suspend () -> T): T? {
+    if (!systemScreen.tryLock()) return null
+    return try {
+      withContext(Dispatchers.Main) { ask() }
+    } finally {
+      systemScreen.unlock()
+    }
+  }
 
   /** The view with the tag `tag`. One React just made reaches the screen some frames later. */
   private suspend fun mountedGroup(tag: Int): ViewGroup? {

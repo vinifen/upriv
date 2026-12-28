@@ -1,19 +1,7 @@
 import { Platform } from "react-native";
 import { StorageAccessFramework } from "expo-file-system";
-import { RpcError, isSafContentUri } from "@upriv/shared";
-
-/** The top of the phone's own storage, as the system's folder screen opens it. */
-const PHONE_STORAGE = "content://com.android.externalstorage.documents/document/primary%3A";
-
-/**
- * Where the folder screen opens: the folder asked for, or wherever the system
- * chooses. Android 10 and older would choose an empty Recent list, and hide
- * the phone's storage until a menu shows it, so there it opens on that storage.
- */
-function openingFolder(asked: string | null | undefined): string | null {
-  if (asked && isSafContentUri(asked)) return asked;
-  return Number(Platform.Version) < 30 ? PHONE_STORAGE : null;
-}
+import { RpcError } from "@upriv/shared";
+import { pickerOpensAt } from "./phoneStorage";
 
 /**
  * Opens the Android system directory picker (SAF).
@@ -31,7 +19,7 @@ export async function pickPhoneFolder(initialUri?: string | null): Promise<strin
   }
 
   const result = await StorageAccessFramework.requestDirectoryPermissionsAsync(
-    openingFolder(initialUri),
+    pickerOpensAt(initialUri),
   );
   if (!result.granted) return null;
   const uri = result.directoryUri?.trim();

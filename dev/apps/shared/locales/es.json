@@ -497,6 +497,8 @@
   "toast.data_folder_blocked_dirty": "Aplica o descarta los cambios de Carpeta de datos antes de abrir Ajustes del sistema.",
   "toast.logs_delete_failed": "No se pudieron eliminar los archivos de registro.",
   "toast.logs_load_failed": "No se pudieron cargar los archivos de registro.",
+  "toast.logs_saved": "Registros guardados.",
+  "toast.logs_save_failed": "No se pudieron guardar los archivos de registro.",
   "toast.logs_file_too_large": "Ese archivo de registro es demasiado grande para abrirlo aquí (máx. unos 2 MB). Descárgalo o recórtalo en el disco.",
   "error.settings_save_failed": "No se pudo guardar la configuración. Es posible que el último cambio no se haya guardado.",
   "error.settings_invalid_request": "No se pudo guardar — los cambios de carpeta de datos deben usarse desde Carpeta de datos (menú ⋯), no Guardar en Configuración del sistema.",

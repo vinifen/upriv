@@ -7,6 +7,7 @@ const native = vi.hoisted(() => ({
 
 vi.mock("expo-file-system", () => ({ StorageAccessFramework: {} }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("@/platform/native/pickPhoneFiles", () => ({}));
 vi.mock("@/platform/native/pickedTrees", () => ({ nativePickedTrees: {} }));
 vi.mock("@/platform/native/safDataFolder", () => ({
   checkTree: () => undefined,

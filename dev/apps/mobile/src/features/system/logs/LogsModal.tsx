@@ -28,7 +28,7 @@ import {
 } from "@/components/ui";
 import { useOperationLimit, useToast } from "@upriv/shared/react";
 import { logLevelColor } from "./logFormat";
-import { shareLogsZip } from "./shareLogsZip";
+import { saveLogsZip } from "./saveLogsZip";
 
 interface LogsModalProps {
   open: boolean;
@@ -319,8 +319,9 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
   const handleDownload = async (filenames: ReadonlySet<string>) => {
     const targets = files.filter((entry) => filenames.has(entry.filename));
     if (targets.length === 0) return;
+    let withContent: { filename: string; content: string }[];
     try {
-      const withContent = await Promise.all(
+      withContent = await Promise.all(
         targets.map(async (entry) => {
           const content = await loadFileContent(entry.filename);
           if (!content) {
@@ -329,9 +330,16 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
           return { filename: entry.filename, content };
         }),
       );
-      await shareLogsZip(withContent, t("modal.logs.download_zip_name"));
     } catch (error) {
       showToast(t(mobileErrorI18nKey(error, "toast.logs_load_failed")));
+      return;
+    }
+    try {
+      if (await saveLogsZip(withContent, t("modal.logs.download_zip_name"))) {
+        showToast(t("toast.logs_saved"));
+      }
+    } catch {
+      showToast(t("toast.logs_save_failed"));
     }
   };
 

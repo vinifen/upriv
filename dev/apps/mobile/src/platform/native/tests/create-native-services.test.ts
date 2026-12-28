@@ -78,12 +78,17 @@ const bridge = vi.hoisted(() => ({
   safPersist: vi.fn(),
   safReleaseImportTree: vi.fn(),
   pickPhoneFolder: vi.fn<(initial?: string | null) => Promise<string | null>>(),
+  pickPhoneFiles: vi.fn<(options: { multiple: boolean; copy: boolean }) => Promise<unknown>>(),
 }));
 
 vi.mock("@/lib/rpc", () => rpc);
 
 vi.mock("@/platform/native/pickPhoneFolder", () => ({
   pickPhoneFolder: bridge.pickPhoneFolder,
+}));
+
+vi.mock("@/platform/native/pickPhoneFiles", () => ({
+  pickPhoneFiles: bridge.pickPhoneFiles,
 }));
 
 vi.mock("@/platform/native/safDataFolder", () => ({
@@ -602,8 +607,16 @@ describe("a new vault from what was picked", () => {
   });
 
   it("looks into a .zip and copies its vault at its own path", async () => {
-    const zip = "/data/user/0/app/cache/DocumentPicker/notes.zip";
+    const zip = "/data/user/0/app/cache/picked/notes.zip";
     const { createVault, vault } = await services();
+    bridge.pickPhoneFiles.mockResolvedValueOnce([
+      { uri: `file://${zip}`, name: "notes.zip", size: 9 },
+    ]);
+    expect(await createVault.selectImportPackageForProbe()).toEqual({
+      path: zip,
+      fileName: "notes.zip",
+    });
+    expect(bridge.pickPhoneFiles).toHaveBeenCalledWith({ multiple: false, copy: true });
     rpc.rpcVaultImportProbe.mockResolvedValueOnce(VAULT);
     await createVault.readImportPackageSettings(
       { path: zip, fileName: "notes.zip", kind: "file", shape: "file" },

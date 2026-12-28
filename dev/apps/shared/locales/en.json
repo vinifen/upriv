@@ -497,6 +497,8 @@
   "toast.data_folder_blocked_dirty": "Apply or discard Data folder changes before opening System settings.",
   "toast.logs_delete_failed": "Could not delete log file(s).",
   "toast.logs_load_failed": "Could not load log file(s).",
+  "toast.logs_saved": "Logs saved.",
+  "toast.logs_save_failed": "Could not save the log file(s).",
   "toast.logs_file_too_large": "That log file is too large to open here (max about 2 MB). Download it or trim the file on disk.",
   "error.settings_save_failed": "Could not save settings. Your last change may not have been stored.",
   "error.settings_invalid_request": "Could not save settings — data folder changes must use Data folder (⋯ menu), not System settings Save.",
