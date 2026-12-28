@@ -551,6 +551,7 @@ Applied review 2026-09-12. Confidentiality of closed `store/` passed for wrap + 
 | **P2** | A new encrypt call site with empty AAD is a protocol bug. | `encrypt_xchacha` **refuses** empty AAD. Do not add a silent empty-AAD path. |
 | **P2** | crate `aes-siv` 0.7.0 has no public audit (constant-time warning). | Residual. Do **not** replace with hand-rolled SIV or OpenSSL AES-SIV (CVE-2026-45446). |
 | **P2** | `content_hash` omits chunk files. | Case A signal only. One bad chunk = that file (case B). |
+| **P2** | An edit that makes a blob longer changes the file's length and its chain of clusters in the file system. FAT and exFAT have no journal: a power cut between the two can leave the system unable to read the blob, or its disk check can cut it, so the file loses its last saved version too. | Help says so, and to keep the backups on another drive. Making the blob longer and flushing it before a chunk is placed only moves that moment, so there is no such step. |
 | **P3** | Vault metadata in `config.toml` (such as `display_name`) is public. | UI advises choosing a discreet name that does not reveal what the vault holds. Keep list-without-unlock metadata minimal. |
 | **P3** | Empty password must never derive a KEK. | `derive_kek` (and user RPC `create_vault` / `open_vault`) rejects empty passwords before Argon2. |
 

@@ -45,6 +45,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.data_folder.2",
     "modal.help.body.data_folder.3",
     "modal.help.body.data_folder.4",
+    "modal.help.body.data_folder.5",
   ],
   logs: ["modal.help.body.logs.1", "modal.help.body.logs.2"],
   security: [
