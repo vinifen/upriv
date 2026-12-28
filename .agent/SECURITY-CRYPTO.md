@@ -307,7 +307,7 @@ This is the only store format (`format_version` 1).
 Everything needed to implement an independent decoder from `store/` bytes and the user's password without reading the source tree:
 
 #### 1. Password encoding & Argon2id KEK
-- **Password bytes:** valid UTF-8 strings normalized to **Unicode NFC** (never trimmed); non-UTF-8 byte slices pass through verbatim; empty passwords are rejected.
+- **Password bytes:** valid UTF-8 strings normalized to **Unicode NFC** (never trimmed), in a wiped buffer made large enough at once, so none of it stays in freed memory; non-UTF-8 byte slices pass through verbatim; empty passwords are rejected.
 - **KDF:** Argon2id, version `0x13` (19), 32-byte output tag, empty secret key (`""`), empty associated data (`""`).
 - **Inputs from `vault.header` block `kdf`:** `memory_kib` (KiB, a whole MiB in `32768..=8388608`), `time_cost` (`1..=64`), `parallelism` (`4`), and 16-byte raw salt decoded from standard base64 `salt_b64`.
 
