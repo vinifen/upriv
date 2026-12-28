@@ -60,7 +60,7 @@ import {
   unmountDataFolder,
   withDataFolderChoice,
 } from "./phoneDataFolder";
-import { pickDataFolder } from "./pickDataFolder";
+import { pickPhoneFolder } from "./pickPhoneFolder";
 import { dataFolderAddress } from "./documentsGrant";
 import {
   mountSafRoot,
@@ -252,7 +252,7 @@ function createNativeDataFolderService(): DataFolderService {
     },
 
     async pickFolder(defaultPath) {
-      return pickDataFolder(defaultPath);
+      return pickPhoneFolder(defaultPath);
     },
   };
 }

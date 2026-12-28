@@ -6,11 +6,11 @@ import {
   deleteAsync,
   getInfoAsync,
   readAsStringAsync,
-  StorageAccessFramework,
 } from "expo-file-system";
 import { VAULT_FS_INLINE_CHUNK_BYTES, type VaultBinaryByteSource } from "@upriv/shared";
 import type { SafDocument } from "upriv-core";
 import { nativePickedTrees } from "@/platform/native/pickedTrees";
+import { pickPhoneFolder } from "@/platform/native/pickPhoneFolder";
 import { checkTree, listTreeFolder } from "@/platform/native/safDataFolder";
 import { safDocumentName } from "./safDocumentName";
 
@@ -278,11 +278,9 @@ export async function pickImportFolderGrant(): Promise<{
   if (Platform.OS !== "android") {
     throw new FolderPickerUnavailableError();
   }
-  let directoryUri: string | null = null;
+  let directoryUri: string | null;
   try {
-    const result = await StorageAccessFramework.requestDirectoryPermissionsAsync();
-    if (!result.granted) return null;
-    directoryUri = result.directoryUri?.trim() || null;
+    directoryUri = await pickPhoneFolder();
   } catch {
     throw new FolderPickerUnavailableError();
   }

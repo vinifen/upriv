@@ -619,8 +619,8 @@ export function createMobileMockServices(): AppServices {
       async pickFolder(defaultPath) {
         // Prefer real Android SAF when the OS picker is available (Expo Go / device).
         try {
-          const { pickDataFolder } = await import("@/platform/native/pickDataFolder");
-          const picked = await pickDataFolder(defaultPath);
+          const { pickPhoneFolder } = await import("@/platform/native/pickPhoneFolder");
+          const picked = await pickPhoneFolder(defaultPath);
           if (picked) return picked;
         } catch (error) {
           if (isRpcError(error) && error.code === "unsupported_platform") {

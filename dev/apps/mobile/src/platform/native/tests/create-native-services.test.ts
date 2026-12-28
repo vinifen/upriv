@@ -77,13 +77,13 @@ const bridge = vi.hoisted(() => ({
   checkTree: vi.fn(),
   safPersist: vi.fn(),
   safReleaseImportTree: vi.fn(),
-  pickDataFolder: vi.fn<(initial?: string | null) => Promise<string | null>>(),
+  pickPhoneFolder: vi.fn<(initial?: string | null) => Promise<string | null>>(),
 }));
 
 vi.mock("@/lib/rpc", () => rpc);
 
-vi.mock("@/platform/native/pickDataFolder", () => ({
-  pickDataFolder: bridge.pickDataFolder,
+vi.mock("@/platform/native/pickPhoneFolder", () => ({
+  pickPhoneFolder: bridge.pickPhoneFolder,
 }));
 
 vi.mock("@/platform/native/safDataFolder", () => ({
@@ -477,14 +477,14 @@ describe("the phone's data folder", () => {
 
   it("asks for Documents once when Default has no grant yet", async () => {
     state.documentsGrant = null;
-    bridge.pickDataFolder.mockResolvedValueOnce(DOCUMENTS);
+    bridge.pickPhoneFolder.mockResolvedValueOnce(DOCUMENTS);
     const { dataFolder } = await services();
 
     await dataFolder.apply({
       changes: { groups: { [HERE]: DEFAULT_FIRST } },
       bootstrap: { locale: "en" },
     });
-    expect(bridge.pickDataFolder).toHaveBeenCalledWith(DOCUMENTS);
+    expect(bridge.pickPhoneFolder).toHaveBeenCalledWith(DOCUMENTS);
     expect(bridge.safPersist).toHaveBeenCalledWith(DOCUMENTS);
     expect(state.root).toBe(DOCUMENTS);
   });
@@ -497,12 +497,12 @@ describe("the phone's data folder", () => {
       bootstrap: { locale: "en" },
     };
 
-    bridge.pickDataFolder.mockResolvedValueOnce(null);
+    bridge.pickPhoneFolder.mockResolvedValueOnce(null);
     await expect(dataFolder.apply(request)).rejects.toMatchObject({
       code: JOB_ERROR_CODES.STOPPED,
     });
 
-    bridge.pickDataFolder.mockResolvedValueOnce(PICKED);
+    bridge.pickPhoneFolder.mockResolvedValueOnce(PICKED);
     await expect(dataFolder.apply(request)).rejects.toMatchObject({
       code: "documents_grant_rejected",
     });
@@ -570,11 +570,7 @@ describe("a new vault from what was picked", () => {
 
   it("holds a folder from its pick, looks into it, and copies its vault at its tree's root", async () => {
     const { createVault, vault } = await services();
-    const { StorageAccessFramework } = await import("expo-file-system");
-    vi.spyOn(StorageAccessFramework, "requestDirectoryPermissionsAsync").mockResolvedValueOnce({
-      granted: true,
-      directoryUri: PICKED,
-    });
+    bridge.pickPhoneFolder.mockResolvedValueOnce(PICKED);
     const chosen = await createVault.selectImportFolder?.();
     expect(chosen).toEqual({ path: PICKED, fileName: "Download" });
 
