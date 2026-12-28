@@ -2,7 +2,12 @@ import { Linking } from "react-native";
 import { VaultLinkContext } from "./VaultLinkContext";
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
-import type { DeleteMode, FileManagerEntry, VaultWorkspaceAction } from "@upriv/shared";
+import {
+  TREE_SPLIT_MAX_PERCENT,
+  type DeleteMode,
+  type FileManagerEntry,
+  type VaultWorkspaceAction,
+} from "@upriv/shared";
 import {
   useFileManagerEntry,
   useTreeSplitDrag,
@@ -19,6 +24,7 @@ import { FileManagerTabBar } from "../editor/FileManagerTabBar";
 import { hasUnsavedEditableTabs, useVaultFileManager } from "../hooks/useVaultFileManager";
 import { ExplorerToggle, FileTreePanel, FileWorkBars } from "../tree/FileTreePanel";
 import { PaneResizeHandle } from "./PaneResizeHandle";
+import { useExplorerTyping } from "./useExplorerTyping";
 
 /** Same breakpoint as desktop `md:` / `useMediaQuery("(max-width: 767px)")`. */
 const NARROW_MAX_WIDTH = 767;
@@ -99,8 +105,12 @@ function OpenFileManagerWorkspace({
     [isNarrow],
   );
 
+  const explorerTyping = useExplorerTyping();
   const split = useTreeSplitDrag({
-    savedPercent: entry.workspace.treeSplitPercent,
+    // Above the editor, the explorer's own share of the room the keyboard leaves
+    // hides what a search finds.
+    savedPercent:
+      isNarrow && explorerTyping.typing ? TREE_SPLIT_MAX_PERCENT : entry.workspace.treeSplitPercent,
     containerSize,
     axis,
     dispatch,
@@ -152,7 +162,12 @@ function OpenFileManagerWorkspace({
       >
         {explorerCollapsed ? null : (
           <>
-            <View ref={treeSlotRef} collapsable={false} style={[styles.treeSlot, treeSlotStyle]}>
+            <View
+              ref={treeSlotRef}
+              collapsable={false}
+              style={[styles.treeSlot, treeSlotStyle]}
+              {...explorerTyping.explorer}
+            >
               <FileTreePanel fm={fm} />
             </View>
             <PaneResizeHandle
@@ -163,7 +178,10 @@ function OpenFileManagerWorkspace({
             />
           </>
         )}
-        <View style={[styles.editorCol, { backgroundColor: colors.surfaceContainerHigh }]}>
+        <View
+          style={[styles.editorCol, { backgroundColor: colors.surfaceContainerHigh }]}
+          {...explorerTyping.editor}
+        >
           <FileManagerTabBar
             leading={explorerCollapsed ? <ExplorerToggle fm={fm} showLabel={false} /> : null}
             workspace={entry.workspace}

@@ -78,6 +78,7 @@ import type { FileManagerApi } from "../hooks/useVaultFileManager";
 import { measurePageRect, type PageRect } from "../lib/measurePageRect";
 import { ExplorerActions, TOOL_BUTTON_SIZE } from "./ExplorerActions";
 import { ExplorerSearch, ExplorerSearchToggle } from "./ExplorerSearch";
+import { useExplorerSearchFocus } from "./useExplorerSearchFocus";
 
 interface FileTreePanelProps {
   fm: FileManagerApi;
@@ -264,13 +265,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     else fm.dispatch({ type: "toggle_folder", path });
   };
   const searchInputRef = useRef<TextInput>(null);
-  const { focusRef: searchFocusRef, focusTick: searchFocusTick } = fm.explorerSearch;
-  // Also on mount: the empty editor's Find files shows a hidden explorer with its bar open.
-  useEffect(() => {
-    if (!searchOpen || !searchFocusRef.current) return;
-    searchFocusRef.current = false;
-    searchInputRef.current?.focus();
-  }, [searchFocusRef, searchFocusTick, searchOpen]);
+  useExplorerSearchFocus(fm.explorerSearch, searchOpen, searchInputRef);
 
   // A new file is named in its own row, so it stays in the results whatever its name.
   const searchTree = useMemo(() => {
