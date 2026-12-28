@@ -11,7 +11,7 @@ const SAF_ERROR_I18N: Record<string, I18nKey> = {
   saf_not_ready: "modal.data_folder_setup.error_saf_not_ready",
   saf_unauthorized: "modal.data_folder_setup.error_saf_unauthorized",
   saf_invalid_tree: "modal.data_folder_setup.error_saf_unauthorized",
-  saf_unreachable: "folder_list.status.missing",
+  saf_unreachable: "error.picked_folder_missing",
   documents_grant_rejected: "modal.data_folder_setup.documents_grant_rejected",
   unsupported_platform: "error.unsupported_platform",
 };
