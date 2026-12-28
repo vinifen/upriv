@@ -39,7 +39,8 @@ import {
   formatBytes,
   LOGICAL_FILE_NAME_MAX_BYTES,
   isTreeStatusRow,
-  renameBasenameSelection,
+  newFileName,
+  renameSelection,
   searchResultRows,
   selectableRowPaths,
   sessionPathKind,
@@ -492,7 +493,8 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const expanded = useMemo(() => new Set(workspace.expandedPaths), [workspace.expandedPaths]);
   const dirty = useMemo(() => new Set(workspace.dirtyPaths), [workspace.dirtyPaths]);
   const selected = useMemo(() => new Set(workspace.selectedPaths), [workspace.selectedPaths]);
-  const { renamingPath, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } = workspace;
+  const { renamingPath, namingNewFile, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } =
+    workspace;
   const { folderPresence, pendingImportPaths, processingImportPaths, osFolderAvailable } = fm;
   /** The rows a group can hold, in list order: select-all takes these. */
   const selectable = useMemo(
@@ -550,6 +552,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
             item.path,
           )}
           isRenaming={renamingPath === item.path}
+          isNewFile={namingNewFile && renamingPath === item.path}
           isDragging={dragSourcePath === item.path}
           inDropZone={inDropZone}
           dropZoneStart={inDropZone && item.path === dropTargetPath}
@@ -582,6 +585,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       expanded,
       fm.retryFolder,
       folderPresence,
+      namingNewFile,
       onDragStart,
       osFolderAvailable,
       pendingImportPaths,
@@ -1084,6 +1088,8 @@ interface FileTreeRowProps {
   unsavedUnder: number;
   pathKind: ReturnType<typeof sessionPathKind>;
   isRenaming: boolean;
+  /** The row takes the first name of a file just created. */
+  isNewFile: boolean;
   isDragging: boolean;
   inDropZone: boolean;
   dropZoneStart: boolean;
@@ -1119,6 +1125,7 @@ const FileTreeRow = memo(function FileTreeRow({
   unsavedUnder,
   pathKind,
   isRenaming,
+  isNewFile,
   isDragging,
   inDropZone,
   dropZoneStart,
@@ -1142,10 +1149,9 @@ const FileTreeRow = memo(function FileTreeRow({
   const { t } = useTranslation();
   const { colors } = useTheme();
   const [renameValue, setRenameValue] = useState(name);
-  const [renameSelection, setRenameSelection] = useState<
-    { start: number; end: number } | undefined
-  >();
-  const renameError = isRenaming ? liveFileNameError(renameValue) : null;
+  const [selection, setSelection] = useState<{ start: number; end: number } | undefined>();
+  const typedName = isNewFile ? newFileName(renameValue) : renameValue;
+  const renameError = isRenaming ? liveFileNameError(typedName) : null;
   const parentForCreate = isFolder ? path : getParentPath(path);
   const onActivate = () => {
     if (isRenaming || actions.isDragging()) return;
@@ -1202,13 +1208,13 @@ const FileTreeRow = memo(function FileTreeRow({
   useEffect(() => {
     if (isRenaming) {
       setRenameValue(name);
-      setRenameSelection(renameBasenameSelection(name));
+      setSelection(renameSelection(name, isNewFile));
       clearLongPressTimer();
       armedRef.current = false;
     } else {
-      setRenameSelection(undefined);
+      setSelection(undefined);
     }
-  }, [isRenaming, name, clearLongPressTimer]);
+  }, [isNewFile, isRenaming, name, clearLongPressTimer]);
 
   const onTouchStart = (event: GestureResponderEvent) => {
     if (callbacksRef.current.isRenaming || actions.isDragging() || isPending || isQueueSlot) return;
@@ -1465,19 +1471,19 @@ const FileTreeRow = memo(function FileTreeRow({
                 noteIdleActivity();
                 setRenameValue(text);
               }}
-              selection={renameSelection}
-              onSelectionChange={(event) => setRenameSelection(event.nativeEvent.selection)}
-              onFocus={() => setRenameSelection(renameBasenameSelection(renameValue || name))}
+              selection={selection}
+              onSelectionChange={(event) => setSelection(event.nativeEvent.selection)}
+              onFocus={() => setSelection(renameSelection(renameValue || name, isNewFile))}
               onBlur={() => {
-                if (liveFileNameError(renameValue)) {
+                if (renameError) {
                   onCancelRename();
                   return;
                 }
-                onCommitRename(renameValue);
+                onCommitRename(typedName);
               }}
               onSubmitEditing={() => {
-                if (liveFileNameError(renameValue)) return;
-                onCommitRename(renameValue);
+                if (renameError) return;
+                onCommitRename(typedName);
               }}
               autoCorrect={false}
               spellCheck={false}

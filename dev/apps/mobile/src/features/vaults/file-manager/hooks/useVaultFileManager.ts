@@ -629,7 +629,7 @@ export function useVaultFileManager({
           dispatch({ type: "expand_folder", path: parentPath, force: true });
           dispatch({ type: "mark_session_created", paths: [path] });
           dispatch({ type: "open_new_file", path });
-          dispatch({ type: "start_rename", path });
+          dispatch({ type: "start_rename", path, newFile: true });
         }, createFailed);
     },
     [createFailed, dispatch, fs, syncTree, t, vaultId],

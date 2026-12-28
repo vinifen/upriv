@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useLayoutEffect, useReducer } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultWorkspaceState,
   serializeWorkspaceSnapshot,
@@ -41,6 +41,7 @@ const NO_UNCLAIMED: VaultUnclaimed = {
   remove: async () => false,
 };
 
+const commitRename = vi.fn();
 let latest = createDefaultWorkspaceState();
 /** The file the layout would save right now. */
 const savedLayout = () => serializeWorkspaceSnapshot(workspaceSnapshotFromState(latest));
@@ -89,6 +90,7 @@ function Panel({ workspace: initial, openAtOnce = false }: PanelProps) {
     folderPresence: null,
     pendingImportPaths: NOTHING,
     processingImportPaths: NOTHING,
+    commitRename,
   } as unknown as FileManagerApi;
   return createElement(FileTreePanel, { fm, splitPercent: 30, layout: "row" });
 }
@@ -324,5 +326,25 @@ describe("FileTreePanel search", () => {
 
     fireEvent.keyDown(field()!, { key: "Escape" });
     expect(field()).toBeNull();
+  });
+});
+
+describe("FileTreePanel name field", () => {
+  beforeEach(() => seedVaultFileTree("notes", TREE));
+  afterEach(() => {
+    cleanup();
+    commitRename.mockClear();
+  });
+
+  it.each([
+    ["a new file", true, "report.md", "/report.md", "nota.md"],
+    ["a file renamed", false, "report", "/report.md", "nota"],
+  ])("selects what typing replaces in the field of %s", async (_case, namingNewFile, over, path, name) => {
+    await renderPanel({ renamingPath: "/report.md", namingNewFile });
+    const input = await screen.findByDisplayValue<HTMLInputElement>("report.md");
+    expect(input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0)).toBe(over);
+    fireEvent.change(input, { target: { value: "nota" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(commitRename.mock.calls).toEqual([[path, name]]);
   });
 });

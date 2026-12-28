@@ -515,6 +515,14 @@ describe("vaultWorkspaceReducer", () => {
     expect(state.renamingPath).toBe("/a.md");
   });
 
+  it("knows the first name of a new file from a later rename", () => {
+    let state = createDefaultWorkspaceState();
+    state = vaultWorkspaceReducer(state, { type: "start_rename", path: "/a.md", newFile: true });
+    expect(state.namingNewFile).toBe(true);
+    state = vaultWorkspaceReducer(state, { type: "start_rename", path: "/a.md" });
+    expect(state.namingNewFile).toBe(false);
+  });
+
   it("closes other clean tabs and activates the kept one", () => {
     let state = createDefaultWorkspaceState();
     for (const path of ["/a.md", "/b.md", "/c.md"]) {

@@ -35,7 +35,8 @@ import {
   nodeRows,
   pathsActedOn,
   rangeBetween,
-  renameBasenameSelection,
+  newFileName,
+  renameSelection,
   searchResultRows,
   selectableRowPaths,
   sessionPathKind,
@@ -108,6 +109,8 @@ interface FileTreeRowProps {
   isDirty: boolean;
   pathKind: SessionPathKind | null;
   isRenaming: boolean;
+  /** The row takes the first name of a file just created. */
+  isNewFile: boolean;
   isDragging: boolean;
   dropZone: TreeDropZoneEdge | null;
   isPending: boolean;
@@ -153,6 +156,7 @@ const FileTreeRow = memo(function FileTreeRow({
   isDirty,
   pathKind,
   isRenaming,
+  isNewFile,
   isDragging,
   dropZone,
   isPending,
@@ -169,7 +173,8 @@ const FileTreeRow = memo(function FileTreeRow({
   const longPressRef = useRef<number | null>(null);
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const [renameValue, setRenameValue] = useState(name);
-  const renameError = isRenaming ? liveFileNameError(renameValue) : null;
+  const typedName = isNewFile ? newFileName(renameValue) : renameValue;
+  const renameError = isRenaming ? liveFileNameError(typedName) : null;
 
   useEffect(() => {
     if (isRenaming) setRenameValue(name);
@@ -330,7 +335,7 @@ const FileTreeRow = memo(function FileTreeRow({
       if (fromBlur) dispatch({ type: "cancel_rename" });
       return;
     }
-    actions.commitRename(path, renameValue);
+    actions.commitRename(path, typedName);
   };
 
   return (
@@ -408,7 +413,7 @@ const FileTreeRow = memo(function FileTreeRow({
             maxLength={LOGICAL_FILE_NAME_MAX_BYTES}
             onChange={(e) => setRenameValue(e.target.value)}
             onFocus={(e) => {
-              const { start, end } = renameBasenameSelection(e.currentTarget.value);
+              const { start, end } = renameSelection(e.currentTarget.value, isNewFile);
               e.currentTarget.setSelectionRange(start, end);
             }}
             onBlur={() => finishRename(true)}
@@ -905,7 +910,8 @@ function FileTreeRows({
     [rows, workspace.dropTargetPath],
   );
   const { start, end, before, after } = useRowWindow(scrollRef, rows.length);
-  const { renamingPath, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } = workspace;
+  const { renamingPath, namingNewFile, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } =
+    workspace;
   const searchWaiting = searching && !searchTree;
   const searchFailed = searchResults.failed;
   const searchTruncated = searching && searchResults.truncated;
@@ -929,6 +935,7 @@ function FileTreeRows({
         isDirty: !isFolder && dirty.has(path),
         pathKind: sessionPathKind(kinds, path),
         isRenaming: renamingPath === path,
+        isNewFile: namingNewFile && renamingPath === path,
         isDragging: dragged.has(path),
         dropZone: dropZones.get(path) ?? null,
         isPending: pendingImportPaths.has(path),
@@ -1008,6 +1015,7 @@ function FileTreeRows({
     end,
     expanded,
     folderPresence,
+    namingNewFile,
     pendingImportPaths,
     problems,
     processingImportPaths,
