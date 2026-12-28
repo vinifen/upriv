@@ -34,6 +34,8 @@ What a window does when its work ends, when the phone's keyboard and a file pick
 
 One mechanism decides what waits under **More options** in every menu (`useMoreOptions`): an entry with `more`, and every entry that is `disabled`, with its reason. The places are read when the menu opens, so an entry that turns on or off meanwhile keeps its place. A menu never moves an entry by hand because it is off.
 
+A phone's Back button closes the menu or the list of choices that shows, and only the next press closes the window under it. `DropdownOverlayProvider` decides it for the screen and for every window.
+
 ## Do not
 
 - Leave a one-thing window open with a Saved mark, or close it with no toast.

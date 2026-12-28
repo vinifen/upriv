@@ -26,7 +26,7 @@ import { useTheme } from "@/theme";
 import { MODAL_MAX_HEIGHT_RATIO, modalShadow, radii, spacing } from "@/theme/tokens";
 import { useTranslation } from "@/i18n";
 import { noteIdleActivity } from "@/lib/idleActivity";
-import { DropdownOverlayProvider } from "./DropdownOverlayHost";
+import { DropdownOverlayProvider, type DropdownOverlayHandle } from "./DropdownOverlayHost";
 import { RevealScrollView } from "./RevealScrollView";
 import { ScrimDismiss } from "./ScrimDismiss";
 import { settledHeight } from "./settledHeight";
@@ -105,6 +105,7 @@ export function Modal({
   // it never paints whole before its entrance starts.
   const opacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(MODAL_SCALE_FROM)).current;
+  const menus = useRef<DropdownOverlayHandle>(null);
   const hasFooter = Boolean(footer);
   const enterStarted = useRef(false);
   const enterGen = useRef(0);
@@ -242,13 +243,15 @@ export function Modal({
       transparent
       statusBarTranslucent
       onShow={startEnter}
-      onRequestClose={dismissible ? onClose : undefined}
+      onRequestClose={() => {
+        if (!menus.current?.back() && dismissible) onClose();
+      }}
     >
       <KeyboardAvoidingView
         style={styles.root}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <DropdownOverlayProvider>
+        <DropdownOverlayProvider ref={menus}>
           <View
             style={styles.root}
             onLayout={(event) => setRootHeight(event.nativeEvent.layout.height)}

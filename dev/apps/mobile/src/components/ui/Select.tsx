@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BackHandler,
   InteractionManager,
   Pressable,
   ScrollView,
@@ -265,7 +264,7 @@ export function Select<T extends string | number>({
     const radius = radii.md;
     const shadowPad = 22;
 
-    setOverlay(
+    const node = (
       <View key={listId} style={styles.overlay}>
         <ScrimDismiss onDismiss={close} accessibilityLabel={t("action.dismiss")} />
         <View
@@ -363,9 +362,9 @@ export function Select<T extends string | number>({
             </View>
           </View>
         </View>
-      </View>,
-      listId,
+      </View>
     );
+    setOverlay({ node, close }, listId);
   }, [
     anchor,
     close,
@@ -390,15 +389,6 @@ export function Select<T extends string | number>({
   ]);
 
   useEffect(() => () => setOverlay(null, listId), [listId, setOverlay]);
-
-  useEffect(() => {
-    if (!open) return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      close();
-      return true;
-    });
-    return () => sub.remove();
-  }, [close, open]);
 
   const onOptionSizerLayout = useCallback((key: string, labelWidth: number) => {
     optionWidths.current.set(key, labelWidth);
