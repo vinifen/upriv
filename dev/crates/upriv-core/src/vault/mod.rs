@@ -75,7 +75,7 @@ use crate::config::vault_config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::paths::DataFolder;
 use crate::runtime_state::{sweep_stale_mount_leaves, vault_is_live, RecordedSession};
-use crate::session::{is_vault_closing_at, is_vault_open_at};
+use crate::session::{is_letting_go, is_vault_closing_at, is_vault_open_at};
 use crate::store::{
     content_hash_hex, probe_header, KdfCost, PasswordChangeState, VaultStorageMode,
 };
@@ -531,8 +531,12 @@ fn list_item_from_entry(
         || plain_records
             .iter()
             .any(|record| record.state != PlainRecordState::Elsewhere);
-    // Not while this process still closes it, or another one holds it.
-    let ended = || !is_vault_closing_at(&entry.vault_dir) && !vault_is_live(root, &entry.id);
+    // Not while this process still closes it, or another one holds it. The
+    // lock of a session core ended goes a moment after it.
+    let ended = || {
+        !is_vault_closing_at(&entry.vault_dir)
+            && (is_letting_go(&entry.vault_dir) || !vault_is_live(root, &entry.id))
+    };
     // A vault that needs a newer Upriv is closed to this one: only a session
     // that was open before its file turned newer shows, so it can lock.
     let session = if crate::session::is_vault_ingest_at(&entry.vault_dir) {

@@ -66,6 +66,11 @@ impl Drop for LettingGo {
     }
 }
 
+/// Core ended this vault's session, and its lock goes in a moment.
+pub(crate) fn is_letting_go(vault_dir: &Path) -> bool {
+    lock_table(&LETTING_GO).contains(vault_dir)
+}
+
 /// Core ended this vault's session, and no screen asked for it yet.
 pub(super) fn is_ended(vault_dir: &Path) -> bool {
     lock_table(&ENDED)
@@ -291,7 +296,9 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::paths::DataFolder;
     use crate::session::is_vault_open_at;
-    use crate::test_support::{copy_dir, data_folder_with, dir_bytes, quiet_config, FAST_KDF};
+    use crate::test_support::{
+        copy_dir, data_folder_with, dir_bytes, listed_session, quiet_config, FAST_KDF,
+    };
     use crate::vault::{
         close_all_vaults, close_vault, close_vault_auto, close_vault_now, create_vault,
         fs::fs_flush, fs_read_file, fs_write_file, fs_write_range, list_vaults, open_vault,
@@ -543,13 +550,18 @@ mod tests {
     }
 
     /// Work that holds the session when it ends keeps the vault busy, and an
-    /// unlock waits for it.
+    /// unlock waits for it. The list says how the vault ended meanwhile.
     #[test]
     fn an_unlock_waits_for_the_work_that_still_holds_the_lost_session() {
         let drive = Drive::new();
         let held = Arc::clone(&lock_sessions().get(&drive.vault_dir).unwrap().session);
         drive.swap(Took::TheSameFiles);
         fs_write_file(&drive.root, "notes", "/new.txt", b"new").unwrap_err();
+        assert_eq!(
+            listed_session(&drive.root, "notes"),
+            Some("unclean_close"),
+            "while its lock is still held"
+        );
         let release = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
             drop(held);
