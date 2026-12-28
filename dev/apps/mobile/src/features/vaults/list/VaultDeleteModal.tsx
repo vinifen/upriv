@@ -45,13 +45,13 @@ export function VaultDeleteModal({ vault, ...props }: VaultDeleteModalProps) {
 }
 
 /**
- * What a delete removes, how (the vault's Overwriting mode wears In use), the
- * vault ID to type, and the outside-backups switch, disabled with a line while
- * the vault keeps no backups outside the data folder. A delete waiting its
- * turn says so, with Cancel. While it runs, its step, bar, and elapsed time
- * take their place: it goes on when the window closes, and Delete now in More
- * options ends it early. One that did not finish offers Continue, in the mode
- * it began with.
+ * What a delete removes, how (the vault's Overwriting mode wears In use), and
+ * the outside-backups switch, disabled with a line while the vault keeps no
+ * backups outside the data folder. The vault ID to type sits with the buttons,
+ * in sight however low the screen. A delete waiting its turn says so, with
+ * Cancel. While it runs, its step, bar, and elapsed time take their place: it
+ * goes on when the window closes, and Delete now in More options ends it early.
+ * One that did not finish offers Continue, in the mode it began with.
  */
 function VaultDeleteWindow({
   vault,
@@ -103,16 +103,36 @@ function VaultDeleteWindow({
       />
     </ModalFooterActions>
   ) : (
-    <ModalFooterActions layout="dialog">
-      <Button label={t("action.cancel")} variant="ghost" size="md" onPress={onClose} />
-      <Button
-        label={t(unfinished ? "action.continue_delete" : "modal.delete_vault.submit")}
-        variant="danger"
-        size="md"
-        disabled={!canSubmit}
-        onPress={submit}
-      />
-    </ModalFooterActions>
+    <>
+      {unfinished ? null : (
+        <View style={styles.confirm}>
+          <FieldLabel disabled={hold !== null}>{t("modal.delete_vault.confirm")}</FieldLabel>
+          <Text style={typography.mono}>{vault.id}</Text>
+          <ThemedInput
+            value={confirm}
+            onChangeText={setConfirm}
+            onSubmitEditing={submit}
+            accessibilityLabel={t("modal.delete_vault.confirm")}
+            disabled={hold !== null}
+            autoCapitalize="none"
+            autoComplete="off"
+            autoCorrect={false}
+            spellCheck={false}
+            mono
+          />
+        </View>
+      )}
+      <ModalFooterActions layout="dialog">
+        <Button label={t("action.cancel")} variant="ghost" size="md" onPress={onClose} />
+        <Button
+          label={t(unfinished ? "action.continue_delete" : "modal.delete_vault.submit")}
+          variant="danger"
+          size="md"
+          disabled={!canSubmit}
+          onPress={submit}
+        />
+      </ModalFooterActions>
+    </>
   );
 
   return (
@@ -168,22 +188,6 @@ function VaultDeleteWindow({
             onValueChange={setRemoveOutsideBackups}
             disabled={hold !== null || !hasOutsideBackups}
           />
-          <View style={styles.confirm}>
-            <FieldLabel disabled={hold !== null}>{t("modal.delete_vault.confirm")}</FieldLabel>
-            <Text style={typography.mono}>{vault.id}</Text>
-            <ThemedInput
-              value={confirm}
-              onChangeText={setConfirm}
-              onSubmitEditing={submit}
-              accessibilityLabel={t("modal.delete_vault.confirm")}
-              disabled={hold !== null}
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect={false}
-              spellCheck={false}
-              mono
-            />
-          </View>
         </View>
       )}
     </Modal>

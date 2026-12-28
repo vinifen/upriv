@@ -132,6 +132,12 @@ describe("Delete vault window", () => {
     expect(confirmField().value).toBe("");
   });
 
+  it("keeps the vault ID to type beside the buttons, out of what scrolls", () => {
+    show(CLOSED);
+    const footer = deleteButton().closest("footer");
+    expect(footer?.contains(confirmField())).toBe(true);
+  });
+
   it("sends the mode chosen", () => {
     const { onDelete } = show(CLOSED);
     fireEvent.click(modeRadio("all"));
