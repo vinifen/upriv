@@ -297,7 +297,7 @@ Creating a store needs a flushed index, and a password or Unlock effort commit t
 
 When that flush fails, nothing is deleted, rotated, or let go of for it, and the flush is not tried again. An export goes back to its partial, which goes; a vault's rename, an import's backups, and a put-back are undone; a new backup and a backup's new name stay, with their records, and answer the error. The plain renames of `host_fs` (`rename_unflushed`, `replace_unflushed`) are for a name a later flush covers or that may be lost: a plain-text folder's copies (the vault holds the files), a log's archive name, the check file of a folder. A folder that offers neither an exclusive rename nor a hard link checks the name and then renames.
 
-**A file another program holds.** Windows refuses to rename a file, or a folder with one in it, while another program has it open, as an antivirus or a backup does for a moment. Each group of renames tries again every 50 ms for 2 s in all, then answers `file_in_use`, whose text says to try again in a moment. A plain-text folder's copies wait for the next pass instead.
+**A file another program holds.** Windows refuses to rename a file, or a folder with one in it, while another program has it open, as an antivirus or a backup does for a moment. Each group of renames tries again every 50 ms for 2 s in all, then answers `file_in_use`, whose text says to try again in a moment. A file the other program shares with nobody cannot even be opened, and answers the same at once (`host_fs::is_held`). A plain-text folder's copies wait for the next pass instead.
 
 **Do not confuse:** read cache in RAM ≠ authoritative copy; on-disk authority is always `store/` after committed write.
 

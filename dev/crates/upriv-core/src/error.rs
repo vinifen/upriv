@@ -523,7 +523,8 @@ pub enum UprivError {
     #[error("this backup name is too long for its folder")]
     BackupNameTooLong,
 
-    /// Another program held a file Upriv had to rename (Windows).
+    /// Another program held a file Upriv had to rename (Windows). One it only
+    /// had to open fails as [`UprivError::Io`], told apart by `host_fs::is_held`.
     #[error("another program is using the file")]
     FileInUse,
 

@@ -97,7 +97,7 @@ After Gate is **ready** / `settingsOnDisk`, I/O that assumes a valid container m
 | Data folder | A, B, `choice_failed`, `data_folder_unrecognized`, marker I/O | A's toast; Gate Setup / the list with its search; a folder holding a `.upriv` that is not a folder reads `unrecognized` and gets no data folder |
 | Vault | C, `vault_config_invalid`, store broken | That vault |
 | Session/ops | `wrong_password`, already open, RAM, mount, `vault_drive_lost`, `plain_folder_lost` | Op toast; an open vault's lost drive has the one toast that names it |
-| Transport | disk full, permission | `io_error`; a disk that takes no writes at all is `disk_read_only`, whose text says to copy the data folder to another disk; a file another program still holds after 2 s of tries (Windows) is `file_in_use`, whose text says to try again in a moment |
+| Transport | disk full, permission | `io_error`; a disk that takes no writes at all is `disk_read_only`, whose text says to copy the data folder to another disk; a file another program holds (Windows; a rename is tried again for 2 s first) is `file_in_use`, whose text says to try again in a moment |
 
 Rule: *I/O that assumed X valid → if X is gone/corrupt, typed Err of X’s layer — never silent `wrote: false` after ready.*
 

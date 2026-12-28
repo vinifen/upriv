@@ -68,10 +68,9 @@ pub(crate) fn refused(error: io::Error) -> UprivError {
 }
 
 /// Windows refuses to rename a file, or a folder with one in it, while another
-/// program holds it: `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`,
-/// `ERROR_LOCK_VIOLATION`. No other system does.
+/// program holds it, also with `ERROR_ACCESS_DENIED`. No other system does.
 fn is_in_use(error: &io::Error) -> bool {
-    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+    host_fs::is_held(error) || cfg!(windows) && error.raw_os_error() == Some(5)
 }
 
 /// Tries a rename again while another program holds its file. An antivirus or

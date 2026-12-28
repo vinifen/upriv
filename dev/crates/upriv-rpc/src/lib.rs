@@ -1922,6 +1922,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             ("disk_read_only", None)
         }
         upriv_core::UprivError::FileInUse => ("file_in_use", None),
+        upriv_core::UprivError::Io(io) if upriv_core::host_fs::is_held(io) => ("file_in_use", None),
         upriv_core::UprivError::Io(_) => ("io_error", None),
     };
     let message = error.to_string();
@@ -2112,8 +2113,27 @@ mod error_mapping_tests {
 
     #[test]
     fn a_file_another_program_holds_has_its_own_code() {
-        let response = super::map_core_err_response(upriv_core::UprivError::FileInUse, false);
-        assert_eq!(response.error.unwrap().code, "file_in_use");
+        let code = |error| {
+            super::map_core_err_response(error, false)
+                .error
+                .unwrap()
+                .code
+        };
+        assert_eq!(code(upriv_core::UprivError::FileInUse), "file_in_use");
+        // The two codes Windows gives an open of a file nobody else may touch.
+        for os_code in [32, 33] {
+            let held = std::io::Error::from_raw_os_error(os_code);
+            let wire = if cfg!(windows) {
+                "file_in_use"
+            } else {
+                "io_error"
+            };
+            assert_eq!(
+                code(upriv_core::UprivError::Io(held)),
+                wire,
+                "os error {os_code}"
+            );
+        }
     }
 
     #[test]

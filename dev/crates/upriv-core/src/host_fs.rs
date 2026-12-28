@@ -630,6 +630,12 @@ pub fn is_unreachable(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<DataFolderUnreachable>())
 }
 
+/// Another program holds the file and shares it with nobody (Windows):
+/// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`. No other system does.
+pub fn is_held(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
 /// Identity of the directory being confirmed. A SAF directory has a document
 /// URI, while its local metadata would describe the app's stand-in directory.
 pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
