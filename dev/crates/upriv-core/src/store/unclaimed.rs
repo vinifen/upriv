@@ -6,8 +6,8 @@
 //! - a file whose blob is gone is marked [`FileProblem::Missing`], and loses
 //!   the mark once the blob is back. A blob is there only as a regular file at
 //!   its own path, where every read looks for it ([`in_its_place`]);
-//! - a blob found in another folder of `data/`, which another program put
-//!   there, goes back to its own place when that place is empty and its first
+//! - a blob found in another folder of `data/`, or right in `data/`, where
+//!   another program put it, goes back to its own place when that place is empty and its first
 //!   chunk opens as its file's ([`blobs_to_return`]). Any other one is unnamed,
 //!   as below. Nothing moves while its own folder cannot be listed;
 //! - every regular file `<id>.blob` no file names, and the index did not
@@ -201,28 +201,9 @@ pub(crate) fn newly_missing(store_dir: &Path, index: &VaultIndex) -> bool {
         .filter(|(_, size, _)| *size > 0)
         .filter_map(|(file_id, _, _)| Uuid::parse_str(file_id).ok())
         .collect();
-    let mut walk = DataWalk::default();
-    let data = store_dir.join(DATA_DIR_NAME);
-    if is_symlink(&data) {
+    let Some(mut walk) = list_data(store_dir, &named) else {
         return false;
-    }
-    match crate::host_fs::read_dir(&data) {
-        Ok(entries) => {
-            for entry in entries {
-                let Ok(entry) = entry else {
-                    return false;
-                };
-                let Some(shard) = blob_shard_name(&entry) else {
-                    continue;
-                };
-                if !list_shard(store_dir, &entry.path(), &named, &mut walk) {
-                    walk.unlisted.insert(shard);
-                }
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return false,
-    }
+    };
     walk.present
         .extend(walk.misplaced.iter().map(|(id, _)| *id));
     named
@@ -365,7 +346,7 @@ fn unclaimed_name_for(id: Uuid, unclaimed_files: &HashSet<String>, index: &Vault
         .unwrap_or(first)
 }
 
-/// What the shard folders of `data/` hold.
+/// What `data/` holds.
 #[derive(Default)]
 struct DataWalk {
     /// Blobs the tree names or releases, each in its own place.
@@ -401,6 +382,13 @@ fn named_ids(index: &VaultIndex) -> HashSet<Uuid> {
         .collect()
 }
 
+/// The ids of the blobs `index` names or releases.
+fn referenced_ids(index: &VaultIndex) -> HashSet<Uuid> {
+    let mut ids = named_ids(index);
+    ids.extend(released_ids(index));
+    ids
+}
+
 /// The ids of the blobs `index` released.
 fn released_ids(index: &VaultIndex) -> HashSet<Uuid> {
     index
@@ -410,11 +398,10 @@ fn released_ids(index: &VaultIndex) -> HashSet<Uuid> {
         .collect()
 }
 
-/// What `data/` holds, against what `index` names and releases. `None` when it
-/// cannot be listed, or is a link.
-fn list_data(store_dir: &Path, index: &VaultIndex) -> Option<DataWalk> {
-    let mut referenced = named_ids(index);
-    referenced.extend(released_ids(index));
+/// What `data/` holds, against the ids `referenced`: each blob in its shard
+/// folders, and each one right in it. `None` when it cannot be listed, or is a
+/// link.
+fn list_data(store_dir: &Path, referenced: &HashSet<Uuid>) -> Option<DataWalk> {
     let mut walk = DataWalk::default();
     let data = store_dir.join(DATA_DIR_NAME);
     if is_symlink(&data) {
@@ -429,11 +416,13 @@ fn list_data(store_dir: &Path, index: &VaultIndex) -> Option<DataWalk> {
     for entry in entries {
         // An entry that cannot be read could be any shard.
         let entry = entry.ok()?;
-        let Some(shard) = blob_shard_name(&entry) else {
-            continue;
-        };
-        if !list_shard(store_dir, &entry.path(), &referenced, &mut walk) {
-            walk.unlisted.insert(shard);
+        match blob_shard_name(&entry) {
+            Some(shard) if !list_shard(store_dir, &entry.path(), referenced, &mut walk) => {
+                walk.unlisted.insert(shard);
+            }
+            Some(_) => {}
+            None if !sort_entry(store_dir, &entry, referenced, &mut walk) => return None,
+            None => {}
         }
     }
     Some(walk)
@@ -442,7 +431,7 @@ fn list_data(store_dir: &Path, index: &VaultIndex) -> Option<DataWalk> {
 /// How many blobs of `data/` the next unlock moves to `unclaimed/`, with the
 /// tree `index` under `keys` ([`walk_data`]).
 pub(crate) fn count_unnamed(store_dir: &Path, keys: &Keyring, index: &VaultIndex) -> usize {
-    let Some(walk) = list_data(store_dir, index) else {
+    let Some(walk) = list_data(store_dir, &referenced_ids(index)) else {
         return 0;
     };
     let opens = |blob: &Path, node: &VaultNode| first_chunk_opens(blob, keys, node);
@@ -479,14 +468,14 @@ fn blobs_to_return(
 }
 
 /// Walk `data/`: mark files whose blob is gone, put back the blobs that are
-/// theirs, from another folder of `data/` ([`blobs_to_return`]) or from
+/// theirs, from another place in `data/` ([`blobs_to_return`]) or from
 /// `unclaimed/` ([`take_back`]), and move blobs no file names to `unclaimed/`.
 /// When a file is marked missing for the first time, the released blobs go to
 /// `unclaimed/` too and leave the list. `unclaimed_files` is `None` when
 /// `unclaimed/` could not be listed: then nothing moves into it or out of it.
 /// `opens` says whether a blob's first chunk opens as a file's. Returns how
 /// many blobs moved to `unclaimed/`, and how many went back from another
-/// folder of `data/`.
+/// place in `data/`.
 fn walk_data(
     store_dir: &Path,
     unclaimed: &Path,
@@ -496,7 +485,7 @@ fn walk_data(
     opens: &dyn Fn(&Path, &VaultNode) -> bool,
 ) -> (usize, usize) {
     let released = released_ids(index);
-    let Some(mut walk) = list_data(store_dir, index) else {
+    let Some(mut walk) = list_data(store_dir, &referenced_ids(index)) else {
         return (0, 0);
     };
     for (event, count) in [
@@ -670,43 +659,47 @@ fn list_shard(
     };
     let mut complete = true;
     for child in children {
-        let Ok(child) = child else {
-            complete = false;
-            continue;
-        };
-        let file_name = child.file_name();
-        let Some((id, copy)) = file_name.to_str().and_then(shard_entry_id) else {
-            walk.odd += 1;
-            continue;
-        };
-        // The kind comes with the listing, so a vault of many files pays no
-        // question per blob. A link is not followed: it is no blob of this
-        // vault.
-        match child.file_type() {
-            Ok(kind) if kind.host_is_file() => {}
-            Ok(_) => {
-                walk.odd += 1;
-                continue;
-            }
-            Err(_) => {
-                complete = false;
-                continue;
-            }
-        }
-        let path = child.path();
-        if copy || !referenced.contains(&id) {
-            walk.unnamed.push((id, path));
-            walk.copies += usize::from(copy);
-        } else if in_its_place(store_dir, &path, &id) {
-            walk.present.insert(id);
-        } else {
-            walk.misplaced.push((id, path));
-        }
+        complete &= child.is_ok_and(|child| sort_entry(store_dir, &child, referenced, walk));
     }
     complete
 }
 
-/// True when the regular file `found` in a shard folder is where every read
+/// Sort one entry of `data/` or of a shard folder into `walk`. False when its
+/// kind cannot be read.
+fn sort_entry(
+    store_dir: &Path,
+    entry: &crate::host_fs::DirEntry,
+    referenced: &HashSet<Uuid>,
+    walk: &mut DataWalk,
+) -> bool {
+    let file_name = entry.file_name();
+    let Some((id, copy)) = file_name.to_str().and_then(blob_entry_id) else {
+        walk.odd += 1;
+        return true;
+    };
+    // The kind comes with the listing, so a vault of many files pays no
+    // question per blob. A link is not followed: it is no blob of this vault.
+    match entry.file_type() {
+        Ok(kind) if kind.host_is_file() => {}
+        Ok(_) => {
+            walk.odd += 1;
+            return true;
+        }
+        Err(_) => return false,
+    }
+    let path = entry.path();
+    if copy || !referenced.contains(&id) {
+        walk.unnamed.push((id, path));
+        walk.copies += usize::from(copy);
+    } else if in_its_place(store_dir, &path, &id) {
+        walk.present.insert(id);
+    } else {
+        walk.misplaced.push((id, path));
+    }
+    true
+}
+
+/// True when the regular file `found` in `data/` is where every read
 /// looks for the blob `id`. A path that differs from that one only by case is
 /// the same file on Windows, on macOS, and on FAT and exFAT, and another one
 /// elsewhere, so there the blob's own path is asked: while it answers, the
@@ -725,11 +718,11 @@ fn in_its_place(store_dir: &Path, found: &Path, id: &Uuid) -> bool {
             && crate::host_fs::symlink_metadata(&own).is_ok_and(|meta| meta.is_file()))
 }
 
-/// The blob id a name in a shard folder carries, and whether the name is a
+/// The blob id a name in `data/` carries, and whether the name is a
 /// copy a sync tool made beside the blob: `<id>.blob` is the blob, and a name
 /// that starts with the id and ends in `.blob` with more between them
 /// (`<id> (1).blob`, `<id>.sync-conflict-<…>.blob`) is a copy.
-fn shard_entry_id(name: &str) -> Option<(Uuid, bool)> {
+fn blob_entry_id(name: &str) -> Option<(Uuid, bool)> {
     let stem = name.strip_suffix(BLOB_FILE_SUFFIX)?;
     if let Ok(id) = Uuid::parse_str(stem) {
         return Some((id, false));
@@ -1318,14 +1311,14 @@ mod tests {
     fn a_shard_name_is_a_blob_a_sync_copy_of_one_or_neither() {
         let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
         let uuid = Uuid::parse_str(id).unwrap();
-        assert_eq!(shard_entry_id(&format!("{id}.blob")), Some((uuid, false)));
+        assert_eq!(blob_entry_id(&format!("{id}.blob")), Some((uuid, false)));
         for copy in [
             format!("{id} (1).blob"),
             format!("{id}.sync-conflict-20261203-101500-ABCDEFG.blob"),
             format!("{id} (Laptop's conflicted copy 2026-12-03).blob"),
             format!("{id}-DESKTOP-1A2B.blob"),
         ] {
-            assert_eq!(shard_entry_id(&copy), Some((uuid, true)), "{copy}");
+            assert_eq!(blob_entry_id(&copy), Some((uuid, true)), "{copy}");
         }
         for other in [
             format!("{id}.blob.tmp"),
@@ -1333,7 +1326,7 @@ mod tests {
             "notes.blob".to_string(),
             "desktop.ini".to_string(),
         ] {
-            assert_eq!(shard_entry_id(&other), None, "{other}");
+            assert_eq!(blob_entry_id(&other), None, "{other}");
         }
     }
 
@@ -1857,6 +1850,30 @@ mod tests {
         let (opened, returned, _) = settle_counted(&store);
         assert_eq!(returned, 0);
         assert_eq!(store.read(&opened, "a.txt"), b"first");
+    }
+
+    /// A blob right in `data/`, a folder above its own, goes back too, one no
+    /// file names is unclaimed, and anything else there stays.
+    #[test]
+    fn a_blob_beside_the_shard_folders_is_looked_at_like_any_other() {
+        let store = Store::new();
+        let blob = sealed_and_recorded(&store);
+        let data = store.dir.join(DATA_DIR_NAME);
+        let moved = data.join(blob.file_name().unwrap());
+        crate::host_fs::rename_unflushed(&blob, &moved).unwrap();
+        let unnamed_blob = data.join(format!("{}{BLOB_FILE_SUFFIX}", Uuid::new_v4()));
+        let other = data.join("notes.txt");
+        for file in [&unnamed_blob, &other] {
+            crate::host_fs::write(file, b"put here by hand").unwrap();
+        }
+        assert!(!newly_missing(&store.dir, &store.open().index));
+
+        let (opened, returned, unnamed) = settle_counted(&store);
+        assert_eq!((returned, unnamed), (1, 1));
+        assert!(blob.host_exists() && !moved.host_exists());
+        assert_eq!(store.read(&opened, "a.txt"), b"first");
+        assert!(!unnamed_blob.host_exists() && other.host_exists());
+        assert_eq!(opened.index.unclaimed.len(), 1);
     }
 
     /// A blob whose key copy is behind the header turns the pass on once it is

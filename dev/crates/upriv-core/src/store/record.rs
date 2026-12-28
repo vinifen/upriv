@@ -1222,39 +1222,46 @@ fn place(index: &mut VaultIndex, node: VaultNode) -> bool {
 }
 
 /// Every blob in the `data/` of `store_dir`, with its file id: a file named
-/// `<id>.blob` in a shard folder of two hex digits. Anything else is skipped,
-/// and so is what the disk cannot list of a shard folder: its blobs stay where
-/// they are, for a later unlock to find.
+/// `<id>.blob` in a shard folder of two hex digits, or right in `data/`, where
+/// another program can have put it. Anything else is skipped, and so is what
+/// the disk cannot list of a shard folder: its blobs stay where they are, for a
+/// later unlock to find.
 pub(crate) fn list_blobs(store_dir: &Path) -> Result<Vec<(PathBuf, String)>> {
     let data = store_dir.join(super::index::DATA_DIR_NAME);
-    let shards = match crate::host_fs::read_dir(&data) {
-        Ok(shards) => shards,
+    let entries = match crate::host_fs::read_dir(&data) {
+        Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
     let mut blobs = Vec::new();
-    for shard in shards {
-        let shard = shard?;
-        let is_shard = shard.file_name().to_str().is_some_and(|name| {
+    let mut add = |path: PathBuf| {
+        if let Some(file_id) = blob_file_id(&path) {
+            let file_id = file_id.to_string();
+            blobs.push((path, file_id));
+        }
+    };
+    for entry in entries {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.host_is_file() {
+            add(entry.path());
+        }
+        let is_shard = entry.file_name().to_str().is_some_and(|name| {
             name.len() == 2 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
         });
-        if !is_shard || !shard.file_type()?.host_is_dir() {
+        if !is_shard || !kind.host_is_dir() {
             continue;
         }
-        let entries = match crate::host_fs::read_dir(shard.path()) {
-            Ok(entries) => entries,
+        let children = match crate::host_fs::read_dir(entry.path()) {
+            Ok(children) => children,
             Err(error) if io_is_disk_read(&error) => continue,
             Err(error) => return Err(error.into()),
         };
-        for entry in entries {
-            let path = match entry {
-                Ok(entry) => entry.path(),
+        for child in children {
+            match child {
+                Ok(child) => add(child.path()),
                 Err(error) if io_is_disk_read(&error) => break,
                 Err(error) => return Err(error.into()),
-            };
-            if let Some(file_id) = blob_file_id(&path) {
-                let file_id = file_id.to_string();
-                blobs.push((path, file_id));
             }
         }
     }

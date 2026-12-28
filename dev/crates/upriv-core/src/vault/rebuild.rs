@@ -873,25 +873,31 @@ mode = "encrypted"
 
     #[test]
     fn a_blob_in_another_folder_comes_back_and_is_not_counted_for_review() {
-        let (_tmp, root) = notes();
-        open_vault(&root, "notes", PW).unwrap();
-        fs_write_file(&root, "notes", "/a.txt", b"moved by another program").unwrap();
-        close_vault(&root, "notes").unwrap();
-        let blob = blob_of(&root, "a.txt");
-        let own = blob.parent().unwrap();
-        let other = own.with_file_name(if own.ends_with("00") { "01" } else { "00" });
-        crate::host_fs::create_dir_all(&other).unwrap();
-        crate::host_fs::rename_unflushed(&blob, other.join(blob.file_name().unwrap())).unwrap();
-        lose_index(&root);
+        for beside_the_shards in [false, true] {
+            let (_tmp, root) = notes();
+            open_vault(&root, "notes", PW).unwrap();
+            fs_write_file(&root, "notes", "/a.txt", b"moved by another program").unwrap();
+            close_vault(&root, "notes").unwrap();
+            let blob = blob_of(&root, "a.txt");
+            let own = blob.parent().unwrap();
+            let other = if beside_the_shards {
+                own.parent().unwrap().to_path_buf()
+            } else {
+                own.with_file_name(if own.ends_with("00") { "01" } else { "00" })
+            };
+            crate::host_fs::create_dir_all(&other).unwrap();
+            crate::host_fs::rename_unflushed(&blob, other.join(blob.file_name().unwrap())).unwrap();
+            lose_index(&root);
 
-        assert_eq!(rebuild_now(&root, PW).unwrap().unclaimed, 0);
-        let opened = open_vault(&root, "notes", PW).unwrap();
-        assert_eq!(opened.blobs_returned, 1);
-        assert_eq!(
-            fs_read_file(&root, "notes", "/a.txt").unwrap(),
-            b"moved by another program"
-        );
-        close_vault(&root, "notes").unwrap();
+            assert_eq!(rebuild_now(&root, PW).unwrap().unclaimed, 0);
+            let opened = open_vault(&root, "notes", PW).unwrap();
+            assert_eq!(opened.blobs_returned, 1);
+            assert_eq!(
+                fs_read_file(&root, "notes", "/a.txt").unwrap(),
+                b"moved by another program"
+            );
+            close_vault(&root, "notes").unwrap();
+        }
     }
 
     /// Cut the records off the blob of the one-chunk file `path`, as a blob
