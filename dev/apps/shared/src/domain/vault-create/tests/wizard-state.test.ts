@@ -16,6 +16,7 @@ import {
   type EmbeddedVaultSettings,
   type ImportClassification,
 } from "..";
+import type { ErrorMessage } from "../../vault/errors/insufficientRam";
 import { createVaultDraftFixture, vaultSettingsFixture } from "./fixtures";
 
 const EMPTY_CONTEXT: CreateVaultWizardContext = { existingDisplayNames: [], knownGroupIds: [] };
@@ -588,6 +589,28 @@ describe("selectCreateVaultWizardView", () => {
     expect(typed("test")).toEqual([]);
     expect(typed("test3")).toEqual(["duplicate"]);
     expect(typed("test34")).toEqual([]);
+  });
+
+  it("says how a .7z password test ended before the step is left", () => {
+    const chosen = createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "Notes.7z",
+      importFilePath: "/tmp/Notes.7z",
+      archivePassword: "file-pass",
+    });
+    const shown = (error: ErrorMessage | null) =>
+      selectCreateVaultWizardView(
+        reduce(
+          openedAt("password", chosen),
+          { type: "importPasswordTestStarted" },
+          { type: "importPasswordTestFailed", error },
+        ),
+        EMPTY_CONTEXT,
+      ).inlineErrors;
+    expect(shown(null)).toEqual(["archive_password_wrong"]);
+    expect(shown({ key: "error.import_archive_not_found" })).toEqual([
+      "archive_password_test_error",
+    ]);
   });
 
   it("reports the wizard edges", () => {
