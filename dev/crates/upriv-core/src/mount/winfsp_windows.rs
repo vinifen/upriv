@@ -582,6 +582,8 @@ struct EncryptedFs {
     vault_id: String,
     /// The descriptor every file and folder answers ([`owner_only_descriptor`]).
     security: Vec<u8>,
+    /// The date of the vault's top folder, for which the vault keeps none.
+    mounted_at: u64,
     paths: Mutex<std::collections::HashMap<u64, String>>,
     next_id: AtomicU64,
 }
@@ -656,8 +658,13 @@ impl EncryptedFs {
     }
 
     fn file_info_of(&self, snap: &NodeSnap) -> FileInfo {
-        let created = super::explorer::filetime_from_unix_millis(snap.created_at);
-        let written = super::explorer::filetime_from_unix_millis(snap.modified_at);
+        let (created_at, modified_at) = if snap.logical.is_empty() {
+            (self.mounted_at, self.mounted_at)
+        } else {
+            (snap.created_at, snap.modified_at)
+        };
+        let created = super::explorer::filetime_from_unix_millis(created_at);
+        let written = super::explorer::filetime_from_unix_millis(modified_at);
         FileInfo {
             file_attributes: reported_attributes(snap.is_dir),
             reparse_tag: 0,
@@ -1613,6 +1620,7 @@ pub(super) fn spawn(
         root,
         vault_id,
         security,
+        mounted_at: crate::time::unix_millis(),
         paths: Mutex::new(std::collections::HashMap::new()),
         next_id: AtomicU64::new(1),
     };
@@ -1679,6 +1687,23 @@ fn mount_failed(mount_point: &Path, status: i32) -> UprivError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_top_folder_is_dated_when_it_was_mounted() {
+        let folder = tempfile::tempdir().unwrap();
+        let mounted_at = 1_700_000_000_000;
+        let fs = EncryptedFs {
+            root: crate::paths::initialize_data_folder(folder.path()).unwrap(),
+            vault_id: "notes".into(),
+            security: Vec::new(),
+            mounted_at,
+            paths: Mutex::new(std::collections::HashMap::new()),
+            next_id: AtomicU64::new(1),
+        };
+        let date = super::super::explorer::filetime_from_unix_millis(mounted_at);
+        let top = fs.file_info_of(&NodeSnap::root());
+        assert_eq!((top.creation_time, top.last_write_time), (date, date));
+    }
 
     #[test]
     fn volume_layout_matches_winfsp() {

@@ -2647,6 +2647,29 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn the_unlocked_folder_is_dated_when_it_was_mounted_on_linux_fuse() {
+        let (tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let point = tmp.path().join("unlocked-dated");
+        let before = std::time::SystemTime::now();
+        let mounted = crate::mount::mount_encrypted(root.clone(), "notes".into(), point.clone())
+            .expect("FUSE mount for the date test");
+        let dated = std::fs::metadata(&point).unwrap().modified().unwrap();
+        drop(mounted);
+        assert!(dated >= before && dated <= std::time::SystemTime::now());
+        close_vault(&root, "notes").unwrap();
+    }
+
     /// Copy a large file in 64 KiB blocks and recursively delete a folder of
     /// 100 files through the real Linux FUSE mount, verifying integrity.
     #[cfg(target_os = "linux")]
