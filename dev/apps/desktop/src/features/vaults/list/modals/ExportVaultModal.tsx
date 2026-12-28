@@ -270,6 +270,15 @@ export function ExportVaultModal({
   clearReasonRef.current = () => {
     if (reason !== null) onClearFailure();
   };
+  const focusRefusedRef = useRef(() => {});
+  focusRefusedRef.current = () => {
+    if (chosenFormat !== "store_zip") passwordRefs[chosenFormat].current?.focus();
+  };
+  // A refused password is typed again: its field takes the cursor, which brings
+  // it back into view.
+  useEffect(() => {
+    if (passwordError !== null && !exporting) focusRefusedRef.current();
+  }, [exporting, passwordError]);
   // Something the export would run with changed: an armed Export asks again,
   // and the reason the last one failed goes. A refused password stays marked
   // until it is edited itself.

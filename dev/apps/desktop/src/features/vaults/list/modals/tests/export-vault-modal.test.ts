@@ -589,6 +589,24 @@ describe("ExportVaultModal", () => {
     expect(passwordInput().value).toBe(STRONG_PASSWORD);
   });
 
+  it("gives the cursor to a refused password once its export ended", async () => {
+    const { rerender } = render(createElement(Harness, { onConfirm: vi.fn() }));
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
+    folderInputs()[1].focus();
+
+    const running = {
+      format: "seven_zip" as const,
+      startedAt: Date.now(),
+      progress: null,
+      stoppingSince: null,
+    };
+    rerender(createElement(Harness, { onConfirm: vi.fn(), running }));
+    rerender(createElement(Harness, { onConfirm: vi.fn(), failure: REFUSED }));
+    expect(document.activeElement).toBe(passwordInput());
+  });
+
   it("marks a refused password on its field and waits until it is edited", async () => {
     const onClearFailure = vi.fn();
     const onConfirm = show({ failure: REFUSED, onClearFailure });
