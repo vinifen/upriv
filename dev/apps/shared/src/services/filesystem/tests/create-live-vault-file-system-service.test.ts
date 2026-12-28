@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CLIPBOARD_UNAVAILABLE,
+  DATA_FOLDER_ERROR_CODES,
   FileNotTextError,
   FilePreviewTooLargeError,
   RpcError,
@@ -58,6 +59,16 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
 }
 
 describe("createLiveVaultFileSystemService", () => {
+  it("rejects with why a new file or folder could not be made", async () => {
+    const full = new RpcError(DATA_FOLDER_ERROR_CODES.IO_ERROR, "disk full");
+    const fails = async () => Promise.reject(full);
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({ createFile: fails, createFolder: fails }),
+    );
+    await expect(fs.createFile("v", "/", "New.md")).rejects.toBe(full);
+    await expect(fs.createFolder("v", "/", "New")).rejects.toBe(full);
+  });
+
   it("reads files in range chunks instead of a single inline payload", async () => {
     const payload = new TextEncoder().encode("hello-range");
     const readRange = vi.fn(async (_id: string, _path: string, offset: number, len: number) => {

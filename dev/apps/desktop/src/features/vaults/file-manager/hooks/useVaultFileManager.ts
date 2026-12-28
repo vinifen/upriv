@@ -756,23 +756,25 @@ export function useVaultFileManager({
     [dispatch, markOpened, unresolvedImportPaths],
   );
 
+  const createFailed = useCallback(
+    (error: unknown) =>
+      showToast(t(desktopErrorI18nKey(error, "modal.file_manager.toast.create_failed"))),
+    [showToast, t],
+  );
+
   const createFile = useCallback(
     (parentPath: string) => {
       void fs
         .createFile(vaultId, parentPath, t("modal.file_manager.default.new_file"))
         .then(async (path) => {
-          if (!path) {
-            showToast(t("modal.file_manager.toast.create_failed"));
-            return;
-          }
           await syncTree();
           dispatch({ type: "expand_folder", path: parentPath, force: true });
           dispatch({ type: "mark_session_created", paths: [path] });
           dispatch({ type: "open_new_file", path });
           dispatch({ type: "start_rename", path });
-        });
+        }, createFailed);
     },
-    [dispatch, fs, showToast, syncTree, t, vaultId],
+    [createFailed, dispatch, fs, syncTree, t, vaultId],
   );
 
   const createFolder = useCallback(
@@ -780,17 +782,13 @@ export function useVaultFileManager({
       void fs
         .createFolder(vaultId, parentPath, t("modal.file_manager.default.new_folder"))
         .then(async (path) => {
-          if (!path) {
-            showToast(t("modal.file_manager.toast.create_failed"));
-            return;
-          }
           await syncTree();
           dispatch({ type: "expand_folder", path: parentPath, force: true });
           dispatch({ type: "mark_session_created", paths: [path] });
           dispatch({ type: "start_rename", path });
-        });
+        }, createFailed);
     },
-    [dispatch, fs, showToast, syncTree, t, vaultId],
+    [createFailed, dispatch, fs, syncTree, t, vaultId],
   );
 
   const nameErrorMessage = useCallback(

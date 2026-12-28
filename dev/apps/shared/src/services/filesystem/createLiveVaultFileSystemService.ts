@@ -354,12 +354,7 @@ export function createLiveVaultFileSystemService(
     },
 
     async createFile(vaultId, parentPath, baseName) {
-      try {
-        const created = await rpc.createFile(vaultId, parentPath, baseName);
-        return created.path;
-      } catch {
-        return null;
-      }
+      return (await rpc.createFile(vaultId, parentPath, baseName)).path;
     },
 
     async importFileFromBytes(vaultId, parentPath, fileName, source) {
@@ -379,12 +374,7 @@ export function createLiveVaultFileSystemService(
     importRoom: (request) => rpc.importRoom(request),
 
     async createFolder(vaultId, parentPath, baseName) {
-      try {
-        const created = await rpc.createFolder(vaultId, parentPath, baseName);
-        return created.path;
-      } catch {
-        return null;
-      }
+      return (await rpc.createFolder(vaultId, parentPath, baseName)).path;
     },
 
     async ensureFolder(vaultId, parentPath, folderName) {

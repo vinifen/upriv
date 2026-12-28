@@ -76,7 +76,7 @@ export interface VaultFileSystemService {
    */
   readsByRange(vaultId: string, path: string): boolean;
   setFileContent(vaultId: string, path: string, content: string): Promise<number>;
-  createFile(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
+  createFile(vaultId: string, parentPath: string, baseName: string): Promise<string>;
   importFileFromBytes(
     vaultId: string,
     parentPath: string,
@@ -106,7 +106,7 @@ export interface VaultFileSystemService {
    * otherwise `null`. Files that do not fit reject with `import_space_short`.
    */
   importRoom(request: ImportRoomRequest): Promise<number | null>;
-  createFolder(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
+  createFolder(vaultId: string, parentPath: string, baseName: string): Promise<string>;
   ensureFolder(vaultId: string, parentPath: string, folderName: string): Promise<string | null>;
   renamePath(vaultId: string, path: string, newName: string): Promise<string | null>;
   /**

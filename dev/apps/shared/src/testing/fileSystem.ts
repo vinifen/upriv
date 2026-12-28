@@ -285,16 +285,11 @@ function acceptedSessionName(raw: string): string | null {
   return name;
 }
 
-export function createVaultFile(
-  vaultId: string,
-  parentPath: string,
-  baseName: string,
-): string | null {
-  const base = acceptedSessionName(baseName);
-  if (!base) return null;
+/** A new empty file, its name made portable, as core's `fs_create_file`. */
+export function createVaultFile(vaultId: string, parentPath: string, baseName: string): string {
   const session = ensureSession(vaultId);
   const names = siblingNames(session.tree, parentPath);
-  const name = uniqueName(names, base, parentPath);
+  const name = uniqueName(names, portableName(baseName), parentPath);
   session.tree = addChild(session.tree, parentPath, { name, type: "file" });
   const path = joinPath(parentPath, name);
   session.contents[path] = "";
@@ -384,16 +379,11 @@ export async function importVaultFileFromBytes(
   return importVaultFile(vaultId, parentPath, fileName, contentFromMockBytes(fileName, bytes));
 }
 
-export function createVaultFolder(
-  vaultId: string,
-  parentPath: string,
-  baseName: string,
-): string | null {
-  const base = acceptedSessionName(baseName);
-  if (!base) return null;
+/** A new folder, its name made portable, as core's `fs_create_folder`. */
+export function createVaultFolder(vaultId: string, parentPath: string, baseName: string): string {
   const session = ensureSession(vaultId);
   const names = siblingNames(session.tree, parentPath);
-  const name = uniqueFolderName(names, base, parentPath);
+  const name = uniqueFolderName(names, portableName(baseName), parentPath);
   session.tree = addChild(session.tree, parentPath, { name, type: "folder", children: [] });
   bump(session);
   return joinPath(parentPath, name);
