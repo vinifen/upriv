@@ -18,6 +18,7 @@
 | Rust | **1.94.0** (`rust-toolchain.toml`) | `rustup` installs this channel in `dev/` |
 | `workspace.package.rust-version` | **1.94.0** (`Cargo.toml`) | MSRV field — keep aligned with toolchain |
 | glibc floor (Linux packages) | **2.28** | Debian 10, Ubuntu 20.04, RHEL 8, and later. `npm run daemon:build:linux` (`scripts/build-linux-daemon.sh`, run by `electron:build`) links `upriv-daemon` and `libupriv_fuse.so` against it and stops when either needs a newer glibc; the `.deb` depends on `libc6 (>= 2.28)` |
+| Oldest Windows | **10** (64-bit) | Set by Electron 45 and by Rust 1.94's `x86_64-pc-windows-msvc` target; neither runs on Windows 7, 8, or 8.1 |
 | zig | **0.17.1** | Linux release build only: the linker of `cargo-zigbuild`. From ziglang.org, its minisign signature checked; the script refuses another version |
 | `cargo-zigbuild` | **0.24.1** | Linux release build only: `cargo install --locked cargo-zigbuild@0.24.1`; the script refuses another version |
 | `cargo-ndk` | **4.1.2** | Android FFI build only (`scripts/build-android-ffi.sh`, `libupriv_ffi.so` for each Android ABI): `cargo install --locked cargo-ndk@4.1.2` |

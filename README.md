@@ -10,6 +10,7 @@
 | **Version** | `0.1.0-beta.1` ([`VERSION`](VERSION)) |
 | **Desktop** | Electron + React + Rust daemon |
 | **Mobile** | Expo / React Native + UniFFI (`upriv-ffi`) |
+| **Runs on** | Windows 10 or newer (64-bit) · Linux with glibc 2.28 or newer (Debian 10, Ubuntu 20.04, RHEL 8, and later) · Android 9 or newer |
 | **UI languages** | English · Português (Brasil) · Español |
 
 > **Today:** greenfield. One store format (`format_version` 1). Data folder setup, settings, per-device folder lists, vault list, create, groups, open/close, the in-app file manager, unlocked folders (Linux FUSE, Windows WinFsp, installed when they are turned on), zip and `.7z` import/export, and backups talk to live `upriv-core`. Password change and Unlock effort change are live on a closed vault.

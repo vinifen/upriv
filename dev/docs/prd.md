@@ -393,6 +393,8 @@ The installed packages (`.deb`, Windows setup) keep the data folder in the user-
 
 The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8, and later). The `.deb` keeps Chromium's sandbox everywhere. The AppImage keeps it where the system lets a user create user namespaces; on Ubuntu 23.10 and later (24.04 LTS included), whose AppArmor blocks them, the AppImage runs without Chromium's sandbox, so the `.deb` is the package to install there.
 
+The Windows packages run on Windows 10 and newer, 64-bit. Windows 7, 8, and 8.1 cannot start them: Electron and Rust both need Windows 10.
+
 ### 3.6 Android — specific requirements
 
 | ID | Requirement | Priority |
