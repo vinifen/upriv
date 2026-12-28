@@ -1262,7 +1262,7 @@ export function VaultListScreen() {
               <DropdownMenu
                 label={t("action.settings")}
                 align="right"
-                minWidth={220}
+                minWidth={256}
                 trigger={
                   <IconButton
                     label={t("action.settings")}

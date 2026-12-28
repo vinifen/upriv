@@ -16,10 +16,16 @@ describe("formatIsoDate", () => {
     const iso = "2026-05-28T12:00:00.000Z";
     for (const locale of ["en", "pt-BR", "es", "en"]) {
       const expected = new Intl.DateTimeFormat(locale, {
-        dateStyle: "medium",
+        dateStyle: locale === "pt-BR" ? "short" : "medium",
         timeStyle: "short",
       }).format(new Date(iso));
       expect(formatIsoDate(iso, locale)).toBe(expected);
+    }
+  });
+
+  it("stays short enough for a vault's row on a phone, in every locale", () => {
+    for (const locale of ["en", "pt-BR", "es"]) {
+      expect(formatIsoDate("2026-12-28T22:58:00.000Z", locale).length).toBeLessThanOrEqual(22);
     }
   });
 });

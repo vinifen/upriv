@@ -74,8 +74,7 @@ export function MenuRow({
               includeFontPadding: false,
             },
           ]}
-          numberOfLines={1}
-          ellipsizeMode="tail"
+          numberOfLines={2}
         >
           {label}
         </Text>
