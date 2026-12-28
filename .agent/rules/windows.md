@@ -13,6 +13,10 @@ What a window does when its work ends, when the phone's keyboard and a file pick
 7. **Places to work in stay open:** Backups, Logs, Unclaimed data, and the Data folder window while folders marked for deletion are being deleted, since their progress shows only there.
 8. A toast lasts 5 s, and 8 s when it has more than one sentence. On a phone the window closes first, then the toast shows.
 
+## What opens inside a window
+
+A panel that opens inside a window (a confirmation, a row's editor) scrolls into sight, however long the list above it is: `useRevealWhen` on desktop, `RevealedView` on a phone.
+
 ## When the phone's keyboard opens
 
 1. **It opens when typing is the next step:** what the person just opened starts with an empty field to type in, or is a rename.

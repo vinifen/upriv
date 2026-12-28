@@ -54,6 +54,7 @@ import {
   Toast,
   type DropdownMenuItem,
 } from "@/components/ui";
+import { RevealedView } from "@/components/ui/RevealScrollView";
 import { SettingsAccordionSection, ThemedInput } from "@/components/settings";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { Icon } from "@/components/icons";
@@ -738,7 +739,7 @@ export function VaultBackupsModal({
       )}
 
       {deleteTargets !== null ? (
-        <View style={[styles.confirmCard, { backgroundColor: colors.surfaceContainer }]}>
+        <RevealedView style={[styles.confirmCard, { backgroundColor: colors.surfaceContainer }]}>
           <Text style={typography.bodyMuted}>
             {deleteCount === 1
               ? t("modal.backup.delete_list_one", { name: unbrokenName(deleteTargets[0]) })
@@ -774,7 +775,7 @@ export function VaultBackupsModal({
               onPress={handleConfirmDelete}
             />
           </ModalFooterActions>
-        </View>
+        </RevealedView>
       ) : null}
       {/* A native modal of its own, shown above this window. */}
       <DeleteNowModal
@@ -1458,7 +1459,7 @@ function BackupRow({
       </View>
       {reveal.toast}
       {renameOpen ? (
-        <View style={styles.rowPanel}>
+        <RevealedView style={styles.rowPanel}>
           <BackupRenameEditor
             initial={entry.name}
             room={entry.nameRoom}
@@ -1466,9 +1467,9 @@ function BackupRow({
             onSave={onRename}
             onCancel={onRenameCancel}
           />
-        </View>
+        </RevealedView>
       ) : null}
-      {panel ? <View style={styles.rowPanel}>{panel}</View> : null}
+      {panel ? <RevealedView style={styles.rowPanel}>{panel}</RevealedView> : null}
     </View>
   );
 }
