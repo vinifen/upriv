@@ -1104,16 +1104,25 @@ pub(crate) fn forget_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
 /// Carry the entry of the vault `from` over to `to`, the id its folder took:
 /// how its last session ended, its mount, and the readable files it left. The
 /// readable files on record under `to`, of a vault that is gone from the data
-/// folder, stay on record there too. After an error both entries are as they
-/// were.
-pub(crate) fn move_vault_records(root: &DataFolder, from: &str, to: &str) -> Result<()> {
+/// folder, stay on record there too. Returns what an undo needs, `None` when
+/// `from` had no entry. After an error both entries are as they were.
+pub(crate) fn move_vault_records(
+    root: &DataFolder,
+    from: &str,
+    to: &str,
+) -> Result<Option<MovedRecords>> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         let prior = state.clone();
         let Some(mut entry) = state.vaults.remove(from) else {
-            return Ok(());
+            return Ok(None);
         };
-        if let Some(there) = state.vaults.remove(to) {
+        let there = state.vaults.remove(to);
+        let moved = MovedRecords([
+            (from.to_string(), Some(entry.clone())),
+            (to.to_string(), there.clone()),
+        ]);
+        if let Some(there) = there {
             entry.plain.extend(there.plain);
             entry.unreadable_plain.extend(there.unreadable_plain);
         }
@@ -1121,8 +1130,27 @@ pub(crate) fn move_vault_records(root: &DataFolder, from: &str, to: &str) -> Res
         save_runtime_state(root, &state).inspect_err(|_| {
             // A write whose flush failed is in place: the entries go back.
             let _ = save_runtime_state(root, &prior);
-        })
+        })?;
+        Ok(Some(moved))
     })
+}
+
+/// The entries of the two ids of a [`move_vault_records`], as they were.
+pub(crate) struct MovedRecords([(String, Option<RuntimeVaultEntry>); 2]);
+
+impl MovedRecords {
+    pub(crate) fn undo(self, root: &DataFolder) -> Result<()> {
+        with_state_lock(|| {
+            let mut state = load_runtime_state_locked(root)?;
+            for (id, entry) in self.0 {
+                match entry {
+                    Some(entry) => state.vaults.insert(id, entry),
+                    None => state.vaults.remove(&id),
+                };
+            }
+            save_runtime_state(root, &state)
+        })
+    }
 }
 
 /// True when this process holds the session or a live lock still owns the vault.

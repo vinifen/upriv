@@ -313,7 +313,7 @@ fn follow_id(root: &DataFolder, dir: &Path, from: &str, to: &str) {
         persistence,
         remap_grouped_vault_id(root, from, to),
         super::rename::patch_last_opened(root, from, to).map(|_| ()),
-        crate::runtime_state::move_vault_records(root, from, to),
+        crate::runtime_state::move_vault_records(root, from, to).map(|_| ()),
         follow_backups(root, dir, from, to),
     ];
     crate::folder_list::session::vault_renamed(root.root(), from, to);

@@ -59,7 +59,7 @@ pub(crate) struct ClosedStore {
     /// no file was found missing for the first time: only then are released
     /// blobs taken out.
     pub settled: bool,
-    /// How many blobs [`Self::settle`] put back from another folder of `data/`.
+    /// How many blobs [`Self::settle`] put back from another shard folder of `data/`.
     pub blobs_returned: usize,
     /// The store as the unlock found it: nothing is written once another
     /// folder is at its path.

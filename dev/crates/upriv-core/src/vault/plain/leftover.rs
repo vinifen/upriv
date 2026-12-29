@@ -885,20 +885,24 @@ fn wipe_folder_inner(
         wiped: swept.removed,
         kept: swept.kept.len() as u32,
     };
-    if wipe.kept == 0 {
-        take_out(folder, marker)?;
-        if marker.made_folder {
-            if touch_state {
-                release_container_of(root, folder);
-            } else if let Some(container) = folder.parent() {
-                if crate::folder_list::names_folder(container, UNLOCKED_CONTAINER) {
-                    remove_if_only_id(container, IdFile::Unlocked);
-                }
+    let taken_out = if wipe.kept == 0 {
+        take_out(folder, marker)
+    } else {
+        Ok(())
+    };
+    if wipe.kept == 0 && taken_out.is_ok() && marker.made_folder {
+        if touch_state {
+            release_container_of(root, folder);
+        } else if let Some(container) = folder.parent() {
+            if crate::folder_list::names_folder(container, UNLOCKED_CONTAINER) {
+                remove_if_only_id(container, IdFile::Unlocked);
             }
         }
     }
+    // Also when the empty folder stays: its marker may be gone, and nothing
+    // would come back for them.
     residue::purge_after_close(folder, previews);
-    Ok(wipe)
+    taken_out.map(|()| wipe)
 }
 
 fn wipe_folder(root: &DataFolder, folder: &Path, marker: &Marker, job: &Job) -> Result<PlainWipe> {

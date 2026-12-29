@@ -137,6 +137,8 @@ fn ensure_worker(schedule: &mut Schedule) -> bool {
         .spawn(worker_loop);
     if spawned.is_err() {
         schedule.worker_alive = false;
+        // Nothing runs that a quit could wait for.
+        schedule.working = None;
         return true;
     }
     false
@@ -262,8 +264,8 @@ impl Schedule {
         }
         if !self.pending.iter().any(|queued| queued == &path) {
             self.pending.push_back(path);
-            self.working.get_or_insert_with(TraceCleanup::begin);
         }
+        self.working.get_or_insert_with(TraceCleanup::begin);
         stuck
     }
 

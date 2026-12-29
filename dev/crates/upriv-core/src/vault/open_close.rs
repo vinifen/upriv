@@ -138,7 +138,7 @@ pub struct VaultOpened {
     /// its `[importing]` mark is gone, and it is a vault like any other.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub import_kept: bool,
-    /// Files of the store found in another folder of its `data/` and put back
+    /// Files of the store found in another shard folder of its `data/` and put back
     /// in their place: another program moved them.
     pub blobs_returned: usize,
     /// A plain-text vault's destination folder was not yet approved inside the

@@ -38,8 +38,8 @@ use crate::logging::{log_event, LogLevel};
 use crate::renames::Renames;
 use crate::session::{with_open_session, OpenSession};
 use crate::store::{
-    child_logical_path, is_reserved_logical, parent_logical, ChunkVersion, RetiredFileChunks,
-    VaultIndex, LOGICAL_NAME_MAX,
+    child_logical_path, is_reserved_logical, parent_logical, ChunkVersion, VaultIndex,
+    LOGICAL_NAME_MAX,
 };
 use crate::vault::fs::{
     read_store_range, seal_reader, seal_staged_sync, stage_delete, stage_mkdir, stage_move,
@@ -791,7 +791,6 @@ struct Pass<'a> {
     cancel: &'a AtomicBool,
     report: PlainSyncReport,
     landing: Landing,
-    retired: Vec<RetiredFileChunks>,
     staged: usize,
     /// Paths other apps changed or removed during this pass.
     touched: Vec<String>,
@@ -906,10 +905,9 @@ impl Pass<'_> {
         if !force && self.staged < IMPORT_WAVE {
             return Ok(());
         }
-        let retired = std::mem::take(&mut self.retired);
         self.with_plain(|session| {
             if session.dirty {
-                seal_staged_sync(session, &retired)?;
+                seal_staged_sync(session)?;
             }
             Ok(())
         })?;
@@ -1050,7 +1048,6 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
         cancel,
         report,
         landing: Landing::default(),
-        retired: Vec::new(),
         staged: 0,
         touched: Vec::new(),
         added: 0,
@@ -1498,9 +1495,9 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
             || index.find(&import.path).is_some_and(|node| node.is_dir())
             || !parents_are_dirs(index, &import.path)
         {
-            return Ok(None);
+            return Ok(false);
         }
-        let retired = stage_sealed(session, &import.path, sealed)?;
+        stage_sealed(session, &import.path, sealed)?;
         let node = node_stamp_at(&session.index, &import.path)
             .ok_or_else(|| UprivError::VaultPathNotFound(import.path.clone()))?;
         let plain = plain_mut(session);
@@ -1516,13 +1513,12 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
         } else {
             plain.emptied.remove(&import.path);
         }
-        Ok(Some(retired))
+        Ok(true)
     })?;
-    let Some(retired) = saved else {
+    if !saved {
         pass.report.retry += 1;
         return Ok(false);
-    };
-    pass.retired.extend(retired);
+    }
     pass.staged += 1;
     pass.report.saved += 1;
     pass.touched.push(import.path.clone());
@@ -1781,14 +1777,13 @@ fn delete_in_store(
         pass.report.retry += files.len() as u32;
         return Ok(());
     }
-    let (removed, retired) = pass.with_plain(|session| {
+    let removed = pass.with_plain(|session| {
         let mut removed = Vec::new();
-        let mut retired = Vec::new();
         for (path, node) in files {
             if node_stamp_at(&session.index, path) != Some(*node) {
                 continue;
             }
-            retired.extend(stage_delete(session, path)?);
+            stage_delete(session, path)?;
             plain_mut(session).synced.remove(path);
             removed.push(path.clone());
         }
@@ -1806,12 +1801,11 @@ fn delete_in_store(
             }
             plain_mut(session).synced.remove(dir);
         }
-        Ok((removed, retired))
+        Ok(removed)
     })?;
     pass.report.saved += removed.len() as u32;
     pass.removed += removed.len() as u32;
     pass.touched.extend(removed);
-    pass.retired.extend(retired);
     pass.staged += 1;
     pass.seal(true)
 }

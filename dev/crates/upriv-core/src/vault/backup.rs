@@ -2493,9 +2493,10 @@ fn keep_lost_data(vault_dir: &Path, vault_id: &str, folder: &str, keep: &[KeepLo
             .flatten()
             .ok_or_else(|| UprivError::VaultPathNotFound(one.name.clone()))
             .and_then(|meta| pin_into_saves(vault_dir, vault_id, folder, &one.zip, &meta));
+        // Also for one that did not move, or may not have: the bytes changed.
+        changed.extend(one.lost.changed.iter().cloned());
         let event = if moved.is_ok() {
             kept += 1;
-            changed.extend(one.lost.changed.iter().cloned());
             "backup_kept_lost_data"
         } else {
             "backup_keep_failed"
@@ -3828,10 +3829,12 @@ pub(super) fn set_aside_name(name: &str) -> String {
 /// (`.partial`) too, and put the new names on the drive. A zip half
 /// overwritten reads as no backup, and under that name the Continue of a
 /// delete cut short still takes it. One that cannot be renamed, since that
-/// name is taken or too long, keeps its own.
+/// name is taken or too long, keeps its own. When the drive does not take the
+/// new names, each zip gets its own back.
 fn set_zips_aside(targets: &mut Vec<PathBuf>) -> Result<()> {
     let mut renames = Renames::default();
-    for target in targets.iter_mut() {
+    let mut own_names = Vec::new();
+    for (at, target) in targets.iter_mut().enumerate() {
         let Some(name) = target.file_name().and_then(OsStr::to_str) else {
             continue;
         };
@@ -3841,12 +3844,21 @@ fn set_zips_aside(targets: &mut Vec<PathBuf>) -> Result<()> {
         let zip = name.strip_suffix(".partial").unwrap_or(name);
         let aside = target.with_file_name(set_aside_name(zip));
         if renames.rename(target, &aside).is_ok() {
-            *target = aside;
+            own_names.push((at, std::mem::replace(target, aside)));
         }
+    }
+    if let Err(error) = renames.flush() {
+        for (at, own) in own_names {
+            if renames.rename(&targets[at], &own).is_ok() {
+                targets[at] = own;
+            }
+        }
+        let _ = renames.flush();
+        return Err(error);
     }
     // A place that waited for a zip set aside now names it twice.
     targets.dedup();
-    renames.flush()
+    Ok(())
 }
 
 /// Export backups of this vault into `dest_dir` as the job `job_id`. Each
@@ -8141,6 +8153,72 @@ mode = "encrypted"
         let vault = root.vault_dir("notes").unwrap();
         let saved = load_vault_persistence(&vault).unwrap().unwrap();
         assert_eq!(saved.backups_written[0].folder, "f1");
+    }
+
+    /// The zip is where its record says, whichever write of the move failed.
+    #[cfg(unix)]
+    #[test]
+    fn a_backup_whose_record_could_not_follow_is_where_the_record_says() {
+        use std::os::unix::fs::PermissionsExt;
+        for record_in_place in [false, true] {
+            let drive = tempfile::tempdir().unwrap();
+            let (_tmp, root) = vault_with_rows(&[], 5);
+            let vault = root.vault_dir("notes").unwrap();
+            let first = close_backup(&root);
+            app_backup_row(&root, drive.path());
+            let target = drive.path().join("upriv-backups").join("notes");
+            let move_all =
+                |keys: &[String]| move_backups(&root, "notes", keys, &target, &test_job_id());
+            // The first one makes the folders there: the second writes nothing
+            // but its record.
+            move_all(&[list_backups(&root, "notes").unwrap().remove(0).key]).unwrap();
+            use_always(&root, DEFAULT_PATH);
+            lock_with(&root, b"second");
+            let second = list_backups(&root, "notes")
+                .unwrap()
+                .into_iter()
+                .find(|entry| entry.file_name != first.path.file_name().unwrap().to_str().unwrap())
+                .unwrap();
+            let allow = |mode| {
+                std::fs::set_permissions(&vault, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            if record_in_place {
+                crate::paths::fail_folder_flushes(1);
+            } else {
+                allow(0o500);
+            }
+            let moved = move_all(std::slice::from_ref(&second.key));
+            allow(0o700);
+            assert!(moved.is_err());
+            let there = zips_dir(&target, false).join(&second.file_name);
+            assert_eq!(second.path.host_exists(), !record_in_place);
+            assert_eq!(there.host_exists(), record_in_place);
+            let saved = load_vault_persistence(&vault).unwrap().unwrap();
+            let record = saved
+                .backups_written
+                .iter()
+                .find(|zip| zip.name == second.file_name)
+                .unwrap();
+            assert_eq!(record.folder == "f1", record_in_place);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zips_whose_new_names_the_drive_did_not_take_get_their_own_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let zips = ["a.zip", "b.zip"].map(|name| dir.path().join(name));
+        for zip in &zips {
+            std::fs::write(zip, b"zip").unwrap();
+        }
+        let mut targets = zips.to_vec();
+        crate::paths::fail_next_name_flush_of(dir.path());
+        assert!(set_zips_aside(&mut targets).is_err());
+        assert_eq!(targets, zips);
+        assert!(zips.iter().all(|zip| zip.is_file()));
+        set_zips_aside(&mut targets).unwrap();
+        assert!(zips.iter().all(|zip| !zip.exists()));
+        assert!(targets.iter().all(|zip| zip.is_file()));
     }
 
     /// What a crash between the rename and the record leaves: the zip stays

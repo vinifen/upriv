@@ -2573,12 +2573,13 @@ pub(super) fn seal_reader(
 }
 
 /// Name `sealed` at `path`, replacing a file there. The replaced blob is
-/// returned, for [`seal_staged_sync`] to list as released.
+/// listed as released, for whichever seal comes next: one of the file manager
+/// can come before the sync's own.
 pub(super) fn stage_sealed(
     session: &mut OpenSession,
     path: &str,
     mut sealed: SealedFile,
-) -> Result<Option<RetiredFileChunks>> {
+) -> Result<()> {
     let (size, chunks, mutation, sha256, filler_at) = match sealed.prepared.as_mut() {
         Some(prepared) => (
             prepared.size,
@@ -2613,8 +2614,9 @@ pub(super) fn stage_sealed(
     ) {
         Ok(retired) => {
             session.staged_blobs.add(&mutation);
+            session.index.list_released(released(retired));
             session.dirty = true;
-            Ok(retired)
+            Ok(())
         }
         Err(error) => {
             mutation.discard_created();
@@ -2630,15 +2632,12 @@ pub(super) fn stage_mkdir(session: &mut OpenSession, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Drop `path` (and anything under it). Returns its blobs, for
-/// [`seal_staged_sync`] to list as released.
-pub(super) fn stage_delete(
-    session: &mut OpenSession,
-    path: &str,
-) -> Result<Vec<RetiredFileChunks>> {
+/// Drop `path` (and anything under it), its blobs listed as released.
+pub(super) fn stage_delete(session: &mut OpenSession, path: &str) -> Result<()> {
     let retired = delete_logical_path(&mut session.index, path)?;
+    session.index.list_released(released(retired));
     session.dirty = true;
-    Ok(retired)
+    Ok(())
 }
 
 /// Drop one folder that holds nothing.
@@ -2656,17 +2655,10 @@ pub(super) fn stage_move(session: &mut OpenSession, from: &str, to: &str) -> Res
     Ok(())
 }
 
-/// Seal every staged change, with the blobs no index names any more listed as
-/// released. They stay listed when the seal fails: the tree in RAM keeps the
-/// change, so the next seal is the one that drops them. The folder is not
-/// poked: these changes came from it.
-pub(super) fn seal_staged_sync(
-    session: &mut OpenSession,
-    retired: &[RetiredFileChunks],
-) -> Result<()> {
-    session
-        .index
-        .list_released(released(retired.iter().cloned()));
+/// Seal every staged change. The blobs it drops stay listed as released when
+/// the seal fails: the tree in RAM keeps the change, so the next seal is the
+/// one that drops them. The folder is not poked: these changes came from it.
+pub(super) fn seal_staged_sync(session: &mut OpenSession) -> Result<()> {
     seal_index(session, &Job::untracked())?;
     Ok(())
 }
@@ -2789,6 +2781,8 @@ pub fn fs_unclaimed_put_back(
 ) -> Result<(Vec<String>, u64)> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
+        // What the mounted folder took is in the tree the undo goes back to.
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let put_back = match put_back_unclaimed(&store_dir(session), &mut session.index, names) {
@@ -6210,6 +6204,51 @@ mode = "encrypted"
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(fs_read_file(&root, "notes", "/b.txt").unwrap(), b"second");
         assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// A write the mounted folder took waits in RAM: the undo keeps it.
+    #[cfg(unix)]
+    #[test]
+    fn a_put_back_that_fails_keeps_the_writes_before_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, root) = open_notes();
+        lose_the_last_index(&root);
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let name = fs_unclaimed_list(&root, "notes").unwrap()[0].name.clone();
+        fs_create_named_file(&root, "notes", "/", "c.txt").unwrap();
+        fs_write_range(&root, "notes", "/c.txt", 0, b"waiting").unwrap();
+
+        let index = root.vault_dir("notes").unwrap().join("store/index");
+        let allow = |mode| {
+            std::fs::set_permissions(&index, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o500);
+        assert!(fs_unclaimed_put_back(&root, "notes", std::slice::from_ref(&name)).is_err());
+        allow(0o700);
+        assert_eq!(fs_unclaimed_list(&root, "notes").unwrap()[0].name, name);
+        assert_eq!(fs_read_file(&root, "notes", "/c.txt").unwrap(), b"waiting");
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(fs_read_file(&root, "notes", "/c.txt").unwrap(), b"waiting");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// The sync of a plain-text folder stages a delete, and a save of the file
+    /// manager seals first.
+    #[test]
+    fn a_staged_delete_another_seal_takes_leaves_nothing_unclaimed() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/gone.txt", b"gone").unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        with_open_session(&dir, |session| stage_delete(session, "gone.txt")).unwrap();
+        fs_write_file(&root, "notes", "/kept.txt", b"kept").unwrap();
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+        assert!(fs_read_file(&root, "notes", "/gone.txt").is_err());
         close_vault(&root, "notes").unwrap();
     }
 

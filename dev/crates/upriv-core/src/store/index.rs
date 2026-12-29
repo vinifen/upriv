@@ -1586,6 +1586,22 @@ pub(crate) fn save_sealed_index(
     index: &mut VaultIndex,
     previous: PreviousCopies,
 ) -> Result<(Vec<u8>, Sealed)> {
+    let (sealed, unflushed) = write_sealed_index(anchor, keys, index, previous)?;
+    let sealed_as = match unflushed {
+        None => Sealed::Flushed,
+        Some(_) => Sealed::Unflushed,
+    };
+    Ok((sealed, sealed_as))
+}
+
+/// [`save_sealed_index`], with the first error that left the save
+/// [`Sealed::Unflushed`].
+fn write_sealed_index(
+    anchor: &StoreAnchor,
+    keys: &Keyring,
+    index: &mut VaultIndex,
+    previous: PreviousCopies,
+) -> Result<(Vec<u8>, Option<UprivError>)> {
     let store_dir = anchor.store();
     anchor.ensure_index()?;
     crate::host_fs::ensure_dir_private(&store_dir.join(INDEX_DIR_NAME))?;
@@ -1605,22 +1621,24 @@ pub(crate) fn save_sealed_index(
         .and_then(|()| previous.write(&index_copy_path(store_dir), &sealed));
     let mut replaced = Vec::new();
     let mut unflushed = 0;
-    let mut both_written = true;
+    let mut failed = None;
     for written in [primary, copy] {
         match written {
             Ok(old) => replaced.extend(old.into_iter().map(|one| (one, INDEX_FILE_PART))),
             // Both live in one folder: once its flush failed for the primary,
             // a later flush that succeeds proves nothing.
-            Err(paths::AtomicWriteError::Unflushed(_)) => unflushed += 1,
+            Err(paths::AtomicWriteError::Unflushed(error)) => {
+                unflushed += 1;
+                failed.get_or_insert(error);
+            }
             // The next seal, or the next unlock, writes the copy.
-            Err(paths::AtomicWriteError::NotWritten(_)) => both_written = false,
+            Err(paths::AtomicWriteError::NotWritten(error)) => {
+                failed.get_or_insert(error);
+            }
         }
     }
     previous.settle(store_dir, replaced, unflushed);
-    if unflushed == 0 && both_written {
-        return Ok((sealed, Sealed::Flushed));
-    }
-    Ok((sealed, Sealed::Unflushed))
+    Ok((sealed, failed))
 }
 
 /// [`save_sealed_index`] for a store being made: an index that may not
@@ -1630,16 +1648,10 @@ pub(crate) fn save_new_sealed_index(
     keys: &Keyring,
     index: &mut VaultIndex,
 ) -> Result<Vec<u8>> {
-    match save_sealed_index(
-        &StoreAnchor::open(store_dir),
-        keys,
-        index,
-        PreviousCopies::Keep,
-    )? {
-        (sealed, Sealed::Flushed) => Ok(sealed),
-        (_, Sealed::Unflushed) => {
-            Err(std::io::Error::other("the index folder could not be flushed").into())
-        }
+    let anchor = StoreAnchor::open(store_dir);
+    match write_sealed_index(&anchor, keys, index, PreviousCopies::Keep)? {
+        (sealed, None) => Ok(sealed),
+        (_, Some(error)) => Err(error),
     }
 }
 

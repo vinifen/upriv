@@ -6,7 +6,7 @@
 //! - a file whose blob is gone is marked [`FileProblem::Missing`], and loses
 //!   the mark once the blob is back. A blob is there only as a regular file at
 //!   its own path, where every read looks for it ([`in_its_place`]);
-//! - a blob found in another folder of `data/`, or right in `data/`, where
+//! - a blob found in another shard folder of `data/`, or right in `data/`, where
 //!   another program put it, goes back to its own place when that place is empty and its first
 //!   chunk opens as its file's ([`blobs_to_return`]). Any other one is unnamed,
 //!   as below. Nothing moves while its own folder cannot be listed;
@@ -89,7 +89,7 @@ pub(crate) struct SettledBlobs {
     /// The unclaimed records, the released list, or the pass changed: the
     /// caller seals them at once.
     pub(crate) seal: bool,
-    /// Blobs put back in their own place from another folder of `data/`.
+    /// Blobs put back in their own place from another shard folder of `data/`.
     pub(crate) returned: usize,
 }
 

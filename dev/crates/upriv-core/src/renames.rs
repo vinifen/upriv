@@ -189,12 +189,14 @@ pub(crate) fn flush_moved_file(path: &Path, patience: &mut Patience) -> Result<(
 /// What was just renamed to `path`, open for the flush it still needs: a file
 /// on Windows and in a storage-access folder, and a file or folder on FAT or
 /// exFAT. `None` where the flush of the folder that names it is enough, and
-/// for a folder of Windows, whose rename waits for the drive itself.
+/// for a folder of Windows and a file marked read-only there, which opens for
+/// no flush: their rename waits for the drive itself.
 fn open_moved(path: &Path, patience: &mut Patience) -> io::Result<Option<File>> {
     let kind = host_fs::entry_kind(path)?;
     if cfg!(windows) || host_fs::is_bridge_path(path) {
         // Neither flushes a file open for reading only.
         return match kind {
+            EntryKind::File if is_marked_read_only(path) => Ok(None),
             EntryKind::File => patience
                 .wait(|| open_nofollow(path, NofollowMode::ReadWrite))
                 .map(Some),
@@ -223,6 +225,13 @@ fn open_moved(path: &Path, patience: &mut Patience) -> io::Result<Option<File>> 
     }
     #[cfg(not(target_os = "linux"))]
     Ok(None)
+}
+
+/// The mark a person gives a backup so nothing changes it.
+fn is_marked_read_only(path: &Path) -> bool {
+    cfg!(windows)
+        && std::fs::symlink_metadata(host_fs::exact_path(path))
+            .is_ok_and(|meta| meta.permissions().readonly())
 }
 
 #[cfg(test)]
@@ -374,17 +383,19 @@ mod tests {
         drop(held);
         rename_durable(&at("a"), &at("free")).unwrap();
 
-        // A read-only file refuses for good, whoever holds it.
+        // A file marked read-only is renamed, and refuses to be replaced for
+        // good, whoever holds it.
         let mut read_only = std::fs::metadata(at("free")).unwrap().permissions();
         read_only.set_readonly(true);
         std::fs::set_permissions(at("free"), read_only.clone()).unwrap();
-        let error = Renames::default().replace(&at("b"), &at("free"));
+        rename_durable(&at("free"), &at("kept")).unwrap();
+        let error = Renames::default().replace(&at("b"), &at("kept"));
         assert!(!matches!(
             refused(error.unwrap_err()),
             UprivError::FileInUse
         ));
         #[allow(clippy::permissions_set_readonly_false)]
         read_only.set_readonly(false);
-        std::fs::set_permissions(at("free"), read_only).unwrap();
+        std::fs::set_permissions(at("kept"), read_only).unwrap();
     }
 }

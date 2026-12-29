@@ -235,9 +235,11 @@ pub(super) fn begin_move<'a>(
 /// Move the backup `src` into `out`, a zips folder of `place`, by a rename
 /// alone, and have its record follow. `false` when the system refuses it, as
 /// it does between two drives: nothing moved. No record says so before the
-/// rename, since what a record of an unfinished zip names is removed: a crash
-/// in between leaves the zip in its new folder, listed there and rotated by
-/// nothing.
+/// rename, since what a record of an unfinished zip names is removed. When the
+/// record cannot follow, the zip goes back; one that follows but may not be on
+/// the disk keeps it there. A crash in between leaves it in its
+/// new folder, rotated by nothing, and listed once that folder is in use or
+/// holds another zip on record.
 fn rename_there(
     vault: &Path,
     id: &str,
@@ -270,9 +272,12 @@ fn rename_there(
     // The record names the zip where it is, on the disk by that name or not.
     let flushed = renames.flush();
     let source_dir = backups_of(src).expect("a located backup is in a backup folder");
-    update_vault_persistence(vault, id, |saved| {
+    let mut reference = String::new();
+    let followed = update_vault_persistence(vault, id, |saved| {
         let recorded = find_record(saved, vault, key, source_dir, written_at);
         let folder = place.reference(saved, vault, id);
+        reference.clone_from(&folder);
+        let name = name.clone();
         match recorded {
             Some(at) => {
                 let zip = &mut saved.backups_written[at];
@@ -288,7 +293,19 @@ fn rename_there(
             }),
         }
         saved.drop_empty_folders();
-    })?;
+    });
+    if let Err(error) = followed {
+        let is_named_there = load_vault_persistence(vault).is_ok_and(|saved| {
+            saved.is_some_and(|saved| {
+                let mut zips = saved.backups_written.iter();
+                zips.any(|zip| zip.name == name && zip.folder == reference)
+            })
+        });
+        if !is_named_there && renames.rename(&out.join(&name), src).is_ok() {
+            let _ = renames.flush();
+        }
+        return Err(error);
+    }
     flushed.map(|()| true)
 }
 

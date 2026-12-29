@@ -73,6 +73,10 @@ struct OwnLock {
     held: Weak<HeldLock>,
     /// Taken by [`acquire_vault_lock`].
     live: bool,
+    /// The path still named the locked file once the lock was taken. Until
+    /// then the file may be one its last holder removed, a lock no other
+    /// process sees, and nothing shares it.
+    settled: bool,
 }
 
 fn own_lock(path: &Path) -> Option<OwnLock> {
@@ -135,7 +139,7 @@ fn take_lock(path: PathBuf, live: bool) -> Result<VaultLock> {
     };
     loop {
         // Asked each time: work beside this one may be taking it now.
-        let shared = own_lock(&path).filter(|_| !live);
+        let shared = own_lock(&path).filter(|own| !live && own.settled);
         if let Some(held) = shared.and_then(|own| own.held.upgrade()) {
             return Ok(VaultLock(held));
         }
@@ -163,6 +167,7 @@ fn take_lock(path: PathBuf, live: bool) -> Result<VaultLock> {
             OwnLock {
                 held: Arc::downgrade(&held),
                 live,
+                settled: false,
             },
         );
         match identity_of_path(&path) {
@@ -173,6 +178,9 @@ fn take_lock(path: PathBuf, live: bool) -> Result<VaultLock> {
                 again(UprivError::VaultOpenElsewhere(path.clone()))?;
                 continue;
             }
+        }
+        if let Some(own) = lock_table(&OWN).get_mut(&path) {
+            own.settled = true;
         }
         // The exclusive flock is ours, so the previous holder is gone. Rewrite
         // the body even when it names another device (a copied data folder, a

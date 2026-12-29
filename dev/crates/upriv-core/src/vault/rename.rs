@@ -12,7 +12,7 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, DataFolder};
 use crate::renames::{rename_durable, RenameError};
-use crate::runtime_state::{hold_vault, move_vault_records};
+use crate::runtime_state::{hold_vault, move_vault_records, MovedRecords};
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_dir_locks, with_vault_registry_lock,
@@ -142,7 +142,8 @@ struct RenameRollback<'a> {
     /// The backups that went from `upriv-backups/<old>` to
     /// `upriv-backups/<new>`.
     backups: Option<MovedBackups>,
-    records_moved: bool,
+    /// What `state.json` held under the two ids.
+    records: Option<MovedRecords>,
     groups_remapped: bool,
     last_opened_patched: bool,
 }
@@ -158,7 +159,7 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
         prior_config,
         prior_persistence,
         backups,
-        records_moved,
+        records,
         groups_remapped,
         last_opened_patched,
     } = ctx;
@@ -173,10 +174,8 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
             errors.push(format!("groups: {error}"));
         }
     }
-    if records_moved {
-        if let Err(error) = move_vault_records(root, new_id, old_id) {
-            errors.push(format!("records: {error}"));
-        }
+    if let Some(Err(error)) = records.map(|moved| moved.undo(root)) {
+        errors.push(format!("records: {error}"));
     }
     if let Some(Err(error)) = backups.map(MovedBackups::undo) {
         errors.push(format!("backups: {error}"));
@@ -287,7 +286,7 @@ pub fn rename_vault(
             };
 
             let mut backups = None;
-            let mut records_moved = false;
+            let mut records = None;
             let mut groups_remapped = false;
             let mut last_opened_patched = false;
             let migrated: Result<()> = (|| {
@@ -295,11 +294,7 @@ pub fn rename_vault(
                 let (from, to) = (root.backups_dir(old_id)?, root.backups_dir(&new_id)?);
                 backups = Some(MovedBackups::follow(&new_dir, &from, &to)?);
                 maybe_fail("after_backups")?;
-                // Before the config takes the new id: after a crash in
-                // between, the next listing finishes the rename.
-                move_vault_records(root, old_id, &new_id)?;
-                records_moved = true;
-                save_vault_config(&new_dir, &next_config)?;
+                records = move_vault_records(root, old_id, &new_id)?;
                 if let Some(mut persistence) = prior_persistence.clone() {
                     persistence.vault_id = new_id.clone();
                     persistence.display_name = display_name.clone();
@@ -316,7 +311,9 @@ pub fn rename_vault(
                 groups_remapped = true;
                 maybe_fail("after_groups")?;
                 last_opened_patched = patch_last_opened(root, old_id, &new_id)?;
-                Ok(())
+                // Last: until the config has the new id, the next listing after
+                // a crash finishes the rename.
+                save_vault_config(&new_dir, &next_config)
             })();
 
             if let Err(error) = migrated {
@@ -329,7 +326,7 @@ pub fn rename_vault(
                     prior_config: &prior_config,
                     prior_persistence: &prior_persistence,
                     backups,
-                    records_moved,
+                    records,
                     groups_remapped,
                     last_opened_patched,
                 }) {
@@ -819,6 +816,17 @@ mode = "encrypted"
     }
 
     #[test]
+    fn an_undone_rename_keeps_the_records_of_both_ids_apart() {
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        crashed_with_plain_text_elsewhere(&root, "notes");
+        crashed_with_plain_text_elsewhere(&root, "work");
+        set_rename_fail_at(Some("after_groups"));
+        assert!(rename_vault(&root, "notes", "Work").is_err());
+        assert_eq!(records_of(&root, "notes"), ["token of notes"]);
+        assert_eq!(records_of(&root, "work"), ["token of work"]);
+    }
+
+    #[test]
     fn injected_failure_after_groups_rolls_back_through_rename_vault() {
         let (_tmp, root) = data_folder_with(&[
             VaultSpec::encrypted("notes", "Notes", 1),
@@ -870,7 +878,7 @@ mode = "encrypted"
             prior_config: &prior,
             prior_persistence: &None,
             backups: None,
-            records_moved: false,
+            records: None,
             groups_remapped: false,
             last_opened_patched: false,
         })

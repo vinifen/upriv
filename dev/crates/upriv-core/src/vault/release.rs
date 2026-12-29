@@ -109,10 +109,10 @@ fn is_symlink(path: &Path) -> bool {
 /// Delete the unclaimed blobs `names` for good, by `mode`: Don't overwrite
 /// removes each; the modes that overwrite strip each as far as its record
 /// tells and move it into the waiting folder. A record leaves `index` once its
-/// blob is gone, or its move is on the disk. A blob that stays keeps its
-/// record, and the first failure is the error. A name `unclaimed/` does not
-/// hold is skipped. Nothing is sealed: a record whose file is gone is dropped
-/// by the next unlock.
+/// blob is gone or going, or its move is on the disk; the next unlock lists one
+/// that comes back. A blob that stays keeps its record, and the first failure
+/// is the error. A name `unclaimed/` does not hold is skipped. Nothing is
+/// sealed: a record whose file is gone is dropped by the next unlock.
 pub(crate) fn delete_unclaimed(
     anchor: &StoreAnchor,
     index: &mut VaultIndex,
@@ -141,9 +141,11 @@ pub(crate) fn delete_unclaimed(
         })
         .collect();
     let ends = take_out(anchor, keys, mode, job, items);
+    let unsure = ends.unsure.iter().map(|entry| &entry.name);
+    let gone: HashSet<&str> = ends.gone.iter().chain(unsure).map(String::as_str).collect();
     index
         .unclaimed
-        .retain(|entry| !ends.gone.contains(&entry.name));
+        .retain(|entry| !gone.contains(&entry.name.as_str()));
     match ends.error {
         Some(error) if !ends.stayed.is_empty() => Err(error),
         _ => Ok(()),
@@ -274,7 +276,7 @@ fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
 
 /// The modes that overwrite: strip each blob, make the strips durable, then
 /// remove it or move it into the waiting folder. After a stop, what was not
-/// stripped yet moves there whole.
+/// stripped yet is removed with no overwrite ([`remove_fast`]).
 fn strip(
     anchor: &StoreAnchor,
     keys: &Keyring,
@@ -405,9 +407,9 @@ pub(crate) fn finish_fast_unlinks(store_dir: &Path) {
 
 /// Stopped overwrite: unlink each remaining blob without overwriting or
 /// flushing shard folders. Large batches run on a background thread so Stop
-/// returns right away; `close_vault` joins them before backing up. Their
-/// entries stay listed, and the next open takes out what a crash or a file in
-/// use left behind.
+/// returns right away; `close_vault` joins them before backing up. The
+/// released ones stay listed, and the next open takes out what a crash or a
+/// file in use left behind.
 fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
     if items.is_empty() {
         return;

@@ -1277,20 +1277,22 @@ fn unix_cstring(path: &Path) -> io::Result<std::ffi::CString> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path has a NUL byte"))
 }
 
+/// `link` on a folder, or on a drive with no hard links. macOS has two numbers
+/// for "not supported", and FAT there answers the other one.
+#[cfg(all(unix, not(target_os = "android")))]
+fn offers_no_links(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| {
+        [libc::EPERM, libc::ENOSYS, libc::EOPNOTSUPP, libc::ENOTSUP].contains(&code)
+    })
+}
+
 /// A new hard link fails when the name is taken, so it is the exclusive step.
 /// A folder has no hard link, and some filesystems offer none.
 #[cfg(all(unix, not(target_os = "android")))]
 fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
     match new_link(from, to) {
         Ok(()) => {}
-        Err(error)
-            if matches!(
-                error.raw_os_error(),
-                Some(libc::EPERM | libc::ENOSYS | libc::EOPNOTSUPP)
-            ) =>
-        {
-            return check_then_rename(from, to);
-        }
+        Err(error) if offers_no_links(&error) => return check_then_rename(from, to),
         Err(error) => return Err(error),
     }
     if let Err(error) = std::fs::remove_file(from) {
