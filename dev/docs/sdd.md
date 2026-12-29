@@ -1597,7 +1597,9 @@ An all-hidden list looks empty. Search results and Lock all availability use vis
 
 Single “home” screen: on launch, list **all vaults** in `<data folder>` **centered** vertically/horizontally in window (scroll if many). Rows appear in **`[vault] order`** (ascending); tie-break by `display_name`.
 
-**Rows on narrow screens (desktop + mobile):** vault rows and backup rows stay on one line at every width, with their buttons beside the name, and the name truncates. A vault row narrower than `VAULT_ROW_COMFORTABLE_MIN_PX` uses the compact chrome (no name circle, Unlock/Lock as an icon, the last-accessed time without its label). The block view is not affected.
+**Rows on narrow screens (desktop + mobile):** vault rows and backup rows stay on one line at every width, with their buttons beside the name, and the name truncates. A vault row narrower than `VAULT_ROW_COMFORTABLE_MIN_PX` uses the compact chrome (no name circle, Unlock/Lock as an icon, the last-accessed time without its label). On a phone its buttons also stand closer together and the time is smaller, so the status and the time share a line; a text that does not fit beside the status goes to a third line, which takes the row's inner padding and leaves its height as it is. The block view is not affected.
+
+**Dates (desktop + mobile):** every date and time on screen has one form, `28/Dec/26 22:58` (`formatIsoDate`): the day first, the month as its first three letters in the UI language, two digits for the year, and 24 hours.
 
 **Paths on one line (desktop + mobile):** a path that has one line, such as a backup folder's or the folder of a file in Unclaimed data, is cut at its start when it does not fit, so its end shows (`PathLine` on desktop, `ellipsizeMode="head"` on a phone). On desktop the tooltip holds the whole path, and a path field (`PathField`) shows its end while nobody types in it.
 

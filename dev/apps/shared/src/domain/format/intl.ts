@@ -33,17 +33,9 @@ function keep<T extends Kept>(key: string, build: () => T): T {
   return value;
 }
 
-/**
- * Date and time in `locale`: medium date, short time, device time zone. A
- * medium date in Portuguese ("28 de dez. de 2026") does not fit a vault's row
- * on a phone, so its date is the numeric one.
- */
-export function isoDateFormat(locale: string): Intl.DateTimeFormat {
-  const dateStyle = locale.startsWith("pt") ? "short" : "medium";
-  return keep(
-    `iso-date\u0000${locale}`,
-    () => new Intl.DateTimeFormat(locale, { dateStyle, timeStyle: "short" }),
-  );
+/** The name of a date's month in `locale`, abbreviated, in the device time zone. */
+export function monthFormat(locale: string): Intl.DateTimeFormat {
+  return keep(`month\u0000${locale}`, () => new Intl.DateTimeFormat(locale, { month: "short" }));
 }
 
 /**

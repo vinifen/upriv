@@ -1,14 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatIsoDate } from "../datetime";
-import { baseCollator, deviceCollator, isoDateFormat } from "../intl";
+import { baseCollator, deviceCollator, monthFormat } from "../intl";
 
 const ISO = "2026-05-28T12:00:00.000Z";
-
-function freshText(locale: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
-    new Date(ISO),
-  );
-}
 
 // Node applies a new `TZ` to dates and Intl as soon as it is set.
 afterEach(() => {
@@ -16,15 +10,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("isoDateFormat", () => {
+describe("monthFormat", () => {
   it("keeps one formatter per locale while the device stays the same", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(ISO));
-    const english = isoDateFormat("en");
+    const english = monthFormat("en");
     vi.setSystemTime(Date.now() + 5_000);
-    expect(isoDateFormat("en")).toBe(english);
-    expect(isoDateFormat("pt-BR")).not.toBe(english);
-    expect(isoDateFormat("pt-BR")).toBe(isoDateFormat("pt-BR"));
+    expect(monthFormat("en")).toBe(english);
+    expect(monthFormat("pt-BR")).not.toBe(english);
+    expect(monthFormat("pt-BR")).toBe(monthFormat("pt-BR"));
   });
 
   it("follows a time zone change within a second", () => {
@@ -33,14 +27,13 @@ describe("isoDateFormat", () => {
     vi.stubEnv("TZ", "UTC");
     vi.setSystemTime(Date.now() + 1_000);
     const inUtc = formatIsoDate(ISO, "en");
-    expect(inUtc).toBe(freshText("en"));
+    expect(inUtc).toBe("28/May/26 12:00");
 
     vi.stubEnv("TZ", "America/Sao_Paulo");
     vi.setSystemTime(Date.now() + 1_000);
     const inSaoPaulo = formatIsoDate(ISO, "en");
-    expect(inSaoPaulo).toBe(freshText("en"));
-    expect(inSaoPaulo).not.toBe(inUtc);
-    expect(isoDateFormat("en").resolvedOptions().timeZone).toBe("America/Sao_Paulo");
+    expect(inSaoPaulo).toBe("28/May/26 09:00");
+    expect(monthFormat("en").resolvedOptions().timeZone).toBe("America/Sao_Paulo");
   });
 
   it("reads the device again when the clock is set back", () => {
@@ -48,10 +41,10 @@ describe("isoDateFormat", () => {
     vi.setSystemTime(new Date(ISO));
     vi.stubEnv("TZ", "UTC");
     vi.setSystemTime(Date.now() + 1_000);
-    expect(isoDateFormat("en").resolvedOptions().timeZone).toBe("UTC");
+    expect(monthFormat("en").resolvedOptions().timeZone).toBe("UTC");
     vi.stubEnv("TZ", "Asia/Tokyo");
     vi.setSystemTime(Date.now() - 60_000);
-    expect(isoDateFormat("en").resolvedOptions().timeZone).toBe("Asia/Tokyo");
+    expect(monthFormat("en").resolvedOptions().timeZone).toBe("Asia/Tokyo");
   });
 });
 

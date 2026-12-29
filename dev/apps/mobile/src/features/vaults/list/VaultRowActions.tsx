@@ -33,6 +33,9 @@ const rowIconStyle = {
   padding: 0,
 };
 
+/** On a narrow row they leave the width to the name and the date. */
+const narrowRowIconStyle = { ...rowIconStyle, width: 36, minWidth: 36 };
+
 const columnIconStyle = {
   width: 36,
   height: 36,
@@ -66,6 +69,8 @@ interface VaultRowActionsProps {
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
   /** Block cards: stack ⋯ / settings to the right of the title. */
   layout?: "row" | "column";
+  /** The row has no room to spare: its buttons stand closer together. */
+  narrow?: boolean;
 }
 
 export function VaultRowActions({
@@ -85,6 +90,7 @@ export function VaultRowActions({
   onCloseNow,
   onDeleteWork,
   layout = "row",
+  narrow = false,
 }: VaultRowActionsProps) {
   const { t } = useTranslation();
   const { settings } = useAppSettingsContext();
@@ -127,7 +133,7 @@ export function VaultRowActions({
   const deleteNowOffered = vaultDeleteNowOffered(vault, listStatus, pipelineListStatus);
 
   const stacked = layout === "column";
-  const iconStyle = stacked ? columnIconStyle : rowIconStyle;
+  const iconStyle = stacked ? columnIconStyle : narrow ? narrowRowIconStyle : rowIconStyle;
   const iconSize = stacked ? 18 : 20;
 
   if (!showVaultMore && !showVaultSettings) return null;

@@ -1,4 +1,11 @@
-import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import {
   vaultDisplayLetters,
   vaultRowWhen,
@@ -120,6 +127,7 @@ export function VaultRow({
   const { settings: appSettings } = useAppSettingsContext();
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
     vaultRowPresentation(vault, pipelineListStatus);
+  const { fontScale } = useWindowDimensions();
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
   const density = VAULT_ROW_DENSITY[viewMode === "blocks" ? "default" : viewMode];
   const blockTitleSize = VAULT_ROW_DENSITY.blocks.titleSize;
@@ -169,11 +177,6 @@ export function VaultRow({
     }
   };
   const rowLabelKey = vaultRowClickLabelKey(click);
-  const whenIcon = when.unexpected
-    ? "warning"
-    : variant === "block" || comfortable
-      ? null
-      : "clock";
   // The work's elapsed time takes the text's place.
   const whenOrElapsed = (
     <ElapsedTime
@@ -181,8 +184,17 @@ export function VaultRow({
       layout="inline"
       fallback={
         <>
-          {whenIcon ? <Icon name={whenIcon} size={12} color={colors.onSurfaceVariant} /> : null}
-          <Text style={[typography.caption, styles.meta]} numberOfLines={1}>
+          {when.unexpected ? (
+            <Icon name="warning" size={12} color={colors.onSurfaceVariant} />
+          ) : null}
+          <Text
+            style={[
+              typography.caption,
+              styles.meta,
+              variant === "block" || comfortable ? null : styles.narrowMeta,
+            ]}
+            numberOfLines={1}
+          >
             {variant === "block" || comfortable ? when.text : when.short}
           </Text>
         </>
@@ -190,6 +202,9 @@ export function VaultRow({
     />
   );
   const showGrip = dragEnabled;
+  // As tall with the date beside the status as with it below: a third line takes the padding.
+  const rowMinHeight =
+    2 * density.paddingY + Math.max(44, (density.titleSize * 1.2 + 25) * fontScale);
   const gripDisabled = controls.dragBlocked;
   const iconTone = vaultToneIconColors(tone, colors);
   const letters = vaultDisplayLetters(vault.displayName);
@@ -230,6 +245,7 @@ export function VaultRow({
       pipelineListStatus={pipelineListStatus}
       includeLockAction={false}
       layout={variant === "block" ? "column" : "row"}
+      narrow={!comfortable}
       onOpenBackups={onOpenBackups}
       onOpenVaultInfo={onOpenVaultInfo}
       onOpenResetWorkspace={onOpenResetWorkspace}
@@ -261,7 +277,7 @@ export function VaultRow({
           <VaultHiddenIndicator hidden={vault.hidden} />
         </View>
       </View>
-      <View style={styles.metaRow}>
+      <View style={[styles.metaRow, comfortable ? null : styles.narrowMetaRow]}>
         <VaultStatusBadge tone={tone} labelKey={labelKey} />
         <View style={styles.metaWhen} accessible accessibilityLabel={when.label}>
           {whenOrElapsed}
@@ -377,11 +393,13 @@ export function VaultRow({
       accessibilityLabel={activateLabel}
       style={[
         styles.row,
+        comfortable ? null : styles.narrowRow,
         nested ? styles.memberRow : null,
         {
-          paddingVertical: density.paddingY,
-          paddingRight: density.paddingX,
-          paddingLeft: showGrip ? Math.max(density.paddingX - 8, spacing.sm) : density.paddingX,
+          minHeight: rowMinHeight,
+          paddingVertical: ROW_MIN_PADDING_Y,
+          paddingRight: comfortable ? density.paddingX : 8,
+          paddingLeft: showGrip ? (comfortable ? 8 : 0) : density.paddingX,
           boxShadow: vaultRowBoxShadow(theme),
         },
         vaultToneRowSurface(tone, colors),
@@ -389,7 +407,7 @@ export function VaultRow({
       ]}
     >
       {dropRing}
-      <View style={styles.rowTop}>
+      <View style={[styles.rowTop, comfortable ? null : styles.narrowTop]}>
         {showGrip ? (
           <VaultDragHandle
             disabled={gripDisabled}
@@ -403,13 +421,16 @@ export function VaultRow({
         {comfortable ? avatar : null}
         <View style={styles.rowPress}>{identity}</View>
       </View>
-      <View style={styles.rowButtons}>
+      <View style={[styles.rowButtons, comfortable ? null : styles.narrowButtons]}>
         {actions}
         {lockButton("inline")}
       </View>
     </Pressable>
   );
 }
+
+/** What a row keeps above and below its lines when it needs all its height. */
+const ROW_MIN_PADDING_Y = 8;
 
 const styles = StyleSheet.create({
   row: {
@@ -424,6 +445,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     overflow: "visible",
   },
+  /** A phone in portrait: "Unlocked" and its date fit beside each other in every language. */
+  narrowRow: { gap: 4 },
   memberRow: { marginBottom: 0 },
   rowTop: {
     flexGrow: 1,
@@ -433,6 +456,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
+  narrowTop: { gap: 4 },
+  narrowButtons: { gap: 8 },
+  narrowMetaRow: { columnGap: 6 },
+  narrowMeta: { fontSize: 11 },
   rowButtons: {
     flexShrink: 0,
     flexDirection: "row",
