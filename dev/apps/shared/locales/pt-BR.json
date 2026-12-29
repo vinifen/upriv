@@ -34,6 +34,7 @@
   "vault.list.search.clear": "Limpar e fechar a busca",
   "vault.last_accessed": "Último acesso: {when}",
   "vault.last_accessed.just_now": "Agora",
+  "vault.closed_unexpectedly": "Fechou inesperadamente",
   "action.refresh": "Atualizar",
   "action.vault_info": "Info",
   "vault.status.unlocked": "Desbloqueado",

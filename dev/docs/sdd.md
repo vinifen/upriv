@@ -210,7 +210,7 @@ Sync metadata: `content_hash`, `last_close_ok_at` (case A of §7.1), `index_hash
 
 | Condition | Action |
 |-----------|--------|
-| Unclean close of an encrypted vault | Closed, with `uncleanClose`: the unlock window says so (§7.1) |
+| Unclean close of an encrypted vault | Closed, with `uncleanClose`: the row and the unlock window say so (§7.1) |
 | Leftover `plain_text` folder, or a record of one | `recovery` |
 | `content_hash` differs from both header files + the primary sealed index | Closed, with `uncleanClose`. Unlock opens that `store/`; close records its hash. A header file put back from an earlier time, the primary or the copy, shows here before any unlock. Both index files gone under a header that is there counts as a difference. A missing hash or any other read error while hashing is no difference |
 | Header unreadable or older than the blobs | `recovery` when no header file reads, else `uncleanClose`; the unlock answers `vault_header_unreadable` and offers the rebuild (§7.4), which reads the header back from the key copies; a new vault from backup only when no key copy opens |
@@ -1428,7 +1428,7 @@ The password string stays in the app after a successful unlock, until lock or qu
 
 ### 7.1 Detection
 
-An **unclean close** (A) leaves an encrypted vault locked, since its key was only in RAM. `list_vaults` lists it closed with `uncleanClose`: the row reads Locked, with no mark and Unlock as its button, and the unlock window says in one line at its top that the vault was not locked normally (`unlockNoticeKey`), until an error shows there. It is one when:
+An **unclean close** (A) leaves an encrypted vault locked, since its key was only in RAM. `list_vaults` lists it closed with `uncleanClose`: the row reads Locked, with Unlock as its button and **Closed unexpectedly** in the place of its last-accessed date (`vaultRowWhen`; the tooltip, or the screen reader, says both), and the unlock window says in one line at its top that the vault was not locked normally (`unlockNoticeKey`), until an error shows there. It is one when:
 
 | Case | Detected by |
 |------|-------------|

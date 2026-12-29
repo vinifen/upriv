@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import {
   vaultDisplayLetters,
-  vaultLastAccessedLabel,
+  vaultRowWhen,
   vaultRowButtonTwoStep,
   vaultRowClickLabelKey,
   vaultRowPresentation,
@@ -127,10 +127,7 @@ export function VaultRow({
   // One line at every width: a narrow row drops the name circle and the
   // button labels, and the name truncates.
   const comfortable = chrome === "comfortable";
-  const lastAccessedWhen = vaultLastAccessedLabel(vault, locale);
-  const lastAccessedLabel = t("vault.last_accessed", { when: lastAccessedWhen });
-  const lastAccessedText =
-    variant === "block" || comfortable ? lastAccessedLabel : lastAccessedWhen;
+  const when = vaultRowWhen(vault, locale, t);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const claimTouch = () => claimRowArmTouch(vault.id);
   const activateRow = () => {
@@ -172,15 +169,23 @@ export function VaultRow({
     }
   };
   const rowLabelKey = vaultRowClickLabelKey(click);
-  // The work's elapsed time takes the last-accessed text's place.
-  const lastAccessedOrElapsed = (
+  const whenIcon = when.unexpected
+    ? "warning"
+    : variant === "block" || comfortable
+      ? null
+      : "clock";
+  // The work's elapsed time takes the text's place.
+  const whenOrElapsed = (
     <ElapsedTime
       startedAt={vaultRowWorkClock(work)}
       layout="inline"
       fallback={
-        <Text style={[typography.caption, styles.meta]} numberOfLines={1}>
-          {lastAccessedText}
-        </Text>
+        <>
+          {whenIcon ? <Icon name={whenIcon} size={12} color={colors.onSurfaceVariant} /> : null}
+          <Text style={[typography.caption, styles.meta]} numberOfLines={1}>
+            {variant === "block" || comfortable ? when.text : when.short}
+          </Text>
+        </>
       }
     />
   );
@@ -258,9 +263,8 @@ export function VaultRow({
       </View>
       <View style={styles.metaRow}>
         <VaultStatusBadge tone={tone} labelKey={labelKey} />
-        <View style={styles.metaWhen} accessible accessibilityLabel={lastAccessedLabel}>
-          {!comfortable ? <Icon name="clock" size={12} color={colors.onSurfaceVariant} /> : null}
-          {lastAccessedOrElapsed}
+        <View style={styles.metaWhen} accessible accessibilityLabel={when.label}>
+          {whenOrElapsed}
         </View>
       </View>
       <VaultPlainRecordLine
@@ -290,8 +294,8 @@ export function VaultRow({
       </View>
       <View style={styles.blockMetaRow}>
         <VaultStatusBadge tone={tone} labelKey={labelKey} />
-        <View style={styles.metaWhen} accessible accessibilityLabel={lastAccessedLabel}>
-          {lastAccessedOrElapsed}
+        <View style={styles.metaWhen} accessible accessibilityLabel={when.label}>
+          {whenOrElapsed}
         </View>
       </View>
       <VaultPlainRecordLine
