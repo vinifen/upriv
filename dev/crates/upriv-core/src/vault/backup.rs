@@ -5628,6 +5628,7 @@ mode = "encrypted"
         assert_eq!(
             crate::session::job_status(&id),
             Some(crate::session::JobStatus {
+                files_done: 0,
                 bytes_done: expected,
                 bytes_total: expected,
                 stoppable: false,

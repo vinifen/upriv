@@ -682,7 +682,10 @@ async function handleInvoke(
     const title =
       typeof params?.title === "string" && params.title.trim() ? params.title.trim() : undefined;
     const options: Electron.OpenDialogOptions = {
-      properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
+      properties:
+        params?.originals === true
+          ? ["openDirectory", "showHiddenFiles", "dontAddToRecent"]
+          : ["openDirectory", "createDirectory", "dontAddToRecent"],
       ...(title ? { title } : {}),
       ...(defaultPath ? { defaultPath } : {}),
     };
@@ -700,7 +703,10 @@ async function handleInvoke(
       typeof params?.title === "string" && params.title.trim() ? params.title.trim() : undefined;
     const filters = parseOpenDialogFilters(params?.filters);
     const options: Electron.OpenDialogOptions = {
-      properties: ["openFile", "dontAddToRecent"],
+      properties:
+        params?.multiple === true
+          ? ["openFile", "multiSelections", "dontAddToRecent"]
+          : ["openFile", "dontAddToRecent"],
       ...(title ? { title } : {}),
       ...(filters ? { filters } : {}),
     };
@@ -710,7 +716,7 @@ async function handleInvoke(
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
-    return result.filePaths[0];
+    return params?.multiple === true ? result.filePaths : result.filePaths[0];
   }
 
   if (method === "reveal_in_file_manager") {

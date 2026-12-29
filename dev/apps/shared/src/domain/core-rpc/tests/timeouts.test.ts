@@ -14,6 +14,7 @@ import {
  * per call (`vaultFsDeleteTimeoutMs`), as a phone's data folder copy's is.
  */
 const NO_DEADLINE = new Set<string>([
+  CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE,
   CORE_RPC_COMMANDS.VAULT_CREATE,
   CORE_RPC_COMMANDS.VAULT_OPEN,
   CORE_RPC_COMMANDS.VAULT_PLAIN_LEFTOVER_REMOVE,

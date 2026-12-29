@@ -13,6 +13,7 @@ import { AppShell } from "@/components/layout";
 import { Toast } from "@/components/ui";
 import { appConfigEditAllowed } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
+import { OverwriteModal } from "./modals/OverwriteModal";
 import { VaultListHeader } from "./header/VaultListHeader";
 import { VaultListSectionHeader } from "./header/VaultListSectionHeader";
 import { VaultGroupDeleteModal } from "./modals/VaultGroupDeleteModal";
@@ -281,6 +282,7 @@ export function VaultListPage() {
         exportControls={dataFolder.exportControls}
         onNotice={appSettings.onNotice}
       />
+      <OverwriteModal state={screen.overwrite} />
       <LogsModal open={logs.open} onClose={logs.onClose} />
       <HelpModal open={help.open} onClose={help.onClose} />
       <SystemInfoModal

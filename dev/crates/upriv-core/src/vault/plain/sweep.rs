@@ -707,7 +707,7 @@ mod local {
             }
             if info.links <= 1 {
                 // Listed first, so a listing that fails leaves the file whole.
-                let streams = named_streams(path)?;
+                let streams = crate::host_fs::named_streams(path)?;
                 overwrite(&mut file, info.len, stop)?;
                 drop(file);
                 overwrite_named_streams(path, streams, stop)?;
@@ -737,72 +737,6 @@ mod local {
             overwrite(&mut stream, len, stop)?;
         }
         Ok(())
-    }
-
-    /// Named streams of `path` as `(name, length)`, without the main stream.
-    /// None on a file system that keeps no streams, such as FAT32 and exFAT.
-    fn named_streams(path: &Path) -> io::Result<Vec<(String, u64)>> {
-        const MAX_STREAM_NAME: usize = 260 + 36;
-        const ERROR_INVALID_FUNCTION: i32 = 1;
-        const ERROR_HANDLE_EOF: i32 = 38;
-        const ERROR_NOT_SUPPORTED: i32 = 50;
-        const ERROR_INVALID_PARAMETER: i32 = 87;
-        #[repr(C)]
-        struct FindStreamData {
-            size: i64,
-            name: [u16; MAX_STREAM_NAME],
-        }
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn FindFirstStreamW(
-                file: *const u16,
-                level: i32,
-                data: *mut FindStreamData,
-                flags: u32,
-            ) -> *mut core::ffi::c_void;
-            fn FindNextStreamW(find: *mut core::ffi::c_void, data: *mut FindStreamData) -> i32;
-            fn FindClose(find: *mut core::ffi::c_void) -> i32;
-        }
-        let wide = crate::host_fs::windows_verbatim_wide(path);
-        let mut data = FindStreamData {
-            size: 0,
-            name: [0; MAX_STREAM_NAME],
-        };
-        let find = unsafe { FindFirstStreamW(wide.as_ptr(), 0, &mut data, 0) };
-        if find as isize == -1 {
-            let error = io::Error::last_os_error();
-            return match error.raw_os_error() {
-                Some(
-                    ERROR_HANDLE_EOF
-                    | ERROR_INVALID_PARAMETER
-                    | ERROR_NOT_SUPPORTED
-                    | ERROR_INVALID_FUNCTION,
-                ) => Ok(Vec::new()),
-                _ => Err(error),
-            };
-        }
-        let mut streams = Vec::new();
-        loop {
-            let end = data
-                .name
-                .iter()
-                .position(|&unit| unit == 0)
-                .unwrap_or(MAX_STREAM_NAME);
-            let full = String::from_utf16_lossy(&data.name[..end]);
-            // `:name:$DATA`; the main stream is `::$DATA`.
-            if let Some(name) = full
-                .strip_prefix(':')
-                .and_then(|rest| rest.strip_suffix(":$DATA"))
-                .filter(|name| !name.is_empty())
-            {
-                streams.push((name.to_string(), data.size.max(0) as u64));
-            }
-            if unsafe { FindNextStreamW(find, &mut data) } == 0 {
-                break;
-            }
-        }
-        unsafe { FindClose(find) };
-        Ok(streams)
     }
 
     pub(super) fn wipe_one(path: &Path, expected: &DiskStamp) -> io::Result<bool> {

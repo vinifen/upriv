@@ -103,6 +103,9 @@ export type UprivCoreNativeModule = {
    * Encrypted vaults have no OS folder — only a live mount / `plain_text` path.
    */
   revealInFileManager(osPath: string): void;
+  /** Original local documents held through the overwrite job. */
+  pickOriginals(folder: boolean): Promise<{ key: string; path: string; label: string }[]>;
+  releaseOriginal(key: string): void;
   /**
    * Asks for a file, or for several, on the system's file screen, which opens
    * on the `content://` folder `openingAt` (empty: where the system chooses).

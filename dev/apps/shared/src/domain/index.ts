@@ -38,3 +38,9 @@ export * from "./vault-lifecycle";
 export * from "./vault-list";
 export * from "./data-folder";
 export * from "./vault-settings";
+export {
+  parseOverwriteReport,
+  OVERWRITE_PROGRESS,
+  type Original,
+  type OverwriteReport,
+} from "./overwrite";

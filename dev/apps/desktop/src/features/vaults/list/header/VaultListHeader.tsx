@@ -6,6 +6,7 @@ import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 
 interface VaultListHeaderProps {
+  onOverwrite?: () => void;
   onRefresh?: () => void;
   isRefreshing?: boolean;
   /** More than one vault is open — offer a single close-all action. */
@@ -20,6 +21,7 @@ interface VaultListHeaderProps {
 }
 
 export function VaultListHeader({
+  onOverwrite,
   onRefresh,
   isRefreshing = false,
   showCloseAllVaults = false,
@@ -84,6 +86,12 @@ export function VaultListHeader({
         onSelect: onRefresh,
       },
       {
+        id: "overwrite",
+        label: t("overwrite.title"),
+        icon: <Icon name="trash" size={18} />,
+        onSelect: onOverwrite,
+      },
+      {
         id: "view-logs",
         label: t("app.menu.view_logs"),
         icon: <Icon name="terminal" size={18} />,
@@ -108,6 +116,7 @@ export function VaultListHeader({
       onCloseAllVaults,
       onRefresh,
       isRefreshing,
+      onOverwrite,
       onViewLogs,
       onOpenHelp,
       onOpenSystemInfo,

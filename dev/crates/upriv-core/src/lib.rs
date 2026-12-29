@@ -20,6 +20,7 @@ pub mod lockfile;
 pub mod logging;
 pub mod mount;
 
+pub mod overwrite;
 pub mod password;
 pub mod paths;
 mod renames;

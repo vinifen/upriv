@@ -49,6 +49,7 @@ pub(crate) enum JobKind {
     /// of Unclaimed data for good. The delete itself is sealed first; a stop
     /// ends its overwrite, and what that had not reached is removed as it is.
     FileDelete,
+    ExternalOverwrite,
     /// The password change of a closed vault: a new key, every file rewritten.
     PasswordChange,
     /// The files an unfinished password change left on earlier keys, rewritten.
@@ -91,6 +92,7 @@ impl JobKind {
             Self::VaultImport => "vault_import",
             Self::ImportProbe => "import_probe",
             Self::FileImport => "file_import",
+            Self::ExternalOverwrite => "external_overwrite",
             Self::FileDelete => "file_delete",
             Self::PasswordChange => "password_change",
             Self::PasswordChangeFinish => "password_change_finish",
@@ -116,6 +118,7 @@ impl JobKind {
 /// How far a running job got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JobStatus {
+    pub files_done: u64,
     pub bytes_done: u64,
     /// Zero until the job has measured its work. A file that grows while it is
     /// read can push the bytes done past it; [`job_status`] caps that.
@@ -215,6 +218,7 @@ pub enum JobStop {
 
 #[derive(Debug)]
 struct JobState {
+    files_done: AtomicU64,
     bytes_done: AtomicU64,
     bytes_total: AtomicU64,
     stop: Arc<AtomicBool>,
@@ -252,6 +256,7 @@ struct JobState {
 impl JobState {
     fn new(stop: Arc<AtomicBool>, kind: Option<JobKind>, vault_id: Option<String>) -> Self {
         Self {
+            files_done: AtomicU64::new(0),
             bytes_done: AtomicU64::new(0),
             bytes_total: AtomicU64::new(0),
             stop,
@@ -464,6 +469,10 @@ impl Job {
         self.state.bytes_done.store(0, Ordering::Relaxed);
         self.state.bytes_total.store(total, Ordering::Relaxed);
         self.set_step(step);
+    }
+
+    pub(crate) fn file_done(&self) {
+        self.state.files_done.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -926,6 +935,7 @@ fn status_of(state: &JobState) -> JobStatus {
     let bytes_total = state.bytes_total.load(Ordering::Relaxed);
     let bytes_done = state.bytes_done.load(Ordering::Relaxed);
     JobStatus {
+        files_done: state.files_done.load(Ordering::Relaxed),
         bytes_done: if bytes_total > 0 {
             bytes_done.min(bytes_total)
         } else {
@@ -1046,6 +1056,7 @@ mod tests {
         assert_eq!(
             job_status(&id),
             Some(JobStatus {
+                files_done: 0,
                 bytes_done: 0,
                 bytes_total: 0,
                 stoppable: true,
@@ -1058,6 +1069,7 @@ mod tests {
         assert_eq!(
             job_status(&id),
             Some(JobStatus {
+                files_done: 0,
                 bytes_done: 4,
                 bytes_total: 10,
                 stoppable: true,
@@ -1075,6 +1087,7 @@ mod tests {
         assert_eq!(
             job_status(&id),
             Some(JobStatus {
+                files_done: 0,
                 bytes_done: 0,
                 bytes_total: 4,
                 stoppable: true,
@@ -1302,6 +1315,7 @@ mod tests {
         assert_eq!(
             job_status(&id),
             Some(JobStatus {
+                files_done: 0,
                 bytes_done: 11,
                 bytes_total: 11,
                 stoppable: true,

@@ -256,3 +256,4 @@ export {
   type DragPane,
   type FolderPosition,
 } from "./useFolderDrag";
+export { useOverwrite, type OverwriteWindow } from "./useOverwrite";

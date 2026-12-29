@@ -68,13 +68,17 @@ pub(super) fn status(params: Value) -> RpcResponse {
 /// A running job's progress, as `job_status` and a close's backup
 /// (`vault_close_phase`) answer it.
 pub(super) fn running_status(status: JobStatus) -> Value {
-    json!({
+    let mut value = json!({
         "running": true,
         "bytesDone": status.bytes_done,
         "bytesTotal": status.bytes_total,
         "stoppable": status.stoppable,
         "step": status.step.map(|step| step.as_str()),
-    })
+    });
+    if status.files_done > 0 {
+        value["filesDone"] = json!(status.files_done);
+    }
+    value
 }
 
 /// Stop the job. Its request then fails with `job_stopped` and leaves
@@ -139,6 +143,24 @@ pub(super) fn hurry(params: Value) -> RpcResponse {
             );
             ok(json!({ "hurried": hurried }))
         }
+        Err(error) => map_core_err(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OverwriteParams {
+    job: String,
+    paths: Vec<std::path::PathBuf>,
+    confirmation: Option<String>,
+}
+
+pub(super) fn external_overwrite(params: Value) -> RpcResponse {
+    let Ok(input) = serde_json::from_value::<OverwriteParams>(params) else {
+        return err("invalid_request", "invalid overwrite request".into());
+    };
+    match upriv_core::overwrite::run(&input.job, input.paths, input.confirmation) {
+        Ok(report) => ok(json!(report)),
         Err(error) => map_core_err(error),
     }
 }

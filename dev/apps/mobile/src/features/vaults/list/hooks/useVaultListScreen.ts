@@ -136,7 +136,9 @@ import {
   type PasswordChangeTarget,
   type StorageChangeOutcome,
   type StorageChangeTarget,
+  useOverwrite,
 } from "@upriv/shared/react";
+import { overwriteService } from "@/lib/rpc";
 import { CONTROL_HEIGHT_MD, MAX_WIDTH_VAULT_LIST, spacing } from "@/theme/tokens";
 import { useExportFolder } from "@/hooks/useExportFolder";
 import { useKeepAwakeWhile } from "@/hooks/useKeepAwakeWhile";
@@ -231,6 +233,7 @@ export function useVaultListScreen() {
   const groupChangeGenRef = useRef(0);
   const vaultOrderGenRef = useRef(0);
   const jobs = useJobService();
+  const overwrite = useOverwrite(jobs, overwriteService, t, show);
   const exportFolders = useVaultExportFolders();
   /** The vault the Export window shows now, read when an export settles. */
   const exportWindowVaultIdRef = useRef<string | null>(null);
@@ -1238,7 +1241,8 @@ export function useVaultListScreen() {
   );
   // Jobs, closes, and imports keep the phone awake until the last one ends.
   useKeepAwakeWhile(
-    Object.keys(pipelineStatus.rowWork).length > 0 ||
+    overwrite.job !== null ||
+      Object.keys(pipelineStatus.rowWork).length > 0 ||
       pipelineStatus.closingVaultIds.length > 0 ||
       backupExport.job !== null ||
       backupMove.job !== null ||
@@ -2031,6 +2035,7 @@ export function useVaultListScreen() {
   };
 
   return {
+    overwrite,
     t,
     settings,
     patchSettings,

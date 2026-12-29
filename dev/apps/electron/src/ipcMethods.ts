@@ -80,6 +80,7 @@ export const ELECTRON_IPC_METHODS = [
   "vault_import_os_path",
   "vault_import_into",
   "import_room",
+  "external_overwrite",
   "vault_import_probe",
   "vault_fs_list",
   "vault_fs_search",

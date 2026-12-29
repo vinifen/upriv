@@ -59,6 +59,7 @@ import type {
   PreviewKind,
 } from "@upriv/shared";
 import {
+  parseOverwriteReport,
   CORE_RPC_COMMANDS,
   SHELL_ONLY_RPC_COMMANDS,
   importClassificationFromProbe,
@@ -1603,3 +1604,40 @@ export const rpcFolderSession: NonNullable<
 > = async (list, vault, set) =>
   (await desktopInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
     import("@upriv/shared").SessionPick | null;
+
+function original(label: string) {
+  return { path: /^[A-Za-z]:/.test(label) ? label.replaceAll("\\", "/") : label, label };
+}
+
+export const overwriteService = {
+  retain(paths: string[]) {
+    window.upriv?.retainOriginals?.(paths);
+  },
+  async pick(folder: boolean) {
+    if (folder) {
+      const path = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.PICK_DIRECTORY, {
+        originals: true,
+      });
+      return typeof path === "string" ? [original(path)] : [];
+    }
+    const paths = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.PICK_FILE, {
+      multiple: true,
+      originals: true,
+    });
+    if (paths === null) return [];
+    if (
+      !Array.isArray(paths) ||
+      !paths.every((path: unknown): path is string => typeof path === "string")
+    )
+      throw new Error("Invalid file selection");
+    return paths.map(original);
+  },
+  async run(job: string, paths: string[], confirmation?: string) {
+    const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE, {
+      job,
+      paths,
+      confirmation,
+    });
+    return parseOverwriteReport(raw, paths.length);
+  },
+};

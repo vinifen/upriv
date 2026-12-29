@@ -211,6 +211,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "import_room" => vault_ops::import_room_rpc(req.params),
         "vault_ingest_open" => vault_ingest_open(req.params),
         "vault_discard_import" => vault_ops::vault_discard_import(req.params),
+        "external_overwrite" => job_ops::external_overwrite(req.params),
         "vault_import_probe" => vault_ops::vault_import_probe(req.params),
         "vault_fs_list" => vault_ops::vault_fs_list(req.params),
         "vault_fs_search" => vault_ops::vault_fs_search(req.params),
@@ -1885,6 +1886,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::StorageUnchanged => ("storage_unchanged", None),
         upriv_core::UprivError::ClipboardUnavailable => ("clipboard_unavailable", None),
         upriv_core::UprivError::JobStopped => ("job_stopped", None),
+        upriv_core::UprivError::OverwriteRefused => ("overwrite_refused", None),
         upriv_core::UprivError::JobIdInvalid => ("invalid_request", None),
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
         upriv_core::UprivError::DataFolderExportInvalidRecord => {
@@ -2458,6 +2460,7 @@ mod contract_tests {
         "import_room",
         "vault_ingest_open",
         "vault_discard_import",
+        "external_overwrite",
         "vault_import_probe",
         "vault_fs_list",
         "vault_fs_search",

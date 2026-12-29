@@ -129,6 +129,7 @@ import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
 import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
 import { vaultListTitleFits } from "./lib/headerRoom";
 import { VaultRow } from "./VaultRow";
+import { OverwriteModal } from "./OverwriteModal";
 import { useVaultListScreen } from "./hooks";
 import { type BlocksGroupCell, type FlatHierarchyRow } from "./lib/hierarchyRows";
 
@@ -228,6 +229,7 @@ export function VaultListScreen() {
     setGroupsOpen,
     groupsDirty,
     setGroupsDirty,
+    overwrite,
     logsOpen,
     setLogsOpen,
     helpOpen,
@@ -1239,6 +1241,12 @@ export function VaultListScreen() {
                       onSelect: () => void refresh(),
                     },
                     {
+                      id: "overwrite",
+                      icon: "trash",
+                      label: t("overwrite.title"),
+                      onSelect: overwrite.show,
+                    },
+                    {
                       id: "logs",
                       icon: "terminal",
                       label: t("app.menu.view_logs"),
@@ -1756,6 +1764,7 @@ export function VaultListScreen() {
         listToast={toast}
         onDismissListToast={dismiss}
       />
+      <OverwriteModal state={overwrite} />
       <LogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       <SystemInfoModal

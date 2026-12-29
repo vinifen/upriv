@@ -64,6 +64,7 @@ class UprivCoreModule : Module() {
   @Volatile
   private var runtimeConfigured = false
 
+  private lateinit var originalsScreen: AppContextActivityResultLauncher<Boolean, List<Uri>>
   private lateinit var filesScreen: AppContextActivityResultLauncher<PickFilesRequest, List<Uri>>
   private lateinit var saveScreen: AppContextActivityResultLauncher<SaveFileRequest, Uri?>
 
@@ -79,6 +80,7 @@ class UprivCoreModule : Module() {
     }
 
     RegisterActivityContracts {
+      originalsScreen = registerForActivityResult(PickOriginals())
       filesScreen = registerForActivityResult(PickFiles())
       saveScreen = registerForActivityResult(SaveFile())
     }
@@ -312,6 +314,19 @@ class UprivCoreModule : Module() {
     }
 
     // ---- The system's file and save screens -------------------------
+
+    AsyncFunction("pickOriginals") Coroutine { folder: Boolean ->
+      ensureRuntimeConfigured()
+      val context = requireContext()
+      val picked = withSystemScreen { originalsScreen.launch(folder) }.orEmpty()
+      withContext(Dispatchers.IO) {
+        picked.distinct().map { OverwriteSelection(context, it) }.map { it.mount() }
+      }
+    }
+
+    Function("releaseOriginal") { key: String ->
+      if (key.startsWith("overwrite:")) unmountSafTreeFs(key)
+    }
 
     /**
      * Asks for a file, or for several, on the system's file screen, which opens
@@ -580,7 +595,7 @@ internal object CoreLanes {
     "vault_change_storage", "vault_rebuild" -> keys
     "vault_delete", "backup_delete", "data_folder_delete" -> delete
     "vault_blobs_update" -> blobsUpdate
-    "vault_fs_import_os_file", "vault_import_probe",
+    "external_overwrite", "vault_fs_import_os_file", "vault_import_probe",
     "vault_fs_delete", "vault_fs_unclaimed_delete" -> importFiles
     "vault_import_store",
     "vault_import_7z",

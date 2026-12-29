@@ -209,6 +209,7 @@ pub fn is_import_io_method(method: &str) -> bool {
     matches!(
         method,
         "vault_fs_import_os_file"
+            | "external_overwrite"
             | "vault_import_probe"
             | "vault_fs_delete"
             | "vault_fs_unclaimed_delete"

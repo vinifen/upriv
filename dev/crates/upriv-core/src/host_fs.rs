@@ -567,6 +567,19 @@ enum NodeKind {
     Dir,
 }
 
+/// Only ephemeral selections made by the overwrite picker accept these calls.
+#[cfg(target_os = "android")]
+pub(crate) fn overwrite_call(
+    path: &Path,
+    op: &str,
+    fd: Option<i32>,
+) -> io::Result<serde_json::Value> {
+    let Route::Bridge { bridge, rel, .. } = route(path)? else {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    };
+    bridge_call(&bridge, op, serde_json::json!({"rel":rel, "fd":fd}))
+}
+
 fn bridge_call(
     bridge: &Bridged,
     op: &str,
@@ -1496,6 +1509,81 @@ pub(crate) fn windows_verbatim_wide(path: &Path) -> Vec<u16> {
     exact.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
+/// Named streams of `path` as `(name, length)`, without the main stream.
+/// None on a file system that keeps no streams, such as FAT32 and exFAT.
+#[cfg(windows)]
+pub(crate) fn named_streams(path: &Path) -> io::Result<Vec<(String, u64)>> {
+    const MAX_STREAM_NAME: usize = 260 + 36;
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_HANDLE_EOF: i32 = 38;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    #[repr(C)]
+    struct FindStreamData {
+        size: i64,
+        name: [u16; MAX_STREAM_NAME],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FindFirstStreamW(
+            file: *const u16,
+            level: i32,
+            data: *mut FindStreamData,
+            flags: u32,
+        ) -> *mut core::ffi::c_void;
+        fn FindNextStreamW(find: *mut core::ffi::c_void, data: *mut FindStreamData) -> i32;
+        fn FindClose(find: *mut core::ffi::c_void) -> i32;
+    }
+    let wide = crate::host_fs::windows_verbatim_wide(path);
+    let mut data = FindStreamData {
+        size: 0,
+        name: [0; MAX_STREAM_NAME],
+    };
+    let find = unsafe { FindFirstStreamW(wide.as_ptr(), 0, &mut data, 0) };
+    if find as isize == -1 {
+        let error = io::Error::last_os_error();
+        return match error.raw_os_error() {
+            Some(
+                ERROR_HANDLE_EOF
+                | ERROR_INVALID_PARAMETER
+                | ERROR_NOT_SUPPORTED
+                | ERROR_INVALID_FUNCTION,
+            ) => Ok(Vec::new()),
+            _ => Err(error),
+        };
+    }
+    let mut streams = Vec::new();
+    loop {
+        let end = data
+            .name
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(MAX_STREAM_NAME);
+        let Ok(full) = String::from_utf16(&data.name[..end]) else {
+            unsafe { FindClose(find) };
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        // `:name:$DATA`; the main stream is `::$DATA`.
+        if let Some(name) = full
+            .strip_prefix(':')
+            .and_then(|rest| rest.strip_suffix(":$DATA"))
+            .filter(|name| !name.is_empty())
+        {
+            streams.push((name.to_string(), data.size.max(0) as u64));
+        }
+        if unsafe { FindNextStreamW(find, &mut data) } == 0 {
+            let error = io::Error::last_os_error();
+            unsafe { FindClose(find) };
+            if error.raw_os_error() != Some(ERROR_HANDLE_EOF) {
+                return Err(error);
+            }
+            break;
+        }
+    }
+    streams.sort_unstable();
+    Ok(streams)
+}
+
 /// What Windows reports for one open file or folder.
 #[cfg(windows)]
 #[derive(Debug, Clone, Copy)]
@@ -1853,6 +1941,10 @@ fn open_bridge_file(bridge: &Bridged, rel: &str, flags: &OpenFlags) -> io::Resul
             "create_new": flags.create_new,
         }),
     )?;
+    detached_file(&value)
+}
+
+pub(crate) fn detached_file(value: &serde_json::Value) -> io::Result<std::fs::File> {
     let fd = value
         .get("fd")
         .and_then(|item| item.as_i64())

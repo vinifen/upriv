@@ -148,6 +148,7 @@ export const CORE_RPC_COMMANDS = {
    * core: the file manager's batch, or a phone's picked folder.
    */
   IMPORT_ROOM: "import_room",
+  EXTERNAL_OVERWRITE: "external_overwrite",
   /** What a chosen file or folder holds, read before anything is made. */
   VAULT_IMPORT_PROBE: "vault_import_probe",
   VAULT_FS_LIST: "vault_fs_list",

@@ -133,7 +133,7 @@ pub use kdf_change::{change_vault_kdf, KdfChangeResult};
 pub use key_pass::{
     update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,
 };
-pub(crate) use lost_sessions::mark_data_folder_entered;
+pub(crate) use lost_sessions::{active_data_folder_root, mark_data_folder_entered};
 #[cfg(test)]
 pub(crate) use lost_sessions::{data_folder_entered, forget_data_folder_in_use};
 pub use lost_sessions::{end_lost_sessions, leave_lost_data_folder};

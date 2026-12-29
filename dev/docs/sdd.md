@@ -426,6 +426,14 @@ Related: PRD **RF-56**, **RF-UI-05**.
 
 ### 2.10 Secure deletion (`secure_wipe`)
 
+**Originals outside vaults (RF-44c).** The vault list owns `external_overwrite` on the import lane. A request with `job` and `paths` returns a digest binding the ordered tree, identities, file sizes, modification times and SHA-256 content fingerprints. With explicit consent the request carries that digest. Core rechecks the entire selection before writing and verifies each opened file again before its turn. It writes one random pass, syncs it and compares the digest of the accepted bytes with a full readback. Windows includes named data streams in measurement, confirmation and verification, and requests deletion through the held base handle. Verification covers logical file bytes only.
+
+Electron’s isolated preload authorizes native picks and trusted OS drops. Removing an item revokes its authorization. Core rejects protected paths, links, special files and overlapping selections. An inactive `.upriv` tree is eligible only when selected directly. Selecting a parent or an individual component grants no such permission. Core reserves the data folder job slot and checks the active folder identity. The active tree uses Delete data folder. Unix desktops move the verified name into a temporary owner-only sibling directory, checks the moved object and removes it through that directory. A mismatch triggers restoration without replacing a new arrival. A crash during this step can leave `.upriv-erase-<uuid>/item` beside the original. Keep the selected tree idle throughout the operation.
+
+Android uses temporary grants from the platform external-storage provider. The selection bridge enumerates direct children and passes descriptors to Rust. For regular files it renames the verified document to a random sibling, checks the identity again and requests deletion of that document. Provider operations are separate calls. Folders on all platforms are processed after their children and require empty-only removal. Android checks the moved directory through a held descriptor, allowing the storage provider to project its own directory modes. When Android denies direct folder access, the folder remains and appears in the report.
+
+Stop preserves remaining names and can leave a partially overwritten file. The report identifies failures by selected root index, relative path and kind, including a retained name if restoration fails. Details stay in the window. Only counts appear in notifications. No import cache, persistent history or path logging.
+
 > **`encrypted` + virtual mount:** wipe on the unlocked folder normally **not applicable** (no plaintext on disk).  
 > **`plain_text`:** wipe the plaintext unlocked folder on close (and before delete).
 

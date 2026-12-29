@@ -1,4 +1,5 @@
 import {
+  parseOverwriteReport,
   CORE_RPC_COMMANDS,
   CORE_RPC_TIMEOUT_MS,
   MOBILE_ONLY_RPC_COMMANDS,
@@ -1577,3 +1578,24 @@ export const rpcFolderSession: NonNullable<
 > = async (list, vault, set) =>
   (await nativeInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
     import("@upriv/shared").SessionPick | null;
+
+export const overwriteService = {
+  async pick(folder: boolean) {
+    const native = getUprivCoreNative();
+    if (!native) throw new Error("Missing native picker");
+    const picked = await native.pickOriginals(folder);
+    return picked.map(({ path, label, key }) => ({
+      path,
+      label,
+      release: () => native.releaseOriginal(key),
+    }));
+  },
+  async run(job: string, paths: string[], confirmation?: string) {
+    const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE, {
+      job,
+      paths,
+      confirmation,
+    });
+    return parseOverwriteReport(raw, paths.length);
+  },
+};

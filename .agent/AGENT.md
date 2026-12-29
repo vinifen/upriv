@@ -38,6 +38,8 @@ Data folder / settings / **vault list + create + open/close**, **in-app file man
 | **upriv-core** | `logging`, `time`, `app_version()`, **`paths/`**, **`config/`**, **`store/`** (Argon2id wrap + AES-SIV index + XChaCha chunks), **`vault/`** list / create / open / close / rename / fs / export / import / backup, **Linux FUSE** (`libupriv_fuse.so` loaded at mount; `fuse3` is asked when the folder is turned on; declining leaves the switch), **Windows WinFsp** (dynamic `winfsp-*.dll`; the Windows packages carry the official installer and ask when the folder is turned on; declining leaves the switch; missing DLL → mount fails, vault stays open) |
 | **Integration** | Desktop: `createDesktopServices()` → live root/settings/logs/vaults/FM/export; Mobile: `createServices()` → native if bridge linked, else mocks |
 
+**Overwrite files** in the vault list header works outside vaults (`external_overwrite`, SDD §2.10). Desktop accepts picks and OS drops. Android accepts local documents and trees through temporary grants. A directly selected inactive `.upriv` tree is allowed with a vault loss warning. The active tree uses Delete data folder. The read-only preview binds the contents. Only the confirmed selection gets a full random pass and readback before deletion. Remove only empty folders and show failed items in the window. Stop can leave partially overwritten originals.
+
 **What to build next (default order):**
 
 1. macOS unlocked folder  

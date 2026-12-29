@@ -122,7 +122,9 @@ import {
   type PasswordChangeTarget,
   type StorageChangeOutcome,
   type StorageChangeTarget,
+  useOverwrite,
 } from "@upriv/shared/react";
+import { overwriteService } from "@/lib/rpc";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useDaemonReady } from "@/lib/useDaemonReady";
 import { publishRunningWork, type RunningWorkItem } from "@/lib/runningWork";
@@ -583,6 +585,7 @@ export function useVaultListScreen() {
   const securityService = useVaultSecurityService();
   const lifecycleService = useVaultLifecycleService();
   const jobs = useJobService();
+  const overwrite = useOverwrite(jobs, overwriteService, t, showToast);
   const [backupListRefresh, setBackupListRefresh] = useState(0);
   /**
    * What the imports of new vaults asked, each until its window is closed: a
@@ -1306,6 +1309,13 @@ export function useVaultListScreen() {
         stop,
       });
     };
+    listJob(
+      "external_overwrite",
+      overwrite.job,
+      t("overwrite.title"),
+      overwrite.job?.writing ? "job.step.overwriting_all" : "job.step.checking_files",
+      overwrite.stop,
+    );
     const copied = nameOf(backupExport.job?.vaultId ?? "");
     listJob("backup_export", backupExport.job, copied, "modal.backup.export", backupExport.stop);
     const moved = nameOf(backupMove.job?.vaultId ?? "");
@@ -1343,6 +1353,8 @@ export function useVaultListScreen() {
     }
     publishRunningWork({ items, closing: closingCount });
   }, [
+    overwrite.job,
+    overwrite.stop,
     backupExport.job,
     backupExport.stop,
     backupMove.job,
@@ -1695,7 +1707,7 @@ export function useVaultListScreen() {
   );
 
   const importDrop = useVaultImportDrop({
-    enabled: !blockingUiOpen,
+    enabled: !blockingUiOpen && !overwrite.open,
     onAcceptImportPackage: handleDroppedImportPackage,
   });
 
@@ -2006,9 +2018,11 @@ export function useVaultListScreen() {
       : null;
 
   return {
+    overwrite,
     isReady: isReady && daemonReady,
     openFromVault,
     header: {
+      onOverwrite: overwrite.show,
       onRefresh: () => {
         void refresh();
       },
