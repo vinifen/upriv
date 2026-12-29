@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use upriv_core::host_fs::HostFsQuery;
+use upriv_core::host_fs::{path_text, HostFsQuery};
 use upriv_core::logging::{
     clear_logging_session, data_folder_was_ready, delete_session_log_files, ensure_logging_session,
     list_session_log_files, log_app_started, log_data_folder_entered, log_data_folder_leaving_on,
@@ -211,6 +211,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "import_room" => vault_ops::import_room_rpc(req.params),
         "vault_ingest_open" => vault_ingest_open(req.params),
         "vault_discard_import" => vault_ops::vault_discard_import(req.params),
+        "external_overwrite" => job_ops::external_overwrite(req.params),
         "vault_import_probe" => vault_ops::vault_import_probe(req.params),
         "vault_fs_list" => vault_ops::vault_fs_list(req.params),
         "vault_fs_search" => vault_ops::vault_fs_search(req.params),
@@ -263,7 +264,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
 /// UTF-8 strict path for JSON wire — never silent lossy conversion.
 fn path_utf8(path: &Path) -> Result<String, RpcResponse> {
     path.to_str()
-        .map(|s| s.to_string())
+        .map(|_| path_text(path))
         .ok_or_else(|| err("invalid_path_encoding", "path is not valid UTF-8".into()))
 }
 
@@ -938,6 +939,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "id": item.id,
         "displayName": item.display_name,
         "session": item.session,
+        "uncleanClose": item.unclean_close,
         "storageMode": item.storage_mode.as_str(),
         "order": item.order,
         "hidden": item.hidden,
@@ -1688,7 +1690,9 @@ fn rpc_error_log_level(code: &str) -> LogLevel {
         | "import_archive_invalid"
         | "vault_path_not_found"
         | "vault_path_exists"
-        | "vault_drive_lost" => LogLevel::Warn,
+        | "vault_drive_lost"
+        | "disk_read_only"
+        | "file_in_use" => LogLevel::Warn,
         _ => LogLevel::Error,
     }
 }
@@ -1882,6 +1886,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::StorageUnchanged => ("storage_unchanged", None),
         upriv_core::UprivError::ClipboardUnavailable => ("clipboard_unavailable", None),
         upriv_core::UprivError::JobStopped => ("job_stopped", None),
+        upriv_core::UprivError::OverwriteChanged => ("overwrite_changed", None),
         upriv_core::UprivError::JobIdInvalid => ("invalid_request", None),
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
         upriv_core::UprivError::DataFolderExportInvalidRecord => {
@@ -1900,6 +1905,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::ExportDestinationReserved(p) => {
             ("export_destination_reserved", Some(p.as_path()))
         }
+        upriv_core::UprivError::ExportFolderNotFound(p) => {
+            ("export_folder_not_found", Some(p.as_path()))
+        }
         upriv_core::UprivError::DataFolderExportNameInvalid => {
             ("data_folder_export_name_invalid", None)
         }
@@ -1911,6 +1919,12 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::Io(io) if upriv_core::host_fs::is_unreachable(io) => {
             ("data_folder_unreachable", None)
         }
+        // The disk refuses every write: only a copy on another disk helps.
+        upriv_core::UprivError::Io(io) if io.kind() == std::io::ErrorKind::ReadOnlyFilesystem => {
+            ("disk_read_only", None)
+        }
+        upriv_core::UprivError::FileInUse => ("file_in_use", None),
+        upriv_core::UprivError::Io(io) if upriv_core::host_fs::is_held(io) => ("file_in_use", None),
         upriv_core::UprivError::Io(_) => ("io_error", None),
     };
     let message = error.to_string();
@@ -1942,7 +1956,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         }
         upriv_core::UprivError::PasswordChangeFileUnread { path } => Some(json!({ "path": path })),
         upriv_core::UprivError::PlainDestinationInvalid { reason, .. } => {
-            let path = path.and_then(|p| p.to_str()).unwrap_or("");
+            let path = path.map(path_text).unwrap_or_default();
             Some(json!({ "path": path, "reason": reason.as_str() }))
         }
         upriv_core::UprivError::PlainNamesUnsupported { count, examples } => {
@@ -1958,7 +1972,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             Some(json!({ "count": count, "items": items, "whole": whole }))
         }
         upriv_core::UprivError::ImportSourceUnreadable { path, reason } => Some(json!({
-            "path": path.to_string_lossy(),
+            "path": path_text(path),
             "reason": reason.as_str(),
         })),
         upriv_core::UprivError::PlainSpaceShort { needed, available }
@@ -2014,7 +2028,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::DataFolderDeleteIncomplete { left } => {
             Some(json!({ "left": left }))
         }
-        _ => path.and_then(|p| p.to_str().map(|s| json!({ "path": s }))),
+        _ => path.map(|p| json!({ "path": path_text(p) })),
     };
     err_with_details(code, message, details)
 }
@@ -2081,6 +2095,48 @@ mod log_redaction_tests {
 mod error_mapping_tests {
     use serde_json::{json, Value};
     use upriv_core::store::FileProblem;
+
+    /// The system's own code for a write on a read-only disk: `EROFS`, or
+    /// `ERROR_WRITE_PROTECT` on Windows.
+    #[test]
+    fn a_disk_that_refuses_writes_has_its_own_code_and_a_refused_file_does_not() {
+        let read_only = if cfg!(windows) { 19 } else { 30 };
+        let refused = if cfg!(windows) { 5 } else { 13 };
+        for (os_code, wire) in [(read_only, "disk_read_only"), (refused, "io_error")] {
+            let response = super::map_core_err_response(
+                upriv_core::UprivError::Io(std::io::Error::from_raw_os_error(os_code)),
+                false,
+            );
+            let error = response.error.unwrap();
+            assert_eq!(error.code, wire, "os error {os_code}");
+            assert_eq!(error.details, None);
+        }
+    }
+
+    #[test]
+    fn a_file_another_program_holds_has_its_own_code() {
+        let code = |error| {
+            super::map_core_err_response(error, false)
+                .error
+                .unwrap()
+                .code
+        };
+        assert_eq!(code(upriv_core::UprivError::FileInUse), "file_in_use");
+        // The two codes Windows gives an open of a file nobody else may touch.
+        for os_code in [32, 33] {
+            let held = std::io::Error::from_raw_os_error(os_code);
+            let wire = if cfg!(windows) {
+                "file_in_use"
+            } else {
+                "io_error"
+            };
+            assert_eq!(
+                code(upriv_core::UprivError::Io(held)),
+                wire,
+                "os error {os_code}"
+            );
+        }
+    }
 
     #[test]
     fn an_unreadable_file_carries_its_problem_and_no_path_in_details() {
@@ -2404,6 +2460,7 @@ mod contract_tests {
         "import_room",
         "vault_ingest_open",
         "vault_discard_import",
+        "external_overwrite",
         "vault_import_probe",
         "vault_fs_list",
         "vault_fs_search",
@@ -2887,14 +2944,9 @@ mod contract_tests {
     }
 
     #[test]
-    fn data_folder_apply_needs_a_locale_and_a_job_to_adopt() {
+    fn data_folder_apply_needs_a_locale() {
         let no_locale = call("data_folder_apply", json!({}));
         assert_eq!(error_code(&no_locale), Some("invalid_request"));
-        let no_job = call(
-            "data_folder_apply",
-            json!({ "bootstrap": { "locale": "en" }, "adoptPrivateRoot": true }),
-        );
-        assert_eq!(error_code(&no_job), Some("invalid_request"));
     }
 
     #[test]

@@ -60,14 +60,15 @@ impl BackupFolderRef {
             if self.device != this_device().record_key() || self.system != DeviceSystem::current() {
                 return None;
             }
-            return paths::stored::expand_here(&self.path).map(PathBuf::from);
+            return paths::stored::expand_here(&self.path)
+                .map(|path| crate::host_fs::exact_path(Path::new(&path)));
         }
         let path = Path::new(&self.path);
         (path.is_absolute()
             && !path
                 .components()
                 .any(|c| c == std::path::Component::ParentDir))
-        .then(|| path.to_owned())
+        .then(|| crate::host_fs::exact_path(path))
     }
 
     /// Whether this names the folder `dir`, whose ID is `id` where it is
@@ -383,7 +384,7 @@ impl VaultPersistence {
                     .position(|folder| folder.device == key && folder.is_at(dir, id))
             });
         if let Some(found) = found.and_then(|at| folders.get_mut(at)) {
-            found.path = dir.to_string_lossy().into_owned();
+            found.path = crate::host_fs::path_text(dir);
             if id.is_some() {
                 found.id = id.map(str::to_string);
             }
@@ -401,7 +402,7 @@ impl VaultPersistence {
             reference: reference.clone(),
             device: key,
             system: device.system,
-            path: dir.to_string_lossy().into_owned(),
+            path: crate::host_fs::path_text(dir),
             id: id.map(str::to_string),
         });
         reference

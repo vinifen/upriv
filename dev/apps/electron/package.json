@@ -91,7 +91,17 @@
       "category": "Utility",
       "maintainer": "Upriv <upriv@users.noreply.github.com>",
       "icon": "build/icons",
-      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "build/linux/fonts.conf",
+          "to": "fonts/fonts.conf"
+        },
+        {
+          "from": "../shared/node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf",
+          "to": "fonts/LiberationSans-Regular.ttf"
+        }
+      ]
     },
     "appImage": {
       "executableArgs": []

@@ -121,13 +121,21 @@ describe("useTreeSplitDrag", () => {
     expect(result.current.percent).toBe(25);
   });
 
+  it("saves nothing for a press that moves nothing", () => {
+    const { result, dispatch } = renderSplit({ savedPercent: 65 });
+    act(() => result.current.onDragStart());
+    act(() => result.current.onDragEnd());
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(result.current.percent).toBe(65);
+  });
+
   it("ignores moves before the container has a size", () => {
     const { result, dispatch } = renderSplit({ containerSize: 0 });
     act(() => result.current.onDragStart());
     act(() => result.current.onDrag(-500));
     expect(result.current.percent).toBe(20);
     act(() => result.current.onDragEnd());
-    expect(dispatch).toHaveBeenCalledWith({ type: "set_tree_split_percent", percent: 20 });
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it("commits a keyboard nudge clamped to the canonical range", () => {

@@ -7,19 +7,7 @@ import {
 import { rpcVaultImportProbe } from "@/lib/rpc";
 import { contentTreeFromPickedFile, rememberContentTree } from "./contentTreeImport";
 import { nativePickedTrees } from "./pickedTrees";
-
-type DocumentPickerModule = typeof import("expo-document-picker");
-
-function loadDocumentPicker(): DocumentPickerModule {
-  try {
-    return require("expo-document-picker") as DocumentPickerModule;
-  } catch (error) {
-    throw new RpcError(
-      "not_implemented",
-      error instanceof Error ? error.message : "Document picker is unavailable",
-    );
-  }
-}
+import { pickPhoneFiles } from "./pickPhoneFiles";
 
 function fsPathFromPickerUri(uri: string): string {
   const parsed = nativeOsPathFromImportUri(uri);
@@ -37,27 +25,14 @@ function fsPathFromPickerUri(uri: string): string {
 /** The phone's create-vault pickers, and the look into what they chose. */
 export const nativeCreateVaultService: CreateVaultService = {
   async selectImportPackageForProbe() {
-    const DocumentPicker = loadDocumentPicker();
-    let result: Awaited<ReturnType<DocumentPickerModule["getDocumentAsync"]>>;
-    try {
-      result = await DocumentPicker.getDocumentAsync({
-        type: "*/*",
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-    } catch (error) {
-      throw new RpcError(
-        "not_implemented",
-        error instanceof Error ? error.message : "Document picker is unavailable",
-      );
-    }
-    if (result.canceled || !result.assets?.[0]) return null;
-    const asset = result.assets[0];
+    const picked = await pickPhoneFiles({ multiple: false, copy: true });
+    if (!picked) return null;
+    const [file] = picked;
     // Core makes the name portable as it stores the file.
-    const fileName = asset.name?.trim() || "file";
-    const path = fsPathFromPickerUri(asset.uri);
+    const fileName = file.name.trim() || "file";
+    const path = fsPathFromPickerUri(file.uri);
     rememberContentTree(
-      contentTreeFromPickedFile({ path, uri: asset.uri, fileName, size: asset.size ?? 0 }),
+      contentTreeFromPickedFile({ path, uri: file.uri, fileName, size: Math.max(0, file.size) }),
     );
     return { path, fileName };
   },

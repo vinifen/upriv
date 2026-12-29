@@ -539,29 +539,10 @@ fn wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
+/// `path` without the `\\?\` prefix: WinFsp takes `\\?\C:\...` for a Mount
+/// Manager path, and a plain `C:\...` for the directory of a junction mount.
 fn wide_z_os(path: &Path) -> Vec<u16> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    let mut text = strip_verbatim_prefix(&wide);
-    text.push(0);
-    text
-}
-
-/// `\\?\C:\...` is a Mount Manager path in WinFsp. A plain `C:\...` directory
-/// is the junction mount. `\\?\UNC\server\share` becomes `\\server\share`.
-fn strip_verbatim_prefix(wide: &[u16]) -> Vec<u16> {
-    const VERBATIM: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
-    const UNC: [u16; 4] = [b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16];
-    let Some(rest) = wide.strip_prefix(&VERBATIM) else {
-        return wide.to_vec();
-    };
-    if let Some(unc) = rest.strip_prefix(&UNC) {
-        let mut out = Vec::with_capacity(2 + unc.len());
-        out.push(b'\\' as u16);
-        out.push(b'\\' as u16);
-        out.extend_from_slice(unc);
-        return out;
-    }
-    rest.to_vec()
+    wide_z(&crate::host_fs::path_text(path))
 }
 
 fn write_wide_field(dst: &mut [u16], text: &str) {
@@ -601,6 +582,8 @@ struct EncryptedFs {
     vault_id: String,
     /// The descriptor every file and folder answers ([`owner_only_descriptor`]).
     security: Vec<u8>,
+    /// The date of the vault's top folder, for which the vault keeps none.
+    mounted_at: u64,
     paths: Mutex<std::collections::HashMap<u64, String>>,
     next_id: AtomicU64,
 }
@@ -675,8 +658,13 @@ impl EncryptedFs {
     }
 
     fn file_info_of(&self, snap: &NodeSnap) -> FileInfo {
-        let created = super::explorer::filetime_from_unix_millis(snap.created_at);
-        let written = super::explorer::filetime_from_unix_millis(snap.modified_at);
+        let (created_at, modified_at) = if snap.logical.is_empty() {
+            (self.mounted_at, self.mounted_at)
+        } else {
+            (snap.created_at, snap.modified_at)
+        };
+        let created = super::explorer::filetime_from_unix_millis(created_at);
+        let written = super::explorer::filetime_from_unix_millis(modified_at);
         FileInfo {
             file_attributes: reported_attributes(snap.is_dir),
             reparse_tag: 0,
@@ -1632,6 +1620,7 @@ pub(super) fn spawn(
         root,
         vault_id,
         security,
+        mounted_at: crate::time::unix_millis(),
         paths: Mutex::new(std::collections::HashMap::new()),
         next_id: AtomicU64::new(1),
     };
@@ -1691,13 +1680,30 @@ pub(super) fn spawn(
 fn mount_failed(mount_point: &Path, status: i32) -> UprivError {
     UprivError::VaultMountFailed(format!(
         "WinFsp mount failed at {}: status {status:#010x}",
-        mount_point.display()
+        crate::host_fs::path_text(mount_point)
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_top_folder_is_dated_when_it_was_mounted() {
+        let folder = tempfile::tempdir().unwrap();
+        let mounted_at = 1_700_000_000_000;
+        let fs = EncryptedFs {
+            root: crate::paths::initialize_data_folder(folder.path()).unwrap(),
+            vault_id: "notes".into(),
+            security: Vec::new(),
+            mounted_at,
+            paths: Mutex::new(std::collections::HashMap::new()),
+            next_id: AtomicU64::new(1),
+        };
+        let date = super::super::explorer::filetime_from_unix_millis(mounted_at);
+        let top = fs.file_info_of(&NodeSnap::root());
+        assert_eq!((top.creation_time, top.last_write_time), (date, date));
+    }
 
     #[test]
     fn volume_layout_matches_winfsp() {

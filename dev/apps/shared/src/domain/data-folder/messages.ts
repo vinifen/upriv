@@ -22,6 +22,8 @@ export const DATA_FOLDER_ERROR_I18N_KEYS = {
   [DATA_FOLDER_ERROR_CODES.DELETE_BUSY]: "modal.data_folder_delete.error_busy",
   [DATA_FOLDER_ERROR_CODES.DELETE_REFUSED]: "modal.data_folder_delete.error_busy",
   [DATA_FOLDER_ERROR_CODES.DELETE_INCOMPLETE]: "modal.data_folder_delete.error_incomplete_one",
+  [DATA_FOLDER_ERROR_CODES.DISK_READ_ONLY]: "error.disk_read_only",
+  [DATA_FOLDER_ERROR_CODES.FILE_IN_USE]: "error.file_in_use",
   [DATA_FOLDER_ERROR_CODES.IO_ERROR]: "modal.data_folder_setup.error_io",
 } as const satisfies Record<DataFolderErrorCode, I18nKey>;
 

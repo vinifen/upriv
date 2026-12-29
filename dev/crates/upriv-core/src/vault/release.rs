@@ -47,11 +47,12 @@ use uuid::Uuid;
 use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
+use crate::renames::Renames;
 use crate::session::Job;
 use crate::store::{
     blob_path, chunk_layout, layout_ranges, move_into_waiting, newest_record, read_record,
     recorded_ranges, remove_empty_unclaimed, unclaimed_blob_id, unclaimed_dir, BlobLayout, Keyring,
-    ReleasedBlob, StagedBlobs, StoreAnchor, VaultIndex,
+    ReleasedBlob, StoreAnchor, VaultIndex,
 };
 
 use super::erase::{DeleteMode, Eraser, Then};
@@ -108,10 +109,10 @@ fn is_symlink(path: &Path) -> bool {
 /// Delete the unclaimed blobs `names` for good, by `mode`: Don't overwrite
 /// removes each; the modes that overwrite strip each as far as its record
 /// tells and move it into the waiting folder. A record leaves `index` once its
-/// blob is gone, or its move is on the disk. A blob that stays keeps its
-/// record, and the first failure is the error. A name `unclaimed/` does not
-/// hold is skipped. Nothing is sealed: a record whose file is gone is dropped
-/// by the next unlock.
+/// blob is gone or going, or its move is on the disk; the next unlock lists one
+/// that comes back. A blob that stays keeps its record, and the first failure
+/// is the error. A name `unclaimed/` does not hold is skipped. Nothing is
+/// sealed: a record whose file is gone is dropped by the next unlock.
 pub(crate) fn delete_unclaimed(
     anchor: &StoreAnchor,
     index: &mut VaultIndex,
@@ -140,9 +141,11 @@ pub(crate) fn delete_unclaimed(
         })
         .collect();
     let ends = take_out(anchor, keys, mode, job, items);
+    let unsure = ends.unsure.iter().map(|entry| &entry.name);
+    let gone: HashSet<&str> = ends.gone.iter().chain(unsure).map(String::as_str).collect();
     index
         .unclaimed
-        .retain(|entry| !ends.gone.contains(&entry.name));
+        .retain(|entry| !gone.contains(&entry.name.as_str()));
     match ends.error {
         Some(error) if !ends.stayed.is_empty() => Err(error),
         _ => Ok(()),
@@ -246,7 +249,7 @@ fn take_out(
 
 /// Don't overwrite: remove each blob, then flush the folders that named them.
 fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
-    let mut folders = StagedBlobs::default();
+    let mut changed = Renames::default();
     let mut removed = Vec::new();
     for item in items {
         if let Err(lost) = anchor.recheck(true) {
@@ -256,7 +259,7 @@ fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
         }
         match crate::host_fs::remove_file(&item.path) {
             Ok(()) => {
-                folders.add_moved(&item.path);
+                changed.name_changed(&item.path);
                 removed.push(item.entry);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -268,12 +271,12 @@ fn remove(anchor: &StoreAnchor, items: Vec<Item>, ends: &mut Ends) {
             }
         }
     }
-    settle_names(folders, removed, ends);
+    settle_names(changed, removed, ends);
 }
 
 /// The modes that overwrite: strip each blob, make the strips durable, then
 /// remove it or move it into the waiting folder. After a stop, what was not
-/// stripped yet moves there whole.
+/// stripped yet is removed with no overwrite ([`remove_fast`]).
 fn strip(
     anchor: &StoreAnchor,
     keys: &Keyring,
@@ -404,9 +407,9 @@ pub(crate) fn finish_fast_unlinks(store_dir: &Path) {
 
 /// Stopped overwrite: unlink each remaining blob without overwriting or
 /// flushing shard folders. Large batches run on a background thread so Stop
-/// returns right away; `close_vault` joins them before backing up. Their
-/// entries stay listed, and the next open takes out what a crash or a file in
-/// use left behind.
+/// returns right away; `close_vault` joins them before backing up. The
+/// released ones stay listed, and the next open takes out what a crash or a
+/// file in use left behind.
 fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
     if items.is_empty() {
         return;
@@ -455,22 +458,17 @@ fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
     }
 }
 
-/// Move each blob into the waiting folder, then flush the folders the moves
-/// changed.
+/// Move each blob into the waiting folder, then flush the moves.
 fn move_into_waiting_all(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
     if items.is_empty() {
         return;
     }
     let mut made = false;
-    let mut folders = StagedBlobs::default();
+    let mut moves = Renames::default();
     let mut moved = Vec::new();
     for item in items {
-        match move_into_waiting(&item.path, store_dir, item.id, &mut made) {
-            Ok(target) => {
-                folders.add_moved(&item.path);
-                folders.add_moved(&target);
-                moved.push(item.entry);
-            }
+        match move_into_waiting(&item.path, store_dir, item.id, &mut made, &mut moves) {
+            Ok(_) => moved.push(item.entry),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 ends.gone.push(item.entry.name)
             }
@@ -480,13 +478,13 @@ fn move_into_waiting_all(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
             }
         }
     }
-    settle_names(folders, moved, ends);
+    settle_names(moves, moved, ends);
 }
 
-/// The blobs `done` left the folders `folders` holds: each is gone once
-/// those folders are flushed, and unsure when a flush fails.
-fn settle_names(mut folders: StagedBlobs, done: Vec<ReleasedBlob>, ends: &mut Ends) {
-    match folders.sync_moves() {
+/// The blobs `done` left the folders `changed` holds: each is gone once
+/// `changed` is flushed, and unsure when that fails.
+fn settle_names(mut changed: Renames, done: Vec<ReleasedBlob>, ends: &mut Ends) {
+    match changed.flush() {
         Ok(()) => ends.gone.extend(done.into_iter().map(|entry| entry.name)),
         Err(error) => {
             ends.failed(error);
@@ -826,9 +824,9 @@ mod tests {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::All);
         let (node, blob, _) = sealed_file(&root);
         let id = node.as_file().unwrap().0.to_string();
-        crate::paths::fail_blob_folder_flushes(1);
+        crate::paths::fail_name_flushes(1);
         fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
-        crate::paths::fail_blob_folder_flushes(0);
+        crate::paths::fail_name_flushes(0);
         assert!(!blob.host_exists());
         assert_eq!(released_names(&root), std::slice::from_ref(&id));
         close_vault(&root, "notes").unwrap();
@@ -1224,7 +1222,12 @@ mod tests {
         crate::host_fs::create_dir_all(scratch).unwrap();
         let file = scratch.join(format!("{file_id}.blob"));
         crate::host_fs::write(&file, bytes).unwrap();
-        let key_copy = matches!(crate::store::key_copy_opens(&file, PW), Ok(true));
+        let key_copy = crate::store::read_key_copy(&file)
+            .unwrap()
+            .is_some_and(|copy| {
+                let kek = copy.prefix.kdf.derive_kek(PW).unwrap();
+                copy.open(&kek).is_ok()
+            });
         let pieces = crate::store::chunks_that_open(bytes, keys, node);
         let record = crate::store::read_record(&file, file_id, keys, true).is_some();
         (key_copy, pieces, record)

@@ -13,7 +13,7 @@ import {
 } from "@upriv/shared";
 import { rpcDataFolderList, rpcDeviceInfo } from "@/lib/rpc";
 import { isAndroidDocumentsDefaultGrant } from "./documentsGrant";
-import { pickDataFolder } from "./pickDataFolder";
+import { pickPhoneFolder } from "./pickPhoneFolder";
 import {
   mountSafRoot,
   mountTree,
@@ -175,7 +175,7 @@ export async function mountDataFolder(): Promise<void> {
 export async function mountDefaultDataFolder(): Promise<void> {
   let grant = safDocumentsGrant();
   if (!grant) {
-    const picked = await pickDataFolder(safDocumentsInitialUri());
+    const picked = await pickPhoneFolder(safDocumentsInitialUri());
     if (!picked) throw new RpcError(JOB_ERROR_CODES.STOPPED, "Documents was not confirmed");
     if (!isAndroidDocumentsDefaultGrant(picked)) {
       throw new RpcError("documents_grant_rejected", "Default is Documents/Upriv", {

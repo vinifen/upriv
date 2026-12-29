@@ -18,6 +18,7 @@
 //! until the person keeps it (an unlock) or deletes it. Nothing removes it
 //! for them.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
@@ -34,7 +35,7 @@ use crate::runtime_state::{
 };
 use crate::session::{job_status, Job};
 
-use super::backup::{sync_dir, vault_id_log_field};
+use super::backup::vault_id_log_field;
 use super::export_folder::PART_SUFFIX;
 use super::open_close::delete_failed_import;
 use super::partial::{discard_partial, is_leaving, wipe_partial_behind, PartialWork};
@@ -44,7 +45,7 @@ use super::persistence::persistence_path;
 /// copy is still in progress. Holds the same random token recorded in
 /// `state.json`; a vault without a matching regular marker file is never
 /// treated as an unfinished create or deleted by the launch sweep.
-const CREATING_MARKER_FILE: &str = ".upriv-creating";
+pub(super) const CREATING_MARKER_FILE: &str = ".upriv-creating";
 
 pub(super) fn creating_marker_path(vault_dir: &Path) -> PathBuf {
     vault_dir.join(CREATING_MARKER_FILE)
@@ -76,10 +77,10 @@ pub(super) fn reserve_file(
 ) -> Result<(crate::host_fs::File, UnfinishedFileRecord)> {
     use crate::runtime_state::PartialIdentity;
     use std::io::{Error, ErrorKind};
-    let raw = partial
-        .to_str()
-        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
-    let stored = crate::paths::stored::stored_here(raw)?;
+    if partial.to_str().is_none() {
+        return Err(Error::from(ErrorKind::InvalidInput).into());
+    }
+    let stored = crate::paths::stored::stored_here(&crate::host_fs::path_text(partial))?;
     let tree = tree_uri_of(partial);
     let plain = work == UnfinishedWork::PlainExport;
     if plain {
@@ -124,12 +125,17 @@ pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
 /// Mark the new vault folder `vault_dir` and record `vault_id` before a create
 /// or store copy writes its store: the vault is not whole until the create or
 /// copy lands and drops both the marker and the record. The folder's name goes
-/// to the disk here, so a power cut after that never takes a whole vault.
+/// to the disk here, so a power cut after that never takes a whole vault, and
+/// the marker before the record that names it, so the record finds it.
 pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Result<String> {
-    sync_dir(&root.vaults_dir())?;
+    crate::paths::sync_dir(&root.vaults_dir())?;
     let token = Uuid::new_v4().simple().to_string();
     let marker = creating_marker_path(vault_dir);
-    crate::host_fs::write(&marker, token.as_bytes())?;
+    let mut file = crate::host_fs::File::create(&marker)?;
+    file.write_all(token.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    crate::paths::sync_dir(vault_dir)?;
     if let Err(error) = add_unfinished_create(root, vault_id, &token) {
         let _ = crate::host_fs::remove_file(&marker);
         return Err(error);
@@ -236,7 +242,8 @@ pub(super) fn partial_work(work: UnfinishedWork) -> PartialWork {
 /// What [`sweep_unfinished`] did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SweepOutcome {
-    /// A partial cannot be identified safely after a restart.
+    /// A partial cannot be identified safely after a restart. Its file stays
+    /// and its record goes, so it is told once.
     pub needs_review: bool,
     /// The vaults whose create or store copy never finished that it deleted,
     /// by id.
@@ -247,7 +254,8 @@ pub struct SweepOutcome {
 
 /// Clear what a crash left: delete each vault whose create or store copy
 /// never finished, then remove each unfinished file this computer recorded.
-/// Whatever cannot be removed keeps its record for the next launch.
+/// Whatever cannot be removed keeps its record for the next launch, except a
+/// file nothing proves is Upriv's: it stays, told once.
 pub fn sweep_unfinished(root: &DataFolder) -> Result<SweepOutcome> {
     let mut outcome = SweepOutcome::default();
     sweep_unfinished_vaults(root, &mut outcome)?;
@@ -297,7 +305,10 @@ fn sweep_unfinished_vaults(root: &DataFolder, outcome: &mut SweepOutcome) -> Res
             let _ = remove_unfinished_create(root, &vault_id);
             continue;
         }
-        if !vault_creating_matches(&vault_dir, &record.token) {
+        // Cut off before its first file: with nothing in the folder there is
+        // no vault to protect, whatever its marker says.
+        let nothing_made = super::vault_folder_is_free(&vault_dir);
+        if !nothing_made && !vault_creating_matches(&vault_dir, &record.token) {
             // Either the vault finished creating before a crash dropped the
             // record, or `state.json` names a vault that is not an unfinished
             // create/copy. Never delete it; drop the stale marker (if it
@@ -338,13 +349,14 @@ fn sweep_files(root: &DataFolder) -> Result<bool> {
         }
         // Storage-access providers cannot prove the parent identity after restart.
         let Some(proof) = record.identity.as_ref().filter(|_| record.tree.is_none()) else {
+            remove_unfinished_file(root, &record)?;
             needs_review = true;
             continue;
         };
         let Some(expanded) = crate::paths::stored::expand_here(&record.path) else {
             continue;
         };
-        let path = Path::new(&expanded);
+        let path = &crate::host_fs::exact_path(Path::new(&expanded));
         if !path.is_absolute() || is_leaving(path) || record.tree != tree_uri_of(path) {
             continue;
         }
@@ -400,16 +412,17 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_without_durable_proof_stays_pending() {
+    fn a_partial_without_durable_proof_stays_and_is_told_once() {
         let (tmp, root) = data_folder_with(&[]);
         let path = tmp.path().join("copy.zip.upriv-part");
         std::fs::write(&path, b"zip").unwrap();
         let mut pending = record(&path, UnfinishedWork::VaultExport, None, "ended");
         pending.identity = None;
         add_unfinished_file(&root, pending).unwrap();
-        sweep_unfinished(&root).unwrap();
+        assert!(sweep_unfinished(&root).unwrap().needs_review);
         assert_eq!(std::fs::read(path).unwrap(), b"zip");
-        assert_eq!(unfinished_files_here(&root).unwrap().len(), 1);
+        assert!(unfinished_files_here(&root).unwrap().is_empty());
+        assert!(!sweep_unfinished(&root).unwrap().needs_review);
     }
 
     #[test]
@@ -564,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unverifiable_tree_needs_manual_review_and_keeps_its_records() {
+    fn files_in_an_unverifiable_tree_need_manual_review_once() {
         let (_tmp, root) = data_folder_with(&[]);
         let tree = "content://tree/primary%3ADownload";
         let first = crate::host_fs::tree_root(tree).join("A.zip.upriv-part");
@@ -580,10 +593,12 @@ mod tests {
         )
         .unwrap();
 
-        for _ in 0..2 {
-            assert!(sweep_unfinished(&root).unwrap().needs_review);
-        }
-        assert_eq!(load_runtime_state(&root).unwrap().unfinished_files.len(), 2);
+        assert!(sweep_unfinished(&root).unwrap().needs_review);
+        assert!(load_runtime_state(&root)
+            .unwrap()
+            .unfinished_files
+            .is_empty());
+        assert!(!sweep_unfinished(&root).unwrap().needs_review);
     }
 
     #[test]
@@ -705,7 +720,7 @@ mode = "encrypted"
             crate::host_fs::write(creating_marker_path(&staging), token.as_bytes()).unwrap();
             crate::host_fs::write(staging.join("a.zip"), b"staged").unwrap();
             if renamed {
-                crate::host_fs::rename_no_replace(&staging, &target).unwrap();
+                crate::host_fs::rename_unflushed(&staging, &target).unwrap();
             }
             for _ in 0..2 {
                 assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
@@ -741,6 +756,43 @@ mode = "encrypted"
             .unwrap()
             .unfinished_creates
             .is_empty());
+    }
+
+    /// A record whose marker a power cut emptied or took: the folder holds
+    /// nothing, so it goes. With anything else in it, it stays.
+    #[test]
+    fn a_sweep_removes_the_folder_of_a_create_that_made_nothing() {
+        for mark in [None, Some("")] {
+            let (_tmp, root) = data_folder_with(&[]);
+            let dir = root.vault_dir("notes").unwrap();
+            crate::host_fs::create_dir_all(&dir).unwrap();
+            record_import(&root, "notes", &dir).unwrap();
+            match mark {
+                None => crate::host_fs::remove_file(creating_marker_path(&dir)).unwrap(),
+                Some(cut) => crate::host_fs::write(creating_marker_path(&dir), cut).unwrap(),
+            }
+            assert_eq!(
+                sweep_unfinished(&root).unwrap().removed_vaults,
+                vec!["notes"]
+            );
+            assert!(!dir.host_exists());
+            assert!(load_runtime_state(&root)
+                .unwrap()
+                .unfinished_creates
+                .is_empty());
+        }
+
+        let (_tmp, root) = data_folder_with(&[]);
+        let dir = root.vault_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(&dir).unwrap();
+        record_import(&root, "notes", &dir).unwrap();
+        crate::host_fs::write(creating_marker_path(&dir), "").unwrap();
+        crate::host_fs::write(dir.join("theirs.txt"), "kept").unwrap();
+        assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
+        assert_eq!(
+            crate::host_fs::read(dir.join("theirs.txt")).unwrap(),
+            b"kept"
+        );
     }
 
     #[test]

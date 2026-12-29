@@ -1,6 +1,6 @@
 import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useRef, useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, type TextInput, View } from "react-native";
 import {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
   DATA_FOLDER_ZIP_NAME_MAX_BYTES,

@@ -371,7 +371,7 @@ pub(crate) struct HeaderFile {
 pub(crate) enum HeaderRead {
     /// The file was read from disk (its bytes may or may not parse).
     Present(Box<HeaderFile>),
-    /// The file does not exist (`NotFound`).
+    /// There is no such file, or what has its place is no file.
     Missing,
     /// An I/O error other than `NotFound` (`EIO`, `EACCES`, …) prevented reading it.
     IoError(std::io::Error),
@@ -425,7 +425,7 @@ fn read_header_pair(store_dir: &Path, report: bool) -> [HeaderRead; 2] {
                 found,
             );
         };
-        match crate::host_fs::read(&path) {
+        match super::read_store_file(&path) {
             Ok(raw) => {
                 let header = parse_structural(&path, &raw);
                 note(match &header {

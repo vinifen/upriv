@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use super::index::{index_path, INDEX_FILE_HEAD_LEN};
 use crate::error::{Result, UprivError};
 use crate::held_folder::{HeldFolder, Standing};
+use crate::paths::{open_nofollow, NofollowMode};
 use crate::session::lock_table;
 
 /// The first bytes of an index file, up to its sealed tree. The nonce and the
@@ -210,7 +211,7 @@ fn head_of(sealed: &[u8]) -> Option<IndexHead> {
 
 fn read_index_head(store: &Path) -> io::Result<IndexHead> {
     let mut head = [0u8; INDEX_FILE_HEAD_LEN];
-    crate::host_fs::File::open(index_path(store))?.read_exact(&mut head)?;
+    open_nofollow(&index_path(store), NofollowMode::Read)?.read_exact(&mut head)?;
     Ok(head)
 }
 

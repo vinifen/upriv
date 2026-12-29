@@ -1,7 +1,7 @@
 //! A closed vault's store, unlocked by a job that changes it with no session:
 //! the password change and its Finish, the Unlock effort change, and the
-//! rebuild. The job holds the vault's directory lock, so no session opens
-//! meanwhile.
+//! rebuild. The job holds the vault's directory lock and its lock file, so no
+//! session opens meanwhile, in this app or another.
 //!
 //! It seals as a session does: the blobs a seal drops are listed as released
 //! in the index it writes, and taken out once that seal is flushed, by the
@@ -27,7 +27,7 @@ use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
-use crate::runtime_state::refuse_if_held_elsewhere;
+use crate::runtime_state::{hold_vault, mark_session_closed};
 use crate::session::{
     check_unlock_allowed, counts_as_failed_unlock, ensure_vault_session_closed,
     is_vault_closing_at, is_vault_open_at, record_unlock_failure, record_unlock_success,
@@ -59,6 +59,8 @@ pub(crate) struct ClosedStore {
     /// no file was found missing for the first time: only then are released
     /// blobs taken out.
     pub settled: bool,
+    /// How many blobs [`Self::settle`] put back from another shard folder of `data/`.
+    pub blobs_returned: usize,
     /// The store as the unlock found it: nothing is written once another
     /// folder is at its path.
     pub anchor: Arc<StoreAnchor>,
@@ -73,10 +75,6 @@ pub(crate) struct ClosedStore {
     /// ([`Self::check_rewritten`]), or a seal or a commit of the store wrote
     /// that file since, carrying the open's checks.
     list_fits: bool,
-    /// The vault's setting overwrites what it lets go of, as the open's
-    /// checks read it ([`Self::check_rewritten`]): the positions list a job
-    /// writes then marks the rewritten blobs `old`.
-    overwrites: bool,
     /// The positions list could not be taken out ([`Self::take_list_out`]):
     /// the next [`Self::settle`] seals whatever it finds.
     seal_due: bool,
@@ -106,10 +104,10 @@ impl ClosedStore {
             kek,
             index,
             settled: false,
+            blobs_returned: 0,
             anchor: Arc::new(StoreAnchor::open(&store)),
             index_hash,
             list_fits: false,
-            overwrites: false,
             seal_due: false,
         }
     }
@@ -119,42 +117,42 @@ impl ClosedStore {
     }
 
     /// The open's checks, right after the unlock and before anything is
-    /// written, in a mode that overwrites when `overwrites` says so (an open
-    /// applies them, and every job on the closed vault through
-    /// [`Self::changing`]):
+    /// written (an open applies them, and every job on the closed vault
+    /// through [`Self::changing`]).
     ///
     /// - The last normal close overwrote every dead span of this very tree
     ///   ([`spans_overwritten`]): its rewritten list goes, and the next seal
     ///   carries that.
-    /// - In a mode that overwrites, a tree with no positions list of its own
-    ///   follows a session or a job that ended in a crash, or a list that
-    ///   could not be written: any blob may hold pieces no sealed index
-    ///   names, so every file joins the rewritten list. A tree the store
-    ///   sealed itself, a pending password change settled, has no list.
-    pub(crate) fn check_rewritten(&mut self, overwrites: bool) {
-        self.overwrites = overwrites;
+    /// - A tree with no positions list of its own follows a session or a job
+    ///   that ended in a crash, or a list that could not be written: any blob
+    ///   may hold pieces no sealed index names, or a record older than its
+    ///   file, so every file joins the rewritten list, in every mode. A tree
+    ///   the store sealed itself, a pending password change settled, has no
+    ///   list.
+    pub(crate) fn check_rewritten(&mut self) {
         if spans_overwritten(&self.vault_dir, &self.index) {
             self.index.clear_rewritten();
         }
         let listed = super::positions::listed(&self.store_dir(), self.index_hash.as_deref());
         self.list_fits = listed;
-        if !listed && overwrites {
+        if !listed {
             self.index.note_all_rewritten();
         }
     }
 
     /// Run `work`, a job's change of this store, once the open's checks are
-    /// applied by the vault's setting as `config.toml` says now
-    /// ([`Self::check_rewritten`]). The positions list goes first, so it
-    /// never describes the job. Once `work` returns, whatever it answers, the
-    /// list of the tree in the store's index file is written
-    /// ([`super::positions::write_after_job`]), and the folders the take-outs
-    /// emptied go, with the waiting folder once empty. A job that wrote no
-    /// index after an unlock that found no list leaves none, so the next
-    /// unlock still notes every file rewritten: the sealed tree does not
-    /// carry that note.
+    /// applied ([`Self::check_rewritten`]). The positions list goes first, so
+    /// it never describes the job. Once `work` returns, whatever it answers,
+    /// the list of the tree in the store's index file is written
+    /// ([`super::positions::write_after_job`]), its rewritten blobs `old` when
+    /// the vault's setting, as `config.toml` said before the job, overwrites
+    /// what it lets go of; and the folders the take-outs emptied go, with the
+    /// waiting folder once empty. A job that wrote no index after an unlock
+    /// that found no list leaves none, so the next unlock still notes every
+    /// file rewritten: the sealed tree does not carry that note.
     pub(crate) fn changing<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.check_rewritten(overwrite_mode(&self.vault_dir).overwrites());
+        let overwrites = overwrite_mode(&self.vault_dir).overwrites();
+        self.check_rewritten();
         let store = self.store_dir();
         self.take_list_out();
         let answer = work(self);
@@ -166,7 +164,7 @@ impl ClosedStore {
                 &self.vault_id,
                 &self.index,
                 hash,
-                self.overwrites,
+                overwrites,
             );
         }
         remove_empty_erasing(&store);
@@ -222,8 +220,9 @@ impl ClosedStore {
         let vault_dir = self.vault_dir.clone();
         let backup_zips = || super::backup::backup_zips_newest_first(&vault_dir);
         self.settled = true;
-        let moved = settle_unclaimed(&store, &self.keys, &mut self.index, &backup_zips);
-        if moved || std::mem::take(&mut self.seal_due) {
+        let settled = settle_unclaimed(&store, &self.keys, &mut self.index, &backup_zips);
+        self.blobs_returned += settled.returned;
+        if settled.seal || std::mem::take(&mut self.seal_due) {
             self.seal(Vec::new())?;
         }
         Ok(())
@@ -234,17 +233,14 @@ impl ClosedStore {
     /// cannot be removed still matches the index file until a seal replaces
     /// it, so a crash before then would leave a list that hides what came
     /// after it. The store then counts as one whose list did not match:
-    /// every file is noted rewritten in a mode that overwrites, the next
-    /// [`Self::settle`] seals at once so the list stops matching, and the log
-    /// says `positions_kept`.
+    /// every file is noted rewritten, the next [`Self::settle`] seals at once
+    /// so the list stops matching, and the log says `positions_kept`.
     pub(crate) fn take_list_out(&mut self) {
         if super::positions::remove(&self.store_dir()) {
             return;
         }
         self.list_fits = false;
-        if self.overwrites {
-            self.index.note_all_rewritten();
-        }
+        self.index.note_all_rewritten();
         self.seal_due = true;
         log_event(
             LogLevel::Warn,
@@ -427,9 +423,11 @@ pub(crate) fn with_closed_vault<T>(
     })
 }
 
-/// Run `work` on the closed vault `vault_id` under its locks: no file of it
-/// a newer Upriv wrote, the vault closed and not held by another app, no
-/// plain-text folder left, no delete started.
+/// Run `work`, which unlocks the closed vault `vault_id` and seals it, under
+/// its locks: no file of it a newer Upriv wrote, the vault closed and held here
+/// against another app, no plain-text folder left, no delete started. Once it
+/// succeeds, a session on record that nothing closed is settled, as an unlock
+/// and its close settle it. The unlock says what a failed write of that leaves.
 pub(crate) fn lock_closed_vault<T>(
     root: &DataFolder,
     vault_id: &str,
@@ -439,17 +437,20 @@ pub(crate) fn lock_closed_vault<T>(
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
     }
-    super::refuse_newer_vault_files(root, &vault_dir)?;
     ensure_vault_session_closed(&vault_dir)?;
-    refuse_if_held_elsewhere(root, vault_id)?;
     let _preparing = PreparingGuard::enter_exclusive(&vault_dir)?;
     with_vault_dir_lock(&vault_dir, || {
         if is_vault_open_at(&vault_dir) || is_vault_closing_at(&vault_dir) {
             return Err(UprivError::VaultMustBeClosed);
         }
+        // Before anything of the vault is read, to the end of the work.
+        let _held = hold_vault(root, vault_id)?;
+        super::refuse_newer_vault_files(root, &vault_dir)?;
         super::plain::ensure_no_leftover(root, vault_id)?;
         super::delete::refuse_deleting(&vault_dir)?;
-        work(&vault_dir)
+        let done = work(&vault_dir)?;
+        let _ = mark_session_closed(root, vault_id);
+        Ok(done)
     })
 }
 

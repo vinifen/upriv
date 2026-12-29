@@ -70,6 +70,12 @@ pub fn write_vault_dir(vaults_parent: &Path, spec: &VaultSpec) -> PathBuf {
     dir
 }
 
+/// A temporary folder whose path is the exact one a row's folder is held by
+/// ([`crate::host_fs::exact_path`]), for a test that compares the two.
+pub fn exact_tempdir() -> TempDir {
+    tempfile::tempdir_in(crate::host_fs::exact_path(&std::env::temp_dir())).unwrap()
+}
+
 /// Minimal discoverable data folder with the given vaults.
 pub fn data_folder_with(specs: &[VaultSpec]) -> (TempDir, DataFolder) {
     let tmp = TempDir::new().unwrap();
@@ -86,6 +92,14 @@ pub fn data_folder_with(specs: &[VaultSpec]) -> (TempDir, DataFolder) {
     }
     let root = DataFolder::discover(root_path).unwrap();
     (tmp, root)
+}
+
+/// How the vault `id` lists: its row's session, `unclean_close` for a closed
+/// one Upriv did not lock the last time, and `None` for a closed one it did.
+pub fn listed_session(root: &DataFolder, id: &str) -> Option<&'static str> {
+    let row = crate::vault::vault_list_item(root, id).unwrap();
+    assert!(!row.unclean_close || row.session.is_none());
+    row.session.or(row.unclean_close.then_some("unclean_close"))
 }
 
 /// Write `ui_path` in the open vault, making the folders above it first the

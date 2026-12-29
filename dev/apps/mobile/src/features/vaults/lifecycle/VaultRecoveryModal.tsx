@@ -26,7 +26,7 @@ interface VaultRecoveryModalProps {
 }
 
 /**
- * Why a vault is in recovery, and its way out (`vaultRecoveryCase`, desktop
+ * What a vault in recovery asks before its unlock (`vaultRecoveryCase`, desktop
  * parity):
  * - A leftover plain-text folder: the warning is the only step. The button
  *   starts the wipe and this window closes; the row shows `recovering`.
@@ -35,7 +35,6 @@ interface VaultRecoveryModalProps {
  * - An import an error after files got in, a quit, or a crash cut off: an
  *   unlock keeps what got in, or the Delete vault window deletes it.
  * - A password change that did not finish: the unlock asks for the new password.
- * - A close that did not finish: unlock the store as it is.
  */
 export function VaultRecoveryModal({
   vault,
@@ -49,9 +48,9 @@ export function VaultRecoveryModal({
   const { t, locale } = useTranslation();
   const { typography } = useTheme();
 
-  if (!open || !vault) return null;
+  const recovery = open && vault ? vaultRecoveryCase(vault, leftover) : null;
+  if (!vault || recovery === null) return null;
 
-  const recovery = vaultRecoveryCase(vault, leftover);
   const leftoverHint = plainLeftoverHint(vault.displayName, leftover, locale);
   const resume = () => onAction({ kind: "resume_store" });
   const text = (body: string) => <Text style={typography.bodyMuted}>{body}</Text>;
@@ -126,15 +125,10 @@ export function VaultRecoveryModal({
       );
       break;
     case "password_change_pending":
-    case "unfinished_close":
       actions = (
         <Button label={t("action.continue")} variant="primary" size="sm" onPress={resume} />
       );
-      body = text(
-        recovery === "password_change_pending"
-          ? t("unlock.password_change_pending")
-          : t("recovery.hint", { name: vault.displayName }),
-      );
+      body = text(t("unlock.password_change_pending"));
       break;
   }
 

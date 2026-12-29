@@ -25,6 +25,7 @@ use crate::config::tolerant::{
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::lockfile::VaultLock;
 use crate::paths::{self, DataFolder};
 
 /// The layout of `state.json` this Upriv writes, and the highest it reads.
@@ -45,8 +46,8 @@ pub struct RuntimeState {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordedSession {
-    /// Open, or recorded as open and never closed: a crash. A session that
-    /// does not read counts as open.
+    /// Open, or recorded as open and never closed: Upriv ended without
+    /// locking the vault. A session that does not read counts as open.
     #[default]
     Open,
     Closed,
@@ -65,6 +66,14 @@ pub struct RuntimeVaultEntry {
     /// until the person forgets them, and the vault does not unlock meanwhile:
     /// nothing tells where their folders are.
     pub unreadable_plain: Vec<Value>,
+}
+
+impl RuntimeState {
+    /// True while a record names the plain-text folder of the session `token`.
+    pub(crate) fn records_plain(&self, token: &str) -> bool {
+        let mut records = self.vaults.values().flat_map(|entry| &entry.plain);
+        records.any(|record| record.token == token)
+    }
 }
 
 impl RuntimeVaultEntry {
@@ -258,9 +267,16 @@ impl PartialIdentity {
             .is_ok_and(|file| self.is_of(path, &file))
     }
 
-    /// `file`, open at `path`, is this one.
+    /// `file`, open at `path`, is this one, in the folder it was written in:
+    /// two files made in the same instant have one creation time, and so has a
+    /// copy that kept it. A folder with no numbers of its own tells nothing: a
+    /// storage-access one, or the top of a drive on some systems.
     fn is_of(&self, path: &Path, file: &crate::host_fs::File) -> bool {
-        Self::capture(path, file).is_ok_and(|found| same_object(found.file, self.file))
+        let [_, index, created] = self.parent;
+        Self::capture(path, file).is_ok_and(|found| {
+            same_object(found.file, self.file)
+                && ((index, created) == (0, 0) || same_folder(found.parent, self.parent))
+        })
     }
 }
 
@@ -276,6 +292,15 @@ fn same_object(a: [u64; 3], b: [u64; 3]) -> bool {
     } else {
         a_index == b_index && a_index != 0
     }
+}
+
+/// Two readings of `[device, index, created]` of a file's folder name the same
+/// one when either number says so: on Linux, exFAT gives a folder another
+/// creation time whenever a file in it is renamed, and another index whenever
+/// its drive is connected.
+fn same_folder(a: [u64; 3], b: [u64; 3]) -> bool {
+    let equal = |i: usize| a[i] == b[i] && a[i] != 0;
+    equal(1) || equal(2)
 }
 
 /// A file a job writes outside the vault, recorded before its first byte.
@@ -517,17 +542,17 @@ impl PlainRecord {
         } else {
             self.path.clone()
         };
-        let path = std::path::PathBuf::from(path);
+        let path = Path::new(&path);
         (path.is_absolute()
             && !path
                 .components()
                 .any(|c| c == std::path::Component::ParentDir))
-        .then_some(path)
+        .then(|| crate::host_fs::exact_path(path))
     }
 
     pub(crate) fn shown(&self, root: &DataFolder) -> String {
         self.folder(root)
-            .map_or_else(|| self.path.clone(), |p| p.display().to_string())
+            .map_or_else(|| self.path.clone(), |p| crate::host_fs::path_text(&p))
     }
 }
 
@@ -589,12 +614,6 @@ pub(crate) fn export_snapshot(root: &DataFolder) -> Result<Option<Vec<u8>>> {
     })
 }
 
-/// `state.json` as this Upriv reads it. No file, or an empty one (a write
-/// torn by a pulled drive), holds no record: the records are volatile, and
-/// dirty-close detection also uses the lock files. A file that does not
-/// parse, or is not the shape of `state.json`, is quarantined and read as
-/// empty; one that cannot be moved aside fails the read, so nothing writes
-/// over its records.
 /// Strictly read-only read of `.upriv/state.json`. Never quarantines, writes,
 /// logs, or updates `too_new`. Returns `Err(FileTooNew)` when a newer Upriv
 /// wrote it.
@@ -611,6 +630,11 @@ pub(crate) fn load_runtime_state_readonly(root: &DataFolder) -> Result<Option<Ru
     }
 }
 
+/// `state.json` as this Upriv reads it. No file, or an empty one (a write
+/// torn by a pulled drive), holds no record: the records are volatile. A file
+/// that does not parse, or is not the shape of `state.json`, is quarantined
+/// and read as empty; one that cannot be moved aside fails the read, so
+/// nothing writes over its records.
 pub fn load_runtime_state(root: &DataFolder) -> Result<RuntimeState> {
     with_state_lock(|| load_runtime_state_locked(root))
 }
@@ -682,6 +706,10 @@ fn with_state_lock<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     f()
 }
 
+/// Record the session of `vault_id` as open, and its mount once it has one.
+/// The caller holds the vault, so a mount already on record is of a session
+/// that is over: it gives way, unless it is still mounted here
+/// ([`UprivError::VaultBusy`]), since its record is what lets it go.
 pub fn mark_session_open(
     root: &DataFolder,
     vault_id: &str,
@@ -699,13 +727,14 @@ fn mark_session_open_locked(
     let mut entry = state.vaults.remove(vault_id).unwrap_or_default();
     entry.session = RecordedSession::Open;
     if mount_point.is_some() {
-        if entry.mount_point.is_some() {
+        if mounted_on_this_device(&entry) {
             return Err(UprivError::VaultBusy);
         }
         entry.mount_container = mount_point
             .as_deref()
-            .and_then(|p| Path::new(p).parent())
-            .map(|container| folder_id(container, IdFile::Unlocked))
+            .map(|p| crate::host_fs::exact_path(Path::new(p)))
+            .and_then(|point| point.parent().map(Path::to_path_buf))
+            .map(|container| folder_id(&container, IdFile::Unlocked))
             .transpose()?
             .flatten();
         entry.mount_device = mount_point.as_ref().map(|_| this_device().record_key());
@@ -715,8 +744,22 @@ fn mark_session_open_locked(
     save_runtime_state(root, &state)
 }
 
+/// Record the session of `vault_id` as closed: its close sealed the store, its
+/// unlock did not finish, or a change of the closed vault sealed what an
+/// earlier session left. Its plaintext records and a mount still to release
+/// stay.
 pub fn mark_session_closed(root: &DataFolder, vault_id: &str) -> Result<()> {
     with_state_lock(|| mark_session_closed_locked(root, vault_id))
+}
+
+/// True while the mount `entry` records is still mounted on this device.
+fn mounted_on_this_device(entry: &RuntimeVaultEntry) -> bool {
+    entry.mount_device.as_deref() == Some(this_device().record_key().as_str())
+        && entry
+            .mount_point
+            .as_deref()
+            .and_then(paths::stored::expand_here)
+            .is_some_and(|point| crate::mount::is_mounted(Path::new(&point)))
 }
 
 /// Return `entry.mount_point` only when it belongs to this device and sits
@@ -731,7 +774,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<std::path::Pat
     if entry.mount_device.as_deref() != Some(this_device().record_key().as_str()) {
         return None;
     }
-    let path = std::path::PathBuf::from(paths::stored::expand_here(mount)?);
+    let path = crate::host_fs::exact_path(Path::new(&paths::stored::expand_here(mount)?));
     if !path.is_absolute()
         || path
             .components()
@@ -806,14 +849,14 @@ fn release_mount(root: &DataFolder, id: &str, record: &RuntimeVaultEntry) -> Res
     })
 }
 
-/// Keep pending mounts and plaintext evidence independently of the session.
 fn mark_session_closed_locked(root: &DataFolder, vault_id: &str) -> Result<()> {
     let mut state = load_runtime_state_locked(root)?;
     match state.vaults.get_mut(vault_id) {
+        None => return Ok(()),
         Some(entry) if entry.holds_plain() || entry.mount_point.is_some() => {
             entry.session = RecordedSession::Closed;
         }
-        _ => {
+        Some(_) => {
             state.vaults.remove(vault_id);
         }
     }
@@ -840,23 +883,25 @@ pub(crate) fn add_plain_record(
 }
 
 /// Record a plaintext folder found on disk without a record, for a vault
-/// that is not open. Its entry is made when missing.
+/// that is not open. Its entry is made when missing. False, and nothing
+/// changes, when a vault already has that folder on record.
 pub(crate) fn adopt_plain_record(
     root: &DataFolder,
     vault_id: &str,
     record: PlainRecord,
-) -> Result<()> {
+) -> Result<bool> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
+        if state.records_plain(&record.token) {
+            return Ok(false);
+        }
         let entry = state
             .vaults
             .entry(vault_id.to_string())
             .or_insert_with(|| RuntimeVaultEntry::with_session(RecordedSession::Closed));
-        if entry.plain.iter().any(|item| item.token == record.token) {
-            return Ok(());
-        }
         entry.plain.push(record);
-        save_runtime_state(root, &state)
+        save_runtime_state(root, &state)?;
+        Ok(true)
     })
 }
 
@@ -1056,20 +1101,56 @@ pub(crate) fn forget_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
     })
 }
 
-/// Carry every record of the vault `from` over to `to`: its folder took that
-/// id outside Upriv. An id that already has records keeps its own.
-pub(crate) fn move_vault_records(root: &DataFolder, from: &str, to: &str) -> Result<()> {
+/// Carry the entry of the vault `from` over to `to`, the id its folder took:
+/// how its last session ended, its mount, and the readable files it left. The
+/// readable files on record under `to`, of a vault that is gone from the data
+/// folder, stay on record there too. Returns what an undo needs, `None` when
+/// `from` had no entry. After an error both entries are as they were.
+pub(crate) fn move_vault_records(
+    root: &DataFolder,
+    from: &str,
+    to: &str,
+) -> Result<Option<MovedRecords>> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
-        if state.vaults.contains_key(to) {
-            return Ok(());
-        }
-        let Some(entry) = state.vaults.remove(from) else {
-            return Ok(());
+        let prior = state.clone();
+        let Some(mut entry) = state.vaults.remove(from) else {
+            return Ok(None);
         };
+        let there = state.vaults.remove(to);
+        let moved = MovedRecords([
+            (from.to_string(), Some(entry.clone())),
+            (to.to_string(), there.clone()),
+        ]);
+        if let Some(there) = there {
+            entry.plain.extend(there.plain);
+            entry.unreadable_plain.extend(there.unreadable_plain);
+        }
         state.vaults.insert(to.to_string(), entry);
-        save_runtime_state(root, &state)
+        save_runtime_state(root, &state).inspect_err(|_| {
+            // A write whose flush failed is in place: the entries go back.
+            let _ = save_runtime_state(root, &prior);
+        })?;
+        Ok(Some(moved))
     })
+}
+
+/// The entries of the two ids of a [`move_vault_records`], as they were.
+pub(crate) struct MovedRecords([(String, Option<RuntimeVaultEntry>); 2]);
+
+impl MovedRecords {
+    pub(crate) fn undo(self, root: &DataFolder) -> Result<()> {
+        with_state_lock(|| {
+            let mut state = load_runtime_state_locked(root)?;
+            for (id, entry) in self.0 {
+                match entry {
+                    Some(entry) => state.vaults.insert(id, entry),
+                    None => state.vaults.remove(&id),
+                };
+            }
+            save_runtime_state(root, &state)
+        })
+    }
 }
 
 /// True when this process holds the session or a live lock still owns the vault.
@@ -1087,52 +1168,18 @@ pub(crate) fn vault_is_live(root: &DataFolder, id: &str) -> bool {
 
 /// True while another process holds the lock of the vault `id`: with one
 /// Upriv running, the core of an app that went away, still closing that
-/// vault. A session of this process, open or closing, holds the lock itself,
-/// so then no other process can. An id with no lock path has no holder.
+/// vault. An id with no lock path has no holder.
 pub fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
-    if let Ok(dir) = root.vault_dir(id) {
-        if crate::session::is_vault_open_at(&dir) || crate::session::is_vault_closing_at(&dir) {
-            return false;
-        }
-    }
     root.runtime_lock_path(id)
         .is_ok_and(|lock_path| crate::lockfile::lock_held_elsewhere(&lock_path))
 }
 
-/// [`UprivError::VaultOpenElsewhere`] while [`vault_held_elsewhere`]: work on that
-/// vault's folder waits until the previous session has closed it.
-pub(crate) fn refuse_if_held_elsewhere(root: &DataFolder, id: &str) -> Result<()> {
-    if vault_held_elsewhere(root, id) {
-        return Err(UprivError::VaultOpenElsewhere(root.runtime_lock_path(id)?));
-    }
-    Ok(())
-}
-
-/// Vault ids that need recovery and are not live in this process or behind a
-/// live lock: a session recorded as open (a crash), a plaintext folder this
-/// device can reach that was never wiped, or a plain-text record that does
-/// not read. `state` is `state.json` of `root` as its caller read it.
-pub(crate) fn dirty_close_ids(root: &DataFolder, state: &RuntimeState) -> Vec<String> {
-    let mut dirty = Vec::new();
-    for (id, entry) in &state.vaults {
-        let leftover = entry.plain.iter().any(PlainRecord::reachable_here)
-            || !entry.unreadable_plain.is_empty();
-        if entry.session != RecordedSession::Open && !leftover {
-            continue;
-        }
-        if vault_is_live(root, id) {
-            continue;
-        }
-        dirty.push(id.clone());
-    }
-    dirty
-}
-
-/// Clear a dirty-close record once a leftover plaintext folder was wiped: the
-/// store was saved after every change, so the crash left nothing else to
-/// decide. Other plaintext records stay; only a wipe of that folder removes one.
-pub(crate) fn acknowledge_dirty_close(root: &DataFolder, vault_id: &str) -> Result<()> {
-    mark_session_closed(root, vault_id)
+/// Hold the lock of the vault `id` while work on its folder runs, so another
+/// Upriv neither opens it nor works on it before the work ends
+/// ([`crate::lockfile::hold_vault_lock`]). [`UprivError::VaultOpenElsewhere`]
+/// while one has it: the previous app may still be closing it.
+pub(crate) fn hold_vault(root: &DataFolder, id: &str) -> Result<Option<VaultLock>> {
+    crate::lockfile::hold_vault_lock(root.runtime_lock_path(id)?)
 }
 
 pub fn sweep_stale_mount_leaves(root: &DataFolder) -> Result<Vec<String>> {
@@ -1183,6 +1230,16 @@ mode = "encrypted"
         assert!(!same_object([1, 0, 0], [1, 0, 0]));
     }
 
+    /// A rename in it changes the creation time of a folder on exFAT, and a
+    /// drive connected again numbers its folders anew.
+    #[test]
+    fn a_folder_is_known_by_its_creation_time_or_by_its_index() {
+        assert!(same_folder([1, 10, 500], [1, 10, 501]));
+        assert!(same_folder([1, 10, 500], [2, 77, 500]));
+        assert!(!same_folder([1, 10, 500], [1, 11, 501]));
+        assert!(!same_folder([1, 0, 0], [1, 0, 0]));
+    }
+
     /// The top of a FAT drive has no creation time and always the same index,
     /// so another drive at that path says nothing about the file.
     #[test]
@@ -1196,6 +1253,29 @@ mode = "encrypted"
         assert!(proof.absent(&path));
         proof.parent[2] = 0;
         assert!(!proof.absent(&path));
+    }
+
+    /// Files made in the same instant share a creation time: the folder tells
+    /// a file of the same name in another folder apart.
+    #[test]
+    fn a_file_of_another_folder_is_never_the_one_reserved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let made = |folder: &str| {
+            let dir = tmp.path().join(folder);
+            std::fs::create_dir(&dir).unwrap();
+            let path = dir.join("Notes.zip.partial");
+            let file = crate::host_fs::File::create(&path).unwrap();
+            (PartialIdentity::capture(&path, &file).unwrap(), path)
+        };
+        let ((mut reserved, own), (other, other_path)) = (made("rotating"), made("saves"));
+        assert!(reserved.matches(&own));
+        reserved.file = other.file;
+        reserved.parent[2] = other.parent[2] + 1;
+        assert!(!reserved.matches(&other_path));
+        reserved.parent[1] = other.parent[1];
+        assert!(reserved.matches(&other_path));
+        reserved.parent = [reserved.parent[0], 0, 0];
+        assert!(reserved.matches(&other_path));
     }
 
     #[test]
@@ -1492,17 +1572,45 @@ mode = "encrypted"
         crate::host_fs::create_dir(&fake_leaf).unwrap();
         mark_session_open(&root, "notes", None).unwrap();
         mark_session_closed(&root, "notes").unwrap();
-        assert!(mark_session_open(&root, "notes", Some(fake_leaf.display().to_string())).is_err());
-        assert_eq!(
-            load_runtime_state(&root).unwrap().vaults["notes"]
-                .mount_point
-                .as_deref(),
-            victim.to_str()
-        );
         mark_session_open(&root, "other", Some(fake_leaf.display().to_string())).unwrap();
         let swept = sweep_stale_mount_leaves(&root).unwrap();
         assert!(swept.is_empty());
         assert!(fake_leaf.host_is_dir());
+    }
+
+    /// The caller holds the vault, so a mount on record is of a session that
+    /// is over. One that is not mounted any more, or is another device's,
+    /// gives way to the new one.
+    #[test]
+    fn a_new_mount_takes_the_place_of_one_that_is_gone() {
+        let (tmp, root) = data_folder_with(&[]);
+        let point = |container: &str| {
+            let container = tmp.path().join(container).join("upriv-unlocked");
+            crate::host_fs::create_dir_all(container.parent().unwrap()).unwrap();
+            crate::folder_list::unlocked::ensure_container(&container).unwrap();
+            container.join("Notes")
+        };
+        let gone = point("gone").display().to_string();
+        mark_session_open(&root, "notes", Some(gone)).unwrap();
+        std::fs::remove_dir_all(tmp.path().join("gone")).unwrap();
+        release_recorded_mount(&root, "notes");
+        let here = point("here").display().to_string();
+        mark_session_open(&root, "notes", Some(here.clone())).unwrap();
+        let recorded = || load_runtime_state(&root).unwrap().vaults["notes"].clone();
+        assert_eq!(
+            recorded()
+                .mount_point
+                .and_then(|at| paths::stored::expand_here(&at)),
+            Some(here.clone())
+        );
+
+        let mut state = load_runtime_state(&root).unwrap();
+        let entry = state.vaults.get_mut("notes").unwrap();
+        entry.mount_device = Some("other-device-id".into());
+        entry.mount_point = Some("/media/usb/upriv-unlocked/Notes".into());
+        save_runtime_state(&root, &state).unwrap();
+        mark_session_open(&root, "notes", Some(here)).unwrap();
+        assert_eq!(recorded().mount_device, Some(this_device().record_key()));
     }
 
     #[test]

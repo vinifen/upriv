@@ -7,7 +7,6 @@
 //! group takes little longer than one file. One after another, a hard disk
 //! takes tens of milliseconds for each.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -15,7 +14,6 @@ use crate::error::{Result, UprivError};
 use crate::host_fs::File;
 use crate::session::{lock_table, Job};
 
-use super::backup::sync_dir;
 #[cfg(not(target_vendor = "apple"))]
 use super::import_slots::import_slots;
 use super::wipe::{BATCH_BYTES, BATCH_FILES};
@@ -26,7 +24,7 @@ const FLUSHES_AT_ONCE: usize = 128;
 
 /// Whether the work a flush serves goes on: the error to end with once it was
 /// stopped.
-pub(super) type GoOn<'a> = dyn Fn() -> Result<()> + Sync + 'a;
+pub(crate) type GoOn<'a> = dyn Fn() -> Result<()> + Sync + 'a;
 
 /// Files just written, which may not be on the disk before
 /// [`NewFiles::flush`] says so.
@@ -72,7 +70,7 @@ impl Drop for NewFiles {
 /// Items that each hold a file just written, closed many at once when they
 /// go: on a pen drive with FAT, as Linux desktops mount it, each close of such
 /// a file takes a tenth of a second.
-pub(super) struct ClosedTogether<T: Send>(pub(super) Vec<T>);
+pub(crate) struct ClosedTogether<T: Send>(pub(crate) Vec<T>);
 
 impl<T: Send> Drop for ClosedTogether<T> {
     fn drop(&mut self) {
@@ -87,7 +85,7 @@ impl<T: Send> Drop for ClosedTogether<T> {
 /// Put `files`, just written, on the disk, many at once. One that cannot be
 /// flushed ends this, and so does `go_on`: any of them may not be there then.
 #[cfg(not(target_vendor = "apple"))]
-pub(super) fn flush_files(files: &[&File], go_on: &GoOn<'_>) -> Result<()> {
+pub(crate) fn flush_files(files: &[&File], go_on: &GoOn<'_>) -> Result<()> {
     #[cfg(test)]
     check_file_flushes(files.len())?;
     #[cfg(target_os = "linux")]
@@ -111,7 +109,7 @@ pub(super) fn flush_files(files: &[&File], go_on: &GoOn<'_>) -> Result<()> {
 /// them all. One that cannot be flushed ends this, and so does `go_on`: any
 /// of them may not be there then.
 #[cfg(target_vendor = "apple")]
-pub(super) fn flush_files(files: &[&File], go_on: &GoOn<'_>) -> Result<()> {
+pub(crate) fn flush_files(files: &[&File], go_on: &GoOn<'_>) -> Result<()> {
     use super::wipe::{flush_remote, make_durable};
     #[cfg(test)]
     check_file_flushes(files.len())?;
@@ -129,9 +127,18 @@ fn check_file_flushes(count: usize) -> Result<()> {
     Ok(())
 }
 
-/// Put `folders`, which name the new files, on the disk.
-pub(super) fn flush_folders(folders: BTreeSet<PathBuf>) -> Result<()> {
-    flush_each(folders.into_iter(), |folder| sync_dir(&folder))
+/// Put `folders`, which name the new or renamed files, on the disk, many at
+/// once.
+pub(crate) fn flush_folders(folders: impl IntoIterator<Item = PathBuf>) -> Result<()> {
+    let folders: Vec<PathBuf> = folders.into_iter().collect();
+    #[cfg(all(test, unix))]
+    folders
+        .iter()
+        .map(|folder| crate::paths::check_name_flush(folder))
+        .fold(Ok(()), Result::and)?;
+    flush_each(folders.into_iter(), |folder| {
+        crate::paths::sync_dir(&folder)
+    })
 }
 
 /// Run `flush` on each of `items`, many at once, until one fails: the ones
@@ -362,8 +369,8 @@ mod tests {
     fn a_folder_that_cannot_be_flushed_is_told() {
         let tmp = tempfile::tempdir().unwrap();
         let there = tmp.path().to_path_buf();
-        flush_folders(BTreeSet::from([there.clone()])).unwrap();
-        let failed = flush_folders(BTreeSet::from([there, tmp.path().join("gone")]));
+        flush_folders([there.clone()]).unwrap();
+        let failed = flush_folders([there, tmp.path().join("gone")]);
         assert!(matches!(failed, Err(UprivError::Io(_))), "{failed:?}");
     }
 

@@ -4,7 +4,6 @@ import { CORE_RPC_COMMANDS, MOBILE_ONLY_RPC_COMMANDS } from "../commands";
 import {
   CORE_RPC_TIMEOUT_MS,
   MOBILE_ONLY_RPC_TIMEOUT_MS,
-  dataFolderApplyTimeoutMs,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
 } from "../timeouts";
@@ -15,6 +14,7 @@ import {
  * per call (`vaultFsDeleteTimeoutMs`), as a phone's data folder copy's is.
  */
 const NO_DEADLINE = new Set<string>([
+  CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE,
   CORE_RPC_COMMANDS.VAULT_CREATE,
   CORE_RPC_COMMANDS.VAULT_OPEN,
   CORE_RPC_COMMANDS.VAULT_PLAIN_LEFTOVER_REMOVE,
@@ -59,11 +59,6 @@ describe("CORE_RPC_TIMEOUT_MS", () => {
     expect(vaultImportProbeTimeoutMs({ kind: "seven_zip" })).toBe(NO_DEADLINE_MS);
     expect(vaultImportProbeTimeoutMs({ kind: "folder" })).toBe(NO_DEADLINE_MS);
     expect(vaultImportProbeTimeoutMs({ kind: "zip" })).toBe(OPERATION_LIMIT_MS);
-  });
-
-  it("runs a phone's copy of its data folder as a job", () => {
-    expect(dataFolderApplyTimeoutMs({ adoptPrivateRoot: true })).toBe(NO_DEADLINE_MS);
-    expect(dataFolderApplyTimeoutMs({})).toBe(OPERATION_LIMIT_MS);
   });
 
   it("runs a file manager delete with a job until it ends, and one with none within the limit", () => {

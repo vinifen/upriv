@@ -6,7 +6,7 @@
 //! vault's unlocked folders on this device and mounts in the first one that
 //! works. A close stops it, and none starts once a close has begun.
 
-use crate::host_fs::HostFsQuery;
+use crate::host_fs::{path_text, HostFsQuery};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -37,7 +37,7 @@ use crate::session::{
     is_vault_closing_at, open_session_ids, with_open_session, with_vault_dir_lock, AttachState,
     Job, JobKind,
 };
-use crate::store::VaultStorageMode;
+use crate::store::VaultStorage;
 
 /// The person's answer to an [`AttachAnswer::NeedsConfirmation`] prompt. An
 /// approval is for the folder the prompt showed: when a drive came or went
@@ -60,9 +60,7 @@ pub enum AttachDecision {
 impl AttachDecision {
     fn approves(&self, folder: &Path) -> bool {
         match self {
-            Self::Approve { path } | Self::ApproveAlways { path } => {
-                *path == folder.display().to_string()
-            }
+            Self::Approve { path } | Self::ApproveAlways { path } => *path == path_text(folder),
             Self::Reject => false,
         }
     }
@@ -163,10 +161,10 @@ fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
     }
     with_open_session(vault_dir, |session| {
         if let Some(mount) = session.mount.as_ref() {
-            return Ok(Some(mount.mount_point().display().to_string()));
+            return Ok(Some(path_text(mount.mount_point())));
         }
         if let Some(plain) = session.plain.as_ref() {
-            return Ok(Some(plain.folder().display().to_string()));
+            return Ok(Some(path_text(plain.folder())));
         }
         if matches!(session.attach, AttachState::Running(_)) {
             return Err(UprivError::VaultBusy);
@@ -192,12 +190,13 @@ fn attach(
         return Ok(AttachAnswer::Off);
     }
     let config = load_vault_config(vault_dir)?;
-    if config.storage_mode() == VaultStorageMode::PlainText {
+    let Some(storage) = agreed_storage(vault_dir, &config)? else {
+        return Ok(AttachAnswer::Off);
+    };
+    if storage.is_plain() {
         return attach_plain(root, vault_id, vault_dir, &config, decision, job);
     }
-    if config.storage_mode() != VaultStorageMode::Encrypted
-        || !DeviceSystem::current().mounts_folders()
-    {
+    if !DeviceSystem::current().mounts_folders() {
         return Ok(AttachAnswer::Off);
     }
     if decision == Some(AttachDecision::Reject) {
@@ -259,7 +258,7 @@ fn attach(
             let Some(approval) = approval else {
                 let class = super::plain::classify_folder(&folder);
                 return Try::Stop(Stop::NeedsConfirmation {
-                    path: folder.display().to_string(),
+                    path: path_text(&folder),
                     class,
                 });
             };
@@ -325,11 +324,33 @@ fn attach(
                 &[("id", vault_id), ("reason", reason.as_str())],
             );
             Ok(AttachAnswer::Unavailable {
-                path: chain[0].container(root.root()).display().to_string(),
+                path: path_text(&chain[0].container(root.root())),
                 reason,
             })
         }
     }
+}
+
+/// The storage value an open vault goes by outside the app: the one sealed in
+/// its index, while its copy, `[storage]` of `config`, says the same. `None`
+/// once something changed the copy after the open: the vault gets no folder,
+/// and the next unlock resets both.
+pub(crate) fn agreed_storage(
+    vault_dir: &Path,
+    config: &VaultConfig,
+) -> Result<Option<VaultStorage>> {
+    with_open_session(vault_dir, |session| {
+        let sealed = session.index.storage;
+        if sealed == config.storage {
+            return Ok(Some(sealed));
+        }
+        log_event(
+            LogLevel::Warn,
+            "vault_storage_differs",
+            &[("id", session.vault_id.as_str())],
+        );
+        Ok(None)
+    })
 }
 
 /// Complete or decline activation of an open `plain_text` vault whose open
@@ -366,7 +387,7 @@ fn attach_plain(
     if !trusted {
         let Some(approval) = decision.filter(|it| it.approves(&folder)) else {
             return Ok(AttachAnswer::NeedsConfirmation {
-                path: folder.display().to_string(),
+                path: path_text(&folder),
                 class,
             });
         };
@@ -402,13 +423,15 @@ fn attach_plain(
         super::plain::activate(root, vault_id, vault_dir, job)
     })?;
     let path = with_open_session(vault_dir, |session| {
-        Ok(session
-            .plain
-            .as_ref()
-            .map(|plain| plain.folder().display().to_string())
-            .unwrap_or_else(|| folder.display().to_string()))
+        let plain = session.plain.as_ref();
+        Ok(plain.map(|plain| path_text(plain.folder())))
     })?;
-    Ok(AttachAnswer::Mounted { path, switched })
+    Ok(
+        path.map_or(AttachAnswer::Off, |path| AttachAnswer::Mounted {
+            path,
+            switched,
+        }),
+    )
 }
 
 /// The encrypted half of [`crate::vault::unlocked_destination`]: the folder
@@ -535,7 +558,7 @@ fn found_elsewhere(
         .map(|other| other.container(root.root()))
         .collect();
     let sought = Sought {
-        path: &container.to_string_lossy(),
+        path: &path_text(&container),
         system: DeviceSystem::current(),
         id,
         file: IdFile::Unlocked,
@@ -577,9 +600,7 @@ pub(crate) fn note_place_in_use(
             choice: first.choice_name(),
             reason,
         }),
-        found_at: used
-            .found()
-            .map(|_| used.base(root.root()).display().to_string()),
+        found_at: used.found().map(|_| path_text(&used.base(root.root()))),
     };
     switched.log();
     Some(switched)
@@ -601,16 +622,14 @@ fn try_mount(
         return Try::Fails(state);
     }
     let mount_point = place.vault_folder(root.root(), display_name);
-    let Some(raw) = mount_point.to_str() else {
+    if mount_point.to_str().is_none() {
         return Try::Fails(FolderState::Refused);
-    };
-    if mark_session_open(root, vault_id, Some(raw.into())).is_err() {
-        return Try::Stop(Stop::Failed);
     }
-    let result = crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point);
-    if result.is_err() {
-        crate::runtime_state::release_recorded_mount(root, vault_id);
-    }
+    let recorded = mark_session_open(root, vault_id, Some(path_text(&mount_point)));
+    let result = recorded.and_then(|()| {
+        crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point)
+            .inspect_err(|_| crate::runtime_state::release_recorded_mount(root, vault_id))
+    });
     match result {
         Ok(mounted) => Try::Works((place.clone(), mounted)),
         Err(UprivError::MountDriverMissing) => Try::Stop(Stop::Driver),
@@ -644,7 +663,7 @@ fn install(
     mounted: MountedVault,
     job: &Job,
 ) -> Result<String> {
-    let path = mounted.mount_point().display().to_string();
+    let path = path_text(mounted.mount_point());
     let mut pending = Some(mounted);
     let installed = with_open_session(vault_dir, |session| {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
@@ -674,7 +693,7 @@ pub(crate) fn stop_attach(vault_dir: &Path) {
 }
 
 /// The folders open vaults use now: mounts and plain-text folders.
-fn folders_in_use(root: &DataFolder) -> Vec<PathBuf> {
+pub(crate) fn folders_in_use(root: &DataFolder) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     for id in open_session_ids() {
         let Ok(dir) = root.vault_dir(&id) else {
@@ -731,7 +750,7 @@ pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]
         let container = place.container(root.root());
         if in_use.iter().any(|folder| folder.starts_with(&container)) {
             return Err(UprivError::FolderInUse {
-                path: container.display().to_string(),
+                path: path_text(&container),
             });
         }
     }
@@ -814,7 +833,7 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
     });
     Ok(UnlockedFolderInfo {
         choice: unlocked::vault_choice_name(&selected, device),
-        path: path.map(|path| path.display().to_string()),
+        path: path.as_deref().map(path_text),
         mounted,
     })
 }
@@ -839,7 +858,7 @@ mod tests {
     use super::*;
     use crate::folder_list::moved::tests::pretend_drive;
     use crate::folder_list::Choice;
-    use crate::test_support::data_folder_with;
+    use crate::test_support::{data_folder_with, exact_tempdir};
 
     const LIMIT: Duration = FOLDER_STATUS_CHECK_LIMIT;
 
@@ -847,7 +866,7 @@ mod tests {
         let row = Row {
             number: 1,
             name: String::new(),
-            path: path.display().to_string(),
+            path: path_text(path),
             id: id.map(str::to_string),
         };
         UnlockedPlace::AppRow(UnlockedRow::new(row, None))
@@ -855,8 +874,9 @@ mod tests {
 
     #[test]
     fn a_folder_is_found_again_on_another_drive_letter() {
-        let (tmp, root) = data_folder_with(&[]);
-        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        let (_tmp, root) = data_folder_with(&[]);
+        let drives = exact_tempdir();
+        let (old, new) = (drives.path().join("old"), drives.path().join("new"));
         let container = new.join("Vaults/upriv-unlocked");
         std::fs::create_dir_all(new.join("Vaults")).unwrap();
         let id = ensure_container(&container).unwrap();
@@ -928,6 +948,86 @@ mod tests {
             make_place(&root, &row(&inside, None), LIMIT),
             FolderState::Refused
         );
+    }
+
+    /// An encrypted vault `notes`, whose folder appears beside the data
+    /// folder.
+    fn vault_beside(root: &DataFolder) -> PathBuf {
+        use crate::test_support::{quiet_config, FAST_KDF};
+        crate::create_vault(root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        crate::config::update_app_settings(root.root(), |settings| {
+            settings.unlocked_folders.when_encrypted = true;
+            settings.unlocked_folders.devices.use_always_here(
+                this_device(),
+                Choice::Fixed(unlocked::AppUnlockedChoice::BesideDataFolder),
+            );
+        })
+        .unwrap();
+        UnlockedPlace::Beside.vault_folder(root.root(), "Notes")
+    }
+
+    const PW: &[u8] = b"pass-word-ok";
+
+    /// A lock takes the vault's folder and the `upriv-unlocked` around it, and
+    /// leaves no mount on record: the next unlock finds nothing in its way.
+    #[test]
+    fn a_lock_forgets_the_mount_it_let_go() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let point = vault_beside(&root);
+        let dir = root.vault_dir("notes").unwrap();
+        for _ in 0..2 {
+            crate::open_vault(&root, "notes", PW).unwrap();
+            let state = make_place(&root, &UnlockedPlace::Beside, LIMIT);
+            assert_eq!(state, FolderState::Ok);
+            crate::host_fs::create_dir(&point).unwrap();
+            mark_session_open(&root, "notes", Some(point.display().to_string())).unwrap();
+            with_open_session(&dir, |session| {
+                session.mount = Some(MountedVault::pretend(point.clone()));
+                Ok(())
+            })
+            .unwrap();
+            crate::close_vault(&root, "notes").unwrap();
+            assert!(!point.parent().unwrap().host_exists());
+            let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+            assert!(state.vaults.is_empty());
+        }
+    }
+
+    /// The vault's folder appears at every unlock, with what the last one
+    /// wrote through it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn a_vault_appears_again_after_each_lock_on_linux_fuse() {
+        use crate::test_support::test_job_id;
+        let (_tmp, root) = data_folder_with(&[]);
+        let point = vault_beside(&root);
+        let attach = |decision| {
+            attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), decision).unwrap()
+        };
+        for turn in 0..3 {
+            crate::open_vault(&root, "notes", PW).unwrap();
+            let path = point.display().to_string();
+            let mut answer = attach(None);
+            if matches!(answer, AttachAnswer::NeedsConfirmation { .. }) {
+                answer = attach(Some(AttachDecision::ApproveAlways { path: path.clone() }));
+            }
+            let mounted = AttachAnswer::Mounted {
+                path,
+                switched: None,
+            };
+            assert_eq!(answer, mounted, "unlock {turn}");
+            // A mount that is there keeps its record.
+            let other = point.with_file_name("Other").display().to_string();
+            assert!(mark_session_open(&root, "notes", Some(other)).is_err());
+
+            let entries = std::fs::read_dir(&point).unwrap().flatten();
+            let is_text = |entry: &std::fs::DirEntry| entry.path().extension().is_some();
+            assert_eq!(entries.filter(is_text).count(), turn);
+            std::fs::write(point.join(format!("{turn}.txt")), b"written there").unwrap();
+            crate::close_vault(&root, "notes").unwrap();
+            assert!(!point.host_exists());
+        }
     }
 
     #[test]

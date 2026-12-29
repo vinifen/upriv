@@ -11,8 +11,8 @@ import path from "node:path";
 function skippedOnImport(name: string): boolean {
   return name === ".upriv-meta" || name.startsWith(".upriv-plain");
 }
-/** Leave at least this much RAM for the OS and the vault process. */
-const MIN_MEMORY_RESERVE_BYTES = 256 * 1024 * 1024;
+/** RAM the path list leaves for the OS and the vault process, or a quarter of a smaller machine's. */
+const MEMORY_RESERVE_BYTES = 256 * 1024 * 1024;
 
 export type DroppedImportStat = {
   relativePath: string;
@@ -28,7 +28,8 @@ export type DroppedImportStat = {
 export const BLOCKED_LIST_MAX = 1000;
 
 /** Why an item of a drop cannot be imported (`@upriv/shared` `ImportBlockReason`). */
-export type DroppedBlockReason = "permission" | "missing" | "unreadable" | "special" | "link";
+export type DroppedBlockReason =
+  "permission" | "missing" | "unreadable" | "special" | "link" | "name";
 
 export type DroppedBlockedItem = {
   /** From the dropped item, its own name first. */
@@ -66,11 +67,18 @@ type StatBudget = {
   blockedCount: number;
 };
 
-/** Why `error`, from reading an item, keeps it out (as core's `read_reason`). */
-function blockReason(error: unknown): DroppedBlockReason {
+/** What Node puts in a path where the system's name for it is not text. */
+const NOT_TEXT = "\uFFFD";
+
+/**
+ * Why `error`, from reading the item at `abs`, keeps it out (as core's
+ * `read_reason`). A path with a name that is not text leads nowhere, though
+ * the item is there: only core, which lists the folder itself, reaches it.
+ */
+function blockReason(error: unknown, abs: string): DroppedBlockReason {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "EACCES" || code === "EPERM") return "permission";
-  if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+  if (code === "ENOENT" || code === "ENOTDIR") return abs.includes(NOT_TEXT) ? "name" : "missing";
   return "unreadable";
 }
 
@@ -123,8 +131,7 @@ export function statListFitsInFreeMemory(
   freeBytes: number,
   ceilingBytes: number,
 ): boolean {
-  const preferred = Math.max(MIN_MEMORY_RESERVE_BYTES, Math.floor(ceilingBytes * 0.15));
-  const reserve = ceilingBytes < preferred ? Math.floor(ceilingBytes * 0.25) : preferred;
+  const reserve = Math.min(MEMORY_RESERVE_BYTES, Math.floor(ceilingBytes * 0.25));
   // Main process holds the list, and IPC clones that whole list into the renderer.
   const bothCopies = (retainedBytes + incomingBytes) * 2;
   return freeBytes >= reserve + bothCopies;
@@ -215,8 +222,9 @@ async function walkDroppedStats(
   try {
     st = await fs.lstat(abs);
   } catch (error) {
-    if (dropped) return { unreadable: blockReason(error) };
-    block(budget, relative, blockReason(error));
+    const reason = blockReason(error, abs);
+    if (dropped) return { unreadable: reason };
+    block(budget, relative, reason);
     return "ok";
   }
   if (st.isSymbolicLink()) {
@@ -233,7 +241,7 @@ async function walkDroppedStats(
     try {
       names = await fs.readdir(abs);
     } catch (error) {
-      block(budget, relative, blockReason(error));
+      block(budget, relative, blockReason(error, abs));
       return "ok";
     }
     budget.folders.push(relative);
@@ -257,7 +265,7 @@ async function walkDroppedStats(
   try {
     await fs.access(abs, fsConstants.R_OK);
   } catch (error) {
-    block(budget, relative, blockReason(error));
+    block(budget, relative, blockReason(error, abs));
     return "ok";
   }
   if (!canAppendStat(budget, relative, abs)) {

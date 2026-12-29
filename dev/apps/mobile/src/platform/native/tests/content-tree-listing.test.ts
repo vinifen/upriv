@@ -125,7 +125,7 @@ describe("a picked folder's listing", () => {
 
 describe("a picked file", () => {
   it("is copied in by the create that took it, and its copy goes when that ends", async () => {
-    const path = "/data/user/0/app/cache/DocumentPicker/note.pdf";
+    const path = "/data/user/0/app/cache/picked/note.pdf";
     const note = contentTreeFromPickedFile({
       path,
       uri: `file://${path}`,

@@ -13,6 +13,8 @@ mod access;
 mod explorer;
 #[cfg(target_os = "linux")]
 mod fuse_host;
+#[cfg(target_os = "linux")]
+mod preview_holds;
 mod thumbnails;
 #[cfg(windows)]
 mod winfsp_windows;
@@ -57,6 +59,18 @@ impl MountedVault {
     pub fn mount_point(&self) -> &Path {
         &self.mount_point
     }
+
+    /// The handle of a mount whose folder is there and shows nothing.
+    #[cfg(test)]
+    pub(crate) fn pretend(mount_point: PathBuf) -> Self {
+        Self {
+            mount_point,
+            #[cfg(target_os = "linux")]
+            fuse: None,
+            #[cfg(windows)]
+            winfsp: None,
+        }
+    }
 }
 
 impl Drop for MountedVault {
@@ -94,6 +108,23 @@ pub fn force_unmount(path: &Path) -> Result<()> {
     {
         let _ = path;
         Ok(())
+    }
+}
+
+/// True while an Upriv vault is mounted at `path`, or nothing can tell. A
+/// WinFsp mount goes with the process that made it.
+pub(crate) fn is_mounted(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        matches!(
+            upriv_mount_kind(path),
+            MountKind::Upriv | MountKind::Unknown
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
     }
 }
 
@@ -167,7 +198,7 @@ fn prepare_linux_mount_leaf(mount_point: &Path) -> Result<()> {
             if crate::host_fs::create_dir_private(mount_point).is_err() {
                 return Err(UprivError::VaultMountFailed(format!(
                     "mount point busy: {}",
-                    mount_point.display()
+                    crate::host_fs::path_text(mount_point)
                 )));
             }
             Ok(())
@@ -186,7 +217,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
         Ok(meta) if !meta.is_dir() => {
             return Err(UprivError::VaultMountFailed(format!(
                 "mount point busy: {}",
-                mount_point.display()
+                crate::host_fs::path_text(mount_point)
             )));
         }
         Ok(_) => {}
@@ -201,7 +232,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
     }
     Err(UprivError::VaultMountFailed(format!(
         "mount point busy: {}",
-        mount_point.display()
+        crate::host_fs::path_text(mount_point)
     )))
 }
 

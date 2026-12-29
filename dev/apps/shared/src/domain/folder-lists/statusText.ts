@@ -2,7 +2,7 @@ import type { I18nKey } from "../../i18n/catalog";
 import { formatBytes } from "../format/bytes";
 import type { AttachAnswer } from "./attach";
 import { choiceNameLabel, type ListTranslate } from "./labels";
-import { UPRIV_FOLDER_NAME, type DataFolderStatus, type FolderStatus } from "./status";
+import type { DataFolderStatus, FolderStatus } from "./status";
 import type { FolderSwitch } from "./switches";
 
 /** A row's status line: what to say, and whether it is a problem. */
@@ -117,8 +117,11 @@ export function dataFolderStatusLine(
       return { tone: "problem", text: t("folder_list.data_folder.deleting") };
     case "empty":
       if (status.lands?.newFolder) {
-        const name = inside ?? UPRIV_FOLDER_NAME;
-        return line("ok", [t("folder_list.data_folder.new_folder", { name })]);
+        return line("ok", [
+          inside
+            ? t("folder_list.data_folder.new_folder", { name: inside })
+            : t("folder_list.data_folder.new_folder_here"),
+        ]);
       }
       return line("ok", [
         inside

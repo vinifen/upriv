@@ -61,7 +61,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::aead::{decrypt_xchacha, encrypt_xchacha, XCHACHA_NONCE_LEN, XCHACHA_TAG_LEN};
-use super::chunk::{blob_file_id, chunk_count, chunk_plain_len, cipher_len, validate_logical_path};
+use super::chunk::{
+    blob_file_id, blob_path, chunk_count, chunk_plain_len, cipher_len, validate_logical_path,
+};
 use super::header::{record_aad, CHUNK_SIZE};
 use super::index::{VaultIndex, VaultNode};
 use super::key_copy::KEY_COPY_LEN;
@@ -74,9 +76,19 @@ use crate::logging::{log_event, LogLevel};
 /// Bytes of the footer after each record.
 pub(crate) const FOOTER_LEN: u64 = 20;
 const FOOTER_MAGIC: [u8; 4] = *b"UPRR";
-/// Longest record written or read: the entry of a file of about 400 GiB.
-/// Anything longer is not a record.
+/// Longest record written or read. Anything longer is not a record.
 const MAX_RECORD_LEN: u64 = 64 * 1024 * 1024;
+/// Bytes a file's entry takes for each of its chunks, at most: the version,
+/// the id of the key, and the offset, in a blob of less than 10 TB.
+const RECORD_CHUNK_LEN: u64 = 44;
+/// Bytes a file's entry takes beyond its chunks, at most. Its path is the only
+/// part with no fixed length.
+const RECORD_FILE_LEN: u64 = 64 * 1024;
+/// The largest file whose entry fits in a record, about 400 GB. An import
+/// writes a file's record before the index names it, so it takes none larger.
+pub(crate) const LARGEST_RECORDED_FILE: u64 =
+    (MAX_RECORD_LEN - SEALED_RECORD_OVERHEAD - RECORD_FILE_LEN) / RECORD_CHUNK_LEN
+        * CHUNK_SIZE as u64;
 /// Bytes a scan for a record reads at a time ([`read_record`]).
 const SCAN_WINDOW: u64 = 1024 * 1024;
 /// Bytes a seal adds to a record's plaintext: its nonce and its tag.
@@ -309,7 +321,7 @@ pub(crate) fn append_records(records: &mut Records<'_>, blobs: &[PathBuf]) -> Ap
             node.filler_at = record.filler_at;
         }
         if record.unlinked {
-            records.index.note_unlinked(&file_id);
+            records.index.list_rewritten(&file_id);
         }
     }
     if !appended.failed.is_empty() {
@@ -446,7 +458,7 @@ pub(crate) struct Written {
     pub filler_at: Option<u64>,
     /// The blob's first padded record, linked to none of the records before
     /// it. They stay in the blob, so it joins the rewritten list
-    /// ([`VaultIndex::note_unlinked`]): a close that overwrites goes over
+    /// ([`VaultIndex::list_rewritten`]): a close that overwrites goes over
     /// them as dead spans, and the slot rule never takes them for gone.
     pub unlinked: bool,
 }
@@ -1069,7 +1081,7 @@ pub(crate) fn rebuild_tree(
     sources: &RebuildSources<'_>,
     step: &mut dyn FnMut() -> Result<()>,
 ) -> Result<RebuiltTree> {
-    let blobs = list_blobs(store_dir)?;
+    let blobs = one_blob_per_id(store_dir, list_blobs(store_dir)?);
     let mut records = Vec::with_capacity(blobs.len());
     for (path, file_id) in &blobs {
         step()?;
@@ -1132,6 +1144,15 @@ pub(crate) fn rebuild_tree(
         unnamed,
         empties,
     })
+}
+
+/// `blobs` with each file id once, since an id names one file: the blob in its
+/// own place, or the first found. The next unlock looks at any other one.
+fn one_blob_per_id(store_dir: &Path, mut blobs: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
+    let away = |path: &Path, id: &str| blob_path(store_dir, id).map_or(true, |own| own != path);
+    blobs.sort_by_cached_key(|(path, id)| (id.clone(), away(path, id), path.clone()));
+    blobs.dedup_by(|next, kept| next.1 == kept.1);
+    blobs
 }
 
 /// Put each folder and empty file of `tree` into `index` where its path is
@@ -1201,39 +1222,46 @@ fn place(index: &mut VaultIndex, node: VaultNode) -> bool {
 }
 
 /// Every blob in the `data/` of `store_dir`, with its file id: a file named
-/// `<id>.blob` in a shard folder of two hex digits. Anything else is skipped,
-/// and so is what the disk cannot list of a shard folder: its blobs stay where
-/// they are, for a later unlock to find.
+/// `<id>.blob` in a shard folder of two hex digits, or right in `data/`, where
+/// another program can have put it. Anything else is skipped, and so is what
+/// the disk cannot list of a shard folder: its blobs stay where they are, for a
+/// later unlock to find.
 pub(crate) fn list_blobs(store_dir: &Path) -> Result<Vec<(PathBuf, String)>> {
     let data = store_dir.join(super::index::DATA_DIR_NAME);
-    let shards = match crate::host_fs::read_dir(&data) {
-        Ok(shards) => shards,
+    let entries = match crate::host_fs::read_dir(&data) {
+        Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
     let mut blobs = Vec::new();
-    for shard in shards {
-        let shard = shard?;
-        let is_shard = shard.file_name().to_str().is_some_and(|name| {
+    let mut add = |path: PathBuf| {
+        if let Some(file_id) = blob_file_id(&path) {
+            let file_id = file_id.to_string();
+            blobs.push((path, file_id));
+        }
+    };
+    for entry in entries {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.host_is_file() {
+            add(entry.path());
+        }
+        let is_shard = entry.file_name().to_str().is_some_and(|name| {
             name.len() == 2 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
         });
-        if !is_shard || !shard.file_type()?.host_is_dir() {
+        if !is_shard || !kind.host_is_dir() {
             continue;
         }
-        let entries = match crate::host_fs::read_dir(shard.path()) {
-            Ok(entries) => entries,
+        let children = match crate::host_fs::read_dir(entry.path()) {
+            Ok(children) => children,
             Err(error) if io_is_disk_read(&error) => continue,
             Err(error) => return Err(error.into()),
         };
-        for entry in entries {
-            let path = match entry {
-                Ok(entry) => entry.path(),
+        for child in children {
+            match child {
+                Ok(child) => add(child.path()),
                 Err(error) if io_is_disk_read(&error) => break,
                 Err(error) => return Err(error.into()),
-            };
-            if let Some(file_id) = blob_file_id(&path) {
-                let file_id = file_id.to_string();
-                blobs.push((path, file_id));
             }
         }
     }
@@ -1475,6 +1503,36 @@ mod tests {
         assert_eq!(record.save, 4);
     }
 
+    /// A copy of a blob in another shard folder, whose record gives another
+    /// name: an id names one file, so the blob in its own place names it.
+    #[test]
+    fn a_blob_found_twice_gives_a_rebuild_one_file() {
+        let mut store = Store::new();
+        let (blob, _) = store.write("a.txt", b"body");
+        let own = blob.parent().unwrap();
+        let mut renamed = store.node("a.txt").clone();
+        renamed.path = "b.txt".into();
+        for name in ["00", "ff"] {
+            if own.ends_with(name) {
+                continue;
+            }
+            let other = own.with_file_name(name);
+            crate::host_fs::create_dir_all(&other).unwrap();
+            let copy = other.join(blob.file_name().unwrap());
+            crate::host_fs::copy(&blob, &copy).unwrap();
+            append_record(&copy, &store.opened.keys, &renamed, 7, None, false).unwrap();
+        }
+
+        let sources = RebuildSources {
+            keys: &store.opened.keys,
+            backup_zips: &Vec::new,
+        };
+        let rebuilt = rebuild_tree(&store.dir, &sources, &mut || Ok(())).unwrap();
+        assert_eq!(rebuilt.placed, 1);
+        assert!(rebuilt.index.find("a.txt").is_some());
+        assert!(rebuilt.index.find("b.txt").is_none());
+    }
+
     #[test]
     fn the_newest_record_wins_and_a_broken_one_falls_back_along_the_chain() {
         let mut store = Store::new();
@@ -1653,6 +1711,36 @@ mod tests {
         crate::host_fs::write(&blob, &bytes).unwrap();
         assert_eq!(store.read(&blob, &id, false), None);
         assert_eq!(store.read(&blob, &id, true), Some(record));
+    }
+
+    /// The entry of [`LARGEST_RECORDED_FILE`], each number as long as it gets,
+    /// seals into a record that is still read, padded or not.
+    #[test]
+    fn the_entry_of_the_largest_file_an_import_takes_fits_in_a_record() {
+        let entry_len = |chunks: usize| {
+            let mut list = crate::store::ChunkList::with_capacity(chunks);
+            for _ in 0..chunks {
+                let version = crate::store::ChunkVersion::from_bytes([0xff; 8]);
+                let key = crate::store::KeyId::new(u32::MAX);
+                list.push(version, key, 9_999_999_999_999);
+            }
+            let path = "folder/".repeat(600);
+            let mut node = VaultNode::file(&path, Uuid::new_v4().to_string(), u64::MAX, list);
+            node.filler_at = Some(u64::MAX);
+            let payload = RecordPayload {
+                vault: Uuid::new_v4(),
+                save: u64::MAX,
+                written_at: u64::MAX,
+                node,
+            };
+            serde_json::to_vec(&payload).unwrap().len() as u64
+        };
+        assert!(entry_len(0) <= RECORD_FILE_LEN);
+        assert!(entry_len(1000) - entry_len(0) <= 1000 * RECORD_CHUNK_LEN);
+        let chunks = LARGEST_RECORDED_FILE / u64::from(CHUNK_SIZE);
+        let longest = RECORD_FILE_LEN + chunks * RECORD_CHUNK_LEN;
+        let padded = padded_len(longest, SEALED_RECORD_OVERHEAD);
+        assert!(padded + SEALED_RECORD_OVERHEAD <= MAX_RECORD_LEN);
     }
 
     #[test]

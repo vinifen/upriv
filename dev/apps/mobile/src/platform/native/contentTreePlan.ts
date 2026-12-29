@@ -15,6 +15,8 @@ import {
   type ImportBlocked,
   type ImportBlockReason,
   type ImportBlockedItem,
+  type ImportedFile,
+  type ImportNotes,
   type ImportRoomCheck,
   type VaultListItem,
 } from "@upriv/shared";
@@ -87,10 +89,16 @@ export interface ContentTreeImportIo {
   addDirectory(id: string, parentPath: string, name: string): Promise<string>;
   /**
    * Stream one document in as `name` in the vault's folder `parentPath`,
-   * answering the path it took: core makes the name portable and takes the
-   * first free one.
+   * answering the path it took, for which core makes the name portable and
+   * takes the first free one, and whether it changed meanwhile.
    */
-  addFile(id: string, parentPath: string, name: string, uri: string, job: string): Promise<string>;
+  addFile(
+    id: string,
+    parentPath: string,
+    name: string,
+    uri: string,
+    job: string,
+  ): Promise<ImportedFile>;
   /** Whether the picked folder still answers: its grant holds and its volume is there. */
   folderAnswers(directoryUri: string): Promise<boolean>;
   /**
@@ -209,7 +217,8 @@ export function contentTreeFromPickedFile(picked: {
  * The welcome note is sealed at create, so it is dropped up front when the
  * picked tree already has a root `README.md` file or folder once its name is
  * made portable (same rule as core). The answer counts the folders and the
- * files that got in whose own name core made portable (`renamed`).
+ * files that got in whose own name core made portable (`renamed`), and the
+ * files that changed while they were read (`changed`).
  */
 export async function importContentTree(
   input: CreateVaultInput,
@@ -235,7 +244,7 @@ export async function importContentTree(
   // The vault is made, and its files go in until the import ends.
   io.filling(created.id, true);
   try {
-    const progress: StreamProgress = { filesIn: 0, renamed: 0 };
+    const progress: StreamProgress = { filesIn: 0, renamed: 0, changed: 0 };
     const names = (lost: readonly ImportBlockedItem[]) => {
       const files = importLeftOutList(
         tree.files.map((file) => pickedPath(tree, file)),
@@ -297,6 +306,7 @@ export async function importContentTree(
       ...parseCreateEnding({}),
       vault: created,
       renamed: progress.renamed,
+      changed: progress.changed,
       unreadable,
       notReached,
       stopped: streamed.stopped,
@@ -314,11 +324,10 @@ function removed(unreadable: ImportBlocked, notReached: number): CreatedVault {
 
 /**
  * The files that got in so far, which an import that ends early asks after,
- * and the folders and files that got in whose own name core made portable.
+ * and what the answer says of them.
  */
-interface StreamProgress {
+interface StreamProgress extends ImportNotes {
   filesIn: number;
-  renamed: number;
 }
 
 /**
@@ -378,8 +387,9 @@ async function streamFiles(
     const [folder, name] = splitRelative(tree, file.relativePath);
     const parent = await folderOf(folder);
     try {
-      await io.addFile(id, parent, name, file.uri, job);
+      const { changed } = await io.addFile(id, parent, name, file.uri, job);
       progress.filesIn += 1;
+      if (changed) progress.changed += 1;
       if (portableName(name) !== name) progress.renamed += 1;
       return null;
     } catch (error) {

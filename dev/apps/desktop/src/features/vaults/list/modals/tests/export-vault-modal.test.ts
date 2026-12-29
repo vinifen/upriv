@@ -7,6 +7,7 @@ import {
   type VaultExportRequest,
   type VaultExportRun,
   type VaultListItem,
+  type WindowFailure,
 } from "@upriv/shared";
 import { pressStop } from "@/lib/tests/pressStop";
 import { useVaultExportFolders } from "../../hooks/useVaultExportFolders";
@@ -62,30 +63,33 @@ const ENCRYPT_NAMES = "modal.settings.field.seven_zip.encrypt_file_names_label";
 interface HarnessProps {
   onConfirm: (request: VaultExportRequest, dir: string) => void;
   onStop?: () => void;
-  onPasswordEdited?: () => void;
+  onClearFailure?: () => void;
   running?: VaultExportRun | null;
-  passwordError?: string | null;
+  failure?: WindowFailure;
 }
+
+const NO_FAILURE: WindowFailure = { passwordError: null, reason: null };
+const REFUSED: WindowFailure = { passwordError: "error.wrong_password", reason: null };
 
 /** The window with the folders the vault list keeps. */
 function Harness({
   onConfirm,
   onStop = () => {},
-  onPasswordEdited,
+  onClearFailure = () => {},
   running,
-  passwordError,
+  failure = NO_FAILURE,
 }: HarnessProps) {
   const folders = useVaultExportFolders();
   return createElement(ExportVaultModal, {
     vault,
     open: true,
     running,
-    passwordError,
+    failure,
+    onClearFailure,
     folders,
     onClose: () => {},
     onConfirm,
     onStop,
-    onPasswordEdited,
   });
 }
 
@@ -579,19 +583,39 @@ describe("ExportVaultModal", () => {
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
     fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
 
-    rerender(createElement(Harness, { onConfirm: vi.fn(), onPasswordEdited: vi.fn() }));
+    rerender(createElement(Harness, { onConfirm: vi.fn(), failure: REFUSED }));
     await capabilitiesLoaded();
     expect(radio(SEVEN_ZIP_TITLE).checked).toBe(true);
     expect(passwordInput().value).toBe(STRONG_PASSWORD);
   });
 
-  it("marks a refused password on its field and waits until it is edited", async () => {
-    const onPasswordEdited = vi.fn();
-    const onConfirm = show({ passwordError: "error.wrong_password", onPasswordEdited });
+  it("gives the cursor to a refused password once its export ended", async () => {
+    const { rerender } = render(createElement(Harness, { onConfirm: vi.fn() }));
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });
+    folderInputs()[1].focus();
+
+    const running = {
+      format: "seven_zip" as const,
+      startedAt: Date.now(),
+      progress: null,
+      stoppingSince: null,
+    };
+    rerender(createElement(Harness, { onConfirm: vi.fn(), running }));
+    rerender(createElement(Harness, { onConfirm: vi.fn(), failure: REFUSED }));
+    expect(document.activeElement).toBe(passwordInput());
+  });
+
+  it("marks a refused password on its field and waits until it is edited", async () => {
+    const onClearFailure = vi.fn();
+    const onConfirm = show({ failure: REFUSED, onClearFailure });
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    onClearFailure.mockClear();
     fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
-    onPasswordEdited.mockClear();
+    expect(onClearFailure).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
 
     expect(passwordInput().getAttribute("aria-invalid")).toBe("true");
     expect(within(card(SEVEN_ZIP_TITLE)).getByRole("alert").textContent).toBe(
@@ -603,7 +627,27 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).not.toHaveBeenCalled();
 
     fireEvent.change(passwordInput(), { target: { value: "another try" } });
-    expect(onPasswordEdited).toHaveBeenCalled();
+    expect(onClearFailure).toHaveBeenCalled();
+  });
+
+  it("says why the export failed above its button, until something in it changes", async () => {
+    const onClearFailure = vi.fn();
+    const props = { onConfirm: vi.fn(), onClearFailure };
+    const { rerender } = render(createElement(Harness, props));
+    await capabilitiesLoaded();
+    fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
+    const failure = { passwordError: null, reason: "error.export_space_short" };
+    rerender(createElement(Harness, { ...props, failure }));
+
+    expect(screen.getByRole("alert").textContent).toBe("error.export_space_short");
+    expect(folderInputs()[0].value).toBe("/media/usb");
+    expect(exportButton().disabled).toBe(false);
+    expect(onClearFailure).not.toHaveBeenCalled();
+
+    fireEvent.change(folderInputs()[0], { target: { value: "/media/other" } });
+    expect(onClearFailure).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText(PLAIN_TITLE));
+    expect(onClearFailure.mock.calls.length).toBeGreaterThan(1);
   });
 
   it("locks the options and shows the running export inside its own option", async () => {
@@ -703,11 +747,11 @@ describe("ExportVaultModal", () => {
   });
 
   it("shows a refusal only on the option that got it and clears it on a new choice", async () => {
-    const onPasswordEdited = vi.fn();
-    show({ passwordError: "error.wrong_password", onPasswordEdited });
+    const onClearFailure = vi.fn();
+    show({ failure: REFUSED, onClearFailure });
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(PLAIN_TITLE));
-    expect(onPasswordEdited).toHaveBeenCalled();
+    expect(onClearFailure).toHaveBeenCalled();
     expect(within(card(PLAIN_TITLE)).getByRole("alert").textContent).toBe("error.wrong_password");
     expect(within(card(SEVEN_ZIP_TITLE)).queryByRole("alert")).toBeNull();
   });

@@ -1,6 +1,7 @@
 import {
   FileNotTextError,
   FilePreviewTooLargeError,
+  RpcError,
   isJobStopped,
   isRpcError,
   isVaultSessionGone,
@@ -17,6 +18,7 @@ import {
   vaultFileLanguageFromPath,
   VAULT_ERROR_CODES,
   type OsFolderAnswer,
+  type ImportedFile,
   type ImportRoomRequest,
   type MovedPath,
   type PreviewFit,
@@ -33,6 +35,11 @@ import type {
 
 /** Keep in sync with `upriv-core` `VAULT_FS_MAX_INLINE_BYTES` (per-chunk RPC cap). */
 export const VAULT_FS_INLINE_CHUNK_BYTES = 4 * 1024 * 1024;
+/**
+ * The largest text one save writes: core replaces the whole file or leaves it
+ * as it was. Keep in sync with `upriv-core` `VAULT_FS_TEXT_MAX_BYTES`.
+ */
+export const VAULT_FS_TEXT_MAX_BYTES = 16 * 1024 * 1024;
 /** Editor preview stops here. Larger files stay on the ranged-read path and are not opened. */
 export const VAULT_FS_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
 /** A whole number of 3-byte groups, so the base64 of consecutive reads joins into one. */
@@ -58,7 +65,7 @@ export interface LiveVaultFileSystemRpc {
     osPath: string,
     sourceFolder: string,
     job: string,
-  ): Promise<{ path: string; revision: number }>;
+  ): Promise<ImportedFile>;
   importRoom(request: ImportRoomRequest): Promise<number | null>;
   truncate(id: string, path: string, size: number): Promise<number>;
   createFile(
@@ -222,23 +229,7 @@ async function readAllB64(
   return chunks.join("");
 }
 
-async function writeAllBytes(
-  rpc: LiveVaultFileSystemRpc,
-  id: string,
-  path: string,
-  bytes: Uint8Array,
-): Promise<number> {
-  // Only setFileContent transfers ownership. Imported sources may lend views.
-  try {
-    return await writeAllBytesFromSource(rpc, id, path, {
-      size: bytes.byteLength,
-      slice: async (start, end) => bytes.subarray(start, end),
-    });
-  } finally {
-    bytes.fill(0);
-  }
-}
-
+/** Write an import's file in parts. A part that fails leaves a file its caller deletes. */
 async function writeAllBytesFromSource(
   rpc: LiveVaultFileSystemRpc,
   id: string,
@@ -351,50 +342,39 @@ export function createLiveVaultFileSystemService(
     },
 
     async setFileContent(vaultId, path, content) {
-      return writeAllBytes(rpc, vaultId, path, new TextEncoder().encode(content));
+      const bytes = new TextEncoder().encode(content);
+      try {
+        if (bytes.byteLength > VAULT_FS_TEXT_MAX_BYTES) {
+          throw new RpcError(VAULT_ERROR_CODES.FILE_TOO_LARGE, "the text is over the save limit");
+        }
+        return await rpc.write(vaultId, path, bytesToB64(bytes));
+      } finally {
+        bytes.fill(0);
+      }
     },
 
     async createFile(vaultId, parentPath, baseName) {
-      try {
-        const created = await rpc.createFile(vaultId, parentPath, baseName);
-        return created.path;
-      } catch {
-        return null;
-      }
+      return (await rpc.createFile(vaultId, parentPath, baseName)).path;
     },
 
     async importFileFromBytes(vaultId, parentPath, fileName, source) {
       const created = await rpc.createFile(vaultId, parentPath, fileName);
       try {
         await writeAllBytesFromSource(rpc, vaultId, created.path, source);
-        return created.path;
+        return { path: created.path, changed: false };
       } catch (error) {
         await rpc.delete(vaultId, [created.path]).catch(() => undefined);
         throw error;
       }
     },
 
-    async importFileFromOsPath(vaultId, parentPath, fileName, osPath, sourceFolder, job) {
-      const created = await rpc.importOsFile(
-        vaultId,
-        parentPath,
-        fileName,
-        osPath,
-        sourceFolder,
-        job,
-      );
-      return created.path;
-    },
+    importFileFromOsPath: (vaultId, parentPath, fileName, osPath, sourceFolder, job) =>
+      rpc.importOsFile(vaultId, parentPath, fileName, osPath, sourceFolder, job),
 
     importRoom: (request) => rpc.importRoom(request),
 
     async createFolder(vaultId, parentPath, baseName) {
-      try {
-        const created = await rpc.createFolder(vaultId, parentPath, baseName);
-        return created.path;
-      } catch {
-        return null;
-      }
+      return (await rpc.createFolder(vaultId, parentPath, baseName)).path;
     },
 
     async ensureFolder(vaultId, parentPath, folderName) {

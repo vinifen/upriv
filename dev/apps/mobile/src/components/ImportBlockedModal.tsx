@@ -44,7 +44,10 @@ export function ImportBlockedModal({ report, onProceed, onClose }: ImportBlocked
       style={[
         styles.item,
         { backgroundColor: colors.surfaceContainer },
-        index > 0 ? { borderTopColor: colors.outlineVariant, borderTopWidth: 1 } : null,
+        index === 0
+          ? styles.firstItem
+          : { borderTopColor: colors.outlineVariant, borderTopWidth: 1 },
+        index + 1 === blocked?.items.length ? styles.lastItem : null,
       ]}
     >
       <Text style={[typography.mono, { color: colors.onSurface }]}>{item.path}</Text>
@@ -125,8 +128,10 @@ export function ImportBlockedModal({ report, onProceed, onClose }: ImportBlocked
 }
 
 const styles = StyleSheet.create({
-  list: { flexShrink: 1, borderRadius: radii.md },
+  list: { flexShrink: 1 },
   header: { gap: spacing.md, paddingBottom: spacing.md },
   item: { gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  firstItem: { borderTopLeftRadius: radii.md, borderTopRightRadius: radii.md },
+  lastItem: { borderBottomLeftRadius: radii.md, borderBottomRightRadius: radii.md },
   footer: { gap: spacing.sm, paddingTop: spacing.md },
 });

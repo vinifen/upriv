@@ -10,6 +10,7 @@
 | **Version** | `0.1.0-beta.1` ([`VERSION`](VERSION)) |
 | **Desktop** | Electron + React + Rust daemon |
 | **Mobile** | Expo / React Native + UniFFI (`upriv-ffi`) |
+| **Runs on** | Windows 10 or newer (64-bit) · Linux with glibc 2.28 or newer (Debian 10, Ubuntu 20.04, RHEL 8, and later) · Android 9 or newer |
 | **UI languages** | English · Português (Brasil) · Español |
 
 > **Today:** greenfield. One store format (`format_version` 1). Data folder setup, settings, per-device folder lists, vault list, create, groups, open/close, the in-app file manager, unlocked folders (Linux FUSE, Windows WinFsp, installed when they are turned on), zip and `.7z` import/export, and backups talk to live `upriv-core`. Password change and Unlock effort change are live on a closed vault.
@@ -37,7 +38,7 @@ Everything runs from **`dev/`**.
 - **Node.js 26.15.1** — `cd dev && nvm use` (see `dev/.nvmrc`)
 - **Rust 1.94.0** — rustup picks it up from `dev/rust-toolchain.toml`
 - **Desktop:** Linux (or Windows / macOS for packaging)
-- **Mobile Android:** JDK + Android SDK / emulator or device
+- **Mobile Android:** JDK + Android SDK / emulator or device with Android 9 or newer
 
 ### 2. Install dependencies (once)
 

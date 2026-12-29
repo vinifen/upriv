@@ -1382,8 +1382,8 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
 }
 
 /// A vault whose `store/` gave its place to a copy ended by itself: the next
-/// save says so, the screen is told its name once, and the list shows it in
-/// recovery. With the data folder gone the answer is that, and nothing is
+/// save says so, the screen is told its name once, and the list shows it as
+/// not locked normally. With the data folder gone the answer is that, and nothing is
 /// taken from the list its resolve names.
 #[test]
 fn stdio_a_vault_whose_drive_changed_under_it_is_told_once() {
@@ -1424,7 +1424,9 @@ fn stdio_a_vault_whose_drive_changed_under_it_is_told_once() {
     std::fs::remove_dir(vault.join("store")).unwrap();
     std::fs::rename(vault.join("taken"), vault.join("store")).unwrap();
     let list = call("vault_list", json!({}));
-    assert_eq!(list["result"]["vaults"][0]["session"], "recovery", "{list}");
+    let row = &list["result"]["vaults"][0];
+    assert_eq!(row["session"], Value::Null, "{list}");
+    assert_eq!(row["uncleanClose"], true, "{list}");
     child.kill().unwrap();
     child.wait().unwrap();
 }

@@ -98,12 +98,8 @@ internal abstract class SafTreeFs(
     const val MIME_FILE = "application/octet-stream"
     const val REPLACING_SUFFIX = ".replacing"
 
-    /**
-     * An aside copy's name ([asideName]): `<name>.<millis>.replacing`, with
-     * ` (<n>)` before `.replacing` when the provider numbered a second copy
-     * set aside in the same millisecond.
-     */
-    val ASIDE_NAME = Regex("(.+)\\.(\\d+)(?: \\((\\d+)\\))?" + Regex.escape(REPLACING_SUFFIX))
+    /** An aside copy's name ([asideName]): `<name>.<millis>.replacing`. */
+    val ASIDE_NAME = Regex("(.+)\\.(\\d+)" + Regex.escape(REPLACING_SUFFIX))
   }
 
   private val treeUri = AtomicReference("")
@@ -297,6 +293,23 @@ internal abstract class SafTreeFs(
   private data class Node(val uri: Uri, val dir: Boolean)
 
   /**
+   * A folder that is there does not tell what it holds, so nothing in it can
+   * be called missing. [runOp] answers it as `other`.
+   */
+  private class FolderUnreadable(why: String) : Exception(why)
+
+  /** What [renameTo] did. */
+  private sealed interface Renamed {
+    /** The document has the name asked for, at [uri]. */
+    data class Done(val uri: Uri) : Renamed
+
+    /** Another document has the name. This one has its own name back. */
+    object Taken : Renamed
+
+    object Failed : Renamed
+  }
+
+  /**
    * A file's size and last change as the provider answers them now; `null` for
    * what it leaves out.
    */
@@ -422,6 +435,7 @@ internal abstract class SafTreeFs(
       ?: return err("not_found", "destination parent is missing")
     if (!toParent.dir) return err("not_a_directory", "destination parent is a file")
     val fromParentRel = parentRel(fromRel) ?: return err("invalid_input", "invalid path")
+    val fromName = leaf(fromRel) ?: return err("invalid_input", "invalid path")
     if (noReplace) {
       dropChildIndex(toParent)
       if (findChild(context, tree, toParent, toName, toRel) != null) {
@@ -430,7 +444,7 @@ internal abstract class SafTreeFs(
     }
     val sameParent = fromParentRel == toParentRel
     if (!sameParent) {
-      return moveAcross(context, tree, from, fromRel, fromParentRel, toParent, toRel, toName)
+      return moveAcross(context, tree, from, fromRel, fromParentRel, fromName, toParent, toRel, toName)
     }
     // DocumentsContract will not rename onto a name that already exists.
     // Every atomic write renames a temp file onto its target, so move the
@@ -442,49 +456,51 @@ internal abstract class SafTreeFs(
     } else {
       findChild(context, tree, toParent, toName, toRel)
     }
-    val wasReplacing = replacing
-    replacing = true
-    try {
-      var backupRel: String? = null
-      var backupUri: Uri? = null
+    return whileReplacing {
+      val backupName = asideName(toName)
+      val backupRel = childRel(toParentRel, backupName)
+      var backup: Uri? = null
       if (existing != null && !sameDocument(existing.uri, from.uri)) {
         if (noReplace) return err("already_exists", "already exists")
         if (existing.dir) return err("is_a_directory", "destination is a directory")
-        val backupName = asideName(toName)
-        val asideRel = childRel(toParentRel, backupName)
-        val aside = renameOrFind(context, tree, toParent, asideRel, existing.uri, backupName)
-          ?: return err("other", "cannot replace")
+        val aside = renameTo(context, tree, toParent, existing.uri, toName, backupName, backupRel)
         forget(toRel)
         dropChildIndex(toParent)
-        backupRel = asideRel
-        backupUri = aside
+        if (aside !is Renamed.Done) return err("other", "cannot replace")
+        backup = aside.uri
       }
-      val renamed = renameOrFind(context, tree, toParent, toRel, from.uri, toName)
-      if (noReplace && renamed != null && displayName(context, renamed) != toName) {
-        forget(fromRel)
-        dropChildIndex(toParent)
-        return err("other", "unexpected destination name")
-      }
-      if (renamed == null) {
-        val asideRel = backupRel
-        val asideUri = backupUri
-        if (asideRel != null && asideUri != null) {
-          renameOrFind(context, tree, toParent, toRel, asideUri, toName)
-          forget(asideRel)
-          dropChildIndex(toParent)
-        }
-        return err("other", "cannot rename")
-      }
-      if (backupUri != null) {
-        if (!deleteDocument(context, backupUri)) {
-          Log.w(TAG, "replaced a document but could not delete the previous one")
-        }
-        backupRel?.let { forget(it) }
-      }
+      val renamed = renameTo(context, tree, toParent, from.uri, fromName, toName, toRel)
       forget(fromRel)
       dropChildIndex(toParent)
-      remember(toRel, Node(renamed, from.dir))
-      return ok()
+      if (renamed !is Renamed.Done) {
+        if (backup != null) {
+          renameTo(context, tree, toParent, backup, backupName, toName, toRel)
+          forget(backupRel)
+          dropChildIndex(toParent)
+        }
+        return notRenamed(renamed)
+      }
+      if (backup != null) {
+        if (!deleteDocument(context, backup)) {
+          Log.w(TAG, "replaced a document but could not delete the previous one")
+        }
+        forget(backupRel)
+      }
+      remember(toRel, Node(renamed.uri, from.dir))
+      ok()
+    }
+  }
+
+  /** How a rename that did not land answers. */
+  private fun notRenamed(renamed: Renamed): String =
+    if (renamed is Renamed.Taken) err("already_exists", "already exists") else err("other", "cannot rename")
+
+  /** Run `block` with a document under its aside name: no lookup restores that copy meanwhile. */
+  private inline fun <T> whileReplacing(block: () -> T): T {
+    val wasReplacing = replacing
+    replacing = true
+    try {
+      return block()
     } finally {
       replacing = wasReplacing
     }
@@ -495,8 +511,9 @@ internal abstract class SafTreeFs(
    * that folder does not hold. The provider moves a document under the name it
    * has and refuses a folder that already holds that name, so a document whose
    * name changes takes `toName` in its own folder first, when nothing there
-   * has it, and moves after. A failed move puts its name back. When its own
-   * folder holds `toName`, it moves under its name and takes `toName` there.
+   * has it, and moves after. When its own folder holds `toName`, it moves
+   * under its name and takes `toName` there. A move that does not end under
+   * `toName` puts the document and its name back.
    */
   private fun moveAcross(
     context: Context,
@@ -504,90 +521,125 @@ internal abstract class SafTreeFs(
     from: Node,
     fromRel: String,
     fromParentRel: String,
+    fromName: String,
     toParent: Node,
     toRel: String,
     toName: String,
   ): String {
     val fromParent = resolve(context, tree, fromParentRel)
       ?: return err("not_found", "source parent is missing")
-    val fromName = leaf(fromRel) ?: return err("invalid_input", "invalid path")
+    val renamedRel = childRel(fromParentRel, toName)
     val renameFirst = fromName != toName &&
-      findChild(context, tree, fromParent, toName, childRel(fromParentRel, toName)) == null
+      findChild(context, tree, fromParent, toName, renamedRel) == null
     val source = if (renameFirst) {
-      val renamed = renameOrFind(
-        context,
-        tree,
-        fromParent,
-        childRel(fromParentRel, toName),
-        from.uri,
-        toName,
-      ) ?: return err("other", "cannot rename")
+      val renamed = renameTo(context, tree, fromParent, from.uri, fromName, toName, renamedRel)
       forget(fromRel)
       dropChildIndex(fromParent)
-      renamed
+      if (renamed !is Renamed.Done) return err("other", "cannot rename")
+      renamed.uri
     } else {
       from.uri
     }
-    val moved = try {
-      DocumentsContract.moveDocument(context.contentResolver, source, fromParent.uri, toParent.uri)
+    val sourceName = if (renameFirst) toName else fromName
+    val putNameBack = { uri: Uri, name: String ->
+      if (name != fromName) renameTo(context, tree, fromParent, uri, name, fromName, fromRel)
+    }
+    val moved = moveDocument(context, source, fromParent, toParent)
+    forget(fromRel)
+    forget(renamedRel)
+    dropChildIndex(fromParent)
+    dropChildIndex(toParent)
+    if (moved == null) {
+      putNameBack(source, sourceName)
+      return err("other", "cannot move")
+    }
+    val landed = displayName(context, moved)
+    val placed = when (landed) {
+      toName -> Renamed.Done(moved)
+      null -> Renamed.Failed
+      else -> renameTo(context, tree, toParent, moved, landed, toName, toRel)
+    }
+    if (placed !is Renamed.Done) {
+      val back = moveDocument(context, moved, toParent, fromParent)
+      if (back != null) putNameBack(back, landed ?: sourceName)
+      dropChildIndex(fromParent)
+      dropChildIndex(toParent)
+      return notRenamed(placed)
+    }
+    remember(toRel, Node(placed.uri, from.dir))
+    return ok()
+  }
+
+  private fun moveDocument(context: Context, uri: Uri, from: Node, to: Node): Uri? =
+    try {
+      DocumentsContract.moveDocument(context.contentResolver, uri, from.uri, to.uri)
     } catch (error: Throwable) {
       Log.w(TAG, "moveDocument failed: ${error.javaClass.simpleName}")
       null
     }
-    if (moved == null) {
-      if (renameFirst) {
-        renameOrFind(context, tree, fromParent, fromRel, source, fromName)
-        forget(childRel(fromParentRel, toName))
-        dropChildIndex(fromParent)
-      }
-      return err("other", "cannot move")
-    }
-    forget(fromRel)
-    forget(childRel(fromParentRel, toName))
-    dropChildIndex(fromParent)
-    dropChildIndex(toParent)
-    val placed = if (renameFirst || fromName == toName) {
-      moved
-    } else {
-      renameOrFind(context, tree, toParent, toRel, moved, toName) ?: return err("other", "cannot rename")
-    }
-    remember(toRel, Node(placed, from.dir))
-    return ok()
-  }
 
   /** The path of `name` inside the folder at `parentRel`. */
   private fun childRel(parentRel: String, name: String): String =
     if (parentRel.isEmpty()) name else "$parentRel/$name"
 
   /**
-   * Some providers rename the document and still return null. Success is this
-   * document under the new name. A different document that already had the
-   * name is left untouched.
+   * Rename the document at `uri` in `parent` from `fromName` to `toName`,
+   * whose path is `toRel`. Every caller found `toName` free just before. The
+   * provider numbers a name taken meanwhile (`name (1)`) and answers success,
+   * so the name is read after the rename. One that is not `toName` is put
+   * back. Another document that has the name is left untouched.
    */
-  private fun renameOrFind(
+  private fun renameTo(
     context: Context,
     tree: String,
     parent: Node,
-    toRel: String,
     uri: Uri,
-    name: String,
-  ): Uri? {
-    val renamed = try {
+    fromName: String,
+    toName: String,
+    toRel: String,
+  ): Renamed {
+    val renamed = renameDocument(context, uri, toName)
+    if (renamed != null) {
+      val landed = displayName(context, renamed) ?: return Renamed.Failed
+      if (landed == toName) return Renamed.Done(renamed)
+      val back = renameDocument(context, renamed, fromName)
+      val isBack = back != null && displayName(context, back) == fromName
+      return if (isBack && childNow(context, tree, parent, toName, toRel) != null) {
+        Renamed.Taken
+      } else {
+        Renamed.Failed
+      }
+    }
+    // Some providers rename the document and still return null, or throw: the
+    // one of Android 9 looks for the old name after its rename, and fails.
+    val current = displayName(context, uri)
+    if (current == toName) return Renamed.Done(uri)
+    if (current != null) return Renamed.Failed
+    // Nothing has the old name. `toName` was free, so what has it now is this
+    // document.
+    val found = childNow(context, tree, parent, toName, toRel) ?: return Renamed.Failed
+    return Renamed.Done(found.uri)
+  }
+
+  private fun renameDocument(context: Context, uri: Uri, name: String): Uri? =
+    try {
       DocumentsContract.renameDocument(context.contentResolver, uri, name)
     } catch (error: Throwable) {
       Log.w(TAG, "renameDocument failed: ${error.javaClass.simpleName}")
       null
     }
-    if (renamed != null) return renamed
-    val current = displayName(context, uri)
-    if (current == name) return uri
-    // The provider kept this document's old name, or its name could not be
-    // read. A listing hit is this rename only when it is the same document.
-    // Another document that already uses `name` stays untouched.
-    if (current != null) return null
+
+  /**
+   * What has `name` in `parent` now; `null` also when the folder does not
+   * tell. For work that is under way, which has something to put back.
+   */
+  private fun childNow(context: Context, tree: String, parent: Node, name: String, rel: String): Node? {
     dropChildIndex(parent)
-    val found = findChild(context, tree, parent, name, toRel) ?: return null
-    return if (sameDocument(found.uri, uri)) found.uri else null
+    return try {
+      findChild(context, tree, parent, name, rel)
+    } catch (_: FolderUnreadable) {
+      null
+    }
   }
 
   private fun displayName(context: Context, uri: Uri): String? {
@@ -664,10 +716,6 @@ internal abstract class SafTreeFs(
     var createdUri: Uri? = null
     if (existing == null && (create || createNew)) {
       createdUri = createDocument(context, parent.uri, MIME_FILE, name, exclusive = createNew)
-      if (createNew && createdUri != null && displayName(context, createdUri) != name) {
-        dropChildIndex(parent)
-        return err("other", "unexpected document name")
-      }
       if (createdUri == null) {
         dropChildIndex(parent)
         if (createNew) return err("other", "exclusive creation failed")
@@ -730,49 +778,29 @@ internal abstract class SafTreeFs(
   ): String {
     val backupName = asideName(name)
     val backupRel = childRel(parentRel, backupName)
-    val wasReplacing = replacing
-    replacing = true
-    try {
-      val aside = renameOrFind(context, tree, parent, backupRel, node.uri, backupName)
-        ?: return err("other", "cannot open file")
+    return whileReplacing {
+      val aside = renameTo(context, tree, parent, node.uri, name, backupName, backupRel)
       forget(rel)
       dropChildIndex(parent)
+      if (aside !is Renamed.Done) return err("other", "cannot open file")
       val created = createDocument(context, parent.uri, MIME_FILE, name)
-      if (created == null) {
-        restoreReplaced(context, tree, parent, rel, backupRel, aside, name)
+      val opened = created?.let { openFd(context, it, "rw") }
+      if (created == null || opened == null) {
+        created?.let { deleteDocument(context, it) }
+        val restored = renameTo(context, tree, parent, aside.uri, backupName, name, rel)
+        forget(backupRel)
+        dropChildIndex(parent)
+        if (restored is Renamed.Done) remember(rel, Node(restored.uri, false))
         return err("other", "cannot open file")
       }
-      val opened = openFd(context, created, "rw")
-      if (opened == null) {
-        deleteDocument(context, created)
-        restoreReplaced(context, tree, parent, rel, backupRel, aside, name)
-        return err("other", "cannot open file")
-      }
-      if (!deleteDocument(context, aside)) {
+      if (!deleteDocument(context, aside.uri)) {
         Log.w(TAG, "replaced a document but could not delete the previous one")
       }
       forget(backupRel)
       dropChildIndex(parent)
       remember(rel, Node(created, false))
-      return opened
-    } finally {
-      replacing = wasReplacing
+      opened
     }
-  }
-
-  private fun restoreReplaced(
-    context: Context,
-    tree: String,
-    parent: Node,
-    rel: String,
-    backupRel: String,
-    aside: Uri,
-    name: String,
-  ) {
-    val restored = renameOrFind(context, tree, parent, rel, aside, name)
-    if (restored != null) remember(rel, Node(restored, false))
-    forget(backupRel)
-    dropChildIndex(parent)
   }
 
   private fun openFd(context: Context, uri: Uri, mode: String): String? {
@@ -819,7 +847,7 @@ internal abstract class SafTreeFs(
     val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, treeId)
     val base = Node(uri, true)
     if (!documentsHoldsUpriv) return base
-    if (treeId != "primary:Documents" && treeId != "home:Documents") return base
+    if (!SafDataFolder.isSharedDocumentsTree(tree)) return base
     // The remember key is not a vault path. A file named Upriv inside the
     // data folder must not reuse this cache entry.
     val existing = findChild(context, tree, base, "Upriv", "\u0000Upriv")
@@ -846,6 +874,10 @@ internal abstract class SafTreeFs(
     childIndex.remove(parent.uri.toString())
   }
 
+  /**
+   * What has `name` in `parent`; `null` when nothing does. Throws
+   * [FolderUnreadable] when the folder is there and does not tell.
+   */
   private fun findChild(
     context: Context,
     tree: String,
@@ -859,26 +891,35 @@ internal abstract class SafTreeFs(
     } catch (_: Throwable) {
       return null
     }
-    val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), "$parentId/$name")
+    val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), SafDataFolder.childId(parentId, name))
     queryNode(context, uri, name)?.let { node ->
       remember(childRel, node)
       return node
     }
-    val children = listing(context, tree, parent) ?: return null
+    val children = listing(context, tree, parent)
     val listed = children[name]
-      ?: (if (replacing) null else restoreInterruptedReplace(context, parent, name, children))
+      ?: (if (replacing) null else restoreInterruptedReplace(context, tree, parent, name, childRel, children))
       ?: return null
     remember(childRel, listed)
     return listed
   }
 
-  /** Cached children of `parent`. A failed listing is not cached. */
-  private fun listing(context: Context, tree: String, parent: Node): Map<String, Node>? {
+  /**
+   * Cached children of `parent`, none when it is gone. A failed listing is not
+   * cached. Throws [FolderUnreadable] when the folder still answers and its
+   * listing failed, or gives two documents one name.
+   */
+  private fun listing(context: Context, tree: String, parent: Node): Map<String, Node> {
     val key = parent.uri.toString()
     childIndex[key]?.let { return it }
     val listed = listChildrenResult(context, tree, parent)
-    if (!listed.ok) return null
-    val map = (indexByDisplayName(listed.children) ?: return null).mapValues { it.value.node }
+    if (!listed.ok) {
+      if (queryNode(context, parent.uri) == null) return emptyMap()
+      throw FolderUnreadable("cannot list directory")
+    }
+    val byName = indexByDisplayName(listed.children)
+      ?: throw FolderUnreadable("two documents have one name")
+    val map = byName.mapValues { it.value.node }
     return childIndex.putIfAbsent(key, map) ?: map
   }
 
@@ -886,12 +927,12 @@ internal abstract class SafTreeFs(
     "$name.${System.currentTimeMillis()}$REPLACING_SUFFIX"
 
   /** What an aside copy's name says: the file it is a version of, and when it was set aside. */
-  private data class Aside(val of: String, val millis: Long, val number: Int)
+  private data class Aside(val of: String, val millis: Long)
 
   private fun asideOf(child: String): Aside? {
     val match = ASIDE_NAME.matchEntire(child) ?: return null
-    val (of, millis, number) = match.destructured
-    return Aside(of, millis.toLongOrNull() ?: return null, number.toIntOrNull() ?: 0)
+    val (of, millis) = match.destructured
+    return Aside(of, millis.toLongOrNull() ?: return null)
   }
 
   /**
@@ -924,35 +965,33 @@ internal abstract class SafTreeFs(
   /**
    * A replace interrupted between its two renames (drive pulled, app killed)
    * leaves the only copy of `name` under its aside name. Rename the newest
-   * aside copy back so the file is not reported missing.
+   * aside copy back so the file is not reported missing. Throws
+   * [FolderUnreadable] when that fails: the file is there, not missing.
    */
   private fun restoreInterruptedReplace(
     context: Context,
+    tree: String,
     parent: Node,
     name: String,
+    rel: String,
     children: Map<String, Node>,
   ): Node? {
-    val aside = children.entries
-      .mapNotNull { (child, node) ->
-        asideOf(child)?.takeIf { !node.dir && it.of == name }?.let { it to node }
-      }
-      .maxWithOrNull(compareBy<Pair<Aside, Node>>({ it.first.millis }, { it.first.number }))
-      ?.second
+    val (aside, node) = children.entries
+      .filter { (child, node) -> !node.dir && asideOf(child)?.of == name }
+      .maxByOrNull { (child, _) -> asideOf(child)?.millis ?: 0 }
       ?: return null
-    val restored = try {
-      DocumentsContract.renameDocument(context.contentResolver, aside.uri, name)
-    } catch (error: Throwable) {
-      Log.w(TAG, "restore interrupted replace failed: ${error.javaClass.simpleName}")
-      null
-    } ?: return null
-    Log.i(TAG, "restored a document from an interrupted replace")
+    val restored = whileReplacing { renameTo(context, tree, parent, node.uri, aside, name, rel) }
     dropChildIndex(parent)
-    return Node(restored, false)
+    if (restored !is Renamed.Done) {
+      throw FolderUnreadable("cannot restore an interrupted replace")
+    }
+    Log.i(TAG, "restored a document from an interrupted replace")
+    return Node(restored.uri, false)
   }
 
   /**
    * One entry per display name. The same document listed twice is one entry.
-   * Two document ids with one name are a miss: caching either one hides the other.
+   * `null` when two documents have one name: neither can stand for both.
    */
   private fun indexByDisplayName(children: List<Listed>): LinkedHashMap<String, Listed>? {
     val map = LinkedHashMap<String, Listed>(children.size)
@@ -1065,6 +1104,10 @@ internal abstract class SafTreeFs(
     }
   }
 
+  /**
+   * Make `name` in `parent`; `null` when that failed. A provider that found the
+   * name taken makes `name (1)`: that new document goes, and nothing was made.
+   */
   private fun createDocument(context: Context, parent: Uri, mime: String, name: String, exclusive: Boolean = false): Uri? {
     val created = try {
       DocumentsContract.createDocument(context.contentResolver, parent, mime, name)
@@ -1072,7 +1115,13 @@ internal abstract class SafTreeFs(
       Log.w(TAG, "createDocument failed: ${error.javaClass.simpleName}")
       null
     }
-    if (created != null || exclusive) return created
+    if (created != null) {
+      val landed = displayName(context, created)
+      if (landed == name) return created
+      if (landed != null) deleteDocument(context, created)
+      return null
+    }
+    if (exclusive) return null
     // Some providers create a leading-dot name and still return null, and
     // directory listings skip that name. The document id is parent + "/" + name.
     val tree = treeUri.get()
@@ -1081,7 +1130,7 @@ internal abstract class SafTreeFs(
     } catch (_: Throwable) {
       return null
     }
-    val guessed = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), "$parentId/$name")
+    val guessed = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), SafDataFolder.childId(parentId, name))
     return if (queryNode(context, guessed, name) != null) guessed else null
   }
 

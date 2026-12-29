@@ -2,10 +2,10 @@ import type {
   BackupDeleteOutcome,
   BackupDestination,
   VaultBackupEntry,
+  VaultBackupExported,
   VaultBackupListing,
   VaultBackupWritten,
 } from "../../domain/backups";
-import type { VaultPathWriteResult } from "./pathWriteResult";
 
 /**
  * A delete of backups (`backup_delete`), run as a job. The zips whose delete
@@ -64,5 +64,5 @@ export interface BackupService {
     keys: readonly string[],
     destDir: string,
     job: string,
-  ): Promise<VaultPathWriteResult>;
+  ): Promise<VaultBackupExported>;
 }

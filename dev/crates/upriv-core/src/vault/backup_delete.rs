@@ -40,11 +40,12 @@ use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
+use crate::renames::{refused, Renames};
 use crate::session::{ensure_backups_not_read, ensure_data_folder_idle, Job, JobKind};
 
 use super::backup::{
     key_dir, locate_backup_zip, parse_backup_key, record_gone, record_places, set_aside_name,
-    sync_dir, with_backups_settled, BackupKey,
+    with_backups_settled, BackupKey,
 };
 use super::backup_folder::check_readable;
 use super::erase::{DeleteMode, Eraser, Reach};
@@ -265,11 +266,11 @@ pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [
 }
 
 /// Step 2, once the records are on the disk: rename each zip of `targets`
-/// `<name>.deleting`, then flush the folders the renames changed. A zip
+/// `<name>.deleting`, then flush the renames. A zip
 /// already set aside stays as it is. Another file under the name of one still
 /// to rename is never taken for it.
 pub(super) fn set_targets_aside(targets: &[Target]) -> Result<()> {
-    let mut renamed: HashSet<PathBuf> = HashSet::new();
+    let mut renames = Renames::default();
     for target in targets {
         target.verify()?;
         let [aside, zip] = record_places(&target.base, &target.record);
@@ -283,15 +284,9 @@ pub(super) fn set_targets_aside(targets: &[Target]) -> Result<()> {
         if written_at.is_some_and(|written_at| holds_another(&zip, written_at)) {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
         }
-        crate::host_fs::rename_no_replace(&zip, &aside)?;
-        if let Some(dir) = aside.parent() {
-            renamed.insert(dir.to_path_buf());
-        }
+        renames.rename(&zip, &aside).map_err(refused)?;
     }
-    for dir in &renamed {
-        sync_dir(dir)?;
-    }
-    Ok(())
+    renames.flush()
 }
 
 /// Step 3: erase each zip of `targets`, set aside or not yet, with its
@@ -374,7 +369,9 @@ mod tests {
     use crate::paths::observe_atomic_writes;
     use crate::session::{stop_job, PreparingGuard};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{backup_rows, data_folder_with, quiet_config, test_job_id};
+    use crate::test_support::{
+        backup_rows, data_folder_with, exact_tempdir, quiet_config, test_job_id,
+    };
     use crate::vault::backup::{
         backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
         WrittenBackup,
@@ -385,7 +382,9 @@ mod tests {
         super::super::erase::after_first_pass,
         super::super::zip_io::store_zip_ranges,
         crate::session::hurry_job,
-        crate::vault::backup::{locate_backup_zip, move_backups, rename_backup, save_backup},
+        crate::vault::backup::{
+            locate_backup_zip, move_backups, rename_backup, save_backup, with_other_drives,
+        },
     };
 
     #[test]
@@ -414,6 +413,20 @@ mod tests {
         assert_eq!(std::fs::read(&zip).unwrap(), b"replacement");
         std::fs::rename(&base, tmp.path().join("away")).unwrap();
         assert!(!record_gone(&base, &target.record));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_zip_set_aside_under_a_name_that_may_not_be_on_the_disk_is_not_erased() {
+        let (_tmp, root) = notes(&[]);
+        let written = backup(&root);
+        crate::paths::fail_next_name_flush_of(written.path.parent().unwrap());
+        assert!(delete(&root, &[key(&written)]).is_err());
+        let aside = written
+            .path
+            .with_file_name(set_aside_name(&file_name(&written)));
+        assert!(aside.host_is_file());
+        assert_eq!(deleting_rows(&root).len(), 1);
     }
 
     /// A delete's log line counts its zips by the mode each goes by: a
@@ -824,7 +837,10 @@ mod tests {
             let kept = crate::test_support::keep_file(&written.path);
             let target = root.backups_dir("notes").unwrap();
             let listed = list_backups(&root, "notes").unwrap().remove(0);
-            move_backups(&root, "notes", &[listed.key], &target, &test_job_id()).unwrap();
+            with_other_drives(|| {
+                move_backups(&root, "notes", &[listed.key], &target, &test_job_id())
+            })
+            .unwrap();
 
             assert!(!written.path.host_exists());
             assert!(records(&root).is_empty());
@@ -848,7 +864,9 @@ mod tests {
         let listed = list_backups(&root, "notes").unwrap().remove(0);
         after_first_pass(|| true);
         let keys = [listed.key];
-        assert!(move_backups(&root, "notes", &keys, &target, &test_job_id()).is_err());
+        let moved =
+            with_other_drives(|| move_backups(&root, "notes", &keys, &target, &test_job_id()));
+        assert!(moved.is_err());
 
         assert!(!written.path.host_exists());
         assert_eq!(list_backups(&root, "notes").unwrap().len(), 1);
@@ -916,7 +934,7 @@ mod tests {
         let aside = written
             .path
             .with_file_name(set_aside_name(&file_name(&written)));
-        crate::host_fs::rename(&written.path, &aside).unwrap();
+        crate::host_fs::replace_unflushed(&written.path, &aside).unwrap();
         let rows = deleting_rows(&root);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].mode, DeleteMode::Keys);
@@ -929,7 +947,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_does_not_answer_keeps_its_records_until_it_is_forgotten() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let drive = tmp.path().join("drive");
         crate::host_fs::create_dir_all(&drive).unwrap();
         let (_keep, root) = notes(&[&drive]);
@@ -937,7 +955,7 @@ mod tests {
         let dir = drive.join("upriv-notes-backups");
         assert_eq!(written.path.parent(), Some(zips_dir(&dir, false).as_path()));
         cut_short(&root, &[key(&written)], std::slice::from_ref(&written.path));
-        crate::host_fs::rename(&drive, tmp.path().join("away")).unwrap();
+        crate::host_fs::replace_unflushed(&drive, tmp.path().join("away")).unwrap();
 
         let outcome = delete(&root, &[key(&written)]).unwrap();
         assert_eq!(outcome.removed, 0);
@@ -957,7 +975,7 @@ mod tests {
 
     #[test]
     fn a_zip_in_the_folder_in_use_records_that_folder_under_a_reference_of_its_own() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let drive = tmp.path().join("drive");
         crate::host_fs::create_dir_all(&drive).unwrap();
         let (_keep, root) = notes(&[&drive]);
@@ -993,7 +1011,7 @@ mod tests {
             saved
                 .folder(&recorded[0].folder)
                 .map(|folder| folder.path.clone()),
-            Some(dir.to_string_lossy().into_owned())
+            Some(crate::host_fs::path_text(&dir))
         );
 
         let key = entry_key(&recorded[0].folder, false, &file_name(&written));

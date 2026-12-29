@@ -6,11 +6,12 @@ import {
   deleteAsync,
   getInfoAsync,
   readAsStringAsync,
-  StorageAccessFramework,
 } from "expo-file-system";
 import { VAULT_FS_INLINE_CHUNK_BYTES, type VaultBinaryByteSource } from "@upriv/shared";
 import type { SafDocument } from "upriv-core";
 import { nativePickedTrees } from "@/platform/native/pickedTrees";
+import { pickPhoneFiles } from "@/platform/native/pickPhoneFiles";
+import { pickPhoneFolder } from "@/platform/native/pickPhoneFolder";
 import { checkTree, listTreeFolder } from "@/platform/native/safDataFolder";
 import { safDocumentName } from "./safDocumentName";
 
@@ -40,33 +41,10 @@ export interface ListGrantedImportFolderOptions {
   shouldStop?: () => boolean;
 }
 
-export class DocumentPickerUnavailableError extends Error {
-  constructor() {
-    super("DOCUMENT_PICKER_UNAVAILABLE");
-    this.name = "DocumentPickerUnavailableError";
-  }
-}
-
 export class FolderPickerUnavailableError extends Error {
   constructor() {
     super("FOLDER_PICKER_UNAVAILABLE");
     this.name = "FolderPickerUnavailableError";
-  }
-}
-
-type DocumentPickerModule = typeof import("expo-document-picker");
-
-function isNativeModuleMissing(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /ExpoDocumentPicker|native module/i.test(message);
-}
-
-function loadDocumentPicker(): DocumentPickerModule {
-  try {
-    return require("expo-document-picker") as DocumentPickerModule;
-  } catch (error) {
-    if (isNativeModuleMissing(error)) throw new DocumentPickerUnavailableError();
-    throw error;
   }
 }
 
@@ -194,34 +172,16 @@ export async function uriByteSource(file: MobileImportFile): Promise<VaultBinary
  * Returns `null` when the user cancels.
  */
 export async function pickImportFiles(): Promise<MobileImportFile[] | null> {
-  const DocumentPicker = loadDocumentPicker();
-  let result: Awaited<ReturnType<DocumentPickerModule["getDocumentAsync"]>>;
-  try {
-    result = await DocumentPicker.getDocumentAsync({
-      type: "*/*",
-      multiple: true,
-      copyToCacheDirectory: Platform.OS !== "android",
-    });
-  } catch (error) {
-    if (isNativeModuleMissing(error)) throw new DocumentPickerUnavailableError();
-    throw error;
-  }
-  if (result.canceled || !result.assets?.length) return null;
-
-  const out: MobileImportFile[] = [];
-  for (const asset of result.assets) {
-    // Core makes the name portable as it stores the file.
-    const name = asset.name ?? "";
-    const uri = asset.uri;
-    out.push({
-      name,
-      relativePath: name,
-      uri,
-      size: typeof asset.size === "number" ? asset.size : 0,
-      cacheUri: cacheDirectory && uri.startsWith(cacheDirectory) ? uri : undefined,
-    });
-  }
-  return out;
+  const picked = await pickPhoneFiles({ multiple: true, copy: Platform.OS !== "android" });
+  if (!picked) return null;
+  // Core makes each name portable as it stores the file.
+  return picked.map(({ name, uri, size }) => ({
+    name,
+    relativePath: name,
+    uri,
+    size: Math.max(0, size),
+    cacheUri: cacheDirectory && uri.startsWith(cacheDirectory) ? uri : undefined,
+  }));
 }
 
 /**
@@ -278,11 +238,9 @@ export async function pickImportFolderGrant(): Promise<{
   if (Platform.OS !== "android") {
     throw new FolderPickerUnavailableError();
   }
-  let directoryUri: string | null = null;
+  let directoryUri: string | null;
   try {
-    const result = await StorageAccessFramework.requestDirectoryPermissionsAsync();
-    if (!result.granted) return null;
-    directoryUri = result.directoryUri?.trim() || null;
+    directoryUri = await pickPhoneFolder();
   } catch {
     throw new FolderPickerUnavailableError();
   }

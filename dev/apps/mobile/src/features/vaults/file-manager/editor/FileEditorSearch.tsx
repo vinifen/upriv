@@ -1,5 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import { pointInHitRect } from "@upriv/shared";
 import { Icon, type IconName } from "@/components/icons";
 import { useTranslation } from "@/i18n";
@@ -132,7 +133,7 @@ export const FileEditorSearch = forwardRef<FileEditorSearchHandle, FileEditorSea
             <Icon name="search" size={12} color={colors.onSurfaceVariant} />
           </View>
         )}
-        <TextInput
+        <AppTextInput
           ref={inputRef}
           value={query}
           onChangeText={onQueryChange}

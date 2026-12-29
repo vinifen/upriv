@@ -9,14 +9,13 @@
 //! data folder list (`.upriv-data-folders.toml` in the app home) lives in
 //! [`crate::folder_list::data_folder`].
 
-use crate::host_fs::HostFsQuery;
+use crate::host_fs::{rename_through, replace_through, EntryKind, HostFsQuery};
 mod distribution;
 pub(crate) mod fs_env;
 mod init;
 mod landing;
 pub(crate) mod opened;
 mod readme;
-mod relocate;
 pub(crate) mod reserved;
 mod resolve;
 mod slug_alloc;
@@ -36,7 +35,6 @@ pub use init::{
 };
 pub use landing::{folder_name, is_upriv_name, land, LandError, LandMode, Landing, UPRIV_FOLDER};
 pub(crate) use readme::{DATA_FOLDER_README, README_NAME, ROTATING_README};
-pub use relocate::{copy_data_folder_into, relocate_upriv_dir, UprivDirRelocate};
 pub use reserved::is_content_uri;
 pub use reserved::{is_absolute_address, is_inside_upriv_of, path_is_under_reserved_upriv_tree};
 pub use resolve::{
@@ -57,6 +55,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::error::{Result, UprivError};
 use crate::folder_list::SHARED_BACKUPS_CONTAINER;
+use crate::renames::{flush_moved_file, Patience, Renames};
 
 #[cfg(test)]
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -261,36 +260,23 @@ fn is_symlink_open_error(error: &std::io::Error) -> bool {
     }
 }
 
-/// Flush a directory so a new file name survives a crash. Unix only.
-///
-/// A storage-access directory cannot be fsynced. The provider rename already
-/// returned, and opening the path would sync a local stand-in instead.
-#[cfg(unix)]
-pub(crate) fn sync_dir_durable(path: &Path) -> Result<()> {
-    if crate::host_fs::is_bridge_path(path) {
-        return Ok(());
+/// Flush a folder, so the names in it survive a power cut. Only Unix flushes
+/// one. A storage-access folder has none to flush: its provider's rename
+/// already returned, and opening the path would flush a local stand-in. A file
+/// system that offers no folder flush has nothing more to do.
+pub(crate) fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    if !crate::host_fs::is_bridge_path(path) {
+        let folder = crate::host_fs::File::open(path)?;
+        return match sync_handle(&folder) {
+            Err(UprivError::Io(error)) if crate::folder_probe::flush_is_unsupported(&error) => {
+                Ok(())
+            }
+            flushed => flushed,
+        };
     }
-    let file = crate::host_fs::File::open(path)?;
-    sync_handle(&file)
-}
-
-/// On FAT and exFAT, flush the file just renamed to `path` once more.
-///
-/// The Linux FAT driver writes the size and the first cluster of a renamed
-/// file into its new folder entry only when that file is written back, about
-/// 30 seconds later, and a flush of the folder does not bring it forward.
-/// Until then the entry on the drive describes the file it replaced, whose
-/// clusters are free already, so a drive unplugged after a finished write
-/// would hold neither.
-#[cfg(target_os = "linux")]
-fn flush_renamed_on_fat(path: &Path) -> Result<()> {
-    if crate::host_fs::is_bridge_path(path) {
-        return Ok(());
-    }
-    let file = open_nofollow(path, NofollowMode::Read)?;
-    if file.as_local().is_some_and(crate::folder_probe::is_on_fat) {
-        sync_file_durable(path)?;
-    }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 
@@ -321,13 +307,11 @@ pub(crate) fn write_bytes_atomic_existing_parent(path: &Path, bytes: &[u8]) -> R
 pub(crate) enum AtomicWriteError {
     /// The previous file is still in place: nothing changed on disk.
     NotWritten(UprivError),
-    /// The new file is in place, but its folder could not be flushed, so a
+    /// The new file is in place, but its new name could not be flushed, so a
     /// power cut may still bring the previous file back. The flush is not
     /// tried again: after a failed `fsync` a second one can report success
     /// for data that never reached the disk. Writing the file again is the
-    /// way back. On FAT the file itself is flushed after the rename too, and
-    /// counts the same. Only Unix flushes either, so only Unix reports it.
-    #[cfg_attr(not(any(unix, test)), allow(dead_code))]
+    /// way back.
     Unflushed(UprivError),
 }
 
@@ -385,9 +369,7 @@ pub(crate) fn write_bytes_atomic_keeping(
     let mut replaced: Vec<Replaced> = temps_left(path).into_iter().map(Replaced::Aside).collect();
     if !writes_aside(path) {
         let previous = open_nofollow(path, NofollowMode::ReadWrite).ok();
-        write_bytes_atomic_placing(path, bytes, true, |tmp, path| {
-            crate::host_fs::rename(tmp, path)
-        })?;
+        write_bytes_atomic_placing(path, bytes, true, replace_through)?;
         replaced.extend(previous.map(Replaced::Handle));
         return Ok(replaced);
     }
@@ -395,7 +377,7 @@ pub(crate) fn write_bytes_atomic_keeping(
     let aside = aside_path(path);
     let mut moved = false;
     write_bytes_atomic_placing(path, bytes, true, |tmp, path| {
-        match crate::host_fs::rename_no_replace(path, &aside) {
+        match rename_through(path, &aside) {
             Ok(()) => {
                 moved = true;
                 known_asides().left.insert(aside.clone());
@@ -407,8 +389,9 @@ pub(crate) fn write_bytes_atomic_keeping(
         if placed.is_err() && moved {
             // The new file is not in: the replaced one goes back. One that
             // cannot stays aside, for the next save to erase.
-            if crate::host_fs::rename_no_replace(&aside, path).is_ok() {
+            if rename_through(&aside, path).is_ok() {
                 aside_gone(&aside);
+                moved = false;
             }
         }
         placed
@@ -459,7 +442,7 @@ fn place_beside_aside(tmp: &Path, path: &Path) -> std::io::Result<()> {
     if take_failed_aside_place() {
         return Err(std::io::Error::other("test: the new file did not go in"));
     }
-    crate::host_fs::rename(tmp, path)
+    replace_through(tmp, path)
 }
 
 /// The replaced file goes aside under another name before the new one goes
@@ -644,9 +627,9 @@ pub(crate) fn write_if_unchanged(path: &Path, original: Option<&[u8]>, text: &st
         let _guard = crate::session::lock_table(&FILE_COMMIT);
         if let Some(bytes) = original {
             check_original(path, bytes)?;
-            crate::host_fs::rename(tmp, path)
+            replace_through(tmp, path)
         } else {
-            crate::host_fs::rename_no_replace(tmp, path)
+            rename_through(tmp, path)
         }
     })
     .map_err(UprivError::from)
@@ -665,17 +648,18 @@ fn write_bytes_atomic_staged(
     }
     write_bytes_atomic_placing(path, bytes, create_parents, |tmp, path| {
         let _guard = crate::session::lock_table(&FILE_COMMIT);
-        crate::host_fs::rename(tmp, path)
+        replace_through(tmp, path)
     })
 }
 
 /// The atomic write, whose new file goes from its temp file to `path` by
-/// `place`. An error of `place` leaves `path` as it was.
+/// `place`. An error of `place` leaves `path` as it was; while another program
+/// holds the file, `place` runs again ([`Patience`]).
 fn write_bytes_atomic_placing(
     path: &Path,
     bytes: &[u8],
     create_parents: bool,
-    place: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    mut place: impl FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::result::Result<(), AtomicWriteError> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -691,13 +675,15 @@ fn write_bytes_atomic_placing(
     #[cfg(test)]
     observe_atomic_write();
     let tmp = temp_path(path);
+    let mut patience = Patience::default();
     let placed = (|| -> Result<()> {
         let mut file = crate::host_fs::File::create(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        place(&tmp, path)?;
-        Ok(())
+        patience
+            .wait(|| place(&tmp, path))
+            .map_err(crate::renames::refused)
     })();
     if let Err(error) = placed {
         let _ = crate::host_fs::remove_file(&tmp);
@@ -711,15 +697,12 @@ fn write_bytes_atomic_placing(
             std::io::Error::other("test: folder flush failed").into(),
         ));
     }
-    // The file body is durable before the rename. The directory entry is not,
-    // until the parent is synced, so a failure here is reported, not ignored.
-    #[cfg(target_os = "linux")]
-    flush_renamed_on_fat(path).map_err(AtomicWriteError::Unflushed)?;
-    #[cfg(unix)]
-    if let Some(parent) = path.parent() {
-        sync_dir_durable(parent).map_err(AtomicWriteError::Unflushed)?;
-    }
-    Ok(())
+    // The bytes are on the disk before the rename, and the name only after
+    // these, so a failure here is reported, not ignored.
+    flush_moved_file(path, &mut patience).map_err(AtomicWriteError::Unflushed)?;
+    path.parent()
+        .map_or(Ok(()), sync_dir)
+        .map_err(AtomicWriteError::Unflushed)
 }
 
 #[cfg(test)]
@@ -796,51 +779,46 @@ fn observe_atomic_write() {
 
 #[cfg(all(test, unix))]
 thread_local! {
-    /// Flushes of the folders that name staged blobs still to fail on this
-    /// thread. Only Unix flushes a folder.
-    static FAILED_BLOB_FOLDER_FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// Every folder that names staged blobs this thread tried to flush, in
-    /// order, since the last [`take_blob_folder_flushes`].
-    static BLOB_FOLDER_FLUSHES: std::cell::RefCell<Vec<PathBuf>> =
+    /// Flushes of folders that name staged blobs or renamed files still to
+    /// fail on this thread. Only Unix flushes a folder.
+    static FAILED_NAME_FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Each such folder this thread tried to flush, in order, since the last
+    /// [`take_name_flushes`].
+    static NAME_FLUSHES: std::cell::RefCell<Vec<PathBuf>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    /// The folder naming staged blobs whose next flush on this thread fails.
-    static FAILED_FLUSH_OF_BLOB_FOLDER: std::cell::RefCell<Option<PathBuf>> =
+    /// The folder whose next such flush on this thread fails.
+    static FAILED_NAME_FLUSH_OF: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Make the next flush of `folder`, which names staged blobs, fail on this
-/// thread.
+/// Make the next flush of the names in `folder` fail on this thread.
 #[cfg(all(test, unix))]
-pub(crate) fn fail_next_flush_of_blob_folder(folder: &Path) {
-    FAILED_FLUSH_OF_BLOB_FOLDER.with(|failed| *failed.borrow_mut() = Some(folder.to_path_buf()));
+pub(crate) fn fail_next_name_flush_of(folder: &Path) {
+    FAILED_NAME_FLUSH_OF.with(|failed| *failed.borrow_mut() = Some(folder.to_path_buf()));
 }
 
-/// True when the flush of `folder` about to run is the one
-/// [`fail_next_flush_of_blob_folder`] made fail.
+/// This thread is about to flush `folder`, which names staged blobs or renamed
+/// files. An error stands for a flush a test made fail.
 #[cfg(all(test, unix))]
-pub(crate) fn take_failed_flush_of_blob_folder(folder: &Path) -> bool {
-    FAILED_FLUSH_OF_BLOB_FOLDER.with(|failed| {
-        let mut failed = failed.borrow_mut();
-        let hit = failed.as_deref() == Some(folder);
-        if hit {
-            *failed = None;
-        }
-        hit
-    })
+pub(crate) fn check_name_flush(folder: &Path) -> Result<()> {
+    NAME_FLUSHES.with(|flushes| flushes.borrow_mut().push(folder.to_path_buf()));
+    let this_one = FAILED_NAME_FLUSH_OF.with(|failed| {
+        failed
+            .borrow_mut()
+            .take_if(|failed| failed == folder)
+            .is_some()
+    });
+    if this_one || take_one(&FAILED_NAME_FLUSHES) {
+        return Err(std::io::Error::other("test: folder flush failed").into());
+    }
+    Ok(())
 }
 
-/// Note that this thread is about to flush `folder`, which names staged
-/// blobs.
+/// The folders this thread tried to flush for the names in them since the
+/// last call, in order.
 #[cfg(all(test, unix))]
-pub(crate) fn note_blob_folder_flush(folder: &Path) {
-    BLOB_FOLDER_FLUSHES.with(|flushes| flushes.borrow_mut().push(folder.to_path_buf()));
-}
-
-/// The folders naming staged blobs this thread tried to flush since the last
-/// call, in order.
-#[cfg(all(test, unix))]
-pub(crate) fn take_blob_folder_flushes() -> Vec<PathBuf> {
-    BLOB_FOLDER_FLUSHES.with(|flushes| std::mem::take(&mut *flushes.borrow_mut()))
+pub(crate) fn take_name_flushes() -> Vec<PathBuf> {
+    NAME_FLUSHES.with(|flushes| std::mem::take(&mut *flushes.borrow_mut()))
 }
 
 /// Make the next `count` atomic writes on this thread put their file in place
@@ -863,21 +841,16 @@ pub(crate) fn take_failed_file_flush() -> bool {
     take_one(&FAILED_FILE_FLUSHES)
 }
 
-/// Make the next `count` flushes of folders that name staged blobs on this
-/// thread fail.
+/// Make the next `count` flushes of folders that name staged blobs or renamed
+/// files on this thread fail.
 #[cfg(all(test, unix))]
-pub(crate) fn fail_blob_folder_flushes(count: u32) {
-    FAILED_BLOB_FOLDER_FLUSHES.with(|left| left.set(count));
+pub(crate) fn fail_name_flushes(count: u32) {
+    FAILED_NAME_FLUSHES.with(|left| left.set(count));
 }
 
 #[cfg(test)]
 fn take_failed_folder_flush() -> bool {
     take_one(&FAILED_FOLDER_FLUSHES)
-}
-
-#[cfg(all(test, unix))]
-pub(crate) fn take_failed_blob_folder_flush() -> bool {
-    take_one(&FAILED_BLOB_FOLDER_FLUSHES)
 }
 
 #[cfg(test)]
@@ -1186,12 +1159,59 @@ pub(crate) fn quarantine_corrupt_file(
     vault: Option<crate::config::file_notices::NoticeVault<'_>>,
     failed: &[u8],
 ) -> Quarantine {
+    let renamed = rename_to_corrupt(path, &|| {
+        if crate::host_fs::entry_kind(path)? != EntryKind::File {
+            return Ok(Some(Quarantine::Stays));
+        }
+        if crate::host_fs::read(path)? != failed {
+            return Ok(Some(Quarantine::Changed));
+        }
+        Ok(None)
+    });
+    let name = match renamed {
+        Ok(name) => name,
+        Err(stays) => return stays,
+    };
+    let mut line = vec![("file", file.as_str())];
+    if let Some(vault) = vault {
+        line.push(("id", vault.id));
+    }
+    crate::logging::log_event(crate::logging::LogLevel::Warn, "file_quarantined", &line);
+    crate::config::file_notices::note_quarantined(file, vault, name);
+    Quarantine::Moved
+}
+
+/// Rename what has the place of the file `path` and is no file (a folder, a
+/// link, a special file) to `<name>.corrupt.<stamp>`. True when it moved. One
+/// that cannot move fails the write that follows, with the system's reason.
+pub(crate) fn move_intruder_aside(path: &Path) -> bool {
+    if matches!(
+        crate::host_fs::entry_kind(path),
+        Ok(EntryKind::File) | Err(_)
+    ) {
+        return false;
+    }
+    let is_file = || match crate::host_fs::entry_kind(path)? {
+        EntryKind::File => Ok(Some(Quarantine::Changed)),
+        EntryKind::Dir | EntryKind::Symlink => Ok(None),
+    };
+    rename_to_corrupt(path, &is_file).is_ok()
+}
+
+/// Rename `path` to `<name>.corrupt.<stamp>` (`_2`, `_3`, … while taken), then
+/// flush its folder, and answer the new name. `stays`, asked right before each
+/// rename, says why `path` keeps its name.
+fn rename_to_corrupt(
+    path: &Path,
+    stays: &dyn Fn() -> std::io::Result<Option<Quarantine>>,
+) -> std::result::Result<String, Quarantine> {
     let (Some(parent), Some(file_name)) =
         (path.parent(), path.file_name().and_then(|n| n.to_str()))
     else {
-        return Quarantine::Stays;
+        return Err(Quarantine::Stays);
     };
     let stamp = crate::time::utc_filename_stamp();
+    let mut patience = Patience::default();
     for attempt in 1..=1000u32 {
         let name = if attempt == 1 {
             format!("{file_name}{QUARANTINE_MARK}{stamp}")
@@ -1199,42 +1219,28 @@ pub(crate) fn quarantine_corrupt_file(
             format!("{file_name}{QUARANTINE_MARK}{stamp}_{attempt}")
         };
         let target = parent.join(&name);
-        let guard = crate::session::lock_table(&FILE_COMMIT);
-        match crate::host_fs::symlink_metadata(path) {
-            Ok(meta) if meta.file_type().is_symlink() || !meta.host_is_file() => {
-                return Quarantine::Stays
+        let moved = patience.wait(|| {
+            let _guard = crate::session::lock_table(&FILE_COMMIT);
+            match stays()? {
+                None => rename_through(path, &target).map(|()| None),
+                reason => Ok(reason),
             }
-            Ok(_) => {}
-            Err(error) => return Quarantine::failed(error),
-        }
-        match crate::host_fs::read(path) {
-            Ok(bytes) if bytes != failed => return Quarantine::Changed,
-            Ok(_) => {}
-            Err(error) => return Quarantine::failed(error),
-        }
-        let moved = crate::host_fs::rename_no_replace(path, &target);
-        drop(guard);
+        });
         match moved {
-            Ok(()) => {
-                #[cfg(unix)]
-                let _ = sync_dir_durable(parent);
-                let mut line = vec![("file", file.as_str())];
-                if let Some(vault) = vault {
-                    line.push(("id", vault.id));
-                }
-                crate::logging::log_event(
-                    crate::logging::LogLevel::Warn,
-                    "file_quarantined",
-                    &line,
-                );
-                crate::config::file_notices::note_quarantined(file, vault, name);
-                return Quarantine::Moved;
+            Ok(Some(reason)) => return Err(reason),
+            Ok(None) => {
+                // Nothing reads it, and it is out of the way: a flush that
+                // fails changes nothing.
+                let mut renames = Renames::default();
+                renames.note(path, &target);
+                let _ = renames.flush();
+                return Ok(name);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Quarantine::failed(error),
+            Err(error) => return Err(Quarantine::failed(error)),
         }
     }
-    Quarantine::Stays
+    Err(Quarantine::Stays)
 }
 
 #[cfg(test)]

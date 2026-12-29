@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
+import type { ImportedFile } from "../../vault-create/importBlocked";
 import { importLogicalFiles } from "../importLogicalFiles";
 import { desktopImportsAtOnce, phoneImportsAtOnce } from "../importsAtOnce";
 
@@ -9,7 +10,31 @@ function unreadable(): RpcError {
   return new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "no", { reason: "unreadable" });
 }
 
+/** A file that got in as it was: nothing wrote to it while it was read. */
+function whole(path: string): ImportedFile {
+  return { path, changed: false };
+}
+
 describe("importLogicalFiles", () => {
+  it("counts the files that changed while they were read, only of those that got in", async () => {
+    const names = ["a.txt", "log.txt", "mail.db", "lost.txt"];
+    const result = await importLogicalFiles(
+      names.map((name) => ({ name, relativePath: name })),
+      {
+        vaultId: "v",
+        parentPath: "/",
+        ensureFolder: () => "/unused",
+        importFile: async (_id, _parent, name) => {
+          if (name === "lost.txt") throw unreadable();
+          return { path: `/${name}`, changed: name !== "a.txt" };
+        },
+      },
+    );
+    expect(result.importedPaths).toEqual(["/a.txt", "/log.txt", "/mail.db"]);
+    expect(result.changed).toBe(2);
+    expect(result.leftOut.count).toBe(1);
+  });
+
   it("imports every type of file the same way", async () => {
     const binary: string[] = [];
     const result = await importLogicalFiles(
@@ -27,7 +52,7 @@ describe("importLogicalFiles", () => {
         ensureFolder: () => "/",
         importFile: (_id, parent, name) => {
           binary.push(`${parent}/${name}`);
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -60,7 +85,7 @@ describe("importLogicalFiles", () => {
         vaultId: "v",
         parentPath: "/",
         ensureFolder: () => "/nested",
-        importFile: (_id, parent, name) => `${parent === "/" ? "" : parent}/${name}`,
+        importFile: (_id, parent, name) => whole(`${parent === "/" ? "" : parent}/${name}`),
         onImported: (path, relativePath) => {
           seen.push(`${path}:${relativePath}`);
         },
@@ -82,7 +107,7 @@ describe("importLogicalFiles", () => {
         ensureFolder: () => "/",
         importFile: (_id, _parent, name) => {
           events.push(`write:${name}`);
-          return `/${name}`;
+          return whole(`/${name}`);
         },
         onImportStart: (path) => {
           events.push(`start:${path}`);
@@ -107,7 +132,7 @@ describe("importLogicalFiles", () => {
         importFile: (_id, _parent, name) => {
           if (name === "b.txt") throw new Error("write failed");
           written.push(name);
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -132,7 +157,7 @@ describe("importLogicalFiles", () => {
         importFile: (_id, _parent, name) => {
           written.push(name);
           if (name === "a.txt") abort.abort();
-          return `/${name}`;
+          return whole(`/${name}`);
         },
         signal: abort.signal,
       },
@@ -154,7 +179,7 @@ describe("importLogicalFiles", () => {
           if (name === "a.txt") {
             throw new RpcError(VAULT_ERROR_CODES.VAULT_STORE_INVALID, "refused");
           }
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -172,7 +197,7 @@ describe("importLogicalFiles", () => {
         ensureFolder: () => "/pack",
         importFile: (_id, parent, name) => {
           imported.push(`${parent}/${name}`);
-          return `${parent}/.upriv-workspace_2.json`;
+          return whole(`${parent}/.upriv-workspace_2.json`);
         },
       },
     );
@@ -195,7 +220,7 @@ describe("importLogicalFiles", () => {
         ensureFolder: (_id, parent, name) => `${parent === "/" ? "" : parent}/${name}`,
         importFile: (_id, parent, name) => {
           imported.push(`${parent}/${name}`);
-          return `${parent}/${name}`;
+          return whole(`${parent}/${name}`);
         },
       },
     );
@@ -223,7 +248,7 @@ describe("importLogicalFiles", () => {
               reason: "unreadable",
             });
           }
-          return `${parent}/${name}`;
+          return whole(`${parent}/${name}`);
         },
       },
     );
@@ -245,7 +270,7 @@ describe("importLogicalFiles", () => {
         ensureFolder: () => "/pack",
         importFile: (_id, parent, name) => {
           if (name === "a.txt") throw unreadable();
-          return `${parent}/${name}`;
+          return whole(`${parent}/${name}`);
         },
       },
     );
@@ -282,7 +307,7 @@ describe("importLogicalFiles", () => {
                 reason: "permission",
               });
             }
-            return `${parent}/${name}`;
+            return whole(`${parent}/${name}`);
           },
           onImportDropped: (_path, relativePath) => dropped.push(relativePath),
         },
@@ -316,7 +341,7 @@ describe("importLogicalFiles", () => {
               reason: "unreadable",
             });
           }
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -341,7 +366,7 @@ describe("importLogicalFiles", () => {
               reason: "permission",
             });
           }
-          return `${parent}/${name}`;
+          return whole(`${parent}/${name}`);
         },
       },
     );
@@ -363,7 +388,7 @@ describe("importLogicalFiles", () => {
         importFile: async (_id, _parent, name) => {
           started.push(name);
           if (name === "b.txt") throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_GONE, "gone");
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -382,7 +407,7 @@ describe("importLogicalFiles", () => {
         parentPath: "/",
         ensureFolder: () => "/",
         importFile: async (_id, _parent, name) => {
-          if (name === "a.txt") return "/a.txt";
+          if (name === "a.txt") return whole("/a.txt");
           answers = false;
           throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "gone", {
             reason: "missing",
@@ -411,7 +436,7 @@ describe("importLogicalFiles", () => {
         },
         importFile: (_id, _parent, name) => {
           imported.push(name);
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -451,7 +476,7 @@ describe("importLogicalFiles", () => {
             maxRunning = Math.max(maxRunning, running);
             release.push(() => {
               running -= 1;
-              resolve(`/${name}`);
+              resolve(whole(`/${name}`));
             });
           }),
       },
@@ -490,7 +515,7 @@ describe("importLogicalFiles", () => {
             throw new Error("write failed");
           }
           await delay(40);
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -516,7 +541,7 @@ describe("importLogicalFiles", () => {
         importFile: async (_id, _parent, name) => {
           started.push(name);
           if (name === "a.txt") abort.abort();
-          return `/${name}`;
+          return whole(`/${name}`);
         },
       },
     );
@@ -573,7 +598,7 @@ describe("importLogicalFiles folders", () => {
       },
       importFile: async (_id, parent, name) => {
         written.push(`${parent}/${name}`);
-        return `${parent}/${name}`;
+        return whole(`${parent}/${name}`);
       },
     });
     expect(ensured.sort()).toEqual(["/Trip|day0", "/Trip|day1", "/Trip|day2", "/|Trip"]);
@@ -598,7 +623,7 @@ describe("importLogicalFiles folders", () => {
         // day1 was deleted after core made it.
         importFile: async (_id, parent, name) => {
           if (parent === "/Trip/day1") throw gone;
-          return `${parent}/${name}`;
+          return whole(`${parent}/${name}`);
         },
         onImportDropped: (path) => dropped.push(path),
       });
@@ -628,7 +653,7 @@ describe("importLogicalFiles folders", () => {
         calls += 1;
         return null;
       },
-      importFile: async () => "/never",
+      importFile: async () => whole("/never"),
     });
     expect(calls).toBe(2);
     expect(result.importedPaths).toEqual([]);
@@ -648,7 +673,7 @@ describe("importLogicalFiles folders", () => {
       },
       importFile: async (_id, parent, name) => {
         calls.push(`file ${name}`);
-        return `${parent}/${name}`;
+        return whole(`${parent}/${name}`);
       },
     });
     expect(calls).toEqual([
@@ -696,7 +721,7 @@ describe("importLogicalFiles folders", () => {
           const leaf = name === "Photos" ? "Photos_2" : name;
           return `${parent}/${leaf}`;
         },
-        importFile: (_id, parent, name) => `${parent}/${name}`,
+        importFile: (_id, parent, name) => whole(`${parent}/${name}`),
       },
     );
     expect(ensured).toEqual(["/docs:Photos", "/docs/Photos_2:sub"]);

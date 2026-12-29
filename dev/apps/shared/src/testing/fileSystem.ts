@@ -38,6 +38,7 @@ import {
 import { RpcError } from "../domain/core-rpc/errors";
 import { CLIPBOARD_UNAVAILABLE } from "../domain/file-manager/vaultClipboard";
 import { VAULT_ERROR_CODES } from "../domain/vault/errors/codes";
+import type { ImportedFile } from "../domain/vault-create/importBlocked";
 import { getMockFileContent, getMockVaultFileTree } from "./fileTree";
 import type {
   VaultBinaryByteSource,
@@ -284,16 +285,11 @@ function acceptedSessionName(raw: string): string | null {
   return name;
 }
 
-export function createVaultFile(
-  vaultId: string,
-  parentPath: string,
-  baseName: string,
-): string | null {
-  const base = acceptedSessionName(baseName);
-  if (!base) return null;
+/** A new empty file, its name made portable, as core's `fs_create_file`. */
+export function createVaultFile(vaultId: string, parentPath: string, baseName: string): string {
   const session = ensureSession(vaultId);
   const names = siblingNames(session.tree, parentPath);
-  const name = uniqueName(names, base, parentPath);
+  const name = uniqueName(names, portableName(baseName), parentPath);
   session.tree = addChild(session.tree, parentPath, { name, type: "file" });
   const path = joinPath(parentPath, name);
   session.contents[path] = "";
@@ -383,16 +379,11 @@ export async function importVaultFileFromBytes(
   return importVaultFile(vaultId, parentPath, fileName, contentFromMockBytes(fileName, bytes));
 }
 
-export function createVaultFolder(
-  vaultId: string,
-  parentPath: string,
-  baseName: string,
-): string | null {
-  const base = acceptedSessionName(baseName);
-  if (!base) return null;
+/** A new folder, its name made portable, as core's `fs_create_folder`. */
+export function createVaultFolder(vaultId: string, parentPath: string, baseName: string): string {
   const session = ensureSession(vaultId);
   const names = siblingNames(session.tree, parentPath);
-  const name = uniqueFolderName(names, base, parentPath);
+  const name = uniqueFolderName(names, portableName(baseName), parentPath);
   session.tree = addChild(session.tree, parentPath, { name, type: "folder", children: [] });
   bump(session);
   return joinPath(parentPath, name);
@@ -506,6 +497,11 @@ export function moveVaultPath(
   return newPath;
 }
 
+/** Nothing writes to a file while the in-memory vault takes it. */
+function importedFile(path: string | null): ImportedFile | null {
+  return path === null ? null : { path, changed: false };
+}
+
 /** Browser / test adapter wrapping the in-memory session helpers. */
 export function createAsyncVaultFileSystemService(): VaultFileSystemService {
   return {
@@ -526,9 +522,9 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     createFile: async (vaultId, parentPath, baseName) =>
       createVaultFile(vaultId, parentPath, baseName),
     importFileFromBytes: async (vaultId, parentPath, fileName, source) =>
-      importVaultFileFromBytes(vaultId, parentPath, fileName, source),
+      importedFile(await importVaultFileFromBytes(vaultId, parentPath, fileName, source)),
     importFileFromOsPath: async (vaultId, parentPath, fileName) =>
-      importVaultFile(vaultId, parentPath, fileName, ""),
+      importedFile(importVaultFile(vaultId, parentPath, fileName, "")),
     // The in-memory vault has room for anything.
     importRoom: async () => null,
     createFolder: async (vaultId, parentPath, baseName) =>

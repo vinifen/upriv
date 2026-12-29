@@ -108,6 +108,17 @@ describe("VaultLifecycleModal before the password", () => {
     expect(screen.queryByText(/^unlock\.effort/)).toBeNull();
   });
 
+  it("says that the vault was not locked the last time, until an error shows", () => {
+    ask({ ...closed, uncleanClose: true });
+    expect(screen.getByText("unlock.unclean_close")).toBeTruthy();
+    cleanup();
+    ask({ ...closed, uncleanClose: true }, { key: "error.wrong_password" });
+    expect(screen.queryByText("unlock.unclean_close")).toBeNull();
+    cleanup();
+    ask(closed);
+    expect(screen.queryByText("unlock.unclean_close")).toBeNull();
+  });
+
   it("shows a refusal for lack of RAM with its sizes", () => {
     ask(closed, {
       key: "error.insufficient_ram_free",

@@ -316,6 +316,7 @@ function MarkdownPreviewBody({
   return (
     <div
       ref={scrollerRef}
+      tabIndex={0}
       className={[
         "min-h-0 flex-1 overflow-auto bg-surface-container-high pb-3 pl-4 pt-1 text-sm leading-6 text-on-surface select-text",
         besideOutline ? "pr-2" : "pr-4",

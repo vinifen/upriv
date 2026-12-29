@@ -6,7 +6,7 @@
 
 **Product versioning policy ([SemVer 2.0.0](https://semver.org/)):** which number comes next, what `1.0.0` promises, tags, and release branches are in [`docs/gitflow/README.md`](../../docs/gitflow/README.md#versioning).
 - Until `1.0.0`, the `.upriv/` on-disk layout and store format are not frozen and no migration code is kept; people move their vaults across a breaking change with a portable `.7z` or a plain-text `.zip`.
-- Android releases: keep `versionName` synced with `VERSION`, and always bump the integer `expo.android.versionCode` in `dev/apps/mobile/app.json` monotonically for every published APK (`expo prebuild` writes it into the generated `android/`).
+- Android releases: `sync-version` also writes `expo.android.versionCode` in `dev/apps/mobile/app.json`, computed from `VERSION` by `scripts/android-version-code.mjs` so that it rises with the version, and `check-version` stops on any other number (`expo prebuild` writes both into the generated `android/`).
 
 **Last reviewed:** 2026-12-22 (Electron 45.8.2, electron-builder 26.18.0, `@electron/fuses` 1.8.0; Vite 6.4.6, `@vitejs/plugin-react` 4.7.0, PostCSS 8.5.34, `fflate` 0.8.3; every npm package pinned exact; the Linux packages built with zig and `cargo-zigbuild` on a glibc 2.28 floor.)
 
@@ -18,6 +18,7 @@
 | Rust | **1.94.0** (`rust-toolchain.toml`) | `rustup` installs this channel in `dev/` |
 | `workspace.package.rust-version` | **1.94.0** (`Cargo.toml`) | MSRV field — keep aligned with toolchain |
 | glibc floor (Linux packages) | **2.28** | Debian 10, Ubuntu 20.04, RHEL 8, and later. `npm run daemon:build:linux` (`scripts/build-linux-daemon.sh`, run by `electron:build`) links `upriv-daemon` and `libupriv_fuse.so` against it and stops when either needs a newer glibc; the `.deb` depends on `libc6 (>= 2.28)` |
+| Oldest Windows | **10** (64-bit) | Set by Electron 45 and by Rust 1.94's `x86_64-pc-windows-msvc` target; neither runs on Windows 7, 8, or 8.1 |
 | zig | **0.17.1** | Linux release build only: the linker of `cargo-zigbuild`. From ziglang.org, its minisign signature checked; the script refuses another version |
 | `cargo-zigbuild` | **0.24.1** | Linux release build only: `cargo install --locked cargo-zigbuild@0.24.1`; the script refuses another version |
 | `cargo-ndk` | **4.1.2** | Android FFI build only (`scripts/build-android-ffi.sh`, `libupriv_ffi.so` for each Android ABI): `cargo install --locked cargo-ndk@4.1.2` |
@@ -74,6 +75,8 @@
 | `vite` | **6.4.6** | Builds the PDF viewer page into the Expo module's Android assets (`npm run build:pdf-viewer`); same pin as desktop |
 | `androidx.webkit` (Gradle, `modules/upriv-core`) | **1.12.1** | The PDF viewer's WebView: assets on an https origin (`WebViewAssetLoader`) and a message channel only that origin reaches |
 | `androidx.media3` `media3-exoplayer`, `media3-ui` (Gradle, `modules/upriv-core`) | **1.5.1** | The audio and video player (`UprivMediaView`): ExoPlayer and its `PlayerView` controls, built against compileSdk 35 as the module is. No session module, so nothing reaches the system's media controls |
+
+**Oldest Android:** 9 (`minSdkVersion` 28, written into the generated `android/` by `plugins/withAndroidGradleProperties.js`); the `upriv-core` module takes its SDK versions from the app.
 
 **Expo config:** `newArchEnabled: true` in `app.json`; the `upriv-core` module's views (`UprivPdfView`, `UprivMediaView`) run on the New Architecture.
 

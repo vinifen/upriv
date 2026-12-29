@@ -6,7 +6,7 @@ import {
   RpcError,
   type BackupService,
   type JobService,
-  type VaultPathWriteResult,
+  type VaultBackupExported,
 } from "@upriv/shared";
 import { useBackupExportJob, type BackupExportJobEvents } from "@upriv/shared/react";
 import { backupServiceStub } from "./backupStubs";
@@ -22,7 +22,11 @@ function deferred<T>() {
 }
 
 const KEYS = ["20260101000000-notes.zip"];
-const WRITTEN: VaultPathWriteResult = { path: "/media/usb/20260101000000-notes.zip", size: 4096 };
+const WRITTEN: VaultBackupExported = {
+  path: "/media/usb/20260101000000-notes.zip",
+  size: 4096,
+  partsDamaged: 0,
+};
 
 function serviceExporting(exportTo: BackupService["exportTo"]): BackupService {
   return backupServiceStub({ exportTo });
@@ -57,7 +61,7 @@ describe("useBackupExportJob", () => {
   });
 
   it("holds the job until the file lands, then reports it", async () => {
-    const run = deferred<VaultPathWriteResult>();
+    const run = deferred<VaultBackupExported>();
     const exportTo = vi.fn<BackupService["exportTo"]>(() => run.promise);
     const on = events();
     const service = serviceExporting(exportTo);
@@ -83,7 +87,7 @@ describe("useBackupExportJob", () => {
   });
 
   it("shows how far core got", async () => {
-    const run = deferred<VaultPathWriteResult>();
+    const run = deferred<VaultBackupExported>();
     const service = serviceExporting(() => run.promise);
     const progress = { bytesDone: 1024, bytesTotal: 4096, stoppable: true };
     const runner: JobService = {
@@ -106,7 +110,7 @@ describe("useBackupExportJob", () => {
 
   it("runs one export at a time, of any vault", () => {
     const exportTo = vi.fn<BackupService["exportTo"]>(
-      () => new Promise<VaultPathWriteResult>(() => undefined),
+      () => new Promise<VaultBackupExported>(() => undefined),
     );
     const service = serviceExporting(exportTo);
     const runner = jobs();
@@ -137,7 +141,7 @@ describe("useBackupExportJob", () => {
   });
 
   it("asks core to stop, and the stopped call reports the stop", async () => {
-    const run = deferred<VaultPathWriteResult>();
+    const run = deferred<VaultBackupExported>();
     const service = serviceExporting(() => run.promise);
     const runner = jobs();
     const on = events();
@@ -160,7 +164,7 @@ describe("useBackupExportJob", () => {
   });
 
   it("reports a failure and frees the job", async () => {
-    const run = deferred<VaultPathWriteResult>();
+    const run = deferred<VaultBackupExported>();
     const service = serviceExporting(() => run.promise);
     const runner = jobs();
     const on = events();
@@ -179,7 +183,7 @@ describe("useBackupExportJob", () => {
 
   it("has no time limit: it keeps the export running however long it takes", async () => {
     vi.useFakeTimers();
-    const run = deferred<VaultPathWriteResult>();
+    const run = deferred<VaultBackupExported>();
     const service = serviceExporting(() => run.promise);
     const runner = jobs();
     const on = events();
@@ -202,7 +206,7 @@ describe("useBackupExportJob", () => {
 
   it("starts the clock when core first says the job runs, not when it was sent", async () => {
     let running = false;
-    const run = deferred<VaultPathWriteResult>();
+    const run = deferred<VaultBackupExported>();
     const service = serviceExporting(() => run.promise);
     const runner: JobService = {
       status: async () => (running ? { bytesDone: 0, bytesTotal: 10, stoppable: true } : null),

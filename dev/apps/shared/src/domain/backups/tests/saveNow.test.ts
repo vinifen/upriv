@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { vaultCanSaveBackupNow } from "..";
+import { backupSavedToast, vaultCanSaveBackupNow } from "..";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
+import type { I18nParams } from "../../../i18n/types";
+import type { FolderSwitch } from "../../folder-lists";
 
 describe("vaultCanSaveBackupNow", () => {
   it("allows a closed, idle vault", () => {
@@ -35,5 +37,26 @@ describe("vaultCanSaveBackupNow", () => {
   it("refuses while the data folder is exported", () => {
     const vault = vaultListItemFixture({ session: null });
     expect(vaultCanSaveBackupNow(vault, { dataFolderExporting: true })).toBe(false);
+  });
+});
+
+const t = (key: string, params?: I18nParams) =>
+  params ? `${key} ${Object.values(params).join(" ")}` : key;
+
+const SWITCHED: FolderSwitch = {
+  list: "backup",
+  vault: "notes",
+  to: { kind: "row", number: 1, name: "USB" },
+  skipped: null,
+};
+
+describe("backupSavedToast", () => {
+  it("names the vault, and the folder only when it is not the last backup's", () => {
+    expect(backupSavedToast({ switched: null }, "Notes", t)).toEqual({
+      message: "toast.backup_now_saved Notes",
+    });
+    const moved = backupSavedToast({ switched: SWITCHED }, "Notes", t);
+    expect(moved.message).toMatch(/^toast\.backup_now_saved Notes .*USB/);
+    expect(moved.durationMs).toBe(8000);
   });
 });

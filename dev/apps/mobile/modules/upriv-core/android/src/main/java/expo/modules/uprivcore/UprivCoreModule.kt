@@ -4,6 +4,18 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.text.Spanned
+import android.text.method.PasswordTransformationMethod
+import android.text.method.SingleLineTransformationMethod
+import android.text.style.LineHeightSpan
+import android.util.Base64
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import com.facebook.react.uimanager.PixelUtil
+import com.facebook.react.views.text.internal.span.CustomLineHeightSpan
+import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -16,6 +28,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import uniffi.upriv_ffi.SafFsCallback
 import uniffi.upriv_ffi.appVersion
@@ -50,12 +64,28 @@ class UprivCoreModule : Module() {
   @Volatile
   private var runtimeConfigured = false
 
+  private lateinit var originalsScreen: AppContextActivityResultLauncher<Boolean, List<Uri>>
+  private lateinit var filesScreen: AppContextActivityResultLauncher<PickFilesRequest, List<Uri>>
+  private lateinit var saveScreen: AppContextActivityResultLauncher<SaveFileRequest, Uri?>
+
+  /** Held while the system's file or save screen is open: a second one would leave the first unanswered. */
+  private val systemScreen = Mutex()
+
+  /** What `setFocusBlocked` was last asked for each view. Main thread only. */
+  private val focusBlocked = mutableMapOf<Int, Boolean>()
+
   override fun definition() = ModuleDefinition {
     Name("UprivCore")
 
     OnCreate {
       // React context is often still null here. Pin UniFFI runtime on the first
       // Function / AsyncFunction instead of throwing during module registration.
+    }
+
+    RegisterActivityContracts {
+      originalsScreen = registerForActivityResult(PickOriginals())
+      filesScreen = registerForActivityResult(PickFiles())
+      saveScreen = registerForActivityResult(SaveFile())
     }
 
     Function("appVersion") {
@@ -70,7 +100,7 @@ class UprivCoreModule : Module() {
 
     AsyncFunction("invoke") Coroutine { method: String, paramsJson: String ->
       ensureRuntimeConfigured()
-      withContext(CoreLanes.laneFor(method, paramsJson)) { invoke(method, paramsJson) }
+      withContext(CoreLanes.dispatcher(method)) { invoke(method, paramsJson) }
     }
 
     // Long work leaves Expo's async thread. Probes stay on the IO pool so a
@@ -102,12 +132,18 @@ class UprivCoreModule : Module() {
     }
 
     /**
-     * Document URI for the shared Documents directory.
+     * Document URI for the shared Documents directory, or for the top of the
+     * phone's storage while it has none.
      * Passed as the system screen's starting location so the user can confirm
      * it without browsing. This does not grant it. `Upriv` is created after.
      */
     Function("safDocumentsInitialUri") {
       SafDataFolder.documentsUprivInitialUri()
+    }
+
+    /** Whether the phone has the shared Documents directory. */
+    Function("safHasDocuments") {
+      SafDataFolder.hasSharedDocuments()
     }
 
     /**
@@ -280,11 +316,123 @@ class UprivCoreModule : Module() {
       requireContext().assets.open("third-party-notices.txt").bufferedReader().use { it.readText() }
     }
 
+    // ---- The system's file and save screens -------------------------
+
+    AsyncFunction("pickOriginals") Coroutine { folder: Boolean ->
+      ensureRuntimeConfigured()
+      val context = requireContext()
+      val picked = withSystemScreen { originalsScreen.launch(folder) }.orEmpty()
+      withContext(Dispatchers.IO) {
+        picked.distinct().map { mountOriginal(context, it) }
+      }
+    }
+
+    Function("releaseOriginal") { key: String ->
+      if (key.startsWith("overwrite:")) unmountSafTreeFs(key)
+    }
+
+    /**
+     * Asks for a file, or for several, on the system's file screen, which opens
+     * on the `content://` folder `openingAt` (empty: where the system chooses).
+     * With `copy` each answer is a copy in the app's cache, for work that needs
+     * a path. Empty when the person goes back.
+     */
+    AsyncFunction("pickFiles") Coroutine { openingAt: String, multiple: Boolean, copy: Boolean ->
+      val context = requireContext()
+      val picked = withSystemScreen { filesScreen.launch(PickFilesRequest(multiple, openingAt)) }
+      withContext(Dispatchers.IO) {
+        picked.orEmpty()
+          .map { pickedFile(context, it) }
+          .map { (if (copy) cachedCopy(context, it) else it).toMap() }
+      }
+    }
+
+    /**
+     * Saves `base64` where the person says, on the system's save screen, which
+     * offers `name` in the `content://` folder `openingAt`. False when the
+     * person goes back.
+     */
+    AsyncFunction("saveFile") Coroutine { openingAt: String, name: String, mimeType: String, base64: String ->
+      val context = requireContext()
+      val uri = withSystemScreen { saveScreen.launch(SaveFileRequest(name, mimeType, openingAt)) }
+      if (uri != null) {
+        withContext(Dispatchers.IO) {
+          writeDocument(context, uri, Base64.decode(base64, Base64.DEFAULT))
+        }
+      }
+      uri != null
+    }
+
     // ---- Viewers ----------------------------------------------------
 
     /** Hides or shows the status and navigation bars while an image fills the screen. */
     AsyncFunction("setSystemBarsHidden") { hidden: Boolean ->
       appContext.currentActivity?.window?.let { setSystemBarsHidden(it, hidden) }
+    }.runOnQueue(Queues.MAIN)
+
+    // ---- Focus ------------------------------------------------------
+
+    /**
+     * Keeps the focus of a keyboard out of all that the view with the tag `tag`
+     * holds, or lets it in. The last call wins, also when an earlier one was
+     * still waiting for the view.
+     */
+    AsyncFunction("setFocusBlocked") Coroutine { tag: Int, wanted: Boolean ->
+      withContext(Dispatchers.Main) {
+        focusBlocked[tag] = wanted
+        mountedGroup(tag)?.let { group ->
+          val blocked = focusBlocked[tag] ?: wanted
+          group.descendantFocusability =
+            if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_BEFORE_DESCENDANTS
+          if (blocked) group.clearFocus()
+        }
+      }
+    }
+
+    // ---- Text fields ------------------------------------------------
+
+    /**
+     * Asks the keyboard to learn nothing from the text field with the view tag
+     * `tag`. The field keeps the flag, so only its first focus starts the
+     * keyboard's connection to it again.
+     */
+    AsyncFunction("keepOutOfKeyboardLearning") { tag: Int ->
+      val field = appContext.findView<EditText>(tag)
+      val flag = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+      if (field != null && field.imeOptions and flag == 0) {
+        field.imeOptions = field.imeOptions or flag
+        field.context.getSystemService(InputMethodManager::class.java)?.restartInput(field)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    /**
+     * Shows or hides what the password field with the view tag `tag` holds.
+     * Only the drawing changes: for the keyboard it stays a password field.
+     */
+    AsyncFunction("setPasswordShown") { tag: Int, shown: Boolean ->
+      appContext.findView<EditText>(tag)?.let { field ->
+        val start = field.selectionStart
+        val end = field.selectionEnd
+        field.transformationMethod =
+          if (shown) SingleLineTransformationMethod.getInstance()
+          else PasswordTransformationMethod.getInstance()
+        field.setSelection(start, end)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    /**
+     * Gives the empty text field with the view tag `tag` its line height, in
+     * dp. React Native sets the height on the text it puts in, so what is typed
+     * into an empty field takes the font's own. This one covers no text yet and
+     * grows with what is typed.
+     */
+    AsyncFunction("setEmptyFieldLineHeight") { tag: Int, height: Float ->
+      appContext.findView<EditText>(tag)?.text?.let { text ->
+        if (text.getSpans(0, text.length, LineHeightSpan::class.java).isEmpty()) {
+          val span = CustomLineHeightSpan(PixelUtil.toPixelFromDIP(height))
+          text.setSpan(span, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
+      }
     }.runOnQueue(Queues.MAIN)
 
     // ---- PDF viewer -------------------------------------------------
@@ -308,6 +456,25 @@ class UprivCoreModule : Module() {
 
   private fun requireContext(): Context =
     appContext.reactContext ?: throw IllegalStateException("UprivCore: React context not ready")
+
+  /** What `ask` answers, or `null` while another of the system's screens is open. */
+  private suspend fun <T> withSystemScreen(ask: suspend () -> T): T? {
+    if (!systemScreen.tryLock()) return null
+    return try {
+      withContext(Dispatchers.Main) { ask() }
+    } finally {
+      systemScreen.unlock()
+    }
+  }
+
+  /** The view with the tag `tag`. One React just made reaches the screen some frames later. */
+  private suspend fun mountedGroup(tag: Int): ViewGroup? {
+    repeat(FRAMES_TO_MOUNT) {
+      appContext.findView<ViewGroup>(tag)?.let { return it }
+      delay(FRAME_MS)
+    }
+    return null
+  }
 
   private inline fun <T> runSafOrThrow(block: () -> T): T {
     return try {
@@ -335,6 +502,7 @@ class UprivCoreModule : Module() {
       // The copies a vault's file manager makes go on the clipboard marked
       // sensitive, and its close clears them while still in place.
       setClipboard(SensitiveClipboard(ctx))
+      removeOldCopies(ctx)
       runtimeConfigured = true
     }
   }
@@ -349,6 +517,9 @@ private fun deviceIdentityJson(ctx: Context): String {
     Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
   return org.json.JSONObject().put("machineId", machineId).toString()
 }
+
+private const val FRAMES_TO_MOUNT = 10
+private const val FRAME_MS = 16L
 
 /** Light RPCs that may run beside a long heavy call. */
 private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
@@ -367,7 +538,7 @@ private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
  * `is_keys_io_method`, `is_delete_io_method`, `is_blobs_update_io_method`,
  * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`,
  * `is_folder_method`, and `is_read_method`. A `wire.rs` test reads
- * [dispatcher] and [laneFor] and fails when a method's lane differs.
+ * [dispatcher] and fails when a method's lane differs.
  */
 internal object CoreLanes {
   private fun single(name: String): CoroutineDispatcher =
@@ -431,7 +602,7 @@ internal object CoreLanes {
     "vault_change_storage", "vault_rebuild" -> keys
     "vault_delete", "backup_delete", "data_folder_delete" -> delete
     "vault_blobs_update" -> blobsUpdate
-    "vault_fs_import_os_file", "vault_import_probe",
+    "external_overwrite", "vault_fs_import_os_file", "vault_import_probe",
     "vault_fs_delete", "vault_fs_unclaimed_delete" -> importFiles
     "vault_import_store",
     "vault_import_7z",
@@ -454,23 +625,6 @@ internal object CoreLanes {
     "vault_fs_revision", "vault_fs_unclaimed_list", "vault_fs_os_path" -> read
     else -> light
   }
-
-  /**
-   * [dispatcher], except an apply that copies the private data folder into the
-   * folder it opens: that copy is a job, so it runs on the data folder lane
-   * and its stop still reaches the light lane. Same rule as `wire.rs`.
-   */
-  fun laneFor(method: String, paramsJson: String): CoroutineDispatcher =
-    if (method == DATA_FOLDER_APPLY && adoptsPrivateRoot(paramsJson)) dataFolder else dispatcher(method)
-
-  private fun adoptsPrivateRoot(paramsJson: String): Boolean =
-    try {
-      org.json.JSONObject(paramsJson).optBoolean("adoptPrivateRoot", false)
-    } catch (_: Exception) {
-      false
-    }
-
-  private const val DATA_FOLDER_APPLY = "data_folder_apply"
 }
 
 /**

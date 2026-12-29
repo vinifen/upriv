@@ -6,23 +6,29 @@
 //! - macOS: `.metadata_never_index` asks Spotlight to stay out, and the folder
 //!   is excluded from Time Machine.
 //! - Windows: the folder and each written file are marked not to be indexed,
-//!   and the marker file is hidden.
-//! - Linux: freedesktop thumbnails under the folder are wiped every two minutes.
+//!   the marker file is hidden, and each written file is marked offline, so
+//!   Explorer draws no preview of it, nor of the folder with it inside.
+//! - Linux: freedesktop thumbnails under the folder are wiped every two
+//!   minutes, and one that is replaced or deleted before that is overwritten
+//!   then.
 //!
 //! After close (and after a leftover folder is removed):
 //! - Linux: thumbnails, Trash items, and recent-file entries from the folder
 //!   are wiped or dropped.
-//! - Windows: Recycle Bin items that came from the folder are wiped.
+//! - Windows: Recycle Bin items that came from the folder are wiped, and
+//!   Explorer's previews of its files and folders are overwritten.
 //!
-//! Not reachable from here: Explorer's thumbnail database and recent-item
-//! shortcuts on Windows, the Trash and recent items on macOS, and copies other
-//! apps make on their own. The app tells the user about those.
+//! Not reachable from here: recent-item shortcuts on Windows, the Trash,
+//! previews, and recent items on macOS, and copies other apps make on their
+//! own. The app tells the user about those.
 
 use std::path::Path;
 
 use super::disk::{self, Seen};
+use super::explorer_previews::ExplorerPreviews;
 use super::sweep::{self, Visit};
 use crate::store::VaultIndex;
+use crate::trace_cleanup::TraceCleanup;
 
 /// Helper files this system uses, minus names the vault holds at its top.
 pub(super) fn helper_names(index: &VaultIndex) -> Vec<String> {
@@ -62,10 +68,12 @@ pub(super) fn hide(path: &Path) {
     let _ = path;
 }
 
-/// Keep the system indexer away from one file the vault wrote.
+/// Keep the system indexer and Explorer's previews away from one file the
+/// vault wrote. Windows leaves the offline mark out of a copy, and opens the
+/// file as any other.
 pub(super) fn exclude_file(path: &Path) {
     #[cfg(windows)]
-    windows::add_attributes(path, windows::NOT_CONTENT_INDEXED);
+    windows::add_attributes(path, windows::NOT_CONTENT_INDEXED | windows::OFFLINE);
     #[cfg(not(windows))]
     let _ = path;
 }
@@ -77,20 +85,23 @@ pub(super) fn watch(folder: &Path) {
 
 /// Wipe what the system kept about the folder's files, on a thread of its
 /// own: a large Trash item must not hold up close.
-pub(super) fn purge_after_close(folder: &Path) {
+pub(super) fn purge_after_close(folder: &Path, previews: ExplorerPreviews) {
     crate::mount::unwatch_vault_folder(folder);
     crate::mount::purge_folder_thumbnails(folder);
     if crate::host_fs::is_bridge_path(folder) {
         return;
     }
     let folder = folder.to_path_buf();
+    let work = TraceCleanup::begin();
     let spawned = std::thread::Builder::new()
         .name("upriv-plain-residue".into())
         .spawn(move || {
+            let _work = work;
             #[cfg(target_os = "linux")]
             linux::purge(&folder);
             #[cfg(windows)]
             windows::purge_recycle_bin(&folder);
+            previews.overwrite();
             #[cfg(not(any(target_os = "linux", windows)))]
             let _ = &folder;
         });
@@ -113,9 +124,11 @@ pub(crate) fn purge_recent_async(folder: &Path) {
             return;
         }
         let folder = folder.to_path_buf();
+        let work = TraceCleanup::begin();
         let _ = std::thread::Builder::new()
             .name("upriv-mount-recent".into())
             .spawn(move || {
+                let _work = work;
                 let dropped = linux::purge_recent(&folder);
                 if dropped > 0 {
                     crate::logging::log_event(
@@ -538,6 +551,7 @@ mod windows {
     use super::wipe_copy;
 
     pub(super) const HIDDEN: u32 = 0x2;
+    pub(super) const OFFLINE: u32 = 0x1000;
     pub(super) const NOT_CONTENT_INDEXED: u32 = 0x2000;
     const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
 
@@ -567,10 +581,10 @@ mod windows {
             .iter()
             .position(|unit| *unit == 0)
             .unwrap_or(root.len());
-        let root = String::from_utf16_lossy(&root[..end]);
-        let root = root.strip_prefix(r"\\?\").unwrap_or(&root).to_string();
-        let prefix = comparable(&folder.to_string_lossy());
-        let Ok(users) = std::fs::read_dir(Path::new(&root).join("$Recycle.Bin")) else {
+        // Exact, for the names a folder thrown away there holds.
+        let root = crate::host_fs::exact_path(Path::new(&String::from_utf16_lossy(&root[..end])));
+        let prefix = comparable(&crate::host_fs::path_text(folder));
+        let Ok(users) = std::fs::read_dir(root.join("$Recycle.Bin")) else {
             return;
         };
         let mut wiped = 0u32;
@@ -609,7 +623,6 @@ mod windows {
     }
 
     fn comparable(path: &str) -> String {
-        let path = path.strip_prefix(r"\\?\").unwrap_or(path);
         path.replace('/', "\\")
             .trim_end_matches('\\')
             .to_lowercase()

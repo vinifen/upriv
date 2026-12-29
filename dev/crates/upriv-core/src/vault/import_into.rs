@@ -50,11 +50,11 @@ use crate::session::{is_quitting, with_open_session, CloseBackup, Job, JobKind};
 use crate::store::{unique_file_name, unique_folder_name};
 
 use super::fs::fs_seal_staged_imports;
-use super::import_job::leave_for_recovery;
+use super::import_job::leave_unsealed;
 use super::import_slots::import_slots;
 use super::open_close::{close_vault, open_vault_for_ingest, CloseVaultOutcome, StorageReset};
 use super::os_import::{
-    ingest_planned, plan_os_path, ready_to_copy, BlockedItems, ChosenItem, ChosenName,
+    ingest_planned, log_count, plan_os_path, ready_to_copy, BlockedItems, ChosenItem, ChosenName,
     ImportUnreadable, Ingested, PlannedOs,
 };
 
@@ -70,6 +70,9 @@ pub struct ImportedInto {
     /// Folders and files whose own name the vault made portable
     /// ([`crate::store::portable_name`]), the chosen item's included.
     pub renamed: usize,
+    /// Files that are in and that another program wrote to while they were
+    /// read, so each may hold parts of two versions.
+    pub changed: usize,
     /// Files that could not be opened or read once the copy took them, left
     /// out and named.
     pub unreadable: ImportUnreadable,
@@ -123,7 +126,7 @@ pub fn import_into_vault(
         job.ensure_running()?;
         let opened = open_vault_for_ingest(root, vault_id, password)?;
         let destination = super::import_job::ImportDestination::capture(root, vault_id)
-            .inspect_err(|_| leave_for_recovery(root, vault_id))?;
+            .inspect_err(|_| leave_unsealed(root, vault_id))?;
         // From here the import's session holds the vault: every end below
         // seals what got in and closes it, or lets the session go.
         let mut name = None;
@@ -145,6 +148,7 @@ pub fn import_into_vault(
         planned.blocked.log_left_out();
         let landed = Landed {
             name: name.unwrap_or_default(),
+            files: planned.file_count(),
             left_out,
             renamed,
             storage_reset: opened.storage_reset,
@@ -166,6 +170,8 @@ struct Landed {
     /// Where the chosen item lands; empty when the copy ended before a name
     /// was chosen.
     name: String,
+    /// The files its copy was to bring in.
+    files: usize,
     left_out: usize,
     renamed: usize,
     storage_reset: Option<StorageReset>,
@@ -185,26 +191,25 @@ fn end_import(
     quitting: bool,
     job: &Job,
 ) -> Result<ImportedInto> {
-    let (unreadable, stopped, not_reached) = match ended {
-        Ok(Ingested {
-            unreadable,
-            stopped: true,
-            not_reached,
-        }) => (unreadable, true, not_reached),
-        Ok(Ingested {
-            unreadable,
-            stopped: false,
-            ..
-        }) => {
-            // Every file is in or named: a stop is moot from here.
-            let _ = job.final_step();
-            (unreadable, false, 0)
+    let ended = match ended {
+        Ok(ended) => {
+            if !ended.stopped {
+                // Every file is in or named: a stop is moot from here.
+                let _ = job.final_step();
+            }
+            ended
         }
         Err(error) if quitting => {
             log_event(LogLevel::Info, "vault_import_cut_off", &[("id", vault_id)]);
             return Err(error);
         }
-        Err(UprivError::JobStopped) => (ImportUnreadable::default(), true, 0),
+        // The stop came before the copy's first file.
+        Err(UprivError::JobStopped) => Ingested {
+            unreadable: ImportUnreadable::default(),
+            changed: 0,
+            stopped: true,
+            not_reached: landed.files,
+        },
         Err(error) => {
             let imported = root
                 .vault_dir(vault_id)
@@ -232,6 +237,7 @@ fn end_import(
             return Err(error);
         }
     };
+    let stopped = ended.stopped;
     let vault_dir = root.vault_dir(vault_id)?;
     let imported = files_under(&vault_dir, &landed.name);
     if stopped && imported == 0 {
@@ -253,17 +259,19 @@ fn end_import(
             ("files", imported.to_string().as_str()),
             ("left_out", landed.left_out.to_string().as_str()),
             ("renamed", landed.renamed.to_string().as_str()),
-            ("unreadable", unreadable.count.to_string().as_str()),
+            ("unreadable", ended.unreadable.count.to_string().as_str()),
         ],
     );
+    log_count("import_changed", ended.changed);
     Ok(ImportedInto {
         name: landed.name,
         imported,
         left_out: landed.left_out,
         renamed: landed.renamed,
-        unreadable,
+        changed: ended.changed,
+        unreadable: ended.unreadable,
         stopped,
-        not_reached,
+        not_reached: ended.not_reached,
         storage_reset: landed.storage_reset,
         closed,
     })
@@ -339,7 +347,7 @@ fn seal_and_close(root: &DataFolder, vault_id: &str, whole: bool) -> Result<Clos
         })?;
     }
     if let Err(error) = fs_seal_staged_imports(root, vault_id) {
-        leave_for_recovery(root, vault_id);
+        leave_unsealed(root, vault_id);
         return Err(error);
     }
     close_vault(root, vault_id)
@@ -358,12 +366,13 @@ mod tests {
     use crate::folder_list::UNLOCKED_CONTAINER;
     use crate::store::{is_reserved_logical, VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{data_folder_with, quiet_config, test_job_id, unlocked_rows};
+    use crate::test_support::{
+        data_folder_with, listed_session, quiet_config, test_job_id, unlocked_rows,
+    };
     use crate::vault::create::{create_vault_with_welcome, NewVault};
     use crate::vault::fs::{fs_ensure_folder_path_staged, fs_read_file, fs_write_staged};
     use crate::vault::{
-        attach_unlocked_folder, close_all_vaults_now, list_backups, list_vaults, open_vault,
-        AttachAnswer,
+        attach_unlocked_folder, close_all_vaults_now, list_backups, open_vault, AttachAnswer,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -372,6 +381,7 @@ mod tests {
     fn finished() -> Result<Ingested> {
         Ok(Ingested {
             unreadable: ImportUnreadable::default(),
+            changed: 0,
             stopped: false,
             not_reached: 0,
         })
@@ -422,7 +432,7 @@ mod tests {
     }
 
     fn session(root: &DataFolder) -> Option<&'static str> {
-        list_vaults(root).unwrap().remove(0).session
+        listed_session(root, "notes")
     }
 
     /// Every path the vault holds, folders and files, as an unlock finds it.
@@ -464,6 +474,7 @@ mod tests {
     fn album_landed() -> Landed {
         Landed {
             name: "Album".into(),
+            files: 4,
             left_out: 0,
             renamed: 0,
             storage_reset: None,
@@ -824,6 +835,7 @@ mod tests {
             album_landed(),
             Ok(Ingested {
                 unreadable: unreadable.clone(),
+                changed: 1,
                 stopped: true,
                 not_reached: 3,
             }),
@@ -833,7 +845,7 @@ mod tests {
         .unwrap();
         assert!(stopped.stopped);
         assert_eq!(stopped.unreadable, unreadable);
-        assert_eq!(stopped.not_reached, 3);
+        assert_eq!((stopped.changed, stopped.not_reached), (1, 3));
         assert!(job.ends_as_stopped());
         assert_eq!(session(&root), None);
         assert_eq!(held_paths(&root), ["Album", "Album/a.txt"]);
@@ -859,6 +871,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!((stopped.imported, stopped.stopped), (0, true));
+        assert_eq!(stopped.not_reached, 4, "every file it was to bring in");
         assert_eq!(session(&root), None);
         assert_eq!(held_paths(&root), before);
     }
@@ -974,7 +987,7 @@ mod tests {
             );
             crate::host_fs::set_permissions(&index_dir, restore).unwrap();
             assert!(ended.is_err());
-            assert_eq!(session(&root), Some("recovery"), "a dirty close");
+            assert_eq!(session(&root), Some("unclean_close"), "as after a crash");
 
             // The next unlock finds unclaimed, named, what no seal named.
             open_vault(&root, "notes", PW).unwrap();
@@ -1063,6 +1076,7 @@ mod tests {
             landed,
             Ok(Ingested {
                 unreadable: unreadable.clone(),
+                changed: 0,
                 stopped: false,
                 not_reached: 0,
             }),

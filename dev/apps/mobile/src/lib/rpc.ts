@@ -1,4 +1,5 @@
 import {
+  parseOverwriteReport,
   CORE_RPC_COMMANDS,
   CORE_RPC_TIMEOUT_MS,
   MOBILE_ONLY_RPC_COMMANDS,
@@ -8,7 +9,6 @@ import {
   RPC_TIMEOUT_CODE,
   NO_APP_LIST_CHANGES,
   NO_VAULT_LIST_CHANGES,
-  dataFolderApplyTimeoutMs,
   importClassificationFromProbe,
   RpcError,
   isRpcError,
@@ -47,6 +47,7 @@ import {
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parseBackupListing,
+  parseBackupExported,
   parseBackupWritten,
   parseBackupDeleteOutcome,
   parseVaultDeleteOutcome,
@@ -59,6 +60,7 @@ import {
   parsePlainLeftover,
   parsePlainWipe,
   parseCloseVaultOutcome,
+  parseImportedFile,
   parseImportedInto,
   parseJobStatus,
   parseBlobsUpdate,
@@ -73,6 +75,7 @@ import {
   type ChangeVaultPasswordInput,
   type CloseVaultOutcome,
   type ImportClassification,
+  type ImportedFile,
   type ImportedInto,
   type ImportIntoInput,
   type ImportProbeRequest,
@@ -120,6 +123,7 @@ import {
   type OsFolderAnswer,
   type UnlockedFolderInfo,
   type VaultBackupEntry,
+  type VaultBackupExported,
   type VaultBackupListing,
   type VaultBackupWritten,
   type VaultCloseReason,
@@ -343,24 +347,17 @@ export async function rpcQuarantinedFileList(vaultId?: string): Promise<string[]
 
 /**
  * Save the list and open the folder it leads to, which the caller mounted at
- * the data folder root. With `job`, the phone's private data folder is copied
- * into it first, as that job.
+ * the data folder root.
  */
 export async function rpcDataFolderApply(
   request: DataFolderApplyRequest,
 ): Promise<DataFolderApplied> {
-  const adoptPrivateRoot = request.job !== undefined;
   return parseDataFolderApplied(
-    await nativeInvokeRaw(
-      CORE_RPC_COMMANDS.DATA_FOLDER_APPLY,
-      {
-        changes: request.changes,
-        bootstrap: request.bootstrap,
-        ...(request.open === undefined ? {} : { open: request.open }),
-        ...(adoptPrivateRoot ? { adoptPrivateRoot, job: request.job } : {}),
-      },
-      dataFolderApplyTimeoutMs({ adoptPrivateRoot }),
-    ),
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_APPLY, {
+      changes: request.changes,
+      bootstrap: request.bootstrap,
+      ...(request.open === undefined ? {} : { open: request.open }),
+    }),
   );
 }
 
@@ -731,8 +728,9 @@ export async function rpcVaultDiscardImport(id: string): Promise<void> {
 
 /**
  * Stream one Android `content://` file into the open vault as `name` in the
- * folder `parentPath`, as the job `job`, and answer the path it took: core
- * makes the name portable and takes the first free one. A job has no
+ * folder `parentPath`, as the job `job`, and answer the path it took, for
+ * which core makes the name portable and takes the first free one, and whether
+ * another program wrote to the file meanwhile. A job has no
  * deadline: Stop ends it (`job_stop`).
  */
 export async function rpcImportContentUri(
@@ -741,7 +739,7 @@ export async function rpcImportContentUri(
   name: string,
   contentUri: string,
   job: string,
-): Promise<string> {
+): Promise<ImportedFile> {
   const native = getUprivCoreNative();
   if (!native) {
     throw new RpcError(BRIDGE.BRIDGE_INVOKE_FAILED, "UprivCore native module not loaded");
@@ -751,11 +749,7 @@ export async function rpcImportContentUri(
     NO_DEADLINE_MS,
     native.importContentUri(vaultId, parentPath, name, contentUri, job),
   );
-  const path = (raw as { path?: unknown } | null)?.path;
-  if (typeof path !== "string" || path === "") {
-    throw new RpcError(BRIDGE.BRIDGE_INVOKE_FAILED, "import_content_uri answered no path");
-  }
-  return path;
+  return requireImportedFile(raw, "import_content_uri");
 }
 
 export async function rpcVaultClose(
@@ -945,6 +939,12 @@ function requirePathRevision(raw: unknown, label: string): { path: string; revis
     throw new RpcError(BRIDGE.INVALID_RESPONSE, `${label}: expected path+revision`, raw);
   }
   return { path: record.path, revision: record.revision };
+}
+
+function requireImportedFile(raw: unknown, label: string): ImportedFile {
+  const file = parseImportedFile(raw);
+  if (!file) throw new RpcError(BRIDGE.INVALID_RESPONSE, `${label}: expected a path`, raw);
+  return file;
 }
 
 function parseVaultResult(raw: unknown, label: string): VaultListItem {
@@ -1269,8 +1269,8 @@ export async function rpcVaultFsImportOsFile(
   osPath: string,
   sourceFolder: string,
   job: string,
-): Promise<{ path: string; revision: number }> {
-  return requirePathRevision(
+): Promise<ImportedFile> {
+  return requireImportedFile(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_IMPORT_OS_FILE, {
       id,
       parentPath,
@@ -1553,18 +1553,10 @@ export async function rpcBackupExport(
   keys: readonly string[],
   destDir: string,
   job: string,
-): Promise<{ path: string; size: number }> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, {
-    id,
-    keys: [...keys],
-    destDir,
-    job,
-  });
-  const written = parsePathWriteResult(raw);
-  if (!written) {
-    throw new RpcError(BRIDGE.INVALID_RESPONSE, "backup_export: expected path+size", raw);
-  }
-  return written;
+): Promise<VaultBackupExported> {
+  return parseBackupExported(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, { id, keys: [...keys], destDir, job }),
+  );
 }
 
 export async function rpcDeviceRename(edit: import("@upriv/shared").DeviceEdit) {
@@ -1586,3 +1578,24 @@ export const rpcFolderSession: NonNullable<
 > = async (list, vault, set) =>
   (await nativeInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
     import("@upriv/shared").SessionPick | null;
+
+export const overwriteService = {
+  async pick(folder: boolean) {
+    const native = getUprivCoreNative();
+    if (!native) throw new Error("Missing native picker");
+    const picked = await native.pickOriginals(folder);
+    return picked.map(({ path, label, key }) => ({
+      path,
+      label,
+      release: () => native.releaseOriginal(key),
+    }));
+  },
+  async run(job: string, paths: string[], confirmation?: string) {
+    const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE, {
+      job,
+      paths,
+      confirmation,
+    });
+    return parseOverwriteReport(raw, paths.length);
+  },
+};

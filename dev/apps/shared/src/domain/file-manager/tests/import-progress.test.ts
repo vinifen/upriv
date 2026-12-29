@@ -63,7 +63,7 @@ it("publishes only committed paths when stopped before the next paint", async ()
       ensureFolder: () => "/",
       importFile: (_vault, _parent, name) => {
         if (name === "9") abort.abort();
-        return "/" + name;
+        return { path: "/" + name, changed: false };
       },
     },
   ).finally(flush);

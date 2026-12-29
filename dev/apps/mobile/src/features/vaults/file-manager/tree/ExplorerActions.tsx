@@ -4,7 +4,8 @@ import type { IconName } from "@/components/icons";
 import { Button, IconButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
-import { DocumentPickerUnavailableError, pickImportFiles } from "../lib/osFileImport";
+import { FilePickerUnavailableError } from "@/platform/native/pickPhoneFiles";
+import { pickImportFiles } from "../lib/osFileImport";
 
 /** Explorer toggle icon and each toolbar action are this square. */
 export const TOOL_BUTTON_SIZE = 24;
@@ -27,7 +28,7 @@ async function importPickedFiles(fm: FileManagerApi, t: ReturnType<typeof useTra
     if (!files) return;
     await fm.importFiles(explorerTargetPath(fm), files);
   } catch (error) {
-    if (error instanceof DocumentPickerUnavailableError) {
+    if (error instanceof FilePickerUnavailableError) {
       fm.showToast(t("modal.file_manager.toast.import_unavailable"));
       return;
     }

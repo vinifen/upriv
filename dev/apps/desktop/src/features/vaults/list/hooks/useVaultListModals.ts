@@ -7,7 +7,7 @@ import type {
   VaultSettingsAreaId,
 } from "@upriv/shared";
 import type { VaultLifecycleRequest } from "@/features/vaults/lifecycle";
-import type { VaultExportPasswordError, VaultListModalsHandle } from "../vaultListModalsTypes";
+import type { VaultListModalsHandle } from "../vaultListModalsTypes";
 
 export function useVaultListModals(
   vaults: VaultListItem[],
@@ -36,9 +36,6 @@ export function useVaultListModals(
   const [lifecycleRequest, setLifecycleRequest] = useState<VaultLifecycleRequest | null>(null);
   const [recoveryVaultId, setRecoveryVaultId] = useState<string | null>(null);
   const [exportVaultId, setExportVaultId] = useState<string | null>(null);
-  const [exportPasswordError, setExportPasswordError] = useState<VaultExportPasswordError | null>(
-    null,
-  );
 
   const backupVault = useMemo(
     () => vaults.find((vault) => vault.id === backupVaultId) ?? null,
@@ -190,7 +187,5 @@ export function useVaultListModals(
     exportVaultId,
     setExportVaultId,
     exportVault,
-    exportPasswordError,
-    setExportPasswordError,
   };
 }

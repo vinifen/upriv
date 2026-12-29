@@ -12,6 +12,15 @@ export interface SafDocument {
   size: number;
 }
 
+/** One document picked on the system's file screen. */
+export interface PickedFile {
+  /** Its `content://` address, or the `file://` address of its copy in the app's cache. */
+  uri: string;
+  name: string;
+  /** Bytes; `-1` when the provider does not tell. */
+  size: number;
+}
+
 /**
  * Native surface exposed by the Android Expo module (Kotlin).
  *
@@ -51,9 +60,12 @@ export type UprivCoreNativeModule = {
    */
   safDocumentsGrant(): string;
   /**
-   * Document URI for the shared Documents directory, used as the folder screen's start.
+   * Document URI for the shared Documents directory, used as the folder screen's
+   * start: the top of the phone's storage while it has no Documents.
    */
   safDocumentsInitialUri(): string;
+  /** Whether the phone has the shared Documents directory. */
+  safHasDocuments(): boolean;
   /**
    * Mount Rust `/upriv-saf-root` on this persisted tree: the data folder the
    * list selects (a row, or Default's Documents grant). Throws
@@ -91,10 +103,37 @@ export type UprivCoreNativeModule = {
    * Encrypted vaults have no OS folder — only a live mount / `plain_text` path.
    */
   revealInFileManager(osPath: string): void;
+  /**
+   * Original local documents held through the overwrite job. One Upriv cannot
+   * reach has no `path`, only its name in `label`.
+   */
+  pickOriginals(folder: boolean): Promise<{ key: string; path: string; label: string }[]>;
+  releaseOriginal(key: string): void;
+  /**
+   * Asks for a file, or for several, on the system's file screen, which opens
+   * on the `content://` folder `openingAt` (empty: where the system chooses).
+   * With `copy` each answer is a copy in the app's cache. Empty when the
+   * person goes back.
+   */
+  pickFiles(openingAt: string, multiple: boolean, copy: boolean): Promise<PickedFile[]>;
+  /**
+   * Saves `base64` where the person says, on the system's save screen, which
+   * offers `name` in the `content://` folder `openingAt`. False when the
+   * person goes back.
+   */
+  saveFile(openingAt: string, name: string, mimeType: string, base64: string): Promise<boolean>;
   /** The third-party notices the APK carries, from its assets. */
   thirdPartyNotices(): Promise<string>;
   /** Hides or shows the status and navigation bars, while an image fills the screen. */
   setSystemBarsHidden(hidden: boolean): Promise<void>;
+  /** Keeps the focus of a keyboard out of all that the view with this tag holds, or lets it in. */
+  setFocusBlocked(tag: number, blocked: boolean): Promise<void>;
+  /** Asks the keyboard to learn nothing from the text field with this view tag. */
+  keepOutOfKeyboardLearning(tag: number): Promise<void>;
+  /** Shows or hides what the password field with this view tag holds; it stays a password field. */
+  setPasswordShown(tag: number, shown: boolean): Promise<void>;
+  /** Gives the empty text field with this view tag its line height, in dp, for what is typed into it. */
+  setEmptyFieldLineHeight(tag: number, height: number): Promise<void>;
   /**
    * Stream one `content://` file into an open vault as `name` in the folder
    * `parentPath`, as the job `job` (`job_stop` stops it).
@@ -144,7 +183,10 @@ export interface UprivPdfViewEvents {
   /** `zoom` is `fit` or a scale as text; `scale` is what it shows (1 is 100%). */
   onZoom: { zoom: string; scale: number };
   onPassword: { wrong: boolean };
-  /** `read` (with core's `code`), `invalid`, `unsupported` (no WebView message channel), or `crashed`. */
+  /**
+   * `read` (with core's `code`), `invalid`, `unsupported` (a WebView too old for
+   * the page), `missing` (the phone's WebView is off or not there), or `crashed`.
+   */
   onFailed: { kind: string; code: string };
 }
 

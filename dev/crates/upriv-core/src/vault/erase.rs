@@ -38,13 +38,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Result, UprivError};
 use crate::host_fs as fs;
 use crate::host_fs::HostFsQuery;
-use crate::paths::{nofollow_reject, open_nofollow, NofollowMode};
+use crate::paths::{nofollow_reject, open_nofollow, sync_dir, NofollowMode};
 use crate::session::{Job, JobStep};
 use crate::store::{
     erasing_items, record_chain, slot_ranges, BlobSpans, StoreAnchor, KEY_COPY_LEN,
 };
 
-use super::backup::sync_dir;
 use super::wipe::{
     make_durable, overwrite_contents_unflushed, OverwriteWatch, BATCH_BYTES, BATCH_FILES,
 };
@@ -987,9 +986,27 @@ thread_local! {
 /// Run `run` once the first pass of the next erase in two passes on this
 /// thread is on the disk. When it answers true, that erase ends there with
 /// an error, as a power cut there would end it.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn after_first_pass(run: impl FnOnce() -> bool + 'static) {
     AFTER_FIRST_PASS.with(|slot| *slot.borrow_mut() = Some(Box::new(run)));
+}
+
+/// End the next erase in two passes on this thread in its second pass, once
+/// it reached the start of every zip of the backup folder `dir`.
+#[cfg(test)]
+pub(crate) fn cut_in_the_second_pass(dir: PathBuf) {
+    after_first_pass(move || {
+        for zips in ["rotating", "saves"] {
+            let Ok(entries) = std::fs::read_dir(dir.join(zips)) else {
+                continue;
+            };
+            for zip in entries.map(|entry| entry.unwrap().path()) {
+                let mut file = std::fs::OpenOptions::new().write(true).open(zip).unwrap();
+                io::Write::write_all(&mut file, &[0; 2048]).unwrap();
+            }
+        }
+        true
+    });
 }
 
 #[cfg(test)]

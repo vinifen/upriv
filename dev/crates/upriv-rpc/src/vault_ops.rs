@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use upriv_core::config::vault_config::VaultDeletingSection;
-use upriv_core::host_fs::HostFsQuery;
+use upriv_core::host_fs::{path_text, HostFsQuery};
 use upriv_core::{
     abort_import_vault, backup_listing, close_all_vaults, close_all_vaults_now, delete_backups,
     delete_vault, export_backups, export_logical_seven_zip, export_plain_zip, export_store_zip,
@@ -26,7 +26,7 @@ use super::{
     err, map_core_err, ok, optional_data_folder, path_utf8, require_data_folder, RpcResponse,
 };
 #[cfg(unix)]
-use upriv_core::ingest_import_reader;
+use upriv_core::ingest_import_file;
 
 // Use zeroize's bulk slice wipe for large file transfers. Keep partial
 // decodes covered on malformed input, including early returns from the RPC.
@@ -437,6 +437,7 @@ struct AppShutdownParams {
 pub fn hurry_shutdown() {
     stop_jobs_for_quit();
     upriv_core::hurry_partials();
+    upriv_core::hurry_trace_cleanup();
     if let Ok(Some(root)) = optional_data_folder() {
         upriv_core::hurry_quit(&root);
     }
@@ -488,11 +489,15 @@ pub(super) fn app_shutdown(params: Value) -> RpcResponse {
     // A normal quit waits for the plain-text file a stop left to be
     // overwritten, as a close already running finishes first. Close now does
     // not, also at the core's exit: what the wipe has not reached keeps its
-    // record for the next launch.
+    // record for the next launch. The previews and Trash items the system kept
+    // of the closed vaults' files get two minutes at most, and Close now gives
+    // them none.
     if now {
         upriv_core::hurry_partials();
+        upriv_core::hurry_trace_cleanup();
     } else {
         upriv_core::wait_for_partials();
+        upriv_core::wait_for_trace_cleanup();
     }
     response
 }
@@ -772,7 +777,11 @@ pub(super) fn vault_fs_import_os_file(params: Value) -> RpcResponse {
         source_folder,
         &parsed.job,
     ) {
-        Ok((path, revision)) => ok(json!({ "path": path, "revision": revision })),
+        Ok(file) => ok(json!({
+            "path": file.path,
+            "revision": file.revision,
+            "changed": file.changed,
+        })),
         Err(error) => map_core_err(error),
     }
 }
@@ -1022,7 +1031,7 @@ pub(super) fn vault_delete(params: Value) -> RpcResponse {
             "folders": outcome
                 .folders
                 .iter()
-                .map(|folder| folder.to_string_lossy().into_owned())
+                .map(|folder| path_text(folder))
                 .collect::<Vec<_>>(),
         })),
         Err(error) => map_core_err(error),
@@ -1046,7 +1055,8 @@ pub(super) fn vault_discard_import(params: Value) -> RpcResponse {
 
 /// Read one already-open file descriptor into the open vault, as the job
 /// `job`: under `name` made portable in the folder `parent_path`, or the first
-/// free name there. Answers `{ path }`, the path it took.
+/// free name there. Answers `{ path, changed }`: the path it took, and whether
+/// another program wrote to the document while it was read.
 ///
 /// The caller transferred ownership of `fd` (Android `detachFd`). Not a JSON
 /// RPC: a desktop daemon must not import an arbitrary process file descriptor.
@@ -1065,22 +1075,13 @@ pub fn ingest_content_fd(
         use std::fs::File;
         use std::os::unix::io::FromRawFd;
         // SAFETY: the caller moved this descriptor in and will not close it.
-        let mut file = unsafe { File::from_raw_fd(fd) };
-        let size_hint = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        let file = unsafe { File::from_raw_fd(fd) };
         let root = match require_data_folder() {
             Ok(root) => root,
             Err(response) => return response,
         };
-        match ingest_import_reader(
-            &root,
-            vault_id.trim(),
-            parent_path,
-            name,
-            &mut file,
-            size_hint,
-            job,
-        ) {
-            Ok(path) => ok(json!({ "path": path })),
+        match ingest_import_file(&root, vault_id.trim(), parent_path, name, file, job) {
+            Ok(file) => ok(json!({ "path": file.path, "changed": file.changed })),
             Err(error) => map_core_err(error),
         }
     }
@@ -1254,16 +1255,18 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
 
 /// The answer of an import that filled a new vault: the vault, `leftOut`
 /// (the items left out because they could not be imported), `renamed` (the
-/// names the vault made portable), `unreadable` (the files that could not be
-/// read once the copy began), `notReached` (how many files a stop kept out),
-/// and `stopped` (the person stopped it). `removed` is true when that stop
-/// deleted the vault because no file got in: the answer then has no vault.
+/// names the vault made portable), `changed` (the files that changed while
+/// they were read), `unreadable` (the files that could not be read once the
+/// copy began), `notReached` (how many files a stop kept out), and `stopped`
+/// (the person stopped it). `removed` is true when that stop deleted the
+/// vault because no file got in: the answer then has no vault.
 fn imported_vault_answer(root: &DataFolder, imported: ImportedVault) -> RpcResponse {
     match vault_list_item(root, &imported.id) {
         Ok(item) => ok(json!({
             "vault": super::vault_list_item_json(&item),
             "leftOut": imported.left_out,
             "renamed": imported.renamed,
+            "changed": imported.changed,
             "unreadable": super::unreadable_json(&imported.unreadable),
             "notReached": imported.not_reached,
             "stopped": imported.stopped,
@@ -1455,6 +1458,7 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
                 "imported": imported.imported,
                 "leftOut": imported.left_out,
                 "renamed": imported.renamed,
+                "changed": imported.changed,
                 "unreadable": super::unreadable_json(&imported.unreadable),
                 "notReached": imported.not_reached,
                 "stopped": imported.stopped,
@@ -1620,7 +1624,7 @@ pub(super) fn backup_delete(params: Value) -> RpcResponse {
             "keptFolders": outcome
                 .kept_folders
                 .iter()
-                .map(|folder| folder.to_string_lossy().into_owned())
+                .map(|folder| path_text(folder))
                 .collect::<Vec<_>>(),
         })),
         Err(error) => map_core_err(error),
@@ -1741,7 +1745,11 @@ pub(super) fn backup_export(params: Value) -> RpcResponse {
         &parsed.job,
     ) {
         Ok(file) => match path_utf8(&file.path) {
-            Ok(path) => ok(json!({ "path": path, "size": file.size })),
+            Ok(path) => ok(json!({
+                "path": path,
+                "size": file.size,
+                "partsDamaged": file.parts_damaged,
+            })),
             Err(response) => response,
         },
         Err(error) => map_core_err(error),

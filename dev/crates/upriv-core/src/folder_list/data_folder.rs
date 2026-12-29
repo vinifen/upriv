@@ -24,6 +24,8 @@ use crate::config::tolerant::{
 };
 use crate::device::{DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
+use crate::host_fs::path_text;
+use crate::paths::stored::stored_here;
 
 /// The file in the app home.
 pub const DATA_FOLDER_LIST_FILE: &str = ".upriv-data-folders.toml";
@@ -83,27 +85,47 @@ impl FixedChoice for DataFolderChoice {
 pub struct DataFolderList {
     #[serde(default, skip_serializing_if = "DeviceGroups::is_empty")]
     pub devices: DeviceGroups<DataFolderChoice>,
-    /// The choice each device with a group opened last.
+    /// The data folder each device with a group opened last.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub last_used: BTreeMap<DeviceId, Choice<DataFolderChoice>>,
+    pub last_used: BTreeMap<DeviceId, LastUsed>,
+}
+
+/// The data folder a device opened last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LastUsed {
+    pub choice: Choice<DataFolderChoice>,
+    /// Where a row's data folder was found, when its drive had another letter
+    /// or mount point than the row's path. Only compared, never opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_at: Option<String>,
+}
+
+impl LastUsed {
+    pub(crate) fn of(place: &DataFolderPlace, found_at: Option<&Path>) -> Self {
+        Self {
+            choice: place.choice(),
+            found_at: found_at.and_then(|found| stored_here(&path_text(found)).ok()),
+        }
+    }
 }
 
 impl DataFolderList {
-    /// The place this device opened last, while the list still holds it.
-    pub fn last_used_here(&self, device: &ThisDevice) -> Option<DataFolderPlace> {
-        let choice = *self.last_used.get(device.id.as_ref()?)?;
-        place_of(self, device, choice)
+    /// What this device opened last, while the list still holds that choice.
+    pub fn last_used_here(&self, device: &ThisDevice) -> Option<(DataFolderPlace, &LastUsed)> {
+        let last = self.last_used.get(device.id.as_ref()?)?;
+        Some((place_of(self, device, last.choice)?, last))
     }
 
-    /// Record `place` as the one this device opened last. A device with no
-    /// group has only Default, and records nothing.
-    pub(crate) fn note_used(&mut self, device: &ThisDevice, place: &DataFolderPlace) {
+    /// Record what this device opened last. A device with no group has only
+    /// Default, and records nothing.
+    pub(crate) fn note_used(&mut self, device: &ThisDevice, used: LastUsed) {
         if let Some(id) = device
             .id
             .as_ref()
             .filter(|id| self.devices.group(id).is_some())
         {
-            self.last_used.insert(id.clone(), place.choice());
+            self.last_used.insert(id.clone(), used);
         }
     }
 
@@ -112,9 +134,9 @@ impl DataFolderList {
     fn forget_unknown_last_used(&mut self) -> bool {
         let before = self.last_used.len();
         let devices = &self.devices;
-        self.last_used.retain(|id, choice| {
-            devices.group(id).is_some_and(|group| match choice {
-                Choice::Row(number) => group.row(*number).is_some(),
+        self.last_used.retain(|id, last| {
+            devices.group(id).is_some_and(|group| match last.choice {
+                Choice::Row(number) => group.row(number).is_some(),
                 Choice::Fixed(_) => true,
             })
         });
@@ -122,13 +144,15 @@ impl DataFolderList {
     }
 }
 
-/// The data folder opened is not the one this device used last.
+/// The data folder opened is not the one this device used last, or was found
+/// in a place where this device did not open it last time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataFolderSwitch {
     #[serde(flatten)]
     pub switch: Switch,
-    /// The choice used last. `None` when the list does not say.
+    /// The choice used last, when it is another one. `None` when the list does
+    /// not say.
     pub last: Option<ChoiceName>,
 }
 
@@ -312,7 +336,7 @@ mod tests {
                 ..DeviceGroup::for_device(&here)
             },
         );
-        list.note_used(&here, &DataFolderPlace::Default);
+        list.note_used(&here, LastUsed::of(&DataFolderPlace::Default, None));
         save_data_folder_list(home.path(), &list).unwrap();
         let raw = std::fs::read_to_string(list_path(home.path())).unwrap();
         assert!(raw.starts_with("# Upriv data folder list."));
@@ -373,7 +397,7 @@ mod tests {
         let here = device(b"desk");
         let id = here.id.clone().unwrap();
         let mut list = DataFolderList::default();
-        list.note_used(&here, &DataFolderPlace::Default);
+        list.note_used(&here, LastUsed::of(&DataFolderPlace::Default, None));
         assert!(list.last_used.is_empty(), "a device with no group");
 
         list.devices.0.insert(
@@ -386,10 +410,14 @@ mod tests {
             },
         );
         let usb = DataFolderPlace::Row(row(1, "/media/a"));
-        list.note_used(&here, &usb);
-        save_data_folder_list(home.path(), &list).unwrap();
-        let read = load_data_folder_list(home.path()).unwrap();
-        assert_eq!(read.last_used_here(&here), Some(usb));
+        for found_at in [None, Some(Path::new("/media/b"))] {
+            let used = LastUsed::of(&usb, found_at);
+            assert_eq!(used.found_at.is_some(), found_at.is_some());
+            list.note_used(&here, used.clone());
+            save_data_folder_list(home.path(), &list).unwrap();
+            let read = load_data_folder_list(home.path()).unwrap();
+            assert_eq!(read.last_used_here(&here), Some((usb.clone(), &used)));
+        }
 
         let group = list.devices.0.get_mut(&id).unwrap();
         group.rows.clear();

@@ -153,15 +153,15 @@ describe("folder import name policy", () => {
     expect(paths).toEqual(["/Viagem  2026/fotos_praia.jpg"]);
   });
 
-  it("refuses a name a person types that a system cannot hold", () => {
-    expect(createVaultFile(VAULT, "/", "a/b.md")).toBeNull();
-    expect(createVaultFolder(VAULT, "/", "a\\b")).toBeNull();
+  it("refuses a rename to a name a system cannot hold", () => {
     const path = createVaultFile(VAULT, "/", "ok.md");
-    expect(renameVaultPath(VAULT, path!, "bad:name.md")).toBeNull();
+    expect(renameVaultPath(VAULT, path, "bad:name.md")).toBeNull();
     expect(findNode(getVaultFileTree(VAULT), "/ok.md")?.type).toBe("file");
   });
 
-  it("makes an imported name portable, so joinPath cannot invent extra segments", () => {
+  it("makes a new name portable, so joinPath cannot invent extra segments", () => {
+    expect(createVaultFile(VAULT, "/", "a/c.md")).toBe("/a_c.md");
+    expect(createVaultFolder(VAULT, "/", "a\\b")).toBe("/a_b");
     expect(ensureVaultFolder(VAULT, "/", "Notes: x")).toBe("/Notes_ x");
     expect(importVaultFile(VAULT, "/", "a/b.md", "x")).toBe("/a_b.md");
     expect(importVaultFile(VAULT, "/", "file?.md", "x")).toBe("/file_.md");

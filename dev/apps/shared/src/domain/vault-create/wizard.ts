@@ -78,6 +78,20 @@ export function resolveCreateVaultFocusTarget(
   return field && createVaultFieldTakesInput(field, draft) ? field : null;
 }
 
+/**
+ * The same on a phone, where focus opens the keyboard: only for an empty field
+ * of a step shown for the first time. A filled one is there to be read first.
+ */
+export function resolveCreateVaultKeyboardTarget(
+  stepId: CreateVaultStepId,
+  visitedBefore: boolean,
+  draft: CreateVaultDraft,
+): CreateVaultFocusField | null {
+  if (visitedBefore) return null;
+  const field = resolveCreateVaultFocusTarget(stepId, undefined, false, draft);
+  return field && draft[field] === "" ? field : null;
+}
+
 /** Text fields whose current value should be selected when focused. */
 export function shouldSelectCreateVaultFocusText(field: CreateVaultFocusField): boolean {
   return field === "displayName";

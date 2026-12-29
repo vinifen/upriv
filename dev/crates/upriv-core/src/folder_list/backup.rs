@@ -157,7 +157,7 @@ pub fn app_fixed_backup_folders(data_folder: &Path) -> Vec<String> {
         data_folder.join(SHARED_BACKUPS_CONTAINER),
     ]
     .iter()
-    .map(|path| path.to_string_lossy().into_owned())
+    .map(|path| crate::host_fs::path_text(path))
     .collect()
 }
 

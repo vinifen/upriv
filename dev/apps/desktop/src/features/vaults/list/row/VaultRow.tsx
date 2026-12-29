@@ -4,7 +4,7 @@ import { ElapsedTime, rowMenuEvents } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   vaultDisplayLetters,
-  vaultLastAccessedLabel,
+  vaultRowWhen,
   vaultRowButtonTwoStep,
   vaultRowChrome,
   vaultRowClickLabelKey,
@@ -121,8 +121,7 @@ export function VaultRow({
   // One line at every width: a narrow row drops the name circle and the
   // button labels, and the name truncates.
   const comfortable = vaultRowChrome(rowWidth) === "comfortable";
-  const lastAccessedWhen = vaultLastAccessedLabel(vault, locale);
-  const lastAccessedLabel = t("vault.last_accessed", { when: lastAccessedWhen });
+  const when = vaultRowWhen(vault, locale, t);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
 
   const activateRow = () => {
@@ -221,14 +220,12 @@ export function VaultRow({
                 fallback={
                   <span
                     className="flex min-w-0 items-center gap-1 text-xs text-on-surface-variant"
-                    title={lastAccessedLabel}
+                    title={when.label}
                   >
-                    {!comfortable ? (
-                      <Icon name="clock" size={12} className="shrink-0 text-on-surface-variant" />
+                    {when.unexpected ? (
+                      <Icon name="warning" size={12} className="shrink-0 text-on-surface-variant" />
                     ) : null}
-                    <span className="min-w-0 truncate">
-                      {comfortable ? lastAccessedLabel : lastAccessedWhen}
-                    </span>
+                    <span className="min-w-0 truncate">{when.text}</span>
                   </span>
                 }
               />

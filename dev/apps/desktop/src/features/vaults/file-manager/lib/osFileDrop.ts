@@ -50,9 +50,15 @@ const OS_FILE_DRAG_TYPES = [
   "x-special/gnome-copied-files",
 ] as const;
 
+/**
+ * What the browser itself reads of the dropped folders, for a drop that tells
+ * no path. An item it cannot read is named, and the walk goes on.
+ */
+type EntryWalk = { files: DroppedImportFile[]; blocked: ImportBlockedItem[] };
+
 export type OsDropSnapshot = {
   files: DroppedImportFile[];
-  pending: Promise<DroppedImportFile[]>;
+  pending: Promise<EntryWalk>;
   osPaths: string[];
   hasDirectory: boolean;
   /** XDG FileTransfer portal key (GTK4/Nautilus). */
@@ -397,56 +403,70 @@ function readAllDirectoryEntries(
     const collected: FileSystemEntryLike[] = [];
 
     const readBatch = () => {
-      reader.readEntries(
-        (batch) => {
-          if (batch.length === 0) {
-            resolve(collected);
-            return;
-          }
-          collected.push(...batch);
-          readBatch();
-        },
-        (error) => reject(error ?? new Error("directory read failed")),
-      );
+      reader.readEntries((batch) => {
+        if (batch.length === 0) {
+          resolve(collected);
+          return;
+        }
+        collected.push(...batch);
+        readBatch();
+      }, reject);
     };
 
     readBatch();
   });
 }
 
+function entryBlockReason(error: unknown): ImportBlockReason {
+  switch ((error as DOMException | undefined)?.name) {
+    case "NotFoundError":
+      return "missing";
+    case "SecurityError":
+    case "NotAllowedError":
+      return "permission";
+    // The system's name for the item is not text.
+    case "EncodingError":
+      return "name";
+    default:
+      return "unreadable";
+  }
+}
+
 async function collectEntryFiles(
   entry: FileSystemEntryLike,
   prefix: string,
-  out: DroppedImportFile[],
+  out: EntryWalk,
 ): Promise<void> {
-  if (entry.isFile) {
-    const file = await new Promise<File>((resolve, reject) => {
-      (entry as FileSystemFileEntryLike).file(resolve, (error) =>
-        reject(error ?? new Error("file read failed")),
+  const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+  let children: FileSystemEntryLike[] = [];
+  try {
+    if (entry.isFile) {
+      const file = await new Promise<File>((resolve, reject) => {
+        (entry as FileSystemFileEntryLike).file(resolve, reject);
+      });
+      const dropped = droppedFromFile(file);
+      if (!dropped) return;
+      const relativePath = prefix ? `${prefix}/${dropped.file.name}` : dropped.relativePath;
+      out.files.push({ ...dropped, relativePath });
+    } else if (entry.isDirectory) {
+      children = await readAllDirectoryEntries(
+        (entry as FileSystemDirectoryEntryLike).createReader(),
       );
-    });
-    const dropped = droppedFromFile(file);
-    if (!dropped) return;
-    const relativePath = prefix ? `${prefix}/${dropped.file.name}` : dropped.relativePath;
-    out.push({ ...dropped, relativePath });
-    return;
+    }
+  } catch (error) {
+    out.blocked.push({ path, reason: entryBlockReason(error) });
   }
-
-  if (!entry.isDirectory) return;
-
-  const reader = (entry as FileSystemDirectoryEntryLike).createReader();
-  const children = await readAllDirectoryEntries(reader);
-  const dirPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
-
-  await Promise.all(children.map((child) => collectEntryFiles(child, dirPrefix, out)));
+  await Promise.all(children.map((child) => collectEntryFiles(child, path, out)));
 }
 
-function collectEntryFilesLater(entry: FileSystemEntryLike): Promise<DroppedImportFile[]> {
-  return (async () => {
-    const out: DroppedImportFile[] = [];
-    await collectEntryFiles(entry, "", out);
-    return out;
-  })();
+async function collectEntryFilesLater(entry: FileSystemEntryLike): Promise<EntryWalk> {
+  const out: EntryWalk = { files: [], blocked: [] };
+  await collectEntryFiles(entry, "", out);
+  return out;
+}
+
+function noEntries(): Promise<EntryWalk> {
+  return Promise.resolve({ files: [], blocked: [] });
 }
 
 export function snapshotLooksLikeOsImport(snapshot: OsDropSnapshot): boolean {
@@ -471,11 +491,11 @@ export function snapshotOsFileDrop(
 ): OsDropSnapshot {
   const transfer = event.dataTransfer;
   if (!transfer) {
-    return { files: [], pending: Promise.resolve([]), osPaths: [], hasDirectory: false };
+    return { files: [], pending: noEntries(), osPaths: [], hasDirectory: false };
   }
 
   const files: DroppedImportFile[] = [];
-  const pending: Promise<DroppedImportFile[]>[] = [];
+  const pending: Promise<EntryWalk>[] = [];
   const rawFiles = Array.from(transfer.files ?? []);
   let hasDirectory = false;
   const items = Array.from(transfer.items ?? []);
@@ -511,16 +531,16 @@ export function snapshotOsFileDrop(
     hasDirectory,
     osPaths: collectOsPaths(transfer, rawFiles),
     portalKey: readPortalTransferKey(transfer),
-    pending:
-      pending.length > 0
-        ? Promise.all(pending).then((groups) => groups.flat())
-        : Promise.resolve([]),
+    pending: Promise.all(pending).then((walks) => ({
+      files: walks.flatMap((walk) => walk.files),
+      blocked: walks.flatMap((walk) => walk.blocked),
+    })),
   };
 }
 
 /** The folder at `osPath`, chosen in the folder picker, walked as a dropped one is. */
 export function pickedFolderSnapshot(osPath: string): OsDropSnapshot {
-  return { files: [], pending: Promise.resolve([]), osPaths: [osPath], hasDirectory: true };
+  return { files: [], pending: noEntries(), osPaths: [osPath], hasDirectory: true };
 }
 
 /** Absolute dropped paths. A file inside a dropped folder is not a separate root. */
@@ -569,16 +589,26 @@ function dropBlocked(
 }
 
 export async function listFilesFromOsDropSnapshot(snapshot: OsDropSnapshot): Promise<ListedOsDrop> {
-  const extra = await snapshot.pending;
-  const collected = extra.length > 0 ? [...snapshot.files, ...extra] : [...snapshot.files];
+  const entries = await snapshot.pending;
+  const collected = [...snapshot.files, ...entries.files];
+  const fromEntries = (): ListedOsDrop => ({
+    files: collected,
+    folders: [],
+    truncated: false,
+    blocked:
+      entries.blocked.length > 0
+        ? importBlockedList(entries.blocked, entries.blocked.length, collected.length === 0)
+        : null,
+  });
 
   const roots = await droppedOsRootPaths(snapshot);
   // Prefer OS paths whenever available: Linux folder drops arrive as a single
   // `File` with a non-zero directory size (often 4096), not an empty stub.
-  // A root the main process could not stat keeps its browser `File` bytes.
+  // A root the main process could not stat keeps its browser `File` bytes. What
+  // the browser could not read, the main process reaches by its path or names.
   if (roots.length > 0) {
     const fromDisk = await filesFromOsPaths(roots);
-    if (!fromDisk) return { files: collected, folders: [], truncated: false, blocked: null };
+    if (!fromDisk) return fromEntries();
     const listed = (files: DroppedImportFile[]): ListedOsDrop => ({
       files,
       folders: fromDisk.folders,
@@ -606,7 +636,7 @@ export async function listFilesFromOsDropSnapshot(snapshot: OsDropSnapshot): Pro
     });
     return listed([...fromDisk.files, ...kept]);
   }
-  return { files: collected, folders: [], truncated: false, blocked: null };
+  return fromEntries();
 }
 
 export function beginOsFileImport(

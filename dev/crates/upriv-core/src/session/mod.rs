@@ -17,10 +17,13 @@ mod ended;
 mod jobs;
 
 use ended::{end_session, is_ended};
-pub(crate) use ended::{end_sessions_under, end_taken_session, vault_gone, wait_let_go};
+pub(crate) use ended::{
+    end_sessions_under, end_taken_session, is_letting_go, vault_gone, wait_let_go,
+};
 pub use ended::{take_ended_vaults, EndedVault};
 pub(crate) use jobs::{
-    active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader, STOP_POLL,
+    active_job_for_vault, is_quitting, last_panic_at, Job, JobKind, JobWatch, ProgressReader,
+    STOP_POLL,
 };
 pub use jobs::{
     hurry_job, job_status, log_request_panic, note_panic, skip_job_backup, stop_all_jobs, stop_job,
@@ -743,6 +746,11 @@ pub(crate) fn is_vault_backup_read_at(vault_dir: &Path) -> bool {
         .is_some_and(|zips| !zips.is_empty())
 }
 
+/// The backup zips copies read now, anywhere in this process.
+pub(crate) fn backups_read() -> Vec<PathBuf> {
+    lock_backup_reads().values().flatten().cloned().collect()
+}
+
 /// True while any backup copy reads a backup anywhere in this process.
 fn any_backup_read() -> bool {
     lock_backup_reads().values().any(|zips| !zips.is_empty())
@@ -786,7 +794,9 @@ impl BackupReadGuard {
 
         let mut reads = lock_backup_reads();
         if let Some(gone) = zips.iter().find(|zip| !zip.host_is_file()) {
-            return Err(UprivError::VaultPathNotFound(gone.display().to_string()));
+            return Err(UprivError::VaultPathNotFound(crate::host_fs::path_text(
+                gone,
+            )));
         }
         reads
             .entry(vault_dir.to_path_buf())
@@ -1001,7 +1011,7 @@ fn not_open(vault_dir: &Path) -> UprivError {
     if is_ended(vault_dir) {
         UprivError::VaultDriveLost
     } else {
-        UprivError::VaultNotOpen(vault_dir.display().to_string())
+        UprivError::VaultNotOpen(crate::host_fs::path_text(vault_dir))
     }
 }
 

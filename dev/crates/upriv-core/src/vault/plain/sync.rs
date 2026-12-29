@@ -27,6 +27,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
 use super::disk::{self, DiskStamp, Scan, Seen};
+use super::explorer_previews::ExplorerPreviews;
 use super::marker;
 use super::names::NameRules;
 use super::sweep;
@@ -34,10 +35,11 @@ use super::{PlainSession, PlainSyncReport};
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::held_folder::HeldFolder;
 use crate::logging::{log_event, LogLevel};
+use crate::renames::Renames;
 use crate::session::{with_open_session, OpenSession};
 use crate::store::{
-    child_logical_path, is_reserved_logical, parent_logical, ChunkVersion, RetiredFileChunks,
-    VaultIndex, LOGICAL_NAME_MAX,
+    child_logical_path, is_reserved_logical, parent_logical, ChunkVersion, VaultIndex,
+    LOGICAL_NAME_MAX,
 };
 use crate::vault::fs::{
     read_store_range, seal_reader, seal_staged_sync, stage_delete, stage_mkdir, stage_move,
@@ -789,7 +791,6 @@ struct Pass<'a> {
     cancel: &'a AtomicBool,
     report: PlainSyncReport,
     landing: Landing,
-    retired: Vec<RetiredFileChunks>,
     staged: usize,
     /// Paths other apps changed or removed during this pass.
     touched: Vec<String>,
@@ -898,19 +899,58 @@ impl Pass<'_> {
         })
     }
 
-    /// Seal what is staged once a wave is full, or everything with `force`.
+    /// Seal what is staged once a wave is full, or everything with `force`,
+    /// also what an earlier pass staged and could not seal.
     fn seal(&mut self, force: bool) -> Result<()> {
-        if self.staged == 0 && self.retired.is_empty() {
-            return Ok(());
-        }
         if !force && self.staged < IMPORT_WAVE {
             return Ok(());
         }
-        let retired = std::mem::take(&mut self.retired);
-        self.with_plain(|session| seal_staged_sync(session, &retired))?;
+        self.with_plain(|session| {
+            if session.dirty {
+                seal_staged_sync(session)?;
+            }
+            Ok(())
+        })?;
         self.staged = 0;
         Ok(())
     }
+}
+
+/// The store's files at `paths` went back to what the last save holds, or lost
+/// their data. The folder may still hold what was lost, so the next pass reads
+/// its copies against the store again and saves the ones that differ.
+pub(crate) fn read_copies_again(session: &mut OpenSession, paths: &[String]) {
+    let Some(plain) = session.plain.as_mut() else {
+        return;
+    };
+    for path in paths {
+        if let (Some(Synced::File(file)), Some(node)) = (
+            plain.synced.get_mut(path),
+            node_stamp_at(&session.index, path),
+        ) {
+            file.node = node;
+            file.disk = file.disk.unread();
+        }
+    }
+}
+
+/// The pass of a close, and one more when its own save lost what it had read
+/// ([`read_copies_again`]), since no other follows. A copy that one does not
+/// save either stays in the folder.
+pub(super) fn run_closing(dir: &Path, hurry: &AtomicBool) -> Result<PlainSyncReport> {
+    let first = run(dir, PassMode::Closing, hurry)?;
+    let is_unread = |entry: &Synced| matches!(entry, Synced::File(file) if file.disk.is_unread());
+    let again = with_open_session(dir, |session| {
+        let plain = session.plain.as_ref();
+        Ok(plain.is_some_and(|plain| plain.synced.values().any(is_unread)))
+    })?;
+    if !again {
+        return Ok(first);
+    }
+    let mut last = run(dir, PassMode::Closing, hurry)?;
+    last.saved = last.saved.max(first.saved);
+    last.conflicts += first.conflicts;
+    Ok(last)
 }
 
 fn plain_mut(session: &mut OpenSession) -> &mut PlainSession {
@@ -957,7 +997,7 @@ fn scan_in_place(
 /// Run one pass according to `mode`.
 pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<PlainSyncReport> {
     let closing = mode.is_closing();
-    let (folder, anchor, helpers, bridge, vault_id, token) = with_open_session(dir, |session| {
+    let (folder, anchor, helpers, bridge, token) = with_open_session(dir, |session| {
         let plain = session
             .plain
             .as_ref()
@@ -967,13 +1007,12 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
             plain.anchor.clone(),
             plain.helpers.clone(),
             plain.bridge,
-            session.vault_id.clone(),
             plain.token.clone(),
         ))
     })?;
     let mut report = PlainSyncReport::default();
     let scanned = anchor.as_deref().and_then(|anchor| {
-        let is_ours = |marker: &marker::Marker| marker.written_by(&vault_id, &token);
+        let is_ours = |marker: &marker::Marker| marker.written_by(&token);
         Some((anchor, scan_in_place(anchor, &folder, &helpers, is_ours)?))
     });
     let Some((anchor, scan)) = scanned else {
@@ -982,7 +1021,13 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
     };
     report.skipped = scan.skipped + scan.unreadable.len() as u32;
     let now = unix_nanos_now();
+    let mut previews = ExplorerPreviews::of(&folder);
+    previews.note_scan(&scan);
+    previews.note_folders(&folder);
     let plan = with_open_session(dir, |session| {
+        if let Some(plain) = session.plain.as_mut() {
+            plain.previews.add(previews);
+        }
         let view = store_view(&session.index);
         let plain = session
             .plain
@@ -1003,7 +1048,6 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
         cancel,
         report,
         landing: Landing::default(),
-        retired: Vec::new(),
         staged: 0,
         touched: Vec::new(),
         added: 0,
@@ -1199,9 +1243,15 @@ fn settle_conflict(
         let to = pass.os(aside);
         let unchanged =
             matches!(disk::stamp_at(&from), Ok(Some(Seen::File(now))) if now == conflict.disk);
-        if !unchanged || crate::host_fs::rename_no_replace(&from, &to).is_err() {
+        // One try: a file another program has open waits for the next pass.
+        if !unchanged || crate::host_fs::rename_unflushed(&from, &to).is_err() {
             return None;
         }
+        // The one copy of what the person wrote until the vault has it. A
+        // flush that fails leaves it there all the same.
+        let mut renames = Renames::default();
+        renames.note(&from, &to);
+        let _ = renames.flush();
         match disk::stamp_at(&to) {
             Ok(Some(Seen::File(stamp))) => Some(stamp),
             _ => None,
@@ -1445,9 +1495,9 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
             || index.find(&import.path).is_some_and(|node| node.is_dir())
             || !parents_are_dirs(index, &import.path)
         {
-            return Ok(None);
+            return Ok(false);
         }
-        let retired = stage_sealed(session, &import.path, sealed)?;
+        stage_sealed(session, &import.path, sealed)?;
         let node = node_stamp_at(&session.index, &import.path)
             .ok_or_else(|| UprivError::VaultPathNotFound(import.path.clone()))?;
         let plain = plain_mut(session);
@@ -1463,13 +1513,12 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
         } else {
             plain.emptied.remove(&import.path);
         }
-        Ok(Some(retired))
+        Ok(true)
     })?;
-    let Some(retired) = saved else {
+    if !saved {
         pass.report.retry += 1;
         return Ok(false);
-    };
-    pass.retired.extend(retired);
+    }
     pass.staged += 1;
     pass.report.saved += 1;
     pass.touched.push(import.path.clone());
@@ -1537,7 +1586,10 @@ fn move_in_folder(pass: &mut Pass<'_>, moved: &Move) -> Result<()> {
             return Ok(());
         }
     }
-    if crate::host_fs::rename_no_replace(&from, &to).is_err() {
+    // `pass.put` flushes the file by its new name with the pass's other
+    // copies. The name it left may come back with a power cut: the vault holds
+    // the file, and its recovery takes the whole folder away.
+    if crate::host_fs::rename_unflushed(&from, &to).is_err() {
         pass.report.retry += 1;
         return Ok(());
     }
@@ -1600,8 +1652,10 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
         return Ok(Step::Changed);
     };
     super::residue::exclude_file(&temp);
+    // Unflushed here and below: the vault still holds the file, and `pass.put`
+    // flushes the copy by its new name with the pass's others.
     let placed = match &export.replace {
-        None => crate::host_fs::rename_no_replace(&temp, &target),
+        None => crate::host_fs::rename_unflushed(&temp, &target),
         Some(expected) => replace_checked(pass.bridge, &temp, &target, expected),
     };
     if placed.is_err() {
@@ -1682,7 +1736,7 @@ fn replace_checked(
                 return Err(folder_copy_changed());
             }
             let single = disk::single_name(&old)?;
-            crate::host_fs::rename(temp, target)?;
+            crate::host_fs::replace_unflushed(temp, target)?;
             let never = AtomicBool::new(false);
             if single && overwrite_contents(&mut old, expected.len, &never).is_err() {
                 log_event(LogLevel::Warn, "vault_plain_overwrite_failed", &[]);
@@ -1699,28 +1753,14 @@ fn replace_checked(
 /// wipe the old one. Windows refuses to replace a file that is open, and a
 /// storage-access folder has no handle that outlives a replaced name.
 fn replace_via_aside(temp: &Path, target: &Path, expected: &DiskStamp) -> io::Result<()> {
-    let Some(dir) = target.parent() else {
+    let Some((aside, moved)) = disk::set_aside(target, expected)? else {
         return Err(folder_copy_changed());
     };
-    if !matches!(disk::stamp_at(target)?, Some(Seen::File(now)) if now == *expected) {
-        return Err(folder_copy_changed());
-    }
-    let aside = disk::temp_path(dir);
-    crate::host_fs::rename_no_replace(target, &aside)?;
-    let moved = match disk::stamp_at(&aside) {
-        Ok(Some(Seen::File(moved))) if disk::same_file(&moved, expected) => moved,
-        _ => {
-            let _ = crate::host_fs::rename_no_replace(&aside, target);
-            return Err(folder_copy_changed());
-        }
-    };
-    if let Err(error) = crate::host_fs::rename_no_replace(temp, target) {
-        let _ = crate::host_fs::rename_no_replace(&aside, target);
+    if let Err(error) = crate::host_fs::rename_unflushed(temp, target) {
+        let _ = crate::host_fs::rename_unflushed(&aside, target);
         return Err(error);
     }
-    if !matches!(sweep::wipe_path(&aside, &moved), Ok(true)) {
-        log_event(LogLevel::Warn, "vault_plain_overwrite_failed", &[]);
-    }
+    sweep::wipe_aside(&aside, &moved);
     Ok(())
 }
 
@@ -1737,14 +1777,13 @@ fn delete_in_store(
         pass.report.retry += files.len() as u32;
         return Ok(());
     }
-    let (removed, retired) = pass.with_plain(|session| {
+    let removed = pass.with_plain(|session| {
         let mut removed = Vec::new();
-        let mut retired = Vec::new();
         for (path, node) in files {
             if node_stamp_at(&session.index, path) != Some(*node) {
                 continue;
             }
-            retired.extend(stage_delete(session, path)?);
+            stage_delete(session, path)?;
             plain_mut(session).synced.remove(path);
             removed.push(path.clone());
         }
@@ -1762,12 +1801,11 @@ fn delete_in_store(
             }
             plain_mut(session).synced.remove(dir);
         }
-        Ok((removed, retired))
+        Ok(removed)
     })?;
     pass.report.saved += removed.len() as u32;
     pass.removed += removed.len() as u32;
     pass.touched.extend(removed);
-    pass.retired.extend(retired);
     pass.staged += 1;
     pass.seal(true)
 }

@@ -15,9 +15,9 @@
 //! …     zeros up to 4096
 //! ```
 //!
-//! `format_version` is the store's number, the header's: a blob tells it
-//! where no header can (a failed unlock's sample, the rebuild), so a lost
-//! header over blobs a newer Upriv wrote reads as needing a newer Upriv.
+//! `format_version` is the store's number, the header's: most of the blobs
+//! tell it where no header can (the rebuild), so a lost header over a store a
+//! newer Upriv wrote reads as needing a newer Upriv.
 //!
 //! Bytes 76 onward are the header block's `wrapped_keys_b64`, byte for byte.
 //! With bytes 8 to 67 they rebuild the wrap AAD (the cipher names and the

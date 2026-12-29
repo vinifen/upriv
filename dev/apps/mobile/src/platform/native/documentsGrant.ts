@@ -8,6 +8,8 @@ import { joinFolder } from "@upriv/shared";
  * created there with no prompt. The system screen is the grant for the shared
  * folder. `content://…/tree/primary%3ADocuments/document/…` grants the whole
  * Documents directory. `primary:Documents/Upriv` is the folder inside it.
+ * Android 9 gives Documents as a storage of its own: `home:` is Documents,
+ * and `home:Upriv` the folder inside it.
  */
 function safTreeDocumentId(uri: string): string | null {
   const marker = "/tree/";
@@ -26,7 +28,7 @@ function safTreeDocumentId(uri: string): string | null {
 /** The shared Documents directory itself, not a folder the user created inside it. */
 export function isAndroidSharedDocumentsRoot(uri: string): boolean {
   const id = safTreeDocumentId(uri)?.replace(/\/+$/, "");
-  return id === "primary:Documents" || id === "home:Documents";
+  return id === "primary:Documents" || id === "home:";
 }
 
 /**
@@ -37,10 +39,10 @@ export function dataFolderAddress(tree: string): string {
   return isAndroidSharedDocumentsRoot(tree) ? joinFolder("android", tree, "Upriv") : tree;
 }
 
-/** `Documents/Upriv` (or the secondary-user `home:Documents/Upriv`). */
+/** `Documents/Upriv`. */
 export function isAndroidDocumentsUprivFolder(uri: string): boolean {
   const id = safTreeDocumentId(uri)?.replace(/\/+$/, "");
-  return id === "primary:Documents/Upriv" || id === "home:Documents/Upriv";
+  return id === "primary:Documents/Upriv" || id === "home:Upriv";
 }
 
 /**

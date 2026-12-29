@@ -92,7 +92,13 @@ if (host) {
     const message = JSON.parse(event.data) as HostMessage;
     switch (message.type) {
       case "open":
-        open(message.options);
+        try {
+          open(message.options);
+        } catch {
+          // The page and pdf.js are always the same, so what throws here is a
+          // WebView that lacks something they call.
+          send({ type: "event", name: "failed", kind: "unsupported", code: "" });
+        }
         break;
       case "range":
         settle(message.id, { bytes: bytesOf(message.b64) });

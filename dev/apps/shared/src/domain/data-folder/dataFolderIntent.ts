@@ -41,10 +41,12 @@ const CREATE_NOTES = {
   apply: {
     inFolder: "modal.data_folder.apply_confirm_note.create",
     newFolder: "modal.data_folder.apply_confirm_note.create_folder",
+    phoneDefault: "modal.data_folder.apply_confirm_note.phone_default",
   },
   continue: {
     inFolder: "modal.data_folder_gate.continue_confirm_note.create",
     newFolder: "modal.data_folder_gate.continue_confirm_note.create_folder",
+    phoneDefault: "modal.data_folder_gate.continue_confirm_note.phone_default",
   },
 } as const satisfies Record<DataFolderConfirmAction, Record<string, I18nKey>>;
 
@@ -66,6 +68,8 @@ function noted(key: I18nKey, folder: string | null): DataFolderChoiceGate {
  * - `startsOver`: the person said the data folder there is gone for good.
  * - `mayWait`: a data folder is in use and stays if this one is away, since
  *   its row is as saved: a launch opens it once it is back.
+ * - `phoneDefault`: the choice is a phone's Default. It reads as empty until
+ *   the person confirms Documents, also when it holds a data folder.
  */
 export function dataFolderGate(args: {
   switching: boolean;
@@ -73,6 +77,7 @@ export function dataFolderGate(args: {
   folder: string | null;
   startsOver?: boolean;
   mayWait?: boolean;
+  phoneDefault?: boolean;
   primaryAction?: DataFolderConfirmAction;
 }): DataFolderChoiceGate {
   const { switching, status, folder, primaryAction = "continue" } = args;
@@ -93,6 +98,7 @@ export function dataFolderGate(args: {
     case "unreadable":
       return blocked("modal.data_folder_setup.error_io");
     case "empty":
+      if (args.phoneDefault) return noted(notes.phoneDefault, folder);
       return noted(status.lands?.newFolder ? notes.newFolder : notes.inFolder, folder);
     default:
       return primaryAction === "apply" && dataFolderVolumeWarning(status)

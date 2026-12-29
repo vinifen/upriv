@@ -21,7 +21,6 @@ import type {
   DataFolderPlainKeptReason,
   DataFolderPlainKeptWarning,
   DataFolderSearchResult,
-  DataFolderPrivateRoot,
   DataFolderResolveResult,
   DataFolderResolveSource,
   DataFolderReturned,
@@ -62,11 +61,6 @@ function answerFields(record: Record<string, unknown>): {
     fileNotices: parseFileNotices(record.fileNotices),
     tooNew: parseTooNewFiles(record.tooNew),
   };
-}
-
-export function parseDataFolderPrivateRoot(value: unknown): DataFolderPrivateRoot | undefined {
-  if (value === "none" || value === "moved" || value === "left_behind") return value;
-  return undefined;
 }
 
 function isAppDistribution(value: unknown): value is AppDistribution {
@@ -157,13 +151,11 @@ export function parseDataFolderApplied(raw: unknown): DataFolderApplied {
   if (typeof record.rootPath !== "string" || !source) {
     throw new RpcError(INVALID_RESPONSE, "data_folder_apply: invalid result", raw);
   }
-  const privateRoot = parseDataFolderPrivateRoot(record.privateRoot);
   return {
     rootPath: record.rootPath,
     source,
     switched: record.switched === true,
     firstAway: parseSkipped(record.firstAway),
-    ...(privateRoot ? { privateRoot } : {}),
     ended: parseEnded(record.ended),
   };
 }

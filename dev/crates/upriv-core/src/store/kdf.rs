@@ -181,6 +181,11 @@ impl<'a> NormalizedPassword<'a> {
     }
 }
 
+/// How many times longer NFC makes a UTF-8 text at most. Room for all of it
+/// from the start means the buffer never grows, which would leave a copy of
+/// the password's start in freed memory.
+const NFC_GROWTH_MAX: usize = 3;
+
 /// Normalize UTF-8 passwords to Unicode NFC so accented characters typed on
 /// macOS/iOS (NFD) and Linux/Windows (NFC) derive the exact same KEK.
 /// Non-UTF-8 byte slices pass through verbatim. Never trims whitespace.
@@ -188,7 +193,8 @@ pub(crate) fn normalize_password(password: &[u8]) -> NormalizedPassword<'_> {
     use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
     if let Ok(text) = std::str::from_utf8(password) {
         if !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
-            let normalized: String = text.nfc().collect();
+            let mut normalized = String::with_capacity(text.len() * NFC_GROWTH_MAX);
+            normalized.extend(text.nfc());
             return NormalizedPassword::Owned(Zeroizing::new(normalized.into_bytes()));
         }
     }
@@ -495,6 +501,19 @@ mod tests {
         let salt = [7u8; SALT_LEN];
         let err = derive_kek(b"", &salt, FAST).unwrap_err();
         assert!(matches!(err, UprivError::WrongPassword));
+    }
+
+    /// The first of these grows as much as NFC makes a text grow.
+    #[test]
+    fn a_normalized_password_fits_the_room_made_for_it() {
+        for (text, normalized_len) in [("\u{1D160}", 12), ("\u{FB2C}", 6), ("e\u{0301}", 2)] {
+            let password = text.repeat(40);
+            let NormalizedPassword::Owned(bytes) = normalize_password(password.as_bytes()) else {
+                panic!("{text:?} is not in NFC");
+            };
+            assert_eq!(bytes.len(), normalized_len * 40);
+            assert_eq!(bytes.capacity(), password.len() * NFC_GROWTH_MAX);
+        }
     }
 
     #[test]

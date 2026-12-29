@@ -52,5 +52,5 @@ The app home holds the data folder list (`.upriv-data-folders.toml`), every devi
 ### RPC naming convention
 
 - **Settings payload** (`app_settings_get` result / nested `settings` on save): **snake_case** nested keys (`ui`, `logging`, `app`, `unlocked_folders`, `backups`).
-- **Data folder command params** (`data_folder_resolve`, `data_folder_list`, `data_folder_apply`, `data_folder_search`): **camelCase** (`explicitPath`, `adoptPrivateRoot`).
+- **Data folder command params** (`data_folder_resolve`, `data_folder_list`, `data_folder_apply`, `data_folder_search`): **camelCase** (`explicitPath`).
 - **`app_settings_save` envelope:** `{ "settings": { … }, "lists": { … } }`. The folder lists inside `settings` are not read: `lists` carries what changed in them (`AppListChanges`), and core applies that to the file it reads again.

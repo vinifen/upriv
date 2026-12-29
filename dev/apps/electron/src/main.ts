@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor } from "electron";
@@ -39,6 +40,8 @@ import {
 import { createDefaultTerminalHost, openOsPathInTerminal } from "./openInTerminal";
 import { cleanSearchLists, terminalEnv } from "./childEnv";
 import { keepMemoryOutOfCrashDumps } from "./coreDumps";
+import { withSocketTmpdir } from "./instanceLock";
+import { fontFolders, holdsFont, ownFontConfig } from "./systemFonts";
 import { systemOpener } from "./systemOpener";
 import { thirdPartyNoticesPath } from "./thirdPartyNotices";
 import {
@@ -56,6 +59,10 @@ import {
 } from "./mediaStream";
 
 if (process.platform === "linux") cleanSearchLists(process.env);
+// Before the app is ready, when Chromium reads the system's fonts.
+if (process.platform === "linux" && app.isPackaged && !holdsFont(fontFolders(os.homedir()))) {
+  process.env.FONTCONFIG_FILE ??= ownFontConfig(process.resourcesPath);
+}
 
 // Both before the app is ready: the scheme audio and video play from, and no
 // media keys or system media surface (MPRIS, the Windows media overlay).
@@ -675,7 +682,10 @@ async function handleInvoke(
     const title =
       typeof params?.title === "string" && params.title.trim() ? params.title.trim() : undefined;
     const options: Electron.OpenDialogOptions = {
-      properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
+      properties:
+        params?.originals === true
+          ? ["openDirectory", "showHiddenFiles", "noResolveAliases", "dontAddToRecent"]
+          : ["openDirectory", "createDirectory", "dontAddToRecent"],
       ...(title ? { title } : {}),
       ...(defaultPath ? { defaultPath } : {}),
     };
@@ -693,7 +703,12 @@ async function handleInvoke(
       typeof params?.title === "string" && params.title.trim() ? params.title.trim() : undefined;
     const filters = parseOpenDialogFilters(params?.filters);
     const options: Electron.OpenDialogOptions = {
-      properties: ["openFile", "dontAddToRecent"],
+      properties: [
+        "openFile",
+        "dontAddToRecent",
+        ...(params?.multiple === true ? (["multiSelections"] as const) : []),
+        ...(params?.originals === true ? (["showHiddenFiles", "noResolveAliases"] as const) : []),
+      ],
       ...(title ? { title } : {}),
       ...(filters ? { filters } : {}),
     };
@@ -703,7 +718,7 @@ async function handleInvoke(
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
-    return result.filePaths[0];
+    return params?.multiple === true ? result.filePaths : result.filePaths[0];
   }
 
   if (method === "reveal_in_file_manager") {
@@ -877,7 +892,7 @@ function canAccessFile(file: string, mode: number): boolean {
   }
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const gotSingleInstanceLock = withSocketTmpdir(process.env, () => app.requestSingleInstanceLock());
 // Single-instance is the concurrency guard for data folder mutations (setup / alias write).
 // A second process only focuses the existing window — it does not run another daemon setup.
 if (!gotSingleInstanceLock) {
@@ -899,8 +914,28 @@ function sendPower(payload: "suspend" | "resume"): void {
   }
 }
 
+/**
+ * The signals that end the process. Called once the app is ready: Electron
+ * puts its own handlers in after this file has run, theirs take the place of
+ * any set before, and they quit the normal way, which asks first.
+ */
+function handleSignals(): void {
+  // The system or a service manager ends the process: Close now. A Linux
+  // log-off sends both, one right after the other.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => void gracefulShutdown(0, true));
+  }
+  if (isDev) {
+    // Ctrl+C in the dev terminal quits the normal way.
+    process.on("SIGINT", () => {
+      if (!quitting) void gracefulShutdown(0);
+    });
+  }
+}
+
 app.whenReady().then(() => {
-  // First, before the session's own startup task: with no language, Chromium
+  handleSignals();
+  // Before the session's own startup task: with no language, Chromium
   // downloads no Hunspell dictionary from its servers (Linux and Windows).
   // `spellcheck: false` on the window does not stop that download.
   session.defaultSession.setSpellCheckerLanguages([]);
@@ -948,19 +983,6 @@ app.on("before-quit", (event) => {
     if (!mainWindow || mainWindow.isDestroyed()) await createWindow();
   });
 });
-
-// The system or a service manager ends the process: Close now. A Linux
-// log-off sends both, one right after the other.
-for (const signal of ["SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => void gracefulShutdown(0, true));
-}
-
-if (isDev) {
-  // Ctrl+C in the dev terminal quits the normal way.
-  process.on("SIGINT", () => {
-    if (!quitting) void gracefulShutdown(0);
-  });
-}
 
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) {

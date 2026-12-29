@@ -1,10 +1,16 @@
 import type { RefObject } from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, type TextInput, View } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii } from "@/theme/tokens";
+
+const FIELD_HEIGHT = 28;
+const CLEAR_SIZE = 22;
+/** A touch on the clear button counts in the field's height, never on the buttons above it. */
+const CLEAR_HIT_SLOP_Y = (FIELD_HEIGHT - CLEAR_SIZE) / 2;
 
 /** The explorer toolbar's button that opens and closes the search bar. */
 export function ExplorerSearchToggle({
@@ -57,7 +63,7 @@ export function ExplorerSearch({ inputRef, query, onQueryChange }: ExplorerSearc
   return (
     <View style={[styles.field, { backgroundColor: colors.surfaceContainerHighest }]}>
       <Icon name="search" size={12} color={colors.onSurfaceVariant} />
-      <TextInput
+      <AppTextInput
         ref={inputRef}
         value={query}
         onChangeText={onQueryChange}
@@ -76,6 +82,7 @@ export function ExplorerSearch({ inputRef, query, onQueryChange }: ExplorerSearc
           icon="close"
           size={11}
           tone="muted"
+          hitSlop={{ top: CLEAR_HIT_SLOP_Y, bottom: CLEAR_HIT_SLOP_Y, left: 8, right: 8 }}
           onPress={() => onQueryChange("")}
           style={styles.clear}
         />
@@ -96,7 +103,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     flexShrink: 0,
-    height: 28,
+    height: FIELD_HEIGHT,
     gap: 4,
     marginHorizontal: 4,
     marginBottom: 4,
@@ -104,5 +111,11 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
   },
   input: { flex: 1, minWidth: 0, paddingVertical: 0, fontSize: 12 },
-  clear: { width: 22, height: 22 },
+  clear: {
+    width: CLEAR_SIZE,
+    height: CLEAR_SIZE,
+    minWidth: CLEAR_SIZE,
+    minHeight: CLEAR_SIZE,
+    padding: 0,
+  },
 });

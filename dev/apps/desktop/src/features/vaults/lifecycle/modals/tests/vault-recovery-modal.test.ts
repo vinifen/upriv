@@ -52,13 +52,18 @@ describe("VaultRecoveryModal", () => {
     expect(onDelete).toHaveBeenCalledOnce();
   });
 
-  it("offers no keep and no delete for a close that did not finish", () => {
-    const { onAction } = show({});
-    expect(screen.getByText("recovery.hint")).toBeDefined();
+  it("asks for the new password of a pending change, with no keep and no delete", () => {
+    const { onAction } = show({ passwordChange: "pending" });
+    expect(screen.getByText("unlock.password_change_pending")).toBeDefined();
     expect(screen.queryByRole("button", { name: "recovery.keep_import" })).toBeNull();
     expect(screen.queryByRole("button", { name: "modal.delete_vault.title" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "action.continue" }));
     expect(onAction).toHaveBeenCalledWith({ kind: "resume_store" });
+  });
+
+  it("shows nothing when the unlock window is the way on", () => {
+    show({});
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("finishes a password change before it keeps an import", () => {

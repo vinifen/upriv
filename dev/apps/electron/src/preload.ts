@@ -15,6 +15,7 @@ export interface UprivDesktopApi {
     timeoutMs?: number,
   ): Promise<InvokeReply>;
   onEvent(callback: (name: string, payload: unknown) => void): () => void;
+  retainOriginals(paths: string[]): void;
   /**
    * Absolute path of an OS-dropped `File`.
    * Renderer passes a DOM `File`; typed as `object` because Electron main `tsconfig` has no DOM lib.
@@ -77,7 +78,42 @@ function activateLink(event: MouseEvent) {
 window.addEventListener("click", activateLink, true);
 window.addEventListener("auxclick", activateLink, true);
 
+// Only the native picker and a trusted OS drop in the overwrite window
+// can authorize an original. Text and URI lists alone cannot grant access.
+const originals = new Set<string>();
+let portal = "";
+let selection = 0;
+function approve(path: string) {
+  if (path) originals.add(/^(?:[A-Za-z]:|\\\\)/.test(path) ? path.replaceAll("\\", "/") : path);
+}
+window.addEventListener(
+  "drop",
+  (event) => {
+    if (
+      !event.isTrusted ||
+      !event.dataTransfer ||
+      !event
+        .composedPath()
+        .some((node) => node instanceof HTMLElement && node.hasAttribute("data-overwrite-drop"))
+    )
+      return;
+    const transfer = event.dataTransfer;
+    for (const file of Array.from(transfer.files)) approve(webUtils.getPathForFile(file));
+    portal = (
+      transfer.getData("application/vnd.portal.filetransfer") ||
+      transfer.getData("application/vnd.portal.files")
+    ).trim();
+  },
+  true,
+);
+
 const api: UprivDesktopApi = {
+  retainOriginals(paths: string[]) {
+    const keep = new Set(paths);
+    for (const path of originals) if (!keep.has(path)) originals.delete(path);
+    selection++;
+    portal = "";
+  },
   onVaultLink(callback) {
     listeners.add(callback);
     return () => {
@@ -85,12 +121,33 @@ const api: UprivDesktopApi = {
     };
   },
   async invoke(method, params, timeoutMs) {
-    return (await ipcRenderer.invoke(
+    if (method === "external_overwrite") {
+      const paths = params?.paths;
+      if (
+        !Array.isArray(paths) ||
+        !paths.every((path) => typeof path === "string" && originals.has(path))
+      ) {
+        return { ok: false, error: "overwrite_unselected: not a chosen original" };
+      }
+    }
+    const current = selection;
+    const result = (await ipcRenderer.invoke(
       "upriv-invoke",
       method,
       params ?? {},
       timeoutMs,
     )) as InvokeReply;
+    if (
+      current === selection &&
+      (method === "pick_file" || method === "pick_directory") &&
+      params?.originals === true &&
+      result.ok
+    ) {
+      for (const path of Array.isArray(result.value) ? result.value : [result.value]) {
+        if (typeof path === "string") approve(path);
+      }
+    }
+    return result;
   },
   onEvent(callback) {
     const listener = (_event: Electron.IpcRendererEvent, name: string, payload: unknown) => {
@@ -101,10 +158,9 @@ const api: UprivDesktopApi = {
   },
   getPathForFile(file) {
     try {
-      const path = webUtils
-        .getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0])
-        ?.trim();
-      return path || undefined;
+      return (
+        webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]) || undefined
+      );
     } catch {
       return undefined;
     }
@@ -115,8 +171,14 @@ const api: UprivDesktopApi = {
   statDroppedPaths(paths) {
     return ipcRenderer.invoke("upriv-stat-dropped", paths);
   },
-  retrievePortalDrop(key) {
-    return ipcRenderer.invoke("upriv-retrieve-portal-drop", key);
+  async retrievePortalDrop(key) {
+    const current = selection;
+    const paths: string[] = await ipcRenderer.invoke("upriv-retrieve-portal-drop", key);
+    if (current === selection && key && portal === key) {
+      paths.forEach(approve);
+      portal = "";
+    }
+    return paths;
   },
   reportWork(report) {
     ipcRenderer.send("upriv-work", report);

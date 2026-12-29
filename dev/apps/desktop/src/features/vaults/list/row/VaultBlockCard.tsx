@@ -1,8 +1,9 @@
+import { Icon } from "@/components/icons";
 import { ElapsedTime, rowMenuEvents } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   vaultDisplayLetters,
-  vaultLastAccessedLabel,
+  vaultRowWhen,
   vaultRowButtonTwoStep,
   vaultRowClickLabelKey,
   vaultRowPresentation,
@@ -100,6 +101,7 @@ export function VaultBlockCard({
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const dragHeld = controls.dragBlocked;
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
+  const when = vaultRowWhen(vault, locale, t);
 
   const activateCard = () => {
     if (isReorderActive || isDragging || click === null) return;
@@ -181,8 +183,14 @@ export function VaultBlockCard({
               startedAt={vaultRowWorkClock(work)}
               layout="inline"
               fallback={
-                <p className="min-w-0 flex-1 text-[11px] leading-snug text-on-surface-variant sm:text-xs">
-                  {t("vault.last_accessed", { when: vaultLastAccessedLabel(vault, locale) })}
+                <p
+                  className="min-w-0 flex-1 text-[11px] leading-snug text-on-surface-variant sm:text-xs"
+                  title={when.label}
+                >
+                  {when.unexpected ? (
+                    <Icon name="warning" size={12} className="mr-1 inline-block align-[-2px]" />
+                  ) : null}
+                  {when.text}
                 </p>
               }
             />

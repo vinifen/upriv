@@ -15,13 +15,12 @@
 //! - `upriv-blobs-update`: the pass after an open that brings every blob in
 //!   line with the vault: its key copy the header's, its size rounded or not.
 //! - `upriv-pack`: zip and `.7z` import, vault and backup export. One at a time.
-//! - `upriv-data-folder`: the zip of the whole data folder, and a phone's copy
-//!   of its private data folder. Work it refuses on the other lanes answers at
-//!   once instead of waiting behind the copy.
-//! - `upriv-import`: the file manager's imports and deletes, and the look at
-//!   what an import chose. Many threads: each file waits on one until the
-//!   group it goes into the vault with is on the disk, while the core streams
-//!   only a few files at a time.
+//! - `upriv-data-folder`: the zip of the whole data folder. Work it refuses on
+//!   the other lanes answers at once instead of waiting behind the copy.
+//! - `upriv-import`: the file manager's imports and deletes, Overwrite files,
+//!   and the look at what an import chose. Many threads: each file waits on one
+//!   until the group it goes into the vault with is on the disk, while the core
+//!   streams only a few files at a time.
 //! - `upriv-folder`: the calls that reach a folder of a list (a row's status,
 //!   an unlocked folder's attach, the backup folders). Several threads, so the
 //!   rows of a list check side by side; a folder that stopped answering holds
@@ -82,7 +81,11 @@ impl Drop for WireLine {
 ///
 /// Easy to spot / change: bump this constant (or delete the guard below) if a
 /// real command ever needs a bigger single-line payload.
-const MAX_REQUEST_LINE_BYTES: usize = 8 << 20; // 8 MiB (vault_fs_write + base64)
+///
+/// The largest one is a `vault_fs_write`: its text in base64, and 1 MiB for the
+/// rest of the line.
+const MAX_REQUEST_LINE_BYTES: usize =
+    (upriv_core::VAULT_FS_TEXT_MAX_BYTES as usize).div_ceil(3) * 4 + (1 << 20);
 
 enum HeavyJob {
     Request {
@@ -345,8 +348,8 @@ fn run() -> io::Result<()> {
                     }
                     continue;
                 }
-                if is_heavy_method(&method, &params) {
-                    let lane = heavy_lane(&method, &params).expect("heavy method has a lane");
+                if is_heavy_method(&method) {
+                    let lane = heavy_lane(&method).expect("heavy method has a lane");
                     let job = HeavyJob::Request { id, method, params };
                     let taken = match lane {
                         HeavyLane::Argon2 => argon2_tx.send(job).is_ok(),

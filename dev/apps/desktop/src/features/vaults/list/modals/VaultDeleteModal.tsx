@@ -42,13 +42,13 @@ export function VaultDeleteModal({ vault, ...props }: VaultDeleteModalProps) {
 }
 
 /**
- * What a delete removes, how (the vault's Overwriting mode wears In use), the
- * vault ID to type, and the outside-backups switch, disabled with a line while
- * the vault keeps no backups outside the data folder. A delete waiting its
- * turn says so, with Cancel. While it runs, its step, bar, and elapsed time
- * take their place: it goes on when the window closes, and Delete now in More
- * options ends it early. One that did not finish offers Continue, in the mode
- * it began with.
+ * What a delete removes, how (the vault's Overwriting mode wears In use), and
+ * the outside-backups switch, disabled with a line while the vault keeps no
+ * backups outside the data folder. The vault ID to type sits with the buttons,
+ * in sight however low the screen. A delete waiting its turn says so, with
+ * Cancel. While it runs, its step, bar, and elapsed time take their place: it
+ * goes on when the window closes, and Delete now in More options ends it early.
+ * One that did not finish offers Continue, in the mode it began with.
  */
 function VaultDeleteWindow({
   vault,
@@ -94,13 +94,36 @@ function VaultDeleteWindow({
       </Button>
     </div>
   ) : (
-    <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" size="md" onClick={onClose}>
-        {t("action.cancel")}
-      </Button>
-      <Button variant="danger" size="md" disabled={!canSubmit} onClick={submit}>
-        {t(unfinished ? "action.continue_delete" : "modal.delete_vault.submit")}
-      </Button>
+    <div className="space-y-4">
+      {unfinished ? null : (
+        <div className="space-y-2">
+          <label htmlFor={confirmId} className="block text-sm text-on-surface-variant">
+            {t("modal.delete_vault.confirm")}
+          </label>
+          <p className="font-mono text-xs text-on-surface-variant/80">{vault.id}</p>
+          <input
+            id={confirmId}
+            type="text"
+            value={confirm}
+            onChange={(event) => setConfirm(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") submit();
+            }}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={hold !== null}
+            className={settingsControlClass}
+          />
+        </div>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" size="md" onClick={onClose}>
+          {t("action.cancel")}
+        </Button>
+        <Button variant="danger" size="md" disabled={!canSubmit} onClick={submit}>
+          {t(unfinished ? "action.continue_delete" : "modal.delete_vault.submit")}
+        </Button>
+      </div>
     </div>
   );
 
@@ -167,25 +190,6 @@ function VaultDeleteWindow({
                 : "modal.delete_vault.outside_backups_none",
             )}
           />
-          <div className="space-y-2">
-            <label htmlFor={confirmId} className="block text-sm text-on-surface-variant">
-              {t("modal.delete_vault.confirm")}
-            </label>
-            <p className="font-mono text-xs text-on-surface-variant/80">{vault.id}</p>
-            <input
-              id={confirmId}
-              type="text"
-              value={confirm}
-              onChange={(event) => setConfirm(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") submit();
-              }}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={hold !== null}
-              className={settingsControlClass}
-            />
-          </div>
         </div>
       )}
     </Modal>

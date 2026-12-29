@@ -33,7 +33,6 @@ export const CORE_RPC_TIMEOUT_MS = {
   [CORE_RPC_COMMANDS.DATA_FOLDER_LIST]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.DATA_FOLDER_SIZE]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.QUARANTINED_FILE_LIST]: OPERATION_LIMIT_MS,
-  /** A phone's copy of its private data folder is a job: see `dataFolderApplyTimeoutMs`. */
   [CORE_RPC_COMMANDS.DATA_FOLDER_APPLY]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.DATA_FOLDER_SEARCH]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED]: OPERATION_LIMIT_MS,
@@ -80,6 +79,7 @@ export const CORE_RPC_TIMEOUT_MS = {
   [CORE_RPC_COMMANDS.VAULT_IMPORT_OS_PATH]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.VAULT_IMPORT_INTO]: NO_DEADLINE_MS,
   [CORE_RPC_COMMANDS.IMPORT_ROOM]: OPERATION_LIMIT_MS,
+  [CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE]: NO_DEADLINE_MS,
   /** A `.zip` is read at once. A `.7z` and a folder are jobs: see `vaultImportProbeTimeoutMs`. */
   [CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_LIST]: OPERATION_LIMIT_MS,
@@ -149,11 +149,6 @@ export function vaultImportProbeTimeoutMs(params: {
   return params.kind === "zip"
     ? CORE_RPC_TIMEOUT_MS[CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE]
     : NO_DEADLINE_MS;
-}
-
-/** An apply that copies a phone's private data folder into the one it opens is a job. */
-export function dataFolderApplyTimeoutMs(params: { adoptPrivateRoot?: boolean }): number {
-  return params.adoptPrivateRoot ? NO_DEADLINE_MS : OPERATION_LIMIT_MS;
 }
 
 /**

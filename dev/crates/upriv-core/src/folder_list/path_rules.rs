@@ -191,16 +191,24 @@ fn windows_parts(path: &str) -> Option<Parts> {
 /// or a folder inside one, `…/tree/<tree id>/document/<volume>:<path>`,
 /// compared on the decoded volume and path of the folder it names. A
 /// document address and the tree address picked at the same folder are the
-/// same folder.
+/// same folder. Documents given as a storage of its own (`home:`, as Android
+/// 9 does) is the folder of the phone's storage it is.
 fn tree_parts(path: &str) -> Option<Parts> {
     let (authority, id) = folder_id(path)?;
     let (volume, inside) = id.split_once(':').unwrap_or((&id, ""));
     if authority.is_empty() || volume.is_empty() {
         return None;
     }
+    let mut segments = split(inside, &['/'], false);
+    let volume = if volume == "home" {
+        segments.insert(0, "Documents".to_owned());
+        "primary"
+    } else {
+        volume
+    };
     Some(Parts {
         root: format!("{authority}/{volume}"),
-        segments: split(inside, &['/'], false),
+        segments,
     })
 }
 

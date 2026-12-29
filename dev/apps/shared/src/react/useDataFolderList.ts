@@ -4,6 +4,7 @@ import {
   dataFolderFixedFolders,
   dataFolderGate,
   firstHere,
+  isAway,
   isEmptyListChanges,
   landedFolderShown,
   listChanges,
@@ -62,6 +63,8 @@ export interface DataFolderListDraft {
   selectSession: (choice: Choice<DataFolderChoice>) => void;
   /** The choice whose data folder is in use; `null` while there is none. */
   inUse: Choice<DataFolderChoice> | null;
+  /** The choice whose data folder is open once the primary action ran. */
+  leads: Choice<DataFolderChoice> | null;
   /** The folder Default names here, which no row may repeat: the list marks what Apply waits for. */
   fixedHere: string[];
   /**
@@ -132,7 +135,7 @@ export function useDataFolderList({
   const [loadError, setLoadError] = useState<unknown>(null);
   const [draft, setDraft] = useState<DeviceGroups<DataFolderChoice>>(EMPTY);
   const [moveOnly, setMoveOnly] = useState(false);
-  const [pending, setPending] = useState<Choice<DataFolderChoice> | null>(null);
+  const [picked, setPicked] = useState<Choice<DataFolderChoice> | null>(null);
   const [loadRound, setLoadRound] = useState(0);
   const loadTicketRef = useRef(0);
   const activeRef = useRef(active);
@@ -141,7 +144,7 @@ export function useDataFolderList({
 
   useEffect(() => {
     setMoveOnly(false);
-    setPending(null);
+    setPicked(null);
     const ticket = ++loadTicketRef.current;
     if (!active) {
       setView(null);
@@ -181,9 +184,6 @@ export function useDataFolderList({
   );
   const { statuses, retry } = useFolderStatuses(keys, check, active && view !== null);
 
-  const first = pending ?? firstHere(draft, hereId, DATA_FOLDER_LIST) ?? "default";
-  const firstPath = rowPathOf(draft, hereId, first);
-  const firstStatus = statuses.get(firstPath ?? DEFAULT_KEY) ?? null;
   const inUse = view?.inUse ?? null;
   /** The list holds `choice` as saved: the same row with the same path, or Default. */
   const asSaved = (choice: Choice<DataFolderChoice>) => {
@@ -195,12 +195,22 @@ export function useDataFolderList({
   // As core's apply decides it: the one in use stays while the change keeps
   // it in the list and leaves the first place alone.
   const keepsInUse = inUse === null || asSaved(inUse);
-  const sameFirst = first === firstHere(saved, hereId, DATA_FOLDER_LIST) && asSaved(first);
+  const listFirst = firstHere(draft, hereId, DATA_FOLDER_LIST) ?? "default";
+  const sameFirst = listFirst === firstHere(saved, hereId, DATA_FOLDER_LIST) && asSaved(listFirst);
   const keepCurrent = moveOnly && !opening && keepsInUse && !sameFirst && inUse !== null;
+  const listSwitches =
+    opening || !keepsInUse || (!keepCurrent && !sameFirst && listFirst !== inUse);
+  // Picking the one in use says something only where the list leaves it.
+  const pending = picked === inUse && !listSwitches ? null : picked;
+  const first = pending ?? listFirst;
+  const firstPath = rowPathOf(draft, hereId, first);
+  const firstStatus = statuses.get(firstPath ?? DEFAULT_KEY) ?? null;
   const switching =
     view !== null &&
     view.explicit === null &&
-    (pending !== null || opening || !keepsInUse || (!keepCurrent && !sameFirst && first !== inUse));
+    (opening || (pending === null ? listSwitches : pending !== inUse || !keepsInUse));
+  const mayWait = pending === null && !opening && inUse !== null && keepsInUse && asSaved(first);
+  const waitsForFirst = mayWait && firstStatus !== null && isAway(firstStatus.state);
   const changes = useMemo(() => listChanges(saved, draft, DATA_FOLDER_LIST), [draft, saved]);
   const system = here?.system ?? null;
   const defaultFolder = view?.defaultFolder ?? null;
@@ -224,7 +234,8 @@ export function useDataFolderList({
       typeof first === "number" &&
       hereId !== null &&
       draft[hereId]?.start_over?.includes(first) === true,
-    mayWait: pending === null && !opening && inUse !== null && keepsInUse && asSaved(first),
+    mayWait,
+    phoneDefault: system === "android" && first === "default",
     primaryAction,
   });
   const dirty = pending !== null || !isEmptyListChanges(changes);
@@ -233,7 +244,7 @@ export function useDataFolderList({
     (rowNumber: number | null) => {
       if (!activeRef.current) return;
       setMoveOnly(false);
-      setPending(null);
+      setPicked(null);
       if (rowNumber === null) {
         retry();
         return;
@@ -264,20 +275,21 @@ export function useDataFolderList({
     draft,
     setDraft: (groups, edit) => {
       if (edit !== "name") setMoveOnly(edit === "order");
-      if (edit === undefined) setPending(null);
+      if (edit === undefined) setPicked(null);
       setDraft(groups);
     },
     pending,
     sessionOnly: keepCurrent || view?.sessionOnly === true,
     openChoice: pending ?? (keepCurrent ? inUse : null),
-    selectSession: (choice) => setPending(!opening && choice === inUse ? null : choice),
+    selectSession: setPicked,
     reset: useCallback(() => {
       setMoveOnly(false);
-      setPending(null);
+      setPicked(null);
       setDraft(view?.groups ?? EMPTY);
     }, [view]),
     first,
     inUse,
+    leads: switching && !waitsForFirst ? first : inUse,
     fixedHere,
     landsAt,
     rowStatus: (path) => statuses.get(path.trim()) ?? null,

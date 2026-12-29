@@ -8,12 +8,7 @@ import type {
   LogService,
   DataFolderService,
 } from "@upriv/shared";
-import {
-  isSafContentUri,
-  keepVaultSettingsOf,
-  newJobId,
-  normalizeAppSettings,
-} from "@upriv/shared";
+import { isSafContentUri, keepVaultSettingsOf, normalizeAppSettings } from "@upriv/shared";
 import {
   rpcDeviceRename,
   rpcFolderPathPreview,
@@ -65,7 +60,7 @@ import {
   unmountDataFolder,
   withDataFolderChoice,
 } from "./phoneDataFolder";
-import { pickDataFolder } from "./pickDataFolder";
+import { pickPhoneFolder } from "./pickPhoneFolder";
 import { dataFolderAddress } from "./documentsGrant";
 import {
   mountSafRoot,
@@ -204,8 +199,7 @@ function createNativeDataFolderService(): DataFolderService {
       } else unmountDataFolder();
       let applied: Awaited<ReturnType<typeof rpcDataFolderApply>>;
       try {
-        // A data folder kept in the private app folder moves into the one chosen.
-        applied = await rpcDataFolderApply({ ...request, job: request.job ?? newJobId() });
+        applied = await rpcDataFolderApply(request);
       } catch (error) {
         restoreDataFolder(previous);
         throw error;
@@ -258,7 +252,7 @@ function createNativeDataFolderService(): DataFolderService {
     },
 
     async pickFolder(defaultPath) {
-      return pickDataFolder(defaultPath);
+      return pickPhoneFolder(defaultPath);
     },
   };
 }

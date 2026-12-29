@@ -31,6 +31,7 @@ import { Button, JobProgressBar, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { isAndroidDocumentsDefaultGrant } from "@/platform/native/documentsGrant";
+import { safHasDocuments } from "@/platform/native/safDataFolder";
 import { useTooNew, useDataFolderService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -476,7 +477,14 @@ export function DataFolderListSection({
   const defaultStatus =
     list.defaultStatus &&
     (list.defaultStatus.content !== null || list.defaultStatus.state !== "ok") ? (
-      <StatusLine line={dataFolderStatusLine(list.defaultStatus, t)} />
+      <StatusLine
+        line={
+          // Empty until Documents is confirmed, also when a data folder is there.
+          list.defaultStatus.content === "empty"
+            ? { tone: "ok", text: t("folder_list.data_folder.phone_default") }
+            : dataFolderStatusLine(list.defaultStatus, t)
+        }
+      />
     ) : null;
   // What the first folder still needs, inside its card under the status that
   // names the problem (desktop parity): Retry for a folder whose check
@@ -556,6 +564,7 @@ export function DataFolderListSection({
         sessionOnly={list.sessionOnly}
         pendingSession={list.pending}
         used={inUse}
+        leads={list.leads}
         confirmRemove={confirmRemove}
         pickFolder={pickFolder}
         pickedChoice={(picked) => (isAndroidDocumentsDefaultGrant(picked) ? "default" : null)}
@@ -566,7 +575,13 @@ export function DataFolderListSection({
       />
       {volumeWarning ? <Text style={typography.caption}>{t(volumeWarning)}</Text> : null}
       {list.first === "default" && list.defaultStatus?.content === "empty" ? (
-        <Text style={typography.caption}>{t("modal.data_folder.android_documents_note")}</Text>
+        <Text style={typography.caption}>
+          {t(
+            safHasDocuments()
+              ? "modal.data_folder.android_documents_note"
+              : "modal.data_folder.android_documents_missing_note",
+          )}
+        </Text>
       ) : null}
       <DeleteNowModal
         open={confirmDeleteNow && deleteNowOffered}

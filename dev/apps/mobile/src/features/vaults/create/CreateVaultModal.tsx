@@ -107,6 +107,7 @@ export function CreateVaultModal({
     lists: wizardLists,
     initialDraft,
     initialStep,
+    focusOpensKeyboard: true,
     onCreate: (result, passwords) => {
       onCreate(result, passwords);
       importPathRef.current = "";

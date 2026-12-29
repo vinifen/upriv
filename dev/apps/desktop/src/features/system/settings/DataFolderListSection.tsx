@@ -615,6 +615,7 @@ export function DataFolderListSection({
         sessionOnly={list.sessionOnly}
         pendingSession={list.pending}
         used={inUse}
+        leads={list.leads}
         rowInUse={rowInUse}
         rowEditBlocked={rowEditBlocked}
         confirmRemove={confirmRemove}

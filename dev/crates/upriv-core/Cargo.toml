@@ -27,6 +27,8 @@ chacha20poly1305 = "=0.10.1"
 # Here only to turn on `zeroize`, which aes-siv leaves off: the CMAC chaining
 # value of the index's AES-SIV is wiped on drop.
 cmac = { version = "=0.7.2", features = ["zeroize"] }
+# Reads the text KDE compresses in its previews (`mount/thumbnails.rs`).
+flate2 = "=1.1.9"
 hkdf = "=0.13.0"
 # The device ID, the clipboard's mark, and the logical hash are HMAC-SHA256.
 # `zeroize`, which hkdf leaves off: the block an HMAC buffers and the tag it

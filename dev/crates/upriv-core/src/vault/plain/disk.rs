@@ -44,6 +44,20 @@ impl DiskStamp {
     pub fn undated(&self) -> bool {
         self.modified == 0
     }
+
+    /// A stamp no scan finds, under this name or another: the copy is read
+    /// again.
+    pub fn unread(self) -> Self {
+        Self {
+            modified: i128::MIN,
+            changed: i128::MIN,
+            ..self
+        }
+    }
+
+    pub fn is_unread(&self) -> bool {
+        self.changed == i128::MIN
+    }
 }
 
 /// One scanned entry.
@@ -318,10 +332,40 @@ pub(super) fn opened_matches(scanned: &DiskStamp, opened: &DiskStamp, bridge: bo
     }
 }
 
-/// The same file with the same bytes, moved or not. A rename changes only
-/// the change time.
-pub(super) fn same_file(a: &DiskStamp, b: &DiskStamp) -> bool {
-    a.len == b.len && a.modified == b.modified && a.inode == b.inode
+/// Take the file at `path` out of its name while it still has the stamp
+/// `expected`, to a name only the close reads, and return that name with the
+/// file's stamp there. `None` when the file is gone or is another one, and an
+/// error when its folder, or a program that holds it open, refuses the rename:
+/// the file is then as it was, under its name.
+///
+/// The size and the write date say it is the same file after the rename,
+/// which changes the change time everywhere, and the file number on FAT32 and
+/// exFAT.
+///
+/// Unflushed: the file goes next, and until then the vault holds what it had.
+pub(super) fn set_aside(
+    path: &Path,
+    expected: &DiskStamp,
+) -> io::Result<Option<(PathBuf, DiskStamp)>> {
+    let Some(dir) = path.parent() else {
+        return Ok(None);
+    };
+    if stamp_at(path)? != Some(Seen::File(*expected)) {
+        return Ok(None);
+    }
+    let aside = temp_path(dir);
+    host_fs::rename_unflushed(path, &aside)?;
+    match stamp_at(&aside) {
+        Ok(Some(Seen::File(moved)))
+            if moved.len == expected.len && moved.modified == expected.modified =>
+        {
+            Ok(Some((aside, moved)))
+        }
+        _ => {
+            let _ = host_fs::rename_unflushed(&aside, path);
+            Ok(None)
+        }
+    }
 }
 
 /// True when no other name points at the open file, so overwriting it cannot
@@ -477,11 +521,13 @@ fn restrict_to_owner(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// True when the folder holds nothing but the names in `allowed`.
-pub(super) fn holds_only(path: &Path, allowed: &[&str]) -> io::Result<bool> {
-    for entry in host_fs::read_dir(path)? {
-        let name = entry?.file_name();
-        if !name.to_str().is_some_and(|name| allowed.contains(&name)) {
+/// True when the folder holds nothing but files the sync was still writing,
+/// under their temporary names, or nothing at all.
+pub(super) fn holds_only_temps(folder: &Path) -> io::Result<bool> {
+    for entry in host_fs::read_dir(folder)? {
+        let entry = entry?;
+        let temp = entry.file_name().to_str().is_some_and(is_temp_name);
+        if !temp || !entry.file_type()?.host_is_file() {
             return Ok(false);
         }
     }
@@ -611,8 +657,12 @@ mod tests {
         let Some(Seen::File(before)) = stamp_at(&path).unwrap() else {
             panic!("file");
         };
-        std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&path, b"two").unwrap();
+        // Later than FAT32, which keeps every other second, tells apart.
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(9))
+            .unwrap();
+        drop(file);
         let Some(Seen::File(after)) = stamp_at(&path).unwrap() else {
             panic!("file");
         };

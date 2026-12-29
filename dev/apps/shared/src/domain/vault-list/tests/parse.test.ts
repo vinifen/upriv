@@ -46,6 +46,15 @@ describe("parseVaultListItemWire", () => {
     expect(row({ session: "recovery" }).importUnfinished).toBe(false);
   });
 
+  it("reads a closed vault that was not locked the last time", () => {
+    const row = (fields: Record<string, unknown>) =>
+      parseVaultListItemWire({ id: "notes", displayName: "Notes", order: 1, ...fields });
+    const ended = row({ session: null, uncleanClose: true });
+    expect(ended.session).toBeNull();
+    expect(ended.uncleanClose).toBe(true);
+    expect(row({ session: null }).uncleanClose).toBe(false);
+  });
+
   it("reads the mode a started delete goes on with, one it does not know as keys", () => {
     const row = (fields: Record<string, unknown>) =>
       parseVaultListItemWire({ id: "notes", displayName: "Notes", ...fields });

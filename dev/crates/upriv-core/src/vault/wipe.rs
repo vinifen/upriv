@@ -22,6 +22,7 @@ use rand::RngCore;
 
 use crate::error::{Result, UprivError};
 use crate::paths::{open_nofollow, NofollowMode};
+use crate::store::log_store_event;
 
 /// Bytes overwritten between flushes to disk. One flush at the end of a large
 /// file would hold a stop for minutes.
@@ -75,13 +76,22 @@ impl PreviousCopies {
         }
     }
 
-    /// Write `bytes` to `path` atomically, as one write of a save. In
-    /// [`Self::Erase`] the file it replaces comes back for [`Self::settle`].
+    /// Write `bytes` to `path`, a header or index file, atomically, as one
+    /// write of a save. In [`Self::Erase`] the file it replaces comes back for
+    /// [`Self::settle`]. What has the file's place and is no file (a folder, a
+    /// link, a special file) is not Upriv's to replace: it goes aside as
+    /// `<name>.corrupt.<stamp>`, and nothing deletes it.
     pub(crate) fn write(
         self,
         path: &Path,
         bytes: &[u8],
     ) -> std::result::Result<Vec<crate::paths::Replaced>, crate::paths::AtomicWriteError> {
+        if crate::paths::move_intruder_aside(path) {
+            let store_dir = path.parent().and_then(Path::parent).unwrap_or(path);
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let fields = [("file", name.as_ref())];
+            log_store_event(store_dir, "store_intruder_renamed", &fields);
+        }
         match self {
             Self::Keep => {
                 crate::paths::write_bytes_atomic_reporting(path, bytes).map(|()| Vec::new())
@@ -239,17 +249,8 @@ fn log_copy_kept(store_dir: &Path, count: usize) {
     if count == 0 {
         return;
     }
-    let id = store_dir
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
     let count = count.to_string();
-    crate::logging::log_event(
-        crate::logging::LogLevel::Warn,
-        "vault_copy_kept",
-        &[("id", id), ("count", count.as_str())],
-    );
+    log_store_event(store_dir, "vault_copy_kept", &[("count", count.as_str())]);
 }
 
 /// Depth-first overwrite of a file or directory. Refuses to follow symlinks.
@@ -323,15 +324,24 @@ impl Overwrite for fs::File {
     }
 }
 
-/// Write random bytes over the first `len` bytes, flushing every
-/// [`OVERWRITE_SYNC_BYTES`] and at the end. Once `watch` is halted the rest of
-/// the file is left as it is.
+/// [`overwrite_ranges`] of the first `len` bytes.
 pub(crate) fn overwrite_contents(
     file: &mut impl Overwrite,
     len: u64,
     watch: &impl OverwriteWatch,
 ) -> io::Result<()> {
-    overwrite_ranges(file, &[(0, len)], watch, true)
+    overwrite_ranges(file, &[(0, len)], watch)
+}
+
+/// Write random bytes over each `(offset, len)` of `ranges`, flushing every
+/// [`OVERWRITE_SYNC_BYTES`] and at the end. Once `watch` is halted the rest of
+/// the file is left as it is.
+pub(crate) fn overwrite_ranges(
+    file: &mut impl Overwrite,
+    ranges: &[(u64, u64)],
+    watch: &impl OverwriteWatch,
+) -> io::Result<()> {
+    write_over(file, ranges, watch, true)
 }
 
 /// Write random bytes over each `(offset, len)` of `ranges` without the flush
@@ -343,12 +353,12 @@ pub(crate) fn overwrite_contents_unflushed(
     ranges: &[(u64, u64)],
     watch: &impl OverwriteWatch,
 ) -> io::Result<()> {
-    overwrite_ranges(file, ranges, watch, false)
+    write_over(file, ranges, watch, false)
 }
 
 /// Every range in one go, so a file with many ranges is flushed once at the
 /// end, not once per range.
-fn overwrite_ranges(
+fn write_over(
     file: &mut impl Overwrite,
     ranges: &[(u64, u64)],
     watch: &impl OverwriteWatch,

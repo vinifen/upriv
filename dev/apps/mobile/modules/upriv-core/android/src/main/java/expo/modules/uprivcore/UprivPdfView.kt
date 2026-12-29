@@ -39,6 +39,9 @@ private const val CHANNEL = "uprivPdf"
 private const val READ_METHOD = "vault_fs_read_range"
 /** Same cap as core's `VAULT_FS_MAX_INLINE_BYTES`; the page asks for 1 MiB at most. */
 private const val MAX_READ_BYTES = 4 * 1024 * 1024
+/** The oldest Chromium that runs the page and pdf.js's worker (`target` of `pdf-viewer/vite.config.mjs`). */
+private const val MIN_CHROMIUM = 119
+private val CHROMIUM_IN_USER_AGENT = Regex("Chrome/(\\d+)")
 
 /** The link schemes a PDF may open, as `markdownLinkHref` allows them. */
 private val LINK_SCHEMES = setOf("http", "https", "mailto")
@@ -75,7 +78,8 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
       .setDomain(ASSET_HOST)
       .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
       .build()
-  private var webView: WebView? = WebView(context)
+  /** `null` once destroyed, and on a phone whose WebView is off or missing, where building one throws. */
+  private var webView: WebView? = runCatching { WebView(context) }.getOrNull()
   private var reply: JavaScriptReplyProxy? = null
   private var loaded = false
 
@@ -85,7 +89,10 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
   private data class Source(val vaultId: String, val path: String)
 
   init {
-    val web = requireNotNull(webView)
+    webView?.let(::setUp)
+  }
+
+  private fun setUp(web: WebView) {
     web.setBackgroundColor(Color.TRANSPARENT)
     web.settings.apply {
       javaScriptEnabled = true
@@ -109,11 +116,15 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
 
   /** Loads the page once every prop is set. */
   fun load() {
-    val web = webView ?: return
     if (loaded || vaultId.isEmpty() || path.isEmpty() || options.isEmpty()) return
     loaded = true
+    val web = webView
+    if (web == null) {
+      onFailed(mapOf("kind" to "missing", "code" to ""))
+      return
+    }
     source = Source(vaultId, path)
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+    if (tooOld(web) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
       onFailed(mapOf("kind" to "unsupported", "code" to ""))
       return
     }
@@ -121,6 +132,12 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
       if (isMainFrame && origin == Uri.parse(ASSET_ORIGIN)) received(message.data, proxy)
     }
     web.loadUrl(PAGE_URL)
+  }
+
+  /** An older WebView loads the page and never runs its script, and says nothing about it. */
+  private fun tooOld(web: WebView): Boolean {
+    val version = CHROMIUM_IN_USER_AGENT.find(web.settings.userAgentString)?.groupValues?.get(1)
+    return (version?.toIntOrNull() ?: MIN_CHROMIUM) < MIN_CHROMIUM
   }
 
   fun goToPage(page: Int) = post(JSONObject().put("type", "goToPage").put("page", page))
@@ -182,7 +199,7 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
     scope.launch {
       val raw =
         runCatching {
-          withContext(CoreLanes.laneFor(READ_METHOD, params)) { invoke(READ_METHOD, params) }
+          withContext(CoreLanes.dispatcher(READ_METHOD)) { invoke(READ_METHOD, params) }
         }.getOrNull()
       val answer = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
       val bytes = answer?.takeIf { it.optBoolean("ok") }?.optJSONObject("result")?.optString("contentB64")

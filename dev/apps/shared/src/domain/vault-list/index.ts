@@ -72,6 +72,7 @@ export {
   vaultExportToast,
 } from "./export";
 export { touchVaultLastAccessed, vaultLastAccessedLabel } from "./lastAccessed";
+export { vaultRowWhen, type VaultRowWhen } from "./rowWhen";
 export { filterVisibleVaults } from "./visibility";
 export {
   applyPendingCreateGroupEffect,

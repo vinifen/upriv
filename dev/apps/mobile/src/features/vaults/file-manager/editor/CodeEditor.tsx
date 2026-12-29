@@ -13,13 +13,15 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInput,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type TextInputScrollEventData,
   type TextLayoutEventData,
 } from "react-native";
+import { getUprivCoreNative } from "upriv-core";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import {
   activeOutlineIndex,
   editorBlocks,
@@ -59,6 +61,8 @@ const NO_MATCHES: readonly IndexedMatch[] = [];
 export interface CodeEditorHandle {
   /** Scroll the row holding `offset` near the top, without focusing the input. */
   revealOffset: (offset: number) => void;
+  /** Put the cursor in the text, with the keyboard up. */
+  focus: () => void;
 }
 
 interface CodeEditorProps {
@@ -306,6 +310,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   useImperativeHandle(
     ref,
     () => ({
+      focus: () => inputRef.current?.focus(),
       revealOffset: (offset) => {
         scrollRef.current?.scrollTo({
           y: Math.max(0, offsetTop(offset) - REVEAL_MARGIN),
@@ -356,15 +361,21 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   );
 
   const input = (
-    <TextInput
+    <AppTextInput
       key={start.generation}
       ref={inputRef}
       onScroll={resetInnerScroll}
       onSelectionChange={(event) => {
         selectionRef.current = event.nativeEvent.selection;
       }}
-      onFocus={() => {
+      onFocus={(event) => {
         focusedRef.current = true;
+        // With no text, the input has nothing that carries `lineHeight`, and the
+        // lines typed would drift away from their numbers.
+        if (typedRef.current.length > 0) return;
+        void getUprivCoreNative()
+          ?.setEmptyFieldLineHeight(event.nativeEvent.target, EDITOR_LINE_HEIGHT)
+          .catch(() => undefined);
       }}
       onBlur={() => {
         focusedRef.current = false;
@@ -393,7 +404,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       ]}
     >
       {start.text}
-    </TextInput>
+    </AppTextInput>
   );
 
   return (

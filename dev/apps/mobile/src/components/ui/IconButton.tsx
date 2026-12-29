@@ -3,6 +3,7 @@ import {
   Pressable,
   StyleSheet,
   type GestureResponderEvent,
+  type Insets,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -20,6 +21,8 @@ interface IconButtonProps {
   size?: number;
   tone?: "default" | "muted" | "accent" | "danger";
   children?: ReactNode;
+  /** How far past its edges a touch still counts. A tight row sets less. */
+  hitSlop?: number | Insets;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -32,6 +35,7 @@ export function IconButton({
   size = 22,
   tone = "muted",
   children,
+  hitSlop = 8,
   style,
 }: IconButtonProps) {
   const { colors } = useTheme();
@@ -49,7 +53,7 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={disabled}
-      hitSlop={8}
+      hitSlop={hitSlop}
       onPress={onPress}
       style={({ pressed }) => [styles.base, { opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }, style]}
     >

@@ -292,15 +292,12 @@ export function vaultExportToast(
   written: VaultExportResult,
   tr: (key: I18nKey, params?: Record<string, string>) => string,
 ): { message: string; durationMs: number | null } {
+  const filename = vaultExportFilename(target.displayName, target.format);
   // A file already used the name: core saved this one with a number.
   const savedAs = vaultExportSavedAs(target.displayName, target.format, written.path);
   const saved = savedAs
-    ? tr("vault.export.success_numbered", {
-        filename: vaultExportFilename(target.displayName, target.format),
-        name: target.displayName,
-        saved: savedAs,
-      })
-    : tr("vault.export.success", { name: target.displayName });
+    ? tr("vault.export.success_numbered", { filename, name: target.displayName, saved: savedAs })
+    : tr("vault.export.success", { filename });
   if (written.unreadable.length === 0) return { message: saved, durationMs: null };
   const kept = tr("vault.export.kept_unreadable", {
     count: String(written.unreadable.length),

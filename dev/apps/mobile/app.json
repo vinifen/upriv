@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.upriv.mobile",
-      "versionCode": 1,
+      "versionCode": 10031,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0f172a",
@@ -32,9 +32,9 @@
       "expo-font",
       "expo-dev-client",
       "expo-document-picker",
-      "./plugins/withAndroidArchitectures.js",
+      "./plugins/withAndroidGradleProperties.js",
       "./plugins/withReleaseSigning.js",
-      "./plugins/withReleaseNoInternet.js",
+      "./plugins/withReleasePermissions.js",
       [
         "expo-splash-screen",
         {

@@ -106,17 +106,17 @@ describe("contentTreeFromFolderPick", () => {
 describe("contentTreeFromPickedFile", () => {
   it("keeps one document in the vault's top folder, with its size", () => {
     const tree = contentTreeFromPickedFile({
-      path: "/data/user/0/app/cache/DocumentPicker/note.pdf",
-      uri: "file:///data/user/0/app/cache/DocumentPicker/note.pdf",
+      path: "/data/user/0/app/cache/picked/note.pdf",
+      uri: "file:///data/user/0/app/cache/picked/note.pdf",
       fileName: "note.pdf",
       size: 2048,
     });
-    expect(tree.directoryUri).toBe("/data/user/0/app/cache/DocumentPicker/note.pdf");
+    expect(tree.directoryUri).toBe("/data/user/0/app/cache/picked/note.pdf");
     expect(tree.directories).toEqual([]);
     expect(tree.files).toEqual([
       {
         relativePath: "note.pdf",
-        uri: "file:///data/user/0/app/cache/DocumentPicker/note.pdf",
+        uri: "file:///data/user/0/app/cache/picked/note.pdf",
         size: 2048,
       },
     ]);
@@ -124,7 +124,7 @@ describe("contentTreeFromPickedFile", () => {
 
   it("keeps the name as picked, Upriv's own included, for core to number", () => {
     const tree = contentTreeFromPickedFile({
-      path: "/data/user/0/app/cache/DocumentPicker/seed.txt",
+      path: "/data/user/0/app/cache/picked/seed.txt",
       uri: "file:///cache/seed.txt",
       fileName: "upriv-seed.txt",
       size: 0,
@@ -191,7 +191,7 @@ describe("importContentTree", () => {
         expect(job).toBe(JOB);
         steps.push(`file:${at(parent, name)}:${uri}`);
         if (failAt === "file") throw new Error("file");
-        return `/${at(parent, portableName(name))}`;
+        return { path: `/${at(parent, portableName(name))}`, changed: false };
       },
       folderAnswers: async () => true,
       filling: () => undefined,
@@ -264,6 +264,20 @@ describe("importContentTree", () => {
     expect(created.renamed).toBe(2);
   });
 
+  it("counts the files that changed while they were read", async () => {
+    const base = io([]);
+    const busy: ContentTreeImportIo = {
+      ...base,
+      addFile: async (...call) => ({
+        ...(await base.addFile(...call)),
+        changed: call[2] === "b.txt",
+      }),
+    };
+    const created = await importContentTree(input, twoFiles, busy, JOB);
+    expect(created.changed).toBe(1);
+    expect(created.stopped).toBe(false);
+  });
+
   const twoFiles = fromPick({
     folderName: "Photos",
     files: [
@@ -285,7 +299,7 @@ describe("importContentTree", () => {
         const path = at(parent, name);
         steps.push(`file:${path}`);
         if (path === failing) throw error();
-        return `/${path}`;
+        return { path: `/${path}`, changed: false };
       },
     };
   }
@@ -451,7 +465,7 @@ describe("importContentTree", () => {
           held = false;
           throw unreadable();
         }
-        return `/${path}`;
+        return { path: `/${path}`, changed: false };
       },
     };
     const created = await importContentTree(input, twoFiles, once, JOB);

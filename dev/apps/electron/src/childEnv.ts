@@ -1,4 +1,5 @@
 import path from "node:path";
+import { ownFontConfig } from "./systemFonts";
 
 /**
  * Search lists, `:` separated, that AppRun extends with entries of its own:
@@ -80,19 +81,21 @@ function isNpmRunnerKey(key: string): boolean {
 
 /**
  * The environment of a terminal Upriv opens: Upriv's own, with the host's
- * TMPDIR, without what names the AppImage, Electron, or an npm dev launcher,
- * and with the search lists cleaned of everything inside `$APPDIR`. Windows
+ * TMPDIR, without what names the AppImage, Electron, Upriv's own font list, or
+ * an npm dev launcher, and with the search lists cleaned of everything inside `$APPDIR`. Windows
  * lists are `;` separated and stay as they are.
  */
 export function terminalEnv(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
+  resources: string | undefined = process.resourcesPath,
 ): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env };
   const tmpdir = hostTmpdir(env);
   if (tmpdir === undefined) delete out.TMPDIR;
   else out.TMPDIR = tmpdir;
   for (const key of APPIMAGE_KEYS) delete out[key];
+  if (resources && out.FONTCONFIG_FILE === ownFontConfig(resources)) delete out.FONTCONFIG_FILE;
   for (const key of Object.keys(out)) {
     if (key.startsWith("ELECTRON_") || isNpmRunnerKey(key)) delete out[key];
   }

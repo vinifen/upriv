@@ -47,6 +47,7 @@ import type {
   DataFolderReturned,
   VaultRenameResult,
   VaultSettingsConfig,
+  VaultBackupExported,
   VaultBackupListing,
   VaultBackupWritten,
   VaultDeleteOutcome,
@@ -58,6 +59,7 @@ import type {
   PreviewKind,
 } from "@upriv/shared";
 import {
+  parseOverwriteReport,
   CORE_RPC_COMMANDS,
   SHELL_ONLY_RPC_COMMANDS,
   importClassificationFromProbe,
@@ -80,6 +82,7 @@ import {
   NO_VAULT_LIST_CHANGES,
   parseOsFolderAnswer,
   parseUnlockedFolderInfo,
+  parseBackupExported,
   parseBackupWritten,
   parseBackupDeleteOutcome,
   parseVaultDeleteOutcome,
@@ -93,6 +96,7 @@ import {
   parseVaultGroupWire,
   parseVaultListItemWire,
   parseCreateEnding,
+  parseImportedFile,
   parseImportedInto,
   parseVaultCloseHurry,
   parseVaultCloseState,
@@ -121,6 +125,7 @@ import {
   type BlobsUpdate,
   type ChangeVaultPasswordInput,
   type CloseVaultOutcome,
+  type ImportedFile,
   type ImportedInto,
   type ImportIntoInput,
   type PasswordChangeFinishResult,
@@ -870,6 +875,14 @@ function requirePathRevision(raw: unknown, label: string): { path: string; revis
   return { path: record.path, revision: record.revision };
 }
 
+function requireImportedFile(raw: unknown, label: string): ImportedFile {
+  const file = parseImportedFile(raw);
+  if (!file) {
+    throw new RpcError(BRIDGE_ERROR_CODES.INVALID_RESPONSE, `${label}: expected a path`, raw);
+  }
+  return file;
+}
+
 function parseVaultResult(raw: unknown, label: string): VaultListItem {
   const record = requireRecord(raw, label);
   return parseVaultListItemWire(record.vault);
@@ -1221,8 +1234,8 @@ export async function rpcVaultFsImportOsFile(
   osPath: string,
   sourceFolder: string,
   job: string,
-): Promise<{ path: string; revision: number }> {
-  return requirePathRevision(
+): Promise<ImportedFile> {
+  return requireImportedFile(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_IMPORT_OS_FILE, {
       id,
       parentPath,
@@ -1566,22 +1579,10 @@ export async function rpcBackupExport(
   keys: readonly string[],
   destDir: string,
   job: string,
-): Promise<{ path: string; size: number }> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, {
-    id,
-    keys: [...keys],
-    destDir,
-    job,
-  });
-  const written = parsePathWriteResult(raw);
-  if (!written) {
-    throw new RpcError(
-      BRIDGE_ERROR_CODES.INVALID_RESPONSE,
-      "backup_export: expected path+size",
-      raw,
-    );
-  }
-  return written;
+): Promise<VaultBackupExported> {
+  return parseBackupExported(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, { id, keys: [...keys], destDir, job }),
+  );
 }
 
 export async function rpcDeviceRename(edit: import("@upriv/shared").DeviceEdit) {
@@ -1603,3 +1604,40 @@ export const rpcFolderSession: NonNullable<
 > = async (list, vault, set) =>
   (await desktopInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
     import("@upriv/shared").SessionPick | null;
+
+function original(label: string) {
+  return { path: /^(?:[A-Za-z]:|\\\\)/.test(label) ? label.replaceAll("\\", "/") : label, label };
+}
+
+export const overwriteService = {
+  retain(paths: string[]) {
+    window.upriv?.retainOriginals?.(paths);
+  },
+  async pick(folder: boolean) {
+    if (folder) {
+      const path = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.PICK_DIRECTORY, {
+        originals: true,
+      });
+      return typeof path === "string" ? [original(path)] : [];
+    }
+    const paths = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.PICK_FILE, {
+      multiple: true,
+      originals: true,
+    });
+    if (paths === null) return [];
+    if (
+      !Array.isArray(paths) ||
+      !paths.every((path: unknown): path is string => typeof path === "string")
+    )
+      throw new Error("Invalid file selection");
+    return paths.map(original);
+  },
+  async run(job: string, paths: string[], confirmation?: string) {
+    const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE, {
+      job,
+      paths,
+      confirmation,
+    });
+    return parseOverwriteReport(raw, paths.length);
+  },
+};

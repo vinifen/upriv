@@ -20,13 +20,16 @@ pub mod lockfile;
 pub mod logging;
 pub mod mount;
 
+pub mod overwrite;
 pub mod password;
 pub mod paths;
+mod renames;
 pub mod runtime_state;
 pub mod session;
 pub mod store;
 mod sys_memory;
 pub mod time;
+mod trace_cleanup;
 pub mod vault;
 mod volumes;
 #[cfg(windows)]
@@ -52,6 +55,8 @@ pub use error::{
     DataFolderDeleteRefusal, ImportBlockReason, ImportBlockedItem, Result, UprivError,
 };
 
+pub use trace_cleanup::{hurry_trace_cleanup, wait_for_trace_cleanup};
+
 pub use password::{
     generate_password, PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH,
     VAULT_PASSWORD_LENGTH,
@@ -64,7 +69,7 @@ pub use paths::{
     is_data_folder_marker, open_or_initialize_data_folder, resolve_data_folder,
     setup_default_data_folder_anchor, suggested_data_folder, validate_data_folder, AppDistribution,
     DataFolder, DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource, OpenedDataFolder,
-    ResolveDataFolder, ResolveDataFolderOptions, UprivDirRelocate, DATA_FOLDER_SETTINGS_REL,
+    ResolveDataFolder, ResolveDataFolderOptions, DATA_FOLDER_SETTINGS_REL,
 };
 pub use runtime_state::{sweep_stale_mount_leaves, vault_held_elsewhere};
 pub use session::{
@@ -74,7 +79,7 @@ pub use session::{
 };
 pub use store::{
     harden_process_memory, KdfCost, PasswordChangeState, VaultPlainFiles, VaultStorage,
-    VaultStorageMode, STORE_FORMAT_VERSION,
+    VaultStorageMode, STORE_FORMAT_VERSION, VAULT_FS_TEXT_MAX_BYTES,
 };
 pub use time::{utc_filename_stamp, utc_timestamp_iso_millis, utc_ymdhms};
 pub use vault::{
@@ -93,7 +98,7 @@ pub use vault::{
     fs_tree_revision, fs_truncate, fs_unclaimed_delete, fs_unclaimed_list, fs_unclaimed_put_back,
     fs_write_file, fs_write_from_reader, fs_write_range, hurry_close, hurry_partials, hurry_quit,
     import_into_vault, import_logical_files_zip_path, import_logical_os_path,
-    import_logical_seven_zip_path, import_room, import_store, ingest_import_reader,
+    import_logical_seven_zip_path, import_room, import_store, ingest_import_file,
     leave_lost_data_folder, list_backups, list_vaults, load_vault_persistence, move_backups,
     open_import_session, open_vault, open_vault_as_job, plain_held_answer, plain_leftover,
     plain_record_forget, plain_send, plain_status, plain_sync, plain_unsend, probe_import_folder,

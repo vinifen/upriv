@@ -6,7 +6,7 @@
 //! | What is lost | What the unlock answers | What the rebuild does |
 //! |---|---|---|
 //! | Both index files | `vault_index_unreadable` | The tree is built from the records and the backups. |
-//! | Both header files, or they are older than the blobs | `vault_header_unreadable` | The header is read back from the key copies; when an index opens with it, that is all. |
+//! | Both header files, damaged ones and ones older than the blobs too | `vault_header_unreadable` | The header is read back from the key copies; when an index opens with it, that is all. |
 //! | Both | `vault_header_unreadable` | The header first, then the tree. |
 //!
 //! - A pending password change settles first, as at an open
@@ -50,9 +50,9 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind};
 use crate::store::{
-    flush_index_parts, index_file_hash, index_logical_hash, key_copy_opens, newest_key_copy,
-    open_index_under, restore_header, save_header, Kek, Keyring, RebuildSources, StoreAnchor,
-    Unlock, VaultHeader, VaultIndex, VaultStorage,
+    count_unnamed, flush_index_parts, index_file_hash, index_logical_hash, open_index_under,
+    refuse_header_behind_files, restore_header, save_header, Kek, Keyring, RebuildSources,
+    StoreAnchor, Unlock, VaultHeader, VaultIndex, VaultStorage,
 };
 
 use super::backup::{copy_before_rebuild, BackupSkip, CopyBefore};
@@ -77,7 +77,8 @@ pub struct VaultRebuild {
     /// Files placed in the tree.
     pub files: u64,
     /// Blobs left for the next open to move to `unclaimed/` for review: one
-    /// nothing names, or whose path a newer file took.
+    /// nothing names, or whose path a newer file took, and a copy a sync tool
+    /// made beside one.
     pub unclaimed: u64,
     /// The copy of `store/` written before the tree step, by its file name.
     pub copy: Option<String>,
@@ -179,22 +180,18 @@ fn start(
             }
         },
         Ok(Unlock::IndexLost(lost)) => {
-            let newest = newest_key_copy(&store_dir, lost.header.content_identity)?;
-            match newest {
-                Some((generation, path)) if generation > lost.header.newest_generation() => {
-                    // The header is older than the files: a tree sealed under
-                    // it would shut the newer files out.
-                    if !key_copy_opens(&path, password)? {
-                        return Err(UprivError::PasswordOutdated);
-                    }
-                    from_key_copies(vault_dir, vault_id, password)
-                }
-                _ => Ok(Start::tree(
+            match refuse_header_behind_files(&store_dir, &lost, password) {
+                Ok(()) => Ok(Start::tree(
                     lost.header,
                     lost.keys,
                     lost.kek,
                     HeaderFrom::Disk,
                 )),
+                // A tree sealed under it would shut the newer files out.
+                Err(UprivError::VaultHeaderUnreadable) => {
+                    from_key_copies(vault_dir, vault_id, password)
+                }
+                Err(error) => Err(error),
             }
         }
         Err(UprivError::VaultHeaderUnreadable) => from_key_copies(vault_dir, vault_id, password),
@@ -364,7 +361,7 @@ fn tree_step(
         header_restored: tree.from == HeaderFrom::KeyCopies,
         tree_rebuilt: true,
         files: rebuilt.placed as u64,
-        unclaimed: (rebuilt.left + rebuilt.unnamed) as u64,
+        unclaimed: count_unnamed(&store_dir, &tree.keys, &rebuilt.index) as u64,
         copy,
         copy_skipped,
         storage_reset,
@@ -465,7 +462,9 @@ mod tests {
         open_store, VaultHeader, ARGON2_LANES, CHUNK_SIZE, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
         INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
     };
-    use crate::test_support::{backup_rows, data_folder_with, test_job_id, FAST_KDF, OTHER_KDF};
+    use crate::test_support::{
+        backup_rows, data_folder_with, listed_session, test_job_id, FAST_KDF, OTHER_KDF,
+    };
     use crate::vault::fs::fs_full_tree;
     use crate::vault::{
         change_vault_kdf, change_vault_password, close_vault, create_vault, fs_delete, fs_mkdir,
@@ -738,19 +737,12 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_lost_index_lists_as_recovery_until_it_is_rebuilt() {
-        let session = |root: &DataFolder| {
-            crate::vault::list_vaults(root)
-                .unwrap()
-                .into_iter()
-                .find(|item| item.id == "notes")
-                .unwrap()
-                .session
-        };
+    fn a_lost_index_lists_as_not_locked_normally_until_it_is_rebuilt() {
+        let session = |root: &DataFolder| listed_session(root, "notes");
         // Both index files torn.
         let (_tmp, root) = notes();
         lose_index(&root);
-        assert_eq!(session(&root), Some("recovery"));
+        assert_eq!(session(&root), Some("unclean_close"));
         rebuild_now(&root, PW).unwrap();
         assert_eq!(session(&root), None);
 
@@ -759,7 +751,7 @@ mode = "encrypted"
         let index = store(&root).join(INDEX_DIR_NAME);
         crate::host_fs::remove_file(index.join(INDEX_FILE_NAME)).unwrap();
         crate::host_fs::remove_file(index.join(INDEX_COPY_FILE_NAME)).unwrap();
-        assert_eq!(session(&root), Some("recovery"));
+        assert_eq!(session(&root), Some("unclean_close"));
         rebuild_now(&root, PW).unwrap();
         assert_eq!(session(&root), None);
     }
@@ -830,6 +822,34 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
     }
 
+    /// The count is what the next open lists: a copy a sync tool made beside
+    /// a blob is one of them, and so is a blob nothing names.
+    #[test]
+    fn the_blobs_left_for_review_are_the_ones_the_next_open_lists() {
+        let (_tmp, root) = notes_with_a_file();
+        let blob = blob_of(&root, "a.txt");
+        let bytes = crate::host_fs::read(&blob).unwrap();
+        let id = blob.file_stem().unwrap().to_str().unwrap().to_string();
+        crate::host_fs::write(blob.with_file_name(format!("{id} (1).blob")), &bytes).unwrap();
+        let stray = "ab000000-0000-4000-8000-000000000001.blob";
+        let shard = store(&root).join(DATA_DIR_NAME).join("ab");
+        crate::host_fs::create_dir_all(&shard).unwrap();
+        crate::host_fs::write(shard.join(stray), [7u8; 200]).unwrap();
+        // The same blob in a folder that is not its own.
+        let other = if id.starts_with("cd") { "ce" } else { "cd" };
+        let shard = store(&root).join(DATA_DIR_NAME).join(other);
+        crate::host_fs::create_dir_all(&shard).unwrap();
+        crate::host_fs::write(shard.join(format!("{id}.blob")), &bytes).unwrap();
+        lose_index(&root);
+
+        let rebuilt = rebuild_now(&root, PW).unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        let listed = fs_unclaimed_list(&root, "notes").unwrap();
+        assert!(listed.len() >= 2, "{listed:?}");
+        assert_eq!(rebuilt.unclaimed, listed.len() as u64);
+        close_vault(&root, "notes").unwrap();
+    }
+
     #[test]
     fn a_file_where_a_newer_file_stands_on_its_folder_is_unclaimed() {
         let (_tmp, root) = notes();
@@ -849,6 +869,35 @@ mode = "encrypted"
 
         assert_eq!(rebuild_now(&root, PW).unwrap().unclaimed, 1);
         reads(&root, PW, "/x", b"a file now");
+    }
+
+    #[test]
+    fn a_blob_in_another_folder_comes_back_and_is_not_counted_for_review() {
+        for beside_the_shards in [false, true] {
+            let (_tmp, root) = notes();
+            open_vault(&root, "notes", PW).unwrap();
+            fs_write_file(&root, "notes", "/a.txt", b"moved by another program").unwrap();
+            close_vault(&root, "notes").unwrap();
+            let blob = blob_of(&root, "a.txt");
+            let own = blob.parent().unwrap();
+            let other = if beside_the_shards {
+                own.parent().unwrap().to_path_buf()
+            } else {
+                own.with_file_name(if own.ends_with("00") { "01" } else { "00" })
+            };
+            crate::host_fs::create_dir_all(&other).unwrap();
+            crate::host_fs::rename_unflushed(&blob, other.join(blob.file_name().unwrap())).unwrap();
+            lose_index(&root);
+
+            assert_eq!(rebuild_now(&root, PW).unwrap().unclaimed, 0);
+            let opened = open_vault(&root, "notes", PW).unwrap();
+            assert_eq!(opened.blobs_returned, 1);
+            assert_eq!(
+                fs_read_file(&root, "notes", "/a.txt").unwrap(),
+                b"moved by another program"
+            );
+            close_vault(&root, "notes").unwrap();
+        }
     }
 
     /// Cut the records off the blob of the one-chunk file `path`, as a blob
@@ -1086,6 +1135,167 @@ mode = "encrypted"
         let header = crate::store::load_header(store(&root)).unwrap();
         assert_eq!(header.top.kdf.parallelism, ARGON2_LANES);
         reads(&root, PW, "/a.txt", b"kept");
+    }
+
+    /// Write `bytes` over the blob of `path` from `at` on.
+    fn overwrite_blob(blob: &Path, at: usize, bytes: &[u8]) {
+        let mut raw = crate::host_fs::read(blob).unwrap();
+        raw[at..at + bytes.len()].copy_from_slice(bytes);
+        crate::host_fs::write(blob, &raw).unwrap();
+    }
+
+    /// The same damage in both header files, as when a bit flips in RAM
+    /// before they are written: the password still opens the files, so the
+    /// header comes back from them.
+    #[test]
+    fn a_header_damaged_in_both_files_comes_back_with_the_password() {
+        type Damage = fn(&mut VaultHeader);
+        let damages: [(&str, Damage); 4] = [
+            ("keys", |header| {
+                let keys = &mut header.top.wrapped_keys_b64;
+                let first = if keys.starts_with('A') { "B" } else { "A" };
+                keys.replace_range(..1, first);
+            }),
+            ("salt", |header| {
+                let salt = &mut header.top.kdf.salt_b64;
+                let first = if salt.starts_with('A') { "B" } else { "A" };
+                salt.replace_range(..1, first);
+            }),
+            ("identity", |header| {
+                let damaged = header.content_identity.as_u128() ^ 1;
+                header.content_identity = uuid::Uuid::from_u128(damaged);
+            }),
+            ("generation", |header| header.top.generation ^= 1 << 9),
+        ];
+        let (_tmp, root) = notes_with_a_file();
+        for (what, damage) in damages {
+            let mut header = crate::store::load_header(store(&root)).unwrap();
+            damage(&mut header);
+            save_header(store(&root), &header).unwrap();
+            let written = crate::test_support::dir_bytes(&store(&root));
+            assert!(
+                matches!(
+                    open_vault(&root, "notes", b"wrong-password"),
+                    Err(UprivError::WrongPassword)
+                ),
+                "{what}"
+            );
+            assert!(
+                matches!(
+                    open_vault(&root, "notes", PW),
+                    Err(UprivError::VaultHeaderUnreadable)
+                ),
+                "{what}"
+            );
+            assert_eq!(crate::test_support::dir_bytes(&store(&root)), written);
+            let rebuilt = rebuild_now(&root, PW).unwrap();
+            assert!(rebuilt.header_restored && !rebuilt.tree_rebuilt, "{what}");
+            reads(&root, PW, "/a.txt", b"kept");
+        }
+    }
+
+    /// A blob of another vault in `data/` never gives this one its header.
+    #[test]
+    fn another_vault_s_password_brings_back_no_header() {
+        let (_tmp, root) = notes_with_a_file();
+        create_vault(&root, sample_config("other", "Other"), NEXT, FAST_KDF).unwrap();
+        open_vault(&root, "other", NEXT).unwrap();
+        fs_write_file(&root, "other", "/b.txt", b"another").unwrap();
+        close_vault(&root, "other").unwrap();
+        let other = root.vault_dir("other").unwrap().join("store/data");
+        crate::test_support::copy_dir(&other, &store(&root).join("data"));
+        assert!(matches!(
+            open_vault(&root, "notes", NEXT),
+            Err(UprivError::WrongPassword)
+        ));
+        assert!(matches!(
+            rebuild_now(&root, NEXT),
+            Err(UprivError::WrongPassword)
+        ));
+        reads(&root, PW, "/a.txt", b"kept");
+    }
+
+    /// The header says the store's number: a key copy with another, or with
+    /// a generation its own keys refuse, is damaged. It neither reads as a
+    /// newer vault nor stands in the way of the rebuild.
+    #[test]
+    fn a_damaged_key_copy_never_holds_a_rebuild_up() {
+        for (at, bytes) in [(4, 3u32.to_le_bytes()), (68, (1u32 << 20).to_le_bytes())] {
+            let (_tmp, root) = notes_with_a_file();
+            overwrite_blob(&blob_of(&root, "a.txt"), at, &bytes);
+            assert!(matches!(
+                open_vault(&root, "notes", b"wrong-password"),
+                Err(UprivError::WrongPassword)
+            ));
+            lose_index(&root);
+            assert!(matches!(
+                open_vault(&root, "notes", PW),
+                Err(UprivError::VaultIndexUnreadable { .. })
+            ));
+            assert!(rebuild_now(&root, PW).unwrap().tree_rebuilt);
+            reads(&root, PW, "/a.txt", b"kept");
+        }
+    }
+
+    /// With both header files lost, most of the key copies say whose store it
+    /// is.
+    #[test]
+    fn a_lost_header_goes_by_the_number_of_most_key_copies() {
+        let (_tmp, root) = notes();
+        open_vault(&root, "notes", PW).unwrap();
+        for name in ["/a.txt", "/b.txt", "/c.txt"] {
+            fs_write_file(&root, "notes", name, b"kept").unwrap();
+        }
+        close_vault(&root, "notes").unwrap();
+        let blobs = crate::store::list_blobs(&store(&root)).unwrap();
+        lose_header(&root);
+        for (blob, _) in &blobs[blobs.len() / 2 - 1..] {
+            overwrite_blob(blob, 4, &2u32.to_le_bytes());
+        }
+        let written = crate::test_support::dir_bytes(&store(&root));
+        assert!(matches!(
+            rebuild_now(&root, PW),
+            Err(UprivError::FileTooNew {
+                file: crate::config::tolerant::FileKind::Blob,
+                format_version: 2
+            })
+        ));
+        assert_eq!(crate::test_support::dir_bytes(&store(&root)), written);
+        for (blob, _) in &blobs[blobs.len() / 2..] {
+            overwrite_blob(blob, 4, &1u32.to_le_bytes());
+        }
+        assert!(rebuild_now(&root, PW).unwrap().header_restored);
+        for name in ["/a.txt", "/b.txt", "/c.txt"] {
+            reads(&root, PW, name, b"kept");
+        }
+    }
+
+    /// The pass after a change was cut off, so the files still hold the
+    /// earlier keyring: its password is an earlier one, told by one derive
+    /// more than the header's own.
+    #[test]
+    fn the_password_of_key_copies_behind_the_header_is_an_earlier_one() {
+        let (_tmp, root) = notes_with_a_file();
+        let blob = blob_of(&root, "a.txt");
+        let earlier = crate::host_fs::read(&blob).unwrap()[..KEY_COPY_LEN as usize].to_vec();
+        change_vault_password(&root, "notes", PW, NEXT, false, &test_job_id()).unwrap();
+        open_vault(&root, "notes", NEXT).unwrap();
+        close_vault(&root, "notes").unwrap();
+        for (blob, _) in crate::store::list_blobs(&store(&root)).unwrap() {
+            // All but the file id.
+            overwrite_blob(&blob, 40, &earlier[40..]);
+        }
+        let derives = crate::store::derive_count();
+        assert!(matches!(
+            open_vault(&root, "notes", PW),
+            Err(UprivError::PasswordOutdated)
+        ));
+        assert_eq!(crate::store::derive_count() - derives, 2);
+        assert!(matches!(
+            open_vault(&root, "notes", b"wrong-password"),
+            Err(UprivError::WrongPassword)
+        ));
+        reads(&root, NEXT, "/a.txt", b"kept");
     }
 
     #[test]

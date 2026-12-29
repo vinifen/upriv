@@ -5,6 +5,7 @@ const native = vi.hoisted(() => ({
   current: null as null | {
     mountSafRoot?: (uri: string) => void;
     checkTree?: (uri: string) => void;
+    safHasDocuments?: () => boolean;
   },
 }));
 
@@ -12,13 +13,30 @@ vi.mock("upriv-core", () => ({
   getUprivCoreNative: () => native.current,
 }));
 
-import { checkTree, isSafTreeUri, mountSafRoot, toSafRpcError } from "../safDataFolder";
+import {
+  checkTree,
+  isSafTreeUri,
+  mountSafRoot,
+  safHasDocuments,
+  toSafRpcError,
+} from "../safDataFolder";
 
 describe("isSafTreeUri", () => {
   it("accepts content URIs and rejects filesystem paths", () => {
     expect(isSafTreeUri("content://tree/primary")).toBe(true);
     expect(isSafTreeUri("  content://tree/primary")).toBe(true);
     expect(isSafTreeUri("/storage/emulated/0")).toBe(false);
+  });
+});
+
+describe("safHasDocuments", () => {
+  it("answers what the phone says, and yes where there is no phone to ask", () => {
+    native.current = { safHasDocuments: () => false };
+    expect(safHasDocuments()).toBe(false);
+    native.current = { safHasDocuments: () => true };
+    expect(safHasDocuments()).toBe(true);
+    native.current = null;
+    expect(safHasDocuments()).toBe(true);
   });
 });
 

@@ -12,12 +12,26 @@ const DOCUMENTS = "content://com.android.externalstorage.documents/tree/primary%
 const DOCUMENTS_UPRIV =
   "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv";
 
+/** Documents as Android 9 gives it: a storage of its own. */
+const HOME = "content://com.android.externalstorage.documents/tree/home%3A";
+const HOME_UPRIV = "content://com.android.externalstorage.documents/tree/home%3AUpriv";
+
 describe("Default's Documents grant", () => {
   it("is Documents itself, or the Upriv folder inside it", () => {
     expect(isAndroidSharedDocumentsRoot(DOCUMENTS)).toBe(true);
     expect(isAndroidDocumentsUprivFolder(DOCUMENTS_UPRIV)).toBe(true);
     expect(isAndroidDocumentsDefaultGrant(DOCUMENTS)).toBe(true);
     expect(isAndroidDocumentsDefaultGrant(DOCUMENTS_UPRIV)).toBe(true);
+  });
+
+  it("is Documents given as a storage of its own", () => {
+    expect(isAndroidSharedDocumentsRoot(HOME)).toBe(true);
+    expect(isAndroidDocumentsUprivFolder(HOME_UPRIV)).toBe(true);
+    expect(isAndroidDocumentsDefaultGrant(HOME)).toBe(true);
+    expect(isAndroidDocumentsDefaultGrant(HOME_UPRIV)).toBe(true);
+    expect(isAndroidDocumentsDefaultGrant(`${HOME}Work`)).toBe(false);
+    expect(dataFolderAddress(HOME)).toBe(`${HOME}/document/home%3AUpriv`);
+    expect(folderShownName(dataFolderAddress(HOME))).toBe("Documents/Upriv");
   });
 
   it("is no other folder", () => {

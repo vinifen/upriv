@@ -15,7 +15,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInput,
   View,
   type GestureResponderEvent,
   type ListRenderItem,
@@ -23,6 +23,7 @@ import {
   type NativeSyntheticEvent,
   type ViewStyle,
 } from "react-native";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import {
   dirtyPathsUnder,
   getParentPath,
@@ -38,7 +39,8 @@ import {
   formatBytes,
   LOGICAL_FILE_NAME_MAX_BYTES,
   isTreeStatusRow,
-  renameBasenameSelection,
+  newFileName,
+  renameSelection,
   searchResultRows,
   selectableRowPaths,
   sessionPathKind,
@@ -77,6 +79,7 @@ import type { FileManagerApi } from "../hooks/useVaultFileManager";
 import { measurePageRect, type PageRect } from "../lib/measurePageRect";
 import { ExplorerActions, TOOL_BUTTON_SIZE } from "./ExplorerActions";
 import { ExplorerSearch, ExplorerSearchToggle } from "./ExplorerSearch";
+import { useExplorerSearchFocus } from "./useExplorerSearchFocus";
 
 interface FileTreePanelProps {
   fm: FileManagerApi;
@@ -124,7 +127,7 @@ export function ExplorerToggle({ fm, showLabel }: { fm: FileManagerApi; showLabe
  */
 interface FileTreeRowActions {
   activate: (path: string, isFolder: boolean) => void;
-  commitRename: (path: string, name: string) => void;
+  commitRename: (path: string, name: string, thenWrite: boolean) => void;
   cancelRename: () => void;
   startRename: (path: string) => void;
   createFile: (parentPath: string) => void;
@@ -218,7 +221,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       }
       fmRef.current.openFile(path);
     },
-    commitRename: (path, name) => fmRef.current.commitRename(path, name),
+    commitRename: (path, name, thenWrite) => fmRef.current.commitRename(path, name, thenWrite),
     cancelRename: () => fmRef.current.dispatch({ type: "cancel_rename" }),
     startRename: (path) => fmRef.current.dispatch({ type: "start_rename", path }),
     createFile: (parentPath) => fmRef.current.createFile(parentPath),
@@ -263,13 +266,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     else fm.dispatch({ type: "toggle_folder", path });
   };
   const searchInputRef = useRef<TextInput>(null);
-  const { focusRef: searchFocusRef, focusTick: searchFocusTick } = fm.explorerSearch;
-  // Also on mount: the empty editor's Find files shows a hidden explorer with its bar open.
-  useEffect(() => {
-    if (!searchOpen || !searchFocusRef.current) return;
-    searchFocusRef.current = false;
-    searchInputRef.current?.focus();
-  }, [searchFocusRef, searchFocusTick, searchOpen]);
+  useExplorerSearchFocus(fm.explorerSearch, searchOpen, searchInputRef);
 
   // A new file is named in its own row, so it stays in the results whatever its name.
   const searchTree = useMemo(() => {
@@ -349,9 +346,9 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   );
   folderPathsRef.current = folderPaths;
 
-  // Android detaches rows scrolled out of the list, and a detached row does not
-  // answer `measure`. Its last rect would sit over a row now in that spot, so
-  // each refresh starts empty and only rows on screen count.
+  // Each refresh starts empty: a row that left the list keeps no rect over one
+  // now in its spot. Rows scrolled out of sight answer too, with a place outside
+  // the list, so `hitDropFolder` first asks whether the finger is over the list.
   const refreshDropRects = useCallback(() => {
     dropRectsRef.current.clear();
     dropViewsRef.current.forEach((view, key) => {
@@ -389,6 +386,8 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const hitDropFolder = useCallback((pageX: number, pageY: number): string | null => {
     const source = dragSourceRef.current;
     if (!source) return null;
+    const rootRect = dropRectsRef.current.get(ROOT_DROP_KEY);
+    if (!rootRect || !pointInHitRect(pageX, pageY, rootRect)) return null;
 
     const bestKey = smallestContainingKey(
       dropRectsRef.current.entries(),
@@ -397,14 +396,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       (key) => key === ROOT_DROP_KEY,
     );
 
-    let folder: string | null = null;
-    if (bestKey) {
-      folder = dropFolderForRow(bestKey, folderPathsRef.current);
-    } else {
-      const rootRect = dropRectsRef.current.get(ROOT_DROP_KEY);
-      if (rootRect && pointInHitRect(pageX, pageY, rootRect)) folder = ROOT_DROP_KEY;
-    }
-
+    const folder = bestKey ? dropFolderForRow(bestKey, folderPathsRef.current) : ROOT_DROP_KEY;
     if (!folder || isDescendantPath(source, folder)) return null;
     return folder;
   }, []);
@@ -496,7 +488,8 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const expanded = useMemo(() => new Set(workspace.expandedPaths), [workspace.expandedPaths]);
   const dirty = useMemo(() => new Set(workspace.dirtyPaths), [workspace.dirtyPaths]);
   const selected = useMemo(() => new Set(workspace.selectedPaths), [workspace.selectedPaths]);
-  const { renamingPath, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } = workspace;
+  const { renamingPath, namingNewFile, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } =
+    workspace;
   const { folderPresence, pendingImportPaths, processingImportPaths, osFolderAvailable } = fm;
   /** The rows a group can hold, in list order: select-all takes these. */
   const selectable = useMemo(
@@ -554,6 +547,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
             item.path,
           )}
           isRenaming={renamingPath === item.path}
+          isNewFile={namingNewFile && renamingPath === item.path}
           isDragging={dragSourcePath === item.path}
           inDropZone={inDropZone}
           dropZoneStart={inDropZone && item.path === dropTargetPath}
@@ -586,6 +580,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       expanded,
       fm.retryFolder,
       folderPresence,
+      namingNewFile,
       onDragStart,
       osFolderAvailable,
       pendingImportPaths,
@@ -709,6 +704,9 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
             scrollEventThrottle={16}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="none"
+            // A row Android takes out of the list as the keyboard shortens it would
+            // lose its focus, and its name would be saved half typed.
+            removeClippedSubviews={false}
             style={styles.list}
             contentContainerStyle={styles.listContent}
             ListEmptyComponent={
@@ -1085,6 +1083,8 @@ interface FileTreeRowProps {
   unsavedUnder: number;
   pathKind: ReturnType<typeof sessionPathKind>;
   isRenaming: boolean;
+  /** The row takes the first name of a file just created. */
+  isNewFile: boolean;
   isDragging: boolean;
   inDropZone: boolean;
   dropZoneStart: boolean;
@@ -1120,6 +1120,7 @@ const FileTreeRow = memo(function FileTreeRow({
   unsavedUnder,
   pathKind,
   isRenaming,
+  isNewFile,
   isDragging,
   inDropZone,
   dropZoneStart,
@@ -1143,16 +1144,14 @@ const FileTreeRow = memo(function FileTreeRow({
   const { t } = useTranslation();
   const { colors } = useTheme();
   const [renameValue, setRenameValue] = useState(name);
-  const [renameSelection, setRenameSelection] = useState<
-    { start: number; end: number } | undefined
-  >();
-  const renameError = isRenaming ? liveFileNameError(renameValue) : null;
+  const [selection, setSelection] = useState<{ start: number; end: number } | undefined>();
+  const typedName = isNewFile ? newFileName(renameValue) : renameValue;
+  const renameError = isRenaming ? liveFileNameError(typedName) : null;
   const parentForCreate = isFolder ? path : getParentPath(path);
   const onActivate = () => {
     if (isRenaming || actions.isDragging()) return;
     actions.activate(path, isFolder);
   };
-  const onCommitRename = (nextName: string) => actions.commitRename(path, nextName);
   const onCancelRename = actions.cancelRename;
 
   const setDropRef = useCallback(
@@ -1203,13 +1202,13 @@ const FileTreeRow = memo(function FileTreeRow({
   useEffect(() => {
     if (isRenaming) {
       setRenameValue(name);
-      setRenameSelection(renameBasenameSelection(name));
+      setSelection(renameSelection(name, isNewFile));
       clearLongPressTimer();
       armedRef.current = false;
     } else {
-      setRenameSelection(undefined);
+      setSelection(undefined);
     }
-  }, [isRenaming, name, clearLongPressTimer]);
+  }, [isNewFile, isRenaming, name, clearLongPressTimer]);
 
   const onTouchStart = (event: GestureResponderEvent) => {
     if (callbacksRef.current.isRenaming || actions.isDragging() || isPending || isQueueSlot) return;
@@ -1458,7 +1457,7 @@ const FileTreeRow = memo(function FileTreeRow({
         <Icon name={isFolder ? "folder" : "file"} size={14} color={iconColor} />
         {isRenaming ? (
           <View style={styles.renameWrap}>
-            <TextInput
+            <AppTextInput
               autoFocus
               value={renameValue}
               maxLength={LOGICAL_FILE_NAME_MAX_BYTES}
@@ -1466,20 +1465,22 @@ const FileTreeRow = memo(function FileTreeRow({
                 noteIdleActivity();
                 setRenameValue(text);
               }}
-              selection={renameSelection}
-              onSelectionChange={(event) => setRenameSelection(event.nativeEvent.selection)}
-              onFocus={() => setRenameSelection(renameBasenameSelection(renameValue || name))}
+              selection={selection}
+              onSelectionChange={(event) => setSelection(event.nativeEvent.selection)}
+              onFocus={() => setSelection(renameSelection(renameValue || name, isNewFile))}
               onBlur={() => {
-                if (liveFileNameError(renameValue)) {
+                if (renameError) {
                   onCancelRename();
                   return;
                 }
-                onCommitRename(renameValue);
+                actions.commitRename(path, typedName, false);
               }}
               onSubmitEditing={() => {
-                if (liveFileNameError(renameValue)) return;
-                onCommitRename(renameValue);
+                if (renameError) return;
+                actions.commitRename(path, typedName, isNewFile);
               }}
+              // The keyboard stays up for the text that comes next.
+              blurOnSubmit={!isNewFile}
               autoCorrect={false}
               spellCheck={false}
               onTouchStart={(event) => event.stopPropagation()}

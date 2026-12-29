@@ -33,12 +33,9 @@ function keep<T extends Kept>(key: string, build: () => T): T {
   return value;
 }
 
-/** Date and time in `locale`: medium date, short time, device time zone. */
-export function isoDateFormat(locale: string): Intl.DateTimeFormat {
-  return keep(
-    `iso-date\u0000${locale}`,
-    () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
-  );
+/** The name of a date's month in `locale`, abbreviated, in the device time zone. */
+export function monthFormat(locale: string): Intl.DateTimeFormat {
+  return keep(`month\u0000${locale}`, () => new Intl.DateTimeFormat(locale, { month: "short" }));
 }
 
 /**

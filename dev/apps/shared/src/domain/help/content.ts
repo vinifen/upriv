@@ -19,6 +19,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.overview.1",
     "modal.help.body.overview.2",
     "modal.help.body.overview.3",
+    "modal.help.body.overview.4",
   ],
   vault_list: [
     "modal.help.body.vault_list.1",
@@ -44,6 +45,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.data_folder.2",
     "modal.help.body.data_folder.3",
     "modal.help.body.data_folder.4",
+    "modal.help.body.data_folder.5",
   ],
   logs: ["modal.help.body.logs.1", "modal.help.body.logs.2"],
   security: [
@@ -53,6 +55,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.security.4",
     "modal.help.body.security.5",
     "modal.help.body.security.6",
+    "modal.help.body.security.7",
   ],
   recovery: ["modal.help.body.recovery.1", "modal.help.body.recovery.2"],
   licenses: ["modal.help.body.licenses.1"],

@@ -90,11 +90,11 @@ describe("folder lists on a phone", () => {
     const { rpcDataFolderApply } = await import("../rpc");
 
     await rpcDataFolderApply(request);
-    await rpcDataFolderApply({ ...request, open: "default", job: "job-1" });
+    await rpcDataFolderApply({ ...request, open: "default" });
     const sent = native.invoke.mock.calls.map(([method, params]) => [method, JSON.parse(params)]);
     expect(sent).toEqual([
       ["data_folder_apply", request],
-      ["data_folder_apply", { ...request, open: "default", adoptPrivateRoot: true, job: "job-1" }],
+      ["data_folder_apply", { ...request, open: "default" }],
     ]);
   });
 
@@ -299,7 +299,7 @@ describe("job rpc", () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({
         ok: true,
-        result: { path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10 },
+        result: { path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10, partsDamaged: 2 },
       }),
     );
     const { rpcBackupExport } = await import("../rpc");
@@ -310,7 +310,11 @@ describe("job rpc", () => {
         "/upriv-saf-tree/picked",
         "job-4",
       ),
-    ).resolves.toEqual({ path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10 });
+    ).resolves.toEqual({
+      path: "/upriv-saf-tree/picked/notes-backups.zip",
+      size: 10,
+      partsDamaged: 2,
+    });
     expect(native.invoke).toHaveBeenCalledWith(
       "backup_export",
       JSON.stringify({
@@ -348,12 +352,14 @@ describe("storage rpc", () => {
       switched: null,
       storageReset: "unsaved",
       importKept: false,
+      blobsReturned: 0,
       unlockedFolderConfirm: null,
     });
     await expect(rpcVaultOpen("notes", "pw", "job-2")).resolves.toEqual({
       switched: null,
       storageReset: null,
       importKept: false,
+      blobsReturned: 0,
       unlockedFolderConfirm: null,
     });
   });

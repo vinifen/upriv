@@ -34,11 +34,12 @@ use crate::folder_list::backup_dirs::zips_dirs;
 use crate::folder_list::{IdFile, SHARED_BACKUPS_CONTAINER};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata};
+use crate::lockfile::VaultLock;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
     DataFolder, DATA_FOLDER_README, ERASING_DIR_NAME, README_NAME, UPRIV_DIR_NAME, UPRIV_FOLDER,
 };
-use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
+use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
     any_backup_read_under, any_preparing_under, any_session_under, is_vault_closing_at,
     is_vault_open_at, vault_activity_blocks_root_switch, with_vault_dir_lock,
@@ -236,7 +237,8 @@ pub(crate) fn data_folder_name(root: &DataFolder) -> String {
     let stored = root
         .root()
         .to_str()
-        .and_then(|s| crate::paths::stored::stored_here(s).ok());
+        .map(|_| crate::host_fs::path_text(root.root()))
+        .and_then(|s| crate::paths::stored::stored_here(&s).ok());
     if stored
         .as_deref()
         .is_none_or(|s| matches!(s, "~" | "/media/~" | "/run/media/~"))
@@ -254,6 +256,8 @@ pub(crate) fn data_folder_name(root: &DataFolder) -> String {
 /// The whole-data-folder job guard plus one exclusive hold per vault folder.
 pub(crate) struct HeldDataFolder {
     _running: DataFolderJobGuard,
+    /// Each vault's own lock, against another app ([`hold_vault`]).
+    _locks: Vec<VaultLock>,
     pub(crate) vaults: Vec<PreparingGuard>,
 }
 
@@ -261,10 +265,10 @@ pub(crate) struct HeldDataFolder {
 pub(crate) struct HoldDataFolderOptions {
     pub(crate) kind: DataFolderJob,
     pub(crate) busy_error: fn() -> UprivError,
-    /// Check `vault_held_elsewhere` inside the registry lock and fail with
-    /// `busy_error`. Export enables this; delete leaves cross-process locks to
-    /// its per-vault lock check so it can name the blocking vault.
-    pub(crate) check_held_elsewhere: bool,
+    /// Hold every vault against another app too, and fail with `busy_error`
+    /// while one has a vault. Delete takes those locks itself, so it can name
+    /// the vault that blocks it.
+    pub(crate) hold_locks: bool,
     /// Refuse while any vault activity or backup read runs anywhere in this
     /// process (required for deleting the active data folder and for every
     /// data folder delete on Android).
@@ -277,7 +281,7 @@ fn hold_data_folder(root: &DataFolder, require_process_idle: bool) -> Result<Hel
         HoldDataFolderOptions {
             kind: DataFolderJob::Export,
             busy_error: || UprivError::DataFolderExportBusy,
-            check_held_elsewhere: true,
+            hold_locks: true,
             require_process_idle,
         },
     )
@@ -302,19 +306,21 @@ pub(crate) fn hold_data_folder_for(
             return Err((options.busy_error)());
         }
         let mut vaults = Vec::new();
+        let mut locks = Vec::new();
         for dir in vault_dirs(&vaults_dir)? {
-            // The core of an app that went away may still be closing it. A
-            // folder whose name is no vault id has no lock.
-            if options.check_held_elsewhere {
-                let id = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
-                if vault_held_elsewhere(root, id) {
-                    return Err((options.busy_error)());
-                }
-            }
             match PreparingGuard::enter_exclusive(&dir) {
                 Ok(hold) => vaults.push(hold),
                 Err(UprivError::VaultBusy) => return Err((options.busy_error)()),
                 Err(error) => return Err(error),
+            }
+            // The core of an app that went away may still be closing it. A
+            // folder whose name is no vault id has no lock.
+            let id = dir.file_name().and_then(|name| name.to_str());
+            let id = id.filter(|id| options.hold_locks && crate::paths::slug_id_is_valid(id));
+            match id.map(|id| hold_vault(root, id)) {
+                Some(Ok(lock)) => locks.extend(lock),
+                Some(Err(_)) => return Err((options.busy_error)()),
+                None => {}
             }
         }
         // An open that finished between the check and its hold is a session now.
@@ -323,6 +329,7 @@ pub(crate) fn hold_data_folder_for(
         }
         Ok(HeldDataFolder {
             _running: running,
+            _locks: locks,
             vaults,
         })
     })

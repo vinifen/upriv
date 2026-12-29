@@ -57,8 +57,8 @@ describe("mock vault fileSystem", () => {
 
   it("renames and remaps content paths", () => {
     const path = createVaultFile(VAULT, "/", "draft.md");
-    setVaultFileContent(VAULT, path!, "hello");
-    const renamed = renameVaultPath(VAULT, path!, "final.md");
+    setVaultFileContent(VAULT, path, "hello");
+    const renamed = renameVaultPath(VAULT, path, "final.md");
     expect(renamed).toBe("/final.md");
     expect(getVaultFileContent(VAULT, "/final.md")?.content).toBe("hello");
     expect(getVaultFileContent(VAULT, "/draft.md")).toBeNull();
@@ -68,21 +68,21 @@ describe("mock vault fileSystem", () => {
   it("moves files between folders and rejects collisions", () => {
     const folder = createVaultFolder(VAULT, "/", "Target");
     const file = createVaultFile(VAULT, "/", "move-me.md");
-    setVaultFileContent(VAULT, file!, "payload");
+    setVaultFileContent(VAULT, file, "payload");
 
-    const moved = moveVaultPath(VAULT, file!, folder!);
+    const moved = moveVaultPath(VAULT, file, folder);
     expect(moved).toBe("/Target/move-me.md");
     expect(getVaultFileContent(VAULT, moved!)?.content).toBe("payload");
 
     createVaultFile(VAULT, "/", "move-me.md");
-    expect(moveVaultPath(VAULT, "/move-me.md", folder!)).toBeNull();
+    expect(moveVaultPath(VAULT, "/move-me.md", folder)).toBeNull();
   });
 
   it("refuses to delete the root", () => {
     expect(deleteVaultPath(VAULT, "/")).toBe(false);
     const path = createVaultFile(VAULT, "/", "temp.md");
-    expect(deleteVaultPath(VAULT, path!)).toBe(true);
-    expect(getVaultFileContent(VAULT, path!)).toBeNull();
+    expect(deleteVaultPath(VAULT, path)).toBe(true);
+    expect(getVaultFileContent(VAULT, path)).toBeNull();
   });
 
   it("remaps durable file-manager snapshots when the vault id changes", () => {

@@ -72,6 +72,7 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     id: r.id.trim(),
     displayName: normalizeStoredName(r.displayName),
     session: parseSession(r.session),
+    uncleanClose: r.uncleanClose === true,
     storageMode: parseStorageMode(r.storageMode),
     order: typeof r.order === "number" ? r.order : 0,
     hidden: r.hidden === true,

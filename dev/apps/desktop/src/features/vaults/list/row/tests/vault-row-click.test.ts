@@ -131,6 +131,23 @@ afterEach(() => {
   cleanup();
 });
 
+describe("a vault that closed unexpectedly", () => {
+  it.each(["row", "block"] as const)("says so in the date's place in the %s", (variant) => {
+    const { article } = renderRow({}, variant, { ...VAULT, uncleanClose: true });
+    expect(article.textContent).toContain("vault.closed_unexpectedly");
+    expect(article.textContent).not.toContain(VAULT.lastAccessedWhen);
+    expect(screen.getByTitle("unlock.unclean_close vault.last_accessed")).toBeTruthy();
+  });
+
+  it.each(["row", "block"] as const)("shows only the date otherwise in the %s", (variant) => {
+    const { article } = renderRow({}, variant);
+    expect(article.textContent).toContain(VAULT.lastAccessedWhen);
+    expect(article.textContent).not.toContain("vault.last_accessed");
+    expect(screen.getByTitle("vault.last_accessed")).toBeTruthy();
+    expect(article.textContent).not.toContain("vault.closed_unexpectedly");
+  });
+});
+
 describe("row context menus", () => {
   it.each(["row", "block"] as const)("opens More on the vault %s without unlocking", (variant) => {
     const { article, handlers } = renderRow({}, variant);

@@ -35,6 +35,8 @@ use crate::config::{remap_grouped_vault_id, save_vault_config, taken_vault_ids};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
+use crate::renames::{rename_durable, RenameError};
+use crate::runtime_state::hold_vault;
 use crate::session::{
     ensure_data_folder_idle, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_registry_lock,
@@ -62,14 +64,6 @@ pub(super) fn recover_vault_dir(
     let dir_name = vault_dir.file_name()?.to_str()?.to_string();
     let saved = load_vault_persistence(vault_dir).ok().flatten();
     let written = written_id(&file, saved.as_ref());
-    // The core of an app that went away may still be closing it.
-    if [Some(dir_name.as_str()), written.as_deref()]
-        .into_iter()
-        .flatten()
-        .any(|id| crate::runtime_state::vault_held_elsewhere(root, id))
-    {
-        return None;
-    }
     if is_copy(
         root,
         vault_dir,
@@ -84,6 +78,14 @@ pub(super) fn recover_vault_dir(
         );
         return None;
     }
+    // The core of an app that went away may still be closing it. A folder
+    // whose name is no vault id has no lock.
+    let _held = [Some(dir_name.as_str()), written.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|id| slug_id_is_valid(id))
+        .map(|id| hold_vault(root, id).ok())
+        .collect::<Option<Vec<_>>>()?;
     let recovered = with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let (dir, id) = settle_folder(root, vault_dir, &dir_name)?;
@@ -202,10 +204,12 @@ fn settle_folder(root: &DataFolder, vault_dir: &Path, dir_name: &str) -> Result<
     let taken: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
     let id = display_name_to_vault_id(dir_name, &taken);
     let target = root.vault_dir(&id)?;
-    crate::host_fs::rename_no_replace(vault_dir, &target)?;
-    #[cfg(unix)]
-    let _ = crate::paths::sync_dir_durable(&root.vaults_dir());
-    Ok((target, id))
+    match rename_durable(vault_dir, &target) {
+        // The folder is whole under either name, and the next launch settles
+        // it again when a power cut brings the old one back.
+        Ok(()) | Err(RenameError::Unflushed(_)) => Ok((target, id)),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Write the config of the vault folder `dir` under `id`: the one it holds
@@ -309,9 +313,10 @@ fn follow_id(root: &DataFolder, dir: &Path, from: &str, to: &str) {
         persistence,
         remap_grouped_vault_id(root, from, to),
         super::rename::patch_last_opened(root, from, to).map(|_| ()),
-        crate::runtime_state::move_vault_records(root, from, to),
+        crate::runtime_state::move_vault_records(root, from, to).map(|_| ()),
         follow_backups(root, dir, from, to),
     ];
+    crate::folder_list::session::vault_renamed(root.root(), from, to);
     let failed = steps.iter().filter(|step| step.is_err()).count();
     log_event(
         LogLevel::Warn,

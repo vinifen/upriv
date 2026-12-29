@@ -32,7 +32,6 @@ import {
   createVaultImportPackage,
   dataFolderCanDeleteInUse,
   dataFolderCanExport,
-  errorOnPasswordField,
   importAnswer,
   importBlockedCopy,
   importQuestion,
@@ -48,6 +47,8 @@ import {
   vaultRebuiltToast,
   vaultRowJobWork,
   vaultStatusLabelKey,
+  windowFailure,
+  windowShowsFailure,
   VAULT_DELETE_HOLD_I18N_KEY,
   displayNameToGroupId,
   resolveVaultDisplayStatus,
@@ -60,7 +61,8 @@ import {
   filterVaultListRowsBySearch,
   shouldBumpDataFolderEpoch,
   isDataFolderGoneError,
-  switchMessage,
+  backupExportedToast,
+  backupSavedToast,
   shouldRecordVaultHidden,
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
@@ -120,7 +122,9 @@ import {
   type PasswordChangeTarget,
   type StorageChangeOutcome,
   type StorageChangeTarget,
+  useOverwrite,
 } from "@upriv/shared/react";
+import { overwriteService } from "@/lib/rpc";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useDaemonReady } from "@/lib/useDaemonReady";
 import { publishRunningWork, type RunningWorkItem } from "@/lib/runningWork";
@@ -177,6 +181,7 @@ export function useVaultListScreen() {
     toast: toastState,
     show: showToast,
     showError: baseShowError,
+    errorText,
     dismiss: dismissToast,
   } = useErrorToast();
   const showError = useCallback(
@@ -580,6 +585,7 @@ export function useVaultListScreen() {
   const securityService = useVaultSecurityService();
   const lifecycleService = useVaultLifecycleService();
   const jobs = useJobService();
+  const overwrite = useOverwrite(jobs, overwriteService, t, showToast);
   const [backupListRefresh, setBackupListRefresh] = useState(0);
   /**
    * What the imports of new vaults asked, each until its window is closed: a
@@ -605,9 +611,8 @@ export function useVaultListScreen() {
     {
       onSaved: (vaultId, saved) => {
         updateVaultOutsideBackups(vaultId, saved.outsideBackups);
-        const name = vaultName(vaultId);
-        const done = t("toast.backup_now_saved", { name });
-        showToast(saved.switched ? `${done} ${switchMessage(saved.switched, t, name)}` : done);
+        const toast = backupSavedToast(saved, vaultName(vaultId), t);
+        showToast(toast.message, toast.durationMs);
         setBackupListRefresh((token) => token + 1);
       },
       onFailed: (_vaultId, error) => showError(error, "toast.backup_now_failed"),
@@ -678,6 +683,7 @@ export function useVaultListScreen() {
   const kdfEnded = (target: KdfChangeTarget, result: KdfChangeResult | null) => {
     setKdfOutcome({ ...target, error: null, seq: ++changeSeqRef.current });
     changeEnded(target.vaultId, "kdf", kdfChangeToast(result, vaultName(target.vaultId), t));
+    reloadVaults();
   };
   const kdfChange = useKdfChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
@@ -689,6 +695,7 @@ export function useVaultListScreen() {
       if (!settingsShows(target.vaultId, "kdf")) {
         showError(error, "error.settings_save_failed", { lower: true });
       }
+      reloadVaults();
     },
     onCancelled: (target) => kdfEnded(target, null),
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
@@ -700,6 +707,7 @@ export function useVaultListScreen() {
   ) => {
     setStorageOutcome({ ...target, error: null, seq: ++changeSeqRef.current });
     changeEnded(target.vaultId, "storage", t(key, { name: vaultName(target.vaultId) }));
+    reloadVaults();
   };
   const storageChange = useStorageChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
@@ -711,38 +719,39 @@ export function useVaultListScreen() {
       if (!settingsShows(target.vaultId, "storage")) {
         showError(error, "error.settings_save_failed");
       }
+      reloadVaults();
     },
     onCancelled: (target) => storageEnded(target, "toast.storage_change_stopped"),
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
   /** The vault whose Import into vault window is open. */
   const [importIntoVaultId, setImportIntoVaultId] = useState<string | null>(null);
-  /** Why core refused the password that window sent, until it is edited. */
-  const [importIntoPasswordError, setImportIntoPasswordError] = useState<string | null>(null);
   /** An import into a vault the walk refused, until its window is closed. */
   const [refusedImportInto, setRefusedImportInto] = useState<ImportBlockedReport | null>(null);
   /** Runs that import again without the refused items. It holds the password, so it is no state. */
   const importIntoLeaveOutRef = useRef<(() => boolean) | null>(null);
   const closeImportInto = (vaultId: string) =>
     setImportIntoVaultId((current) => (current === vaultId ? null : current));
-  // The import's window closes, and the vault's rows and its Backups window
-  // change once the import closes it.
-  const importIntoEnded = (vaultId: string) => {
-    closeImportInto(vaultId);
+  // The vault's rows and its Backups window change once the import closes it.
+  const importIntoSettled = () => {
     setBackupListRefresh((token) => token + 1);
     reloadVaults();
   };
+  /** What the import questions' window shows. An import that asks goes first; the files an import left out wait their turn. */
+  const importBlockedReport = askedImport ?? refusedImportInto ?? leftOutImports[0] ?? null;
+  const importIntoErrorText = (error: unknown) =>
+    importSpaceShortText(error, t) ?? errorText(error, "error.unexpected");
   const importInto = useImportIntoJob(vaultService, lifecycleService, jobs, {
     onImported: (result, target) => {
       if (result.storageReset) updateVaultStorageMode(target.vaultId, "encrypted");
       showToast(importedIntoText(result, target.vaultName, t), 8000);
       const leftOut = leftOutReport(target.vaultName, result);
       if (leftOut) setLeftOutImports((waiting) => [...waiting, leftOut]);
-      importIntoEnded(target.vaultId);
+      closeImportInto(target.vaultId);
+      importIntoSettled();
     },
     onBlocked: (blocked, target, leaveOut) => {
       importIntoLeaveOutRef.current = leaveOut;
-      closeImportInto(target.vaultId);
       setRefusedImportInto({ vaultName: target.vaultName, blocked, stage: "refused" });
     },
     onFailed: (error, target) => {
@@ -751,20 +760,17 @@ export function useVaultListScreen() {
         void reportDataFolderIntegrityFailure(error);
         return;
       }
-      // A refused password is marked on the open window's field.
-      const errorKey = desktopErrorI18nKey(error, "error.unexpected");
-      if (errorOnPasswordField(errorKey) && importIntoVaultId === target.vaultId) {
-        setImportIntoPasswordError(t(errorKey));
-        return;
+      // The open window says why, and keeps what was typed and chosen.
+      if (!windowShowsFailure(error, target.vaultId, importIntoVaultId)) {
+        closeImportInto(target.vaultId);
+        showToast(importIntoErrorText(error), 8000);
       }
-      const space = importSpaceShortText(error, t);
-      if (space) showToast(space, 8000);
-      else showError(error);
-      importIntoEnded(target.vaultId);
+      importIntoSettled();
     },
     onCancelled: (target) => {
       showToast(t("toast.import_into_stopped_nothing", { name: target.vaultName }));
-      importIntoEnded(target.vaultId);
+      closeImportInto(target.vaultId);
+      importIntoSettled();
     },
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
@@ -870,7 +876,8 @@ export function useVaultListScreen() {
   const backupExportFolder = useExportFolder(t("modal.backup.export_picker_title"));
   const backupExport = useBackupExportJob(backupService, jobs, {
     onExported: (written) => {
-      showToast(t("toast.backup_export_saved", { name: fileNameOfPath(written.path) }));
+      const toast = backupExportedToast(written, t);
+      showToast(toast.message, toast.durationMs);
     },
     onFailed: (error) => {
       if (shouldBumpDataFolderEpoch(error)) {
@@ -1302,6 +1309,13 @@ export function useVaultListScreen() {
         stop,
       });
     };
+    listJob(
+      "external_overwrite",
+      overwrite.job,
+      t("overwrite.title"),
+      overwrite.job?.writing ? "job.step.overwriting_all" : "job.step.checking_files",
+      overwrite.stop,
+    );
     const copied = nameOf(backupExport.job?.vaultId ?? "");
     listJob("backup_export", backupExport.job, copied, "modal.backup.export", backupExport.stop);
     const moved = nameOf(backupMove.job?.vaultId ?? "");
@@ -1339,6 +1353,8 @@ export function useVaultListScreen() {
     }
     publishRunningWork({ items, closing: closingCount });
   }, [
+    overwrite.job,
+    overwrite.stop,
     backupExport.job,
     backupExport.stop,
     backupMove.job,
@@ -1691,7 +1707,7 @@ export function useVaultListScreen() {
   );
 
   const importDrop = useVaultImportDrop({
-    enabled: !blockingUiOpen,
+    enabled: !blockingUiOpen && !overwrite.open,
     onAcceptImportPackage: handleDroppedImportPackage,
   });
 
@@ -2002,9 +2018,11 @@ export function useVaultListScreen() {
       : null;
 
   return {
+    overwrite,
     isReady: isReady && daemonReady,
     openFromVault,
     header: {
+      onOverwrite: overwrite.show,
       onRefresh: () => {
         void refresh();
       },
@@ -2092,7 +2110,7 @@ export function useVaultListScreen() {
         lifecycle.handleExportVault(vault);
       },
       onOpenImportInto: (vaultId: string) => {
-        setImportIntoPasswordError(null);
+        importInto.clearFailure();
         setImportIntoVaultId(vaultId);
       },
       onLockVault: lifecycle.handleLockVault,
@@ -2205,8 +2223,7 @@ export function useVaultListScreen() {
       onDismiss: dismissToast,
     },
     importBlocked: {
-      // An import that asks goes first; the files an import left out wait their turn.
-      report: askedImport ?? refusedImportInto ?? leftOutImports[0] ?? null,
+      report: importBlockedReport,
       onProceed: () => {
         if (askedImport) {
           answerAskedImport(askedImport.vaultId, true);
@@ -2286,9 +2303,13 @@ export function useVaultListScreen() {
     },
     importInto: {
       vault: vaults.find((vault) => vault.id === importIntoVaultId) ?? null,
+      asideForQuestion: importBlockedReport !== null,
       job: importIntoJob,
-      passwordError: importIntoPasswordError,
-      onPasswordEdited: () => setImportIntoPasswordError(null),
+      failure: windowFailure(importInto.failure, importIntoVaultId, (error) => ({
+        key: desktopErrorI18nKey(error, "error.unexpected"),
+        message: importIntoErrorText(error),
+      })),
+      onClearFailure: importInto.clearFailure,
       onClose: () => setImportIntoVaultId(null),
       onImport: startImportInto,
       onStop: importInto.stop,
@@ -2297,18 +2318,15 @@ export function useVaultListScreen() {
       vault: modals.exportVault,
       open: modals.exportVaultId !== null,
       running: exportRun,
-      passwordError:
-        modals.exportPasswordError && modals.exportPasswordError.vaultId === modals.exportVaultId
-          ? modals.exportPasswordError.message
-          : null,
+      failure: windowFailure(lifecycle.exportFailure, modals.exportVaultId, (error) => ({
+        key: desktopErrorI18nKey(error, "vault.export.failed"),
+        message: errorText(error, "vault.export.failed"),
+      })),
+      onClearFailure: lifecycle.clearExportFailure,
       folders: exportFolders,
-      onClose: () => {
-        modals.setExportVaultId(null);
-        modals.setExportPasswordError(null);
-      },
+      onClose: () => modals.setExportVaultId(null),
       onConfirm: lifecycle.handleConfirmExportVault,
       onStop: lifecycle.handleStopExportVault,
-      onPasswordEdited: () => modals.setExportPasswordError(null),
     },
     settings: {
       vault: modals.settingsVault,

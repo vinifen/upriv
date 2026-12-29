@@ -107,7 +107,7 @@ internal class VaultRangeDataSource(
         .toString()
     val raw =
       try {
-        runBlocking(CoreLanes.laneFor(READ_METHOD, params)) { invoke(READ_METHOD, params) }
+        runBlocking(CoreLanes.dispatcher(READ_METHOD)) { invoke(READ_METHOD, params) }
       } catch (_: InterruptedException) {
         // The player let go of this load (a seek, a release); the read ends unread.
         Thread.currentThread().interrupt()

@@ -567,6 +567,19 @@ enum NodeKind {
     Dir,
 }
 
+/// Only ephemeral selections made by the overwrite picker accept these calls.
+#[cfg(target_os = "android")]
+pub(crate) fn overwrite_call(
+    path: &Path,
+    op: &str,
+    fd: Option<i32>,
+) -> io::Result<serde_json::Value> {
+    let Route::Bridge { bridge, rel, .. } = route(path)? else {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    };
+    bridge_call(&bridge, op, serde_json::json!({"rel":rel, "fd":fd}))
+}
+
 fn bridge_call(
     bridge: &Bridged,
     op: &str,
@@ -630,6 +643,12 @@ pub fn is_unreachable(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<DataFolderUnreachable>())
 }
 
+/// Another program holds the file and shares it with nobody (Windows):
+/// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`. No other system does.
+pub fn is_held(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
 /// Identity of the directory being confirmed. A SAF directory has a document
 /// URI, while its local metadata would describe the app's stand-in directory.
 pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
@@ -648,7 +667,7 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
     }
     #[cfg(unix)]
     {
-        Ok(unix_identity(&std::fs::metadata(path)?))
+        Ok(metadata_identity(&std::fs::metadata(path)?))
     }
     #[cfg(windows)]
     {
@@ -660,7 +679,7 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
 pub(crate) fn opened_identity(folder: &std::fs::File) -> io::Result<Vec<u8>> {
     #[cfg(unix)]
     {
-        Ok(unix_identity(&folder.metadata()?))
+        Ok(metadata_identity(&folder.metadata()?))
     }
     #[cfg(windows)]
     {
@@ -673,10 +692,16 @@ pub(crate) fn opened_identity(folder: &std::fs::File) -> io::Result<Vec<u8>> {
     }
 }
 
+/// [`opened_identity`] of what `meta` was read from, a link itself too.
 #[cfg(unix)]
-fn unix_identity(meta: &std::fs::Metadata) -> Vec<u8> {
+pub(crate) fn metadata_identity(meta: &std::fs::Metadata) -> Vec<u8> {
     use std::os::unix::fs::MetadataExt;
-    [meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat()
+    unix_identity(meta.dev(), meta.ino())
+}
+
+#[cfg(unix)]
+pub(crate) fn unix_identity(device: u64, inode: u64) -> Vec<u8> {
+    [device.to_le_bytes(), inode.to_le_bytes()].concat()
 }
 
 /// The address a storage-access folder is known by: its document's URI, a
@@ -1062,46 +1087,45 @@ pub fn remove_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
     }
 }
 
-pub fn rename<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
-    let from = from.as_ref();
-    let to = to.as_ref();
-    match (route(from)?, route(to)?) {
-        (Route::Local, Route::Local) => std::fs::rename(from, to),
-        (
-            Route::Bridge {
-                rel: from_rel,
-                bridge,
-                root: from_root,
-                ..
-            },
-            Route::Bridge {
-                rel: to_rel,
-                root: to_root,
-                ..
-            },
-        ) if from_root == to_root => bridge_call(
-            bridge.as_ref(),
-            "rename",
-            serde_json::json!({ "from": from_rel, "to": to_rel }),
-        )
-        .map(|_| ()),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "cannot rename across the data folder boundary",
-        )),
-    }
+/// What a rename does with a file that already has the new name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Fails,
+    Replaced,
+}
+
+/// Rename `from` to `to`, in place of a file `to` names. The new name may not
+/// survive a power cut: [`crate::renames`] is for one that must.
+pub fn replace_unflushed<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
+    move_name(from.as_ref(), to.as_ref(), Taken::Replaced, false)
 }
 
 /// Rename `from` to `to` only while `to` does not exist: `AlreadyExists`
 /// otherwise, including a name the filesystem treats as the same one
 /// (`README.txt` and `readme.txt` on a case-insensitive volume). A
-/// storage-access folder, and the app's own storage on Android, check the
-/// name and then rename.
-pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
-    let from = from.as_ref();
-    let to = to.as_ref();
+/// storage-access folder, the app's own storage on Android, and a folder that
+/// offers neither an exclusive rename nor a hard link check the name and then
+/// rename. The new name may not survive a power cut: [`crate::renames`] is
+/// for one that must.
+pub fn rename_unflushed<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
+    move_name(from.as_ref(), to.as_ref(), Taken::Fails, false)
+}
+
+/// [`replace_unflushed`], back once Windows has the new name on the drive. The
+/// caller flushes what the other systems still hold.
+pub(crate) fn replace_through(from: &Path, to: &Path) -> io::Result<()> {
+    move_name(from, to, Taken::Replaced, true)
+}
+
+/// [`rename_unflushed`], back once Windows has the new name on the drive. The
+/// caller flushes what the other systems still hold.
+pub(crate) fn rename_through(from: &Path, to: &Path) -> io::Result<()> {
+    move_name(from, to, Taken::Fails, true)
+}
+
+fn move_name(from: &Path, to: &Path, taken: Taken, through: bool) -> io::Result<()> {
     match (route(from)?, route(to)?) {
-        (Route::Local, Route::Local) => rename_local_no_replace(from, to),
+        (Route::Local, Route::Local) => move_local(from, to, taken, through),
         (
             Route::Bridge {
                 rel: from_rel,
@@ -1115,13 +1139,14 @@ pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::
                 ..
             },
         ) if from_root == to_root => {
-            if kind_of(bridge.as_ref(), &to_rel)? != NodeKind::Missing {
+            let no_replace = taken == Taken::Fails;
+            if no_replace && kind_of(bridge.as_ref(), &to_rel)? != NodeKind::Missing {
                 return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             }
             bridge_call(
                 bridge.as_ref(),
                 "rename",
-                serde_json::json!({ "from": from_rel, "to": to_rel, "no_replace": true }),
+                serde_json::json!({ "from": from_rel, "to": to_rel, "no_replace": no_replace }),
             )
             .map(|_| ())
         }
@@ -1132,8 +1157,58 @@ pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::
     }
 }
 
+#[cfg(not(windows))]
+fn move_local(from: &Path, to: &Path, taken: Taken, _through: bool) -> io::Result<()> {
+    match taken {
+        Taken::Replaced => std::fs::rename(from, to),
+        Taken::Fails => rename_local_no_replace(from, to),
+    }
+}
+
+#[cfg(windows)]
+fn move_local(from: &Path, to: &Path, taken: Taken, through: bool) -> io::Result<()> {
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    let mut flags = 0;
+    if through {
+        flags |= MOVEFILE_WRITE_THROUGH;
+    }
+    // Without the flag a taken name fails with ERROR_ALREADY_EXISTS.
+    if taken == Taken::Replaced {
+        flags |= MOVEFILE_REPLACE_EXISTING;
+    }
+    let from_w = windows_verbatim_wide(from);
+    let to_w = windows_verbatim_wide(to);
+    if unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), flags) } != 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if taken == Taken::Fails || error.raw_os_error() != Some(ERROR_ACCESS_DENIED) {
+        return Err(error);
+    }
+    // The standard library also replaces a file another program has open.
+    let error = match std::fs::rename(from, to) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    // A read-only file refuses this for good: no other program holds it.
+    if std::fs::symlink_metadata(to).is_ok_and(|meta| meta.permissions().readonly()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, error));
+    }
+    Err(error)
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if PLAIN_RENAME_ONLY.with(std::cell::Cell::get) {
+        return link_then_unlink(from, to);
+    }
     let from_c = unix_cstring(from)?;
     let to_c = unix_cstring(to)?;
     let rc = unsafe {
@@ -1172,15 +1247,10 @@ fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Android lets an app make no hard link (SELinux), and the files Rust opens
-/// there directly are the app's own, which no other program writes: the name
-/// is checked and then renamed, as in a storage-access folder.
+/// there directly are the app's own, which no other program writes.
 #[cfg(target_os = "android")]
 fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    match std::fs::symlink_metadata(to) {
-        Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::rename(from, to),
-        Err(error) => Err(error),
-    }
+    check_then_rename(from, to)
 }
 
 #[cfg(all(
@@ -1207,28 +1277,67 @@ fn unix_cstring(path: &Path) -> io::Result<std::ffi::CString> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path has a NUL byte"))
 }
 
-/// A new hard link fails when the name is taken, so it is the exclusive
-/// step. Fail closed if neither an exclusive rename nor linking works.
+/// `link` on a folder, or on a drive with no hard links. macOS has two numbers
+/// for "not supported", and FAT there answers the other one.
 #[cfg(all(unix, not(target_os = "android")))]
-fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::hard_link(from, to)?;
-    std::fs::remove_file(from)
+fn offers_no_links(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| {
+        [libc::EPERM, libc::ENOSYS, libc::EOPNOTSUPP, libc::ENOTSUP].contains(&code)
+    })
 }
 
-#[cfg(windows)]
-fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+/// A new hard link fails when the name is taken, so it is the exclusive step.
+/// A folder has no hard link, and some filesystems offer none.
+#[cfg(all(unix, not(target_os = "android")))]
+fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
+    match new_link(from, to) {
+        Ok(()) => {}
+        Err(error) if offers_no_links(&error) => return check_then_rename(from, to),
+        Err(error) => return Err(error),
     }
-    let from_w = windows_verbatim_wide(from);
-    let to_w = windows_verbatim_wide(to);
-    // No MOVEFILE_REPLACE_EXISTING: a taken name fails with ERROR_ALREADY_EXISTS.
-    let ok = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), 0) };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
+    if let Err(error) = std::fs::remove_file(from) {
+        // Not moved: the file keeps its one name.
+        let _ = std::fs::remove_file(to);
+        return Err(error);
     }
     Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+fn new_link(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(all(test, target_os = "linux"))]
+    if PLAIN_RENAME_ONLY.with(std::cell::Cell::get) {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    std::fs::hard_link(from, to)
+}
+
+/// The rename of a folder with no exclusive step: it replaces nothing that is
+/// there when it looks.
+#[cfg(unix)]
+fn check_then_rename(from: &Path, to: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(to) {
+        Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::rename(from, to),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// The folders of this thread offer neither an exclusive rename nor a
+    /// hard link.
+    static PLAIN_RENAME_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `work` as on a filesystem that offers neither an exclusive rename nor
+/// a hard link.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn with_plain_renames_only<T>(work: impl FnOnce() -> T) -> T {
+    PLAIN_RENAME_ONLY.with(|only| only.set(true));
+    let done = work();
+    PLAIN_RENAME_ONLY.with(|only| only.set(false));
+    done
 }
 
 /// Bytes the current user may still write on the filesystem that holds
@@ -1312,23 +1421,175 @@ fn free_bytes_local(_path: &Path) -> Option<u64> {
     None
 }
 
-/// NUL-terminated wide path with the `\\?\` prefix, so a path past
-/// `MAX_PATH` still works the way it does through `std::fs`.
+/// `path` the way Windows takes every name in it as it is, with the `\\?\`
+/// prefix: without it Windows drops the dot or the spaces a name ends in, so
+/// what is asked of `notes.` reaches `notes`, or nothing. Other programs make
+/// such names, so the folders whose files Upriv lists are held this way. A
+/// relative path stays as it is, and so does every path on another system.
+/// [`path_text`] is the same path as text.
+#[cfg(not(windows))]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+/// Under the prefix Windows takes `/`, `.`, and `..` for names, so each is
+/// worked out here as Windows does without it: by the text alone.
+#[cfg(windows)]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Component, Prefix};
+    let units = path.as_os_str().encode_wide();
+    let units: Vec<u16> = units
+        .map(|unit| match unit {
+            0x2F => 0x5C,
+            other => other,
+        })
+        .collect();
+    let path = PathBuf::from(OsString::from_wide(&units));
+    let mut parts = path.components();
+    let Some(Component::Prefix(drive)) = parts.next() else {
+        return path;
+    };
+    let mut exact = OsString::from(r"\\?\");
+    match drive.kind() {
+        Prefix::Disk(_) => exact.push(drive.as_os_str()),
+        Prefix::UNC(server, share) => {
+            exact.push(r"UNC\");
+            exact.push(server);
+            exact.push(r"\");
+            exact.push(share);
+        }
+        _ => return path,
+    }
+    if !path.is_absolute() {
+        return path;
+    }
+    exact.push(r"\");
+    let mut exact = PathBuf::from(exact);
+    for part in parts {
+        match part {
+            Component::Normal(name) => exact.push(name),
+            Component::ParentDir => {
+                exact.pop();
+            }
+            _ => {}
+        }
+    }
+    exact
+}
+
+/// `path` as the person, the app, and Upriv's files spell it: without the
+/// `\\?\` prefix [`exact_path`] adds on Windows, where Explorer and a
+/// terminal take no path that has it.
+pub fn path_text(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let prefix = path.components().next();
+        if let Some(Component::Prefix(prefix)) = prefix {
+            match prefix.kind() {
+                Prefix::VerbatimDisk(_) => return text[r"\\?\".len()..].to_string(),
+                Prefix::VerbatimUNC(..) => return format!(r"\\{}", &text[r"\\?\UNC\".len()..]),
+                _ => {}
+            }
+        }
+    }
+    text.into_owned()
+}
+
+/// A path in an answer to the app, as [`path_text`] spells it.
+pub(crate) fn serialize_path<S: serde::Serializer>(
+    path: &Path,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path_text(path))
+}
+
+/// [`exact_path`] as the NUL-terminated wide text the system's own calls
+/// take, so a path past `MAX_PATH` still works the way it does through
+/// `std::fs`.
 #[cfg(windows)]
 pub(crate) fn windows_verbatim_wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    let raw: Vec<u16> = path.as_os_str().encode_wide().collect();
-    let text = String::from_utf16_lossy(&raw);
-    let prefixed: Vec<u16> = if text.starts_with(r"\\?\") || text.starts_with(r"\\.\") {
-        raw
-    } else if let Some(share) = text.strip_prefix(r"\\") {
-        format!(r"\\?\UNC\{share}").encode_utf16().collect()
-    } else if path.is_absolute() {
-        format!(r"\\?\{text}").encode_utf16().collect()
-    } else {
-        raw
+    let exact = exact_path(path);
+    exact.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
+/// Named streams of `path` as `(name, length)`, without the main stream.
+/// None on a file system that keeps no streams, such as FAT32 and exFAT.
+#[cfg(windows)]
+pub(crate) fn named_streams(path: &Path) -> io::Result<Vec<(String, u64)>> {
+    const MAX_STREAM_NAME: usize = 260 + 36;
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_HANDLE_EOF: i32 = 38;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    #[repr(C)]
+    struct FindStreamData {
+        size: i64,
+        name: [u16; MAX_STREAM_NAME],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FindFirstStreamW(
+            file: *const u16,
+            level: i32,
+            data: *mut FindStreamData,
+            flags: u32,
+        ) -> *mut core::ffi::c_void;
+        fn FindNextStreamW(find: *mut core::ffi::c_void, data: *mut FindStreamData) -> i32;
+        fn FindClose(find: *mut core::ffi::c_void) -> i32;
+    }
+    let wide = crate::host_fs::windows_verbatim_wide(path);
+    let mut data = FindStreamData {
+        size: 0,
+        name: [0; MAX_STREAM_NAME],
     };
-    prefixed.into_iter().chain(std::iter::once(0)).collect()
+    let find = unsafe { FindFirstStreamW(wide.as_ptr(), 0, &mut data, 0) };
+    if find as isize == -1 {
+        let error = io::Error::last_os_error();
+        return match error.raw_os_error() {
+            Some(
+                ERROR_HANDLE_EOF
+                | ERROR_INVALID_PARAMETER
+                | ERROR_NOT_SUPPORTED
+                | ERROR_INVALID_FUNCTION,
+            ) => Ok(Vec::new()),
+            _ => Err(error),
+        };
+    }
+    let mut streams = Vec::new();
+    loop {
+        let end = data
+            .name
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(MAX_STREAM_NAME);
+        let Ok(full) = String::from_utf16(&data.name[..end]) else {
+            unsafe { FindClose(find) };
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        // `:name:$DATA`; the main stream is `::$DATA`.
+        if let Some(name) = full
+            .strip_prefix(':')
+            .and_then(|rest| rest.strip_suffix(":$DATA"))
+            .filter(|name| !name.is_empty())
+        {
+            streams.push((name.to_string(), data.size.max(0) as u64));
+        }
+        if unsafe { FindNextStreamW(find, &mut data) } == 0 {
+            let error = io::Error::last_os_error();
+            unsafe { FindClose(find) };
+            if error.raw_os_error() != Some(ERROR_HANDLE_EOF) {
+                return Err(error);
+            }
+            break;
+        }
+    }
+    streams.sort_unstable();
+    Ok(streams)
 }
 
 /// What Windows reports for one open file or folder.
@@ -1688,6 +1949,10 @@ fn open_bridge_file(bridge: &Bridged, rel: &str, flags: &OpenFlags) -> io::Resul
             "create_new": flags.create_new,
         }),
     )?;
+    detached_file(&value)
+}
+
+pub(crate) fn detached_file(value: &serde_json::Value) -> io::Result<std::fs::File> {
     let fd = value
         .get("fd")
         .and_then(|item| item.as_i64())
@@ -2493,6 +2758,66 @@ mod tests {
     use super::test_bridge::{TempBridge, TreeMounted, MOUNT_LOCK as TEST_MOUNT};
     use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_DATA_FOLDER};
 
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_takes_either_separator() {
+        let wide = |path: &str| {
+            let units = super::windows_verbatim_wide(Path::new(path));
+            String::from_utf16(&units).unwrap()
+        };
+        assert_eq!(
+            wide(r"C:\Upriv\.upriv/vaults"),
+            "\\\\?\\C:\\Upriv\\.upriv\\vaults\0"
+        );
+        assert_eq!(wide(r"\\?\C:\Upriv/a"), "\\\\?\\C:\\Upriv\\a\0");
+        assert_eq!(wide(r"\\nas\share/a"), "\\\\?\\UNC\\nas\\share\\a\0");
+        assert_eq!(wide("a/b"), "a\\b\0");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join(".upriv/vaults");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(free_bytes(&folder).is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_is_held_exact_and_told_without_the_prefix() {
+        use super::{exact_path, path_text};
+        for (path, exact, text) in [
+            (r"C:\", r"\\?\C:\", r"C:\"),
+            (r"C:\Notes\", r"\\?\C:\Notes", r"C:\Notes"),
+            (r"c:/a//b/.\c. ", r"\\?\c:\a\b\c. ", r"c:\a\b\c. "),
+            (r"\\nas\share", r"\\?\UNC\nas\share\", r"\\nas\share\"),
+            (r"\\nas\share\a", r"\\?\UNC\nas\share\a", r"\\nas\share\a"),
+            (r"\\?\C:\a", r"\\?\C:\a", r"C:\a"),
+            // No drive letter: the prefix is part of the only name it has.
+            (
+                r"\\?\Volume{b75e2c83-0000-0000-0000-602f00000000}\a",
+                r"\\?\Volume{b75e2c83-0000-0000-0000-602f00000000}\a",
+                r"\\?\Volume{b75e2c83-0000-0000-0000-602f00000000}\a",
+            ),
+            (r"C:\a\..\b", r"\\?\C:\b", r"C:\b"),
+            (r"C:\..\..\b", r"\\?\C:\b", r"C:\b"),
+            (r"C:a", r"C:a", r"C:a"),
+            (r"a\b", r"a\b", r"a\b"),
+        ] {
+            let held = exact_path(Path::new(path));
+            assert_eq!(held.to_str(), Some(exact), "{path}");
+            assert_eq!(path_text(&held), text, "{path}");
+            assert_eq!(exact_path(Path::new(&path_text(&held))), held, "{path}");
+        }
+
+        // Each file is the one its name says.
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = exact_path(tmp.path());
+        for name in ["notes", "notes.", "notes "] {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        for name in ["notes", "notes.", "notes "] {
+            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), name);
+        }
+    }
+
     /// A tree is reached at the folder its key names, and `state.json` keeps
     /// such paths across launches (an unfinished export's file), so the key
     /// is pinned to a value computed apart from this code.
@@ -3183,10 +3508,10 @@ mode = "encrypted"
         assert!(super::tree_uri_of(Path::new(SAF_DATA_FOLDER)).is_none());
 
         // One tree's provider cannot move a document into the other tree.
-        let error = super::rename(&in_data, export.root.join("moved.txt")).unwrap_err();
+        let error = super::replace_unflushed(&in_data, export.root.join("moved.txt")).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         let error =
-            super::rename_no_replace(&in_export, Path::new(SAF_DATA_FOLDER).join("moved.txt"))
+            super::rename_unflushed(&in_export, Path::new(SAF_DATA_FOLDER).join("moved.txt"))
                 .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert!(data.root().join("note.txt").is_file());

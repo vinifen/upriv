@@ -160,6 +160,18 @@
       "a": "content://com.android.externalstorage.documents/tree/primary%3AMy%2Fdocument%2FUpriv",
       "b": "content://com.android.externalstorage.documents/tree/primary%3AMy/document/primary%3AMy%2Fdocument%2FUpriv",
       "same": true
+    },
+    {
+      "system": "android",
+      "a": "content://com.android.externalstorage.documents/tree/home%3AUpriv",
+      "b": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv",
+      "same": true
+    },
+    {
+      "system": "android",
+      "a": "content://com.android.externalstorage.documents/tree/home%3A",
+      "b": "content://com.android.externalstorage.documents/tree/primary%3A",
+      "same": false
     }
   ],
   "inside": [
@@ -173,6 +185,12 @@
       "system": "android",
       "inner": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv",
       "outer": "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
+      "inside": true
+    },
+    {
+      "system": "android",
+      "inner": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv",
+      "outer": "content://com.android.externalstorage.documents/tree/home%3A",
       "inside": true
     },
     {

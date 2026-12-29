@@ -15,7 +15,7 @@ import {
   createLineReader,
   type RpcErrorBody,
 } from "./daemonProtocol";
-import { packagedVaultHome, windowsInstalledAppHome } from "./installVaultHome";
+import { linuxUserDataHome, packagedVaultHome, windowsInstalledAppHome } from "./installVaultHome";
 
 type WireOutReady = { type: "ready" };
 type WireOutResponse = {
@@ -147,15 +147,11 @@ function resolveUserDataAppHome(): string {
     if (home) return path.join(home, "Library", "Application Support", "Upriv");
     return app.getPath("userData");
   }
-  const xdg = process.env.XDG_DATA_HOME;
-  if (xdg) return path.join(xdg, "upriv");
-  const home = process.env.HOME;
-  if (home) return path.join(home, ".local", "share", "upriv");
-  return app.getPath("userData");
+  return linuxUserDataHome(process.env) ?? app.getPath("userData");
 }
 
 /** Prefer portable/install dir when writable; else XDG / LocalAppData / Application Support.
- * Path-only — does not create the directory (Rust creates on first alias/settings write).
+ * Does not make that directory: Rust does, on its first write there.
  */
 function resolveWritableAppHome(candidate: string): string {
   if (isDirWritable(candidate)) return candidate;

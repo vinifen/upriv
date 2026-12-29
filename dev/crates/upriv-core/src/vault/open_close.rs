@@ -1,5 +1,6 @@
 //! Open / close against `store/` with an in-process session.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,6 +138,9 @@ pub struct VaultOpened {
     /// its `[importing]` mark is gone, and it is a vault like any other.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub import_kept: bool,
+    /// Files of the store found in another shard folder of its `data/` and put back
+    /// in their place: another program moved them.
+    pub blobs_returned: usize,
     /// A plain-text vault's destination folder was not yet approved inside the
     /// encrypted index on this device: the vault opened in RAM without writing
     /// any plain-text files until the user confirms or declines.
@@ -327,7 +331,7 @@ fn open_unlocked_session(
                 super::plain::check_before_unlock(root, vault_id, &config)?;
             }
         }
-        let (plain, storage_reset, import_kept) = with_unlock_lock(|| {
+        let (plain, mut opened) = with_unlock_lock(|| {
             check_unlock_allowed(&vault_dir)?;
             if is_vault_open_at(&vault_dir) {
                 return Err(UprivError::VaultAlreadyOpen(vault_id.to_string()));
@@ -360,7 +364,7 @@ fn open_unlocked_session(
             // Before the walk, so the session's next seal carries what they
             // change; then the positions list goes before anything is
             // written, so it never describes a session.
-            store.check_rewritten(config.security.overwrite.overwrites());
+            store.check_rewritten();
             store.take_list_out();
             // Reading needs no seal: a vault on a disk that refuses writes
             // still opens, and the session's next seal carries the records.
@@ -397,6 +401,12 @@ fn open_unlocked_session(
                 log_event(LogLevel::Info, "vault_import_kept", &[("id", vault_id)]);
             }
             drop_unused_keys(&mut store);
+            let opened_as = VaultOpened {
+                storage_reset,
+                import_kept,
+                blobs_returned: store.blobs_returned,
+                ..VaultOpened::default()
+            };
             // Every blob of the session goes under `data/`, which imports
             // anchor to from the session's start: a store that lost the
             // folder gets it back, empty. A disk that refuses writes still
@@ -438,15 +448,10 @@ fn open_unlocked_session(
                 let _ = take_session(&vault_dir);
                 return Err(error);
             }
-            Ok((plain, storage_reset, import_kept))
+            Ok((plain, opened_as))
         })?;
         // Outside the unlock lock: filling a folder can take minutes, and
         // other vaults must still open meanwhile.
-        let mut opened = VaultOpened {
-            storage_reset,
-            import_kept,
-            ..VaultOpened::default()
-        };
         if plain {
             match super::plain::preview_place(root, vault_id, &config) {
                 Ok((place, folder, class)) => {
@@ -468,7 +473,7 @@ fn open_unlocked_session(
                     } else {
                         opened.unlocked_folder_confirm =
                             Some(super::unlocked_trust::UnlockedFolderConfirm {
-                                path: folder.display().to_string(),
+                                path: crate::host_fs::path_text(&folder),
                                 class,
                             });
                     }
@@ -767,7 +772,7 @@ fn write_close_backup(
                 .ensure_there()
                 .ok()
                 .and_then(|()| note_last_backup(vault_dir, vault_id, &written)),
-            folder: backups_of(&written.path).map(|folder| folder.to_string_lossy().into_owned()),
+            folder: backups_of(&written.path).map(crate::host_fs::path_text),
             switched: written.switched,
             reason,
             kept: written.kept,
@@ -805,23 +810,20 @@ struct Flushed {
 struct ClosePositions {
     list: PositionsList,
     /// Blobs whose dead spans only this close's erase step could overwrite:
-    /// the rewritten list, in a mode that overwrites.
+    /// the rewritten list, in a mode that overwrites. A blob whose record
+    /// failed at this close is one, and its spans were not measured.
     rewritten: Vec<String>,
-    /// Blobs whose record failed at this close, in a mode that overwrites.
-    unrecorded: Vec<String>,
 }
 
 impl ClosePositions {
-    /// The list to write once the erase step is done: a blob whose dead
-    /// spans it did not all overwrite (`spans_done` false), or whose record
-    /// failed, is `old`, since the slot rule may miss what it holds.
+    /// The list to write once the erase step is done: when it did not
+    /// overwrite every dead span (`spans_done` false), each blob of the
+    /// rewritten list is `old`, since the slot rule may miss what it holds.
     fn finished(mut self, spans_done: bool) -> PositionsList {
         if !spans_done {
             self.list
                 .mark_old(self.rewritten.iter().map(String::as_str));
         }
-        self.list
-            .mark_old(self.unrecorded.iter().map(String::as_str));
         self.list
     }
 }
@@ -1040,17 +1042,17 @@ fn close_vault_inner(
         session.anchor.ensure_unchanged()?;
         Ok(session.mount.take())
     })?;
-    if mount.is_some() {
-        if let Some(container) = discard_mount(mount)
-            .as_deref()
-            .and_then(Path::parent)
+    if let Some(point) = discard_mount(mount) {
+        // While the `upriv-unlocked` around it still proves where it was.
+        release_recorded_mount(root, vault_id);
+        if let Some(container) = point
+            .parent()
             .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
         {
             // `upriv-unlocked` goes with its last vault folder when no row
             // leads to it.
             super::release_unlocked_container(root, container);
         }
-        let _ = mark_session_open(root, vault_id, None);
     }
     let mut session = take_session(&vault_dir)?;
     let anchor = Arc::clone(&session.anchor);
@@ -1062,7 +1064,7 @@ fn close_vault_inner(
     // there is no store to seal into.
     if hurried() && anchor.ensure(true).is_ok() {
         if let Some(plain) = session.plain.as_mut() {
-            super::plain::drop_files_before_seal(vault_id, plain);
+            super::plain::drop_files_before_seal(plain);
         }
     }
     let store = anchor.store();
@@ -1074,7 +1076,8 @@ fn close_vault_inner(
         .as_ref()
         .map_or(DeleteMode::default(), |config| config.security.overwrite);
     let mut backup_pinned = false;
-    let persist = (|| {
+    let pack_undone = Cell::new(false);
+    let mut save = |pack: bool| {
         // Only blobs this session left dead bytes in. Every other blob was
         // already measured by the close after its last write. A hurried close
         // leaves them: dead bytes cost space, and the next write packs them.
@@ -1090,7 +1093,7 @@ fn close_vault_inner(
             .iter()
             .cloned()
             .collect();
-        let packed = if hurried() {
+        let packed = if hurried() || !pack {
             ChunkBlobMutation::default()
         } else {
             match pack_blob_waste(
@@ -1133,15 +1136,20 @@ fn close_vault_inner(
             if packed_ok {
                 packed.restore_packed_nodes(&mut session.index);
                 packed.discard_created();
+                pack_undone.set(true);
             }
         };
-        if !mode.overwrites() {
-            // Don't overwrite keeps nothing for a later close to go over.
-            session.index.clear_rewritten();
-        } else if !hurried() {
-            // Each blob of the rewritten list ends with a record once sealed:
-            // its dead spans end where that record starts.
-            session.staged_blobs.stage_unrecorded(store, &session.index);
+        if !hurried() {
+            // Each blob of the rewritten list ends with a record of its file
+            // as it is once sealed: its dead spans end where that record
+            // starts, and a rebuild reads the file by it.
+            session
+                .staged_blobs
+                .stage_outdated(store, &session.index, &session.keys);
+            if !mode.overwrites() {
+                // Don't overwrite keeps nothing for a later close to go over.
+                session.index.clear_rewritten();
+            }
         }
         // The close records every blob written after its last record.
         let copied = match super::fs::sync_staged(&mut session, RecordsDue::All) {
@@ -1190,7 +1198,7 @@ fn close_vault_inner(
             session.index.clear_unsealed_holes();
             super::fs::take_out(&mut session, mode, &Job::untracked());
             if mode.overwrites() && !hurried() && !session.index.rewritten.is_empty() {
-                spans = Some(dead_spans(store, &session.index));
+                spans = Some(dead_spans(store, &session.index, &unrecorded));
             }
             // The index just written is still in hand; only the header is read.
             content_hash_with_index(store, &sealed_index)?
@@ -1199,18 +1207,14 @@ fn close_vault_inner(
         };
         // Don't overwrite tracks nothing it let go of, so its list marks no
         // blob `old`.
-        let (rewritten, unrecorded) = if mode.overwrites() {
-            (
-                session.index.rewritten.iter().cloned().collect(),
-                unrecorded,
-            )
+        let rewritten = if mode.overwrites() {
+            session.index.rewritten.iter().cloned().collect()
         } else {
-            (Vec::new(), Vec::new())
+            Vec::new()
         };
         let positions = ClosePositions {
             list: PositionsList::build(&session.index, index_file_hash(&sealed_index)),
             rewritten,
-            unrecorded,
         };
         drop(sealed_index);
         let read = config.as_ref().ok();
@@ -1289,8 +1293,14 @@ fn close_vault_inner(
             outside_backups: Some(persistence.has_outside_backups()),
             persistence_skipped: None,
         })
-    })();
-    let flushed = match persist {
+    };
+    let mut saved = save(true);
+    // On a nearly full disk the packed blobs can take the room the index
+    // needs. The save comes first, so it runs again without them.
+    if saved.is_err() && pack_undone.get() {
+        saved = save(false);
+    }
+    let flushed = match saved {
         Ok(flushed) => flushed,
         Err(error) => return Err(settle_failed_close(session, kind, error)),
     };
@@ -1525,7 +1535,7 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::session::Job;
     use crate::store::open_store;
-    use crate::test_support::{data_folder_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, listed_session, FAST_KDF};
     use crate::vault::create_vault;
 
     fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
@@ -1540,6 +1550,38 @@ mode = "encrypted"
 "#
         ))
         .expect("config")
+    }
+
+    /// A folder put in the place of a header or index file of an open vault
+    /// holds neither its save nor its close, and the next open brings that file
+    /// back.
+    #[test]
+    fn a_folder_in_the_place_of_a_store_file_holds_no_close() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let password = b"pass-word-ok";
+        create_vault(&root, sample_config("notes", "Notes"), password, FAST_KDF).unwrap();
+        let store = root.vault_store_dir("notes").unwrap();
+        let index = store.join(crate::store::INDEX_DIR_NAME);
+        let places = [
+            crate::store::VaultHeader::path(&store),
+            crate::store::VaultHeader::copy_path(&store),
+            index.join(crate::store::INDEX_FILE_NAME),
+            index.join(crate::store::INDEX_COPY_FILE_NAME),
+        ];
+        for (at, place) in places.iter().enumerate() {
+            open_vault(&root, "notes", password).unwrap();
+            std::fs::remove_file(place).unwrap();
+            std::fs::create_dir(place).unwrap();
+            let text = format!("text {at}");
+            crate::vault::fs_write_file(&root, "notes", "/a.txt", text.as_bytes()).unwrap();
+            close_vault(&root, "notes").unwrap();
+
+            open_vault(&root, "notes", password).unwrap();
+            let read = crate::vault::fs_read_file(&root, "notes", "/a.txt").unwrap();
+            assert_eq!(read, text.as_bytes());
+            assert!(places.iter().all(|place| place.is_file()));
+            close_vault(&root, "notes").unwrap();
+        }
     }
 
     /// Work that panics while it holds the session leaves it unusable. A close
@@ -1570,8 +1612,7 @@ mode = "encrypted"
                 Err(UprivError::VaultSessionBroken)
             ));
             assert_eq!(close_state(&root, "notes").unwrap(), CloseState::Closed);
-            let rows = crate::vault::list_vaults(&root).unwrap();
-            assert_eq!(rows[0].session, Some("recovery"));
+            assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
 
             open_vault(&root, "notes", password).unwrap();
             let kept = crate::vault::fs_read_file(&root, "notes", "/kept.txt").unwrap();
@@ -1593,7 +1634,8 @@ mode = "encrypted"
             FAST_KDF,
         )
         .unwrap();
-        let previous = acquire_vault_lock(root.runtime_lock_path("notes").unwrap()).unwrap();
+        let lock_path = root.runtime_lock_path("notes").unwrap();
+        let previous = crate::lockfile::held_by_another_process(&lock_path);
         let open_as = |job_id: String| {
             let root = root.clone();
             std::thread::spawn(move || open_vault_as_job(&root, "notes", b"pass-word-ok", &job_id))
@@ -1648,7 +1690,8 @@ mode = "encrypted"
             .unwrap()
             .entry
             .stamp;
-        let previous = acquire_vault_lock(root.runtime_lock_path("notes").unwrap()).unwrap();
+        let lock_path = root.runtime_lock_path("notes").unwrap();
+        let previous = crate::lockfile::held_by_another_process(&lock_path);
 
         // Its close writes and prunes this vault's backups.
         let stamps = std::slice::from_ref(&saved);
@@ -1715,7 +1758,60 @@ mode = "encrypted"
         drop(previous);
         crate::vault::export_store_zip(&root, "notes", Default::default(), out.path(), &job())
             .unwrap();
+        let renamed = root.runtime_lock_path("renamed").unwrap();
+        let other = crate::lockfile::held_by_another_process(&renamed);
+        assert!(locked(crate::vault::rename_vault(
+            &root, "notes", "Renamed"
+        )));
+        drop(other);
         crate::vault::rename_vault(&root, "notes", "Renamed").unwrap();
+    }
+
+    /// No other Upriv opens the vault from the first read of closed vault work
+    /// to its end. The work is no session: what a crash left still shows.
+    #[test]
+    fn closed_vault_work_keeps_another_process_out_until_it_ends() {
+        use crate::vault::data_folder_export::{hold_data_folder_for, HoldDataFolderOptions};
+        use crate::vault::export::{hold_closed_vault, ClosedVaultUse};
+
+        let _job_slot = crate::test_support::data_folder_job_lock();
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        mark_session_open(&root, "notes", None).unwrap();
+        let lock_path = root.runtime_lock_path("notes").unwrap();
+        let held = || {
+            assert!(!vault_held_elsewhere(&root, "notes"));
+            crate::lockfile::take_as_another_process(&lock_path).is_none()
+        };
+
+        let during = |_: &Path| Ok(held());
+        assert!(crate::vault::closed_store::with_closed_vault(&root, "notes", during).unwrap());
+        assert!(crate::vault::backup::with_backups_settled(&root, "notes", during).unwrap());
+        let export = hold_closed_vault(&root, "notes", ClosedVaultUse::Store).unwrap();
+        assert!(held());
+        // Work that runs beside it neither waits for that lock nor frees it.
+        assert!(crate::vault::backup::with_backups_settled(&root, "notes", during).unwrap());
+        assert!(held());
+        drop(export);
+        let copy = hold_data_folder_for(
+            &root,
+            HoldDataFolderOptions {
+                kind: crate::session::DataFolderJob::Export,
+                busy_error: || UprivError::DataFolderExportBusy,
+                hold_locks: true,
+                require_process_idle: false,
+            },
+        )
+        .unwrap();
+        assert!(held());
+        drop(copy);
+        assert!(!held(), "free once the work ends");
     }
 
     #[test]
@@ -1807,9 +1903,10 @@ mode = "encrypted"
             assert!(is_vault_closing_at(&dir), "nothing can touch it yet");
             let state = crate::runtime_state::load_runtime_state(&at).unwrap();
             assert!(
-                !crate::runtime_state::dirty_close_ids(&at, &state).contains(&"notes".to_string()),
-                "a crash from here on is no dirty close"
+                !state.vaults.contains_key("notes"),
+                "a crash from here on leaves the vault locked"
             );
+            assert_eq!(listed_session(&at, "notes"), None);
             assert!(
                 acquire_vault_lock(at.runtime_lock_path("notes").unwrap()).is_err(),
                 "the lock outlives the keys"
@@ -2547,6 +2644,29 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn the_unlocked_folder_is_dated_when_it_was_mounted_on_linux_fuse() {
+        let (tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let point = tmp.path().join("unlocked-dated");
+        let before = std::time::SystemTime::now();
+        let mounted = crate::mount::mount_encrypted(root.clone(), "notes".into(), point.clone())
+            .expect("FUSE mount for the date test");
+        let dated = std::fs::metadata(&point).unwrap().modified().unwrap();
+        drop(mounted);
+        assert!(dated >= before && dated <= std::time::SystemTime::now());
+        close_vault(&root, "notes").unwrap();
+    }
+
     /// Copy a large file in 64 KiB blocks and recursively delete a folder of
     /// 100 files through the real Linux FUSE mount, verifying integrity.
     #[cfg(target_os = "linux")]
@@ -2729,7 +2849,7 @@ mode = "encrypted"
         assert_eq!(listed_session(&root, "records"), None);
 
         replace_tree(&snapshot, &store);
-        assert_eq!(listed_session(&root, "records"), Some("recovery"));
+        assert_eq!(listed_session(&root, "records"), Some("unclean_close"));
         open_vault(&root, "records", b"pass-word-ok").unwrap();
         close_vault(&root, "records").unwrap();
         assert_eq!(crate::vault::persistence::skipped_hash(&dir), None);
@@ -3058,6 +3178,49 @@ mode = "encrypted"
         assert_eq!(backup_names(&root), first);
     }
 
+    /// A close whose save fails once its pack is made, as on a disk the packed
+    /// blob filled, saves without it: the edit is kept, in the blob it was
+    /// written to.
+    #[cfg(unix)]
+    #[test]
+    fn a_close_that_cannot_save_a_pack_saves_without_it() {
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        write_in_pieces(&root, "/a.txt", b"hello world", 5);
+        let dir = root.vault_dir("notes").unwrap();
+        let blob = |store: &crate::store::VaultIndex| {
+            let node = store.find("a.txt").unwrap();
+            node.as_file().unwrap().0.to_string()
+        };
+        let written =
+            crate::session::with_open_session(&dir, |session| Ok(blob(&session.index))).unwrap();
+        crate::paths::write_aside(true);
+        crate::paths::fail_aside_place_after(0);
+        let closed = close_vault(&root, "notes");
+        crate::paths::write_aside(false);
+        closed.unwrap();
+
+        let store = dir.join(crate::paths::STORE_DIR_NAME);
+        let opened = open_store(&store, b"pass-word-ok").unwrap();
+        assert_eq!(blob(&opened.index), written, "not packed");
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(
+            crate::vault::fs_read_file(&root, "notes", "/a.txt").unwrap(),
+            b"hello world"
+        );
+        assert!(crate::vault::fs_unclaimed_list(&root, "notes")
+            .unwrap()
+            .is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
     #[test]
     fn a_packed_file_keeps_its_digest() {
         let (_tmp, root) = data_folder_with(&[]);
@@ -3197,15 +3360,6 @@ mode = "encrypted"
         );
     }
 
-    fn listed_session(root: &crate::paths::DataFolder, id: &str) -> Option<&'static str> {
-        crate::vault::list_vaults(root)
-            .unwrap()
-            .into_iter()
-            .find(|item| item.id == id)
-            .expect("vault row")
-            .session
-    }
-
     fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
         std::fs::create_dir_all(dst).unwrap();
         for entry in std::fs::read_dir(src).unwrap() {
@@ -3229,7 +3383,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn rolled_back_store_is_recovery_and_unlock_keeps_that_store() {
+    fn a_rolled_back_store_lists_as_not_locked_normally_and_unlock_keeps_it() {
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3263,7 +3417,7 @@ mode = "encrypted"
             .unwrap()
             .expect("persistence");
         assert_eq!(persistence.content_hash.as_deref(), Some(newer.as_str()));
-        assert_eq!(listed_session(&root, "notes"), Some("recovery"));
+        assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(
@@ -3295,7 +3449,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_damaged_chunk_is_not_content_hash_recovery() {
+    fn a_damaged_chunk_does_not_change_how_the_vault_lists() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3337,7 +3491,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_missing_content_hash_or_unreadable_store_is_not_recovery() {
+    fn a_store_with_no_hash_on_record_lists_as_locked_until_its_header_is_gone() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3370,11 +3524,11 @@ mode = "encrypted"
         )
         .unwrap();
         assert!(crate::store::content_hash_hex(&store).is_err());
-        assert_eq!(listed_session(&root, "notes"), None);
+        assert_eq!(listed_session(&root, "notes"), Some("recovery"));
     }
 
     #[test]
-    fn a_torn_primary_index_still_unlocks_and_close_clears_recovery() {
+    fn a_torn_primary_index_still_unlocks_and_the_close_settles_the_row() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3394,7 +3548,7 @@ mode = "encrypted"
             .join(crate::store::INDEX_FILE_NAME);
         let original = std::fs::read(&index).unwrap();
         std::fs::write(&index, b"torn").unwrap();
-        assert_eq!(listed_session(&root, "notes"), Some("recovery"));
+        assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(
@@ -3570,6 +3724,44 @@ mod storage_tests {
         });
         let opened = open_vault(&root, "notes", PW).unwrap();
         assert_reset(&root, &opened, &folder);
+    }
+
+    /// Something changes the copy while the vault is open: neither the
+    /// folder's turn nor the fill itself writes a readable file, and the next
+    /// unlock resets both.
+    #[test]
+    fn a_copy_changed_while_the_vault_is_open_writes_no_readable_file() {
+        use crate::test_support::test_job_id;
+        use crate::vault::{attach_unlocked_folder, AttachAnswer};
+        let chosen = VaultStorage {
+            mode: VaultStorageMode::PlainText,
+            plain_files: VaultPlainFiles::Chosen,
+        };
+        for (sealed, copy) in [
+            (VaultStorage::default(), PLAIN_WHOLE),
+            (chosen, PLAIN_WHOLE),
+            (PLAIN_WHOLE, VaultStorage::default()),
+        ] {
+            let (_tmp, root, folder) = vault_sealed(sealed);
+            let dir = root.vault_dir("notes").unwrap();
+            // Open, with its folder still to fill.
+            open_vault_for_ingest(&root, "notes", PW).unwrap();
+            with_open_session(&dir, |session| {
+                session.ingest = None;
+                Ok(())
+            })
+            .unwrap();
+            edit_copy(&root, |config| config.storage = copy);
+            let answer = attach_unlocked_folder(&root, "notes", &test_job_id()).unwrap();
+            assert_eq!(answer, AttachAnswer::Off);
+            let filled = crate::vault::plain::activate(&root, "notes", &dir, &Job::untracked());
+            assert_eq!(filled.unwrap(), None);
+            assert!(!folder.host_exists());
+            close_vault(&root, "notes").unwrap();
+
+            let opened = open_vault(&root, "notes", PW).unwrap();
+            assert_reset(&root, &opened, &folder);
+        }
     }
 
     #[test]
@@ -3917,11 +4109,11 @@ mod erase_tests {
         list["blobs"][id].clone()
     }
 
-    /// An open in a mode that overwrites whose tree has no positions list
-    /// of its own follows a session that ended in a crash: every file joins
-    /// the rewritten list, also once Remove cleared the crash record, and the
-    /// next normal close overwrites the piece that session wrote past the
-    /// sealed index. Don't overwrite notes nothing.
+    /// An open whose tree has no positions list of its own follows a session
+    /// that ended in a crash: every file joins the rewritten list, also once
+    /// Remove cleared the crash record, and the next normal close overwrites
+    /// the piece that session wrote past the sealed index. Don't overwrite
+    /// leaves the piece, and its close empties the list.
     #[test]
     fn an_open_with_no_list_for_its_tree_notes_every_file_rewritten() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
@@ -3941,16 +4133,7 @@ mod erase_tests {
             crate::vault::remove_plain_leftover(&root, "notes", &test_job_id()).unwrap();
 
             open_vault(&root, "notes", PW).unwrap();
-            let all = file_ids(&root);
-            assert_eq!(
-                rewritten(&root),
-                if mode.overwrites() {
-                    all
-                } else {
-                    BTreeSet::new()
-                },
-                "{mode:?}"
-            );
+            assert_eq!(rewritten(&root), file_ids(&root), "{mode:?}");
             close_vault(&root, "notes").unwrap();
             let after = seen.read();
             assert_eq!(
@@ -3959,6 +4142,7 @@ mod erase_tests {
                 "{mode:?}"
             );
             open_vault(&root, "notes", PW).unwrap();
+            assert!(rewritten(&root).is_empty(), "{mode:?}");
             let read = fs_read_range(&root, "notes", "/a.bin", 0, 3 * CHUNK).unwrap();
             assert_eq!(read, patterned(3 * CHUNK, 1), "{mode:?}");
             close_vault(&root, "notes").unwrap();
@@ -4074,16 +4258,8 @@ mod erase_tests {
     #[test]
     fn a_close_whose_record_swap_cannot_write_still_finishes() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
-        // 80 full chunks: the blob ends half a MiB below a Padmé length, so
-        // its filler holds one slot, and an edit's piece goes there.
-        let body = patterned(80 * CHUNK, 9);
-        crate::vault::fs_write_from_reader(&root, "notes", "/big.bin", &mut body.as_slice())
-            .unwrap();
-        close_vault(&root, "notes").unwrap();
-        open_vault(&root, "notes", PW).unwrap();
-        let node = node_of(&root, "big.bin");
-        let id = node.as_file().unwrap().0.to_string();
-        let blob = blob_of(&root, &node);
+        let (body, blob) = padded_file(&root);
+        let id = node_of(&root, "big.bin").as_file().unwrap().0.to_string();
         let len = crate::host_fs::symlink_metadata(&blob).unwrap().len();
         fs_write_range(&root, "notes", "/big.bin", 10, b"edited").unwrap();
         crate::store::fail_record_writes(1);
@@ -4096,6 +4272,207 @@ mod erase_tests {
         let mut want = body[..100].to_vec();
         want[10..16].copy_from_slice(b"edited");
         assert_eq!(read, want);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// A file of 80 full pieces, closed: its blob ends half a MiB below a
+    /// Padmé length, so its filler holds one slot, and an edit's piece goes
+    /// there, before the record. Returns what it holds and its blob, with the
+    /// vault open.
+    fn padded_file(root: &DataFolder) -> (Vec<u8>, PathBuf) {
+        let body = patterned(80 * CHUNK, 9);
+        crate::vault::fs_write_from_reader(root, "notes", "/big.bin", &mut body.as_slice())
+            .unwrap();
+        close_vault(root, "notes").unwrap();
+        open_vault(root, "notes", PW).unwrap();
+        let blob = blob_of(root, &node_of(root, "big.bin"));
+        (body, blob)
+    }
+
+    fn ends_with_a_record(blob: &std::path::Path) -> bool {
+        let mut file = std::fs::File::open(blob).unwrap();
+        let len = file.metadata().unwrap().len();
+        crate::store::newest_record(&mut file, len).is_some()
+    }
+
+    /// The newest record of `big.bin`'s blob holds the entry of the open tree.
+    fn record_is_current(root: &DataFolder) -> bool {
+        let node = node_of(root, "big.bin");
+        let id = node.as_file().unwrap().0;
+        let keys = with_open_session(&vault_dir(root), |session| Ok(session.keys.clone())).unwrap();
+        crate::store::read_record(&blob_of(root, &node), id, &keys, false)
+            .is_some_and(|record| record.node.kind == node.kind)
+    }
+
+    /// `big.bin` comes back as `body` from its blob alone, both index files
+    /// lost. Closes the vault.
+    fn rebuilds_as(root: &DataFolder, body: &[u8]) {
+        close_vault(root, "notes").unwrap();
+        let index = store(root).join(crate::store::INDEX_DIR_NAME);
+        for name in [
+            crate::store::INDEX_FILE_NAME,
+            crate::store::INDEX_COPY_FILE_NAME,
+        ] {
+            crate::host_fs::write(index.join(name), b"torn").unwrap();
+        }
+        crate::vault::rebuild_vault(root, "notes", PW, &test_job_id()).unwrap();
+        open_vault(root, "notes", PW).unwrap();
+        for offset in (0..body.len() as u64).step_by(INLINE as usize) {
+            let len = INLINE.min(body.len() as u64 - offset);
+            let read = fs_read_range(root, "notes", "/big.bin", offset, len).unwrap();
+            assert!(read == body[offset as usize..(offset + len) as usize]);
+        }
+        close_vault(root, "notes").unwrap();
+    }
+
+    /// A session that crashed after it sealed an edit left the blob's record
+    /// naming the piece the edit replaced. The next normal close writes a
+    /// record of the file as it is before it overwrites that piece, so a
+    /// rebuild still finds every piece. Don't overwrite writes it too.
+    #[test]
+    fn a_close_after_a_crash_records_an_edit_before_it_overwrites_the_old_piece() {
+        for mode in [DeleteMode::Keys, DeleteMode::None] {
+            let (_tmp, root) = open_vault_overwriting(mode);
+            let (mut body, blob) = padded_file(&root);
+            let seen = keep_file(&blob);
+            fs_write_range(&root, "notes", "/big.bin", 10, b"edited").unwrap();
+            fs_flush(&root, "notes").unwrap();
+            body[10..16].copy_from_slice(b"edited");
+            assert!(ends_with_a_record(&blob), "the piece went before it");
+            assert!(!record_is_current(&root));
+            assert!(abandon_session(&vault_dir(&root)));
+
+            open_vault(&root, "notes", PW).unwrap();
+            close_vault(&root, "notes").unwrap();
+            assert_eq!(
+                zeros(&seen.read(), KEY_COPY_LEN, KEY_COPY_LEN + SPACING),
+                mode.overwrites(),
+                "{mode:?}"
+            );
+            open_vault(&root, "notes", PW).unwrap();
+            assert!(record_is_current(&root), "{mode:?}");
+            rebuilds_as(&root, &body);
+        }
+    }
+
+    /// A close that cannot write a blob's record leaves the pieces its old
+    /// one names. The next normal close writes the record, then overwrites
+    /// them.
+    #[test]
+    fn a_blob_whose_record_failed_keeps_its_dead_spans_until_a_close_records_it() {
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (mut body, blob) = padded_file(&root);
+        let seen = keep_file(&blob);
+        let old_piece = || zeros(&seen.read(), KEY_COPY_LEN, KEY_COPY_LEN + SPACING);
+        fs_write_range(&root, "notes", "/big.bin", 10, b"edited").unwrap();
+        body[10..16].copy_from_slice(b"edited");
+        crate::store::fail_record_writes(1);
+        close_vault(&root, "notes").unwrap();
+        assert_eq!(crate::store::fail_record_writes(0), 0, "the record failed");
+        assert!(!old_piece());
+
+        open_vault(&root, "notes", PW).unwrap();
+        assert!(!record_is_current(&root));
+        close_vault(&root, "notes").unwrap();
+        assert!(old_piece());
+        open_vault(&root, "notes", PW).unwrap();
+        assert!(record_is_current(&root));
+        assert!(rewritten(&root).is_empty());
+        rebuilds_as(&root, &body);
+    }
+
+    /// A file that only grew before a crash, which replaced no piece, gets a
+    /// record of its new size at the next normal close, in every mode.
+    #[test]
+    fn a_close_after_a_crash_records_a_file_that_grew() {
+        for mode in [DeleteMode::Keys, DeleteMode::None] {
+            let (_tmp, root) = open_vault_overwriting(mode);
+            let (mut body, _) = padded_file(&root);
+            let more = patterned(2 * CHUNK, 5);
+            fs_write_range(&root, "notes", "/big.bin", body.len() as u64, &more).unwrap();
+            body.extend_from_slice(&more);
+            fs_flush(&root, "notes").unwrap();
+            assert!(rewritten(&root).is_empty(), "an append replaces no piece");
+            assert!(abandon_session(&vault_dir(&root)));
+
+            open_vault(&root, "notes", PW).unwrap();
+            close_vault(&root, "notes").unwrap();
+            open_vault(&root, "notes", PW).unwrap();
+            assert!(record_is_current(&root), "{mode:?}");
+            rebuilds_as(&root, &body);
+        }
+    }
+
+    /// A record a close could not write waits through Close now, which writes
+    /// none of them, for the next normal close, in every mode.
+    #[test]
+    fn close_now_keeps_a_record_that_failed_for_the_next_close() {
+        for mode in [DeleteMode::Keys, DeleteMode::None] {
+            let (_tmp, root) = open_vault_overwriting(mode);
+            let (mut body, _) = padded_file(&root);
+            fs_write_range(&root, "notes", "/big.bin", 10, b"edited").unwrap();
+            body[10..16].copy_from_slice(b"edited");
+            crate::store::fail_record_writes(1);
+            close_vault(&root, "notes").unwrap();
+            assert_eq!(crate::store::fail_record_writes(0), 0, "the record failed");
+            open_vault(&root, "notes", PW).unwrap();
+            close_vault_now(&root, "notes").unwrap();
+
+            open_vault(&root, "notes", PW).unwrap();
+            assert!(!record_is_current(&root), "{mode:?}");
+            close_vault(&root, "notes").unwrap();
+            open_vault(&root, "notes", PW).unwrap();
+            assert!(record_is_current(&root), "{mode:?}");
+            assert!(rewritten(&root).is_empty(), "{mode:?}");
+            rebuilds_as(&root, &body);
+        }
+    }
+
+    /// A new blob whose record failed gets one at the next normal close.
+    #[test]
+    fn a_new_blob_whose_record_failed_gets_one_at_the_next_close() {
+        for mode in [DeleteMode::Keys, DeleteMode::None] {
+            let (_tmp, root) = open_vault_overwriting(mode);
+            crate::store::fail_record_writes(1);
+            fs_write_file(&root, "notes", "/big.bin", b"small").unwrap();
+            assert_eq!(crate::store::fail_record_writes(0), 0, "the record failed");
+            let blob = blob_of(&root, &node_of(&root, "big.bin"));
+            assert!(!ends_with_a_record(&blob));
+            close_vault(&root, "notes").unwrap();
+            open_vault(&root, "notes", PW).unwrap();
+            assert!(record_is_current(&root), "{mode:?}");
+            rebuilds_as(&root, b"small");
+        }
+    }
+
+    /// A piece the drive stopped part way is cut off the blob, which still
+    /// ends with its record, and the file reads as it was.
+    #[test]
+    fn a_piece_cut_short_leaves_the_blob_ending_with_its_record() {
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let edited = Edited::new(&root);
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        let len = crate::host_fs::symlink_metadata(&edited.blob)
+            .unwrap()
+            .len();
+        // Past every free slot of the blob: two whole pieces at its end.
+        for (offset, data) in [
+            (LARGE, patterned(2 * CHUNK, 7)),
+            (CHUNK, patterned(CHUNK, 8)),
+            (2 * CHUNK + 5, b"part of a piece".to_vec()),
+        ] {
+            crate::store::fail_piece_writes(1);
+            fs_write_range(&root, "notes", "/a.bin", offset, &data).unwrap_err();
+            assert!(ends_with_a_record(&edited.blob), "{offset}");
+            assert_eq!(
+                crate::host_fs::symlink_metadata(&edited.blob)
+                    .unwrap()
+                    .len(),
+                len
+            );
+        }
+        assert!(edited.reads(&root));
         close_vault(&root, "notes").unwrap();
     }
 

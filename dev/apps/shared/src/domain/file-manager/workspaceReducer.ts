@@ -52,8 +52,11 @@ export type VaultWorkspaceAction =
   | { type: "set_editor_draft"; path: string; content: string; base: string }
   | { type: "mark_saved"; path: string; content: string }
   | { type: "mark_session_created"; paths: string[] }
-  | { type: "start_rename"; path: string }
+  /** `newFile`: the first name of a file just created. */
+  | { type: "start_rename"; path: string; newFile?: boolean }
   | { type: "cancel_rename" }
+  /** The cursor goes to this file's text; `null` once it is there. */
+  | { type: "write_in"; path: string | null }
   | { type: "set_context_menu"; menu: VaultWorkspaceState["contextMenu"] }
   | { type: "set_delete_targets"; targets: VaultWorkspaceState["deleteTargets"] }
   | { type: "set_unsaved_prompt"; prompt: UnsavedPromptAction | null }
@@ -533,6 +536,7 @@ export function vaultWorkspaceReducer(
       return {
         ...state,
         renamingPath: action.path,
+        namingNewFile: action.newFile === true,
         contextMenu: null,
         expandedPaths: mergeExpanded(state.expandedPaths, ancestors),
         userCollapsedPaths: state.userCollapsedPaths.filter((p) => !ancestors.includes(p)),
@@ -542,6 +546,9 @@ export function vaultWorkspaceReducer(
     case "cancel_rename":
       if (state.renamingPath === null) return state;
       return { ...state, renamingPath: null };
+    case "write_in":
+      if (state.writeInPath === action.path) return state;
+      return { ...state, writeInPath: action.path };
     case "set_context_menu":
       if (state.contextMenu === action.menu) return state;
       return { ...state, contextMenu: action.menu };

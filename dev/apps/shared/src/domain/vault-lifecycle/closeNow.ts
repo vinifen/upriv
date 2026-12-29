@@ -47,6 +47,7 @@ export function quitNowNoticeKeys({
       "modal.quit_now.no_backup",
       "modal.quit_now.changes_lost",
       "modal.quit_now.not_wiped",
+      "modal.quit_now.previews",
       "modal.quit_now.not_erased",
     );
   }

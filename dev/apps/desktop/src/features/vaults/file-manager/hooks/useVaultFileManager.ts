@@ -5,11 +5,11 @@ import {
   editorFileProblem,
   fileBaseName,
   fileProblemOfError,
-  fileNameErrorI18nKey,
   treeMarkBehindRead,
   findNode,
   formatImportOutcomeToast,
   formatStoppedImportToast,
+  importToastMs,
   importLogicalFiles,
   desktopImportsAtOnce,
   filesTooLarge,
@@ -20,10 +20,7 @@ import {
   getParentPath,
   isInternalVaultPath,
   isMediaLanguage,
-  isInternalVaultFileName,
   resolveUnsavedPrompt,
-  validateFileName,
-  persistLogicalFileName,
   attachImportedPath,
   newJobId,
   dropResolvedPending,
@@ -33,6 +30,7 @@ import {
   applyImportFrame,
   unresolvedPathsForImports,
   hasUnsavedWorkspaceChanges,
+  draftSaveToastKey,
   saveDraft,
   type DraftSaver,
   IMPORT_EXPLORER_SKELETON_ROWS,
@@ -56,7 +54,6 @@ import {
   type DeleteMode,
   type FileDeleteTarget,
   type FileManagerEntry,
-  type FileNameErrorCode,
   type FileProblem,
   type FileTreeNode,
   type ImportBlocked,
@@ -81,6 +78,7 @@ import {
   useMediaPositions,
   useOsFolderReady,
   useOsFolderSync,
+  useRenameCommit,
   useToast,
   useTreeFolderPresence,
   useExplorerSearchResults,
@@ -323,6 +321,17 @@ export function useVaultFileManager({
   const syncTree = useCallback(async () => {
     treeMutated(await fs.getTreeRevision(vaultId));
   }, [fs, treeMutated, vaultId]);
+
+  /** Show the tree once core moved these paths, each open tab at its new one. */
+  const remapTree = useCallback(
+    async (map: Record<string, string>) => {
+      const revision = await fs.getTreeRevision(vaultId);
+      // Both at once: at the new revision, a tab is read again wherever it says its file is.
+      dispatch({ type: "remap_paths", map });
+      treeMutated(revision);
+    },
+    [dispatch, fs, treeMutated, vaultId],
+  );
 
   /** Show the tree core holds now: every shown folder listed again. */
   const reloadTree = useCallback(async () => {
@@ -654,13 +663,7 @@ export function useVaultFileManager({
         status = await saveDraft(saver, vaultId, path, true);
       }
       if (status === "saved") return true;
-      showToast(
-        t(
-          status === "unread"
-            ? "modal.file_manager.toast.read_failed"
-            : "modal.file_manager.toast.save_failed",
-        ),
-      );
+      showToast(t(draftSaveToastKey(status)));
       return false;
     },
     [askChangedFile, dispatch, fs, getEntry, reloadOpenTabs, showToast, storeSavedText, t, vaultId],
@@ -760,23 +763,25 @@ export function useVaultFileManager({
     [dispatch, markOpened, unresolvedImportPaths],
   );
 
+  const createFailed = useCallback(
+    (error: unknown) =>
+      showToast(t(desktopErrorI18nKey(error, "modal.file_manager.toast.create_failed"))),
+    [showToast, t],
+  );
+
   const createFile = useCallback(
     (parentPath: string) => {
       void fs
         .createFile(vaultId, parentPath, t("modal.file_manager.default.new_file"))
         .then(async (path) => {
-          if (!path) {
-            showToast(t("modal.file_manager.toast.create_failed"));
-            return;
-          }
           await syncTree();
           dispatch({ type: "expand_folder", path: parentPath, force: true });
           dispatch({ type: "mark_session_created", paths: [path] });
           dispatch({ type: "open_new_file", path });
-          dispatch({ type: "start_rename", path });
-        });
+          dispatch({ type: "start_rename", path, newFile: true });
+        }, createFailed);
     },
-    [dispatch, fs, showToast, syncTree, t, vaultId],
+    [createFailed, dispatch, fs, syncTree, t, vaultId],
   );
 
   const createFolder = useCallback(
@@ -784,66 +789,17 @@ export function useVaultFileManager({
       void fs
         .createFolder(vaultId, parentPath, t("modal.file_manager.default.new_folder"))
         .then(async (path) => {
-          if (!path) {
-            showToast(t("modal.file_manager.toast.create_failed"));
-            return;
-          }
           await syncTree();
           dispatch({ type: "expand_folder", path: parentPath, force: true });
           dispatch({ type: "mark_session_created", paths: [path] });
           dispatch({ type: "start_rename", path });
-        });
+        }, createFailed);
     },
-    [dispatch, fs, showToast, syncTree, t, vaultId],
+    [createFailed, dispatch, fs, syncTree, t, vaultId],
   );
 
-  const nameErrorMessage = useCallback(
-    (code: FileNameErrorCode) => t(fileNameErrorI18nKey(code)),
-    [t],
-  );
-
-  const commitRename = useCallback(
-    (path: string, rawName: string) => {
-      const name = persistLogicalFileName(rawName);
-      if (isInternalVaultFileName(name)) {
-        showToast(t("modal.file_manager.toast.rename_reserved"));
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      const error = validateFileName(name);
-      if (error) {
-        showToast(nameErrorMessage(error));
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      if (fileBaseName(path) === name) {
-        dispatch({ type: "cancel_rename" });
-        return;
-      }
-      void (async () => {
-        const parent = getParentPath(path);
-        const listed = await fs.listFolders(vaultId, [parent]);
-        const siblings = (listed.folders[0]?.children ?? [])
-          .map((child) => child.name)
-          .filter((n) => n !== fileBaseName(path));
-        if (siblings.includes(name)) {
-          showToast(nameErrorMessage("duplicate"));
-          dispatch({ type: "cancel_rename" });
-          return;
-        }
-        const newPath = await fs.renamePath(vaultId, path, name);
-        if (!newPath) {
-          showToast(t("modal.file_manager.toast.rename_failed"));
-          dispatch({ type: "cancel_rename" });
-          return;
-        }
-        await syncTree();
-        dispatch({ type: "remap_paths", map: { [path]: newPath } });
-        dispatch({ type: "cancel_rename" });
-      })();
-    },
-    [dispatch, fs, nameErrorMessage, showToast, syncTree, t, vaultId],
-  );
+  const toastKey = useCallback((key: I18nKey) => showToast(t(key)), [showToast, t]);
+  const commitRename = useRenameCommit({ vaultId, fs, dispatch, remapTree, toast: toastKey });
 
   /**
    * Take `targets` off the tree at once, with any import still on its way
@@ -950,18 +906,15 @@ export function useVaultFileManager({
       const moving = topMostPaths(fromPaths).filter((path) => getParentPath(path) !== toFolderPath);
       if (moving.length === 0) return;
       void fs.movePaths(vaultId, moving, toFolderPath).then(
-        async (moved) => {
-          await syncTree();
-          const map = Object.fromEntries(
-            moved.filter(({ from, to }) => from !== to).map(({ from, to }) => [from, to]),
-          );
-          if (Object.keys(map).length > 0) dispatch({ type: "remap_paths", map });
+        (moved) => {
+          const changed = moved.filter(({ from, to }) => from !== to);
+          return remapTree(Object.fromEntries(changed.map(({ from, to }) => [from, to])));
         },
         (error: unknown) =>
           showToast(t(desktopErrorI18nKey(error, "modal.file_manager.toast.move_failed"))),
       );
     },
-    [dispatch, fs, showToast, syncTree, t, vaultId],
+    [fs, remapTree, showToast, t, vaultId],
   );
 
   const revealPendingImport = useCallback(
@@ -1055,13 +1008,13 @@ export function useVaultFileManager({
         ? formatStoppedImportToast(
             result.importedPaths.length,
             result.notReached + result.leftOut.count,
-            result.renamed,
+            result,
             (key, vars) => t(key, vars),
           )
-        : formatImportOutcomeToast(result.importedPaths.length, result.renamed, (key, vars) =>
+        : formatImportOutcomeToast(result.importedPaths.length, result, (key, vars) =>
             t(key, vars),
           );
-      if (message) showToast(message);
+      if (message) showToast(message, importToastMs(result));
       if (result.writeFailureName) {
         showToast(
           t("modal.file_manager.toast.import_write_failed", { name: result.writeFailureName }),

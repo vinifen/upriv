@@ -73,12 +73,7 @@ export function VaultGroupDeleteModal({
         </div>
       }
     >
-      <div className="space-y-3">
-        <p className="text-sm text-on-surface-variant">{t("vault.group.settings.delete_help")}</p>
-        <p className="text-sm text-on-surface-variant">
-          {t("vault.group.settings.delete_confirm")}
-        </p>
-      </div>
+      <p className="text-sm text-on-surface-variant">{t("vault.group.settings.delete_confirm")}</p>
     </Modal>
   );
 }

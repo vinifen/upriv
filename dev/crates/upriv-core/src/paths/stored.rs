@@ -171,6 +171,13 @@ pub fn stored_here(text: &str) -> Result<String> {
     compress(text, account_home().as_deref(), account()).ok_or(UprivError::AccountFolderUnknown)
 }
 
+/// The path a row typed as `text` on this device has once it is saved and
+/// read again.
+pub(crate) fn as_saved_here(text: &str) -> Option<String> {
+    let typed = expand_here(text.trim())?;
+    expand_here(&stored_here(&typed).ok()?)
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;

@@ -53,6 +53,7 @@ const mocks = vi.hoisted(() => {
     hurry: vi.fn(async () => false),
   };
   const lifecycleService = { hurryClose: vi.fn(async () => true) };
+  const securityService = { changeKdf: vi.fn(), changeStorage: vi.fn() };
   const backupService = { saveNow: vi.fn() };
   /** What the list passed the lifecycle hook last, so a test can answer as a close. */
   const lifecycleOptions: {
@@ -91,6 +92,7 @@ const mocks = vi.hoisted(() => {
     vaultService,
     jobs,
     lifecycleService,
+    securityService,
     backupService,
     lifecycleOptions,
     lifecycle,
@@ -139,7 +141,7 @@ vi.mock("@/platform/services", () => ({
   useVaultGroupService: () => mocks.groups,
   useLogService: () => mocks.empty,
   useVaultLifecycleService: () => mocks.lifecycleService,
-  useVaultSecurityService: () => mocks.empty,
+  useVaultSecurityService: () => mocks.securityService,
   useVaultService: () => mocks.vaultService,
   useDataFolderService: () => mocks.empty,
 }));
@@ -557,16 +559,49 @@ describe("useVaultListScreen: an import into a vault", () => {
     const first = await startImport(hook);
     await act(async () => first.answer.reject(refused));
     expect(hook.result.current.importInto.vault?.id).toBe("notes");
-    expect(hook.result.current.importInto.passwordError).toBe("error.wrong_password");
+    expect(hook.result.current.importInto.failure).toEqual({
+      passwordError: "error.wrong_password",
+      reason: null,
+    });
     expect(hook.result.current.toast.toast).toBeNull();
-    act(() => hook.result.current.importInto.onPasswordEdited());
-    expect(hook.result.current.importInto.passwordError).toBeNull();
+    act(() => hook.result.current.importInto.onClearFailure());
+    expect(hook.result.current.importInto.failure.passwordError).toBeNull();
 
     const second = await startImport(hook);
     act(() => hook.result.current.importInto.onClose());
     await act(async () => second.answer.reject(refused));
     expect(hook.result.current.importInto.vault).toBeNull();
     expect(hook.result.current.toast.toast?.message).toBe("error.wrong_password");
+  });
+
+  it("keeps a failed import's window open with the reason, and toasts it once that closed", async () => {
+    const hook = await renderScreen([NOTES]);
+    const failed = new RpcError("io_error", "io_error");
+    const first = await startImport(hook);
+    await act(async () => first.answer.reject(failed));
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
+    const { reason } = hook.result.current.importInto.failure;
+    expect(reason).toBe("modal.data_folder_setup.error_io");
+    expect(hook.result.current.toast.toast).toBeNull();
+
+    // Opening it again starts with no reason from before.
+    act(() => hook.result.current.importInto.onClose());
+    const second = await startImport(hook);
+    expect(hook.result.current.importInto.failure.reason).toBeNull();
+    act(() => hook.result.current.importInto.onClose());
+    await act(async () => second.answer.reject(failed));
+    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.toast.toast?.message).toBe(reason);
+  });
+
+  it("closes the window of a vault that is gone, and says so in a toast", async () => {
+    const hook = await renderScreen([NOTES]);
+    const run = await startImport(hook);
+    await act(async () =>
+      run.answer.reject(new RpcError(VAULT_ERROR_CODES.NOT_FOUND, "vault_not_found")),
+    );
+    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.toast.toast?.message).toBe("error.vault_not_found");
   });
 
   it("asks about the walk's blocked items, and Import without them runs it again", async () => {
@@ -581,17 +616,46 @@ describe("useVaultListScreen: an import into a vault", () => {
       ),
     );
     expect(hook.result.current.importBlocked.report).toMatchObject({ stage: "refused" });
-    expect(hook.result.current.importInto.vault).toBeNull();
+    expect(hook.result.current.importInto.asideForQuestion).toBe(true);
 
-    mocks.vaultService.importInto.mockReturnValueOnce(deferred<ImportedInto>().promise);
+    const again = deferred<ImportedInto>();
+    mocks.vaultService.importInto.mockReturnValueOnce(again.promise);
     act(() => hook.result.current.importBlocked.onProceed());
     expect(hook.result.current.importBlocked.report).toBeNull();
+    expect(hook.result.current.importInto.asideForQuestion).toBe(false);
     expect(mocks.vaultService.importInto).toHaveBeenLastCalledWith(
       "notes",
       { password: "secret", source: "/home/a/Photos", leaveOut: true, backup: true },
       expect.any(String),
       expect.anything(),
     );
+
+    // The walk comes before the unlock, so a wrong password shows only here.
+    await act(async () =>
+      again.reject(new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong password")),
+    );
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
+    expect(hook.result.current.importInto.failure.passwordError).toBe("error.wrong_password");
+    expect(hook.result.current.toast.toast).toBeNull();
+  });
+
+  it("brings the window back when the question about blocked items is cancelled", async () => {
+    const hook = await renderScreen([NOTES]);
+    const { answer } = await startImport(hook);
+    await act(async () =>
+      answer.reject(
+        new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
+          count: 1,
+          whole: true,
+          items: [{ path: "Photos", reason: "permission" }],
+        }),
+      ),
+    );
+    act(() => hook.result.current.importBlocked.onClose());
+    expect(hook.result.current.importBlocked.report).toBeNull();
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
+    expect(hook.result.current.importInto.asideForQuestion).toBe(false);
+    expect(mocks.vaultService.importInto).toHaveBeenCalledTimes(1);
   });
 
   it("shows its close's backup on the row and in Backups, and either Stop ends that zip", async () => {
@@ -615,6 +679,34 @@ describe("useVaultListScreen: an import into a vault", () => {
       expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes", true),
     );
     expect(mocks.lifecycle.hurryRunningClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("useVaultListScreen: a change of a closed vault not locked normally", () => {
+  const unclean: VaultListItem = { ...NOTES, uncleanClose: true };
+  const row = (hook: Awaited<ReturnType<typeof renderScreen>>) =>
+    hook.result.current.list.vaults.find((vault) => vault.id === "notes");
+
+  it("reads the row again once a new Unlock effort settled it", async () => {
+    const hook = await renderScreen([unclean]);
+    mocks.securityService.changeKdf.mockResolvedValueOnce({ keyCopies: "done" });
+    mocks.vaultService.listVaults.mockResolvedValue([NOTES]);
+    act(() => {
+      const kdf = { memoryMib: 128, passes: 4 };
+      expect(hook.result.current.settings.onChangeKdf("notes", "secret", kdf)).toBe(true);
+    });
+    await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
+  });
+
+  it("reads the row again once a new Storage settled it", async () => {
+    const hook = await renderScreen([unclean]);
+    const storage = { mode: "encrypted", plain_files: "whole" } as const;
+    mocks.securityService.changeStorage.mockResolvedValueOnce({ storage });
+    mocks.vaultService.listVaults.mockResolvedValue([NOTES]);
+    act(() => {
+      expect(hook.result.current.settings.onChangeStorage("notes", "secret", storage)).toBe(true);
+    });
+    await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
   });
 });
 

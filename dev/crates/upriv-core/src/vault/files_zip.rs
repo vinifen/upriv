@@ -49,7 +49,7 @@ use super::meta_folder::{
     meta_member, read_carried_effort, read_carried_layout, read_carried_settings, ImportExtras,
     MetaMember,
 };
-use super::os_import::{largest_importable, log_renamed, report_unreadable, Blocked};
+use super::os_import::{largest_importable, log_count, report_unreadable, Blocked};
 use super::package::{imported_vault_name, is_os_junk};
 use super::zip_io::buffered_zip_reader;
 
@@ -370,7 +370,7 @@ fn import_reader<R: Read + Seek>(
     // A stop fails the reads of the listing, which would count as damage.
     job.ensure_running()?;
     let exported = is_plain_text_export(&archive);
-    let mut plan = plan_files_zip(&entries, exported, largest_importable(root));
+    let mut plan = plan_files_zip(&entries, exported, Some(largest_importable(root)));
     let unpacked = Unpacked::of(source_len, plan.files().map(|(_, size)| size));
     ready_to_unpack(root, &mut plan.blocked, unpacked, answers)?;
     let links = entries.iter().filter(|entry| entry.symlink).count();
@@ -399,7 +399,7 @@ fn import_reader<R: Read + Seek>(
         extras.seal(root, id, layout)
     })?;
     plan.blocked.log_left_out();
-    log_renamed(plan.renamed);
+    log_count("import_renamed", plan.renamed);
     Ok(ImportedVault {
         left_out: plan.blocked.count(),
         renamed: plan.renamed,

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import {
   DEFAULT_DELETE_MODE,
   DELETE_MODE_I18N,
@@ -20,6 +20,9 @@ import { useTranslation } from "@/i18n";
 import { useVaultService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
+
+/** Below it (a phone on its side) the ID field beside the buttons would hide the choices. */
+const LOW_SCREEN_HEIGHT = 480;
 
 interface VaultDeleteModalProps {
   /** The vault whose window is open; `null` keeps the window closed. */
@@ -45,13 +48,14 @@ export function VaultDeleteModal({ vault, ...props }: VaultDeleteModalProps) {
 }
 
 /**
- * What a delete removes, how (the vault's Overwriting mode wears In use), the
- * vault ID to type, and the outside-backups switch, disabled with a line while
- * the vault keeps no backups outside the data folder. A delete waiting its
- * turn says so, with Cancel. While it runs, its step, bar, and elapsed time
- * take their place: it goes on when the window closes, and Delete now in More
- * options ends it early. One that did not finish offers Continue, in the mode
- * it began with.
+ * What a delete removes, how (the vault's Overwriting mode wears In use), and
+ * the outside-backups switch, disabled with a line while the vault keeps no
+ * backups outside the data folder. The vault ID to type sits with the buttons,
+ * in sight, and on a low screen after the choices, which scroll. A delete
+ * waiting its turn says so, with Cancel. While it runs, its step, bar, and
+ * elapsed time take their place: it goes on when the window closes, and Delete
+ * now in More options ends it early. One that did not finish offers Continue,
+ * in the mode it began with.
  */
 function VaultDeleteWindow({
   vault,
@@ -64,6 +68,7 @@ function VaultDeleteWindow({
   const { t } = useTranslation();
   const { typography, colors } = useTheme();
   const vaultService = useVaultService();
+  const lowScreen = useWindowDimensions().height < LOW_SCREEN_HEIGHT;
   const [confirm, setConfirm] = useState("");
   const inUse = vault.overwrite ?? DEFAULT_DELETE_MODE;
   const [mode, setMode] = useState<DeleteMode>(inUse);
@@ -93,6 +98,25 @@ function VaultDeleteWindow({
   const muted = [typography.body, { color: colors.onSurfaceVariant }];
   const note = [typography.caption, { color: colors.onSurfaceVariant }];
 
+  const idField = (
+    <View style={styles.confirm}>
+      <FieldLabel disabled={hold !== null}>{t("modal.delete_vault.confirm")}</FieldLabel>
+      <Text style={typography.mono}>{vault.id}</Text>
+      <ThemedInput
+        value={confirm}
+        onChangeText={setConfirm}
+        onSubmitEditing={submit}
+        accessibilityLabel={t("modal.delete_vault.confirm")}
+        disabled={hold !== null}
+        autoCapitalize="none"
+        autoComplete="off"
+        autoCorrect={false}
+        spellCheck={false}
+        mono
+      />
+    </View>
+  );
+
   const footer = running ? undefined : waiting ? (
     <ModalFooterActions layout="dialog">
       <Button
@@ -103,16 +127,19 @@ function VaultDeleteWindow({
       />
     </ModalFooterActions>
   ) : (
-    <ModalFooterActions layout="dialog">
-      <Button label={t("action.cancel")} variant="ghost" size="md" onPress={onClose} />
-      <Button
-        label={t(unfinished ? "action.continue_delete" : "modal.delete_vault.submit")}
-        variant="danger"
-        size="md"
-        disabled={!canSubmit}
-        onPress={submit}
-      />
-    </ModalFooterActions>
+    <>
+      {unfinished || lowScreen ? null : idField}
+      <ModalFooterActions layout="dialog">
+        <Button label={t("action.cancel")} variant="ghost" size="md" onPress={onClose} />
+        <Button
+          label={t(unfinished ? "action.continue_delete" : "modal.delete_vault.submit")}
+          variant="danger"
+          size="md"
+          disabled={!canSubmit}
+          onPress={submit}
+        />
+      </ModalFooterActions>
+    </>
   );
 
   return (
@@ -168,22 +195,7 @@ function VaultDeleteWindow({
             onValueChange={setRemoveOutsideBackups}
             disabled={hold !== null || !hasOutsideBackups}
           />
-          <View style={styles.confirm}>
-            <FieldLabel disabled={hold !== null}>{t("modal.delete_vault.confirm")}</FieldLabel>
-            <Text style={typography.mono}>{vault.id}</Text>
-            <ThemedInput
-              value={confirm}
-              onChangeText={setConfirm}
-              onSubmitEditing={submit}
-              accessibilityLabel={t("modal.delete_vault.confirm")}
-              disabled={hold !== null}
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect={false}
-              spellCheck={false}
-              mono
-            />
-          </View>
+          {lowScreen ? idField : null}
         </View>
       )}
     </Modal>

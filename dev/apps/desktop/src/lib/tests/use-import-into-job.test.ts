@@ -163,6 +163,7 @@ describe("useImportIntoJob", () => {
     });
     await act(async () => runs[0].answer.reject(whole));
     expect(vi.mocked(events.onBlocked).mock.calls[0][2]).toBeNull();
+    expect(hook.result.current.failure).toBeNull();
   });
 
   it("hands over a failure, and gives a stop before the unlock its own end", async () => {
@@ -173,11 +174,14 @@ describe("useImportIntoJob", () => {
     const wrong = new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong");
     await act(async () => runs[0].answer.reject(wrong));
     expect(events.onFailed).toHaveBeenCalledWith(wrong, TARGET);
+    expect(hook.result.current.failure).toEqual({ target: TARGET, error: wrong });
 
     act(() => {
       hook.result.current.importInto(TARGET, CHOICE, "secret");
     });
+    expect(hook.result.current.failure).toBeNull();
     await act(async () => runs[1].answer.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped")));
     expect(events.onCancelled).toHaveBeenCalledWith(TARGET);
+    expect(hook.result.current.failure).toBeNull();
   });
 });

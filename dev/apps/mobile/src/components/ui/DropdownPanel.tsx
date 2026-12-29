@@ -16,7 +16,6 @@ import {
 } from "react";
 import {
   Animated,
-  BackHandler,
   Easing,
   InteractionManager,
   Pressable,
@@ -547,7 +546,7 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
         align,
       });
 
-      setOverlay(
+      const node = (
         <View key={panelId} style={styles.overlay}>
           <ScrimDismiss onDismiss={close} accessibilityLabel={t("action.dismiss")} />
           <DropdownMenuSurface
@@ -566,9 +565,9 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
           >
             {children}
           </DropdownMenuSurface>
-        </View>,
-        panelId,
+        </View>
       );
+      setOverlay({ node, close }, panelId);
       // Do not `setOverlay(null)` on deps change — that remounts a focused TextInput
       // (search field) on every keystroke. Close / unmount still clear via the
       // `!open` branch above and the unmount effect below.
@@ -598,15 +597,6 @@ export const DropdownPanel = forwardRef<DropdownPanelHandle, DropdownPanelProps>
     ]);
 
     useEffect(() => () => setOverlay(null, panelId), [panelId, setOverlay]);
-
-    useEffect(() => {
-      if (!open) return;
-      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-        close();
-        return true;
-      });
-      return () => sub.remove();
-    }, [close, open]);
 
     return (
       <View ref={wrapRef} collapsable={false} onLayout={onWrapLayout} style={styles.triggerWrap}>

@@ -203,9 +203,9 @@ mod tests {
     }
 
     /// The change applies the open's checks: after a close whose positions
-    /// list could not be written, a mode that overwrites notes every file
-    /// rewritten, and the list the change writes marks each one `old`; Don't
-    /// overwrite notes none. What waited is erased in full in both.
+    /// list could not be written, every file is noted rewritten, and in a mode
+    /// that overwrites the list the change writes marks each one `old`; Don't
+    /// overwrite marks none. What waited is erased in full in both.
     #[cfg(unix)]
     #[test]
     fn the_change_applies_the_opens_checks_erases_what_waits_and_writes_the_list() {
@@ -226,11 +226,7 @@ mod tests {
             assert!(!item.exists(), "{mode:?}");
             assert!(seen.read().iter().all(|&byte| byte == 0), "{mode:?}");
             let after = open_store(&store, PW).unwrap();
-            assert_eq!(
-                after.index.rewritten.is_empty(),
-                !mode.overwrites(),
-                "{mode:?}"
-            );
+            assert_eq!(after.index.rewritten.len(), blobs(&root).len(), "{mode:?}");
             crate::vault::positions::assert_lists(&store, &after.index, mode.overwrites());
         }
     }
@@ -354,6 +350,8 @@ mod tests {
         assert!(lowered.iter().all(|entry| !entry.weaker_unlock));
     }
 
+    // On Windows the header's own flush would take the failure.
+    #[cfg(unix)]
     #[test]
     fn a_blob_whose_key_copy_does_not_flush_is_copied() {
         let (_tmp, root) = notes();

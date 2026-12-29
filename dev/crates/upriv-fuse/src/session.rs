@@ -62,6 +62,9 @@ struct EncryptedFs {
     vault_id: CString,
     uid: u32,
     gid: u32,
+    /// The date of what the vault keeps none for: its top folder and the
+    /// `.nomedia` made here.
+    mounted_at: SystemTime,
     inodes: Mutex<InodeTable>,
     stopped: Arc<AtomicBool>,
 }
@@ -253,12 +256,12 @@ impl EncryptedFs {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if logical.is_empty() {
-            return Ok(self.dir_attr(FUSE_ROOT_ID, UNIX_EPOCH));
+            return Ok(self.dir_attr(FUSE_ROOT_ID, self.mounted_at));
         }
         let ino = inodes.ino_for(logical);
         drop(inodes);
         if self.is_synthetic_nomedia(logical)? {
-            return Ok(self.file_attr(ino, 0, UNIX_EPOCH));
+            return Ok(self.file_attr(ino, 0, self.mounted_at));
         }
         let stat = self.stat(logical)?;
         if stat.found == 0 {
@@ -1277,6 +1280,7 @@ pub unsafe extern "C" fn upriv_fuse_mount(
         vault_id,
         uid,
         gid,
+        mounted_at: SystemTime::now(),
         inodes: Mutex::new(InodeTable::new()),
         stopped: Arc::clone(&stopped),
     };

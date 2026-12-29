@@ -53,10 +53,10 @@ export {
   type EndedVault,
 } from "./endedSessions";
 export { isVaultOpenJobPending } from "./openPending";
-export { vaultRecoveryCase, type VaultRecoveryCase } from "./recoveryCase";
+export { unlockNoticeKey, vaultRecoveryCase, type VaultRecoveryCase } from "./recoveryCase";
 export {
   parseVaultOpened,
-  storageResetToastKey,
+  vaultOpenedToast,
   type StorageReset,
   type UnlockedFolderConfirm,
   type VaultOpened,

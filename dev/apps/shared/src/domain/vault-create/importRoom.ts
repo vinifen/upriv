@@ -8,8 +8,8 @@ export interface ImportRoomRequest {
 }
 
 /**
- * Core's answer to an import's room (`import_room`): the largest file the
- * data folder's drive holds when one of the files is above it, otherwise
+ * Core's answer to an import's room (`import_room`): the largest file a vault
+ * of the data folder takes when one of the files is above it, otherwise
  * `null`. Files that do not fit throw `import_space_short`.
  */
 export type ImportRoomCheck = (request: ImportRoomRequest) => Promise<number | null>;
@@ -28,7 +28,7 @@ function roomRequest<T>(files: readonly T[], size: (file: T) => number): ImportR
 /**
  * The room for the files a walk outside core listed (the file manager's
  * batch, a phone's picked folder), asked before anything is written. Answers
- * the files the data folder's drive cannot hold as one file, which join the
+ * the files too large to go in, which join the
  * walk's items as `too_large`. The rest must fit, or `room` throws
  * `import_space_short`. A size the walk could not read counts as 0.
  */

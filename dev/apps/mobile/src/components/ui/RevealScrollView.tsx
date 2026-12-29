@@ -8,7 +8,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { ScrollView, type ScrollViewProps, type View } from "react-native";
+import { ScrollView, View, type ScrollViewProps, type ViewProps } from "react-native";
 import type { DragPane } from "@upriv/shared/react";
 import { spacing } from "@/theme/tokens";
 
@@ -97,3 +97,21 @@ export const RevealScrollView = forwardRef<ScrollView, ScrollViewProps & { child
     );
   },
 );
+
+/** A panel that opens inside the pane: the pane scrolls once, until it shows whole. */
+export function RevealedView(props: ViewProps) {
+  const { reveal } = useScrollPane();
+  const view = useRef<View>(null);
+  const revealed = useRef(false);
+  return (
+    <View
+      {...props}
+      ref={view}
+      onLayout={() => {
+        if (revealed.current || !view.current) return;
+        revealed.current = true;
+        reveal(view.current);
+      }}
+    />
+  );
+}

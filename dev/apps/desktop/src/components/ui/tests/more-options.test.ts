@@ -172,6 +172,16 @@ describe("a right-click menu", () => {
     expect(onSelect).toHaveBeenCalledOnce();
   });
 
+  it("closes on Escape on a row that keeps its keys, with the focus on its button", () => {
+    const onKeyDown = (event: React.KeyboardEvent) => event.stopPropagation();
+    render(createElement("div", { onKeyDown }, dropdown([{ id: "edit", label: "Edit" }])));
+    const trigger = screen.getByText("Options");
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("closes alone on Escape: the window behind it never gets the key", () => {
     const behind = vi.fn();
     window.addEventListener("keydown", behind);

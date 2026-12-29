@@ -80,7 +80,8 @@ export {
   portableName,
 } from "./portableName";
 export type { FileNameValidationResult } from "./fileNameValidation";
-export { renameBasenameSelection } from "./renameSelection";
+export { newFileName } from "./newFileName";
+export { renameSelection } from "./renameSelection";
 export {
   isSelectableRow,
   pathsActedOn,
@@ -166,4 +167,4 @@ export {
   type PendingImportEntry,
   type ActiveImportWrite,
 } from "./pendingImport";
-export { formatImportOutcomeToast, formatStoppedImportToast } from "./importToast";
+export { formatImportOutcomeToast, formatStoppedImportToast, importToastMs } from "./importToast";

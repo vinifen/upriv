@@ -8,12 +8,14 @@ import {
   type ImportIntoSource,
   type VaultListItem,
   type VaultPipelineListStatus,
+  type WindowFailure,
 } from "@upriv/shared";
 import { useImportIntoBackup, type ImportIntoJob } from "@upriv/shared/react";
 import { PathField } from "@/components/PathField";
 import { SettingsField } from "@/components/settings";
 import {
   Button,
+  FooterFailure,
   JobProgressBar,
   JobStopButton,
   Modal,
@@ -27,12 +29,15 @@ import { useCreateVaultService, useVaultService } from "@/platform/services";
 interface ImportIntoVaultModalProps {
   /** The vault whose window is open; `null` keeps the window closed. */
   vault: VaultListItem | null;
+  /** An import's question shows: the window waits out of sight, with what it holds. */
+  asideForQuestion: boolean;
   pipelineListStatus: VaultPipelineListStatus;
   /** The import into a vault the list runs, if any. */
   job: ImportIntoJob | null;
-  /** Why core refused the password the last import used, until it is edited. */
-  passwordError: string | null;
-  onPasswordEdited: () => void;
+  /** Why the last import failed. */
+  failure: WindowFailure;
+  /** What was refused changed, so the reason no longer applies. */
+  onClearFailure: () => void;
   onClose: () => void;
   /** Start the import. False when another import runs. */
   onImport: (vault: VaultListItem, choice: ImportIntoChoice, password: string) => boolean;
@@ -52,15 +57,18 @@ export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalPr
  * The vault's password, above the choice, what to import, where it lands,
  * and Back up when it ends. Import starts the job, which the list owns: the
  * window shows it with Stop, which keeps what got in, and the list closes the
- * window when it ends. A refused password comes back to the field, with what
- * was chosen. Closed meanwhile, the import keeps running.
+ * window when it ends. A failure brings back what was typed and chosen, with a
+ * refused password marked on its field and any other reason above the buttons,
+ * and so does the answer to a question about items that cannot be imported.
+ * Closed meanwhile, the import keeps running.
  */
 function ImportIntoVaultWindow({
   vault,
+  asideForQuestion,
   pipelineListStatus,
   job,
-  passwordError,
-  onPasswordEdited,
+  failure,
+  onClearFailure,
   onClose,
   onImport,
   onStop,
@@ -76,6 +84,11 @@ function ImportIntoVaultWindow({
   const [source, setSource] = useState<ImportIntoSource | null>(null);
   const [backup, setBackup] = useImportIntoBackup(vaultService, vault.id);
 
+  const { passwordError, reason } = failure;
+  /** The source or the backup changed: a refused password still waits for its own edit. */
+  const clearReason = () => {
+    if (reason !== null) onClearFailure();
+  };
   const running = job?.vaultId === vault.id ? job : null;
   const blocked = !vaultConfigEditAllowed("action.import_into", vault, pipelineListStatus);
   const ready =
@@ -89,7 +102,9 @@ function ImportIntoVaultWindow({
         : createVaultService.selectImportFolder?.(t("vault.import.pick_folder_title"));
     void picked?.then(
       (answer) => {
-        if (answer) setSource({ path: answer.path, name: answer.fileName, kind });
+        if (!answer) return;
+        setSource({ path: answer.path, name: answer.fileName, kind });
+        clearReason();
       },
       (error: unknown) => setPickError(desktopErrorI18nKey(error, "error.unexpected")),
     );
@@ -111,6 +126,7 @@ function ImportIntoVaultWindow({
     </div>
   ) : (
     <div className="flex flex-wrap justify-end gap-2">
+      {reason ? <FooterFailure>{reason}</FooterFailure> : null}
       <Button variant="ghost" size="sm" onClick={onClose}>
         {t("action.cancel")}
       </Button>
@@ -124,7 +140,7 @@ function ImportIntoVaultWindow({
 
   return (
     <Modal
-      open
+      open={!asideForQuestion}
       title={t("modal.import_into.title")}
       titleIcon="add"
       contextTitle={vault.displayName}
@@ -164,7 +180,7 @@ function ImportIntoVaultWindow({
               aria-errormessage={passwordError ? `${passwordId}-error` : undefined}
               onChange={(event) => {
                 setPassword(event.target.value);
-                onPasswordEdited();
+                onClearFailure();
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") submit();
@@ -217,7 +233,10 @@ function ImportIntoVaultWindow({
           <SwitchRow
             checked={backup ?? false}
             disabled={backup === null}
-            onChange={setBackup}
+            onChange={(next) => {
+              setBackup(next);
+              clearReason();
+            }}
             label={t("modal.import_into.backup")}
             hint={t("modal.import_into.backup_help")}
           />

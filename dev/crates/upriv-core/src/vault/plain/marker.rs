@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use super::disk;
 use crate::config::tolerant::{FileKind, Version};
+use crate::error::Result;
+use crate::renames::{refused, Renames};
 
 pub(super) const MARKER_NAME: &str = ".upriv-plain";
 const MARKER_FORMAT_VERSION: u32 = 1;
@@ -69,8 +71,10 @@ impl Marker {
         }
     }
 
-    pub(super) fn written_by(&self, vault_id: &str, token: &str) -> bool {
-        self.vault_id == vault_id && self.token == token
+    /// Written by the session `token`, whatever id its vault has since: a
+    /// rename of the vault leaves the marker as it was.
+    pub(super) fn written_by(&self, token: &str) -> bool {
+        self.token == token
     }
 
     /// Helper names this marker may claim, in the order it lists them.
@@ -144,7 +148,7 @@ pub(super) fn read_quiet(folder: &Path) -> io::Result<Option<Marker>> {
 }
 
 /// Replace the marker in `folder` in one rename.
-pub(super) fn write(folder: &Path, marker: &Marker) -> io::Result<()> {
+pub(super) fn write(folder: &Path, marker: &Marker) -> Result<()> {
     let bytes = serde_json::to_vec(marker)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let (temp, mut file) = disk::create_temp(folder)?;
@@ -152,7 +156,13 @@ pub(super) fn write(folder: &Path, marker: &Marker) -> io::Result<()> {
         file.write_all(&bytes)?;
         file.sync_all()?;
         drop(file);
-        crate::host_fs::rename(&temp, folder.join(MARKER_NAME))
+        // On the disk before the folder counts on it: an empty marker would
+        // prove nothing after a power cut.
+        let mut marker = Renames::default();
+        marker
+            .replace(&temp, &folder.join(MARKER_NAME))
+            .map_err(refused)?;
+        marker.flush()
     })();
     if written.is_err() {
         disk::discard(&temp);
@@ -180,9 +190,8 @@ mod tests {
         write(tmp.path(), &marker).unwrap();
         let read_back = read(tmp.path()).unwrap().expect("marker");
         assert_eq!(read_back, marker);
-        assert!(read_back.written_by("notes", "token-1"));
-        assert!(!read_back.written_by("notes", "token-2"));
-        assert!(!read_back.written_by("other", "token-1"));
+        assert!(read_back.written_by("token-1"));
+        assert!(!read_back.written_by("token-2"));
         let names: Vec<_> = std::fs::read_dir(tmp.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
@@ -217,7 +226,7 @@ mod tests {
         };
         let marker = read_with("").unwrap().unwrap();
         assert_eq!(marker.format_version, 1);
-        assert!(marker.written_by("notes", "t"));
+        assert!(marker.written_by("t"));
         let newer = read_with(r#""format_version":2,"#).unwrap_err();
         assert!(is_too_new(&newer));
         let other = read_with(r#""format_version":"1","#).unwrap_err();

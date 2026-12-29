@@ -12,7 +12,8 @@
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use super::disk::DiskStamp;
+use super::disk::{self, DiskStamp};
+use crate::logging::{log_event, LogLevel};
 
 /// Deepest folder the walk enters. Anything deeper stays and is reported.
 const MAX_DEPTH: usize = 128;
@@ -81,13 +82,31 @@ pub(super) fn sweep_folder_until(
     Ok(walk.out)
 }
 
-/// Overwrite and unlink one file the sync removes, when it still matches
-/// `expected`. `Ok(false)` when the file is gone or changed.
+/// Take one file the sync removes out of the folder, then overwrite and
+/// unlink it, when it still matches `expected`. `Ok(false)` when the file is
+/// gone or changed.
+///
+/// It leaves its name first ([`disk::set_aside`]): a removal the folder or
+/// another program refuses is refused while the file is whole, and no pass can
+/// take overwritten bytes for the person's edit.
 pub(super) fn wipe_one(folder: &Path, rel: &str, expected: &DiskStamp) -> std::io::Result<bool> {
-    wipe_path(&super::disk::os_path(folder, rel), expected)
+    let Some((aside, moved)) = disk::set_aside(&disk::os_path(folder, rel), expected)? else {
+        return Ok(false);
+    };
+    wipe_aside(&aside, &moved);
+    Ok(true)
 }
 
-/// [`wipe_one`] for a file named by its full path.
+/// Overwrite and unlink a file under the name [`disk::set_aside`] gave it. One
+/// that stays goes with the folder's other temporary files, at the close.
+pub(super) fn wipe_aside(aside: &Path, moved: &DiskStamp) {
+    if !matches!(wipe_path(aside, moved), Ok(true)) {
+        log_event(LogLevel::Warn, "vault_plain_overwrite_failed", &[]);
+    }
+}
+
+/// Overwrite and unlink the file at `path` where it is, when it still matches
+/// `expected`. `Ok(false)` when it is gone or changed.
 pub(super) fn wipe_path(path: &Path, expected: &DiskStamp) -> std::io::Result<bool> {
     if crate::host_fs::is_bridge_path(path) {
         bridge::wipe_one(path, expected)
@@ -687,9 +706,11 @@ mod local {
                 return Err(io::Error::other("file was replaced"));
             }
             if info.links <= 1 {
+                // Listed first, so a listing that fails leaves the file whole.
+                let streams = crate::host_fs::named_streams(path)?;
                 overwrite(&mut file, info.len, stop)?;
                 drop(file);
-                overwrite_named_streams(path, stop)?;
+                overwrite_named_streams(path, streams, stop)?;
             }
         }
         remove_name(path)
@@ -697,8 +718,12 @@ mod local {
 
     /// Another app can keep bytes in a named stream (`notes.txt:draft`).
     /// Deleting the file frees them without an overwrite.
-    fn overwrite_named_streams(path: &Path, stop: &AtomicBool) -> io::Result<()> {
-        for (name, len) in named_streams(path)? {
+    fn overwrite_named_streams(
+        path: &Path,
+        streams: Vec<(String, u64)>,
+        stop: &AtomicBool,
+    ) -> io::Result<()> {
+        for (name, len) in streams {
             if len == 0 {
                 continue;
             }
@@ -712,64 +737,6 @@ mod local {
             overwrite(&mut stream, len, stop)?;
         }
         Ok(())
-    }
-
-    /// Named streams of `path` as `(name, length)`, without the main stream.
-    fn named_streams(path: &Path) -> io::Result<Vec<(String, u64)>> {
-        const MAX_STREAM_NAME: usize = 260 + 36;
-        const ERROR_HANDLE_EOF: i32 = 38;
-        #[repr(C)]
-        struct FindStreamData {
-            size: i64,
-            name: [u16; MAX_STREAM_NAME],
-        }
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn FindFirstStreamW(
-                file: *const u16,
-                level: i32,
-                data: *mut FindStreamData,
-                flags: u32,
-            ) -> *mut core::ffi::c_void;
-            fn FindNextStreamW(find: *mut core::ffi::c_void, data: *mut FindStreamData) -> i32;
-            fn FindClose(find: *mut core::ffi::c_void) -> i32;
-        }
-        let wide = crate::host_fs::windows_verbatim_wide(path);
-        let mut data = FindStreamData {
-            size: 0,
-            name: [0; MAX_STREAM_NAME],
-        };
-        let find = unsafe { FindFirstStreamW(wide.as_ptr(), 0, &mut data, 0) };
-        if find as isize == -1 {
-            let error = io::Error::last_os_error();
-            return if error.raw_os_error() == Some(ERROR_HANDLE_EOF) {
-                Ok(Vec::new())
-            } else {
-                Err(error)
-            };
-        }
-        let mut streams = Vec::new();
-        loop {
-            let end = data
-                .name
-                .iter()
-                .position(|&unit| unit == 0)
-                .unwrap_or(MAX_STREAM_NAME);
-            let full = String::from_utf16_lossy(&data.name[..end]);
-            // `:name:$DATA`; the main stream is `::$DATA`.
-            if let Some(name) = full
-                .strip_prefix(':')
-                .and_then(|rest| rest.strip_suffix(":$DATA"))
-                .filter(|name| !name.is_empty())
-            {
-                streams.push((name.to_string(), data.size.max(0) as u64));
-            }
-            if unsafe { FindNextStreamW(find, &mut data) } == 0 {
-                break;
-            }
-        }
-        unsafe { FindClose(find) };
-        Ok(streams)
     }
 
     pub(super) fn wipe_one(path: &Path, expected: &DiskStamp) -> io::Result<bool> {
@@ -1089,21 +1056,47 @@ mod tests {
         let folder = tmp.path().join("leaf");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.txt"), b"one").unwrap();
-        let Some(super::super::disk::Seen::File(stamp)) =
-            super::super::disk::stamp_at(&folder.join("a.txt")).unwrap()
-        else {
+        let Some(disk::Seen::File(stamp)) = disk::stamp_at(&folder.join("a.txt")).unwrap() else {
             panic!("file");
         };
         std::fs::write(folder.join("a.txt"), b"changed by another app").unwrap();
         assert!(!wipe_one(&folder, "a.txt", &stamp).unwrap());
         assert!(folder.join("a.txt").exists());
 
-        let Some(super::super::disk::Seen::File(stamp)) =
-            super::super::disk::stamp_at(&folder.join("a.txt")).unwrap()
-        else {
+        let Some(disk::Seen::File(stamp)) = disk::stamp_at(&folder.join("a.txt")).unwrap() else {
             panic!("file");
         };
         assert!(wipe_one(&folder, "a.txt", &stamp).unwrap());
         assert!(!folder.join("a.txt").exists());
+    }
+
+    #[test]
+    fn wipe_one_leaves_the_file_whole_when_its_folder_refuses_the_removal() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::test_support::running_as_root() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("a.txt"), b"plaintext").unwrap();
+        let Some(disk::Seen::File(stamp)) = disk::stamp_at(&docs.join("a.txt")).unwrap() else {
+            panic!("file");
+        };
+        std::fs::set_permissions(&docs, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let refused = wipe_one(tmp.path(), "docs/a.txt", &stamp);
+        std::fs::set_permissions(&docs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read(docs.join("a.txt")).unwrap(), b"plaintext");
+
+        // Another name of the file keeps the bytes.
+        let elsewhere = tmp.path().join("elsewhere.txt");
+        std::fs::hard_link(docs.join("a.txt"), &elsewhere).unwrap();
+        let Some(disk::Seen::File(stamp)) = disk::stamp_at(&docs.join("a.txt")).unwrap() else {
+            panic!("file");
+        };
+        assert!(wipe_one(tmp.path(), "docs/a.txt", &stamp).unwrap());
+        assert_eq!(std::fs::read_dir(&docs).unwrap().count(), 0);
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"plaintext");
     }
 }

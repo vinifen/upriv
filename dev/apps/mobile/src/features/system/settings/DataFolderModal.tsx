@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   choiceLabel,
@@ -15,6 +15,7 @@ import {
   useDataFolderList,
   useDeviceInfo,
   type StagedDataFolderDelete,
+  type ToastState,
 } from "@upriv/shared/react";
 import { useDeviceService, useDataFolderService } from "@/platform/services";
 import {
@@ -24,13 +25,12 @@ import {
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
-import { Button, Modal } from "@/components/ui";
+import { Button, Modal, Toast } from "@/components/ui";
 import { ModalFooterActions } from "@/components/ui/ModalFooterActions";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
-import { useDataFolderCopy } from "./useDataFolderCopy";
 
 const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
 
@@ -50,13 +50,16 @@ interface DataFolderModalProps {
   exportControls?: DataFolderExportControls;
   /** List toast. An Apply keeps running after the window closes and reports here. */
   onNotice?: (message: string) => void;
+  /** The list's own toast, which this window covers: shown here while it is open. */
+  listToast: ToastState | null;
+  onDismissListToast: () => void;
 }
 
 /**
  * The data folder list on a phone (⋯ menu → Data folder): this device's
  * picked folders and Default (Documents/Upriv) in their order, with the one
- * in use. Apply saves the list and, when the first place changed, opens the
- * first one, in one apply. The ⋯ menu of each choice that holds a data
+ * in use. Apply saves the list and opens the one that wears the accent
+ * border, in one apply. The ⋯ menu of each choice that holds a data
  * folder stages it for this run and exports it in a
  * panel in that choice's card; the footer holds Apply alone. The export's
  * folder and its grant stay while the vault list is up.
@@ -72,6 +75,8 @@ export function DataFolderModal({
   exportControls,
   canDeleteDataFolder = !vaultActivityBlocksChange,
   onNotice,
+  listToast,
+  onDismissListToast,
 }: DataFolderModalProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
@@ -89,9 +94,6 @@ export function DataFolderModal({
   const [error, setError] = useState<string | null>(null);
   const [stagedDeletes, setStagedDeletes] =
     useState<readonly StagedDataFolderDelete[]>(EMPTY_STAGED);
-  const dataFolderCopy = useDataFolderCopy((stopError) =>
-    setError(t(mobileErrorI18nKey(stopError, "error.job_not_stoppable"))),
-  );
   const exportDestination = useDataFolderExportDestination();
   const { resetZipName: resetExportZipName, setIncludeLogs: setExportIncludeLogs } =
     exportDestination;
@@ -248,20 +250,12 @@ export function DataFolderModal({
     submitLock.current = true;
     setError(null);
     setBusy(true);
-    const job = dataFolderCopy.begin();
     void (async () => {
       const applied = await dataFolder.apply({
         ...request,
         bootstrap: { locale: settings.ui.locale },
-        job,
       });
       if (gen !== busyGen.current) return;
-      if (applied.privateRoot === "left_behind") {
-        Alert.alert(
-          t("modal.data_folder_setup.title"),
-          t("modal.data_folder_setup.private_root_left_behind"),
-        );
-      }
       done(applied);
     })()
       .catch((caught: unknown) => {
@@ -269,14 +263,13 @@ export function DataFolderModal({
         // The folder may have changed since its check: check again.
         list.retryStatuses();
         if (openRef.current) setConfirmOpen(false);
-        // Documents was not confirmed, or the copy was stopped: nothing changed.
+        // Documents was not confirmed: nothing changed.
         if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.STOPPED) return;
         const message = t(mobileErrorI18nKey(caught, "modal.data_folder_setup.error_init"));
         if (openRef.current) setError(message);
         else onNotice?.(message);
       })
       .finally(() => {
-        dataFolderCopy.end();
         if (gen !== busyGen.current) return;
         submitLock.current = false;
         setBusy(false);
@@ -305,7 +298,7 @@ export function DataFolderModal({
               first: choiceNameLabel(firstAway.choice, t),
               reason: t(`folder_list.status.${firstAway.reason}`),
             })
-          : list.pending !== null
+          : switched && list.pending !== null
             ? t("folder_list.switch.data_folder_opened", {
                 folder: choiceLabel(list.pending, here ? list.saved[here.id] : undefined, t),
               })
@@ -377,8 +370,6 @@ export function DataFolderModal({
         setConfirmOpen(false);
         setError(t("loading.timed_out"));
       }}
-      copy={dataFolderCopy.copy}
-      onStopCopy={dataFolderCopy.stop}
     />
   );
 
@@ -390,6 +381,7 @@ export function DataFolderModal({
       onClose={requestClose}
       panelClassName="max-w-lg"
       footer={footer}
+      overlay={<Toast toast={listToast} onDismiss={onDismissListToast} />}
     >
       <View style={styles.body}>
         <Text style={typography.bodyMuted}>{t("modal.data_folder.body")}</Text>

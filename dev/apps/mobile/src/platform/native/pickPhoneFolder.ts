@@ -1,17 +1,16 @@
 import { Platform } from "react-native";
 import { StorageAccessFramework } from "expo-file-system";
 import { RpcError } from "@upriv/shared";
+import { pickerOpensAt } from "./phoneStorage";
 
 /**
  * Opens the Android system directory picker (SAF).
  * Returns a persistable `content://` tree URI, or `null` if cancelled.
  *
- * This picker chooses the data folder. Import folders use a different call.
- *
  * Desktop equivalent: Electron `dialog.showOpenDialog({ openDirectory })`.
  * iOS has no directory SAF equivalent in Expo.
  */
-export async function pickDataFolder(initialUri?: string | null): Promise<string | null> {
+export async function pickPhoneFolder(initialUri?: string | null): Promise<string | null> {
   if (Platform.OS !== "android") {
     throw new RpcError(
       "unsupported_platform",
@@ -19,10 +18,9 @@ export async function pickDataFolder(initialUri?: string | null): Promise<string
     );
   }
 
-  const initial =
-    typeof initialUri === "string" && initialUri.startsWith("content://") ? initialUri : null;
-
-  const result = await StorageAccessFramework.requestDirectoryPermissionsAsync(initial);
+  const result = await StorageAccessFramework.requestDirectoryPermissionsAsync(
+    pickerOpensAt(initialUri),
+  );
   if (!result.granted) return null;
   const uri = result.directoryUri?.trim();
   return uri && uri.length > 0 ? uri : null;

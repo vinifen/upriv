@@ -381,6 +381,11 @@ pub enum UprivError {
     #[error("job id is malformed or already running")]
     JobIdInvalid,
 
+    /// What the person confirmed is not what is there now. Nothing was
+    /// overwritten.
+    #[error("the selection changed since it was checked")]
+    OverwriteChanged,
+
     /// The job is in its last step, which always finishes once it begins.
     #[error("this work can no longer be stopped")]
     JobNotStoppable,
@@ -411,6 +416,11 @@ pub enum UprivError {
     /// contain itself, and any export would write into a data folder.
     #[error("an export cannot write inside .upriv: {0}")]
     ExportDestinationReserved(PathBuf),
+
+    /// The folder chosen for an export is gone, is no folder, or does not
+    /// answer.
+    #[error("the folder chosen for the export was not found: {0}")]
+    ExportFolderNotFound(PathBuf),
 
     #[error("plaintext recovery unavailable for this destination")]
     PlainExportRecoveryUnavailable,
@@ -518,6 +528,11 @@ pub enum UprivError {
     #[error("this backup name is too long for its folder")]
     BackupNameTooLong,
 
+    /// Another program held a file Upriv had to rename (Windows). One it only
+    /// had to open fails as [`UprivError::Io`], told apart by `host_fs::is_held`.
+    #[error("another program is using the file")]
+    FileInUse,
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -583,7 +598,8 @@ pub enum ImportBlockReason {
     Special,
     /// The chosen item is a link. Links inside a chosen folder are skipped.
     Link,
-    /// Larger than the data folder's drive can hold as one file (FAT32).
+    /// Larger than a vault holds as one file, or than the data folder's drive
+    /// does (FAT32).
     TooLarge,
     /// An archive packed it in a way Upriv does not read.
     Unsupported,

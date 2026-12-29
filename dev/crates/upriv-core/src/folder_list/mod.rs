@@ -27,15 +27,15 @@ pub use path_rules::{
     SHARED_BACKUPS_CONTAINER, UNLOCKED_CONTAINER,
 };
 
-/// The folder a row names on this device: its path, or on a phone the root
-/// of the storage-access tree its path names, served while that tree is
-/// mounted.
+/// The folder a row names on this device: its path, taken as it is
+/// ([`crate::host_fs::exact_path`]), or on a phone the root of the
+/// storage-access tree its path names, served while that tree is mounted.
 pub fn row_folder(path: &str) -> PathBuf {
     let path = path.trim();
     if crate::paths::is_content_uri(path) {
         crate::host_fs::tree_root(path)
     } else {
-        PathBuf::from(path)
+        crate::host_fs::exact_path(std::path::Path::new(path))
     }
 }
 

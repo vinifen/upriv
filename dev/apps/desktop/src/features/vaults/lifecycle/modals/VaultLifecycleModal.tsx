@@ -7,6 +7,7 @@ import {
   offersVaultRebuild,
   requireVaultErrorI18nKey,
   unlockFolderLine,
+  unlockNoticeKey,
   VAULT_ERROR_CODES,
   type ErrorMessage,
   type UnlockedDestination,
@@ -47,8 +48,9 @@ interface VaultLifecycleModalProps {
 /**
  * Unlock password dialog. Lock starts the close without a dialog. When the
  * vault's index or header is lost, the dialog offers the rebuild from the
- * vault's own data. A password change that did not finish asks for the new
- * password. Before the password it names where the files will appear: a
+ * vault's own data. A line at its top asks for the new password of a password
+ * change that did not finish, or says that the vault was not locked normally
+ * the last time. Before the password it names where the files will appear: a
  * plain-text vault's folder, or an encrypted vault's mount point while its
  * folder is on; and the unlock effort its header states, which sets how long
  * the unlock takes.
@@ -79,6 +81,7 @@ function UnlockDialog({
   const [password, setPassword] = useState(initialPassword ?? "");
   const [error, setError] = useState<string | null>(null);
   const mode = vault.storageMode ?? "encrypted";
+  const notice = unlockNoticeKey(vault);
   const lookedUp = useUnlockedDestination(
     rpcVaultUnlockedDestination,
     vault.id,
@@ -140,9 +143,7 @@ function UnlockDialog({
       }
     >
       <div className="space-y-4 px-0.5 pb-1">
-        {vault.passwordChange === "pending" && error === null ? (
-          <p className="text-sm text-on-surface">{t("unlock.password_change_pending")}</p>
-        ) : null}
+        {notice && error === null ? <p className="text-sm text-on-surface">{t(notice)}</p> : null}
         <UnlockedFolderLineView
           checking={destination === null && lookedUp.checking}
           line={folderAnswer ? unlockFolderLine(folderAnswer, mode) : null}

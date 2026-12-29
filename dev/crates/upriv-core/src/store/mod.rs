@@ -30,6 +30,7 @@ mod tree;
 mod unclaimed;
 mod unlock;
 
+use std::io::Read;
 use std::path::Path;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -40,6 +41,8 @@ use crate::held_folder::HeldFolder;
 use crate::vault::wipe::PreviousCopies;
 
 pub(crate) use anchor::StoreAnchor;
+#[cfg(all(test, unix))]
+pub(crate) use chunk::fail_piece_writes;
 pub(crate) use chunk::imported_node;
 pub(crate) use chunk::{
     blob_file_id, blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files,
@@ -52,7 +55,7 @@ pub(crate) use chunk::{
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,
     write_logical_file, write_logical_range, RetiredFileChunks, SEED_LOGICAL_PATH,
-    VAULT_FS_MAX_INLINE_BYTES,
+    VAULT_FS_MAX_INLINE_BYTES, VAULT_FS_TEXT_MAX_BYTES,
 };
 pub(crate) use erasing::{
     erasing_items, erasing_usage, move_into_waiting, remove_empty_erasing, remove_vacated,
@@ -75,9 +78,9 @@ pub use index::{
     ReleasedBlob, Sealed, TrustedUnlockedFolders, UnclaimedBlob, VaultIndex, VaultNode,
     DATA_DIR_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
-#[cfg(test)]
-pub(crate) use kdf::flip_derived_keks;
 pub(crate) use kdf::passwords_equal;
+#[cfg(test)]
+pub(crate) use kdf::{derive_count, flip_derived_keks};
 pub use kdf::{KdfCost, Kek, ARGON2_LANES};
 pub(crate) use key_copy::KEY_COPY_LEN;
 #[cfg(test)]
@@ -99,7 +102,7 @@ pub(crate) use record::fail_record_writes;
 pub(crate) use record::list_blobs;
 pub(crate) use record::{
     append_record, drop_filler, newest_record, read_record, rebuild_tree, record_chain,
-    RebuildSources, Records,
+    RebuildSources, Records, LARGEST_RECORDED_FILE,
 };
 #[cfg(all(test, unix))]
 pub(crate) use record::{fail_record_appends, fake_record};
@@ -116,11 +119,11 @@ pub(crate) use tree::{first_free, join_name};
 #[cfg(test)]
 pub(crate) use unclaimed::unclaimed_blob_paths;
 pub(crate) use unclaimed::{
-    newly_missing, put_back_unclaimed, remove_empty_unclaimed, settle_unclaimed, unclaimed_blob_id,
-    unclaimed_dir, unclaimed_disk_bytes, PutBackUnclaimed,
+    count_unnamed, newly_missing, put_back_unclaimed, remove_empty_unclaimed, settle_unclaimed,
+    unclaimed_blob_id, unclaimed_dir, unclaimed_disk_bytes, undo_put_back, PutBackUnclaimed,
 };
 pub(crate) use unlock::{
-    key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, vault_identity,
+    open_index_under, refuse_header_behind_files, restore_header, unlock, vault_identity,
     OpenedHeader, PendingChange, PendingSide, Unlock,
 };
 
@@ -392,6 +395,45 @@ pub(crate) fn flush_index_parts(
     Ok((bytes, sealed))
 }
 
+/// A warning about the store at `store_dir`: the id of its vault's folder, then
+/// `fields`.
+pub(crate) fn log_store_event(store_dir: &Path, event: &str, fields: &[(&str, &str)]) {
+    let id = store_dir
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let mut line = vec![("id", id)];
+    line.extend_from_slice(fields);
+    crate::logging::log_event(crate::logging::LogLevel::Warn, event, &line);
+}
+
+/// The bytes of a header or index file. What stands in its place and is no
+/// file, such as a folder, is not the store's: the file reads as missing, or a
+/// pipe as an empty one, and the next write of it moves that aside
+/// ([`PreviousCopies::write`]).
+pub(crate) fn read_store_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut options = crate::host_fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A pipe would keep a blocking open waiting for its other end.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut bytes = Vec::new();
+    let read = options
+        .open(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes));
+    match read {
+        Ok(_) => Ok(bytes),
+        Err(_) if crate::host_fs::metadata(path).is_ok_and(|found| !found.host_is_file()) => {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// SHA-256 of both header files and the primary index file (recovery A /
 /// persistence `content_hash`): a header file that comes back from an earlier
 /// time, either one, shows as a change outside Upriv. A missing file counts as
@@ -399,10 +441,10 @@ pub(crate) fn flush_index_parts(
 /// not part of it.
 pub fn content_hash_hex(store_dir: impl AsRef<Path>) -> Result<String> {
     let store_dir = store_dir.as_ref();
-    let index_bytes = match crate::host_fs::read(index::index_path(store_dir)) {
+    let index_bytes = match read_store_file(&index::index_path(store_dir)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            crate::host_fs::read(index::index_copy_path(store_dir)).map_err(UprivError::from)?
+            read_store_file(&index::index_copy_path(store_dir)).map_err(UprivError::from)?
         }
         Err(error) => return Err(error.into()),
     };
@@ -835,7 +877,7 @@ mod tests {
 
         crate::host_fs::write(&primary, &newer).unwrap();
         crate::host_fs::write(&copy, &newer).unwrap();
-        let derived = crate::store::kdf::derive_count();
+        let derived = crate::store::derive_count();
         let refused = |result: Result<OpenedStore>| {
             matches!(
                 result,
@@ -853,7 +895,7 @@ mod tests {
 
         crate::host_fs::write(&copy, &original).unwrap();
         assert!(refused(open_store(&dir, b"pw-ok-ok")));
-        assert_eq!(crate::store::kdf::derive_count(), derived);
+        assert_eq!(crate::store::derive_count(), derived);
         assert_eq!(crate::host_fs::read(&primary).unwrap(), newer);
         assert_eq!(crate::host_fs::read(&copy).unwrap(), original);
     }

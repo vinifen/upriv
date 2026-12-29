@@ -63,6 +63,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   plain_export_cleanup_failed: "error.plain_export_cleanup_failed",
   account_folder_unknown: "error.account_folder_unknown",
   export_destination_reserved: "error.export_destination_reserved",
+  export_folder_not_found: "error.export_folder_not_found",
   export_space_short: "error.export_space_short",
   export_file_too_large: "error.export_file_too_large",
   backup_in_use: "error.backup_in_use",

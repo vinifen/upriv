@@ -1230,14 +1230,15 @@ fn is_single_zip_segment(name: &str) -> bool {
 /// buffering a full archive in RAM. Each `(entry_name, src, vault_id)` becomes
 /// a valid Stored `.zip` holding `<entry_stem>/<vault_id>/{README.md,
 /// config.toml, store/...}` and `<entry_stem>/.upriv-meta/upriv-backup.json`
-/// ([`repackage_store_zip_to_path`]).
+/// ([`repackage_store_zip_to_path`]). Answers the zip's size, and how many
+/// parts of the backups were damaged.
 pub(super) fn zip_packaged_backups_to_path(
     bundle_folder: &str,
     entries: &[(String, PathBuf, String)],
     dest: &Path,
     created: File,
     job: &Job,
-) -> Result<u64> {
+) -> Result<(u64, usize)> {
     if !is_single_zip_segment(bundle_folder) {
         return Err(UprivError::VaultStoreInvalid {
             path: dest.to_path_buf(),
@@ -1264,40 +1265,37 @@ pub(super) fn zip_packaged_backups_to_path(
     let options = FileOptions::default().compression_method(CompressionMethod::Stored);
     zip.add_directory(format!("{bundle_folder}/"), options)
         .map_err(|e| zip_err(dest, e))?;
+    let mut damaged = 0;
     for (name, src, plan) in &planned {
         job.ensure_running()?;
         let large = entry_uses_large_file(plan.total_zip_bytes);
         let member = format!("{bundle_folder}/{name}");
         zip.start_file(member, options.large_file(large))
             .map_err(|e| zip_err(src, e))?;
-        let written = write_repackaged_store_zip(src, plan, &mut zip, job)?;
-        if written != plan.total_zip_bytes {
-            return Err(zip_err(src, "packaged backup zip size mismatch"));
-        }
+        damaged += write_repackaged_store_zip(src, plan, &mut zip, job)?;
     }
-    finish_zip_file(zip, dest)
+    Ok((finish_zip_file(zip, dest)?, damaged))
 }
 
 /// Repackage one backup store zip into `dest` inside `package`, streamed
 /// directly with no temp files or plaintext: its vault folder, and the
 /// `.upriv-meta/` beside it, which holds its `upriv-backup.json`.
-/// Its progress counts the payload bytes copied from `src`.
+/// Its progress counts the payload bytes copied from `src`. Answers the new
+/// zip's size, and how many parts of `src` were damaged
+/// ([`write_repackaged_store_zip`]).
 pub(super) fn repackage_store_zip_to_path(
     src: &Path,
     package: &Package,
     dest: &Path,
     created: File,
     job: &Job,
-) -> Result<u64> {
+) -> Result<(u64, usize)> {
     let plan = plan_repackaged_store_zip(src, package)?;
     job.set_total(plan.payload_bytes);
     let mut out = job_zip_file(job, PacedFile::new(created));
-    let written = write_repackaged_store_zip(src, &plan, &mut out, job)?;
-    if written != plan.total_zip_bytes {
-        return Err(zip_err(src, "packaged backup zip size mismatch"));
-    }
+    let damaged = write_repackaged_store_zip(src, &plan, &mut out, job)?;
     out.flush()?;
-    written_len(out, dest)
+    Ok((written_len(out, dest)?, damaged))
 }
 
 const ZIP64_BYTES_THR: u64 = u32::MAX as u64;
@@ -1462,27 +1460,39 @@ fn central_zip64_extra_len(size: u64, local_offset: u64) -> u16 {
     }
 }
 
+/// Write the zip `plan` describes. A part of `src` whose bytes do not match
+/// the checksum listed for it goes in as it is, under that same checksum: the
+/// rest of its file may still open, and the copy shows the damage as `src`
+/// does. Answers how many did.
 fn write_repackaged_store_zip<W: Write>(
     src: &Path,
     plan: &RepackPlan,
     out: &mut W,
     job: &Job,
-) -> Result<u64> {
+) -> Result<usize> {
     let (file, _) = open_regular_nofollow(src)?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     let mut written = 0u64;
+    let mut damaged = 0;
 
     for entry in &plan.entries {
         job.ensure_running()?;
         written += write_stored_local_header(out, entry).map_err(|e| zip_err(src, e))?;
         if let Some(src_index) = entry.src_index {
             let src_entry = archive.by_index(src_index).map_err(|e| zip_err(src, e))?;
-            // One byte past the size it lists shows data that goes on.
-            let mut reader = job.progress_reader(src_entry.take(entry.size.saturating_add(1)));
-            let copied = copy_through(&mut reader, out, &mut buf).map_err(|e| zip_err(src, e))?;
-            if copied != entry.size {
-                return Err(zip_err(src, "backup zip entry size mismatch"));
+            let mut reader = job.progress_reader(src_entry);
+            let mut listed = (&mut reader).take(entry.size);
+            let copied = copy_through(&mut listed, out, &mut buf).map_err(|e| zip_err(src, e))?;
+            // Past the size it lists, its data ends or goes on. The zip reader
+            // compares its checksum there.
+            match reader.read(&mut [0]) {
+                Ok(0) if copied == entry.size => {}
+                Ok(_) => return Err(zip_err(src, "backup zip entry size mismatch")),
+                Err(_) => {
+                    job.ensure_running()?;
+                    damaged += 1;
+                }
             }
             written += copied;
         }
@@ -1496,7 +1506,10 @@ fn write_repackaged_store_zip<W: Write>(
     job.ensure_running()?;
     written += write_stored_eocd(out, plan.entries.len(), plan.cd_offset, plan.cd_size)
         .map_err(|e| zip_err(src, e))?;
-    Ok(written)
+    if written != plan.total_zip_bytes {
+        return Err(zip_err(src, "packaged backup zip size mismatch"));
+    }
+    Ok(damaged)
 }
 
 fn write_stored_local_header<W: Write>(

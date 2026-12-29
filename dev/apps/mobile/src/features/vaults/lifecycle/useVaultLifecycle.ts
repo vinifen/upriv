@@ -11,7 +11,6 @@ import {
   type IdleAutoCloseWarning,
   type IdleLockResult,
   isVaultCredentialChallengeI18nKey,
-  offersVaultRebuild,
   importSpaceShortText,
   createdVaultText,
   createdVaultToastMs,
@@ -19,9 +18,8 @@ import {
   plainPlaceChanges,
   resolveVaultDisplayStatus,
   storageModeIsPlaintext,
-  storageResetToastKey,
+  vaultOpenedToast,
   attachMessage,
-  switchMessage,
   switchesMessage,
   ENDED_SESSIONS_TOAST_MS,
   endedSessionsText,
@@ -49,6 +47,7 @@ import {
   type VaultRuntimePatch,
   type VaultUnlockedChoice,
   type VaultOpened,
+  vaultRecoveryCase,
   vaultRowJobWork,
   scheduleOpenFileManagerIfIdle,
   draftSaveErrorText,
@@ -206,6 +205,7 @@ export function useVaultLifecycle({
       lifecycleService.clearPasswordInSession(vaultId);
       setVaultRuntimeState(vaultId, { session: null, autoClosed: false, plainLeftover: false });
       showToast(t("toast.recovery_discarded"));
+      reloadVaults();
     },
     onFailed: (error) => showToast(t(mobileErrorI18nKey(error, "error.unexpected"))),
     onCancelled: () => showToast(t("toast.recovery_stopped")),
@@ -216,6 +216,16 @@ export function useVaultLifecycle({
   const [credentialBusy, setCredentialBusy] = useState(false);
   /** Why the unlock window's last try failed; a lack of RAM names its sizes. */
   const [credentialError, setCredentialError] = useState<ErrorMessage | null>(null);
+  /** Leave the recovery window for the unlock window of the same vault. */
+  const showUnlock = useCallback(
+    (vaultId: string) => {
+      setRecoveryVaultId(null);
+      setCredentialError(null);
+      setCredentialBusy(false);
+      setLifecycleRequest({ vaultId });
+    },
+    [setLifecycleRequest],
+  );
   const [folderConfirms, setFolderConfirms] = useState<readonly FolderConfirm[]>([]);
   const folderConfirmPrompt = folderConfirms[0] ?? null;
   const [folderConfirmBusy, setFolderConfirmBusy] = useState(false);
@@ -327,15 +337,23 @@ export function useVaultLifecycle({
     setRecoveryLeftover(undefined);
     void rpcVaultPlainLeftover(recoveryVaultId)
       .then((leftover) => {
-        if (!cancelled) setRecoveryLeftover(leftover);
+        if (cancelled) return;
+        if (vaultRecoveryCase(vault, leftover) !== null) {
+          setRecoveryLeftover(leftover);
+          return;
+        }
+        // The folder went since the list was read: the unlock is the way on.
+        showUnlock(vault.id);
       })
-      .catch(() => {
-        if (!cancelled) setRecoveryLeftover(null);
+      .catch((error) => {
+        if (cancelled) return;
+        setRecoveryVaultId(null);
+        showToast(t(mobileErrorI18nKey(error, "error.unexpected")));
       });
     return () => {
       cancelled = true;
     };
-  }, [recoveryVaultId]);
+  }, [recoveryVaultId, showToast, showUnlock, t]);
 
   const plainFolders = usePlainFolderWatch(vaults, {
     status: rpcVaultPlainStatus,
@@ -390,14 +408,14 @@ export function useVaultLifecycle({
     [lifecycleService],
   );
 
-  /** Core ended these sessions with nothing more saved: the vaults are in recovery. */
+  /** Core ended these sessions with nothing more saved: the list says how each vault stands. */
   const endSessions = useCallback(
     (vaultIds: readonly string[]) => {
       for (const vaultId of vaultIds) {
         closingHold.cancel(vaultId);
         closeStartedWhileOpenRef.current.delete(vaultId);
         releaseClosedSession(vaultId);
-        setVaultRuntimeState(vaultId, { session: "recovery", autoClosed: false });
+        setVaultRuntimeState(vaultId, { session: null, autoClosed: false });
       }
       reloadVaults();
     },
@@ -456,11 +474,13 @@ export function useVaultLifecycle({
   const finishOpenVault = useCallback(
     (vaultId: string) => {
       closingHold.cancel(vaultId);
-      // An open that lands kept any import it found cut off.
+      // An open that lands kept any import it found cut off, and settles how
+      // the session before it ended.
       setVaultRuntimeState(vaultId, {
         session: "open",
         autoClosed: false,
         importUnfinished: false,
+        uncleanClose: false,
         ...touchVaultLastAccessed(t("vault.last_accessed.just_now")),
       });
       if (settings.app.last_opened_vault !== vaultId) {
@@ -543,17 +563,11 @@ export function useVaultLifecycle({
             },
           );
           notifyPipelineComplete(vaultId, "open");
-          if (opened?.switched) showToast(switchMessage(opened.switched, t, vaultName(vaultId)));
+          const toast = opened && vaultOpenedToast(opened, vaultName(vaultId), t);
+          if (toast) showToast(toast.message, toast.durationMs);
           if (opened?.storageReset) {
             onStorageReset?.(vaultId);
-            showToast(
-              t(storageResetToastKey(opened.storageReset), { name: vaultName(vaultId) }),
-              10000,
-            );
           } else {
-            if (opened?.importKept) {
-              showToast(t("toast.vault_import_kept", { name: vaultName(vaultId) }), 8000);
-            }
             const confirm = opened?.unlockedFolderConfirm;
             if (confirm) {
               setFolderConfirms((waiting) =>
@@ -578,10 +592,6 @@ export function useVaultLifecycle({
           }
           unlockRetainPasswordsRef.current.delete(vaultId);
           lifecycleService.clearPasswordInSession(vaultId);
-          // A lost index keeps the row in recovery until a rebuild.
-          if (offersVaultRebuild(errorI18nKey)) {
-            setVaultRuntimeState(vaultId, { session: "recovery" });
-          }
           if (isVaultCredentialChallengeI18nKey(errorI18nKey)) {
             const message = sizedErrorMessage(error, errorI18nKey);
             if (lifecycleRequestRef.current?.vaultId === vaultId) {
@@ -634,7 +644,6 @@ export function useVaultLifecycle({
       onStorageReset,
       pipeline,
       setLifecycleRequest,
-      setVaultRuntimeState,
       blockOpenVaultIdsRef,
       settingsPersistVaultIdsRef,
       showToast,
@@ -1084,7 +1093,11 @@ export function useVaultLifecycle({
       }
       if (intent === "unlock") {
         const vault = vaultsRef.current.find((item) => item.id === vaultId);
-        if (vault && resolveVaultDisplayStatus(vault) === "recovery") {
+        if (
+          vault &&
+          resolveVaultDisplayStatus(vault) === "recovery" &&
+          vaultRecoveryCase(vault, undefined) !== null
+        ) {
           if (vault.plainLeftover) setRecoveryLeftover(undefined);
           setRecoveryVaultId(vaultId);
           return;
@@ -1485,10 +1498,7 @@ export function useVaultLifecycle({
           showToast(t("toast.pipeline_busy"));
           return;
         }
-        setRecoveryVaultId(null);
-        setCredentialError(null);
-        setCredentialBusy(false);
-        setLifecycleRequest({ vaultId });
+        showUnlock(vaultId);
         return;
       }
 
@@ -1496,7 +1506,7 @@ export function useVaultLifecycle({
       if (startPlainLeftoverRemove(vaultId)) setRecoveryVaultId(null);
       else showToast(t("toast.pipeline_busy"));
     },
-    [pipeline, recoveryVaultId, setLifecycleRequest, showToast, startPlainLeftoverRemove, t],
+    [pipeline, recoveryVaultId, showToast, showUnlock, startPlainLeftoverRemove, t],
   );
 
   /**

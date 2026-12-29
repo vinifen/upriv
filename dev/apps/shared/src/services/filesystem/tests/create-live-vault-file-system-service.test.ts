@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CLIPBOARD_UNAVAILABLE,
+  DATA_FOLDER_ERROR_CODES,
   FileNotTextError,
   FilePreviewTooLargeError,
   RpcError,
@@ -11,6 +12,7 @@ import {
   createLiveVaultFileSystemService,
   VAULT_FS_INLINE_CHUNK_BYTES,
   VAULT_FS_PREVIEW_MAX_BYTES,
+  VAULT_FS_TEXT_MAX_BYTES,
   type LiveVaultFileSystemRpc,
 } from "../createLiveVaultFileSystemService";
 
@@ -35,7 +37,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     readRange: async () => ({ contentB64: "" }),
     write: async () => 1,
     writeRange: async () => 1,
-    importOsFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
+    importOsFile: async (_id, _parent, name) => ({ path: `/${name}`, changed: false }),
     importRoom: async () => null,
     truncate: async () => 1,
     createFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
@@ -57,6 +59,16 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
 }
 
 describe("createLiveVaultFileSystemService", () => {
+  it("rejects with why a new file or folder could not be made", async () => {
+    const full = new RpcError(DATA_FOLDER_ERROR_CODES.IO_ERROR, "disk full");
+    const fails = async () => Promise.reject(full);
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({ createFile: fails, createFolder: fails }),
+    );
+    await expect(fs.createFile("v", "/", "New.md")).rejects.toBe(full);
+    await expect(fs.createFolder("v", "/", "New")).rejects.toBe(full);
+  });
+
   it("reads files in range chunks instead of a single inline payload", async () => {
     const payload = new TextEncoder().encode("hello-range");
     const readRange = vi.fn(async (_id: string, _path: string, offset: number, len: number) => {
@@ -110,24 +122,28 @@ describe("createLiveVaultFileSystemService", () => {
     );
   });
 
-  it("writes oversized files with range + truncate, not a single vault_fs_write", async () => {
-    const offsets: number[] = [];
-    const write = vi.fn(async () => 1);
-    const writeRange = vi.fn(
-      async (_id: string, _path: string, offset: number, _contentB64: string) => {
-        offsets.push(offset);
-        return 1;
-      },
-    );
+  it("saves a text in one write, so a failure leaves the file as it was", async () => {
+    const written: string[] = [];
+    const write = vi.fn(async (_id: string, _path: string, contentB64: string) => {
+      written.push(contentB64);
+      return 1;
+    });
+    const writeRange = vi.fn(async () => 1);
     const truncate = vi.fn(async () => 2);
     const fs = createLiveVaultFileSystemService(rpcStub({ write, writeRange, truncate }));
-    const oversized = "x".repeat(VAULT_FS_INLINE_CHUNK_BYTES + 8);
-    await fs.setFileContent("v", "/big.txt", oversized);
-    expect(write).not.toHaveBeenCalled();
-    expect(writeRange).toHaveBeenCalled();
-    expect(truncate).toHaveBeenCalledWith("v", "/big.txt", oversized.length);
-    expect(offsets[0]).toBe(0);
-    expect(offsets[1]).toBe(VAULT_FS_INLINE_CHUNK_BYTES);
+    const longest = "x".repeat(VAULT_FS_TEXT_MAX_BYTES);
+    await fs.setFileContent("v", "/big.txt", longest);
+    await fs.setFileContent("v", "/empty.txt", "");
+    expect(written).toEqual([btoa(longest), ""]);
+
+    // Its size is counted in bytes, not in characters.
+    const over = "é".repeat(VAULT_FS_TEXT_MAX_BYTES / 2) + "x";
+    await expect(fs.setFileContent("v", "/big.txt", over)).rejects.toMatchObject({
+      code: VAULT_ERROR_CODES.FILE_TOO_LARGE,
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(writeRange).not.toHaveBeenCalled();
+    expect(truncate).not.toHaveBeenCalled();
   });
 
   it("deletes the created node when import write fails", async () => {
@@ -311,12 +327,12 @@ describe("createLiveVaultFileSystemService", () => {
   });
 
   it("imports an OS path through a single importOsFile RPC", async () => {
-    const importOsFile = vi.fn(async () => ({ path: "/pack.zip", revision: 4 }));
+    const importOsFile = vi.fn(async () => ({ path: "/pack.zip", changed: true }));
     const writeRange = vi.fn(async () => 1);
     const fs = createLiveVaultFileSystemService(rpcStub({ importOsFile, writeRange }));
     await expect(
       fs.importFileFromOsPath("v", "/", "pack.zip", "/tmp/pack.zip", "/tmp", "job-1"),
-    ).resolves.toBe("/pack.zip");
+    ).resolves.toEqual({ path: "/pack.zip", changed: true });
     expect(importOsFile).toHaveBeenCalledWith(
       "v",
       "/",

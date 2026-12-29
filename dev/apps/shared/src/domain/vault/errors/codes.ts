@@ -162,6 +162,8 @@ export const VAULT_ERROR_CODES = {
   ACCOUNT_FOLDER_UNKNOWN: "account_folder_unknown",
   /** A vault export or the data-folder export chose a folder inside a `.upriv`. */
   EXPORT_DESTINATION_RESERVED: "export_destination_reserved",
+  /** The folder chosen for an export is gone, is no folder, or does not answer. */
+  EXPORT_FOLDER_NOT_FOUND: "export_folder_not_found",
   /** The drive of the folder an export goes to has no room for its file. */
   EXPORT_SPACE_SHORT: "export_space_short",
   /** That drive's file system holds no file as large as the export (FAT32 stops at 4 GiB). */

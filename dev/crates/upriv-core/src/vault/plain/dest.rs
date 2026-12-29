@@ -164,12 +164,13 @@ pub(super) fn check(root: &DataFolder, dest: &Destination) -> Result<()> {
 pub(super) enum Leaf {
     /// Open makes the folder, and close removes it.
     Missing,
-    /// An empty folder the user made. Open and close never remove it or
-    /// change its permissions.
+    /// An empty folder the user made, or one that holds only the temporary
+    /// files of an open cut off before its marker was in, which the next open
+    /// wipes. Open and close never remove it or change its permissions.
     Empty,
 }
 
-/// The folder may be missing or empty. A folder with this vault's marker is a
+/// The folder may be missing or empty ([`Leaf::Empty`]). A folder with this vault's marker is a
 /// crash leftover; one with another vault's marker belongs to that vault.
 pub(super) fn inspect_leaf(folder: &Path, vault_id: &str) -> Result<Leaf> {
     let not_a_folder = || refused(folder, PlainDestinationReason::NotAFolder);
@@ -188,7 +189,7 @@ pub(super) fn inspect_leaf(folder: &Path, vault_id: &str) -> Result<Leaf> {
         Some(found) if found.vault_id == vault_id => return Err(UprivError::PlainLeftover),
         Some(_) => return Err(occupied()),
     }
-    if !super::disk::holds_only(folder, &[])? {
+    if !super::disk::holds_only_temps(folder)? {
         return Err(occupied());
     }
     Ok(Leaf::Empty)
@@ -265,7 +266,7 @@ mod tests {
     use super::*;
     use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Row;
-    use crate::test_support::data_folder_with;
+    use crate::test_support::{data_folder_with, exact_tempdir};
 
     #[test]
     fn a_folder_inside_upriv_or_around_the_data_folder_is_reserved() {
@@ -319,6 +320,14 @@ mod tests {
         ));
 
         marker::remove(&folder).unwrap();
+        // What an open cut off before its marker was in leaves.
+        let (temp, _) = super::super::disk::create_temp(&folder).unwrap();
+        assert_eq!(inspect_leaf(&folder, "notes").unwrap(), Leaf::Empty);
+        std::fs::remove_file(&temp).unwrap();
+        std::fs::create_dir(&temp).unwrap();
+        assert!(inspect_leaf(&folder, "notes").is_err());
+        std::fs::remove_dir(&temp).unwrap();
+
         std::fs::write(folder.join("someone-else.txt"), b"x").unwrap();
         assert!(matches!(
             inspect_leaf(&folder, "notes"),
@@ -358,15 +367,16 @@ mod tests {
 
     #[test]
     fn an_unplugged_row_moves_the_walk_on_and_a_free_one_takes_it() {
-        let (tmp, root) = data_folder_with(&[]);
-        let gone = tmp.path().join("unplugged");
-        let drive = tmp.path().join("drive");
+        let (_tmp, root) = data_folder_with(&[]);
+        let drives = exact_tempdir();
+        let gone = drives.path().join("unplugged");
+        let drive = drives.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         let place = |path: &Path| {
             let row = Row {
                 number: 1,
                 name: String::new(),
-                path: path.display().to_string(),
+                path: crate::host_fs::path_text(path),
                 id: None,
             };
             UnlockedPlace::AppRow(UnlockedRow::new(row, None))

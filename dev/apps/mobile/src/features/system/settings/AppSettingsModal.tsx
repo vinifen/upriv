@@ -1,6 +1,6 @@
 import { FolderSessionDraft, useFolderSessionDraft } from "@upriv/shared/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import {
   APP_BACKUP_LIST,
   APP_SETTINGS_ERROR_I18N_KEYS,
@@ -882,6 +882,9 @@ function PasswordsFields({
           value={config.clipboard_clear_seconds}
           onChange={(clipboard_clear_seconds) => onChange({ clipboard_clear_seconds })}
         />
+        {Platform.OS === "android" ? (
+          <FieldHint>{t("modal.help.body.security.7")}</FieldHint>
+        ) : null}
       </FieldGroup>
 
       <FieldGroup

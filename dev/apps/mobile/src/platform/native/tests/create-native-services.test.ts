@@ -77,13 +77,18 @@ const bridge = vi.hoisted(() => ({
   checkTree: vi.fn(),
   safPersist: vi.fn(),
   safReleaseImportTree: vi.fn(),
-  pickDataFolder: vi.fn<(initial?: string | null) => Promise<string | null>>(),
+  pickPhoneFolder: vi.fn<(initial?: string | null) => Promise<string | null>>(),
+  pickPhoneFiles: vi.fn<(options: { multiple: boolean; copy: boolean }) => Promise<unknown>>(),
 }));
 
 vi.mock("@/lib/rpc", () => rpc);
 
-vi.mock("@/platform/native/pickDataFolder", () => ({
-  pickDataFolder: bridge.pickDataFolder,
+vi.mock("@/platform/native/pickPhoneFolder", () => ({
+  pickPhoneFolder: bridge.pickPhoneFolder,
+}));
+
+vi.mock("@/platform/native/pickPhoneFiles", () => ({
+  pickPhoneFiles: bridge.pickPhoneFiles,
 }));
 
 vi.mock("@/platform/native/safDataFolder", () => ({
@@ -337,7 +342,7 @@ describe("the phone's data folder", () => {
     expect(state.root).toBe(ROW);
   });
 
-  it("applies a row by mounting its tree first, as a job that moves a private data folder", async () => {
+  it("applies a row by mounting its tree first", async () => {
     state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST) };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
@@ -351,9 +356,7 @@ describe("the phone's data folder", () => {
     );
     expect(bridge.safPersist).toHaveBeenCalledWith(ROW);
     expect(state.root).toBe(ROW);
-    expect(rpc.rpcDataFolderApply).toHaveBeenCalledWith(
-      expect.objectContaining({ changes, job: expect.any(String) }),
-    );
+    expect(rpc.rpcDataFolderApply).toHaveBeenCalledWith(expect.objectContaining({ changes }));
   });
 
   it("records the folder core bound after an apply with no bridge call", async () => {
@@ -479,14 +482,14 @@ describe("the phone's data folder", () => {
 
   it("asks for Documents once when Default has no grant yet", async () => {
     state.documentsGrant = null;
-    bridge.pickDataFolder.mockResolvedValueOnce(DOCUMENTS);
+    bridge.pickPhoneFolder.mockResolvedValueOnce(DOCUMENTS);
     const { dataFolder } = await services();
 
     await dataFolder.apply({
       changes: { groups: { [HERE]: DEFAULT_FIRST } },
       bootstrap: { locale: "en" },
     });
-    expect(bridge.pickDataFolder).toHaveBeenCalledWith(DOCUMENTS);
+    expect(bridge.pickPhoneFolder).toHaveBeenCalledWith(DOCUMENTS);
     expect(bridge.safPersist).toHaveBeenCalledWith(DOCUMENTS);
     expect(state.root).toBe(DOCUMENTS);
   });
@@ -499,12 +502,12 @@ describe("the phone's data folder", () => {
       bootstrap: { locale: "en" },
     };
 
-    bridge.pickDataFolder.mockResolvedValueOnce(null);
+    bridge.pickPhoneFolder.mockResolvedValueOnce(null);
     await expect(dataFolder.apply(request)).rejects.toMatchObject({
       code: JOB_ERROR_CODES.STOPPED,
     });
 
-    bridge.pickDataFolder.mockResolvedValueOnce(PICKED);
+    bridge.pickPhoneFolder.mockResolvedValueOnce(PICKED);
     await expect(dataFolder.apply(request)).rejects.toMatchObject({
       code: "documents_grant_rejected",
     });
@@ -572,11 +575,7 @@ describe("a new vault from what was picked", () => {
 
   it("holds a folder from its pick, looks into it, and copies its vault at its tree's root", async () => {
     const { createVault, vault } = await services();
-    const { StorageAccessFramework } = await import("expo-file-system");
-    vi.spyOn(StorageAccessFramework, "requestDirectoryPermissionsAsync").mockResolvedValueOnce({
-      granted: true,
-      directoryUri: PICKED,
-    });
+    bridge.pickPhoneFolder.mockResolvedValueOnce(PICKED);
     const chosen = await createVault.selectImportFolder?.();
     expect(chosen).toEqual({ path: PICKED, fileName: "Download" });
 
@@ -608,8 +607,16 @@ describe("a new vault from what was picked", () => {
   });
 
   it("looks into a .zip and copies its vault at its own path", async () => {
-    const zip = "/data/user/0/app/cache/DocumentPicker/notes.zip";
+    const zip = "/data/user/0/app/cache/picked/notes.zip";
     const { createVault, vault } = await services();
+    bridge.pickPhoneFiles.mockResolvedValueOnce([
+      { uri: `file://${zip}`, name: "notes.zip", size: 9 },
+    ]);
+    expect(await createVault.selectImportPackageForProbe()).toEqual({
+      path: zip,
+      fileName: "notes.zip",
+    });
+    expect(bridge.pickPhoneFiles).toHaveBeenCalledWith({ multiple: false, copy: true });
     rpc.rpcVaultImportProbe.mockResolvedValueOnce(VAULT);
     await createVault.readImportPackageSettings(
       { path: zip, fileName: "notes.zip", kind: "file", shape: "file" },

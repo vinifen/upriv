@@ -29,6 +29,7 @@ export type JobStep = (typeof JOB_STEPS)[number];
 
 /** How far a running job got (`job_status`). */
 export interface JobProgress extends JobBytes {
+  filesDone?: number;
   /** False once the job is in its last step: a stop is refused from then on. */
   stoppable: boolean;
   /** The step a job made of steps is in; `null` or absent for one that has none. */
@@ -49,6 +50,7 @@ export function parseJobStatus(raw: unknown): JobProgress | null {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as {
     running?: unknown;
+    filesDone?: unknown;
     bytesDone?: unknown;
     bytesTotal?: unknown;
     stoppable?: unknown;
@@ -58,6 +60,7 @@ export function parseJobStatus(raw: unknown): JobProgress | null {
   const bytesDone = typeof record.bytesDone === "number" ? record.bytesDone : 0;
   const bytesTotal = typeof record.bytesTotal === "number" ? record.bytesTotal : 0;
   return {
+    ...(typeof record.filesDone === "number" ? { filesDone: record.filesDone } : {}),
     bytesDone,
     bytesTotal,
     stoppable: record.stoppable !== false,

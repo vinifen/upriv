@@ -17,7 +17,7 @@ use upriv_core::logging::session_logger;
 use upriv_core::{
     apply_data_folder, data_folder_backup_trees, data_folder_delete_probe, data_folder_view,
     delete_data_folder, export_data_folder, returned_data_folder, search_data_folder,
-    DataFolderApply, DataFolderExportInclude, DeleteMode, UprivDirRelocate,
+    DataFolderApply, DataFolderExportInclude, DeleteMode,
 };
 
 use super::{
@@ -64,22 +64,6 @@ struct ApplyParams {
     #[serde(default)]
     open: Option<Choice<DataFolderChoice>>,
     bootstrap: Option<BootstrapPrefsParams>,
-    /// A phone: copy its private data folder into the folder it opens
-    /// first. Desktop omits it.
-    #[serde(default)]
-    adopt_private_root: bool,
-    /// The job that copy runs as, so the person can stop it. Required with
-    /// `adopt_private_root`.
-    #[serde(default)]
-    job: Option<String>,
-}
-
-fn private_root_str(relocate: UprivDirRelocate) -> &'static str {
-    match relocate {
-        UprivDirRelocate::Absent => "none",
-        UprivDirRelocate::Moved => "moved",
-        UprivDirRelocate::DestinationOccupied => "left_behind",
-    }
 }
 
 /// Save the person's edits of the list and open the data folder they lead to.
@@ -91,13 +75,6 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     let bootstrap = match bootstrap_prefs(parsed.bootstrap.as_ref()) {
         Ok(prefs) => prefs,
         Err(response) => return response,
-    };
-    let adopt_private = match (parsed.adopt_private_root, parsed.job) {
-        (false, _) => None,
-        (true, Some(job)) => Some(job),
-        (true, None) => {
-            return err("invalid_request", "adoptPrivateRoot requires a job".into());
-        }
     };
     // Vaults of a data folder a resolve found lost can never close: any still
     // open end, so only work that still runs holds the switch (`root_idle`).
@@ -116,7 +93,6 @@ pub(super) fn apply(params: Value) -> RpcResponse {
         changes: parsed.changes,
         open: parsed.open,
         bootstrap,
-        adopt_private,
     }) {
         Ok(applied) => applied,
         Err(error) => return map_core_err(error),
@@ -142,17 +118,13 @@ pub(super) fn apply(params: Value) -> RpcResponse {
             from_path.as_deref(),
         );
     }
-    let mut body = json!({
+    ok(json!({
         "rootPath": root_path,
         "source": source,
         "switched": applied.switched,
         "firstAway": applied.first_away,
         "ended": ended,
-    });
-    if let Some(relocate) = applied.private_root {
-        body["privateRoot"] = json!(private_root_str(relocate));
-    }
-    ok(body)
+    }))
 }
 
 #[derive(Debug, Deserialize)]

@@ -35,11 +35,11 @@ use crate::store::{
     problem_files, put_back_unclaimed, read_logical_file, read_logical_range,
     read_logical_range_keeping, record_imported_file, relocate_logical_path, relocate_replacing,
     rename_logical_path, require_parent_dir, seal_import_chunk, search_tree, stat_paths,
-    to_ui_path, truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
-    write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList, FileProblem, FileTreeNode,
-    FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat, ProblemFile, RecordsDue,
-    ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE, INTERNAL_WORKSPACE_FILE,
-    VAULT_FS_MAX_INLINE_BYTES,
+    to_ui_path, truncate_logical_file, undo_put_back, unique_file_name, unique_folder_name,
+    write_logical_file, write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList,
+    FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat,
+    ProblemFile, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
+    INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES, VAULT_FS_TEXT_MAX_BYTES,
 };
 use crate::sys_memory::mem_available_bytes;
 
@@ -222,8 +222,9 @@ fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
 /// a blob whose flush failed are first copied to a new blob, so the seal
 /// names bytes a flush of their own covers; a file the copy finds unreadable
 /// is marked instead. A file whose staged pieces are gone goes back to its
-/// saved entry first ([`keep_saved_entries`]). Returns that copy: undo it when
-/// the seal fails ([`undo_copy`]); the seal lists the old blobs it drops in
+/// saved entry first ([`keep_saved_entries`]), and a plain-text folder's copy
+/// of it is read again. Returns that copy of the blobs: undo it when the seal
+/// fails ([`undo_copy`]); the seal lists the old blobs it drops in
 /// `released`.
 ///
 /// [`StagedBlobs`]: crate::store::StagedBlobs
@@ -231,7 +232,7 @@ pub(crate) fn sync_staged(
     session: &mut OpenSession,
     due: RecordsDue,
 ) -> Result<Option<ChunkBlobMutation>> {
-    keep_saved_entries(session)?;
+    let lost = keep_saved_entries(session)?;
     let failed = session.staged_blobs.failed_ids();
     let copied = if failed.is_empty() {
         None
@@ -249,6 +250,7 @@ pub(crate) fn sync_staged(
         session.staged_blobs.add(&packed.mutation);
         Some(packed.mutation)
     };
+    super::plain::read_copies_again(session, &lost);
     if let Err(error) = session.sync_staged_blobs(due) {
         if copied.is_some() {
             session.staged_blobs.note_copy_failed();
@@ -912,17 +914,17 @@ pub fn fs_read_range(
     })
 }
 
-/// Replace a whole file and seal the index.
+/// Replace a whole file, up to [`VAULT_FS_TEXT_MAX_BYTES`], and seal the index.
 ///
 /// The root layout file is held in RAM instead (reads return it) and reaches
 /// `store/` with the next seal of any change, or at close. A crash loses the
 /// layout written since then, never a file.
 pub fn fs_write_file(root: &DataFolder, vault_id: &str, ui_path: &str, data: &[u8]) -> Result<u64> {
-    if data.len() as u64 > VAULT_FS_MAX_INLINE_BYTES {
+    if data.len() as u64 > VAULT_FS_TEXT_MAX_BYTES {
         return Err(UprivError::VaultFileTooLarge {
             path: std::path::PathBuf::from(ui_path),
             size: data.len() as u64,
-            max: VAULT_FS_MAX_INLINE_BYTES,
+            max: VAULT_FS_TEXT_MAX_BYTES,
         });
     }
     let dir = require_open(root, vault_id)?;
@@ -1494,6 +1496,10 @@ pub(super) struct WrittenImport {
     blob: Option<PreparedImport>,
     /// The session it was written for, the only one that names it.
     session: KnownShards,
+    /// Another program wrote to its source while it was read, so it may hold
+    /// parts of two versions. Whoever read it says so
+    /// ([`super::os_import::SourceStamp`]).
+    pub(super) changed: bool,
 }
 
 impl WrittenImport {
@@ -1560,6 +1566,7 @@ pub(super) fn write_import(
         file_id,
         blob,
         session: keys.shards,
+        changed: false,
     })
 }
 
@@ -1796,48 +1803,70 @@ pub(crate) fn fs_ensure_folder_path_staged(
     })
 }
 
+/// A file an import put in the vault in a call of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedFile {
+    /// Where it is, as the file manager shows it.
+    pub path: String,
+    /// The tree revision after it.
+    pub revision: u64,
+    /// Another program wrote to its source while it was read, so it may hold
+    /// parts of two versions.
+    pub changed: bool,
+}
+
 /// Put the file `write` writes in the open vault at `dir`, for an import whose
 /// files each come in a call of their own, `job`. The calls that run at once
 /// write a few files at a time ([`in_import_slot`]) and confirm them together
-/// ([`super::import_line::CallLine`]). Answers the path the file took and the
-/// tree revision.
+/// ([`super::import_line::CallLine`]).
 fn import_in_call(
     dir: &Path,
     job: &Job,
     write: impl FnOnce() -> Result<WrittenImport>,
-) -> Result<(String, u64)> {
+) -> Result<ImportedFile> {
     let file = in_import_slot(job, write)?;
+    let changed = file.changed;
     let line = with_open_session(dir, |session| {
         // A line holds the files of its own session only.
         file.check_session(session)?;
         Ok(Arc::clone(&session.import_line))
     })?;
     let (path, revision) = line.confirm(dir, file, job)?;
-    Ok((to_ui_path(&path), revision))
+    super::os_import::log_count("import_changed", usize::from(changed));
+    Ok(ImportedFile {
+        path: to_ui_path(&path),
+        revision,
+        changed,
+    })
 }
 
 /// Stream `reader`, a document a phone import reads by its content URI, into
 /// the open vault as `job`: under `name` made portable ([`portable_name`]) in
-/// the folder `parent_ui`, or the first free name there. Answers the path it
-/// took and the tree revision. See [`import_in_call`].
-pub(crate) fn fs_import_reader(
+/// the folder `parent_ui`, or the first free name there. `changed` tells, once
+/// it was read, whether another program wrote to it meanwhile. See
+/// [`import_in_call`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fs_import_reader<R: Read>(
     root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     name: &str,
     size_hint: u64,
-    reader: impl Read,
+    mut reader: R,
+    changed: impl FnOnce(&R) -> bool,
     job: &Job,
-) -> Result<(String, u64)> {
+) -> Result<ImportedFile> {
     let dir = require_open(root, vault_id)?;
     let parent = logical(parent_ui)?;
     let name = portable_name(name);
     let source = PathBuf::from(join_name(&parent, &name));
-    let mut file = job.progress_reader(reader);
     import_in_call(&dir, job, || {
-        write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
+        let mut file = job.progress_reader(&mut reader);
+        let mut written = write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
             reject_unreadable(&source, super::os_import::read_reason(&error))
-        })
+        })?;
+        written.changed = changed(&reader);
+        Ok(written)
     })
 }
 
@@ -1938,18 +1967,23 @@ pub fn fs_import_from_os_path(
     os_path: &Path,
     source_folder: &Path,
     job_id: &str,
-) -> Result<(String, u64)> {
+) -> Result<ImportedFile> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
         let imported = (|| {
             let dir = require_open(root, vault_id)?;
             let parent = logical(parent_ui)?;
             let name = portable_name(base_name);
             import_in_call(&dir, job, || {
-                let (source, size_hint) = validate_import_os_path(root, vault_id, os_path)?;
-                let mut file = job.progress_reader(open_import_source(&source)?);
-                write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
-                    reject_unreadable(&source, super::os_import::read_reason(&error))
-                })
+                let os_path = &crate::host_fs::exact_path(os_path);
+                let (path, size_hint) = validate_import_os_path(root, vault_id, os_path)?;
+                let (mut source, before) = open_import_source(&path)?;
+                let mut file = job.progress_reader(&mut source);
+                let written = write_import(&dir, &parent, &name, &mut file, size_hint, |error| {
+                    reject_unreadable(&path, super::os_import::read_reason(&error))
+                });
+                let mut written = written?;
+                written.changed = before.changed(source.metadata());
+                Ok(written)
             })
         })();
         match imported {
@@ -1966,8 +2000,8 @@ pub fn fs_import_from_os_path(
 
 /// A link swapped in after the path was checked is refused on every system,
 /// including a Windows reparse point.
-fn open_import_source(path: &Path) -> Result<File> {
-    super::os_import::open_source(path).map_err(|reason| reject_unreadable(path, reason))
+fn open_import_source(path: &Path) -> Result<(File, super::os_import::SourceStamp)> {
+    super::os_import::open_to_copy(path).map_err(|reason| reject_unreadable(path, reason))
 }
 
 fn reject_unreadable(path: &Path, reason: ImportBlockReason) -> UprivError {
@@ -2539,12 +2573,13 @@ pub(super) fn seal_reader(
 }
 
 /// Name `sealed` at `path`, replacing a file there. The replaced blob is
-/// returned, for [`seal_staged_sync`] to list as released.
+/// listed as released, for whichever seal comes next: one of the file manager
+/// can come before the sync's own.
 pub(super) fn stage_sealed(
     session: &mut OpenSession,
     path: &str,
     mut sealed: SealedFile,
-) -> Result<Option<RetiredFileChunks>> {
+) -> Result<()> {
     let (size, chunks, mutation, sha256, filler_at) = match sealed.prepared.as_mut() {
         Some(prepared) => (
             prepared.size,
@@ -2579,8 +2614,9 @@ pub(super) fn stage_sealed(
     ) {
         Ok(retired) => {
             session.staged_blobs.add(&mutation);
+            session.index.list_released(released(retired));
             session.dirty = true;
-            Ok(retired)
+            Ok(())
         }
         Err(error) => {
             mutation.discard_created();
@@ -2596,15 +2632,12 @@ pub(super) fn stage_mkdir(session: &mut OpenSession, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Drop `path` (and anything under it). Returns its blobs, for
-/// [`seal_staged_sync`] to list as released.
-pub(super) fn stage_delete(
-    session: &mut OpenSession,
-    path: &str,
-) -> Result<Vec<RetiredFileChunks>> {
+/// Drop `path` (and anything under it), its blobs listed as released.
+pub(super) fn stage_delete(session: &mut OpenSession, path: &str) -> Result<()> {
     let retired = delete_logical_path(&mut session.index, path)?;
+    session.index.list_released(released(retired));
     session.dirty = true;
-    Ok(retired)
+    Ok(())
 }
 
 /// Drop one folder that holds nothing.
@@ -2622,19 +2655,11 @@ pub(super) fn stage_move(session: &mut OpenSession, from: &str, to: &str) -> Res
     Ok(())
 }
 
-/// Seal every staged change, with the blobs no index names any more listed as
-/// released. The folder is not poked: these changes came from it.
-pub(super) fn seal_staged_sync(
-    session: &mut OpenSession,
-    retired: &[RetiredFileChunks],
-) -> Result<()> {
-    let listed = session
-        .index
-        .list_released(released(retired.iter().cloned()));
-    if let Err(error) = seal_index(session, &Job::untracked()) {
-        session.index.unlist_released(&listed);
-        return Err(error);
-    }
+/// Seal every staged change. The blobs it drops stay listed as released when
+/// the seal fails: the tree in RAM keeps the change, so the next seal is the
+/// one that drops them. The folder is not poked: these changes came from it.
+pub(super) fn seal_staged_sync(session: &mut OpenSession) -> Result<()> {
+    seal_index(session, &Job::untracked())?;
     Ok(())
 }
 
@@ -2756,6 +2781,8 @@ pub fn fs_unclaimed_put_back(
 ) -> Result<(Vec<String>, u64)> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
+        // What the mounted folder took is in the tree the undo goes back to.
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let put_back = match put_back_unclaimed(&store_dir(session), &mut session.index, names) {
@@ -2767,9 +2794,7 @@ pub fn fs_unclaimed_put_back(
         };
         super::key_pass::update_put_back(session, &put_back);
         if let Err(error) = commit(session) {
-            for one in &put_back {
-                one.undo();
-            }
+            undo_put_back(&put_back);
             session.index = before;
             return Err(error);
         }
@@ -3311,6 +3336,40 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
     }
 
+    /// A save that answers an error is undone for good, and one that answers
+    /// well stays, whichever of the two index writes the disk refused. The
+    /// change is a new version of one file and the delete of another.
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_after_a_refused_index_write_keeps_what_the_save_answered() {
+        for through in 0..2 {
+            let (_tmp, root) = open_notes();
+            fs_write_file(&root, "notes", "/a.txt", b"generation-one").unwrap();
+            fs_write_file(&root, "notes", "/b.txt", b"kept").unwrap();
+            crate::paths::write_aside(true);
+            crate::paths::fail_aside_place_after(through);
+            let saved = fs_write_file(&root, "notes", "/a.txt", b"generation-two").is_ok();
+            crate::paths::fail_aside_place_after(through);
+            let deleted = fs_delete(&root, "notes", &ui(&["/b.txt"]), None).is_ok();
+            crate::paths::write_aside(false);
+            assert_eq!((saved, deleted), (through == 1, through == 1));
+            assert!(crate::session::abandon_session(
+                &root.vault_dir("notes").unwrap()
+            ));
+
+            open_vault(&root, "notes", b"pass-word-ok").unwrap();
+            let kept: &[u8] = if saved {
+                b"generation-two"
+            } else {
+                b"generation-one"
+            };
+            assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), kept);
+            assert_eq!(fs_read_file(&root, "notes", "/b.txt").is_err(), deleted);
+            assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+            close_vault(&root, "notes").unwrap();
+        }
+    }
+
     #[test]
     fn a_file_copied_in_and_closed_is_one_batch_the_timer_seals() {
         let (_tmp, root) = open_notes();
@@ -3426,9 +3485,9 @@ mode = "encrypted"
             .unwrap()
             .join(crate::store::DATA_DIR_NAME);
         let files = names("s", 300);
-        crate::paths::take_blob_folder_flushes();
+        crate::paths::take_name_flushes();
         import_files(&root, &files);
-        let flushes = crate::paths::take_blob_folder_flushes();
+        let flushes = crate::paths::take_name_flushes();
 
         let shards: HashSet<PathBuf> = files
             .iter()
@@ -3472,7 +3531,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn write_from_reader_accepts_payload_over_inline_rpc_cap() {
+    fn write_from_reader_accepts_what_no_whole_write_takes() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
@@ -3482,11 +3541,14 @@ mode = "encrypted"
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let size = (VAULT_FS_MAX_INLINE_BYTES as usize) + 64;
+        let size = (VAULT_FS_TEXT_MAX_BYTES as usize) + 64;
         let data = vec![0x5Au8; size];
         fs_write_from_reader(&root, "notes", "/big.bin", &mut data.as_slice()).unwrap();
-        let inline = fs_write_file(&root, "notes", "/too-big.bin", &data).unwrap_err();
-        assert!(matches!(inline, UprivError::VaultFileTooLarge { .. }));
+        fs_write_file(&root, "notes", "/text.txt", &data[64..]).unwrap();
+        for path in ["/text.txt", "/new.txt"] {
+            let whole = fs_write_file(&root, "notes", path, &data).unwrap_err();
+            assert!(matches!(whole, UprivError::VaultFileTooLarge { .. }));
+        }
         let store = root.vault_store_dir("notes").unwrap();
         crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let got =
@@ -4339,8 +4401,8 @@ mode = "encrypted"
                 &test_job_id(),
             )
         };
-        let (path, _) = import("payload.bin", &src).unwrap();
-        assert_eq!(path, "/payload.bin");
+        let imported = import("payload.bin", &src).unwrap();
+        assert_eq!(imported.path, "/payload.bin");
         let store = root.vault_store_dir("notes").unwrap();
         crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let got = crate::store::read_logical_file(
@@ -4416,7 +4478,8 @@ mode = "encrypted"
         for size in sizes {
             let name = format!("file-{size}.bin");
             let mut source = &bytes[..size];
-            fs_import_reader(&root, "notes", "/", &name, 0, source, &Job::untracked()).unwrap();
+            let job = Job::untracked();
+            fs_import_reader(&root, "notes", "/", &name, 0, source, |_| false, &job).unwrap();
             let stale_size = if size < small { u64::MAX } else { 1 };
             fs_write_staged(
                 &root,
@@ -4500,7 +4563,8 @@ mode = "encrypted"
             let staged = fs_write_staged(&root, "notes", "/test", &mut reopen(), 0);
             assert!(matches!(staged, Err(UprivError::VaultBusy)));
             let job = Job::untracked();
-            let called = fs_import_reader(&root, "notes", "/", "test", 0, reopen(), &job);
+            let called =
+                fs_import_reader(&root, "notes", "/", "test", 0, reopen(), |_| false, &job);
             assert!(matches!(called, Err(UprivError::VaultBusy)));
             assert!(open_vault_files(&root, "notes").is_empty());
         }
@@ -4522,7 +4586,7 @@ mode = "encrypted"
         };
         for fail in [
             crate::paths::fail_file_flushes,
-            crate::paths::fail_blob_folder_flushes,
+            crate::paths::fail_name_flushes,
         ] {
             let written = group();
             fail(1);
@@ -4548,9 +4612,9 @@ mode = "encrypted"
             .iter()
             .map(|name| write_import(&dir, "", name, &mut &b"x"[..], 0, UprivError::Io).unwrap())
             .collect();
-        crate::paths::take_blob_folder_flushes();
+        crate::paths::take_name_flushes();
         confirm_imports(&dir, written, &|| Ok(())).unwrap();
-        let mut flushed = crate::paths::take_blob_folder_flushes();
+        let mut flushed = crate::paths::take_name_flushes();
         let data = root
             .vault_store_dir("notes")
             .unwrap()
@@ -4601,7 +4665,7 @@ mode = "encrypted"
                 let (root, tmp) = (&root, tmp.path());
                 scope.spawn(move || {
                     let source = os_source(tmp, &name, name.as_bytes());
-                    let (path, _) = fs_import_from_os_path(
+                    let file = fs_import_from_os_path(
                         root,
                         "notes",
                         "/",
@@ -4611,7 +4675,8 @@ mode = "encrypted"
                         &test_job_id(),
                     )
                     .unwrap();
-                    assert_eq!(fs_read_file(root, "notes", &path).unwrap(), name.as_bytes());
+                    let live = fs_read_file(root, "notes", &file.path).unwrap();
+                    assert_eq!(live, name.as_bytes());
                 });
             }
         });
@@ -4629,7 +4694,7 @@ mode = "encrypted"
         for fail in [
             crate::store::fail_record_appends,
             crate::paths::fail_file_flushes,
-            crate::paths::fail_blob_folder_flushes,
+            crate::paths::fail_name_flushes,
         ] {
             fail(1);
             let result = fs_write_staged(&root, "notes", "/new.bin", &mut &b"imported"[..], 0);
@@ -4713,6 +4778,7 @@ mode = "encrypted"
             "hinted-reader.bin",
             data.len() as u64,
             &mut large_reader,
+            |_| false,
             &Job::untracked(),
         )
         .unwrap();
@@ -4860,7 +4926,7 @@ mode = "encrypted"
             });
             (left.join().unwrap(), right.join().unwrap())
         });
-        let mut paths = [left.unwrap().0, right.unwrap().0];
+        let mut paths = [left.unwrap().path, right.unwrap().path];
         paths.sort();
         assert_eq!(paths, ["/same.txt".to_string(), "/same_2.txt".to_string()]);
         let mut bodies = [
@@ -4979,7 +5045,7 @@ mode = "encrypted"
             let src = tmp.path().join(&name);
             let body = format!("body-{index}");
             crate::host_fs::write(&src, &body).unwrap();
-            let (path, _) = fs_import_from_os_path(
+            let file = fs_import_from_os_path(
                 &root,
                 "notes",
                 "/photos",
@@ -4989,8 +5055,8 @@ mode = "encrypted"
                 &test_job_id(),
             )
             .unwrap();
-            assert_eq!(path, format!("/photos/{name}"));
-            let live = fs_read_file(&root, "notes", &path).unwrap();
+            assert_eq!(file.path, format!("/photos/{name}"));
+            let live = fs_read_file(&root, "notes", &file.path).unwrap();
             assert_eq!(live, body.as_bytes());
         }
         close_vault(&root, "notes").unwrap();
@@ -5021,7 +5087,7 @@ mode = "encrypted"
         let (tmp, root) = open_notes();
         let before = fs_tree_revision(&root, "notes").unwrap();
         let src = os_source(tmp.path(), "one.txt", b"one");
-        let (path, revision) = fs_import_from_os_path(
+        let file = fs_import_from_os_path(
             &root,
             "notes",
             "/",
@@ -5031,8 +5097,8 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        assert!(revision > before, "the explorer sees the new file");
-        assert_eq!(fs_read_file(&root, "notes", &path).unwrap(), b"one");
+        assert!(file.revision > before, "the explorer sees the new file");
+        assert_eq!(fs_read_file(&root, "notes", &file.path).unwrap(), b"one");
         // What a crash would keep: the sealed index does not name it yet.
         assert!(!sealed_index_names(&root, "one.txt"));
         let batch = pending_batch(&root).expect("the import joined the pending batch");
@@ -5041,6 +5107,39 @@ mode = "encrypted"
         assert_eq!(seal_deferred_batch(&dir, batch, true), DeferredTimer::Done);
         assert!(sealed_index_names(&root, "one.txt"));
         assert_eq!(pending_batch(&root), None);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// The answer tells a file another program wrote to while its copy read
+    /// it, and the file goes in as it was read.
+    #[test]
+    fn an_os_import_tells_a_file_that_changed_while_it_was_read() {
+        let (tmp, root) = open_notes();
+        let import = |source: &Path| {
+            fs_import_from_os_path(
+                &root,
+                "notes",
+                "/",
+                "log.txt",
+                source,
+                tmp.path(),
+                &test_job_id(),
+            )
+            .unwrap()
+        };
+        let source = os_source(tmp.path(), "log.txt", b"one line");
+        assert!(!import(&source).changed);
+
+        let grows = source.clone();
+        super::super::os_import::when_a_copy_begins(move || {
+            crate::host_fs::write(&grows, b"one line, then two").unwrap();
+        });
+        let file = import(&source);
+        assert!(file.changed);
+        assert_eq!(
+            fs_read_file(&root, "notes", &file.path).unwrap(),
+            b"one line, then two"
+        );
         close_vault(&root, "notes").unwrap();
     }
 
@@ -5280,7 +5379,7 @@ mode = "encrypted"
         let blobs = blob_count(&root);
         fs_write_staged(&root, "notes", "/empty.txt", &mut &b""[..], 0).unwrap();
         let src = os_source(tmp.path(), "e.txt", b"");
-        let (picked, _) = fs_import_from_os_path(
+        let picked = fs_import_from_os_path(
             &root,
             "notes",
             "/",
@@ -5292,7 +5391,7 @@ mode = "encrypted"
         .unwrap();
         assert_eq!(blob_count(&root), blobs, "an empty file has no blob");
         assert_eq!(fs_read_file(&root, "notes", "/empty.txt").unwrap(), b"");
-        assert_eq!(fs_read_file(&root, "notes", &picked).unwrap(), b"");
+        assert_eq!(fs_read_file(&root, "notes", &picked.path).unwrap(), b"");
         assert!(!sealed_index_names(&root, "empty.txt"));
         assert!(!sealed_index_names(&root, "picked.txt"));
         assert!(pending_batch(&root).is_some(), "its timer seals it");
@@ -5748,9 +5847,9 @@ mode = "encrypted"
         let first = blob_of(&root, "new.txt");
         assert!(first.host_exists());
 
-        crate::paths::fail_blob_folder_flushes(1);
+        crate::paths::fail_name_flushes(1);
         assert!(fs_flush(&root, "notes").is_err());
-        crate::paths::fail_blob_folder_flushes(0);
+        crate::paths::fail_name_flushes(0);
 
         // Its name may not be on disk, and that folder is not flushed again
         // for it: the file moves to a copy under a new name.
@@ -6105,6 +6204,51 @@ mode = "encrypted"
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(fs_read_file(&root, "notes", "/b.txt").unwrap(), b"second");
         assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// A write the mounted folder took waits in RAM: the undo keeps it.
+    #[cfg(unix)]
+    #[test]
+    fn a_put_back_that_fails_keeps_the_writes_before_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, root) = open_notes();
+        lose_the_last_index(&root);
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let name = fs_unclaimed_list(&root, "notes").unwrap()[0].name.clone();
+        fs_create_named_file(&root, "notes", "/", "c.txt").unwrap();
+        fs_write_range(&root, "notes", "/c.txt", 0, b"waiting").unwrap();
+
+        let index = root.vault_dir("notes").unwrap().join("store/index");
+        let allow = |mode| {
+            std::fs::set_permissions(&index, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o500);
+        assert!(fs_unclaimed_put_back(&root, "notes", std::slice::from_ref(&name)).is_err());
+        allow(0o700);
+        assert_eq!(fs_unclaimed_list(&root, "notes").unwrap()[0].name, name);
+        assert_eq!(fs_read_file(&root, "notes", "/c.txt").unwrap(), b"waiting");
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(fs_read_file(&root, "notes", "/c.txt").unwrap(), b"waiting");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// The sync of a plain-text folder stages a delete, and a save of the file
+    /// manager seals first.
+    #[test]
+    fn a_staged_delete_another_seal_takes_leaves_nothing_unclaimed() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/gone.txt", b"gone").unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        with_open_session(&dir, |session| stage_delete(session, "gone.txt")).unwrap();
+        fs_write_file(&root, "notes", "/kept.txt", b"kept").unwrap();
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+        assert!(fs_read_file(&root, "notes", "/gone.txt").is_err());
         close_vault(&root, "notes").unwrap();
     }
 

@@ -78,6 +78,7 @@ npm run desktop
 npm run mobile
 
 cargo test -p upriv-core   # Rust core only
+cargo test -p upriv-core --lib -- --ignored on_linux_fuse   # The tests that mount a vault's folder (Linux, needs fuse3, and `cargo build -p upriv-fuse` first)
 npm run rust:lint          # Rust only: rustfmt --check + clippy
 npm run rust:fix           # Rust only: apply rustfmt + clippy --fix
 
@@ -130,6 +131,8 @@ Adding folders to the data folder list (⋯ → Data folder) works with either p
 | **`.AppImage`** | Portable / no install   | Starts without system `libfuse2`. Data stays beside the downloaded file, in its Upriv folder (or a `.upriv` already beside it). Each run extracts and starts in a folder only this user can enter (`$TMPDIR/upriv-run.*`), removed when Upriv quits. The OS folder still asks for `fuse3` when that folder is turned on. Keeps Chromium's sandbox where the kernel lets a user make user namespaces; on Ubuntu 23.10 and later (24.04 LTS included), whose AppArmor blocks them, it runs without Chromium's sandbox, so install the `.deb` there. |
 
 Build: `npm run electron:build` (or `electron:build:linux`).
+
+Both start under a `TMPDIR` of any length: Chromium's single-instance socket goes in `/tmp` when that path is too long for one (`instanceLock.ts`). Both carry one font, Liberation Sans, used only on a system with none installed (`systemFonts.ts`, `build/linux/fonts.conf`), where Chromium would end the app at the first character its web fonts do not have; a character no font has shows as a box.
 
 Both packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8, and later). `npm run daemon:build:linux`, the step of `electron:build` that builds `upriv-daemon` and `libupriv_fuse.so`, links them against glibc 2.28 with zig through `cargo-zigbuild` (versions in `docs/VERSIONS.md`) and stops when either needs a newer glibc. A plain `cargo build` needs the glibc of the machine that built it. The `.deb` depends on `libc6 (>= 2.28)`. A release build of both leaves out their symbol table (`strip = "symbols"` in `Cargo.toml`); a panic's log line still names its file and line.
 

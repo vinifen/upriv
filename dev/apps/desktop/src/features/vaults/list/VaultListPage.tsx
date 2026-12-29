@@ -13,6 +13,7 @@ import { AppShell } from "@/components/layout";
 import { Toast } from "@/components/ui";
 import { appConfigEditAllowed } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
+import { OverwriteModal } from "./modals/OverwriteModal";
 import { VaultListHeader } from "./header/VaultListHeader";
 import { VaultListSectionHeader } from "./header/VaultListSectionHeader";
 import { VaultGroupDeleteModal } from "./modals/VaultGroupDeleteModal";
@@ -181,10 +182,11 @@ export function VaultListPage() {
       <DeleteNowModal {...list.deleteNow} />
       <ImportIntoVaultModal
         vault={importInto.vault}
+        asideForQuestion={importInto.asideForQuestion}
         pipelineListStatus={list.pipelineListStatus}
         job={importInto.job}
-        passwordError={importInto.passwordError}
-        onPasswordEdited={importInto.onPasswordEdited}
+        failure={importInto.failure}
+        onClearFailure={importInto.onClearFailure}
         onClose={importInto.onClose}
         onImport={importInto.onImport}
         onStop={importInto.onStop}
@@ -193,12 +195,12 @@ export function VaultListPage() {
         vault={exportVault.vault}
         open={exportVault.open}
         running={exportVault.running}
-        passwordError={exportVault.passwordError}
+        failure={exportVault.failure}
+        onClearFailure={exportVault.onClearFailure}
         folders={exportVault.folders}
         onClose={exportVault.onClose}
         onConfirm={exportVault.onConfirm}
         onStop={exportVault.onStop}
-        onPasswordEdited={exportVault.onPasswordEdited}
       />
       <VaultSettingsModal
         vault={settings.vault}
@@ -280,6 +282,7 @@ export function VaultListPage() {
         exportControls={dataFolder.exportControls}
         onNotice={appSettings.onNotice}
       />
+      <OverwriteModal state={screen.overwrite} />
       <LogsModal open={logs.open} onClose={logs.onClose} />
       <HelpModal open={help.open} onClose={help.onClose} />
       <SystemInfoModal

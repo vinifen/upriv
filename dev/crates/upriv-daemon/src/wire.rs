@@ -53,7 +53,7 @@ impl Drop for WireOut {
 /// A long `.7z` pack or import takes that lock only for the Argon2 moment.
 /// The rest of the job runs on `upriv-pack`, not on this worker and not on
 /// the close worker.
-pub fn is_argon2_bound_method(method: &str, _params: &Value) -> bool {
+pub fn is_argon2_bound_method(method: &str) -> bool {
     matches!(method, "vault_open" | "vault_create" | "vault_ingest_open")
 }
 
@@ -201,7 +201,7 @@ pub fn is_read_method(method: &str) -> bool {
 
 /// One vault file copied in from the operating system, the look at what was
 /// chosen before an import (a `.7z`'s password test, a folder's walk), and the
-/// file manager's deletes, whose overwrite of what they let go of can take
+/// file manager's deletes and Overwrite files, whose overwrites can take
 /// long. Many threads, so a batch of files waits for the disk together, and
 /// neither a look nor a delete waits behind it. A stop for any still reaches
 /// stdin.
@@ -209,19 +209,17 @@ pub fn is_import_io_method(method: &str) -> bool {
     matches!(
         method,
         "vault_fs_import_os_file"
+            | "external_overwrite"
             | "vault_import_probe"
             | "vault_fs_delete"
             | "vault_fs_unclaimed_delete"
     )
 }
 
-/// The zip of the whole data folder, and the copy of a phone's private data
-/// folder into the one it selects. Own worker: an import, export, or backup it
-/// refuses answers at once instead of queuing behind a copy of every vault.
-pub fn is_data_folder_io_method(method: &str, params: &Value) -> bool {
+/// The zip of the whole data folder. Own worker: an import, export, or backup
+/// it refuses answers at once instead of queuing behind a copy of every vault.
+pub fn is_data_folder_io_method(method: &str) -> bool {
     method == "data_folder_export"
-        || (method == "data_folder_apply"
-            && params.get("adoptPrivateRoot").and_then(Value::as_bool) == Some(true))
 }
 
 /// Which off-stdin worker runs this method.
@@ -242,8 +240,8 @@ pub enum HeavyLane {
     Read,
 }
 
-pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
-    if is_argon2_bound_method(method, params) {
+pub fn heavy_lane(method: &str) -> Option<HeavyLane> {
+    if is_argon2_bound_method(method) {
         return Some(HeavyLane::Argon2);
     }
     // A normal quit closes every vault, and closing may take long. On the
@@ -270,7 +268,7 @@ pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
     if is_pack_io_method(method) {
         return Some(HeavyLane::Pack);
     }
-    if is_data_folder_io_method(method, params) {
+    if is_data_folder_io_method(method) {
         return Some(HeavyLane::DataFolder);
     }
     if is_folder_method(method) {
@@ -283,8 +281,8 @@ pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
 }
 
 /// Off-stdin work: Argon2, a ciphertext export zip, a long OS-path import, vault close, or vault delete.
-pub fn is_heavy_method(method: &str, params: &Value) -> bool {
-    heavy_lane(method, params).is_some()
+pub fn is_heavy_method(method: &str) -> bool {
+    heavy_lane(method).is_some()
 }
 
 /// Quit: Electron sends it once (with `now` for the quit dialog's Close now),
@@ -311,28 +309,25 @@ mod tests {
         // Only an open that names a vault can wait before the lane.
         assert!(!waits_before_lane("vault_open", &empty));
         assert!(!waits_before_lane("vault_create", &empty));
-        assert!(is_argon2_bound_method("vault_open", &empty));
-        assert!(is_argon2_bound_method("vault_ingest_open", &empty));
+        assert!(is_argon2_bound_method("vault_open"));
+        assert!(is_argon2_bound_method("vault_ingest_open"));
         assert!(is_lifecycle_io_method("vault_discard_import"));
-        assert!(is_argon2_bound_method("vault_create", &empty));
-        assert!(!is_argon2_bound_method("vault_export", &empty));
-        assert!(!is_argon2_bound_method("vault_import_7z", &empty));
-        assert!(!is_argon2_bound_method("vault_import_store", &empty));
-        assert!(!is_argon2_bound_method("vault_close", &empty));
-        assert!(!is_argon2_bound_method("app_settings_save", &empty));
-        assert!(!is_argon2_bound_method("vault_list", &empty));
-        assert!(!is_heavy_method("vault_close_phase", &empty));
-        assert!(!is_argon2_bound_method("app_shutdown", &empty));
-        assert_eq!(
-            heavy_lane("app_shutdown", &empty),
-            Some(HeavyLane::Lifecycle)
-        );
-        assert!(!is_argon2_bound_method("vault_fs_import_os_file", &empty));
+        assert!(is_argon2_bound_method("vault_create"));
+        assert!(!is_argon2_bound_method("vault_export"));
+        assert!(!is_argon2_bound_method("vault_import_7z"));
+        assert!(!is_argon2_bound_method("vault_import_store"));
+        assert!(!is_argon2_bound_method("vault_close"));
+        assert!(!is_argon2_bound_method("app_settings_save"));
+        assert!(!is_argon2_bound_method("vault_list"));
+        assert!(!is_heavy_method("vault_close_phase"));
+        assert!(!is_argon2_bound_method("app_shutdown"));
+        assert_eq!(heavy_lane("app_shutdown"), Some(HeavyLane::Lifecycle));
+        assert!(!is_argon2_bound_method("vault_fs_import_os_file"));
         assert!(is_import_io_method("vault_fs_import_os_file"));
         assert!(!is_pack_io_method("vault_fs_import_os_file"));
-        assert!(is_heavy_method("vault_fs_import_os_file", &empty));
-        assert!(is_heavy_method("vault_import_store", &empty));
-        assert!(is_heavy_method("vault_import_7z", &empty));
+        assert!(is_heavy_method("vault_fs_import_os_file"));
+        assert!(is_heavy_method("vault_import_store"));
+        assert!(is_heavy_method("vault_import_7z"));
         assert!(is_lifecycle_io_method("vault_close"));
         for method in [
             "vault_change_password",
@@ -342,53 +337,34 @@ mod tests {
             "vault_rebuild",
         ] {
             assert!(!is_lifecycle_io_method(method), "{method}");
-            assert!(!is_argon2_bound_method(method, &empty), "{method}");
-            assert_eq!(
-                heavy_lane(method, &empty),
-                Some(HeavyLane::Keys),
-                "{method}"
-            );
+            assert!(!is_argon2_bound_method(method), "{method}");
+            assert_eq!(heavy_lane(method), Some(HeavyLane::Keys), "{method}");
         }
         assert_ne!(
-            heavy_lane("vault_close", &empty),
-            heavy_lane("vault_change_password", &empty)
+            heavy_lane("vault_close"),
+            heavy_lane("vault_change_password")
         );
         // Both deletes share one lane: one runs at a time.
-        assert_eq!(heavy_lane("vault_delete", &empty), Some(HeavyLane::Delete));
-        assert_eq!(heavy_lane("backup_delete", &empty), Some(HeavyLane::Delete));
+        assert_eq!(heavy_lane("vault_delete"), Some(HeavyLane::Delete));
+        assert_eq!(heavy_lane("backup_delete"), Some(HeavyLane::Delete));
         assert_eq!(
-            heavy_lane("vault_blobs_update", &empty),
+            heavy_lane("vault_blobs_update"),
             Some(HeavyLane::BlobsUpdate)
         );
         // Close now answers on stdin, beside the close it hurries.
-        assert_eq!(heavy_lane("vault_close_hurry", &empty), None);
+        assert_eq!(heavy_lane("vault_close_hurry"), None);
+        assert_eq!(heavy_lane("vault_close"), Some(HeavyLane::Lifecycle));
+        assert_eq!(heavy_lane("vault_import_7z"), Some(HeavyLane::Pack));
         assert_eq!(
-            heavy_lane("vault_close", &empty),
-            Some(HeavyLane::Lifecycle)
-        );
-        assert_eq!(heavy_lane("vault_import_7z", &empty), Some(HeavyLane::Pack));
-        assert_eq!(
-            heavy_lane("vault_fs_import_os_file", &empty),
+            heavy_lane("vault_fs_import_os_file"),
             Some(HeavyLane::Import)
         );
-        assert_eq!(
-            heavy_lane("vault_import_files_zip", &empty),
-            Some(HeavyLane::Pack)
-        );
-        assert_eq!(
-            heavy_lane("vault_import_os_path", &empty),
-            Some(HeavyLane::Pack)
-        );
-        assert_eq!(
-            heavy_lane("vault_import_into", &empty),
-            Some(HeavyLane::Pack)
-        );
-        assert_eq!(
-            heavy_lane("vault_import_store", &empty),
-            Some(HeavyLane::Pack)
-        );
-        assert_eq!(heavy_lane("backup_write", &empty), Some(HeavyLane::Pack));
-        assert_eq!(heavy_lane("backup_export", &empty), Some(HeavyLane::Pack));
+        assert_eq!(heavy_lane("vault_import_files_zip"), Some(HeavyLane::Pack));
+        assert_eq!(heavy_lane("vault_import_os_path"), Some(HeavyLane::Pack));
+        assert_eq!(heavy_lane("vault_import_into"), Some(HeavyLane::Pack));
+        assert_eq!(heavy_lane("vault_import_store"), Some(HeavyLane::Pack));
+        assert_eq!(heavy_lane("backup_write"), Some(HeavyLane::Pack));
+        assert_eq!(heavy_lane("backup_export"), Some(HeavyLane::Pack));
         for method in [
             "folder_status",
             "data_folder_search",
@@ -406,48 +382,28 @@ mod tests {
             "import_room",
             "clipboard_check_expired",
         ] {
-            assert_eq!(
-                heavy_lane(method, &empty),
-                Some(HeavyLane::Folder),
-                "{method}"
-            );
+            assert_eq!(heavy_lane(method), Some(HeavyLane::Folder), "{method}");
         }
         assert_eq!(
-            heavy_lane("data_folder_export", &empty),
+            heavy_lane("data_folder_export"),
             Some(HeavyLane::DataFolder)
         );
+        assert_eq!(heavy_lane("data_folder_delete"), Some(HeavyLane::Delete));
         assert_eq!(
-            heavy_lane("data_folder_delete", &empty),
-            Some(HeavyLane::Delete)
-        );
-        assert_eq!(
-            heavy_lane("data_folder_delete_probe", &empty),
+            heavy_lane("data_folder_delete_probe"),
             Some(HeavyLane::Folder)
         );
         assert_eq!(
-            heavy_lane("data_folder_backup_trees", &empty),
+            heavy_lane("data_folder_backup_trees"),
             Some(HeavyLane::Folder)
         );
-        // A `.7z` password test and the copy of a phone's data folder are
-        // jobs: off stdin, so their stop gets through.
-        assert_eq!(
-            heavy_lane("vault_import_probe", &empty),
-            Some(HeavyLane::Import)
-        );
+        // A `.7z` password test is a job: off stdin, so its stop gets through.
+        assert_eq!(heavy_lane("vault_import_probe"), Some(HeavyLane::Import));
         // So are the file manager's deletes, whose overwrite a stop ends.
         for method in ["vault_fs_delete", "vault_fs_unclaimed_delete"] {
-            assert_eq!(
-                heavy_lane(method, &empty),
-                Some(HeavyLane::Import),
-                "{method}"
-            );
+            assert_eq!(heavy_lane(method), Some(HeavyLane::Import), "{method}");
         }
-        let adopting = serde_json::json!({ "adoptPrivateRoot": true, "job": "copy" });
-        assert_eq!(
-            heavy_lane("data_folder_apply", &adopting),
-            Some(HeavyLane::DataFolder)
-        );
-        assert_eq!(heavy_lane("data_folder_apply", &empty), None);
+        assert_eq!(heavy_lane("data_folder_apply"), None);
         // A read that waits for a busy session holds a read thread, never stdin.
         for method in [
             "vault_fs_read_range",
@@ -461,11 +417,7 @@ mod tests {
             "vault_fs_unclaimed_list",
             "vault_fs_os_path",
         ] {
-            assert_eq!(
-                heavy_lane(method, &empty),
-                Some(HeavyLane::Read),
-                "{method}"
-            );
+            assert_eq!(heavy_lane(method), Some(HeavyLane::Read), "{method}");
         }
         // A write runs to its end on stdin before the next request is read, so
         // a read sent after it sees it.
@@ -480,35 +432,27 @@ mod tests {
             "vault_fs_move",
             "vault_fs_unclaimed_put_back",
         ] {
-            assert_eq!(heavy_lane(method, &empty), None, "{method}");
+            assert_eq!(heavy_lane(method), None, "{method}");
         }
         // Progress and stop answer at once, beside the job they name.
-        assert_eq!(heavy_lane("job_status", &empty), None);
-        assert_eq!(heavy_lane("job_stop", &empty), None);
-        assert_eq!(heavy_lane("job_skip_backup", &empty), None);
-        assert_eq!(heavy_lane("job_hurry", &empty), None);
-        assert_ne!(
-            heavy_lane("vault_close", &empty),
-            heavy_lane("vault_import_7z", &empty)
-        );
-        assert!(is_heavy_method("vault_import_7z", &empty));
-        assert!(is_heavy_method("vault_fs_import_os_file", &empty));
-        assert!(is_heavy_method("vault_close", &empty));
-        assert!(is_heavy_method("vault_delete", &empty));
-        assert!(!is_heavy_method("vault_fs_write_range", &empty));
-        assert!(!is_heavy_method("app_settings_save", &empty));
+        assert_eq!(heavy_lane("job_status"), None);
+        assert_eq!(heavy_lane("job_stop"), None);
+        assert_eq!(heavy_lane("job_skip_backup"), None);
+        assert_eq!(heavy_lane("job_hurry"), None);
+        assert_ne!(heavy_lane("vault_close"), heavy_lane("vault_import_7z"));
+        assert!(is_heavy_method("vault_import_7z"));
+        assert!(is_heavy_method("vault_fs_import_os_file"));
+        assert!(is_heavy_method("vault_close"));
+        assert!(is_heavy_method("vault_delete"));
+        assert!(!is_heavy_method("vault_fs_write_range"));
+        assert!(!is_heavy_method("app_settings_save"));
     }
 
     #[test]
     fn export_does_not_share_the_argon2_worker() {
-        let store_zip = serde_json::json!({ "format": "store_zip" });
-        let missing = serde_json::json!({});
-        let seven_zip = serde_json::json!({ "format": "seven_zip" });
-        for params in [&store_zip, &missing, &seven_zip] {
-            assert!(!is_argon2_bound_method("vault_export", params));
-            assert!(is_heavy_method("vault_export", params));
-            assert_eq!(heavy_lane("vault_export", params), Some(HeavyLane::Pack));
-        }
+        assert!(!is_argon2_bound_method("vault_export"));
+        assert!(is_heavy_method("vault_export"));
+        assert_eq!(heavy_lane("vault_export"), Some(HeavyLane::Pack));
     }
 
     /// The Android module, whose `CoreLanes` picks each call's thread on a phone.
@@ -594,26 +538,7 @@ mod tests {
             assert!(callable.contains(&method), "{method} is no core method");
         }
         for method in callable {
-            assert_eq!(
-                phone.get(method).copied(),
-                heavy_lane(method, &Value::Null),
-                "{method}"
-            );
-        }
-
-        // The copy of a phone's private data folder runs on the data folder
-        // lane, chosen by the same parameter on both sides.
-        let adopt = serde_json::json!({ "adoptPrivateRoot": true });
-        assert_eq!(
-            heavy_lane("data_folder_apply", &adopt),
-            Some(HeavyLane::DataFolder)
-        );
-        for rule in [
-            r#"DATA_FOLDER_APPLY = "data_folder_apply""#,
-            r#"optBoolean("adoptPrivateRoot", false)"#,
-            "method == DATA_FOLDER_APPLY && adoptsPrivateRoot(paramsJson)) dataFolder",
-        ] {
-            assert!(ANDROID_MODULE.contains(rule), "CoreLanes.laneFor: {rule}");
+            assert_eq!(phone.get(method).copied(), heavy_lane(method), "{method}");
         }
     }
 }

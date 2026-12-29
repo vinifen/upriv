@@ -236,16 +236,17 @@ export function AnchoredPopover({
       }
       onCloseRef.current();
     };
+    // On the way down: a vault's row keeps the keys pressed on its buttons.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
       onCloseRef.current();
     };
     document.addEventListener("focusin", onFocusIn);
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("focusin", onFocusIn);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open, triggerRef]);
 

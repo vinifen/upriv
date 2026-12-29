@@ -30,6 +30,7 @@ import {
   useOutlineWidthDrag,
   useSettledValue,
   useValueAfterPaint,
+  useWriteInNewFile,
 } from "@upriv/shared/react";
 import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -107,6 +108,11 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
   const [markdownParser] = useState(() => createMarkdownParser(MARKDOWN_MAX_PARSE_MS.phone));
   const previewRef = useRef<MarkdownPreviewHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
+  useWriteInNewFile(workspace, dispatch, (path) => {
+    if (path !== activeTabPath || !editorRef.current) return false;
+    editorRef.current.focus();
+    return true;
+  });
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [previewMatchCount, setPreviewMatchCount] = useState(0);
   const heading = useOutlineHeading(activeTabPath);

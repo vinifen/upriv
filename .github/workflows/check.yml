@@ -35,3 +35,8 @@ jobs:
           npm ci --prefix apps/electron
           npm ci --prefix apps/mobile
           ./r c
+      # `./r c` leaves out the tests that mount a vault's folder.
+      - run: |
+          command -v fusermount3 || { sudo apt-get update && sudo apt-get install --yes fuse3; }
+          cargo build -p upriv-fuse
+          cargo test -p upriv-core --lib -- --ignored on_linux_fuse

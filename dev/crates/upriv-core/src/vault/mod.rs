@@ -74,8 +74,8 @@ use crate::config::tolerant::FileKind;
 use crate::config::vault_config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::paths::DataFolder;
-use crate::runtime_state::{dirty_close_ids, sweep_stale_mount_leaves};
-use crate::session::{is_vault_closing_at, is_vault_open_at};
+use crate::runtime_state::{sweep_stale_mount_leaves, vault_is_live, RecordedSession};
+use crate::session::{is_letting_go, is_vault_closing_at, is_vault_open_at};
 use crate::store::{
     content_hash_hex, probe_header, KdfCost, PasswordChangeState, VaultStorageMode,
 };
@@ -120,8 +120,8 @@ pub use fs::{
     fs_mkdir, fs_move, fs_os_path, fs_preview_fits, fs_problems, fs_read_file, fs_read_range,
     fs_rename, fs_search, fs_stat, fs_tree_revision, fs_truncate, fs_unclaimed_delete,
     fs_unclaimed_list, fs_unclaimed_put_back, fs_write_file, fs_write_from_reader, fs_write_range,
-    FsDeleted, FsListing, FsMoved, FsProblems, FsSearch, FsStat, OsFolder, PreviewFit, PreviewKind,
-    UnclaimedFile, UnclaimedItem,
+    FsDeleted, FsListing, FsMoved, FsProblems, FsSearch, FsStat, ImportedFile, OsFolder,
+    PreviewFit, PreviewKind, UnclaimedFile, UnclaimedItem,
 };
 pub use import::{import_store, ImportedStore};
 pub use import_into::{import_into_vault, ImportedInto};
@@ -133,7 +133,7 @@ pub use kdf_change::{change_vault_kdf, KdfChangeResult};
 pub use key_pass::{
     update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,
 };
-pub(crate) use lost_sessions::mark_data_folder_entered;
+pub(crate) use lost_sessions::{active_data_folder_root, mark_data_folder_entered};
 #[cfg(test)]
 pub(crate) use lost_sessions::{data_folder_entered, forget_data_folder_in_use};
 pub use lost_sessions::{end_lost_sessions, leave_lost_data_folder};
@@ -143,9 +143,11 @@ pub use open_close::{
     close_vault_now, hurry_close, hurry_quit, open_vault, open_vault_as_job, wait_for_previous_app,
     CloseBackupReason, CloseState, CloseVaultOutcome, StorageReset, VaultOpened,
 };
+#[cfg(test)]
+pub(crate) use os_import::ingest_import_reader;
 pub use os_import::{
     abort_import_vault, finish_import_session, import_logical_os_path, import_room,
-    ingest_import_reader, open_import_session, BlockedItems, ChosenItem, ImportUnreadable,
+    ingest_import_file, open_import_session, BlockedItems, ChosenItem, ImportUnreadable,
 };
 pub use partial::{hurry_partials, saf_cleanup_pending, wait_for_partials};
 pub use password_change::{
@@ -175,7 +177,9 @@ pub use unlocked_folder::{
     attach_unlocked_folder, attach_unlocked_folder_with_decision, unlocked_folder_info,
     AttachAnswer, AttachDecision, UnlockedFolderInfo,
 };
-pub(crate) use unlocked_folder::{refuse_folders_in_use, release_unlocked_container, row_leads_to};
+pub(crate) use unlocked_folder::{
+    folders_in_use, refuse_folders_in_use, release_unlocked_container, row_leads_to,
+};
 pub use unlocked_trust::UnlockedFolderConfirm;
 pub use welcome::{VaultWelcome, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH};
 pub(crate) use zip_io::StoreEnvelope;
@@ -196,13 +200,21 @@ pub(crate) fn files_bytes(index: &crate::store::VaultIndex) -> u64 {
 pub struct VaultListItem {
     pub id: String,
     pub display_name: String,
-    /// Beside closed: `open`, `recovery` (also a vault whose import a quit
-    /// or a crash cut off: `import_unfinished`), `deleting` (a delete
+    /// Beside closed: `open`, `recovery` (the person has something to settle
+    /// before or at the unlock: a plain-text folder of this device on record,
+    /// a password change, a cut-off import (`import_unfinished`), or a store
+    /// with no header that reads), `deleting` (a delete
     /// started, or a vault whose create or store copy was cut off, which the
     /// launch sweep removes), `creating` (a create or a store copy still
     /// makes it), or `importing` (an import fills it: one that made it, from
     /// its unlock on, or one into the vault as it is).
     pub session: Option<&'static str>,
+    /// The row is closed, and the vault was not locked by Upriv the last time:
+    /// its session is on record as open and nothing holds it (a crash, a kill,
+    /// a power cut), or its `store/` is not the one the last close left. The
+    /// unlock window says so. The store is sealed after every change, so there
+    /// is nothing to settle.
+    pub unclean_close: bool,
     pub storage_mode: VaultStorageMode,
     pub order: i64,
     pub hidden: bool,
@@ -387,16 +399,16 @@ fn listed_persistence(vault_dir: &std::path::Path) -> (Option<VaultPersistence>,
     }
 }
 
-/// Recovery A: `persistence.json` recorded the header and sealed index from the
-/// last successful close. A different `store/` (an older folder put back, including
-/// a backup unpacked over the live one) uses the same recovery session as a dirty
-/// close. Unlock still opens that `store/`; the next close records its hash.
+/// `persistence.json` recorded the header and sealed index from the last
+/// successful close, and the `store/` there is a different one (an older folder
+/// put back, including a backup unpacked over the live one, or a close cut off
+/// before its record). Unlock opens that `store/`; the next close records its
+/// hash.
 ///
 /// Both index files gone under a header that is there is a different store
 /// too: the open that follows finds the index lost and offers the rebuild.
 /// A missing hash, or any other read error while hashing, is not a mismatch.
-/// Chunk files are not part of the hash. An open session stays `open` — this
-/// only applies while the vault is closed, which is what the open action reads.
+/// Chunk files are not part of the hash.
 fn content_hash_mismatch(vault_dir: &Path, saved: Option<&str>) -> bool {
     let skipped = persistence::skipped_hash(vault_dir);
     let Some(saved) = skipped.as_deref().or(saved) else {
@@ -412,14 +424,13 @@ fn content_hash_mismatch(vault_dir: &Path, saved: Option<&str>) -> bool {
 /// Plain-text records of each vault, as `state.json` holds them.
 type RecordsByVault = std::collections::BTreeMap<String, Vec<crate::runtime_state::PlainRecord>>;
 
-/// What `state.json` holds that the list shows: the vaults a crash or a
-/// leftover plain-text folder left in recovery, the plain-text records of
-/// each vault, the vaults with a plain-text record that does not read, and
-/// the vaults whose create or store copy has not finished. One read of the
-/// file gives all of it.
+/// What `state.json` holds that the list shows: the vaults whose session is on
+/// record as open, the plain-text records of each vault, the vaults with a
+/// plain-text record that does not read, and the vaults whose create or store
+/// copy has not finished. One read of the file gives all of it.
 #[derive(Default)]
 struct ListedState {
-    dirty: HashSet<String>,
+    recorded_open: HashSet<String>,
     records: RecordsByVault,
     unreadable_records: HashSet<String>,
     creates: BTreeMap<String, String>,
@@ -444,8 +455,14 @@ fn listed_state(root: &DataFolder) -> ListedState {
         .filter(|(_, entry)| !entry.unreadable_plain.is_empty())
         .map(|(id, _)| id.clone())
         .collect();
+    let recorded_open = state
+        .vaults
+        .iter()
+        .filter(|(_, entry)| entry.session == RecordedSession::Open)
+        .map(|(id, _)| id.clone())
+        .collect();
     ListedState {
-        dirty: dirty_close_ids(root, &state).into_iter().collect(),
+        recorded_open,
         too_new: false,
         creates: state
             .unfinished_creates
@@ -502,6 +519,26 @@ fn list_item_from_entry(
     let filling = entry.config.importing.is_some();
     let held = (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
     let deleting = entry.config.deleting.is_some();
+    let plain_records = if is_vault_open_at(&entry.vault_dir) {
+        Vec::new()
+    } else {
+        plain::plain_record_views(root, records.get(&entry.id).cloned().unwrap_or_default())
+    };
+    let plain_leftover = plain_records
+        .iter()
+        .any(|record| record.state == PlainRecordState::Leftover);
+    let plain_record_unreadable = listed.unreadable_records.contains(&entry.id);
+    // What refuses an unlock here until the person settles it.
+    let plain_holds = plain_record_unreadable
+        || plain_records
+            .iter()
+            .any(|record| record.state != PlainRecordState::Elsewhere);
+    // Not while this process still closes it, or another one holds it. The
+    // lock of a session core ended goes a moment after it.
+    let ended = || {
+        !is_vault_closing_at(&entry.vault_dir)
+            && (is_letting_go(&entry.vault_dir) || !vault_is_live(root, &entry.id))
+    };
     // A vault that needs a newer Upriv is closed to this one: only a session
     // that was open before its file turned newer shows, so it can lock.
     let session = if crate::session::is_vault_ingest_at(&entry.vault_dir) {
@@ -516,30 +553,22 @@ fn list_item_from_entry(
         Some("deleting")
     } else if filling
         || password_change != PasswordChangeState::None
-        || listed.dirty.contains(&entry.id)
-        || content_hash_mismatch(
-            &entry.vault_dir,
-            saved.as_ref().and_then(|item| item.content_hash.as_deref()),
-        )
+        || header.is_none()
+        || (plain_holds && ended())
     {
         Some("recovery")
     } else {
         None
     };
+    let unclean_close = session.is_none()
+        && too_new.is_none()
+        && (listed.recorded_open.contains(&entry.id)
+            || content_hash_mismatch(
+                &entry.vault_dir,
+                saved.as_ref().and_then(|item| item.content_hash.as_deref()),
+            ))
+        && ended();
     let import_unfinished = filling && session == Some("recovery");
-    let plain_records = if session == Some("open") {
-        Vec::new()
-    } else {
-        plain::plain_record_views(
-            root,
-            &entry.id,
-            records.get(&entry.id).cloned().unwrap_or_default(),
-        )
-    };
-    let plain_leftover = plain_records
-        .iter()
-        .any(|record| record.state == PlainRecordState::Leftover);
-    let plain_record_unreadable = listed.unreadable_records.contains(&entry.id);
     let outside_backups = saved
         .as_ref()
         .is_some_and(VaultPersistence::has_outside_backups);
@@ -558,6 +587,7 @@ fn list_item_from_entry(
         id: entry.id.clone(),
         display_name: entry.display_name.clone(),
         session,
+        unclean_close,
         storage_mode: entry.storage_mode,
         order: entry.order,
         hidden: entry.hidden,
@@ -774,7 +804,11 @@ pub(crate) fn refuse_newer_vault_files(root: &DataFolder, vault_dir: &Path) -> R
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::test_support::{data_folder_with, VaultSpec, FAST_KDF};
+    use crate::store::VaultStorage;
+    use crate::test_support::{
+        data_folder_with, listed_session, test_job_id, unlocked_rows, VaultSpec, FAST_KDF,
+        OTHER_KDF,
+    };
 
     #[test]
     fn disk_usage_sums_regular_files_only() {
@@ -1141,6 +1175,109 @@ mode = "encrypted"
         close_vault(&root, "notes").expect("close2");
     }
 
+    /// Upriv gone in the middle of a session of `notes`: its keys go with the
+    /// lock, and nothing is written.
+    fn end_without_locking(root: &DataFolder) {
+        open_vault(root, "notes", b"pass-word-ok").unwrap();
+        fs_write_file(root, "notes", "/kept.txt", b"kept").unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        drop(crate::session::take_session(&dir).unwrap());
+    }
+
+    #[test]
+    fn a_vault_upriv_ended_without_locking_lists_as_locked_and_says_so_once() {
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        end_without_locking(&root);
+        assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
+
+        // Another Upriv that holds the vault has not ended.
+        let lock = root.runtime_lock_path("notes").unwrap();
+        let held = crate::lockfile::held_by_another_process(&lock);
+        assert_eq!(listed_session(&root, "notes"), None);
+        drop(held);
+        assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(listed_session(&root, "notes"), Some("open"));
+        let kept = fs_read_file(&root, "notes", "/kept.txt").unwrap();
+        assert_eq!(&kept[..], b"kept");
+        close_vault(&root, "notes").unwrap();
+        assert_eq!(listed_session(&root, "notes"), None);
+    }
+
+    /// The work on a closed vault that unlocks and seals it settles the end
+    /// before it, as an unlock does; work that changes nothing does not.
+    #[test]
+    fn a_change_of_the_locked_vault_settles_a_session_that_never_locked() {
+        type Change = fn(&DataFolder) -> Result<()>;
+        let changes: [(&str, Change); 3] = [
+            ("password", |root| {
+                let job = test_job_id();
+                change_vault_password(root, "notes", b"pass-word-ok", b"another-pass", false, &job)
+                    .map(|_| ())
+            }),
+            ("unlock effort", |root| {
+                change_vault_kdf(root, "notes", b"pass-word-ok", OTHER_KDF, &test_job_id())
+                    .map(|_| ())
+            }),
+            ("storage", |root| {
+                let plain = VaultStorage {
+                    mode: VaultStorageMode::PlainText,
+                    ..VaultStorage::default()
+                };
+                change_vault_storage(root, "notes", b"pass-word-ok", plain, &test_job_id())
+                    .map(|_| ())
+            }),
+        ];
+        for (name, change) in changes {
+            let (_tmp, root) = data_folder_with(&[]);
+            create_vault(
+                &root,
+                sample_config("notes", "Notes"),
+                b"pass-word-ok",
+                FAST_KDF,
+            )
+            .unwrap();
+            end_without_locking(&root);
+            let same = change_vault_kdf(&root, "notes", b"pass-word-ok", FAST_KDF, &test_job_id());
+            assert!(matches!(same, Err(UprivError::KdfUnchanged)), "{name}");
+            assert_eq!(
+                listed_session(&root, "notes"),
+                Some("unclean_close"),
+                "{name}"
+            );
+            change(&root).unwrap();
+            assert_eq!(listed_session(&root, "notes"), None, "{name}");
+        }
+    }
+
+    /// The readable folder a crash leaves waits for the person, so the vault
+    /// is in recovery and not only locked. The next unlock still says how the
+    /// session ended.
+    #[test]
+    fn a_plain_text_vault_upriv_ended_without_locking_is_in_recovery_until_its_folder_goes() {
+        let (tmp, root) = data_folder_with(&[]);
+        let mut config = sample_config("notes", "Notes");
+        config.storage.mode = VaultStorageMode::PlainText;
+        unlocked_rows(&mut config, &[tmp.path()]);
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        end_without_locking(&root);
+        assert_eq!(listed_session(&root, "notes"), Some("recovery"));
+        assert!(matches!(
+            open_vault(&root, "notes", b"pass-word-ok"),
+            Err(UprivError::PlainLeftover)
+        ));
+        remove_plain_leftover(&root, "notes", &test_job_id()).unwrap();
+        assert_eq!(listed_session(&root, "notes"), Some("unclean_close"));
+    }
+
     #[test]
     fn create_open_blocks_root_switch_until_close() {
         let (_tmp, root) = data_folder_with(&[]);
@@ -1382,9 +1519,12 @@ mode = "encrypted"
         open_vault(&root, "work-notes", b"pass-word-ok").unwrap();
         close_vault(&root, "work-notes").unwrap();
 
-        // Case 2: renamed with spaces and uppercase letters.
+        // Case 2: renamed with spaces and uppercase letters. The folder is
+        // whole under either name, so a flush that fails holds nothing up.
         let free_renamed = root.vaults_dir().join("My Renamed Vault");
         std::fs::rename(&slug_renamed, &free_renamed).unwrap();
+        #[cfg(unix)]
+        crate::paths::fail_next_name_flush_of(&root.vaults_dir());
         let listed = list_vaults(&root).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "my-renamed-vault");

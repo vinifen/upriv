@@ -139,6 +139,47 @@ describe("useCreateVaultWizard / password weakness", () => {
   });
 });
 
+describe("useCreateVaultWizard / the field a step focuses", () => {
+  /** The wizard on its first step, with a name field that records its focus. */
+  function nameField(displayName: string, focusOpensKeyboard: boolean) {
+    const given = options({
+      initialDraft: scratchDraft("", { displayName }),
+      initialStep: "source",
+      focusOpensKeyboard,
+    });
+    const { result } = renderHook(() => useCreateVaultWizard(given));
+    const focus = vi.fn();
+    act(() => result.current.stepFocus.bindFieldRef("displayName")({ focus }));
+    return { focus, goTo: (step: CreateVaultStepId) => act(() => result.current.goToStep(step)) };
+  }
+
+  /** Past the frame a step's focus waits for. */
+  const nextFrames = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  it("focuses a filled name where focus opens no keyboard", async () => {
+    const { focus, goTo } = nameField("Lighthouse Ledger", false);
+    goTo("name");
+    await waitFor(() => expect(focus).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves a filled name alone on a phone", async () => {
+    const { focus, goTo } = nameField("Lighthouse Ledger", true);
+    goTo("name");
+    await nextFrames();
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("opens a phone's keyboard once for an empty name, not on the way back", async () => {
+    const { focus, goTo } = nameField("", true);
+    goTo("name");
+    await waitFor(() => expect(focus).toHaveBeenCalledTimes(1));
+    goTo("source");
+    goTo("name");
+    await nextFrames();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("useCreateVaultWizard / the vault password of a .7z", () => {
   const RIVER = "the quiet river behind us";
 

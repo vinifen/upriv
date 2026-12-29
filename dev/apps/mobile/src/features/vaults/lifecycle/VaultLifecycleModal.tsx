@@ -7,6 +7,7 @@ import {
   requireVaultErrorI18nKey,
   storageModeIsPlaintext,
   unlockFolderLine,
+  unlockNoticeKey,
   VAULT_ERROR_CODES,
   type ErrorMessage,
   type UnlockedDestination,
@@ -53,8 +54,9 @@ interface VaultLifecycleModalProps {
 /**
  * Unlock password dialog. Lock starts the close without a dialog. When the
  * vault's index or header is lost, the dialog offers the rebuild from the
- * vault's own data. A password change that did not finish asks for the new
- * password. Before the password a plain-text vault names the folder its
+ * vault's own data. A line at its top asks for the new password of a password
+ * change that did not finish, or says that the vault was not locked normally
+ * the last time. Before the password a plain-text vault names the folder its
  * files will be written to; a phone mounts no encrypted vault's folder, so
  * an encrypted vault has no line. Then the unlock effort its header states,
  * which sets how long the unlock takes.
@@ -85,6 +87,7 @@ function UnlockDialog({
   const [error, setError] = useState<string | null>(null);
   const passwordRef = useOpeningFocus(password);
   const mode = vault.storageMode ?? "encrypted";
+  const notice = unlockNoticeKey(vault);
   const lookedUp = useUnlockedDestination(
     rpcVaultUnlockedDestination,
     vault.id,
@@ -149,10 +152,8 @@ function UnlockDialog({
         </ModalFooterActions>
       }
     >
-      {vault.passwordChange === "pending" && error === null ? (
-        <Text style={[typography.body, { color: colors.onSurface }]}>
-          {t("unlock.password_change_pending")}
-        </Text>
+      {notice && error === null ? (
+        <Text style={[typography.body, { color: colors.onSurface }]}>{t(notice)}</Text>
       ) : null}
       <UnlockedFolderLineView
         checking={destination === null && lookedUp.checking}

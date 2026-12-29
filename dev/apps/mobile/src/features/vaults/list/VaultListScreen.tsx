@@ -93,7 +93,7 @@ import {
 } from "@/features/vaults/lifecycle";
 import { VaultSettingsModal } from "@/features/vaults/settings/VaultSettingsModal";
 import { VaultBackupsModal } from "@/features/vaults/backups/VaultBackupsModal";
-import { FileManagerLayer } from "@/features/vaults/file-manager";
+import { BehindFileManager, FileManagerLayer } from "@/features/vaults/file-manager";
 import { UprivWordmark } from "@/components/brand/UprivWordmark";
 import { CenteredPanel } from "@/components/layout/CenteredPanel";
 import {
@@ -129,6 +129,7 @@ import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
 import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
 import { vaultListTitleFits } from "./lib/headerRoom";
 import { VaultRow } from "./VaultRow";
+import { OverwriteModal } from "./OverwriteModal";
 import { useVaultListScreen } from "./hooks";
 import { type BlocksGroupCell, type FlatHierarchyRow } from "./lib/hierarchyRows";
 
@@ -228,6 +229,7 @@ export function VaultListScreen() {
     setGroupsOpen,
     groupsDirty,
     setGroupsDirty,
+    overwrite,
     logsOpen,
     setLogsOpen,
     helpOpen,
@@ -250,9 +252,8 @@ export function VaultListScreen() {
     setSettingsArea,
     exportVault,
     setExportVault,
-    exportPasswordError,
-    setExportPasswordError,
     importBlocked,
+    exportWindow,
     importIntoWindow,
     openImportInto,
     backupsVault,
@@ -955,381 +956,396 @@ export function VaultListScreen() {
         armingDismiss.onTouchStart();
       }}
     >
-      <CenteredPanel maxWidth={MAX_WIDTH_VAULT_LIST}>
-        <View style={styles.listHost}>
-          <FlatList
-            onScrollBeginDrag={armingDismiss.onScrollBeginDrag}
-            key={`vault-list-${viewMode}-${blockColumns}`}
-            data={listData}
-            extraData={`${draggingId}|${dragOverId}|${viewMode}|${searchActive}`}
-            keyExtractor={(item) => item.key}
-            renderItem={renderItem}
-            removeClippedSubviews={false}
-            contentContainerStyle={[
-              styles.list,
-              {
-                paddingTop: appHeaderHeight + MAIN_PAD_TOP,
-                paddingBottom: Math.max(insets.bottom, spacing.xxl),
-                paddingHorizontal: PAGE_PAD_H,
-              },
-              listData.length === 0 ? styles.listEmpty : null,
-            ]}
-            scrollEnabled={!draggingId && !dragScrollLock}
-            refreshControl={
-              <RefreshControl
-                refreshing={pulling}
-                onRefresh={pullToRefresh}
-                enabled={!draggingId}
-                progressViewOffset={appHeaderHeight}
-                colors={[colors.accent]}
-                tintColor={colors.accent}
-                progressBackgroundColor={colors.surfaceContainerHigh}
-              />
-            }
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="none"
-            ListHeaderComponent={
-              <>
-                <View
-                  style={styles.toolbar}
-                  onLayout={(event) => setToolbarWidth(event.nativeEvent.layout.width)}
-                >
-                  {/* Measures the title at its full width, shown or not. */}
-                  <Text
-                    accessible={false}
-                    importantForAccessibility="no-hide-descendants"
-                    numberOfLines={1}
-                    onLayout={(event) => setTitleTextWidth(event.nativeEvent.layout.width)}
-                    style={[typography.headline, styles.toolbarTitle, styles.toolbarTitleMeasure]}
+      <BehindFileManager>
+        <CenteredPanel maxWidth={MAX_WIDTH_VAULT_LIST}>
+          <View style={styles.listHost}>
+            <FlatList
+              onScrollBeginDrag={armingDismiss.onScrollBeginDrag}
+              key={`vault-list-${viewMode}-${blockColumns}`}
+              data={listData}
+              extraData={`${draggingId}|${dragOverId}|${viewMode}|${searchActive}`}
+              keyExtractor={(item) => item.key}
+              renderItem={renderItem}
+              removeClippedSubviews={false}
+              contentContainerStyle={[
+                styles.list,
+                {
+                  paddingTop: appHeaderHeight + MAIN_PAD_TOP,
+                  paddingBottom: Math.max(insets.bottom, spacing.xxl),
+                  paddingHorizontal: PAGE_PAD_H,
+                },
+                listData.length === 0 ? styles.listEmpty : null,
+              ]}
+              scrollEnabled={!draggingId && !dragScrollLock}
+              refreshControl={
+                <RefreshControl
+                  refreshing={pulling}
+                  onRefresh={pullToRefresh}
+                  enabled={!draggingId}
+                  progressViewOffset={appHeaderHeight}
+                  colors={[colors.accent]}
+                  tintColor={colors.accent}
+                  progressBackgroundColor={colors.surfaceContainerHigh}
+                />
+              }
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="none"
+              ListHeaderComponent={
+                <>
+                  <View
+                    style={styles.toolbar}
+                    onLayout={(event) => setToolbarWidth(event.nativeEvent.layout.width)}
                   >
-                    {t("vault.list.title")}
-                  </Text>
-                  <View style={styles.toolbarTitleRow}>
-                    {titleFits ? (
-                      <>
-                        <Icon name="encrypted" size={22} color={colors.onSurfaceVariant} />
-                        <Text style={[typography.headline, styles.toolbarTitle]} numberOfLines={1}>
-                          {t("vault.list.title")}
-                        </Text>
-                      </>
-                    ) : null}
-                    {settings.ui.vault_list_show_create_button !== false ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={t("app.new_vault")}
-                        onPress={() =>
-                          openCreate(createDraftForScratchSource(existingOrders), "source")
-                        }
-                        style={({ pressed }) => [
-                          styles.toolbarIconBtn,
-                          {
-                            borderColor: colors.outlineVariant,
-                            backgroundColor: pressed ? colors.surfaceContainerHigh : "transparent",
-                          },
-                        ]}
-                      >
-                        <Icon name="add" size={20} color={colors.onSurface} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  {settings.ui.vault_list_show_search_button !== false ||
-                  settings.ui.vault_list_show_sort_button !== false ||
-                  settings.ui.vault_list_show_view_button !== false ? (
-                    <View style={styles.toolbarFilters}>
-                      {settings.ui.vault_list_show_search_button !== false ? (
-                        <VaultListSearch
-                          ref={vaultListSearchRef}
-                          value={listSearch}
-                          onChange={setListSearch}
-                          onOpenChange={setListSearchOpen}
-                        />
-                      ) : null}
-
-                      {settings.ui.vault_list_show_sort_button !== false ? (
-                        <View style={styles.toolbarFilterWrap}>
-                          <DropdownPanel
-                            label={t("vault.list.sort.title")}
-                            align="right"
-                            minWidth={240}
-                            trigger={
-                              <Pressable
-                                style={({ pressed }) => [
-                                  styles.headerChromeBtn,
-                                  {
-                                    borderColor: colors.outlineVariant,
-                                    backgroundColor: pressed
-                                      ? colors.surfaceContainerHigh
-                                      : "transparent",
-                                  },
-                                ]}
-                                accessibilityRole="button"
-                                accessibilityLabel={`${t("vault.list.sort.title")}: ${t(`vault.list.sort.mode.${sortMode}` as I18nKey)}, ${t(`vault.list.sort.direction.${sortDirection}` as I18nKey)}`}
-                              >
-                                <View style={styles.sortTriggerIcons}>
-                                  <Icon
-                                    name={SORT_MODE_ICON[sortMode]}
-                                    size={18}
-                                    color={colors.onSurface}
-                                  />
-                                  <View style={styles.sortTriggerArrow}>
-                                    <Icon
-                                      name={SORT_DIRECTION_ICON[sortDirection]}
-                                      size={12}
-                                      color={colors.onSurfaceVariant}
-                                    />
-                                  </View>
-                                </View>
-                              </Pressable>
-                            }
+                    {/* Measures the title at its full width, shown or not. */}
+                    <Text
+                      accessible={false}
+                      importantForAccessibility="no-hide-descendants"
+                      numberOfLines={1}
+                      onLayout={(event) => setTitleTextWidth(event.nativeEvent.layout.width)}
+                      style={[typography.headline, styles.toolbarTitle, styles.toolbarTitleMeasure]}
+                    >
+                      {t("vault.list.title")}
+                    </Text>
+                    <View style={styles.toolbarTitleRow}>
+                      {titleFits ? (
+                        <>
+                          <Icon name="encrypted" size={22} color={colors.onSurfaceVariant} />
+                          <Text
+                            style={[typography.headline, styles.toolbarTitle]}
+                            numberOfLines={1}
                           >
-                            <MenuGroupLabel withClose>
-                              {t("vault.list.sort.by_label")}
-                            </MenuGroupLabel>
-                            {SORT_MODES.map((mode) => (
-                              <MenuActionItem
-                                key={mode}
-                                icon={SORT_MODE_ICON[mode]}
-                                label={t(`vault.list.sort.mode.${mode}` as I18nKey)}
-                                selected={sortMode === mode}
-                                onPress={() => {
-                                  void patchSettings({
-                                    ui: {
-                                      vault_list_sort: mode,
-                                      vault_list_sort_direction: sortDirection,
-                                    },
-                                  });
-                                }}
-                              />
-                            ))}
-                            <MenuGroupLabel>{t("vault.list.sort.direction_label")}</MenuGroupLabel>
-                            {SORT_DIRS.map((direction) => (
-                              <MenuActionItem
-                                key={direction}
-                                icon={SORT_DIRECTION_ICON[direction]}
-                                label={t(`vault.list.sort.direction.${direction}` as I18nKey)}
-                                selected={sortDirection === direction}
-                                onPress={() => {
-                                  void patchSettings({
-                                    ui: {
-                                      vault_list_sort: sortMode,
-                                      vault_list_sort_direction: direction,
-                                    },
-                                  });
-                                }}
-                              />
-                            ))}
-                          </DropdownPanel>
-                        </View>
+                            {t("vault.list.title")}
+                          </Text>
+                        </>
                       ) : null}
-
-                      {settings.ui.vault_list_show_view_button !== false ? (
-                        <View style={styles.toolbarFilterWrap}>
-                          <DropdownPanel
-                            label={t("vault.list.view.title")}
-                            align="right"
-                            minWidth={208}
-                            trigger={
-                              <Pressable
-                                style={({ pressed }) => [
-                                  styles.headerChromeBtn,
-                                  {
-                                    borderColor: colors.outlineVariant,
-                                    backgroundColor: pressed
-                                      ? colors.surfaceContainerHigh
-                                      : "transparent",
-                                  },
-                                ]}
-                                accessibilityRole="button"
-                                accessibilityLabel={`${t("vault.list.view.title")}: ${t(`vault.list.view.mode.${viewMode}` as I18nKey)}`}
-                              >
-                                <Icon
-                                  name={VIEW_MODE_ICON[viewMode]}
-                                  size={20}
-                                  color={colors.onSurface}
-                                />
-                              </Pressable>
-                            }
-                          >
-                            <MenuGroupLabel withClose>
-                              {t("vault.list.view.layout_label")}
-                            </MenuGroupLabel>
-                            {VIEW_MODES.map((mode) => (
-                              <MenuActionItem
-                                key={mode}
-                                icon={VIEW_MODE_ICON[mode]}
-                                label={t(`vault.list.view.mode.${mode}` as I18nKey)}
-                                selected={viewMode === mode}
-                                onPress={() => {
-                                  void patchSettings({ ui: { vault_list_view: mode } });
-                                }}
-                              />
-                            ))}
-                          </DropdownPanel>
-                        </View>
+                      {settings.ui.vault_list_show_create_button !== false ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t("app.new_vault")}
+                          onPress={() =>
+                            openCreate(createDraftForScratchSource(existingOrders), "source")
+                          }
+                          style={({ pressed }) => [
+                            styles.toolbarIconBtn,
+                            {
+                              borderColor: colors.outlineVariant,
+                              backgroundColor: pressed
+                                ? colors.surfaceContainerHigh
+                                : "transparent",
+                            },
+                          ]}
+                        >
+                          <Icon name="add" size={20} color={colors.onSurface} />
+                        </Pressable>
                       ) : null}
                     </View>
-                  ) : null}
-                </View>
-                <VaultListDataFolderNotice />
-                <VaultListTooNewNotices groupsUnavailable={groupsUnavailable} />
-              </>
-            }
-            ListEmptyComponent={
-              <VaultListEmptyState
-                searchNoMatches={searchNoMatches}
-                onCreateFromScratch={() =>
-                  openCreate(createDraftForScratchSource(existingOrders), "source")
-                }
-                onImportPackage={() =>
-                  openCreate(createDraftForImportSource(existingOrders), "source")
-                }
-              />
-            }
-          />
-        </View>
-      </CenteredPanel>
+                    {settings.ui.vault_list_show_search_button !== false ||
+                    settings.ui.vault_list_show_sort_button !== false ||
+                    settings.ui.vault_list_show_view_button !== false ? (
+                      <View style={styles.toolbarFilters}>
+                        {settings.ui.vault_list_show_search_button !== false ? (
+                          <VaultListSearch
+                            ref={vaultListSearchRef}
+                            value={listSearch}
+                            onChange={setListSearch}
+                            onOpenChange={setListSearchOpen}
+                          />
+                        ) : null}
 
-      <StickyAppHeader
-        insetTop={insets.top}
-        background={colors.background}
-        onHeight={(height) => {
-          setMeasuredHeaderHeight((current) => (current === height ? current : height));
-        }}
-      >
-        <View style={styles.headerInner}>
-          <UprivWordmark height={26} style={styles.brand} />
-          <View style={styles.headerActions}>
-            {showHeaderMore ? (
+                        {settings.ui.vault_list_show_sort_button !== false ? (
+                          <View style={styles.toolbarFilterWrap}>
+                            <DropdownPanel
+                              label={t("vault.list.sort.title")}
+                              align="right"
+                              minWidth={240}
+                              trigger={
+                                <Pressable
+                                  style={({ pressed }) => [
+                                    styles.headerChromeBtn,
+                                    {
+                                      borderColor: colors.outlineVariant,
+                                      backgroundColor: pressed
+                                        ? colors.surfaceContainerHigh
+                                        : "transparent",
+                                    },
+                                  ]}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`${t("vault.list.sort.title")}: ${t(`vault.list.sort.mode.${sortMode}` as I18nKey)}, ${t(`vault.list.sort.direction.${sortDirection}` as I18nKey)}`}
+                                >
+                                  <View style={styles.sortTriggerIcons}>
+                                    <Icon
+                                      name={SORT_MODE_ICON[sortMode]}
+                                      size={18}
+                                      color={colors.onSurface}
+                                    />
+                                    <View style={styles.sortTriggerArrow}>
+                                      <Icon
+                                        name={SORT_DIRECTION_ICON[sortDirection]}
+                                        size={12}
+                                        color={colors.onSurfaceVariant}
+                                      />
+                                    </View>
+                                  </View>
+                                </Pressable>
+                              }
+                            >
+                              <MenuGroupLabel withClose>
+                                {t("vault.list.sort.by_label")}
+                              </MenuGroupLabel>
+                              {SORT_MODES.map((mode) => (
+                                <MenuActionItem
+                                  key={mode}
+                                  icon={SORT_MODE_ICON[mode]}
+                                  label={t(`vault.list.sort.mode.${mode}` as I18nKey)}
+                                  selected={sortMode === mode}
+                                  onPress={() => {
+                                    void patchSettings({
+                                      ui: {
+                                        vault_list_sort: mode,
+                                        vault_list_sort_direction: sortDirection,
+                                      },
+                                    });
+                                  }}
+                                />
+                              ))}
+                              <MenuGroupLabel>
+                                {t("vault.list.sort.direction_label")}
+                              </MenuGroupLabel>
+                              {SORT_DIRS.map((direction) => (
+                                <MenuActionItem
+                                  key={direction}
+                                  icon={SORT_DIRECTION_ICON[direction]}
+                                  label={t(`vault.list.sort.direction.${direction}` as I18nKey)}
+                                  selected={sortDirection === direction}
+                                  onPress={() => {
+                                    void patchSettings({
+                                      ui: {
+                                        vault_list_sort: sortMode,
+                                        vault_list_sort_direction: direction,
+                                      },
+                                    });
+                                  }}
+                                />
+                              ))}
+                            </DropdownPanel>
+                          </View>
+                        ) : null}
+
+                        {settings.ui.vault_list_show_view_button !== false ? (
+                          <View style={styles.toolbarFilterWrap}>
+                            <DropdownPanel
+                              label={t("vault.list.view.title")}
+                              align="right"
+                              minWidth={208}
+                              trigger={
+                                <Pressable
+                                  style={({ pressed }) => [
+                                    styles.headerChromeBtn,
+                                    {
+                                      borderColor: colors.outlineVariant,
+                                      backgroundColor: pressed
+                                        ? colors.surfaceContainerHigh
+                                        : "transparent",
+                                    },
+                                  ]}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`${t("vault.list.view.title")}: ${t(`vault.list.view.mode.${viewMode}` as I18nKey)}`}
+                                >
+                                  <Icon
+                                    name={VIEW_MODE_ICON[viewMode]}
+                                    size={20}
+                                    color={colors.onSurface}
+                                  />
+                                </Pressable>
+                              }
+                            >
+                              <MenuGroupLabel withClose>
+                                {t("vault.list.view.layout_label")}
+                              </MenuGroupLabel>
+                              {VIEW_MODES.map((mode) => (
+                                <MenuActionItem
+                                  key={mode}
+                                  icon={VIEW_MODE_ICON[mode]}
+                                  label={t(`vault.list.view.mode.${mode}` as I18nKey)}
+                                  selected={viewMode === mode}
+                                  onPress={() => {
+                                    void patchSettings({ ui: { vault_list_view: mode } });
+                                  }}
+                                />
+                              ))}
+                            </DropdownPanel>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                  <VaultListDataFolderNotice />
+                  <VaultListTooNewNotices groupsUnavailable={groupsUnavailable} />
+                </>
+              }
+              ListEmptyComponent={
+                <VaultListEmptyState
+                  searchNoMatches={searchNoMatches}
+                  onCreateFromScratch={() =>
+                    openCreate(createDraftForScratchSource(existingOrders), "source")
+                  }
+                  onImportPackage={() =>
+                    openCreate(createDraftForImportSource(existingOrders), "source")
+                  }
+                />
+              }
+            />
+          </View>
+        </CenteredPanel>
+
+        <StickyAppHeader
+          insetTop={insets.top}
+          background={colors.background}
+          onHeight={(height) => {
+            setMeasuredHeaderHeight((current) => (current === height ? current : height));
+          }}
+        >
+          <View style={styles.headerInner}>
+            <UprivWordmark height={26} style={styles.brand} />
+            <View style={styles.headerActions}>
+              {showHeaderMore ? (
+                <DropdownMenu
+                  label={t("app.menu.more")}
+                  align="right"
+                  minWidth={220}
+                  trigger={
+                    <IconButton
+                      label={t("app.menu.more")}
+                      icon="more-vertical"
+                      size={20}
+                      style={[styles.headerChromeBtn, { borderColor: colors.outlineVariant }]}
+                    />
+                  }
+                  items={[
+                    ...(visibleVaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open")
+                      .length > 1
+                      ? [
+                          {
+                            id: "lock-all",
+                            icon: "lock" as const,
+                            label: t("app.menu.lock_all_vaults"),
+                            onSelect: () => lifecycle.closeAllOpenVaults(),
+                          },
+                        ]
+                      : []),
+                    {
+                      id: "refresh",
+                      icon: "refresh",
+                      label: t("action.refresh"),
+                      disabled: refreshing,
+                      onSelect: () => void refresh(),
+                    },
+                    {
+                      id: "overwrite",
+                      icon: "trash",
+                      label: t("overwrite.title"),
+                      onSelect: overwrite.show,
+                    },
+                    {
+                      id: "logs",
+                      icon: "terminal",
+                      label: t("app.menu.view_logs"),
+                      onSelect: () => setLogsOpen(true),
+                    },
+                    {
+                      id: "help",
+                      icon: "help",
+                      label: t("app.menu.help"),
+                      onSelect: () => setHelpOpen(true),
+                    },
+                    {
+                      id: "system-info",
+                      icon: "info",
+                      label: t("app.menu.system_info"),
+                      onSelect: () => setSystemInfoOpen(true),
+                    },
+                  ]}
+                />
+              ) : null}
               <DropdownMenu
-                label={t("app.menu.more")}
+                label={t("action.settings")}
                 align="right"
-                minWidth={220}
+                minWidth={256}
                 trigger={
                   <IconButton
-                    label={t("app.menu.more")}
-                    icon="more-vertical"
-                    size={20}
+                    label={t("action.settings")}
+                    icon="settings"
+                    size={18}
                     style={[styles.headerChromeBtn, { borderColor: colors.outlineVariant }]}
                   />
                 }
                 items={[
-                  ...(visibleVaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open")
-                    .length > 1
-                    ? [
-                        {
-                          id: "lock-all",
-                          icon: "lock" as const,
-                          label: t("app.menu.lock_all_vaults"),
-                          onSelect: () => lifecycle.closeAllOpenVaults(),
-                        },
-                      ]
-                    : []),
                   {
-                    id: "refresh",
-                    icon: "refresh",
-                    label: t("action.refresh"),
-                    disabled: refreshing,
-                    onSelect: () => void refresh(),
+                    id: "system-settings",
+                    icon: "settings",
+                    label: t("app.menu.system_settings"),
+                    onSelect: () => {
+                      if (dataFolderDirty || groupsDirty) {
+                        show(
+                          t(
+                            groupsDirty
+                              ? "toast.groups_surface_blocked_dirty"
+                              : "toast.data_folder_blocked_dirty",
+                          ),
+                        );
+                        return;
+                      }
+                      setDataFolderOpen(false);
+                      setGroupsOpen(false);
+                      setSettingsOpen(true);
+                    },
                   },
                   {
-                    id: "logs",
-                    icon: "terminal",
-                    label: t("app.menu.view_logs"),
-                    onSelect: () => setLogsOpen(true),
+                    id: "groups",
+                    icon: "layers",
+                    label: t("app.menu.groups"),
+                    onSelect: () => {
+                      if (settingsDirty || dataFolderDirty) {
+                        show(
+                          t(
+                            dataFolderDirty
+                              ? "toast.data_folder_blocked_dirty"
+                              : "toast.settings_surface_blocked_dirty",
+                          ),
+                        );
+                        return;
+                      }
+                      setSettingsOpen(false);
+                      setDataFolderOpen(false);
+                      setGroupsOpen(true);
+                    },
                   },
                   {
-                    id: "help",
-                    icon: "help",
-                    label: t("app.menu.help"),
-                    onSelect: () => setHelpOpen(true),
-                  },
-                  {
-                    id: "system-info",
-                    icon: "info",
-                    label: t("app.menu.system_info"),
-                    onSelect: () => setSystemInfoOpen(true),
+                    id: "data-folder",
+                    icon: "folder",
+                    label: t("app.menu.data_folder"),
+                    onSelect: () => {
+                      if (settingsDirty || groupsDirty) {
+                        show(
+                          t(
+                            groupsDirty
+                              ? "toast.groups_surface_blocked_dirty"
+                              : "toast.settings_surface_blocked_dirty",
+                          ),
+                        );
+                        return;
+                      }
+                      setSettingsOpen(false);
+                      setGroupsOpen(false);
+                      setDataFolderOpen(true);
+                    },
                   },
                 ]}
               />
-            ) : null}
-            <DropdownMenu
-              label={t("action.settings")}
-              align="right"
-              minWidth={220}
-              trigger={
-                <IconButton
-                  label={t("action.settings")}
-                  icon="settings"
-                  size={18}
-                  style={[styles.headerChromeBtn, { borderColor: colors.outlineVariant }]}
-                />
-              }
-              items={[
-                {
-                  id: "system-settings",
-                  icon: "settings",
-                  label: t("app.menu.system_settings"),
-                  onSelect: () => {
-                    if (dataFolderDirty || groupsDirty) {
-                      show(
-                        t(
-                          groupsDirty
-                            ? "toast.groups_surface_blocked_dirty"
-                            : "toast.data_folder_blocked_dirty",
-                        ),
-                      );
-                      return;
-                    }
-                    setDataFolderOpen(false);
-                    setGroupsOpen(false);
-                    setSettingsOpen(true);
-                  },
-                },
-                {
-                  id: "groups",
-                  icon: "layers",
-                  label: t("app.menu.groups"),
-                  onSelect: () => {
-                    if (settingsDirty || dataFolderDirty) {
-                      show(
-                        t(
-                          dataFolderDirty
-                            ? "toast.data_folder_blocked_dirty"
-                            : "toast.settings_surface_blocked_dirty",
-                        ),
-                      );
-                      return;
-                    }
-                    setSettingsOpen(false);
-                    setDataFolderOpen(false);
-                    setGroupsOpen(true);
-                  },
-                },
-                {
-                  id: "data-folder",
-                  icon: "folder",
-                  label: t("app.menu.data_folder"),
-                  onSelect: () => {
-                    if (settingsDirty || groupsDirty) {
-                      show(
-                        t(
-                          groupsDirty
-                            ? "toast.groups_surface_blocked_dirty"
-                            : "toast.settings_surface_blocked_dirty",
-                        ),
-                      );
-                      return;
-                    }
-                    setSettingsOpen(false);
-                    setGroupsOpen(false);
-                    setDataFolderOpen(true);
-                  },
-                },
-              ]}
-            />
+            </View>
           </View>
-        </View>
-      </StickyAppHeader>
+        </StickyAppHeader>
+      </BehindFileManager>
 
       <VaultClosePromptModal
         prompt={lifecycle.closePrompt}
@@ -1466,19 +1482,11 @@ export function VaultListScreen() {
         vault={exportVault}
         open={exportVault !== null}
         running={exportRun}
-        passwordError={
-          exportPasswordError && exportPasswordError.vaultId === exportVault?.id
-            ? exportPasswordError.message
-            : null
-        }
+        {...exportWindow}
         folders={exportFolders}
-        onClose={() => {
-          setExportVault(null);
-          setExportPasswordError(null);
-        }}
+        onClose={() => setExportVault(null)}
         onConfirm={handleConfirmExportVault}
         onStop={handleStopExportVault}
-        onPasswordEdited={() => setExportPasswordError(null)}
         onSettingsLoadError={(error) => {
           show(t(mobileErrorI18nKey(error, "error.unexpected")));
         }}
@@ -1533,10 +1541,7 @@ export function VaultListScreen() {
           </View>
         }
       >
-        <View style={{ gap: spacing.sm }}>
-          <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_help")}</Text>
-          <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_confirm")}</Text>
-        </View>
+        <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_confirm")}</Text>
       </Modal>
 
       {/* Group settings, the first entry of the group's Settings menu. */}
@@ -1756,7 +1761,10 @@ export function VaultListScreen() {
         vaultActivityBlocksChange={!appConfigEditAllowed("data_folder", vaults, pipelineStatus)}
         exportControls={dataFolderExportControls}
         onNotice={show}
+        listToast={toast}
+        onDismissListToast={dismiss}
       />
+      <OverwriteModal state={overwrite} />
       <LogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       <SystemInfoModal

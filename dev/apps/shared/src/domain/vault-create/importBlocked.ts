@@ -14,9 +14,10 @@ import type { ErrorMessage } from "../vault/errors/insufficientRam";
 export const IMPORT_BLOCKED_LIST_MAX = 1000;
 
 /**
- * Why an item cannot be imported (`details.items[].reason`). The last three
- * are an archive's: packed in a way Upriv cannot open, locked with a password
- * of its own, or damaged.
+ * Why an item cannot be imported (`details.items[].reason`). `name` is a drop's
+ * alone, which Electron lists: the system's name for the item is not text, so
+ * its path leads nowhere from there. The last three are an archive's: packed in
+ * a way Upriv cannot open, locked with a password of its own, or damaged.
  */
 export type ImportBlockReason =
   | "permission"
@@ -25,6 +26,7 @@ export type ImportBlockReason =
   | "special"
   | "link"
   | "too_large"
+  | "name"
   | "unsupported"
   | "locked"
   | "damaged";
@@ -213,6 +215,7 @@ export const IMPORT_BLOCK_REASON_I18N: Record<ImportBlockReason, I18nKey> = {
   special: "modal.import_blocked.reason.special",
   link: "modal.import_blocked.reason.link",
   too_large: "modal.import_blocked.reason.too_large",
+  name: "modal.import_blocked.reason.name",
   unsupported: "modal.import_blocked.reason.unsupported",
   locked: "modal.import_blocked.reason.locked",
   damaged: "modal.import_blocked.reason.damaged",
@@ -344,7 +347,7 @@ export function importSpaceShortText(
 
 /**
  * The walk's items with `tooLarge` added: the files, by their path from the
- * chosen items, that the data folder's drive cannot hold (`too_large`).
+ * chosen items, that are too large to go in (`too_large`).
  * `whole` once `left` files remain to import, since nothing could be
  * imported without them.
  */
@@ -364,15 +367,39 @@ export function withTooLarge(
   );
 }
 
-/** How an import ended: one that filled a new vault, or one into a vault. */
-export interface ImportEnding {
-  /** Items the person chose to leave out, once they were named. */
-  leftOut: number;
+/** One file an import got into a vault. */
+export interface ImportedFile {
+  /** The path it took, from the vault's top. */
+  path: string;
+  /** Another program wrote to it while it was read, so it may hold parts of two versions. */
+  changed: boolean;
+}
+
+/** {@link ImportedFile} from core's answer to one file; `null` when it names no path. */
+export function parseImportedFile(raw: unknown): ImportedFile | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { path, changed } = raw as Record<string, unknown>;
+  return typeof path === "string" && path ? { path, changed: changed === true } : null;
+}
+
+/** What an import's toast says of the files that got in. */
+export interface ImportNotes {
   /**
    * Folders and files whose own name core made portable on the way in, each
    * counted once.
    */
   renamed: number;
+  /**
+   * Files another program wrote to while they were read, which may hold parts
+   * of two versions.
+   */
+  changed: number;
+}
+
+/** How an import ended: one that filled a new vault, or one into a vault. */
+export interface ImportEnding extends ImportNotes {
+  /** Items the person chose to leave out, once they were named. */
+  leftOut: number;
   /**
    * Files the copy had already failed to read: left out, and named. A stop
    * names those, and counts the files it kept out (`notReached`).
@@ -400,7 +427,7 @@ function parseCount(raw: unknown): number {
 
 /**
  * {@link ImportEnding} from an import's answer. A missing or odd `leftOut`,
- * `renamed`, or `notReached` is none, a missing `unreadable` names nothing,
+ * `renamed`, `changed`, or `notReached` is none, a missing `unreadable` names nothing,
  * only `stopped: true` is a stop, and only `removed: true` says the new
  * vault was removed.
  */
@@ -409,6 +436,7 @@ export function parseImportEnding(answer: Record<string, unknown>): ImportEnding
   return {
     leftOut: parseCount(answer.leftOut),
     renamed: parseCount(answer.renamed),
+    changed: parseCount(answer.changed),
     unreadable: parseImportList(answer.unreadable, false),
     notReached: stopped ? parseCount(answer.notReached) : 0,
     stopped,
@@ -479,17 +507,19 @@ export function importStoppedOutText(
 }
 
 /**
- * The sentence an import's toast ends with when core made names portable on
- * the way in: how many; empty when none.
+ * What an import's toast ends with: how many names core made portable on the
+ * way in, and how many files changed while they were read; empty when none.
  */
-export function importRenamedText(
-  count: number,
+export function importNotesText(
+  { renamed, changed }: ImportNotes,
   t: (key: I18nKey, params?: I18nParams) => string,
 ): string {
-  if (count === 0) return "";
-  return count === 1
-    ? t("toast.import_renamed_one")
-    : t("toast.import_renamed", { count: String(count) });
+  const parts: string[] = [];
+  if (renamed === 1) parts.push(t("toast.import_renamed_one"));
+  if (renamed > 1) parts.push(t("toast.import_renamed", { count: String(renamed) }));
+  if (changed === 1) parts.push(t("toast.import_changed_one"));
+  if (changed > 1) parts.push(t("toast.import_changed", { count: String(changed) }));
+  return parts.join(" ");
 }
 
 /** Every item an import left out: those the person chose to, and those its copy could not read. */

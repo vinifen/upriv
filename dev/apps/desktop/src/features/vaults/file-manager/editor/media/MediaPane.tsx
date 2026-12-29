@@ -220,6 +220,8 @@ export function MediaPane({
         ref: bindMedia,
         src: url,
         controls: true,
+        // Named for the window's Tab cycle, which looks for `tabindex`.
+        tabIndex: 0,
         preload: "metadata",
         controlsList: "nodownload noremoteplayback",
         "aria-label": t("modal.file_manager.media.label", { name }),

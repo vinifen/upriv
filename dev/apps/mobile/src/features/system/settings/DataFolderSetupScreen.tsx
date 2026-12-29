@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   SUPPORTED_LOCALES,
@@ -18,7 +18,6 @@ import {
   useDataFolderDelete,
   useDataFolderList,
   useDeviceInfo,
-  useToast,
   type StagedDataFolderDelete,
 } from "@upriv/shared/react";
 import { useDeviceService, useJobService, useDataFolderService } from "@/platform/services";
@@ -28,10 +27,8 @@ import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { JobProgressBar, Modal, Select, type SelectOption } from "@/components/ui";
-import { Toast } from "@/components/ui/Toast";
 import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
-import { useDataFolderCopy } from "./useDataFolderCopy";
 
 const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
 
@@ -67,8 +64,7 @@ interface DataFolderSetupScreenProps {
 /**
  * The Gate's blocking screen on a phone: the data folder list, with Continue
  * opening (or making) its first folder in one apply. It shows the search
- * after the folder to open did not answer, and copies a data folder kept in
- * the private app folder into the folder chosen, as a job with Stop.
+ * after the folder to open did not answer.
  */
 export function DataFolderSetupScreen({
   open,
@@ -78,14 +74,10 @@ export function DataFolderSetupScreen({
 }: DataFolderSetupScreenProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const { toast, show: showToast, dismiss: dismissToast } = useToast();
   const dataFolder = useDataFolderService();
   const jobs = useJobService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const { settings, patchSettings, adoptDataFolder } = useAppSettingsContext();
-  const dataFolderCopy = useDataFolderCopy((stopError) =>
-    showToast(t(mobileErrorI18nKey(stopError, "error.job_not_stoppable"))),
-  );
   const kind = screen?.kind ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -227,21 +219,13 @@ export function DataFolderSetupScreen({
     submitLock.current = true;
     setBusy(true);
     setError(null);
-    const job = dataFolderCopy.begin();
     void (async () => {
       const applied = await dataFolder.apply({
         changes: list.changes,
         open: list.first ?? undefined,
         bootstrap: { locale: settings.ui.locale },
-        job,
       });
       if (gen !== busyGen.current) return;
-      if (applied.privateRoot === "left_behind") {
-        Alert.alert(
-          t("modal.data_folder_setup.title"),
-          t("modal.data_folder_setup.private_root_left_behind"),
-        );
-      }
       await adoptDataFolder();
       onConfiguredRef.current(null, applied.ended);
     })()
@@ -249,12 +233,11 @@ export function DataFolderSetupScreen({
         if (gen !== busyGen.current) return;
         setConfirmOpen(false);
         list.retryStatuses();
-        // Documents was not confirmed, or the copy was stopped: the screen stays as it was.
+        // Documents was not confirmed: the screen stays as it was.
         if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.STOPPED) return;
         setError(t(mobileErrorI18nKey(caught, "modal.data_folder_setup.error_init")));
       })
       .finally(() => {
-        dataFolderCopy.end();
         if (gen !== busyGen.current) return;
         submitLock.current = false;
         setBusy(false);
@@ -277,7 +260,6 @@ export function DataFolderSetupScreen({
       onClose={() => undefined}
       dismissible={false}
       panelClassName="max-w-lg"
-      overlay={<Toast toast={toast} onDismiss={dismissToast} />}
       headerActions={
         <View style={styles.localeSelect}>
           <Select<LocaleId>
@@ -315,8 +297,6 @@ export function DataFolderSetupScreen({
             setConfirmOpen(false);
             setError(t("loading.timed_out"));
           }}
-          copy={dataFolderCopy.copy}
-          onStopCopy={dataFolderCopy.stop}
         />
       }
     >

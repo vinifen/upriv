@@ -402,8 +402,8 @@ export interface CreateVaultWizardView {
   /** What the current step still misses, shown or not. */
   problems: readonly CreateVaultValidationCode[];
   /**
-   * The same, once the person tried to leave the step or to create. A name
-   * another vault has shows as it is typed: nothing else on the step says it.
+   * The same, once the person tried to leave the step or to create. What
+   * `SHOWN_AT_ONCE` holds shows before that: nothing else on the step says it.
    */
   inlineErrors: readonly CreateVaultValidationCode[];
   isFirstStep: boolean;
@@ -412,6 +412,13 @@ export interface CreateVaultWizardView {
   canCreate: boolean;
   isDirty: boolean;
 }
+
+/** A name another vault has, and how the test of a `.7z` password ended. */
+const SHOWN_AT_ONCE: ReadonlySet<CreateVaultValidationCode> = new Set([
+  "duplicate",
+  "archive_password_wrong",
+  "archive_password_test_error",
+]);
 
 export function selectCreateVaultWizardView(
   state: CreateVaultWizardState,
@@ -442,7 +449,7 @@ export function selectCreateVaultWizardView(
   return {
     stepStatuses,
     problems,
-    inlineErrors: showErrors ? problems : problems.filter((code) => code === "duplicate"),
+    inlineErrors: showErrors ? problems : problems.filter((code) => SHOWN_AT_ONCE.has(code)),
     isFirstStep: state.currentStep === CREATE_VAULT_STEPS[0],
     isLastStep: state.currentStep === CREATE_VAULT_STEPS[CREATE_VAULT_STEPS.length - 1],
     canCreate: createVaultEssentialsReady(state.draft, existingDisplayNames),

@@ -899,12 +899,12 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::session::stop_job;
-    use crate::store::{open_store, read_key_copy, read_prefix, CHUNK_SIZE};
+    use crate::store::{open_store, read_key_copy, read_prefix, write_logical_range, CHUNK_SIZE};
     use crate::test_support::{copy_dir, data_folder_with, dir_bytes, quiet_config, test_job_id};
-    use crate::test_support::{FAST_KDF, OTHER_KDF};
+    use crate::test_support::{listed_session, FAST_KDF, OTHER_KDF};
     use crate::vault::{
-        close_vault, create_vault, fs_read_file, fs_unclaimed_list, fs_write_file, list_backups,
-        open_vault,
+        close_vault, create_vault, fs_delete, fs_read_file, fs_unclaimed_list,
+        fs_unclaimed_put_back, fs_write_file, list_backups, open_vault,
     };
 
     const OLD: &[u8] = b"pass-word-ok";
@@ -1013,6 +1013,63 @@ mod tests {
         assert!(config.security.password_changed_at.is_some());
     }
 
+    /// The blob of `path`, under [`OLD`], and its place in a shard folder that
+    /// is not its own, made.
+    fn blob_and_other_place(root: &DataFolder, path: &str) -> (PathBuf, PathBuf) {
+        let opened = open_store(store_of(root), OLD).unwrap();
+        let (file_id, _, _) = opened.index.find(path).unwrap().as_file().unwrap();
+        let blob = crate::store::blob_path(store_of(root), file_id).unwrap();
+        let own = blob.parent().unwrap();
+        let other = own.with_file_name(if own.ends_with("00") { "01" } else { "00" });
+        crate::host_fs::create_dir_all(&other).unwrap();
+        let place = other.join(blob.file_name().unwrap());
+        (blob, place)
+    }
+
+    #[test]
+    fn a_blob_in_another_folder_changes_with_the_rest() {
+        let files = sample_files();
+        let (_tmp, root) = notes_with(&files);
+        let (blob, away) = blob_and_other_place(&root, "docs/b.bin");
+        crate::host_fs::rename_unflushed(&blob, &away).unwrap();
+
+        assert_eq!(change(&root, false).unwrap().unreadable, 0);
+        reads_whole(&root, NEW, &files);
+    }
+
+    /// An older copy of a file, in another folder while the file's own blob is
+    /// gone, is unclaimed, never taken for the file: after the change the
+    /// person still gets back what it holds.
+    #[test]
+    fn an_older_copy_in_another_folder_outlives_the_change() {
+        let files = sample_files();
+        let (_tmp, root) = notes_with(&files);
+        let store = store_of(&root);
+        let (blob, away) = blob_and_other_place(&root, "docs/b.bin");
+        crate::host_fs::copy(&blob, &away).unwrap();
+        // The file changes in place, and its blob is lost.
+        let mut opened = open_store(&store, OLD).unwrap();
+        let (keys, index) = (&opened.keys, &mut opened.index);
+        write_logical_range(&store, keys, index, "docs/b.bin", 0, b"changed").unwrap();
+        crate::store::flush_index(&store, &mut opened).unwrap();
+        crate::host_fs::remove_file(&blob).unwrap();
+
+        change(&root, false).unwrap();
+
+        open_vault(&root, "notes", NEW).unwrap();
+        let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+        assert_eq!(unclaimed.len(), 1);
+        fs_delete(&root, "notes", &["/docs/b.bin".into()], None).unwrap();
+        let names = std::slice::from_ref(&unclaimed[0].name);
+        let (put_back, _) = fs_unclaimed_put_back(&root, "notes", names).unwrap();
+        assert_eq!(put_back, ["/docs/b.bin"]);
+        assert_eq!(
+            fs_read_file(&root, "notes", "/docs/b.bin").unwrap(),
+            files[1].1
+        );
+        close_vault(&root, "notes").unwrap();
+    }
+
     #[test]
     fn the_same_password_is_refused_before_any_unlock() {
         let (_tmp, root) = notes_with(&[]);
@@ -1091,9 +1148,10 @@ mod tests {
         let after = open_store(store_of(&root), OLD).unwrap();
         assert!(after.header.change.is_none());
         let write = after.keys.write_id();
+        // The files of the first batch still carry the attempt's key copy.
         assert!(matches!(
             open_store(store_of(&root), NEW),
-            Err(UprivError::WrongPassword)
+            Err(UprivError::PasswordOutdated)
         ));
         drop(after);
         reads_whole(&root, OLD, &files);
@@ -1906,19 +1964,14 @@ mod tests {
         reads_whole(&root, OLD, &files);
     }
 
-    /// A header file put back from an earlier time puts the row in recovery
-    /// before any unlock; the changes record what they write, so they leave
-    /// the row as it was.
+    /// A header file put back from an earlier time shows before any unlock;
+    /// the changes record what they write, so they leave the row as it was.
     #[test]
-    fn a_header_put_back_shows_as_recovery_and_a_change_leaves_the_row_as_it_was() {
+    fn a_header_put_back_shows_in_the_row_and_a_change_leaves_it_as_it_was() {
         let files = sample_files();
         let (_tmp, root) = notes_with(&files);
         let store = store_of(&root);
-        let session = |root: &DataFolder| {
-            crate::vault::vault_list_item(root, "notes")
-                .unwrap()
-                .session
-        };
+        let session = |root: &DataFolder| listed_session(root, "notes");
         let earlier = crate::host_fs::read(VaultHeader::copy_path(&store)).unwrap();
         change(&root, true).unwrap();
         assert_eq!(session(&root), None);
@@ -1927,7 +1980,7 @@ mod tests {
 
         let current = crate::host_fs::read(VaultHeader::copy_path(&store)).unwrap();
         crate::host_fs::write(VaultHeader::copy_path(&store), &earlier).unwrap();
-        assert_eq!(session(&root), Some("recovery"));
+        assert_eq!(session(&root), Some("unclean_close"));
         crate::host_fs::write(VaultHeader::copy_path(&store), &current).unwrap();
         assert_eq!(session(&root), None);
     }

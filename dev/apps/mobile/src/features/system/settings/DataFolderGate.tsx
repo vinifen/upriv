@@ -12,7 +12,14 @@ import {
   useOperationLimit,
   useToast,
 } from "@upriv/shared/react";
-import { Button, FloatingToast, Modal, ModalFooterActions, Toast } from "@/components/ui";
+import {
+  Button,
+  CoveredScreen,
+  FloatingToast,
+  Modal,
+  ModalFooterActions,
+  Toast,
+} from "@/components/ui";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { DataFolderSetupScreen, type SetupScreen } from "./DataFolderSetupScreen";
@@ -226,13 +233,9 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <View
-        style={styles.children}
-        pointerEvents={blocking ? "none" : "auto"}
-        accessibilityElementsHidden={blocking}
-      >
+      <CoveredScreen covered={blocking} style={styles.children}>
         <DataFolderNoticeProvider value={view}>{children}</DataFolderNoticeProvider>
-      </View>
+      </CoveredScreen>
 
       <DataFolderSetupScreen
         open={settingsReady && screen !== null && resolveError === null}

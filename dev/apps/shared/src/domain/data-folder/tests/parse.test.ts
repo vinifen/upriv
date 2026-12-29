@@ -156,7 +156,6 @@ describe("data folder list results", () => {
         rootPath: "/media/usb",
         source: "row",
         switched: true,
-        privateRoot: "moved",
         ended: ["Notes"],
       }),
     ).toEqual({
@@ -164,7 +163,6 @@ describe("data folder list results", () => {
       source: "row",
       switched: true,
       firstAway: null,
-      privateRoot: "moved",
       ended: ["Notes"],
     });
     const usb = { kind: "row", number: 1, name: "USB" };

@@ -26,10 +26,9 @@ import { useTheme } from "@/theme";
 import { MODAL_MAX_HEIGHT_RATIO, modalShadow, radii, spacing } from "@/theme/tokens";
 import { useTranslation } from "@/i18n";
 import { noteIdleActivity } from "@/lib/idleActivity";
-import { DropdownOverlayProvider } from "./DropdownOverlayHost";
+import { DropdownOverlayProvider, type DropdownOverlayHandle } from "./DropdownOverlayHost";
 import { RevealScrollView } from "./RevealScrollView";
 import { ScrimDismiss } from "./ScrimDismiss";
-import { settledHeight } from "./settledHeight";
 
 /** Tailwind-equivalent widths used by desktop `panelClassName`. */
 export type ModalPanelClassName = "max-w-md" | "max-w-lg" | "max-w-2xl" | "max-w-3xl" | "max-w-5xl";
@@ -98,20 +97,13 @@ export function Modal({
   // The height the dialog's window gives it: less than the device's window
   // while the keyboard is open, so the panel stays above the keyboard.
   const [rootHeight, setRootHeight] = useState(0);
-  const [dialogBodyHeight, setDialogBodyHeight] = useState(0);
-  const [dialogHeaderHeight, setDialogHeaderHeight] = useState(0);
-  const [dialogFooterHeight, setDialogFooterHeight] = useState(0);
   // Hidden from the first frame: a dialog mounted open fades in from here, so
   // it never paints whole before its entrance starts.
   const opacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(MODAL_SCALE_FROM)).current;
-  const hasFooter = Boolean(footer);
+  const menus = useRef<DropdownOverlayHandle>(null);
   const enterStarted = useRef(false);
   const enterGen = useRef(0);
-
-  useEffect(() => {
-    if (!hasFooter) setDialogFooterHeight(0);
-  }, [hasFooter]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -144,9 +136,6 @@ export function Modal({
       enterStarted.current = false;
       setMounted(true);
       setRootHeight(0);
-      setDialogBodyHeight(0);
-      setDialogHeaderHeight(0);
-      setDialogFooterHeight(0);
       opacity.setValue(0);
       scale.setValue(MODAL_SCALE_FROM);
       // Fallback when `onShow` is late/missing (some Android builds).
@@ -200,32 +189,13 @@ export function Modal({
   if (!mounted) return null;
 
   const maxWidth = PANEL_MAX_WIDTH[panelClassName];
-  const dialogChrome =
-    spacing.lg +
-    (dialogHeaderHeight > 0 ? dialogHeaderHeight : 56) +
-    (hasFooter ? (dialogFooterHeight > 0 ? dialogFooterHeight : 72) : 0);
-  const dialogBodyMax = Math.max(80, panelMaxH - dialogChrome);
-  const dialogNeedsScroll = dialogBodyHeight > dialogBodyMax + 1;
-  const dialogScrollStyle = {
-    maxHeight: dialogBodyMax,
-    flexGrow: 0 as const,
-    flexShrink: 1 as const,
-    ...(dialogBodyHeight > 0
-      ? { height: Math.min(dialogBodyHeight, dialogBodyMax) }
-      : { minHeight: 48 }),
-  };
 
   const body = bodyScroll ? (
     <RevealScrollView
-      style={[styles.bodyScroll, hasFooter ? dialogScrollStyle : styles.bodyScrollShrink]}
+      style={styles.bodyScroll}
       contentContainerStyle={styles.body}
-      onContentSizeChange={(_w, h) => {
-        if (hasFooter) setDialogBodyHeight((current) => settledHeight(current, h));
-      }}
-      scrollEnabled={!hasFooter || dialogNeedsScroll}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="none"
-      showsVerticalScrollIndicator={!hasFooter || dialogNeedsScroll}
       bounces={false}
       nestedScrollEnabled
     >
@@ -242,13 +212,15 @@ export function Modal({
       transparent
       statusBarTranslucent
       onShow={startEnter}
-      onRequestClose={dismissible ? onClose : undefined}
+      onRequestClose={() => {
+        if (!menus.current?.back() && dismissible) onClose();
+      }}
     >
       <KeyboardAvoidingView
         style={styles.root}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <DropdownOverlayProvider>
+        <DropdownOverlayProvider ref={menus}>
           <View
             style={styles.root}
             onLayout={(event) => setRootHeight(event.nativeEvent.layout.height)}
@@ -295,13 +267,7 @@ export function Modal({
                   panelStyle,
                 ]}
               >
-                <View
-                  style={[styles.header, compact ? styles.headerCompact : null]}
-                  onLayout={(event) => {
-                    const { height } = event.nativeEvent.layout;
-                    setDialogHeaderHeight((current) => settledHeight(current, height));
-                  }}
-                >
+                <View style={[styles.header, compact ? styles.headerCompact : null]}>
                   <View style={styles.headerLeading}>
                     {titleIcon ? (
                       <Icon
@@ -357,17 +323,7 @@ export function Modal({
 
                 {body}
 
-                {footer ? (
-                  <View
-                    style={styles.footer}
-                    onLayout={(event) => {
-                      const { height } = event.nativeEvent.layout;
-                      setDialogFooterHeight((current) => settledHeight(current, height));
-                    }}
-                  >
-                    {footer}
-                  </View>
-                ) : null}
+                {footer ? <View style={styles.footer}>{footer}</View> : null}
               </Animated.View>
             </View>
             {overlay ? (
@@ -457,10 +413,6 @@ const styles = StyleSheet.create({
   },
   bodyScroll: {
     flexGrow: 0,
-    flexShrink: 1,
-    minHeight: 0,
-  },
-  bodyScrollShrink: {
     flexShrink: 1,
     minHeight: 0,
   },

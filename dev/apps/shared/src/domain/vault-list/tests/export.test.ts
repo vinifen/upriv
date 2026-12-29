@@ -64,7 +64,10 @@ describe("vaultExportToast", () => {
       { path: "/out/My notes-sevenzip.7z", size: 1, unreadable: [] },
       tr,
     );
-    expect(toast).toEqual({ message: "vault.export.success(name=My notes)", durationMs: null });
+    expect(toast).toEqual({
+      message: "vault.export.success(filename=My notes-sevenzip.7z)",
+      durationMs: null,
+    });
   });
 
   it("adds the files kept with zeros and stays longer", () => {

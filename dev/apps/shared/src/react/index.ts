@@ -15,6 +15,8 @@ export { ENDED_SESSIONS_POLL_MS, useEndedSessions } from "./useEndedSessions";
 export { useUnfinishedSweep } from "./useUnfinishedSweep";
 export { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "./useRefreshWhileImporting";
 export { useReloadAfterCopies } from "./useReloadAfterCopies";
+export { useWriteInNewFile } from "./useWriteInNewFile";
+export { useRenameCommit, type UseRenameCommitOptions } from "./useRenameCommit";
 export { useOrphanedVaultJobs, type OrphanedVaultJobsEvents } from "./useOrphanedVaultJobs";
 export { useOptimisticValue } from "./useOptimisticValue";
 export { useSettledValue } from "./useSettledValue";
@@ -27,7 +29,6 @@ export {
   useDataFolderExportJob,
   type DataFolderExportJob,
   type DataFolderExportJobEvents,
-  type DataFolderExportFailure,
 } from "./useDataFolderExportJob";
 export { JOB_PROGRESS_POLL_MS, useJobProgress, type JobTrack } from "./useJobProgress";
 export {
@@ -243,7 +244,7 @@ export { useVaultLinks } from "./useVaultLinks";
 export { useOnRefusedCreate } from "./useOnRefusedCreate";
 export { useOpenOnProblem } from "./useOpenOnProblem";
 export { useWindowSave } from "./useWindowSave";
-export type { CoreJob } from "./useCoreJob";
+export type { CoreJob, JobFailure } from "./useCoreJob";
 export { useBackupMoveJob, type BackupMoveJob, type BackupMoveJobEvents } from "./useBackupMoveJob";
 export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep";
 export { useBackupScopeOptions } from "./useBackupPreview";
@@ -255,3 +256,4 @@ export {
   type DragPane,
   type FolderPosition,
 } from "./useFolderDrag";
+export { useOverwrite, type OverwriteWindow } from "./useOverwrite";

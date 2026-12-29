@@ -9,11 +9,19 @@ import {
   type ImportIntoSource,
   type VaultListItem,
   type VaultPipelineListStatus,
+  type WindowFailure,
 } from "@upriv/shared";
 import { useImportIntoBackup, type ImportIntoJob } from "@upriv/shared/react";
 import { PathField } from "@/components/PathField";
 import { FieldLabel, PasswordInput, SwitchRow } from "@/components/settings";
-import { Button, JobProgressBar, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
+import {
+  Button,
+  FooterFailure,
+  JobProgressBar,
+  JobStopButton,
+  Modal,
+  ModalFooterActions,
+} from "@/components/ui";
 import { pickImportFolderGrant } from "@/features/vaults/file-manager/lib/osFileImport";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
@@ -25,12 +33,15 @@ import { spacing } from "@/theme/tokens";
 interface ImportIntoVaultModalProps {
   /** The vault whose window is open; `null` keeps the window closed. */
   vault: VaultListItem | null;
+  /** An import's question shows: the window waits out of sight, with what it holds. */
+  asideForQuestion: boolean;
   pipelineListStatus: VaultPipelineListStatus;
   /** The import into a vault the list runs, if any. */
   job: ImportIntoJob | null;
-  /** Why core refused the password the last import used, until it is edited. */
-  passwordError: string | null;
-  onPasswordEdited: () => void;
+  /** Why the last import failed. */
+  failure: WindowFailure;
+  /** What was refused changed, so the reason no longer applies. */
+  onClearFailure: () => void;
   onClose: () => void;
   /** Start the import. False when another import runs. */
   onImport: (vault: VaultListItem, choice: ImportIntoChoice, password: string) => boolean;
@@ -52,15 +63,18 @@ export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalPr
  * up when it ends. The window holds the grant of the folder it shows until it
  * closes. Import starts the job, which the list owns: the window shows it with
  * Stop, which keeps what got in, and the list closes the window when it ends.
- * A refused password comes back to the field, with what was chosen. Closed
- * meanwhile, the import keeps running.
+ * A failure brings back what was typed and chosen, with a refused password
+ * marked on its field and any other reason above the buttons, and so does the
+ * answer to a question about items that cannot be imported. Closed meanwhile,
+ * the import keeps running.
  */
 function ImportIntoVaultWindow({
   vault,
+  asideForQuestion,
   pipelineListStatus,
   job,
-  passwordError,
-  onPasswordEdited,
+  failure,
+  onClearFailure,
   onClose,
   onImport,
   onStop,
@@ -90,6 +104,11 @@ function ImportIntoVaultWindow({
     if (source) hold.pick(source.path);
   }, [hold, source]);
 
+  const { passwordError, reason } = failure;
+  /** The source or the backup changed: a refused password still waits for its own edit. */
+  const clearReason = () => {
+    if (reason !== null) onClearFailure();
+  };
   const running = job?.vaultId === vault.id ? job : null;
   const blocked = !vaultConfigEditAllowed("action.import_into", vault, pipelineListStatus);
   const ready =
@@ -118,6 +137,7 @@ function ImportIntoVaultWindow({
           kind: "folder",
           namedByPicker: true,
         });
+        clearReason();
       })
       .catch(() => {
         if (mounted.current) setPickFailed(true);
@@ -136,32 +156,35 @@ function ImportIntoVaultWindow({
 
   return (
     <Modal
-      open
+      open={!asideForQuestion}
       title={t("modal.import_into.title")}
       titleIcon="add"
       contextTitle={vault.displayName}
       onClose={onClose}
       panelClassName="max-w-lg"
       footer={
-        <ModalFooterActions layout="confirm">
-          {running ? (
-            <JobStopButton
-              stoppingSince={running.stoppingSince}
-              stoppable={running.progress?.stoppable ?? true}
-              onStop={onStop}
-            />
-          ) : (
-            <>
-              <Button label={t("action.cancel")} variant="ghost" onPress={onClose} />
-              <Button
-                label={t("modal.import_into.submit")}
-                variant="primary"
-                disabled={!ready}
-                onPress={submit}
+        <View style={styles.footer}>
+          {reason ? <FooterFailure>{reason}</FooterFailure> : null}
+          <ModalFooterActions layout="dialog">
+            {running ? (
+              <JobStopButton
+                stoppingSince={running.stoppingSince}
+                stoppable={running.progress?.stoppable ?? true}
+                onStop={onStop}
               />
-            </>
-          )}
-        </ModalFooterActions>
+            ) : (
+              <>
+                <Button label={t("action.cancel")} variant="ghost" onPress={onClose} />
+                <Button
+                  label={t("modal.import_into.submit")}
+                  variant="primary"
+                  disabled={!ready}
+                  onPress={submit}
+                />
+              </>
+            )}
+          </ModalFooterActions>
+        </View>
       }
     >
       {running ? (
@@ -197,7 +220,7 @@ function ImportIntoVaultWindow({
               onSubmitEditing={submit}
               onChangeText={(value) => {
                 setPassword(value);
-                onPasswordEdited();
+                onClearFailure();
               }}
             />
             {passwordError ? (
@@ -244,7 +267,10 @@ function ImportIntoVaultWindow({
             hint={t("modal.import_into.backup_help")}
             value={backup ?? false}
             disabled={blocked || backup === null}
-            onValueChange={setBackup}
+            onValueChange={(next) => {
+              setBackup(next);
+              clearReason();
+            }}
           />
         </View>
       )}
@@ -255,4 +281,5 @@ function ImportIntoVaultWindow({
 const styles = StyleSheet.create({
   body: { gap: spacing.md },
   group: { gap: spacing.sm },
+  footer: { gap: spacing.sm },
 });

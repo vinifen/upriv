@@ -83,23 +83,34 @@ impl ImportLine {
     }
 
     /// Write the file at `logical`, whose folder the import made, and leave
-    /// it in the line for its group. `size_hint` is the size its source tells
-    /// ([`write_import`]). Waits while the line is full. Once nothing confirms
-    /// any more this answers `JobStopped`, whatever ended that, which is what
-    /// [`confirm_in_groups`] answers.
+    /// it in the line for its group ([`Self::write_blob`], [`Self::push`]).
     pub(super) fn write(
         &self,
         logical: &str,
         reader: &mut (impl io::Read + ?Sized),
         size_hint: u64,
     ) -> Result<()> {
-        let (parent, name) = logical.rsplit_once('/').unwrap_or(("", logical));
-        let dir = &self.vault_dir;
-        let file = write_import(dir, parent, name, reader, size_hint, UprivError::from)?;
-        self.push(file)
+        self.push(self.write_blob(logical, reader, size_hint)?)
     }
 
-    fn push(&self, file: WrittenImport) -> Result<()> {
+    /// Write the file at `logical`, whose folder the import made, into a blob
+    /// of its own. `size_hint` is the size its source tells
+    /// ([`write_import`]).
+    pub(super) fn write_blob(
+        &self,
+        logical: &str,
+        reader: &mut (impl io::Read + ?Sized),
+        size_hint: u64,
+    ) -> Result<WrittenImport> {
+        let (parent, name) = logical.rsplit_once('/').unwrap_or(("", logical));
+        let dir = &self.vault_dir;
+        write_import(dir, parent, name, reader, size_hint, UprivError::from)
+    }
+
+    /// Leave `file` in the line for its group. Waits while the line is full.
+    /// Once nothing confirms any more this answers `JobStopped`, whatever
+    /// ended that, which is what [`confirm_in_groups`] answers.
+    pub(super) fn push(&self, file: WrittenImport) -> Result<()> {
         let mut state = self.wait_while(|state| state.is_full() && !state.closed);
         if state.closed {
             return Err(UprivError::JobStopped);
@@ -137,15 +148,19 @@ impl ImportLine {
     }
 
     /// Confirm group after group until the import writes no more and nothing
-    /// waits, counting in `files` each file the vault took. Ends early at the
+    /// waits, counting in `taken` each file the vault took. Ends early at the
     /// stop of `job`, and at the first failure.
-    fn confirm_groups(&self, job: &Job, files: &mut usize) -> Result<()> {
+    fn confirm_groups(&self, job: &Job, taken: &mut Taken) -> Result<()> {
         while let Some(group) = self.next_group() {
+            let changed: Vec<bool> = group.iter().map(|file| file.changed).collect();
             let group = confirm_imports(&self.vault_dir, group, &|| job.ensure_running())?;
             let mut refused = Ok(());
-            for file in group.files {
+            for (file, changed) in group.files.into_iter().zip(changed) {
                 match file {
-                    Ok(_) => *files += 1,
+                    Ok(_) => {
+                        taken.files += 1;
+                        taken.changed += usize::from(changed);
+                    }
                     Err(error) => refused = refused.and(Err(error)),
                 }
             }
@@ -174,10 +189,18 @@ impl<S> Drop for AtEnd<'_, S> {
     }
 }
 
-/// What the vault took of an import that writes all of its files.
-pub(super) struct ConfirmedImport {
-    /// The files that are in.
+/// The files of an import the vault took.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Taken {
     pub(super) files: usize,
+    /// Those whose source another program wrote to while it was read
+    /// ([`WrittenImport::changed`]).
+    pub(super) changed: usize,
+}
+
+/// How an import that writes all of its files went.
+pub(super) struct ConfirmedImport {
+    pub(super) taken: Taken,
     /// Whether every file the import wrote is in, or what ended the import
     /// ([`import_end`]).
     pub(super) end: Result<()>,
@@ -200,19 +223,19 @@ pub(super) fn confirm_in_groups(
             .name("upriv-confirm".into())
             .spawn_scoped(scope, move || {
                 let _closed = AtEnd(&line.state, &line.changed, |state| state.closed = true);
-                let mut files = 0;
-                let end = line.confirm_groups(job, &mut files);
-                (files, job.import_write(end))
+                let mut taken = Taken::default();
+                let end = line.confirm_groups(job, &mut taken);
+                (taken, job.import_write(end))
             })?;
         let written = {
             let _written = AtEnd(&line.state, &line.changed, |state| state.written = true);
             write(line)
         };
-        let (files, confirmed) = confirm
+        let (taken, confirmed) = confirm
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         Ok(ConfirmedImport {
-            files,
+            taken,
             end: import_end([confirmed, written]),
         })
     })
@@ -456,7 +479,7 @@ mod tests {
         })
         .unwrap();
         copied.end.unwrap();
-        assert_eq!(copied.files, names.len());
+        assert_eq!(copied.taken.files, names.len());
         assert_eq!(open_vault_files(&root, "notes").len(), names.len());
         for name in &names {
             let read = fs_read_file(&root, "notes", &format!("/{name}")).unwrap();
@@ -507,7 +530,7 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(copied.end, Err(UprivError::JobStopped)));
-        assert_eq!(copied.files, 1);
+        assert_eq!(copied.taken.files, 1);
         assert_eq!(open_vault_files(&root, "notes"), ["a.txt"]);
         assert_eq!(blobs(&dir), before + 1);
         close_vault(&root, "notes").unwrap();
@@ -523,7 +546,7 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(copied.end, Err(UprivError::ImportSourceGone)));
-        assert_eq!(copied.files, 2);
+        assert_eq!(copied.taken.files, 2);
         assert_eq!(open_vault_files(&root, "notes"), ["a.txt", "b.txt"]);
         close_vault(&root, "notes").unwrap();
     }
@@ -537,10 +560,10 @@ mod tests {
         write(&line, "b.txt").unwrap();
         lock_table(&line.state).written = true;
         crate::paths::fail_file_flushes(1);
-        let mut files = 0;
-        let end = line.confirm_groups(&Job::untracked(), &mut files);
+        let mut taken = Taken::default();
+        let end = line.confirm_groups(&Job::untracked(), &mut taken);
         assert!(matches!(end, Err(UprivError::Io(_))), "{end:?}");
-        assert_eq!(files, 0);
+        assert_eq!(taken.files, 0);
         assert!(open_vault_files(&root, "notes").is_empty());
         assert_eq!(blobs(&dir), before);
         close_vault(&root, "notes").unwrap();
@@ -574,7 +597,7 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(copied.end, Err(UprivError::Io(_))));
-        assert_eq!(copied.files, 0);
+        assert_eq!(copied.taken.files, 0);
         let settled = job.settle(copied.end);
         assert!(matches!(settled, Err(UprivError::Io(_))), "{settled:?}");
         assert!(open_vault_files(&root, "notes").is_empty());

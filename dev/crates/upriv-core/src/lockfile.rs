@@ -1,13 +1,17 @@
-//! Exclusive `runtime/<id>.lock` for one open vault (RF-54).
+//! Exclusive `runtime/<id>.lock` of one vault (RF-54): one process at a time
+//! has the vault open or works on it closed.
 
 use crate::host_fs::{self as fs, File, OpenOptions};
+use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, UprivError};
+use crate::session::lock_table;
 use crate::time::utc_timestamp_iso_millis;
 
 /// Who holds the lock. Only the flock decides whether a holder is live; the
@@ -20,29 +24,63 @@ struct LockBody {
     started_at: String,
 }
 
-/// Held while a vault session is open. The fd keeps an exclusive flock.
-/// Drop unlinks the path only when it still names this inode.
-#[derive(Debug)]
-pub struct VaultLock {
-    path: PathBuf,
-    file: File,
-    identity: FileIdentity,
-}
+/// Held while a vault session is open, or while work on the closed vault runs.
+/// The lock goes with its last clone.
+#[derive(Debug, Clone)]
+pub struct VaultLock(Arc<HeldLock>);
 
 impl VaultLock {
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.0.path
     }
 }
 
-impl Drop for VaultLock {
+/// The fd keeps an exclusive flock. Drop unlinks the path only when it still
+/// names this inode.
+#[derive(Debug)]
+struct HeldLock {
+    path: PathBuf,
+    /// `None` only while it is let go.
+    file: Option<File>,
+    identity: FileIdentity,
+}
+
+impl Drop for HeldLock {
     fn drop(&mut self) {
-        // Keep the fd (and its flock) alive until after the inode check.
-        let _held = &self.file;
+        // The fd (and its flock) stays until after the inode check.
         if identity_of_path(&self.path).ok().as_ref() == Some(&self.identity) {
             let _ = fs::remove_file(&self.path);
         }
+        self.file = None;
+        // Out of the table only once the flock is free: until then a test of
+        // it would take this lock for another process's.
+        let mut own = lock_table(&OWN);
+        if own
+            .get(&self.path)
+            .is_some_and(|lock| lock.held.strong_count() == 0)
+        {
+            own.remove(&self.path);
+        }
     }
+}
+
+/// The locks this process holds, by path. The system reads a flock of this
+/// process as it reads one of another.
+static OWN: Mutex<BTreeMap<PathBuf, OwnLock>> = Mutex::new(BTreeMap::new());
+
+#[derive(Debug, Clone)]
+struct OwnLock {
+    held: Weak<HeldLock>,
+    /// Taken by [`acquire_vault_lock`].
+    live: bool,
+    /// The path still named the locked file once the lock was taken. Until
+    /// then the file may be one its last holder removed, a lock no other
+    /// process sees, and nothing shares it.
+    settled: bool,
+}
+
+fn own_lock(path: &Path) -> Option<OwnLock> {
+    lock_table(&OWN).get(path).cloned()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,57 +89,105 @@ struct FileIdentity {
     ino: u64,
 }
 
-/// Tries an acquire makes while the flock reads as held, [`BUSY_PAUSE`] apart.
-const BUSY_TRIES: u32 = 10;
-/// Tries an acquire makes while the lock file is replaced under it.
-const REPLACED_TRIES: u32 = 8;
+/// Tries an acquire makes, [`TAKE_PAUSE`] apart, while the flock reads as held
+/// or the lock file is removed or replaced under it. One that meets a lock this
+/// process is letting go of is not counted.
+const TAKE_TRIES: u32 = 20;
 /// Far longer than a probe ([`probe_lock`]) keeps the flock to test it.
-const BUSY_PAUSE: Duration = Duration::from_millis(5);
+const TAKE_PAUSE: Duration = Duration::from_millis(5);
 
-/// Acquire `runtime/<id>.lock`. The holder keeps an exclusive flock. A lock is
-/// taken over only when that flock is free (the previous process is gone). A
-/// flock that reads as held is tried again for a moment first: a probe of
-/// this process takes it for a few microseconds to test it, and a live holder
-/// keeps it far longer.
+/// Acquire `runtime/<id>.lock` for a session or a delete: the vault then
+/// counts as live ([`lock_held_by_live_process`]). It refuses a lock this
+/// process holds too.
 pub fn acquire_vault_lock(path: PathBuf) -> Result<VaultLock> {
+    take_lock(path, true)
+}
+
+/// Hold `runtime/<id>.lock` while work on a closed vault runs, so no other
+/// process opens or changes it meanwhile. Work of this process that runs
+/// together shares one lock: its own gates keep it apart. Fails only while
+/// another process holds the vault. A lock the system does not give (a share
+/// with no lock service, a disk that takes no writes) is `None`: no session
+/// can take it there either, so the work goes on.
+pub(crate) fn hold_vault_lock(path: PathBuf) -> Result<Option<VaultLock>> {
+    match take_lock(path, false) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(error @ UprivError::VaultOpenElsewhere(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The holder keeps an exclusive flock. A lock is taken over only when that
+/// flock is free (the previous process is gone). A flock that reads as held is
+/// tried again for a moment first: a probe takes it for a few microseconds to
+/// test it, and a live holder keeps it far longer. So is a file its last holder
+/// is removing.
+fn take_lock(path: PathBuf, live: bool) -> Result<VaultLock> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all_private(parent)?;
     }
-    let mut busy = 0;
-    let mut replaced = 0;
-    loop {
-        let mut file = open_lock_file(&path, true)?;
-        if !try_exclusive_lock(&file)? {
-            busy += 1;
-            if busy == BUSY_TRIES {
-                return Err(UprivError::VaultOpenElsewhere(path));
-            }
-            drop(file);
-            std::thread::sleep(BUSY_PAUSE);
-            continue;
+    let mut tries = 0;
+    let mut again = |refused: UprivError| {
+        if own_lock(&path).is_none_or(|own| own.held.strong_count() > 0) {
+            tries += 1;
         }
-        let identity = identity_of_file(&file)?;
-        match identity_of_path(&path) {
-            Ok(on_disk) if on_disk == identity => {}
-            // The holder unlinked the file after we opened it: open it anew.
-            Ok(_) | Err(_) => {
-                replaced += 1;
-                if replaced == REPLACED_TRIES {
-                    return Err(UprivError::VaultOpenElsewhere(path));
-                }
+        if tries == TAKE_TRIES {
+            return Err(refused);
+        }
+        std::thread::sleep(TAKE_PAUSE);
+        Ok(())
+    };
+    loop {
+        // Asked each time: work beside this one may be taking it now.
+        let shared = own_lock(&path).filter(|own| !live && own.settled);
+        if let Some(held) = shared.and_then(|own| own.held.upgrade()) {
+            return Ok(VaultLock(held));
+        }
+        let file = match open_lock_file(&path, true) {
+            Ok(file) => file,
+            Err(error) if is_being_removed(&error) => {
+                again(error)?;
                 continue;
             }
+            Err(error) => return Err(error),
+        };
+        if !try_exclusive_lock(&file)? {
+            drop(file);
+            again(UprivError::VaultOpenElsewhere(path.clone()))?;
+            continue;
+        }
+        let mut body = file.try_clone()?;
+        let held = Arc::new(HeldLock {
+            path: path.clone(),
+            identity: identity_of_file(&file)?,
+            file: Some(file),
+        });
+        lock_table(&OWN).insert(
+            path.clone(),
+            OwnLock {
+                held: Arc::downgrade(&held),
+                live,
+                settled: false,
+            },
+        );
+        match identity_of_path(&path) {
+            Ok(on_disk) if on_disk == held.identity => {}
+            // The holder unlinked the file after we opened it: open it anew.
+            Ok(_) | Err(_) => {
+                drop((body, held));
+                again(UprivError::VaultOpenElsewhere(path.clone()))?;
+                continue;
+            }
+        }
+        if let Some(own) = lock_table(&OWN).get_mut(&path) {
+            own.settled = true;
         }
         // The exclusive flock is ours, so the previous holder is gone. Rewrite
         // the body even when it names another device (a copied data folder, a
         // run of an unknown device). A lock still held by a live process never
         // reaches here.
-        write_lock_body(&mut file)?;
-        return Ok(VaultLock {
-            path,
-            file,
-            identity,
-        });
+        write_lock_body(&mut body)?;
+        return Ok(VaultLock(held));
     }
 }
 
@@ -121,6 +207,14 @@ fn write_lock_body(file: &mut File) -> Result<()> {
     file.set_len(bytes.len() as u64)?;
     file.sync_all()?;
     Ok(())
+}
+
+/// Windows keeps the name of a removed file while any handle of it is open, on
+/// FAT32 and exFAT, and opens no other file by that name until then.
+fn is_being_removed(error: &UprivError) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    cfg!(windows)
+        && matches!(error, UprivError::Io(io) if io.raw_os_error() == Some(ERROR_ACCESS_DENIED))
 }
 
 fn open_lock_file(path: &Path, create: bool) -> Result<File> {
@@ -265,10 +359,10 @@ pub(crate) fn wait_for_lock_holder(path: &Path, give_up: impl Fn() -> bool) {
     }
 }
 
-/// Test the exclusive lock at `path` without keeping it: `Ok(true)` while
-/// another handle holds it (a lock this process holds reads as held too),
-/// `Ok(false)` when it is free or there is no lock file to test, `Err` when
-/// the system cannot say, such as a network share with no lock service.
+/// Test the exclusive lock at `path` without keeping it: `Ok(true)` while any
+/// handle holds it, of this process too, `Ok(false)` when it is free or there
+/// is no lock file to test, `Err` when the system cannot say, such as a
+/// network share with no lock service.
 fn probe_lock(path: &Path) -> Result<bool> {
     let Ok(file) = open_lock_file(path, false) else {
         return Ok(false);
@@ -292,19 +386,38 @@ pub(crate) fn fail_lock_probes(count: u32) {
     FAILED_PROBES.with(|left| left.set(count));
 }
 
-/// True when another process holds the exclusive flock on `path`.
-/// A free flock is not live, including when the body names another host. A
-/// lock the system cannot test counts as live: recovery must not take over
-/// what a running session may still use.
+/// True while a session or a delete, of this process or another, holds the
+/// lock at `path`. A free flock is not live, including when the body names
+/// another host. Work of this process on the closed vault
+/// ([`hold_vault_lock`]) leaves what is recorded of the vault as it is, so it
+/// is not live either. A lock the system cannot test counts as live: recovery
+/// must not take over what a running session may still use.
 pub fn lock_held_by_live_process(path: &Path) -> bool {
-    probe_lock(path).unwrap_or(true)
+    own_lock(path).map_or_else(|| probe_lock(path).unwrap_or(true), |own| own.live)
 }
 
-/// True while another handle holds the lock at `path`. A lock the system
+/// True while another process holds the lock at `path`. A lock the system
 /// cannot test counts as free: taking it fails the same way, so no session
 /// can hold it, and work that only waits or refuses for a holder goes on.
 pub(crate) fn lock_held_elsewhere(path: &Path) -> bool {
-    probe_lock(path).unwrap_or(false)
+    let own = || own_lock(path).is_some();
+    // Asked again after the test: this process may have taken it meanwhile.
+    !own() && probe_lock(path).unwrap_or(false) && !own()
+}
+
+/// The lock at `path` as another process takes it, outside the table of this
+/// one: `None` while it is held.
+#[cfg(test)]
+pub(crate) fn take_as_another_process(path: &Path) -> Option<File> {
+    fs::create_dir_all_private(path.parent().unwrap()).unwrap();
+    let file = open_lock_file(path, true).unwrap();
+    try_exclusive_lock(&file).unwrap().then_some(file)
+}
+
+/// The lock at `path`, free until now, as another process holds it.
+#[cfg(test)]
+pub(crate) fn held_by_another_process(path: &Path) -> File {
+    take_as_another_process(path).expect("a free lock")
 }
 
 #[cfg(test)]
@@ -316,7 +429,7 @@ mod tests {
     fn wait_ends_when_the_holder_lets_go() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("notes.lock");
-        let held = acquire_vault_lock(path.clone()).unwrap();
+        let held = held_by_another_process(&path);
         let holder = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(150));
             drop(held);
@@ -332,7 +445,7 @@ mod tests {
     fn wait_ends_when_it_gives_up_on_a_holder_that_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("notes.lock");
-        let _held = acquire_vault_lock(path.clone()).unwrap();
+        let _held = held_by_another_process(&path);
         let asked = std::cell::Cell::new(0);
 
         wait_for_lock_holder(&path, || {
@@ -362,13 +475,65 @@ mod tests {
         assert!(!lock_held_elsewhere(&path));
         assert!(!lock_held_by_live_process(&path));
 
-        let held = acquire_vault_lock(path.clone()).unwrap();
+        let held = held_by_another_process(&path);
         assert!(lock_held_elsewhere(&path));
         assert!(lock_held_by_live_process(&path));
-
         drop(held);
+
+        let session = acquire_vault_lock(path.clone()).unwrap();
+        assert!(!lock_held_elsewhere(&path), "this process has it");
+        assert!(lock_held_by_live_process(&path));
+        drop(session);
+
         assert!(!lock_held_elsewhere(&path));
         assert!(!lock_held_by_live_process(&path));
+    }
+
+    #[test]
+    fn work_on_a_closed_vault_keeps_other_processes_out_and_shares_its_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("runtime").join("notes.lock");
+        let first = hold_vault_lock(path.clone()).unwrap().unwrap();
+        let second = hold_vault_lock(path.clone()).unwrap().unwrap();
+        assert!(!lock_held_elsewhere(&path));
+        assert!(!lock_held_by_live_process(&path), "no session, no delete");
+
+        drop(first);
+        assert!(take_as_another_process(&path).is_none());
+        assert!(acquire_vault_lock(path.clone()).is_err());
+        drop(second);
+        assert!(!path.host_exists());
+
+        let _other = held_by_another_process(&path);
+        assert!(matches!(
+            hold_vault_lock(path),
+            Err(UprivError::VaultOpenElsewhere(_))
+        ));
+    }
+
+    #[test]
+    fn work_that_starts_together_never_takes_its_own_lock_for_anothers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("notes.lock");
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..200 {
+                        assert!(hold_vault_lock(path.clone()).unwrap().is_some());
+                    }
+                });
+            }
+        });
+        assert!(!path.host_exists());
+    }
+
+    /// No session can take it either, so the work goes on.
+    #[test]
+    fn work_on_a_closed_vault_goes_on_where_no_lock_can_be_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::host_fs::write(tmp.path().join("runtime"), b"a file").unwrap();
+        let path = tmp.path().join("runtime").join("notes.lock");
+        assert!(hold_vault_lock(path).unwrap().is_none());
     }
 
     /// A lock the system cannot test: the open's wait and the refusals go on,
@@ -407,7 +572,7 @@ mod tests {
 
         let _lock = acquire_vault_lock(path.clone()).expect("taken once the probe lets go");
         releases.join().unwrap();
-        assert!(lock_held_elsewhere(&path));
+        assert!(take_as_another_process(&path).is_none());
     }
 
     #[test]
@@ -434,7 +599,8 @@ mod tests {
         let path = tree.root.join("notes.lock");
         let lock = acquire_vault_lock(path.clone()).unwrap();
         assert_eq!(tree.names(), ["notes.lock"]);
-        assert!(lock_held_elsewhere(&path));
+        assert!(lock_held_by_live_process(&path));
+        assert!(!lock_held_elsewhere(&path));
         drop(lock);
         assert!(tree.names().is_empty());
     }

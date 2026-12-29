@@ -24,6 +24,24 @@ export function packagedVaultHome(input: {
 }
 
 /**
+ * App home of a Linux user, `null` with no home folder to look in. An account
+ * has no `~/.local/share` until a program makes it, owner-only as the XDG base
+ * directory specification says, and core makes a data folder only inside a
+ * folder that answers. Upriv's own folder there comes with the data folder.
+ */
+export function linuxUserDataHome(env: NodeJS.ProcessEnv): string | null {
+  const xdg = env.XDG_DATA_HOME ?? "";
+  if (!path.isAbsolute(xdg) && !env.HOME) return null;
+  const share = path.isAbsolute(xdg) ? xdg : path.join(env.HOME as string, ".local", "share");
+  try {
+    fs.mkdirSync(share, { recursive: true, mode: 0o700 });
+  } catch {
+    // Setup says the folder is not there.
+  }
+  return path.join(share, "upriv");
+}
+
+/**
  * App home of an installed Windows build: the user-data folder, or the install
  * folder when only that one is in use as one (a portable copy installed over):
  * its data folder opens where it is.

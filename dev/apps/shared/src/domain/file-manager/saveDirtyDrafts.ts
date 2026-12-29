@@ -1,7 +1,9 @@
 import type { I18nKey } from "../../i18n/catalog";
+import { isRpcError } from "../core-rpc/errors";
 import { fileBaseName } from "../file-tree/treeUtils";
 import type { VaultFileContent } from "../file-tree/types";
 import type { InfoTranslate } from "../info/types";
+import { VAULT_ERROR_CODES } from "../vault/errors/codes";
 import { editorText, withLineEndingOf } from "./lineEndings";
 import { FileNotTextError, FilePreviewTooLargeError } from "./previewErrors";
 import type { VaultWorkspaceState } from "./workspaceTypes";
@@ -19,9 +21,10 @@ export const MAX_DRAFT_SAVE_PASSES = 8;
  * - `changed`: something else wrote the file since the draft began, so nothing
  *   was written and the person decides;
  * - `unread`: the file does not read, so nothing was written over it;
+ * - `too_large`: the text is over what one save writes;
  * - `failed`: the write did not land, or the text kept changing.
  */
-export type DraftSaveStatus = "saved" | "changed" | "unread" | "failed" | "cancelled";
+export type DraftSaveStatus = "saved" | "changed" | "unread" | "too_large" | "failed" | "cancelled";
 
 export interface DraftSaver {
   readFile: (vaultId: string, path: string) => Promise<VaultFileContent | null>;
@@ -70,8 +73,9 @@ export async function saveDraft(
       try {
         const content = stored === null ? draft.text : withLineEndingOf(stored, draft.text);
         await saver.writeFile(vaultId, path, content);
-      } catch {
-        return "failed";
+      } catch (error) {
+        const tooLarge = isRpcError(error) && error.code === VAULT_ERROR_CODES.FILE_TOO_LARGE;
+        return tooLarge ? "too_large" : "failed";
       }
     }
     saver.markSaved(vaultId, path, draft.text);
@@ -109,9 +113,17 @@ export async function saveDirtyVaultDrafts(
   return waiting.length > 0 ? { status: "failed", ...waiting[0]! } : { status: "saved" };
 }
 
+/** Why a save from the file manager left its draft in the tab. */
+export function draftSaveToastKey(status: DraftSaveStatus): I18nKey {
+  if (status === "unread") return "modal.file_manager.toast.read_failed";
+  if (status === "too_large") return "error.vault_file_too_large";
+  return "modal.file_manager.toast.save_failed";
+}
+
 const DRAFT_SAVE_ERROR_I18N_KEYS = {
   changed: "modal.file_manager.changed.before_lock",
   unread: "modal.file_manager.unsaved.unread",
+  too_large: "modal.file_manager.unsaved.failed",
   failed: "modal.file_manager.unsaved.failed",
 } as const satisfies Record<Exclude<DraftSaveStatus, "saved" | "cancelled">, I18nKey>;
 

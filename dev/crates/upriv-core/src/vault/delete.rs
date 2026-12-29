@@ -19,7 +19,10 @@
 //!    `store/data/` it places loses its key copy, the block at the start of
 //!    every slot, and every record, and any other blob goes whole
 //!    ([`vault_reach`]).
-//! 5. The engine measures what it overwrites, then erases, in this order:
+//! 5. In a mode that overwrites, every zip to erase takes the name
+//!    `<name>.deleting` first, as in the delete of backups: one a cut left
+//!    half overwritten reads as no backup, and Continue takes it by that name.
+//! 6. The engine measures what it overwrites, then erases, in this order:
 //!    every file of `store/data/`, `unclaimed/`, and the waiting folder, the
 //!    header and index files, the rest of `store/`, the vault's backups in
 //!    the data folder's `upriv-backups/<id>/` (the zips of its identity
@@ -28,7 +31,9 @@
 //!    delete did not finish), `persistence.json`, and anything else in the
 //!    folder. `all` runs that order twice ([`Eraser::passes`]): first what
 //!    `keys` overwrites in every file, made durable, then every other byte;
-//!    names go in the second. Then `config.toml`, of which only the name
+//!    names go in the second, and so does all of `persistence.json`, which
+//!    opens nothing and tells a Continue where the outside zips are. Then
+//!    `config.toml`, of which only the name
 //!    goes, then the empty folder, and `upriv-backups/<id>/` with its
 //!    `rotating/` and `saves/`, then `upriv-backups/`, once each is empty.
 //!
@@ -219,19 +224,20 @@ fn delete_as(
         let _lock = crate::lockfile::acquire_vault_lock(lock_path)?;
         // A delete that did not finish goes on with the choice it began with,
         // and its backups are the zips of the identity it recorded.
+        let continued = config.deleting.is_some();
         let mut choice = config.deleting.unwrap_or(choice);
         choice.identity = choice
             .identity
             .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
         refuse_newer_data_folder_backups(&vault_dir)?;
-        let outside = outside_zips(root, &vault_dir, choice.outside_backups)?;
+        let mut outside = outside_zips(root, &vault_dir, choice.outside_backups)?;
         let rows = LeavingRows::of_vault(&config);
         let folder_id = super::backup_folder::backup_folder_id(&vault_dir, vault_id);
         mark_deleting(&vault_dir, config, choice)?;
         super::plain::clear_for_delete(root, vault_id)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
         record_unlock_success(&vault_dir);
-        let kept = erase_vault(&vault_dir, job, choice, &outside)?;
+        let kept = erase_vault(&vault_dir, job, choice, continued, &mut outside)?;
         super::persistence::forget_skipped_hash(&vault_dir);
         let outcome = outside_outcome(&outside, choice.outside_backups, kept);
         if outcome.outside != OutsideBackups::None {
@@ -243,6 +249,7 @@ fn delete_as(
         }
         let _ = remove_vault_from_groups(root, vault_id);
         let _ = clear_last_opened(root, vault_id);
+        crate::folder_list::session::vault_gone(root.root(), vault_id);
         release_rows(root, &rows, &folder_id);
         log_event(
             LogLevel::Info,
@@ -426,7 +433,13 @@ pub(crate) fn erase_vault_files<'a>(
             kept.push(dir);
         }
     }
-    eraser.file(&persistence, Reach::Whole, mode)?;
+    // It opens nothing, and it alone names the outside zips: in `all` it goes
+    // whole in the second pass, after them, so that a Continue finds them.
+    let persistence_reach = match mode {
+        DeleteMode::All => Reach::NoKeys,
+        DeleteMode::Keys | DeleteMode::None => Reach::Whole,
+    };
+    eraser.file(&persistence, persistence_reach, mode)?;
     let handled = [
         store,
         vault_dir.join(UNCLAIMED_DIR_NAME),
@@ -440,14 +453,16 @@ pub(crate) fn erase_vault_files<'a>(
     Ok(())
 }
 
-/// Steps 4 and 5 of the module documentation: read the positions list and
-/// the vault's backups in the data folder, measure, then erase in its order.
-/// Returns the outside folders that kept a zip.
+/// Steps 4 to 6 of the module documentation: read the positions list and
+/// the vault's backups in the data folder, set the zips aside, measure, then
+/// erase in its order. `continued` when a delete cut short goes on. Returns
+/// the outside folders that kept a zip.
 fn erase_vault(
     vault_dir: &Path,
     job: &Job,
     choice: VaultDeletingSection,
-    outside: &OutsideZips,
+    continued: bool,
+    outside: &mut OutsideZips,
 ) -> Result<Vec<PathBuf>> {
     let mode = choice.overwrite;
     let store = vault_dir.join(STORE_DIR_NAME);
@@ -457,8 +472,12 @@ fn erase_vault(
         .flatten();
     let reach = vault_reach(vault_dir, list.as_ref());
     let config = vault_config_path(vault_dir);
-    let backups = data_folder_zips(vault_dir, choice.identity)?;
+    let mut backups = data_folder_zips(vault_dir, choice.identity, continued)?;
     let mut eraser = Eraser::new(job);
+    if mode.overwrites() {
+        backups.set_aside(&mut eraser)?;
+        outside.set_aside();
+    }
     eraser.measure_tree(vault_dir, &reach, mode);
     backups.measure(&mut eraser, &reach, mode);
     outside.measure(&mut eraser, mode);
@@ -532,10 +551,11 @@ fn outside_outcome(
 
 #[cfg(test)]
 mod tests {
+    use super::super::erase::cut_in_the_second_pass;
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{data_folder_with, quiet_config, test_job_id};
+    use crate::test_support::{data_folder_with, exact_tempdir, quiet_config, test_job_id};
     use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
     #[cfg(unix)]
     use {
@@ -575,11 +595,21 @@ mod tests {
     /// to `saves/`), and that zip's path.
     fn notes_with_backup() -> (tempfile::TempDir, DataFolder, PathBuf) {
         let (tmp, root) = notes();
-        let zip = super::super::backup::save_backup_now(&root, "notes", &test_job_id())
+        let zip = saved_backup(&root);
+        (tmp, root, zip)
+    }
+
+    /// What Back up now writes, by its path.
+    fn saved_backup(root: &DataFolder) -> PathBuf {
+        super::super::backup::save_backup_now(root, "notes", &test_job_id())
             .unwrap()
             .entry
-            .path;
-        (tmp, root, zip)
+            .path
+    }
+
+    /// Where a delete in a mode that overwrites sets the zip at `zip` aside.
+    fn set_aside(zip: &Path) -> PathBuf {
+        zip.with_extension("zip.deleting")
     }
 
     fn delete(root: &DataFolder, mode: DeleteMode, now: bool) -> Result<VaultDeleteOutcome> {
@@ -724,20 +754,27 @@ mod tests {
 
     /// Overwrite everything reaches what opens every file of the vault, made
     /// durable, before any other byte: cut there, every name stays,
-    /// `config.toml` keeps its mark, and only bodies are left. Continue goes
-    /// on from the first pass with the mode the delete began with.
+    /// `config.toml` keeps its mark, `persistence.json` its records, and only
+    /// bodies are left. Continue goes on from the first pass with the mode the
+    /// delete began with.
     #[cfg(unix)]
     #[test]
     fn overwrite_everything_reaches_what_opens_every_file_before_any_other_byte() {
         let (tmp, root, zip) = notes_with_backup();
         let dir = root.vault_dir("notes").unwrap();
         let blob_links = linked(&blobs(&root), &tmp.path().join("blobs"));
-        let whole_links = linked(&whole_files(&root), &tmp.path().join("whole"));
+        let mut whole_links = linked(&whole_files(&root), &tmp.path().join("whole"));
+        // `whole_files` names `persistence.json` last.
+        let (records, records_before) = whole_links.pop().unwrap();
         let (zip_link, zip_before) =
             linked(std::slice::from_ref(&zip), &tmp.path().join("zips")).remove(0);
         let zip_after = keys_zeroed(&zip, &zip_before);
-        let (at_cut, whole_at_cut, zip_at_cut) =
-            (blob_links.clone(), whole_links.clone(), zip_link.clone());
+        let (at_cut, whole_at_cut, records_at_cut, zip_at_cut) = (
+            blob_links.clone(),
+            whole_links.clone(),
+            records.clone(),
+            zip_link.clone(),
+        );
         after_first_pass(move || {
             for (link, before) in &at_cut {
                 assert_eq!(link.read(), by_slots(before));
@@ -745,19 +782,21 @@ mod tests {
             for (link, _) in &whole_at_cut {
                 assert!(link.read().iter().all(|byte| *byte == 0));
             }
+            assert_eq!(records_at_cut.read(), records_before);
             assert_eq!(zip_at_cut.read(), zip_after);
             true
         });
         assert!(delete(&root, DeleteMode::All, false).is_err());
         assert!(is_deleting(&dir));
-        assert!(blobs(&root).len() == blob_links.len() && zip.host_is_file());
+        assert_eq!(blobs(&root).len(), blob_links.len());
+        assert!(set_aside(&zip).host_is_file() && !zip.host_exists());
 
         delete(&root, DeleteMode::None, false).unwrap();
         assert!(!dir.host_exists());
         let mut links: Vec<crate::test_support::KeptFile> =
             blob_links.into_iter().map(|(link, _)| link).collect();
         links.extend(whole_links.into_iter().map(|(link, _)| link));
-        links.push(zip_link);
+        links.extend([zip_link, records]);
         for link in &links {
             assert!(link.read().iter().all(|byte| *byte == 0));
         }
@@ -1168,8 +1207,56 @@ mod tests {
         assert!(!dir.host_exists());
     }
 
-    /// The mark records the vault's identity, read before anything is
-    /// erased, in every mode, also in the file a mode that overwrites leaves.
+    /// A zip a cut delete had begun to overwrite reads as no backup, and the
+    /// record of the vault's zips may be gone: Continue still takes it, beside
+    /// the data folder and in a row's folder, set aside before the first byte.
+    #[test]
+    fn a_continue_takes_the_zip_a_cut_delete_was_overwriting() {
+        for in_a_row in [false, true] {
+            let (_tmp, root) = notes();
+            let drive = exact_tempdir();
+            let row = drive.path();
+            if in_a_row {
+                let vault_dir = root.vault_dir("notes").unwrap();
+                let mut config = load_vault_config(&vault_dir).unwrap();
+                crate::test_support::backup_rows(&mut config, &[row]);
+                save_vault_config(&vault_dir, &config).unwrap();
+            }
+            let zip = saved_backup(&root);
+            assert_eq!(zip.starts_with(row), in_a_row);
+            let asked = VaultDeletingSection {
+                outside_backups: true,
+                ..choice(DeleteMode::All)
+            };
+            let backups = zip.parent().unwrap().parent().unwrap().to_path_buf();
+            cut_in_the_second_pass(backups.clone());
+            assert!(delete_vault(&root, "notes", asked, false, &test_job_id()).is_err());
+            assert!(set_aside(&zip).host_is_file() && !zip.host_exists());
+
+            let outcome = delete(&root, DeleteMode::None, false).unwrap();
+            assert!(!backups.host_exists(), "in a row: {in_a_row}");
+            let outside = match in_a_row {
+                true => OutsideBackups::Removed,
+                false => OutsideBackups::None,
+            };
+            assert_eq!(outcome.outside, outside);
+            assert!(!root.vault_dir("notes").unwrap().host_exists());
+        }
+    }
+
+    /// A zip whose name leaves no room for the one it is set aside under goes
+    /// under its own.
+    #[test]
+    fn a_zip_with_no_room_to_be_set_aside_is_erased_under_its_name() {
+        for mode in [DeleteMode::Keys, DeleteMode::All] {
+            let (_tmp, root, zip) = notes_with_backup();
+            let long = zip.with_file_name(format!("{}.zip", "a".repeat(250)));
+            std::fs::rename(&zip, &long).unwrap();
+            delete(&root, mode, false).unwrap();
+            assert!(!root.backups_container().host_exists(), "{mode:?}");
+        }
+    }
+
     /// The folder Upriv made in a row of the vault's own goes with it, once
     /// nothing but its ID is in it and no other row leads there.
     #[test]
@@ -1193,6 +1280,8 @@ mod tests {
         assert!(container(&shared).is_dir());
     }
 
+    /// The mark records the vault's identity, read before anything is
+    /// erased, in every mode, also in the file a mode that overwrites leaves.
     #[test]
     fn the_mark_records_the_identity_in_every_mode() {
         for mode in [DeleteMode::None, DeleteMode::Keys, DeleteMode::All] {
@@ -1306,7 +1395,7 @@ mod tests {
     fn delete_refuses_when_another_process_holds_the_lock_and_leaves_no_mark() {
         let (_tmp, root) = notes();
         let lock_path = root.runtime_lock_path("notes").unwrap();
-        let _lock = crate::lockfile::acquire_vault_lock(lock_path).unwrap();
+        let _lock = crate::lockfile::held_by_another_process(&lock_path);
         let err = delete(&root, DeleteMode::Keys, false).unwrap_err();
         assert!(matches!(err, UprivError::VaultOpenElsewhere(_)));
         let dir = root.vault_dir("notes").unwrap();

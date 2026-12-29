@@ -16,6 +16,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::unlocked::UnlockedPlace;
 use crate::folder_list::{Skipped, Walk};
 use crate::folder_probe::FolderState;
+use crate::host_fs::path_text;
 use crate::paths::DataFolder;
 use crate::store::VaultStorageMode;
 
@@ -55,7 +56,7 @@ impl UnlockedDestination {
                 skipped,
                 ..
             } => Self::Folder {
-                path: folder.display().to_string(),
+                path: path_text(&folder),
                 class: classify_folder(&folder),
                 skipped: skipped.map(|reason| Skipped {
                     choice: chain[0].choice_name(),
@@ -64,7 +65,7 @@ impl UnlockedDestination {
             },
             Walk::Stopped(error) => return Err(error),
             Walk::Unavailable(Some(reason)) => Self::Unavailable {
-                path: chain[0].container(root.root()).display().to_string(),
+                path: path_text(&chain[0].container(root.root())),
                 reason,
             },
             Walk::Unavailable(None) => Self::Unset,
