@@ -36,7 +36,7 @@ use super::index::{
 };
 use super::key_copy::{write_key_copy, KEY_COPY_LEN};
 use super::keys::{KeyId, Keyring};
-use super::record::{newest_record, NewestRecord, Records};
+use super::record::{newest_record, read_record, NewestRecord, Records};
 use crate::error::{Result, UprivError};
 use crate::failure::io_is_disk_read;
 
@@ -233,9 +233,24 @@ impl OpenBlob {
         occupied.extend(self.record);
     }
 
+    /// Write `bytes` at `offset`. A drive with no room left stops a write
+    /// part way: the blob is cut back to its length, so it still ends with
+    /// what it ended with, its newest record for one.
+    fn write_bytes(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
+        let written = (|| {
+            self.file.seek(SeekFrom::Start(offset))?;
+            #[cfg(test)]
+            failed_piece_write(&mut self.file)?;
+            self.file.write_all(bytes)
+        })();
+        if written.is_err() && offset.saturating_add(bytes.len() as u64) > self.position {
+            let _ = self.file.set_len(self.position);
+        }
+        Ok(written?)
+    }
+
     fn append_bytes(&mut self, bytes: &[u8]) -> Result<u64> {
-        self.file.seek(SeekFrom::Start(self.position))?;
-        self.file.write_all(bytes)?;
+        self.write_bytes(self.position, bytes)?;
         let offset = self.position;
         self.position += bytes.len() as u64;
         Ok(offset)
@@ -253,8 +268,7 @@ impl OpenBlob {
                 detail: "chunk ciphertext does not fit its slot".into(),
             });
         }
-        self.file.seek(SeekFrom::Start(offset))?;
-        self.file.write_all(bytes)?;
+        self.write_bytes(offset, bytes)?;
         let reserve_end = offset.saturating_add(slot);
         if reserve_end > self.position {
             self.file.set_len(reserve_end)?;
@@ -667,14 +681,18 @@ pub(crate) struct DeadSpans {
     /// Each blob with dead bytes.
     pub blobs: Vec<BlobSpans>,
     /// Every listed blob was measured. One that does not end with a record,
-    /// or does not read, keeps its spans for a later close.
+    /// or does not read, or whose record this close could not write, keeps
+    /// its spans for a later close.
     pub complete: bool,
 }
 
 /// The dead spans of every blob `index` lists as rewritten ([`DeadSpans`]).
-/// Each blob ends with its newest record, which the seal of a close writes
-/// ([`StagedBlobs::stage_unrecorded`]). A blob that is gone has none.
-pub(crate) fn dead_spans(store_dir: &Path, index: &VaultIndex) -> DeadSpans {
+/// Each blob ends with a record of its file as it is, which the seal of a
+/// close writes ([`StagedBlobs::stage_outdated`]). One of `unrecorded`, by
+/// file id, whose record that seal could not write, is not measured: the
+/// record it still ends with may name pieces that are dead now, which a
+/// rebuild would look for. A blob that is gone has none.
+pub(crate) fn dead_spans(store_dir: &Path, index: &VaultIndex, unrecorded: &[String]) -> DeadSpans {
     let mut spans = DeadSpans {
         blobs: Vec::new(),
         complete: true,
@@ -684,6 +702,10 @@ pub(crate) fn dead_spans(store_dir: &Path, index: &VaultIndex) -> DeadSpans {
             continue;
         };
         if size == 0 || !index.rewritten.contains(file_id) {
+            continue;
+        }
+        if unrecorded.iter().any(|id| id == file_id) {
+            spans.complete = false;
             continue;
         }
         match blob_dead_spans(store_dir, node, file_id) {
@@ -1072,12 +1094,16 @@ impl StagedBlobs {
         }
     }
 
-    /// Stage behind its record every blob `index` lists as rewritten whose
-    /// last bytes are not a record, so the seal of a close ends each with one
-    /// ([`RecordsDue::All`]): its dead spans end where its newest record
-    /// starts ([`dead_spans`]). A blob this session staged already is not
-    /// read again, and one that does not read is left to that close's spans.
-    pub(crate) fn stage_unrecorded(&mut self, store_dir: &Path, index: &VaultIndex) {
+    /// Stage behind its record every blob `index` lists as rewritten that
+    /// does not end with a record of its file as it is, so the seal of a close
+    /// ends each with one ([`RecordsDue::All`]): a session that crashed wrote
+    /// pieces and no record, and a record may have failed. The dead spans of
+    /// a blob end where its newest record starts ([`dead_spans`]), and only
+    /// the pieces that record names are kept, so an older one would send a
+    /// rebuild to overwritten pieces. A blob this session staged already is
+    /// not read again, and one that does not read, or whose records do not
+    /// open, is left to that close's spans.
+    pub(crate) fn stage_outdated(&mut self, store_dir: &Path, index: &VaultIndex, keys: &Keyring) {
         for node in index.nodes() {
             let Some((file_id, size, _)) = node.as_file() else {
                 continue;
@@ -1098,7 +1124,13 @@ impl StagedBlobs {
                         Ok(newest_record(&mut file, len).is_some())
                     },
                 );
-            if matches!(ends_with_record, Ok(false)) {
+            let outdated = match ends_with_record {
+                Ok(true) => read_record(&path, file_id, keys, false)
+                    .is_some_and(|record| record.node.kind != node.kind),
+                Ok(false) => true,
+                Err(_) => false,
+            };
+            if outdated {
                 self.behind.insert(path);
             }
         }
@@ -1253,6 +1285,10 @@ impl StagedBlobs {
             }
         }
         unrecorded.extend(appended.failed);
+        // The next normal close writes the record of each.
+        for file_id in ids_of(&unrecorded) {
+            records.index.list_rewritten(&file_id);
+        }
         self.unrecorded = unrecorded;
         if records.index.key_copies_due {
             self.write_key_copies(records.keys);
@@ -3638,6 +3674,31 @@ pub(super) fn first_chunk_opens(path: &Path, keys: &Keyring, node: &VaultNode) -
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Writes of a piece still to fail part way on this thread.
+    static FAILED_PIECE_WRITES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Make the next `count` writes of a piece on this thread fail part way, as a
+/// drive with no room left stops them.
+#[cfg(all(test, unix))]
+pub(crate) fn fail_piece_writes(count: u32) {
+    FAILED_PIECE_WRITES.with(|left| left.set(count));
+}
+
+/// Write part of a piece where `out` stands, then fail, when a test asked for
+/// it.
+#[cfg(test)]
+fn failed_piece_write(out: &mut impl Write) -> std::io::Result<()> {
+    let left = FAILED_PIECE_WRITES.with(|left| left.replace(left.get().saturating_sub(1)));
+    if left == 0 {
+        return Ok(());
+    }
+    out.write_all(b"part of a piece")?;
+    Err(std::io::Error::other("test: no space left on the drive"))
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::header::chunk_aad;
     use super::*;
@@ -4775,7 +4836,7 @@ mod tests {
         index.rewritten.insert(file_id);
         let spans_of = |bytes: &[u8]| {
             crate::host_fs::write(&blob, bytes).unwrap();
-            let spans = dead_spans(&dir, &index);
+            let spans = dead_spans(&dir, &index, &[]);
             assert!(spans.complete);
             spans
                 .blobs

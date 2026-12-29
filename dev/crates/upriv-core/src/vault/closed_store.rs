@@ -75,10 +75,6 @@ pub(crate) struct ClosedStore {
     /// ([`Self::check_rewritten`]), or a seal or a commit of the store wrote
     /// that file since, carrying the open's checks.
     list_fits: bool,
-    /// The vault's setting overwrites what it lets go of, as the open's
-    /// checks read it ([`Self::check_rewritten`]): the positions list a job
-    /// writes then marks the rewritten blobs `old`.
-    overwrites: bool,
     /// The positions list could not be taken out ([`Self::take_list_out`]):
     /// the next [`Self::settle`] seals whatever it finds.
     seal_due: bool,
@@ -112,7 +108,6 @@ impl ClosedStore {
             anchor: Arc::new(StoreAnchor::open(&store)),
             index_hash,
             list_fits: false,
-            overwrites: false,
             seal_due: false,
         }
     }
@@ -122,42 +117,42 @@ impl ClosedStore {
     }
 
     /// The open's checks, right after the unlock and before anything is
-    /// written, in a mode that overwrites when `overwrites` says so (an open
-    /// applies them, and every job on the closed vault through
-    /// [`Self::changing`]):
+    /// written (an open applies them, and every job on the closed vault
+    /// through [`Self::changing`]).
     ///
     /// - The last normal close overwrote every dead span of this very tree
     ///   ([`spans_overwritten`]): its rewritten list goes, and the next seal
     ///   carries that.
-    /// - In a mode that overwrites, a tree with no positions list of its own
-    ///   follows a session or a job that ended in a crash, or a list that
-    ///   could not be written: any blob may hold pieces no sealed index
-    ///   names, so every file joins the rewritten list. A tree the store
-    ///   sealed itself, a pending password change settled, has no list.
-    pub(crate) fn check_rewritten(&mut self, overwrites: bool) {
-        self.overwrites = overwrites;
+    /// - A tree with no positions list of its own follows a session or a job
+    ///   that ended in a crash, or a list that could not be written: any blob
+    ///   may hold pieces no sealed index names, or a record older than its
+    ///   file, so every file joins the rewritten list, in every mode. A tree
+    ///   the store sealed itself, a pending password change settled, has no
+    ///   list.
+    pub(crate) fn check_rewritten(&mut self) {
         if spans_overwritten(&self.vault_dir, &self.index) {
             self.index.clear_rewritten();
         }
         let listed = super::positions::listed(&self.store_dir(), self.index_hash.as_deref());
         self.list_fits = listed;
-        if !listed && overwrites {
+        if !listed {
             self.index.note_all_rewritten();
         }
     }
 
     /// Run `work`, a job's change of this store, once the open's checks are
-    /// applied by the vault's setting as `config.toml` says now
-    /// ([`Self::check_rewritten`]). The positions list goes first, so it
-    /// never describes the job. Once `work` returns, whatever it answers, the
-    /// list of the tree in the store's index file is written
-    /// ([`super::positions::write_after_job`]), and the folders the take-outs
-    /// emptied go, with the waiting folder once empty. A job that wrote no
-    /// index after an unlock that found no list leaves none, so the next
-    /// unlock still notes every file rewritten: the sealed tree does not
-    /// carry that note.
+    /// applied ([`Self::check_rewritten`]). The positions list goes first, so
+    /// it never describes the job. Once `work` returns, whatever it answers,
+    /// the list of the tree in the store's index file is written
+    /// ([`super::positions::write_after_job`]), its rewritten blobs `old` when
+    /// the vault's setting, as `config.toml` said before the job, overwrites
+    /// what it lets go of; and the folders the take-outs emptied go, with the
+    /// waiting folder once empty. A job that wrote no index after an unlock
+    /// that found no list leaves none, so the next unlock still notes every
+    /// file rewritten: the sealed tree does not carry that note.
     pub(crate) fn changing<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.check_rewritten(overwrite_mode(&self.vault_dir).overwrites());
+        let overwrites = overwrite_mode(&self.vault_dir).overwrites();
+        self.check_rewritten();
         let store = self.store_dir();
         self.take_list_out();
         let answer = work(self);
@@ -169,7 +164,7 @@ impl ClosedStore {
                 &self.vault_id,
                 &self.index,
                 hash,
-                self.overwrites,
+                overwrites,
             );
         }
         remove_empty_erasing(&store);
@@ -238,17 +233,14 @@ impl ClosedStore {
     /// cannot be removed still matches the index file until a seal replaces
     /// it, so a crash before then would leave a list that hides what came
     /// after it. The store then counts as one whose list did not match:
-    /// every file is noted rewritten in a mode that overwrites, the next
-    /// [`Self::settle`] seals at once so the list stops matching, and the log
-    /// says `positions_kept`.
+    /// every file is noted rewritten, the next [`Self::settle`] seals at once
+    /// so the list stops matching, and the log says `positions_kept`.
     pub(crate) fn take_list_out(&mut self) {
         if super::positions::remove(&self.store_dir()) {
             return;
         }
         self.list_fits = false;
-        if self.overwrites {
-            self.index.note_all_rewritten();
-        }
+        self.index.note_all_rewritten();
         self.seal_due = true;
         log_event(
             LogLevel::Warn,

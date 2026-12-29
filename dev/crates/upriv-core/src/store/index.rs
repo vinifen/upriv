@@ -156,8 +156,9 @@ pub struct VaultIndex {
     /// Blobs that may hold dead pieces, by file id ([`Self::note_rewritten`]):
     /// pieces a range write, a truncate, or an undone pack left that the tree
     /// no longer names, which only the blob's own layout tells from the live
-    /// ones, and records the blob's newest one does not link to
-    /// ([`Self::note_unlinked`]). Each seal keeps only the ids a file names.
+    /// ones, and records the blob's newest one does not link to; and blobs
+    /// whose record could not be written ([`Self::list_rewritten`]). Each
+    /// seal keeps only the ids a file names.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub rewritten: BTreeSet<String>,
     /// Not sealed. Cleared after the index that abandoned these spans is flushed.
@@ -1347,12 +1348,13 @@ impl VaultIndex {
         self.rewritten.insert(file_id.to_string());
     }
 
-    /// The blob `file_id` got its first padded record, which links to none
-    /// of the records before it, written while the vault showed its sizes:
-    /// they stay in the blob as dead spans, so it joins the sealed rewritten
-    /// list, and a normal close that overwrites goes over them. The session's
-    /// edits, which the close packs, stay as they are.
-    pub(crate) fn note_unlinked(&mut self, file_id: &str) {
+    /// The blob `file_id` joins the sealed rewritten list alone, for a normal
+    /// close to go over; the session's edits, which the close packs, stay as
+    /// they are. Either it got its first padded record, which links to none
+    /// of the records before it, written while the vault showed its sizes, so
+    /// they stay in the blob as dead spans; or a record of it could not be
+    /// written, and that close writes one.
+    pub(crate) fn list_rewritten(&mut self, file_id: &str) {
         self.rewritten.insert(file_id.to_string());
     }
 
@@ -1364,11 +1366,12 @@ impl VaultIndex {
         self.rewritten.clear();
     }
 
-    /// Every file with data joins the sealed rewritten list: an open in a
-    /// mode that overwrites found no positions list for its tree, so a
-    /// session before it may have left pieces no sealed index names, in any
-    /// blob. The next normal close overwrites their dead spans. The session's
-    /// edits, which the close packs, stay as they are.
+    /// Every file with data joins the sealed rewritten list: an open found no
+    /// positions list for its tree, so a session before it may have left
+    /// pieces no sealed index names, or a record older than its file, in any
+    /// blob. The next normal close writes the records that are behind and, in
+    /// a mode that overwrites, goes over the dead spans. The session's edits,
+    /// which the close packs, stay as they are.
     pub(crate) fn note_all_rewritten(&mut self) {
         let files = self
             .nodes

@@ -321,7 +321,7 @@ pub(crate) fn append_records(records: &mut Records<'_>, blobs: &[PathBuf]) -> Ap
             node.filler_at = record.filler_at;
         }
         if record.unlinked {
-            records.index.note_unlinked(&file_id);
+            records.index.list_rewritten(&file_id);
         }
     }
     if !appended.failed.is_empty() {
@@ -458,7 +458,7 @@ pub(crate) struct Written {
     pub filler_at: Option<u64>,
     /// The blob's first padded record, linked to none of the records before
     /// it. They stay in the blob, so it joins the rewritten list
-    /// ([`VaultIndex::note_unlinked`]): a close that overwrites goes over
+    /// ([`VaultIndex::list_rewritten`]): a close that overwrites goes over
     /// them as dead spans, and the slot rule never takes them for gone.
     pub unlinked: bool,
 }

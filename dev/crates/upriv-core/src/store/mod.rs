@@ -41,6 +41,8 @@ use crate::held_folder::HeldFolder;
 use crate::vault::wipe::PreviousCopies;
 
 pub(crate) use anchor::StoreAnchor;
+#[cfg(all(test, unix))]
+pub(crate) use chunk::fail_piece_writes;
 pub(crate) use chunk::imported_node;
 pub(crate) use chunk::{
     blob_file_id, blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files,

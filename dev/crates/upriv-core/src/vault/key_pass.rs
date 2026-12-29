@@ -448,7 +448,7 @@ fn fit_size(session: &mut OpenSession, target: &SizeTarget) -> bool {
             };
             let _ = session.staged_blobs.flush_now(&target.blob);
             if written.unlinked {
-                session.index.note_unlinked(&target.file_id);
+                session.index.list_rewritten(&target.file_id);
             }
             written.filler_at
         }
