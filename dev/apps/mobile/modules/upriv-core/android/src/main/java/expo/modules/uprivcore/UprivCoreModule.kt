@@ -320,7 +320,7 @@ class UprivCoreModule : Module() {
       val context = requireContext()
       val picked = withSystemScreen { originalsScreen.launch(folder) }.orEmpty()
       withContext(Dispatchers.IO) {
-        picked.distinct().map { OverwriteSelection(context, it) }.map { it.mount() }
+        picked.distinct().map { mountOriginal(context, it) }
       }
     }
 

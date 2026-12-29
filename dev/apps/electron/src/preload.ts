@@ -84,7 +84,7 @@ const originals = new Set<string>();
 let portal = "";
 let selection = 0;
 function approve(path: string) {
-  if (path) originals.add(/^[A-Za-z]:/.test(path) ? path.replaceAll("\\", "/") : path);
+  if (path) originals.add(/^(?:[A-Za-z]:|\\\\)/.test(path) ? path.replaceAll("\\", "/") : path);
 }
 window.addEventListener(
   "drop",
@@ -127,7 +127,7 @@ const api: UprivDesktopApi = {
         !Array.isArray(paths) ||
         !paths.every((path) => typeof path === "string" && originals.has(path))
       ) {
-        return { ok: false, error: "overwrite_refused: unselected original" };
+        return { ok: false, error: "overwrite_unselected: not a chosen original" };
       }
     }
     const current = selection;

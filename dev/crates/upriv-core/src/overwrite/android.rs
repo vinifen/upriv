@@ -1,74 +1,121 @@
-use super::{check_original, file_stamp, refused, Stamp};
-use crate::host_fs::{detached_file, directory_identity, overwrite_call};
+use super::unix::PrivateFolder;
+use super::{changed, document_place, file_stamp, link_count, Kind, Seen, Stamp};
+use crate::host_fs::{
+    detached_file, directory_identity, folder_identity, overwrite_call, symlink_metadata,
+};
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
-pub(super) fn open(path: &Path) -> io::Result<File> {
+/// The system's picker already named one document.
+pub(super) fn locate(path: &Path) -> io::Result<PathBuf> {
+    Ok(path.to_path_buf())
+}
+
+pub(super) fn is_folder(path: &Path) -> bool {
+    overwrite_call(path, "overwrite_inspect", None).is_ok_and(|value| value["children"].is_array())
+}
+
+pub(super) fn is_there(path: &Path) -> bool {
+    overwrite_call(path, "overwrite_inspect", None).is_ok()
+}
+
+/// Shared storage gives its owner no read-only mark to lift.
+pub(super) fn open(path: &Path, _lift: bool) -> io::Result<File> {
     detached_file(&overwrite_call(path, "overwrite_open", None)?)
 }
 
-pub(super) fn ensure_inactive(path: &Path, active: &Path) -> io::Result<()> {
-    // Separate SAF grants can lead to the same document. Compare the encoded
-    // document IDs, independent of the tree used to reach each one.
-    let value = overwrite_call(path, "overwrite_inspect", None)?;
-    let selected = value["document"].as_str().ok_or_else(refused)?;
-    let current = crate::host_fs::folder_identity(&active.join(crate::paths::UPRIV_DIR_NAME))?;
-    if selected.as_bytes().eq_ignore_ascii_case(&current) {
-        return Err(refused());
+/// What Upriv works on now, by document: separate grants can lead to the same
+/// one, whichever tree reaches it.
+#[derive(Default)]
+pub(super) struct InUse(Vec<PathBuf>);
+
+impl InUse {
+    /// Fails when a path in use does not tell which document it is: nothing
+    /// could then keep the pass away from it.
+    pub(super) fn now() -> io::Result<Self> {
+        let mut places = Vec::new();
+        for path in super::paths_in_use() {
+            match folder_identity(&path) {
+                Ok(id) => places.push(document_place(&String::from_utf8_lossy(&id))),
+                Err(error) => match symlink_metadata(&path) {
+                    Err(gone) if gone.kind() == io::ErrorKind::NotFound => {}
+                    _ => return Err(error),
+                },
+            }
+        }
+        Ok(Self(places))
     }
-    Ok(())
+
+    pub(super) fn holds_path(&self, _at: &Path) -> bool {
+        false
+    }
+
+    pub(super) fn holds(&self, seen: &Seen) -> bool {
+        self.0.iter().any(|path| seen.place.starts_with(path))
+    }
 }
 
-fn location<'a>(path: &Path, value: &'a serde_json::Value) -> io::Result<&'a Path> {
-    let relative = Path::new(value["relative"].as_str().ok_or_else(refused)?);
+fn location(value: &serde_json::Value) -> io::Result<&Path> {
+    let relative = Path::new(value["relative"].as_str().ok_or_else(changed)?);
     if relative.is_absolute()
         || relative
             .components()
             .any(|part| !matches!(part, std::path::Component::Normal(_)))
     {
-        return Err(refused());
+        return Err(changed());
     }
-    check_original(relative, super::selected_upriv_depth(path))?;
     Ok(relative)
 }
 
 // SAF grants don't imply raw filesystem access. Never ask a provider to
 // recursively delete a directory, even if its last listing was empty.
-fn local_folder(path: &Path, value: &serde_json::Value) -> io::Result<PathBuf> {
-    let root = Path::new(value["volume"].as_str().ok_or_else(refused)?);
+fn local_folder(value: &serde_json::Value) -> io::Result<PathBuf> {
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let root = Path::new(value["volume"].as_str().ok_or_else(denied)?);
     if !root.starts_with("/storage") || root.file_name().is_none() {
-        return Err(refused());
+        return Err(denied());
     }
-    let folder = root.join(location(path, value)?);
+    let folder = root.join(location(value)?);
     if std::fs::canonicalize(&folder)? != folder || !std::fs::symlink_metadata(&folder)?.is_dir() {
-        return Err(refused());
+        return Err(changed());
     }
     Ok(folder)
 }
 
-pub(super) fn inspect(path: &Path) -> io::Result<(Stamp, Vec<PathBuf>)> {
+pub(super) fn inspect(path: &Path, _chosen: bool) -> io::Result<Seen> {
     let value = overwrite_call(path, "overwrite_inspect", None)?;
-    let relative = location(path, &value)?;
+    let relative = location(&value)?;
+    let place = document_place(value["document"].as_str().ok_or_else(changed)?);
     let Some(names) = value["children"].as_array() else {
-        return Ok((file_stamp(&open(path)?)?, Vec::new()));
+        let file = open(path, false)?;
+        return Ok(Seen {
+            stamp: file_stamp(&file)?,
+            links: link_count(&file)?,
+            children: Vec::new(),
+            drive: false,
+            place,
+        });
     };
-    let id = local_folder(path, &value)
+    let drive = value["drive"] == true;
+    let id = local_folder(&value)
         .and_then(|folder| directory_identity(&folder))
         .unwrap_or_else(|_| relative.as_os_str().as_encoded_bytes().to_vec());
     let children = names
         .iter()
-        .map(|name| Ok(path.join(name.as_str().ok_or_else(refused)?)))
+        .map(|name| Ok(path.join(name.as_str().ok_or_else(changed)?)))
         .collect::<io::Result<_>>()?;
-    Ok((
-        Stamp {
+    Ok(Seen {
+        stamp: Stamp {
             id,
-            modified: None,
-            size: None,
+            kind: Kind::Folder,
         },
+        links: 1,
         children,
-    ))
+        drive,
+        place,
+    })
 }
 
 pub(super) fn remove(
@@ -76,25 +123,38 @@ pub(super) fn remove(
     expected: &Stamp,
     retained: &mut Option<String>,
 ) -> io::Result<()> {
-    if expected.size.is_none() {
+    if expected.kind == Kind::Folder {
         let value = overwrite_call(path, "overwrite_inspect", None)?;
         if !value["children"].as_array().is_some_and(Vec::is_empty) {
-            return Err(refused());
+            return Err(changed());
         }
-        let folder = local_folder(path, &value)?;
+        let folder = local_folder(&value)?;
         if directory_identity(&folder)? != expected.id {
-            return Err(refused());
+            return Err(changed());
         }
-        return super::unix::claim_and_remove(&folder, expected, retained);
+        return PrivateFolder::beside(&folder)?.remove(expected, None, retained);
     }
-    let file = open(path)?;
-    if file_stamp(&file)? != *expected {
-        return Err(refused());
+    Err(changed())
+}
+
+/// Overwrite one file with `pass`, once `check` finds it as it was, then
+/// delete it through its document.
+pub(super) fn erase_file(
+    path: &Path,
+    check: impl FnOnce(&mut File) -> io::Result<()>,
+    pass: impl FnOnce(&mut File) -> io::Result<Stamp>,
+    retained: &mut Option<String>,
+) -> io::Result<()> {
+    let mut file = open(path, true)?;
+    check(&mut file)?;
+    let current = pass(&mut file)?;
+    if file_stamp(&file)? != current {
+        return Err(changed());
     }
     let result = overwrite_call(path, "overwrite_file", Some(file.as_raw_fd()))?;
     if result["removed"] != true {
         *retained = result["retained"].as_str().map(str::to_owned);
-        return Err(refused());
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }

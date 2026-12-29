@@ -324,15 +324,24 @@ impl Overwrite for fs::File {
     }
 }
 
-/// Write random bytes over the first `len` bytes, flushing every
-/// [`OVERWRITE_SYNC_BYTES`] and at the end. Once `watch` is halted the rest of
-/// the file is left as it is.
+/// [`overwrite_ranges`] of the first `len` bytes.
 pub(crate) fn overwrite_contents(
     file: &mut impl Overwrite,
     len: u64,
     watch: &impl OverwriteWatch,
 ) -> io::Result<()> {
-    overwrite_ranges(file, &[(0, len)], watch, true)
+    overwrite_ranges(file, &[(0, len)], watch)
+}
+
+/// Write random bytes over each `(offset, len)` of `ranges`, flushing every
+/// [`OVERWRITE_SYNC_BYTES`] and at the end. Once `watch` is halted the rest of
+/// the file is left as it is.
+pub(crate) fn overwrite_ranges(
+    file: &mut impl Overwrite,
+    ranges: &[(u64, u64)],
+    watch: &impl OverwriteWatch,
+) -> io::Result<()> {
+    write_over(file, ranges, watch, true)
 }
 
 /// Write random bytes over each `(offset, len)` of `ranges` without the flush
@@ -344,12 +353,12 @@ pub(crate) fn overwrite_contents_unflushed(
     ranges: &[(u64, u64)],
     watch: &impl OverwriteWatch,
 ) -> io::Result<()> {
-    overwrite_ranges(file, ranges, watch, false)
+    write_over(file, ranges, watch, false)
 }
 
 /// Every range in one go, so a file with many ranges is flushed once at the
 /// end, not once per range.
-fn overwrite_ranges(
+fn write_over(
     file: &mut impl Overwrite,
     ranges: &[(u64, u64)],
     watch: &impl OverwriteWatch,

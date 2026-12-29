@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { formatBytes, type ListTranslate, type Original, type OverwriteReport } from "../domain";
+import {
+  errorDisplayI18nKey,
+  formatBytes,
+  isRpcError,
+  OVERWRITE_REASON_I18N,
+  type ListTranslate,
+  type Original,
+  type OverwriteFailure,
+  type OverwriteReport,
+} from "../domain";
 import type { JobService } from "../services";
 import { useCoreJob } from "./useCoreJob";
 
@@ -28,6 +37,7 @@ export function useOverwrite(
   const [preview, setPreview] = useState<OverwriteReport | null>(null);
   const [limit, setLimit] = useState(FAILURE_PAGE);
   const [failures, setFailures] = useState<string[]>([]);
+  const [refused, setRefused] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -53,6 +63,7 @@ export function useOverwrite(
     release(selection.current);
     retain?.([]);
     setFailures([]);
+    setRefused([]);
     selection.current = [];
     setItems([]);
     setConfirmed(false);
@@ -77,12 +88,38 @@ export function useOverwrite(
     }
   }
 
+  /** An item of the selection as the person knows its path. */
+  function pathOf({ root, relative }: { root: number; relative: string }): string {
+    const label = selection.current[root]!.label;
+    const windows = /^([a-z]:|\\\\)/i.test(label);
+    // The top of a drive already ends in its separator.
+    const base = (windows ? label.replace(/\\/g, "/") : label).replace(/\/$/, "");
+    const child = windows ? relative.replace(/\\/g, "/") : relative;
+    return child ? base + "/" + child : base;
+  }
+
+  function describe(item: OverwriteFailure): string {
+    const path = pathOf(item);
+    const line = (item.folder ? path + "/" : path) + " — " + t(OVERWRITE_REASON_I18N[item.reason]);
+    if (!item.retained) return line;
+    const parent = path.lastIndexOf("/") < 0 ? path.indexOf(":") : path.lastIndexOf("/");
+    const location = path.slice(0, parent + 1) + item.retained;
+    return line + ". " + t("overwrite.retained", { location });
+  }
+
   const { job, start, stop } = useCoreJob<{ writing: boolean }, OverwriteReport>(jobs, {
     onDone(report, { writing }) {
       active.current = false;
       if (!writing) {
-        if (visible.current) setPreview(report);
-        else clear();
+        if (!visible.current) {
+          clear();
+          return;
+        }
+        setPreview(report);
+        setLimit(FAILURE_PAGE);
+        setFailures(report.failures.map(describe));
+        if (report.failures.length)
+          setError(t(report.entries ? "overwrite.blocked" : "overwrite.blocked_all"));
         return;
       }
       const totals = {
@@ -91,18 +128,7 @@ export function useOverwrite(
         files: report.files,
       };
       if (report.failures.length) {
-        const details = report.failures.map(({ root, relative, folder, retained }) => {
-          const label = selection.current[root]!.label;
-          const windows = /^[a-z]:/i.test(label);
-          const base = windows ? label.replace(/\\/g, "/") : label;
-          const child = windows ? relative.replace(/\\/g, "/") : relative;
-          const path = child ? base + "/" + child : base;
-          const name = folder ? path + "/" : path;
-          if (!retained) return name;
-          const parent = path.lastIndexOf("/") < 0 ? path.indexOf(":") : path.lastIndexOf("/");
-          const location = path.slice(0, parent + 1) + retained;
-          return name + " — " + t("overwrite.retained", { location });
-        });
+        const details = report.failures.map(describe);
         const message =
           (report.stopped ? t("overwrite.stopped", totals) + " " : "") +
           t("overwrite.partial", totals);
@@ -120,7 +146,13 @@ export function useOverwrite(
       close();
       notify(t(report.stopped ? "overwrite.stopped" : "overwrite.done", totals));
     },
-    onFailed: (_, { writing }) => failure(t(writing ? "overwrite.failed" : "overwrite.refused")),
+    onFailed(cause, { writing }) {
+      const code = isRpcError(cause) ? cause.code : "";
+      if (code === "overwrite_changed") return failure(t("overwrite.changed"));
+      // The text of `io_error` names the data folder, not the originals.
+      const known = code === "io_error" ? null : errorDisplayI18nKey(cause);
+      failure(t(known ?? (writing ? "overwrite.failed" : "overwrite.check_failed")));
+    },
     onCancelled() {
       active.current = false;
       close();
@@ -150,6 +182,7 @@ export function useOverwrite(
     if (active.current || picking || !visible.current) return;
     const ticket = ++generation.current;
     setPicking(true);
+    setRefused([]);
     setConfirmed(false);
     try {
       const picked = await pick();
@@ -157,13 +190,15 @@ export function useOverwrite(
         release(picked);
         return;
       }
+      const reached = picked.filter(({ path }) => path);
+      setRefused(picked.filter(({ path }) => !path).map(({ label }) => label));
       const next = [...selection.current];
-      for (const original of picked) {
+      for (const original of reached) {
         if (next.some((item) => item.path === original.path || item.label === original.label))
           original.release?.();
         else next.push(original);
       }
-      if (picked.length) measure(next);
+      if (reached.length) measure(next);
     } catch {
       if (ticket === generation.current) {
         retain?.(selection.current.map((item) => item.path));
@@ -174,7 +209,8 @@ export function useOverwrite(
     }
   }
 
-  const ready = !!preview && confirmed && !job && !picking;
+  const confirmable = !job && !!preview?.entries;
+  const ready = confirmable && confirmed && !picking;
   return {
     open,
     close,
@@ -192,12 +228,21 @@ export function useOverwrite(
     showMoreFailures: () => setLimit((current) => current + FAILURE_PAGE),
     job,
     stop,
+    confirmable,
     ready,
     picking,
     add,
-    warning: items.some(({ path }) => /(?:^|[/\\])\.upriv[/\\]?$/i.test(path))
-      ? t("overwrite.upriv_warning")
-      : t("overwrite.warning"),
+    /** Something may go better on a second look: a check that failed, or one
+     * that left items out. */
+    canRetry: !job && items.length > 0 && (!preview || preview.failures.length > 0),
+    warning: t(preview?.upriv.length ? "overwrite.upriv_warning" : "overwrite.warning"),
+    /** Where the selection holds vaults or backups. */
+    places: preview?.upriv.map(pathOf) ?? [],
+    notes: [
+      refused.length ? t("overwrite.not_added", { names: refused.join(", ") }) : "",
+      preview?.names ? t("overwrite.names", { count: preview.names }) : "",
+      preview?.linked ? t("overwrite.linked", { count: preview.linked }) : "",
+    ].filter(Boolean),
     summary: preview
       ? t("overwrite.summary", {
           items: items.length,
@@ -221,6 +266,7 @@ export function useOverwrite(
     submit() {
       if (!ready || !preview || active.current) return;
       setError("");
+      setFailures([]);
       active.current = start({ writing: true }, (id) =>
         service.run(
           id,

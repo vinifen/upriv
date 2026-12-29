@@ -17,10 +17,10 @@
 //! - `upriv-pack`: zip and `.7z` import, vault and backup export. One at a time.
 //! - `upriv-data-folder`: the zip of the whole data folder. Work it refuses on
 //!   the other lanes answers at once instead of waiting behind the copy.
-//! - `upriv-import`: the file manager's imports and deletes, and the look at
-//!   what an import chose. Many threads: each file waits on one until the
-//!   group it goes into the vault with is on the disk, while the core streams
-//!   only a few files at a time.
+//! - `upriv-import`: the file manager's imports and deletes, Overwrite files,
+//!   and the look at what an import chose. Many threads: each file waits on one
+//!   until the group it goes into the vault with is on the disk, while the core
+//!   streams only a few files at a time.
 //! - `upriv-folder`: the calls that reach a folder of a list (a row's status,
 //!   an unlocked folder's attach, the backup folders). Several threads, so the
 //!   rows of a list check side by side; a folder that stopped answering holds

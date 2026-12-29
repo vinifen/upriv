@@ -667,7 +667,7 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
     }
     #[cfg(unix)]
     {
-        Ok(unix_identity(&std::fs::metadata(path)?))
+        Ok(metadata_identity(&std::fs::metadata(path)?))
     }
     #[cfg(windows)]
     {
@@ -679,7 +679,7 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
 pub(crate) fn opened_identity(folder: &std::fs::File) -> io::Result<Vec<u8>> {
     #[cfg(unix)]
     {
-        Ok(unix_identity(&folder.metadata()?))
+        Ok(metadata_identity(&folder.metadata()?))
     }
     #[cfg(windows)]
     {
@@ -692,10 +692,16 @@ pub(crate) fn opened_identity(folder: &std::fs::File) -> io::Result<Vec<u8>> {
     }
 }
 
+/// [`opened_identity`] of what `meta` was read from, a link itself too.
 #[cfg(unix)]
-fn unix_identity(meta: &std::fs::Metadata) -> Vec<u8> {
+pub(crate) fn metadata_identity(meta: &std::fs::Metadata) -> Vec<u8> {
     use std::os::unix::fs::MetadataExt;
-    [meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat()
+    unix_identity(meta.dev(), meta.ino())
+}
+
+#[cfg(unix)]
+pub(crate) fn unix_identity(device: u64, inode: u64) -> Vec<u8> {
+    [device.to_le_bytes(), inode.to_le_bytes()].concat()
 }
 
 /// The address a storage-access folder is known by: its document's URI, a

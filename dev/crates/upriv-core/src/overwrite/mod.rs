@@ -1,5 +1,8 @@
-//! Explicitly selected originals outside Upriv. The preview binds the ordered
-//! tree, file identities, sizes, change times and content. No path is persisted.
+//! Files and folders the person chose to overwrite and delete, wherever they
+//! are and whatever they are named. Only what stands in the way of the work
+//! itself keeps an item as it is ([`Reason`]): each such item is named with
+//! why, and the rest goes. The preview binds the ordered tree, file
+//! identities, sizes, change times and content. No path is persisted.
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(not(target_os = "android"))]
@@ -11,24 +14,36 @@ use android as platform;
 #[cfg(not(target_os = "android"))]
 use desktop as platform;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use crate::session::{Job, JobKind, JobStep};
-use crate::vault::wipe::{overwrite_contents, Overwrite, OverwriteWatch};
+use crate::session::{DataFolderJob, DataFolderJobGuard, Job, JobKind, JobStep};
+use crate::vault::wipe::{overwrite_ranges, Overwrite, OverwriteWatch};
 use crate::{Result, UprivError};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
 #[derive(Serialize)]
 pub struct Report {
     confirmation: String,
+    /// Everything the pass deletes: files, folders, and names.
+    entries: usize,
+    /// Files whose content is overwritten.
     files: usize,
     bytes: u64,
+    /// Links, sockets, and pipes, which have no content: only the name goes.
+    names: usize,
+    /// Files that also have a name outside the selection, which loses its
+    /// content too.
+    linked: usize,
     removed: usize,
+    /// What stays as it is, with why.
     failures: Vec<Failure>,
+    /// Where the selection holds vaults or backups of Upriv.
+    upriv: Vec<Place>,
     stopped: bool,
     items: Vec<Item>,
 }
@@ -41,6 +56,13 @@ struct Failure {
     relative: String,
     folder: bool,
     retained: Option<String>,
+    reason: Reason,
+}
+
+#[derive(Serialize)]
+struct Place {
+    root: usize,
+    relative: String,
 }
 
 #[derive(Serialize)]
@@ -49,36 +71,163 @@ struct Item {
     bytes: u64,
 }
 
-#[derive(Serialize, PartialEq)]
-struct Stamp {
-    id: Vec<u8>,
-    modified: Option<std::time::SystemTime>,
-    size: Option<u64>,
+/// Why an item stays as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Reason {
+    Permission,
+    /// The drive takes no writes.
+    ReadOnly,
+    Missing,
+    /// Another program holds it.
+    InUse,
+    /// Upriv itself works on it now: the data folder in use, an open vault's
+    /// unlocked folder, or a backup a copy reads.
+    InUseByUpriv,
+    /// A device or another object that is neither a file, a folder, nor a link.
+    #[cfg(not(target_os = "android"))]
+    Special,
+    /// Another drive shows its files here. Chosen on its own, they go.
+    #[cfg(not(target_os = "android"))]
+    OtherDrive,
+    /// The person's whole home folder, or a folder or drive that holds it.
+    #[cfg(not(target_os = "android"))]
+    Home,
+    Changed,
+    /// The drive has no room for what the pass or the delete writes.
+    NoSpace,
+    /// The drive did not read it, or did not keep what was written.
+    Unreadable,
 }
 
-fn refused() -> io::Error {
-    io::Error::from(io::ErrorKind::PermissionDenied)
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for Reason {}
+
+impl From<Reason> for io::Error {
+    fn from(reason: Reason) -> Self {
+        Self::other(reason)
+    }
+}
+
+impl Reason {
+    fn of(error: &io::Error) -> Self {
+        use io::ErrorKind as Kind;
+        let known = error.get_ref().and_then(|inner| inner.downcast_ref());
+        if let Some(reason) = known {
+            return *reason;
+        }
+        match error.kind() {
+            _ if crate::host_fs::is_held(error) => Self::InUse,
+            _ if is_new_link(error) => Self::Changed,
+            Kind::NotADirectory | Kind::DirectoryNotEmpty => Self::Changed,
+            Kind::StorageFull | Kind::QuotaExceeded => Self::NoSpace,
+            Kind::PermissionDenied => Self::Permission,
+            Kind::ReadOnlyFilesystem => Self::ReadOnly,
+            Kind::NotFound => Self::Missing,
+            Kind::ExecutableFileBusy | Kind::ResourceBusy => Self::InUse,
+            _ => Self::Unreadable,
+        }
+    }
+}
+
+fn changed() -> io::Error {
+    Reason::Changed.into()
+}
+
+/// A link stands where the walk resolved or met none.
+fn is_new_link(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ELOOP)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+enum Kind {
+    File {
+        size: u64,
+        #[serde(serialize_with = "time_parts")]
+        modified: std::time::SystemTime,
+    },
+    Folder,
+    /// A link, a socket, a pipe, or a further name of a file the pass already
+    /// overwrites.
+    Name,
+}
+
+/// A file may carry a date before 1970.
+fn time_parts<S: Serializer>(
+    time: &std::time::SystemTime,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    let parts = match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => (true, after),
+        Err(before) => (false, before.duration()),
+    };
+    parts.serialize(serializer)
+}
+
+/// What one path leads to, never through a link.
+#[derive(PartialEq, Serialize)]
+struct Stamp {
+    /// Not in the confirmation: Linux numbers a file or folder of a FAT or
+    /// exFAT drive anew each time it leaves the memory.
+    #[serde(skip)]
+    id: Vec<u8>,
+    kind: Kind,
+}
+
+/// One item as the walk found it.
+struct Seen {
+    stamp: Stamp,
+    /// Names the file has, this one included.
+    links: u64,
+    children: Vec<PathBuf>,
+    /// The folder is a drive's own top: its contents go and it stays.
+    drive: bool,
+    /// Where the item is, comparable with what [`platform::InUse`] holds.
+    place: PathBuf,
 }
 
 fn file_stamp(file: &File) -> io::Result<Stamp> {
     let meta = file.metadata()?;
-    #[cfg(unix)]
-    let links = std::os::unix::fs::MetadataExt::nlink(&meta);
-    #[cfg(windows)]
-    let links = crate::host_fs::windows_file_info(file)?.links;
-    if !meta.is_file() || links != 1 {
-        return Err(refused());
+    if !meta.is_file() {
+        return Err(changed());
     }
     Ok(Stamp {
         id: crate::host_fs::opened_identity(file)?,
-        modified: Some(meta.modified()?),
-        size: Some(meta.len()),
+        kind: Kind::File {
+            size: meta.len(),
+            modified: meta.modified()?,
+        },
     })
+}
+
+fn link_count(file: &File) -> io::Result<u64> {
+    #[cfg(unix)]
+    {
+        Ok(std::os::unix::fs::MetadataExt::nlink(&file.metadata()?))
+    }
+    #[cfg(windows)]
+    {
+        Ok(crate::host_fs::windows_file_info(file)?.links.into())
+    }
 }
 
 #[derive(Serialize)]
 struct Entry {
     root: usize,
+    #[serde(serialize_with = "name_bytes")]
     path: PathBuf,
     stamp: Stamp,
     content: Option<[u8; 32]>,
@@ -86,53 +235,288 @@ struct Entry {
     streams: Vec<desktop::windows::Stream>,
 }
 
+/// A name another program made need not be Unicode.
+fn name_bytes<S: Serializer>(path: &Path, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_bytes(path.as_os_str().as_encoded_bytes())
+}
+
 #[derive(Default)]
 struct Plan {
-    seen: HashSet<Vec<u8>>,
     entries: Vec<Entry>,
+    stays: Vec<Failure>,
+    /// Folders that keep something, so they stay too.
+    kept: HashSet<PathBuf>,
+    paths: HashSet<PathBuf>,
+    folders: HashSet<Vec<u8>>,
+    /// Each file by its identity, with how many of its names the walk has not
+    /// met.
+    unmet: HashMap<Vec<u8>, u64>,
+    /// Items with the identity of one the walk met before: the same item
+    /// reached another way, or a drive that tells its files apart badly.
+    twins: Vec<(usize, PathBuf, bool)>,
+    upriv: Vec<(PathBuf, Place)>,
+    in_use: platform::InUse,
+    /// Each `.upriv` the selection reaches, with whether another Upriv has a
+    /// vault of it open.
+    trees: HashMap<PathBuf, bool>,
+    /// Held while the selection holds a `.upriv`: no data folder is entered
+    /// until the pass ends.
+    data_folder: Option<DataFolderJobGuard>,
     files: usize,
     bytes: u64,
 }
 
 impl Plan {
-    fn visit(&mut self, job: &Job, root: usize, path: PathBuf, depth: usize) -> io::Result<bool> {
-        if job.is_stopped() || depth > 128 || !path.is_absolute() || path.to_str().is_none() {
-            return Err(refused());
-        }
-        check_original(&path, Some(depth))?;
-        let (stamp, mut children) = platform::inspect(&path)?;
-        if !self.seen.insert(stamp.id.clone()) {
-            return Err(refused());
-        }
-        let folder = stamp.size.is_none();
-        #[cfg(windows)]
-        let streams = desktop::windows::measure(&path, &stamp, job, &mut self.bytes)?;
-        let content = if let Some(len) = stamp.size {
-            let mut file = platform::open(&path)?;
-            let hash = fingerprint(&mut file, &stamp, job)?;
-            self.files += 1;
-            self.bytes = self.bytes.checked_add(len).ok_or_else(refused)?;
-            Some(hash)
-        } else {
-            children.sort_unstable();
-            for child in children {
-                if child.parent() != Some(&path) {
-                    return Err(refused());
-                }
-                self.visit(job, root, child, depth + 1)?;
+    fn new() -> io::Result<Self> {
+        Ok(Self {
+            in_use: platform::InUse::now()?,
+            ..Self::default()
+        })
+    }
+
+    /// Plan `path` with everything in it. An item that cannot go is noted and
+    /// the walk goes on.
+    fn add(&mut self, job: &Job, root: usize, path: &Path) -> Result<Item> {
+        let (first, bytes) = (self.entries.len(), self.bytes);
+        let mut folder = false;
+        let mut waiting = vec![path.to_path_buf()];
+        while let Some(at) = waiting.pop() {
+            job.ensure_running()?;
+            if !self.paths.insert(at.clone()) {
+                continue;
             }
-            None
+            let is_root = at == path;
+            let seen = match platform::inspect(&at, is_root) {
+                Ok(seen) => seen,
+                Err(error) => {
+                    let is_folder = platform::is_folder(&at);
+                    folder |= is_root && is_folder;
+                    let reason = if self.in_use.holds_path(&at) {
+                        Reason::InUseByUpriv
+                    } else {
+                        Reason::of(&error)
+                    };
+                    self.leave(root, path, &at, is_folder, reason);
+                    continue;
+                }
+            };
+            let is_folder = seen.stamp.kind == Kind::Folder;
+            folder |= is_root && is_folder;
+            if self.is_in_use(&at, &seen)? {
+                self.leave(root, path, &at, is_folder, Reason::InUseByUpriv);
+                continue;
+            }
+            self.note_upriv(root, path, &at, &seen.place);
+            match self.take(job, root, &at, seen) {
+                Ok(mut children) => {
+                    children.sort_unstable_by(|a, b| b.cmp(a));
+                    waiting.append(&mut children);
+                }
+                Err(error) => {
+                    job.ensure_running()?;
+                    self.leave(root, path, &at, is_folder, Reason::of(&error));
+                }
+            }
+        }
+        // A folder goes after everything in it.
+        self.entries[first..].reverse();
+        Ok(Item {
+            folder,
+            bytes: self.bytes - bytes,
+        })
+    }
+
+    /// Whether Upriv works on this item now. Once the selection reaches a
+    /// `.upriv` that is not in use, no switch may enter it before the end.
+    fn is_in_use(&mut self, at: &Path, seen: &Seen) -> Result<bool> {
+        if self.in_use.holds(seen) {
+            return Ok(true);
+        }
+        if !seen.place.iter().any(is_upriv) {
+            return Ok(false);
+        }
+        let tree = at
+            .ancestors()
+            .find(|part| part.file_name().is_some_and(is_upriv));
+        if self.data_folder.is_none() {
+            let root = tree.and_then(Path::parent).unwrap_or(at);
+            let Ok(guard) = DataFolderJobGuard::enter(root, DataFolderJob::Delete) else {
+                // A data folder is being copied or deleted.
+                return Ok(true);
+            };
+            // A switch may have landed there since the walk began.
+            self.in_use = platform::InUse::now()?;
+            if self.in_use.holds(seen) {
+                return Ok(true);
+            }
+            self.data_folder = Some(guard);
+        }
+        Ok(tree.is_some_and(|tree| match self.trees.get(tree) {
+            Some(held) => *held,
+            None => {
+                let held = is_open_elsewhere(tree);
+                self.trees.insert(tree.to_path_buf(), held);
+                held
+            }
+        }))
+    }
+
+    /// Note where the selection reaches vaults or backups, once for each tree.
+    fn note_upriv(&mut self, root: usize, chosen: &Path, at: &Path, place: &Path) {
+        let holds = |name: &OsStr| is_upriv(name) || is_backups(name);
+        let here = if at == chosen {
+            place.iter().any(holds)
+        } else {
+            at.file_name().is_some_and(holds)
         };
+        if here && !self.upriv.iter().any(|(known, _)| at.starts_with(known)) {
+            let relative = relative_text(chosen, at);
+            self.upriv
+                .push((at.to_path_buf(), Place { root, relative }));
+        }
+    }
+
+    /// Plan one item and answer what is in it.
+    fn take(&mut self, job: &Job, root: usize, at: &Path, seen: Seen) -> io::Result<Vec<PathBuf>> {
+        let Seen {
+            mut stamp,
+            links,
+            children,
+            drive,
+            ..
+        } = seen;
+        let mut content = None;
+        #[cfg(windows)]
+        let mut streams = Vec::new();
+        match stamp.kind {
+            Kind::Name => {}
+            Kind::Folder => {
+                if !self.folders.insert(stamp.id.clone()) {
+                    self.twins.push((root, at.to_path_buf(), true));
+                    return Ok(Vec::new());
+                }
+                if drive {
+                    return Ok(children);
+                }
+                #[cfg(windows)]
+                {
+                    streams = desktop::windows::measure(at, &stamp, job, &mut self.bytes)?;
+                }
+            }
+            Kind::File { size, .. } => match self.unmet.get_mut(&stamp.id) {
+                Some(0) => {
+                    self.twins.push((root, at.to_path_buf(), false));
+                    return Ok(Vec::new());
+                }
+                Some(unmet) => {
+                    *unmet -= 1;
+                    stamp.kind = Kind::Name;
+                }
+                None => {
+                    let mut file = platform::open(at, false)?;
+                    let hash = fingerprint(&mut file, stamp.kind, job)?;
+                    #[cfg(windows)]
+                    {
+                        streams = desktop::windows::measure(at, &stamp, job, &mut self.bytes)?;
+                    }
+                    self.unmet.insert(stamp.id.clone(), links.saturating_sub(1));
+                    self.files += 1;
+                    self.bytes += size;
+                    content = Some(hash);
+                }
+            },
+        }
         self.entries.push(Entry {
             root,
-            path,
+            path: at.to_path_buf(),
             stamp,
             content,
             #[cfg(windows)]
             streams,
         });
-        Ok(folder)
+        Ok(children)
     }
+
+    /// `at` stays as it is, and so does the folder it is in.
+    fn leave(&mut self, root: usize, chosen: &Path, at: &Path, folder: bool, reason: Reason) {
+        self.stays.push(Failure {
+            root,
+            relative: relative_text(chosen, at),
+            folder,
+            retained: None,
+            reason,
+        });
+        self.keep_parent(at);
+    }
+
+    /// Take out the folders that stay because of what they hold. What is in a
+    /// folder comes before it.
+    fn drop_kept(&mut self) {
+        let kept = &mut self.kept;
+        self.entries.retain(|entry| {
+            let goes = !kept.contains(&entry.path);
+            if !goes {
+                kept.extend(entry.path.parent().map(Path::to_path_buf));
+            }
+            goes
+        });
+    }
+
+    fn keep_parent(&mut self, at: &Path) {
+        self.kept.extend(at.parent().map(Path::to_path_buf));
+    }
+}
+
+/// What Upriv works on now: the `.upriv` of the data folder in use, the
+/// unlocked folders of open vaults, and the backups a copy reads.
+fn paths_in_use() -> Vec<PathBuf> {
+    let mut paths = crate::session::backups_read();
+    if let Some(root) = crate::vault::active_data_folder_root() {
+        paths.push(root.join(crate::paths::UPRIV_DIR_NAME));
+        let root = crate::paths::DataFolder::new(root);
+        paths.extend(crate::vault::folders_in_use(&root));
+    }
+    paths
+}
+
+fn is_upriv(name: &OsStr) -> bool {
+    name.eq_ignore_ascii_case(crate::paths::UPRIV_DIR_NAME)
+}
+
+/// `upriv-backups`, or the `upriv-<folder id>-backups` of a vault's own list.
+fn is_backups(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    name == "upriv-backups" || (name.starts_with("upriv-") && name.ends_with("-backups"))
+}
+
+/// Whether another Upriv has a vault of the `.upriv` at `tree` open.
+fn is_open_elsewhere(tree: &Path) -> bool {
+    let locks = std::fs::read_dir(tree.join("runtime"))
+        .into_iter()
+        .flatten();
+    locks
+        .flatten()
+        .map(|lock| lock.path())
+        .filter(|path| path.extension().is_some_and(|end| end == "lock"))
+        .any(|path| crate::lockfile::lock_held_elsewhere(&path))
+}
+
+/// An encoded document ID (`primary%3ADocuments%2FUpriv`) as a path. Shared
+/// storage ignores case, and Android 9 also names the phone's Documents folder
+/// as a storage of its own, `home:`.
+#[cfg(any(target_os = "android", test))]
+fn document_place(document: &str) -> PathBuf {
+    let document = document.to_ascii_lowercase();
+    let place = document.replacen("%3a", "/", 1).replace("%2f", "/");
+    match place.strip_prefix("home/") {
+        Some(rest) => Path::new("primary/documents").join(rest),
+        None => PathBuf::from(place),
+    }
+}
+
+fn relative_text(chosen: &Path, at: &Path) -> String {
+    let relative = at.strip_prefix(chosen).unwrap_or(Path::new(""));
+    relative.to_string_lossy().into_owned()
 }
 
 /// Omitting confirmation only measures. An execution rechecks the whole
@@ -151,48 +535,45 @@ pub fn run(id: &str, paths: Vec<PathBuf>, confirmation: Option<String>) -> Resul
             None
         };
         job.set_step(JobStep::CheckingFiles);
-        if paths.is_empty() {
-            return Err(UprivError::OverwriteRefused);
-        }
-        // Reserve the whole-data-folder job slot before checking which
-        // folder is active. Hold it through the last removal.
-        let mut data_folder = None;
-        for path in paths.iter().filter(|path| is_upriv(path)) {
-            let parent = path.parent().ok_or(UprivError::OverwriteRefused)?;
-            if data_folder.is_none() {
-                data_folder = Some(crate::session::DataFolderJobGuard::enter(
-                    parent,
-                    crate::session::DataFolderJob::Delete,
-                )?);
-            }
-            if let Some(active) = crate::vault::active_data_folder_root() {
-                platform::ensure_inactive(path, &active)
-                    .map_err(|_| UprivError::OverwriteRefused)?;
-            }
-        }
-        let mut plan = Plan::default();
+        let mut plan = Plan::new()?;
+        let mut chosen = Vec::new();
         let mut items = Vec::new();
-        for (root, path) in paths.iter().enumerate() {
-            let before = plan.bytes;
-            let folder = plan
-                .visit(job, root, path.clone(), 0)
-                .map_err(|_| UprivError::OverwriteRefused)?;
-            items.push(Item {
-                folder,
-                bytes: plan.bytes - before,
-            });
+        for (root, path) in paths.into_iter().enumerate() {
+            let (path, item) = match platform::locate(&path) {
+                Ok(found) => {
+                    let item = plan.add(job, root, &found)?;
+                    (found, item)
+                }
+                Err(error) => {
+                    let folder = platform::is_folder(&path);
+                    plan.leave(root, &path, &path, folder, Reason::of(&error));
+                    (path, Item { folder, bytes: 0 })
+                }
+            };
+            chosen.push(path);
+            items.push(item);
         }
-        let mut digest = Sha256::new();
-        for entry in &plan.entries {
-            digest.update(serde_json::to_vec(entry).map_err(|_| UprivError::OverwriteRefused)?);
-        }
+        plan.drop_kept();
+        let confirmed = plan.digest()?;
         let mut report = Report {
-            confirmation: crate::store::sha256_hex(digest),
+            confirmation: confirmed,
+            entries: plan.entries.len(),
             files: plan.files,
             bytes: plan.bytes,
+            names: plan
+                .entries
+                .iter()
+                .filter(|entry| entry.stamp.kind == Kind::Name)
+                .filter(|entry| !plan.unmet.contains_key(&entry.stamp.id))
+                .count(),
+            linked: plan.unmet.values().filter(|unmet| **unmet > 0).count(),
             items,
             removed: 0,
-            failures: Vec::new(),
+            failures: std::mem::take(&mut plan.stays),
+            upriv: std::mem::take(&mut plan.upriv)
+                .into_iter()
+                .map(|(_, place)| place)
+                .collect(),
             stopped: false,
         };
         let Some(expected) = confirmation else {
@@ -200,32 +581,48 @@ pub fn run(id: &str, paths: Vec<PathBuf>, confirmation: Option<String>) -> Resul
             return Ok(report);
         };
         if expected != report.confirmation {
-            return Err(UprivError::OverwriteRefused);
+            return Err(UprivError::OverwriteChanged);
         }
         job.begin(JobStep::OverwritingAll, plan.bytes);
-        for entry in plan.entries {
+        for entry in std::mem::take(&mut plan.entries) {
             if job.is_stopped() {
                 break;
             }
+            if plan.kept.contains(&entry.path) {
+                plan.keep_parent(&entry.path);
+                continue;
+            }
             let mut retained = None;
             match entry.erase(job, &mut retained) {
-                Ok(()) if entry.stamp.size.is_some() => {
+                Ok(()) if entry.content.is_some() => {
                     job.file_done();
                     report.removed += 1;
                 }
                 Ok(()) => {}
                 Err(_) if job.is_stopped() && retained.is_none() => break,
-                Err(_) => report.failures.push(Failure {
-                    root: entry.root,
-                    relative: entry
-                        .path
-                        .strip_prefix(&paths[entry.root])
-                        .expect("selected descendant")
-                        .to_string_lossy()
-                        .into_owned(),
-                    folder: entry.stamp.size.is_none(),
-                    retained,
-                }),
+                Err(error) => {
+                    plan.keep_parent(&entry.path);
+                    report.failures.push(Failure {
+                        root: entry.root,
+                        relative: relative_text(&chosen[entry.root], &entry.path),
+                        folder: entry.stamp.kind == Kind::Folder,
+                        retained,
+                        reason: Reason::of(&error),
+                    });
+                }
+            }
+        }
+        if !job.is_stopped() {
+            for (root, path, folder) in std::mem::take(&mut plan.twins) {
+                if platform::is_there(&path) {
+                    report.failures.push(Failure {
+                        root,
+                        relative: relative_text(&chosen[root], &path),
+                        folder,
+                        retained: None,
+                        reason: Reason::Changed,
+                    });
+                }
             }
         }
         if job.final_step().is_err() {
@@ -236,57 +633,27 @@ pub fn run(id: &str, paths: Vec<PathBuf>, confirmation: Option<String>) -> Resul
     })
 }
 
-fn is_upriv(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(crate::paths::UPRIV_DIR_NAME))
-}
-
-#[cfg(any(windows, target_os = "android"))]
-fn selected_upriv_depth(path: &Path) -> Option<usize> {
-    path.ancestors().position(is_upriv)
-}
-
-/// Only a directly selected .upriv may be erased. An enclosing selection,
-/// an individual vault component or an alias must not grant that consent.
-fn check_original(path: &Path, selected_depth: Option<usize>) -> io::Result<()> {
-    if path.file_name().is_none() {
-        return Err(refused());
-    }
-    let mut header = false;
-    let mut whole_tree = false;
-    for (depth, part) in path.ancestors().enumerate() {
-        let Some(name) = part.file_name() else {
-            continue;
+impl Plan {
+    /// What the person confirms: everything that goes, and everything that
+    /// stays.
+    fn digest(&self) -> Result<String> {
+        let mut digest = Sha256::new();
+        let mut add = |row: serde_json::Result<Vec<u8>>| {
+            row.map(|bytes| digest.update(bytes))
+                .map_err(|error| UprivError::Io(error.into()))
         };
-        let name = name.to_string_lossy();
-        let component = name.trim_end_matches([' ', '.']);
-        if crate::paths::path_is_under_reserved_upriv_tree(Path::new(component)) {
-            if !is_upriv(part) || selected_depth != Some(depth) {
-                return Err(refused());
-            }
-            whole_tree = true;
+        for entry in &self.entries {
+            add(serde_json::to_vec(entry))?;
         }
-        match component.to_ascii_lowercase().as_str() {
-            "vault.header" => header = true,
-            ".upriv-data-folders.toml"
-            | "upriv-backups"
-            | "upriv-unlocked"
-            | ".upriv-plain"
-            | ".upriv-unlocked-id" => return Err(refused()),
-            _ => {}
+        for stays in &self.stays {
+            add(serde_json::to_vec(stays))?;
         }
+        Ok(crate::store::sha256_hex(digest))
     }
-    if header && !whole_tree {
-        return Err(refused());
-    }
-    Ok(())
 }
 
 impl Entry {
     fn erase(&self, job: &Job, retained: &mut Option<String>) -> io::Result<()> {
-        if job.is_stopped() {
-            return Err(refused());
-        }
         #[cfg(windows)]
         {
             let _ = retained;
@@ -294,31 +661,48 @@ impl Entry {
         }
         #[cfg(not(windows))]
         {
-            if let Some(expected) = self.content {
-                let mut file = platform::open(&self.path)?;
-                if fingerprint(&mut file, &self.stamp, job)? != expected {
-                    return Err(refused());
+            let (Some(expected), Kind::File { size, .. }) = (self.content, self.stamp.kind) else {
+                return platform::remove(&self.path, &self.stamp, retained);
+            };
+            let check = |file: &mut File| {
+                if fingerprint(file, self.stamp.kind, job)? != expected {
+                    return Err(changed());
                 }
-                let len = self.stamp.size.ok_or_else(refused)?;
-                let current = verify_overwrite(&mut file, len, job)?;
-                if current.id != self.stamp.id || job.is_stopped() {
-                    return Err(refused());
+                Ok(())
+            };
+            let pass = |file: &mut File| {
+                let current = verify_overwrite(file, size, job)?;
+                if job.is_stopped() {
+                    return Err(changed());
                 }
-                platform::remove(&self.path, &current, retained)
-            } else {
-                platform::remove(&self.path, &self.stamp, retained)
-            }
+                Ok(current)
+            };
+            platform::erase_file(&self.path, check, pass, retained)
         }
     }
 }
 
-fn fingerprint(file: &mut File, stamp: &Stamp, job: &Job) -> io::Result<[u8; 32]> {
-    if file_stamp(file)? != *stamp {
-        return Err(refused());
+/// The digest of the whole file, which must be the file `kind` tells before
+/// and after it is read.
+fn fingerprint(file: &mut File, kind: Kind, job: &Job) -> io::Result<[u8; 32]> {
+    let Kind::File { size, .. } = kind else {
+        return Err(changed());
+    };
+    digest_unchanged(file, kind, &[(0, size)], job)
+}
+
+fn digest_unchanged(
+    file: &mut File,
+    kind: Kind,
+    ranges: &[(u64, u64)],
+    job: &Job,
+) -> io::Result<[u8; 32]> {
+    if file_stamp(file)?.kind != kind {
+        return Err(changed());
     }
-    let digest = read_digest(file, stamp.size.ok_or_else(refused)?, job)?;
-    if file_stamp(file)? != *stamp {
-        return Err(refused());
+    let digest = read_digest(file, ranges, job)?;
+    if file_stamp(file)?.kind != kind {
+        return Err(changed());
     }
     Ok(digest)
 }
@@ -359,37 +743,50 @@ impl Overwrite for CheckedWriter<'_> {
     }
 }
 
+/// One pass over the parts of the file that take room on the drive: writing
+/// its holes too would fill the drive.
 fn verify_overwrite(file: &mut File, len: u64, job: &Job) -> io::Result<Stamp> {
-    let expected = write_pass(file, len, job)?;
+    #[cfg(unix)]
+    let ranges = unix::data_ranges(file, len);
+    #[cfg(not(unix))]
+    let ranges = [(0, len)];
+    let expected = write_pass(file, &ranges, job)?;
+    job.advance(len - ranges.iter().map(|(_, len)| len).sum::<u64>());
     let current = file_stamp(file)?;
-    if current.size != Some(len) || fingerprint(file, &current, job)? != expected {
-        return Err(refused());
+    if !matches!(current.kind, Kind::File { size, .. } if size == len) {
+        return Err(changed());
+    }
+    if digest_unchanged(file, current.kind, &ranges, job)? != expected {
+        return Err(Reason::Unreadable.into());
     }
     Ok(current)
 }
 
-fn write_pass(file: &mut File, len: u64, job: &Job) -> io::Result<[u8; 32]> {
+fn write_pass(file: &mut File, ranges: &[(u64, u64)], job: &Job) -> io::Result<[u8; 32]> {
     let mut writer = CheckedWriter {
         file,
         digest: Sha256::new(),
     };
-    overwrite_contents(&mut writer, len, job)?;
+    overwrite_ranges(&mut writer, ranges, job)?;
     Ok(writer.digest.finalize().into())
 }
 
-fn read_digest(file: &mut File, len: u64, job: &Job) -> io::Result<[u8; 32]> {
-    file.rewind()?;
+/// The digest of each `(offset, length)` of `ranges`, one after another.
+fn read_digest(file: &mut File, ranges: &[(u64, u64)], job: &Job) -> io::Result<[u8; 32]> {
     let mut actual = Sha256::new();
     let mut buffer = zeroize::Zeroizing::new(vec![0; 64 * 1024]);
-    let mut left = len;
-    while left > 0 {
-        if job.is_stopped() {
-            return Err(refused());
+    for &(start, len) in ranges {
+        file.seek(io::SeekFrom::Start(start))?;
+        let mut left = len;
+        while left > 0 {
+            if job.is_stopped() {
+                return Err(changed());
+            }
+            let count = left.min(buffer.len() as u64) as usize;
+            file.read_exact(&mut buffer[..count])?;
+            actual.update(&buffer[..count]);
+            left -= count as u64;
         }
-        let count = left.min(buffer.len() as u64) as usize;
-        file.read_exact(&mut buffer[..count])?;
-        actual.update(&buffer[..count]);
-        left -= count as u64;
     }
     Ok(actual.finalize().into())
 }

@@ -1606,7 +1606,7 @@ export const rpcFolderSession: NonNullable<
     import("@upriv/shared").SessionPick | null;
 
 function original(label: string) {
-  return { path: /^[A-Za-z]:/.test(label) ? label.replaceAll("\\", "/") : label, label };
+  return { path: /^(?:[A-Za-z]:|\\\\)/.test(label) ? label.replaceAll("\\", "/") : label, label };
 }
 
 export const overwriteService = {

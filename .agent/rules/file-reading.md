@@ -58,7 +58,7 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 - A missing number reads as 1. A number no Upriv writes (0, a fraction, a negative number, text) reads as 1 in a settings or records file. A proof with one does not read.
 - A number says what its file holds. A later Upriv raises it only when it writes something new into that file, and writes the lowest number that holds what the file holds.
 - An Upriv reads a number up to its own. It stops reading at a higher number and protects the file from writes, renames, moves, quarantine and deletion (`file_too_new`), and every save checks its file's number first, under the file's lock where it has one.
-- Only an explicit Delete data folder may remove newer files inside the chosen `.upriv` and its vaults' zips in `upriv-backups/` beside it. Both overwrite modes cover those files in full. The list file and outside backups remain protected.
+- Only an explicit Delete data folder may remove newer files inside the chosen `.upriv` and its vaults' zips in `upriv-backups/` beside it. Both overwrite modes cover those files in full. The list file and outside backups remain protected. Overwrite files erases any file the person chose there, a newer one too.
 - A newer file stops only what needs it, and the UI says "Needs a newer Upriv".
 - The store has one number, the header's, raised first. The index files, the key copies, and `positions.json` carry it, and every AAD binds it under the header's names. Another store file whose number is not its header's is damage.
 - A file keeps its name, its syntax, and the place of its number; a change of syntax takes a new file name.
@@ -76,4 +76,4 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 - Act on a record that did not read, or drop one to "fix" its file.
 - Read a proof leniently.
 - Log a value, or the name of a key Upriv does not know.
-- Touch a newer file outside the whole-folder deletion exception.
+- Touch a newer file outside those two exceptions, Delete data folder and Overwrite files.

@@ -693,7 +693,7 @@ pub(crate) fn stop_attach(vault_dir: &Path) {
 }
 
 /// The folders open vaults use now: mounts and plain-text folders.
-fn folders_in_use(root: &DataFolder) -> Vec<PathBuf> {
+pub(crate) fn folders_in_use(root: &DataFolder) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     for id in open_session_ids() {
         let Ok(dir) = root.vault_dir(&id) else {

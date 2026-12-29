@@ -381,8 +381,10 @@ pub enum UprivError {
     #[error("job id is malformed or already running")]
     JobIdInvalid,
 
-    #[error("selection is protected, inaccessible or changed")]
-    OverwriteRefused,
+    /// What the person confirmed is not what is there now. Nothing was
+    /// overwritten.
+    #[error("the selection changed since it was checked")]
+    OverwriteChanged,
 
     /// The job is in its last step, which always finishes once it begins.
     #[error("this work can no longer be stopped")]

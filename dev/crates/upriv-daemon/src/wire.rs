@@ -201,7 +201,7 @@ pub fn is_read_method(method: &str) -> bool {
 
 /// One vault file copied in from the operating system, the look at what was
 /// chosen before an import (a `.7z`'s password test, a folder's walk), and the
-/// file manager's deletes, whose overwrite of what they let go of can take
+/// file manager's deletes and Overwrite files, whose overwrites can take
 /// long. Many threads, so a batch of files waits for the disk together, and
 /// neither a look nor a delete waits behind it. A stop for any still reaches
 /// stdin.

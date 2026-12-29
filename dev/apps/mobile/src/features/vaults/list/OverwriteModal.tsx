@@ -106,6 +106,16 @@ export function OverwriteModal({ state }: { state: OverwriteWindow }) {
           <Text style={[typography.body, { color: colors.onSurface }]}>{state.summary}</Text>
         )}
         <Text style={[typography.body, { color: colors.onErrorContainer }]}>{state.warning}</Text>
+        {state.places.map((place) => (
+          <Text key={place} selectable style={[typography.body, { color: colors.onSurface }]}>
+            {place}
+          </Text>
+        ))}
+        {state.notes.map((note) => (
+          <Text key={note} style={[typography.body, { color: colors.onSurface }]}>
+            {note}
+          </Text>
+        ))}
         <Text style={detail}>
           {t("overwrite.limits")} {t("overwrite.android_folders")}
         </Text>
@@ -129,7 +139,7 @@ export function OverwriteModal({ state }: { state: OverwriteWindow }) {
             label={t("overwrite.more_failures")}
           />
         )}
-        {!job && !preview && state.items.length > 0 && (
+        {state.canRetry && (
           <Button
             variant="secondary"
             disabled={picking}
@@ -137,7 +147,7 @@ export function OverwriteModal({ state }: { state: OverwriteWindow }) {
             label={t("action.retry")}
           />
         )}
-        {!job && preview && (
+        {state.confirmable && (
           <SwitchRow
             label={t("overwrite.confirm")}
             value={state.confirmed}

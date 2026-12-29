@@ -41,6 +41,8 @@ export * from "./vault-settings";
 export {
   parseOverwriteReport,
   OVERWRITE_PROGRESS,
+  OVERWRITE_REASON_I18N,
   type Original,
+  type OverwriteFailure,
   type OverwriteReport,
 } from "./overwrite";

@@ -159,6 +159,9 @@ pub(super) fn external_overwrite(params: Value) -> RpcResponse {
     let Ok(input) = serde_json::from_value::<OverwriteParams>(params) else {
         return err("invalid_request", "invalid overwrite request".into());
     };
+    if input.paths.is_empty() {
+        return err("invalid_request", "nothing to overwrite".into());
+    }
     match upriv_core::overwrite::run(&input.job, input.paths, input.confirmation) {
         Ok(report) => ok(json!(report)),
         Err(error) => map_core_err(error),

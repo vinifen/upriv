@@ -177,7 +177,9 @@ pub use unlocked_folder::{
     attach_unlocked_folder, attach_unlocked_folder_with_decision, unlocked_folder_info,
     AttachAnswer, AttachDecision, UnlockedFolderInfo,
 };
-pub(crate) use unlocked_folder::{refuse_folders_in_use, release_unlocked_container, row_leads_to};
+pub(crate) use unlocked_folder::{
+    folders_in_use, refuse_folders_in_use, release_unlocked_container, row_leads_to,
+};
 pub use unlocked_trust::UnlockedFolderConfirm;
 pub use welcome::{VaultWelcome, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH};
 pub(crate) use zip_io::StoreEnvelope;

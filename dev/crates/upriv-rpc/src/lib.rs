@@ -1886,7 +1886,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::StorageUnchanged => ("storage_unchanged", None),
         upriv_core::UprivError::ClipboardUnavailable => ("clipboard_unavailable", None),
         upriv_core::UprivError::JobStopped => ("job_stopped", None),
-        upriv_core::UprivError::OverwriteRefused => ("overwrite_refused", None),
+        upriv_core::UprivError::OverwriteChanged => ("overwrite_changed", None),
         upriv_core::UprivError::JobIdInvalid => ("invalid_request", None),
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
         upriv_core::UprivError::DataFolderExportInvalidRecord => {

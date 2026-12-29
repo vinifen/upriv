@@ -746,6 +746,11 @@ pub(crate) fn is_vault_backup_read_at(vault_dir: &Path) -> bool {
         .is_some_and(|zips| !zips.is_empty())
 }
 
+/// The backup zips copies read now, anywhere in this process.
+pub(crate) fn backups_read() -> Vec<PathBuf> {
+    lock_backup_reads().values().flatten().cloned().collect()
+}
+
 /// True while any backup copy reads a backup anywhere in this process.
 fn any_backup_read() -> bool {
     lock_backup_reads().values().any(|zips| !zips.is_empty())

@@ -26,8 +26,12 @@ it("previews multiple dropped originals and needs explicit consent for the destr
   const confirmation = "sha256:" + "a".repeat(64);
   const report = {
     confirmation,
+    entries: 4,
     files: 3,
     bytes: 10,
+    names: 0,
+    linked: 0,
+    upriv: [],
     failures: [],
     removed: 0,
     stopped: false,

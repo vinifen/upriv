@@ -123,6 +123,14 @@ export function OverwriteModal({ state }: { state: OverwriteWindow }) {
         )}
         <div className="space-y-1.5 rounded-lg bg-error-container/20 p-3">
           <p className="text-on-error-container">{state.warning}</p>
+          {state.places.map((place) => (
+            <p key={place} className="whitespace-pre-wrap break-all font-medium">
+              <bdi>{place}</bdi>
+            </p>
+          ))}
+          {state.notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
           <p className="text-xs text-on-surface-variant">{t("overwrite.limits")}</p>
         </div>
         {state.error && (
@@ -144,12 +152,12 @@ export function OverwriteModal({ state }: { state: OverwriteWindow }) {
             {t("overwrite.more_failures")}
           </Button>
         )}
-        {!job && !preview && state.items.length > 0 && (
+        {state.canRetry && (
           <Button variant="secondary" disabled={picking} onClick={state.retry}>
             {t("action.retry")}
           </Button>
         )}
-        {!job && preview && (
+        {state.confirmable && (
           <SwitchRow
             label={t("overwrite.confirm")}
             checked={state.confirmed}

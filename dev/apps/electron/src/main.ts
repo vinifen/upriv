@@ -684,7 +684,7 @@ async function handleInvoke(
     const options: Electron.OpenDialogOptions = {
       properties:
         params?.originals === true
-          ? ["openDirectory", "showHiddenFiles", "dontAddToRecent"]
+          ? ["openDirectory", "showHiddenFiles", "noResolveAliases", "dontAddToRecent"]
           : ["openDirectory", "createDirectory", "dontAddToRecent"],
       ...(title ? { title } : {}),
       ...(defaultPath ? { defaultPath } : {}),
@@ -703,10 +703,12 @@ async function handleInvoke(
       typeof params?.title === "string" && params.title.trim() ? params.title.trim() : undefined;
     const filters = parseOpenDialogFilters(params?.filters);
     const options: Electron.OpenDialogOptions = {
-      properties:
-        params?.multiple === true
-          ? ["openFile", "multiSelections", "dontAddToRecent"]
-          : ["openFile", "dontAddToRecent"],
+      properties: [
+        "openFile",
+        "dontAddToRecent",
+        ...(params?.multiple === true ? (["multiSelections"] as const) : []),
+        ...(params?.originals === true ? (["showHiddenFiles", "noResolveAliases"] as const) : []),
+      ],
       ...(title ? { title } : {}),
       ...(filters ? { filters } : {}),
     };

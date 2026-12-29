@@ -39,6 +39,9 @@ it("accepts only chosen roots or trusted file drops and forgets them on close", 
   expect((await request("/tmp/second")).ok).toBe(false);
   expect((await request("/tmp/dropped")).ok).toBe(false);
   expect((await request("/tmp/unselected")).ok).toBe(false);
+  bridge.invoke.mockResolvedValueOnce({ ok: true, value: "\\\\server\\share\\file" });
+  await api.invoke("pick_file", { originals: true });
+  expect((await request("//server/share/file")).ok).toBe(true);
   bridge.invoke.mockResolvedValueOnce({ ok: true, value: "/tmp/late" });
   const pending = api.invoke("pick_directory", { originals: true });
   api.retainOriginals([]);
