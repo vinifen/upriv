@@ -6,10 +6,9 @@ const t = (key: string, params?: Record<string, unknown>) =>
 const VAULT = { session: null, lastAccessedAt: "", lastAccessedWhen: "2m ago" };
 
 describe("vaultRowWhen", () => {
-  it("says when the vault was last open", () => {
+  it("shows only the date, and says what it is in the label", () => {
     expect(vaultRowWhen(VAULT, "en", t)).toEqual({
-      text: "vault.last_accessed(2m ago)",
-      short: "2m ago",
+      text: "2m ago",
       label: "vault.last_accessed(2m ago)",
       unexpected: false,
     });
@@ -18,7 +17,6 @@ describe("vaultRowWhen", () => {
   it("says in the date's place that the vault closed unexpectedly", () => {
     expect(vaultRowWhen({ ...VAULT, uncleanClose: true }, "en", t)).toEqual({
       text: "vault.closed_unexpectedly",
-      short: "vault.closed_unexpectedly",
       label: "unlock.unclean_close vault.last_accessed(2m ago)",
       unexpected: true,
     });

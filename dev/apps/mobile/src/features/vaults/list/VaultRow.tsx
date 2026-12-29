@@ -195,7 +195,7 @@ export function VaultRow({
             ]}
             numberOfLines={1}
           >
-            {variant === "block" || comfortable ? when.text : when.short}
+            {when.text}
           </Text>
         </>
       }

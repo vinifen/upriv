@@ -222,14 +222,10 @@ export function VaultRow({
                     className="flex min-w-0 items-center gap-1 text-xs text-on-surface-variant"
                     title={when.label}
                   >
-                    {when.unexpected || !comfortable ? (
-                      <Icon
-                        name={when.unexpected ? "warning" : "clock"}
-                        size={12}
-                        className="shrink-0 text-on-surface-variant"
-                      />
+                    {when.unexpected ? (
+                      <Icon name="warning" size={12} className="shrink-0 text-on-surface-variant" />
                     ) : null}
-                    <span className="min-w-0 truncate">{comfortable ? when.text : when.short}</span>
+                    <span className="min-w-0 truncate">{when.text}</span>
                   </span>
                 }
               />
