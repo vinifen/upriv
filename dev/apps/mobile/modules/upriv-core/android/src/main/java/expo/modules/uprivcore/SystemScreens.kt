@@ -11,6 +11,7 @@ import java.io.File
 import java.io.IOException
 import java.io.Serializable
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** `openingAt`: the `content://` folder the screen opens on, or empty for the system's choice. */
 internal data class PickFilesRequest(val multiple: Boolean, val openingAt: String) : Serializable
@@ -69,12 +70,21 @@ internal fun pickedFile(context: Context, uri: Uri): PickedFile {
   return PickedFile(uri, inAddress, -1L)
 }
 
+private fun pickedCopies(context: Context) = File(context.cacheDir, "picked")
+
+private val oldCopiesRemoved = AtomicBoolean()
+
+/** Removes, once per launch, the copies of picked files an app that ended left. */
+internal fun removeOldCopies(context: Context) {
+  if (oldCopiesRemoved.compareAndSet(false, true)) pickedCopies(context).deleteRecursively()
+}
+
 /**
  * A copy of [file] in the app's cache, for work that needs a path. It keeps
  * the extension, which tells what the file is. A copy cut off leaves nothing.
  */
 internal fun cachedCopy(context: Context, file: PickedFile): PickedFile {
-  val folder = File(context.cacheDir, "picked").apply { mkdirs() }
+  val folder = pickedCopies(context).apply { mkdirs() }
   val extension = file.name.substringAfterLast('.', "").filter(Char::isLetterOrDigit)
   val name = listOf(UUID.randomUUID().toString(), extension).filter(String::isNotEmpty)
   val copy = File(folder, name.joinToString("."))

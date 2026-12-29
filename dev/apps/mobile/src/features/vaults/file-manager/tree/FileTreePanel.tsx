@@ -346,9 +346,9 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   );
   folderPathsRef.current = folderPaths;
 
-  // Android detaches rows scrolled out of the list, and a detached row does not
-  // answer `measure`. Its last rect would sit over a row now in that spot, so
-  // each refresh starts empty and only rows on screen count.
+  // Each refresh starts empty: a row that left the list keeps no rect over one
+  // now in its spot. Rows scrolled out of sight answer too, with a place outside
+  // the list, so `hitDropFolder` first asks whether the finger is over the list.
   const refreshDropRects = useCallback(() => {
     dropRectsRef.current.clear();
     dropViewsRef.current.forEach((view, key) => {
@@ -386,6 +386,8 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const hitDropFolder = useCallback((pageX: number, pageY: number): string | null => {
     const source = dragSourceRef.current;
     if (!source) return null;
+    const rootRect = dropRectsRef.current.get(ROOT_DROP_KEY);
+    if (!rootRect || !pointInHitRect(pageX, pageY, rootRect)) return null;
 
     const bestKey = smallestContainingKey(
       dropRectsRef.current.entries(),
@@ -394,14 +396,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       (key) => key === ROOT_DROP_KEY,
     );
 
-    let folder: string | null = null;
-    if (bestKey) {
-      folder = dropFolderForRow(bestKey, folderPathsRef.current);
-    } else {
-      const rootRect = dropRectsRef.current.get(ROOT_DROP_KEY);
-      if (rootRect && pointInHitRect(pageX, pageY, rootRect)) folder = ROOT_DROP_KEY;
-    }
-
+    const folder = bestKey ? dropFolderForRow(bestKey, folderPathsRef.current) : ROOT_DROP_KEY;
     if (!folder || isDescendantPath(source, folder)) return null;
     return folder;
   }, []);

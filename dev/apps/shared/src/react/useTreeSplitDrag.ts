@@ -132,7 +132,9 @@ export function useTreeSplitDrag({
       dispatch({ type: "set_explorer_collapsed", collapsed: true });
       return;
     }
-    commit(percentRef.current);
+    // A press that moved nothing saves nothing: the percent may be one the
+    // window shows only for now.
+    if (percentRef.current !== drag.percent) commit(percentRef.current);
     // The saved % is rounded; paint it, since a render that keeps the same % changes nothing.
     paint(drag);
   }, [commit, dispatch, paint, setCollapsed]);

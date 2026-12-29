@@ -71,6 +71,9 @@ class UprivCoreModule : Module() {
   /** Held while the system's file or save screen is open: a second one would leave the first unanswered. */
   private val systemScreen = Mutex()
 
+  /** What `setFocusBlocked` was last asked for each view. Main thread only. */
+  private val focusBlocked = mutableMapOf<Int, Boolean>()
+
   override fun definition() = ModuleDefinition {
     Name("UprivCore")
 
@@ -371,11 +374,14 @@ class UprivCoreModule : Module() {
 
     /**
      * Keeps the focus of a keyboard out of all that the view with the tag `tag`
-     * holds, or lets it in.
+     * holds, or lets it in. The last call wins, also when an earlier one was
+     * still waiting for the view.
      */
-    AsyncFunction("setFocusBlocked") Coroutine { tag: Int, blocked: Boolean ->
+    AsyncFunction("setFocusBlocked") Coroutine { tag: Int, wanted: Boolean ->
       withContext(Dispatchers.Main) {
+        focusBlocked[tag] = wanted
         mountedGroup(tag)?.let { group ->
+          val blocked = focusBlocked[tag] ?: wanted
           group.descendantFocusability =
             if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_BEFORE_DESCENDANTS
           if (blocked) group.clearFocus()
@@ -496,6 +502,7 @@ class UprivCoreModule : Module() {
       // The copies a vault's file manager makes go on the clipboard marked
       // sensitive, and its close clears them while still in place.
       setClipboard(SensitiveClipboard(ctx))
+      removeOldCopies(ctx)
       runtimeConfigured = true
     }
   }
