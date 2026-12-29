@@ -13,6 +13,8 @@ mod access;
 mod explorer;
 #[cfg(target_os = "linux")]
 mod fuse_host;
+#[cfg(target_os = "linux")]
+mod preview_holds;
 mod thumbnails;
 #[cfg(windows)]
 mod winfsp_windows;

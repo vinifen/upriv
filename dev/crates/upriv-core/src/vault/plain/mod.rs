@@ -22,6 +22,7 @@
 
 mod dest;
 mod disk;
+mod explorer_previews;
 mod leftover;
 mod marker;
 mod names;
@@ -39,6 +40,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use self::disk::DiskStamp;
+use self::explorer_previews::ExplorerPreviews;
 use self::marker::{Marker, MARKER_NAME};
 use self::names::NameRules;
 use self::sweep::Visit;
@@ -126,6 +128,8 @@ pub(crate) struct PlainSession {
     tracked: usize,
     /// Files Close now removed before the seal.
     dropped: u32,
+    /// What Explorer may have drawn of the folder this session.
+    previews: ExplorerPreviews,
     totals: PlainTotals,
     last: Option<PlainSyncReport>,
     since: String,
@@ -142,6 +146,7 @@ impl PlainSession {
     ) -> Self {
         Self {
             bridge: crate::host_fs::is_bridge_path(&folder),
+            previews: ExplorerPreviews::of(&folder),
             folder,
             anchor: None,
             token,
@@ -860,7 +865,12 @@ pub(crate) fn drop_files_before_seal(plain: &mut PlainSession) {
     }
     let mut skip = vec![MARKER_NAME];
     skip.extend(plain.helpers.iter().map(String::as_str));
-    let swept = sweep::sweep_folder(&plain.folder, &skip, &mut |_, _| Visit::Delete);
+    let previews = &mut plain.previews;
+    previews.note_folders(&plain.folder);
+    let swept = sweep::sweep_folder(&plain.folder, &skip, &mut |rel, stamp| {
+        previews.note_file(rel, stamp);
+        Visit::Delete
+    });
     plain.dropped = swept.map_or(0, |swept| swept.removed);
     plain
         .pending
@@ -935,10 +945,13 @@ fn clear_folder(
 ) -> FolderCleared {
     // Windows keeps the name of a folder on some drives while it is open.
     plain.anchor = None;
-    let folder = plain.folder.as_path();
     let marker = session_marker(&plain);
     let proven = marker.is_some();
+    let mut previews = std::mem::take(&mut plain.previews);
+    previews.note_folders(&plain.folder);
+    let folder = plain.folder.as_path();
     let mut choose = |rel: &str, stamp: &DiskStamp| {
+        previews.note_file(rel, stamp);
         let known = saved_or_ours(&plain, rel, stamp);
         if !hurry.load(Ordering::Relaxed) {
             known
@@ -968,7 +981,7 @@ fn clear_folder(
                 gone
             }
         };
-    residue::purge_after_close(folder);
+    residue::purge_after_close(folder, previews);
     FolderCleared {
         removed,
         kept,

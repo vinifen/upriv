@@ -437,6 +437,7 @@ struct AppShutdownParams {
 pub fn hurry_shutdown() {
     stop_jobs_for_quit();
     upriv_core::hurry_partials();
+    upriv_core::hurry_trace_cleanup();
     if let Ok(Some(root)) = optional_data_folder() {
         upriv_core::hurry_quit(&root);
     }
@@ -488,11 +489,15 @@ pub(super) fn app_shutdown(params: Value) -> RpcResponse {
     // A normal quit waits for the plain-text file a stop left to be
     // overwritten, as a close already running finishes first. Close now does
     // not, also at the core's exit: what the wipe has not reached keeps its
-    // record for the next launch.
+    // record for the next launch. The previews and Trash items the system kept
+    // of the closed vaults' files get two minutes at most, and Close now gives
+    // them none.
     if now {
         upriv_core::hurry_partials();
+        upriv_core::hurry_trace_cleanup();
     } else {
         upriv_core::wait_for_partials();
+        upriv_core::wait_for_trace_cleanup();
     }
     response
 }

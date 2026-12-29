@@ -1259,6 +1259,7 @@
   "modal.quit_now.no_backup": "No se escribe ninguna copia de seguridad. El próximo bloqueo normal de cada bóveda escribe una.",
   "modal.quit_now.changes_lost": "Los cambios sin guardar se pierden, incluidos los que otras apps hicieron en una carpeta en texto plano y que su bóveda aún no guardó. Todo lo ya guardado sigue seguro.",
   "modal.quit_now.not_wiped": "Las carpetas en texto plano no se borran de forma segura. Sus archivos se eliminan sin sobrescribirse, así que aún pueden recuperarse del disco.",
+  "modal.quit_now.previews": "Las miniaturas que el sistema creó de los archivos abiertos en una carpeta desbloqueada pueden no sobrescribirse. Algunas pueden seguir siendo legibles en este equipo.",
   "modal.quit_now.not_erased": "En las bóvedas que sobrescriben lo que dejan de usar, los archivos que esperan su sobrescritura se eliminan sin sobrescribirlos: hasta que el disco reutilice el espacio, alguien con la contraseña y herramientas de recuperación de archivos podría leer parte de ellos. Las partes antiguas de los archivos editados esperan al próximo bloqueo normal de cada bóveda.",
   "modal.lock_now.confirm": "Bloquear ahora",
   "modal.delete_now.title": "¿Eliminar esta bóveda ahora?",

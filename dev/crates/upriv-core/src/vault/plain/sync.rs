@@ -27,6 +27,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
 use super::disk::{self, DiskStamp, Scan, Seen};
+use super::explorer_previews::ExplorerPreviews;
 use super::marker;
 use super::names::NameRules;
 use super::sweep;
@@ -1022,7 +1023,13 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
     };
     report.skipped = scan.skipped + scan.unreadable.len() as u32;
     let now = unix_nanos_now();
+    let mut previews = ExplorerPreviews::of(&folder);
+    previews.note_scan(&scan);
+    previews.note_folders(&folder);
     let plan = with_open_session(dir, |session| {
+        if let Some(plain) = session.plain.as_mut() {
+            plain.previews.add(previews);
+        }
         let view = store_view(&session.index);
         let plain = session
             .plain

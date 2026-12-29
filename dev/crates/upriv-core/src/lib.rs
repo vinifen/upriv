@@ -28,6 +28,7 @@ pub mod session;
 pub mod store;
 mod sys_memory;
 pub mod time;
+mod trace_cleanup;
 pub mod vault;
 mod volumes;
 #[cfg(windows)]
@@ -52,6 +53,8 @@ pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, Thi
 pub use error::{
     DataFolderDeleteRefusal, ImportBlockReason, ImportBlockedItem, Result, UprivError,
 };
+
+pub use trace_cleanup::{hurry_trace_cleanup, wait_for_trace_cleanup};
 
 pub use password::{
     generate_password, PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH,

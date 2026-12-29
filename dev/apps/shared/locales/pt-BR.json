@@ -1259,6 +1259,7 @@
   "modal.quit_now.no_backup": "Nenhum backup é gravado. O próximo bloqueio normal de cada cofre grava um.",
   "modal.quit_now.changes_lost": "As alterações não salvas são perdidas, inclusive as que outros apps fizeram em uma pasta de texto puro e que o cofre ainda não salvou. Tudo o que já foi salvo continua seguro.",
   "modal.quit_now.not_wiped": "As pastas de texto puro não são limpas com segurança. Os arquivos são apagados sem ser sobrescritos, então ainda podem ser recuperados do disco.",
+  "modal.quit_now.previews": "As miniaturas que o sistema criou dos arquivos abertos em uma pasta desbloqueada podem não ser sobrescritas. Algumas podem continuar legíveis neste computador.",
   "modal.quit_now.not_erased": "Nos cofres que sobrescrevem o que deixam de usar, os arquivos que aguardam sobrescrita são excluídos sem ser sobrescritos: até o disco reutilizar o espaço, alguém com a senha e ferramentas de recuperação de arquivos pode ler parte deles. As partes antigas de arquivos editados aguardam o próximo bloqueio normal de cada cofre.",
   "modal.lock_now.confirm": "Bloquear agora",
   "modal.delete_now.title": "Excluir este cofre agora?",

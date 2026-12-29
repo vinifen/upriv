@@ -1259,6 +1259,7 @@
   "modal.quit_now.no_backup": "No backup is written. The next normal lock of each vault writes one.",
   "modal.quit_now.changes_lost": "Unsaved changes are lost, including changes other apps made in a plain-text folder that its vault has not saved yet. Everything already saved stays safe.",
   "modal.quit_now.not_wiped": "Plain-text folders are not wiped. Their files are deleted without being overwritten, so they can still be recovered from the disk.",
+  "modal.quit_now.previews": "Previews the system made of files opened in an unlocked folder may not be overwritten. Some may stay readable on this computer.",
   "modal.quit_now.not_erased": "In vaults that overwrite what they let go of, files waiting to be overwritten are deleted without being overwritten: until the disk reuses the space, someone with the password and file-recovery tools may read some of them. The old parts of edited files wait for each vault's next normal lock.",
   "modal.lock_now.confirm": "Lock now",
   "modal.delete_now.title": "Delete this vault now?",

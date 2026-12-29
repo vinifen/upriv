@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use super::dest;
 use super::disk;
+use super::explorer_previews::ExplorerPreviews;
 use super::marker::{self, Marker, MARKER_NAME};
 use super::residue;
 use super::sweep::{self, Visit};
@@ -870,10 +871,13 @@ fn wipe_folder_inner(
     if let Ok((_, bytes)) = disk::tally(folder, &[MARKER_NAME]) {
         job.set_total(bytes);
     }
-    let swept = sweep::sweep_folder(folder, &[MARKER_NAME], &mut |_, stamp| {
+    let mut previews = ExplorerPreviews::of(folder);
+    previews.note_folders(folder);
+    let swept = sweep::sweep_folder(folder, &[MARKER_NAME], &mut |rel, stamp| {
         if job.is_stopped() {
             return Visit::Keep;
         }
+        previews.note_file(rel, stamp);
         job.advance(stamp.len);
         Visit::Wipe
     })?;
@@ -893,7 +897,7 @@ fn wipe_folder_inner(
             }
         }
     }
-    residue::purge_after_close(folder);
+    residue::purge_after_close(folder, previews);
     Ok(wipe)
 }
 

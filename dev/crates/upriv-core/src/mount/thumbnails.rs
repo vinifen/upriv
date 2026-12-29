@@ -7,7 +7,8 @@
 //! syncs, and unlinks the ones whose `Thumb::URI` is under that folder. While
 //! the vault is open, the same wipe runs on [`OPEN_PURGE_INTERVAL`]. The scan
 //! does not run on the close or open path. A wipe writes one info line with
-//! the count. A bad cache writes one warning.
+//! the count. A bad cache writes one warning. A preview that loses its name
+//! before a scan reaches it is `preview_holds`' work.
 //!
 //! Windows does not use this scanner. Explorer's `thumbcache_*.db` is a
 //! machine-wide hash cache, so the WinFsp mount prevents preview generation
@@ -23,10 +24,11 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::logging::{log_event, LogLevel};
+use crate::trace_cleanup::TraceCleanup;
 
-const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+pub(super) const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const THUMB_URI_KEYWORD: &str = "Thumb::URI";
-const THUMB_SIZE_DIRS: &[&str] = &["normal", "large", "x-large", "xx-large"];
+pub(super) const THUMB_SIZE_DIRS: &[&str] = &["normal", "large", "x-large", "xx-large"];
 /// Notes of the previews that failed, in a folder for each program that made
 /// one. Each note is a PNG that names its file.
 const THUMB_FAIL_DIR: &str = "fail";
@@ -36,7 +38,7 @@ const MAX_TEXT_CHUNK: u64 = 64 * 1024;
 /// `Thumb::URI` sits near the front of a freedesktop PNG. Stop if it does not.
 const MAX_PNG_CHUNKS: u32 = 32;
 const MAX_CACHE_ENTRIES: u32 = 50_000;
-const MAX_PNG_LEN: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_PNG_LEN: u64 = 8 * 1024 * 1024;
 const PURGE_BUDGET: Duration = Duration::from_secs(20);
 /// How often to wipe previews while a vault folder is open.
 const OPEN_PURGE_INTERVAL: Duration = Duration::from_secs(2 * 60);
@@ -64,6 +66,7 @@ fn watch_vault_folder_linux(folder: &Path) {
     let failed = ensure_worker(&mut schedule);
     drop(schedule);
     SCHEDULE_CV.notify_one();
+    super::preview_holds::watch(folder);
     if failed {
         log_purge_problem();
     }
@@ -83,6 +86,7 @@ fn unwatch_vault_folder_linux(folder: &Path) {
     schedule.unwatch(folder);
     drop(schedule);
     SCHEDULE_CV.notify_one();
+    super::preview_holds::unwatch(folder);
 }
 
 /// Delete thumbnail-cache PNGs whose URI is under `folder`.
@@ -192,7 +196,7 @@ fn log_thumbnails_wiped(count: u32) {
     );
 }
 
-fn log_purge_problem() {
+pub(super) fn log_purge_problem() {
     log_event(LogLevel::Warn, "vault_thumbnail_purge_failed", &[]);
 }
 
@@ -205,6 +209,8 @@ struct Schedule {
     worker_alive: bool,
     running_since: Option<Instant>,
     stuck_logged: bool,
+    /// Held while a scan is queued or runs.
+    working: Option<TraceCleanup>,
 }
 
 impl Schedule {
@@ -218,6 +224,7 @@ impl Schedule {
             worker_alive: false,
             running_since: None,
             stuck_logged: false,
+            working: None,
         }
     }
 
@@ -255,6 +262,7 @@ impl Schedule {
         }
         if !self.pending.iter().any(|queued| queued == &path) {
             self.pending.push_back(path);
+            self.working.get_or_insert_with(TraceCleanup::begin);
         }
         stuck
     }
@@ -305,10 +313,13 @@ impl Schedule {
                 self.pending.push_back(path);
             }
         }
+        if self.pending.is_empty() {
+            self.working = None;
+        }
     }
 }
 
-fn thumbnail_cache_roots() -> Vec<PathBuf> {
+pub(super) fn thumbnail_cache_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
         if !xdg.is_empty() {
@@ -486,7 +497,7 @@ fn purge_thumbnail_dir(
     }
 }
 
-fn png_thumb_uri(file: &mut File) -> Option<String> {
+pub(super) fn png_thumb_uri(file: &mut (impl Read + Seek)) -> Option<String> {
     let mut signature = [0u8; 8];
     file.read_exact(&mut signature).ok()?;
     if &signature != PNG_SIGNATURE {
@@ -499,7 +510,7 @@ fn png_thumb_uri(file: &mut File) -> Option<String> {
         let len = u32::from_be_bytes(len_buf) as u64;
         let mut kind = [0u8; 4];
         file.read_exact(&mut kind).ok()?;
-        if &kind == b"tEXt" {
+        if matches!(&kind, b"tEXt" | b"zTXt" | b"iTXt") {
             if len > MAX_TEXT_CHUNK {
                 return None;
             }
@@ -510,7 +521,7 @@ fn png_thumb_uri(file: &mut File) -> Option<String> {
             if png_crc(&kind, &data) != u32::from_be_bytes(crc_buf) {
                 return None;
             }
-            if let Some(uri) = text_value(&data, THUMB_URI_KEYWORD) {
+            if let Some(uri) = text_value(&kind, &data, THUMB_URI_KEYWORD) {
                 return Some(uri);
             }
             continue;
@@ -530,16 +541,37 @@ fn png_thumb_uri(file: &mut File) -> Option<String> {
     None
 }
 
-fn text_value(chunk: &[u8], keyword: &str) -> Option<String> {
-    let split = chunk.iter().position(|byte| *byte == 0)?;
-    if chunk[..split] != *keyword.as_bytes() {
-        return None;
-    }
-    let value = &chunk[split + 1..];
-    if !value.is_ascii() {
-        return None;
-    }
-    String::from_utf8(value.to_vec()).ok()
+/// The value `keyword` has in a text chunk. GNOME writes it plain (`tEXt`).
+/// Qt, so KDE, deflates a value of 40 characters or more (`zTXt`), and takes
+/// `iTXt` for one outside Latin-1.
+fn text_value(kind: &[u8; 4], chunk: &[u8], keyword: &str) -> Option<String> {
+    let rest = chunk.strip_prefix(keyword.as_bytes())?.strip_prefix(&[0])?;
+    let value = match kind {
+        // The byte before the value names the method, and 0 is deflate.
+        b"zTXt" => inflate(rest.strip_prefix(&[0])?)?,
+        b"iTXt" => {
+            let (&compressed, rest) = rest.split_first()?;
+            // The method, then the language and the translated keyword, each
+            // ended by a zero.
+            let mut parts = rest.strip_prefix(&[0])?.splitn(3, |byte| *byte == 0);
+            let text = parts.nth(2)?;
+            if compressed == 0 {
+                text.to_vec()
+            } else {
+                inflate(text)?
+            }
+        }
+        _ => rest.to_vec(),
+    };
+    String::from_utf8(value).ok().filter(|uri| uri.is_ascii())
+}
+
+/// A zlib stream of at most [`MAX_TEXT_CHUNK`] bytes.
+fn inflate(deflated: &[u8]) -> Option<Vec<u8>> {
+    let mut value = Vec::new();
+    let mut reader = flate2::read::ZlibDecoder::new(deflated).take(MAX_TEXT_CHUNK + 1);
+    reader.read_to_end(&mut value).ok()?;
+    (value.len() as u64 <= MAX_TEXT_CHUNK).then_some(value)
 }
 
 /// PNG CRC-32 over the chunk type and data (ISO-3309).
@@ -634,7 +666,7 @@ fn normalize_absolute(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn finished(scan: ThumbnailScan) -> u32 {
@@ -719,23 +751,25 @@ mod tests {
         assert!(!schedule.request(mount, start + PURGE_STUCK_AFTER + Duration::from_secs(2)));
     }
 
-    fn text_chunk(keyword_and_value: &[u8]) -> Vec<u8> {
+    fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
         let mut chunk = Vec::new();
-        chunk.extend_from_slice(&(keyword_and_value.len() as u32).to_be_bytes());
-        chunk.extend_from_slice(b"tEXt");
-        chunk.extend_from_slice(keyword_and_value);
-        let crc = png_crc(b"tEXt", keyword_and_value);
-        chunk.extend_from_slice(&crc.to_be_bytes());
+        chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        chunk.extend_from_slice(kind);
+        chunk.extend_from_slice(data);
+        chunk.extend_from_slice(&png_crc(kind, data).to_be_bytes());
         chunk
     }
 
-    fn thumb_png(uri: &str) -> Vec<u8> {
-        let mut body = format!("{THUMB_URI_KEYWORD}\0{uri}").into_bytes();
+    pub(in crate::mount) fn thumb_png(uri: &str) -> Vec<u8> {
+        png_with(b"tEXt", format!("{THUMB_URI_KEYWORD}\0{uri}").as_bytes())
+    }
+
+    /// A preview whose `Thumb::URI` sits in a chunk of `kind` holding `data`.
+    fn png_with(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
         let mut png = Vec::new();
         png.extend_from_slice(PNG_SIGNATURE);
-        let software = b"Software\0test";
-        png.extend(text_chunk(software));
-        png.extend(text_chunk(&std::mem::take(&mut body)));
+        png.extend(chunk(b"tEXt", b"Software\0test"));
+        png.extend(chunk(kind, data));
         png.extend_from_slice(&0u32.to_be_bytes());
         png.extend_from_slice(b"IEND");
         let crc = png_crc(b"IEND", b"");
@@ -820,6 +854,45 @@ mod tests {
         assert!(cache.join("large/note.txt").exists());
         assert!(cache.join("normal/bad-crc.png").exists());
         assert!(cache.join("other/ignored.png").exists());
+    }
+
+    fn deflate(text: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let level = flate2::Compression::default();
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), level);
+        encoder.write_all(text).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn the_uri_is_read_from_every_text_chunk_a_file_manager_writes() {
+        let uri = "file:///mnt/vault/a/long/path/to/some/photo%20one.png";
+        let read = |kind: &[u8; 4], rest: &[u8]| {
+            let data = [THUMB_URI_KEYWORD.as_bytes(), b"\0", rest].concat();
+            png_thumb_uri(&mut std::io::Cursor::new(png_with(kind, &data)))
+        };
+        let packed = deflate(uri.as_bytes());
+        let expected = Some(uri.to_string());
+        assert_eq!(read(b"tEXt", uri.as_bytes()), expected);
+        assert_eq!(
+            read(b"zTXt", &[b"\0", packed.as_slice()].concat()),
+            expected
+        );
+        assert_eq!(
+            read(b"iTXt", &[b"\0\0en\0key\0", uri.as_bytes()].concat()),
+            expected
+        );
+        assert_eq!(
+            read(b"iTXt", &[b"\x01\0\0\0", packed.as_slice()].concat()),
+            expected
+        );
+
+        // An unknown method, bytes that are no stream, and one past the limit.
+        assert_eq!(read(b"zTXt", &[b"\x01", packed.as_slice()].concat()), None);
+        assert_eq!(read(b"zTXt", b"\0file:///mnt"), None);
+        let bomb = deflate(&vec![b'a'; MAX_TEXT_CHUNK as usize + 1]);
+        assert_eq!(read(b"zTXt", &[b"\0", bomb.as_slice()].concat()), None);
+        assert_eq!(read(b"iTXt", b"\0\0en"), None);
     }
 
     #[cfg(unix)]
