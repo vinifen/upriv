@@ -182,8 +182,9 @@ export function VaultSettingsModal({
     reloadSettings,
   } = useAppSettingsContext();
   const vaultService = useVaultService();
-  const here = hereDevice(useDeviceInfo(useDeviceService()));
-  const driver = useUnlockedFolderDriver(open, here);
+  const deviceInfo = useDeviceInfo(useDeviceService());
+  const here = hereDevice(deviceInfo);
+  const driver = useUnlockedFolderDriver(open, deviceInfo);
   const hereIdRef = useRef(here?.id ?? null);
   hereIdRef.current = here?.id ?? null;
   const vaultId = vault?.id ?? null;

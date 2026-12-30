@@ -139,6 +139,36 @@ beforeEach(() => rename.mockReset());
 afterEach(cleanup);
 
 describe("VaultSettingsModal", () => {
+  it("keeps a saved On when FUSE is unavailable without starting installation", async () => {
+    const saved = SETTINGS.unlocked_folder.when_encrypted;
+    SETTINGS.unlocked_folder.when_encrypted = "on";
+    fuseInstall.mockClear();
+    try {
+      render(
+        createElement(VaultSettingsModal, {
+          vault: NOTES,
+          area: "general",
+          open: true,
+          onClose: vi.fn(),
+          onNotice: vi.fn(),
+        }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "modal.vault_settings.section.unlocked_folder" }),
+      );
+      const on = screen.getByRole<HTMLInputElement>("radio", { name: /when_encrypted.on/ });
+      const install = await screen.findByRole("button", {
+        name: "modal.app_settings.action.install_fuse",
+      });
+      expect(on.checked).toBe(true);
+      expect(install.matches(":disabled")).toBe(false);
+      expect(fuseInstall).not.toHaveBeenCalled();
+      expect(SETTINGS.unlocked_folder.when_encrypted).toBe("on");
+    } finally {
+      SETTINGS.unlocked_folder.when_encrypted = saved;
+    }
+  });
+
   it("waits for Install when the vault explicitly selects On", async () => {
     fuseInstall.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce(true);
     render(

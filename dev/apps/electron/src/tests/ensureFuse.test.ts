@@ -11,6 +11,15 @@ import {
   runFuseInstall,
 } from "../ensureFuse";
 
+it("leaves FUSE installation to the explicit install action for Debian packages", () => {
+  const { build } = JSON.parse(
+    fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+  );
+  for (const field of ["depends", "recommends", "preDepends"]) {
+    expect((build.deb[field] ?? []).join(" ")).not.toMatch(/\bfuse3\b/);
+  }
+});
+
 describe("fuseRuntimeReady", () => {
   it("needs both the helper and a writable fuse device", () => {
     expect(fuseRuntimeReady({ fusermount3: true, fuseDeviceWritable: true })).toBe(true);

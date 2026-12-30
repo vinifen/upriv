@@ -61,7 +61,7 @@ export function CreateVaultModal({
   } = useAppSettingsContext();
   const deviceInfo = useDeviceInfo(useDeviceService());
   const here = useMemo(() => hereDevice(deviceInfo), [deviceInfo]);
-  const driver = useUnlockedFolderDriver(open, here);
+  const driver = useUnlockedFolderDriver(open, deviceInfo);
   const [folderSwitchEdited, setFolderSwitchEdited] = useState(false);
   const lists = useMemo<CreateVaultLists>(
     () => ({ here, appUnlocked: appSettings.unlocked_folders }),

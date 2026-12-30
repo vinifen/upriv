@@ -7,13 +7,17 @@ import {
   createDefaultAppSettings,
   type CloseVaultOutcome,
   type EndedVault,
+  type DeviceInfo,
   type VaultListItem,
 } from "@upriv/shared";
 import { ENDED_SESSIONS_POLL_MS } from "@upriv/shared/react";
 
 const mocks = vi.hoisted(() => ({
   vaultService: { endedSessions: vi.fn<() => Promise<EndedVault[]>>() },
+  fuse: vi.fn(async () => true),
+  winfsp: vi.fn(async () => true),
   lifecycleService: {
+    attachUnlockedFolder: vi.fn(),
     openingStepCount: 1,
     closingStepCount: 1,
     clearPasswordInSession: vi.fn(),
@@ -38,10 +42,15 @@ const mocks = vi.hoisted(() => ({
     reportDataFolderIntegrityFailure: vi.fn(async () => undefined),
   },
   jobs: { status: vi.fn(async () => null), stop: vi.fn(), hurry: vi.fn(), skipBackup: vi.fn() },
-  device: { info: vi.fn(() => new Promise<never>(() => {})) },
+  device: { info: () => new Promise<DeviceInfo>(() => {}) },
   empty: {},
 }));
 
+vi.mock("@/lib/rpc", async (original) => ({
+  ...(await original<typeof import("@/lib/rpc")>()),
+  rpcFuseInstall: mocks.fuse,
+  rpcWinFspInstall: mocks.winfsp,
+}));
 vi.mock("@/platform/services", () => ({
   useDeviceService: () => mocks.device,
   useJobService: () => mocks.jobs,
@@ -216,5 +225,67 @@ describe("useVaultLifecycleActions: a vault that ended with its drive", () => {
     expect(messages()).toEqual([
       "plain.close.missing Notes toast.backup_on_lock_failed.disk_full Notes",
     ]);
+  });
+});
+
+describe("an open vault without its folder driver", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    mocks.vaultService.endedSessions.mockResolvedValue([]);
+    mocks.lifecycleService.attachUnlockedFolder.mockResolvedValue({ outcome: "driver_missing" });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["windows", "winfsp"],
+    ["linux", "fuse"],
+  ] as const)("offers only the local driver on %s and preserves On", async (system, kind) => {
+    let identify!: (device: DeviceInfo) => void;
+    mocks.device = {
+      info: () =>
+        new Promise<DeviceInfo>((resolve) => {
+          identify = resolve;
+        }),
+    };
+    const settings = createDefaultAppSettings();
+    mocks.settings.settings = settings;
+    const { hook } = setup([NOTES]);
+    const enable = async (value: boolean) => {
+      settings.unlocked_folders.when_encrypted = value;
+      hook.rerender();
+      await settle();
+    };
+    await enable(true);
+    expect(hook.result.current.driverKind).toBeNull();
+    act(() => hook.result.current.onDriverInstall());
+    expect(mocks.fuse).not.toHaveBeenCalled();
+    expect(mocks.winfsp).not.toHaveBeenCalled();
+    identify({ id: null, system });
+    await settle();
+    expect(hook.result.current.driverKind).toBe(kind);
+    expect(hook.result.current.driverPromptVaultName).toBe("Notes");
+    act(() => hook.result.current.onDriverDismiss());
+    expect(hook.result.current.driverPromptVaultName).toBeNull();
+    expect(settings.unlocked_folders.when_encrypted).toBe(true);
+    expect(mocks.settings.patchSettings).not.toHaveBeenCalled();
+    expect(mocks.settings.replaceSettings).not.toHaveBeenCalled();
+    expect(mocks.lifecycleService.attachUnlockedFolder).toHaveBeenCalledOnce();
+    expect(mocks.fuse).not.toHaveBeenCalled();
+    expect(mocks.winfsp).not.toHaveBeenCalled();
+    await enable(false);
+    await enable(true);
+    mocks.lifecycleService.attachUnlockedFolder.mockResolvedValueOnce({
+      outcome: "mounted",
+      path: "/mount",
+      switched: null,
+    });
+    act(() => hook.result.current.onDriverInstall());
+    await settle();
+    expect(mocks[kind]).toHaveBeenCalledOnce();
+    expect(mocks[kind === "fuse" ? "winfsp" : "fuse"]).not.toHaveBeenCalled();
+    expect(mocks.lifecycleService.attachUnlockedFolder).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.driverPromptVaultName).toBeNull();
+    hook.unmount();
   });
 });

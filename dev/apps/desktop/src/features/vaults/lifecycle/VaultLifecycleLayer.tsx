@@ -8,10 +8,8 @@ import {
   UnlockedFolderConfirmModal,
   type UnlockedFolderConfirmPrompt,
 } from "./modals/UnlockedFolderConfirmModal";
-import {
-  UnlockedFolderDriverModal,
-  type UnlockedFolderDriver,
-} from "./modals/UnlockedFolderDriverModal";
+import { UnlockedFolderDriverModal } from "./modals/UnlockedFolderDriverModal";
+import type { MountDriver } from "@/lib/unlockedFolderDriver";
 import type {
   AppUnlockedChoice,
   DeviceGroups,
@@ -61,7 +59,7 @@ interface VaultLifecycleLayerProps {
   plainFolders: PlainFolderWatch;
   /** An encrypted vault that opened without its unlocked folder's driver. */
   driverPromptVaultName: string | null;
-  driverKind: UnlockedFolderDriver;
+  driverKind: MountDriver | null;
   driverInstalling: boolean;
   onDriverInstall: () => void;
   onDriverDismiss: () => void;
@@ -167,13 +165,15 @@ export function VaultLifecycleLayer({
         onClose={onPlaceClose}
         onContinue={onPlaceContinue}
       />
-      <UnlockedFolderDriverModal
-        vaultName={driverPromptVaultName}
-        driver={driverKind}
-        installing={driverInstalling}
-        onInstall={onDriverInstall}
-        onDismiss={onDriverDismiss}
-      />
+      {driverKind && (
+        <UnlockedFolderDriverModal
+          vaultName={driverPromptVaultName}
+          driver={driverKind}
+          installing={driverInstalling}
+          onInstall={onDriverInstall}
+          onDismiss={onDriverDismiss}
+        />
+      )}
       <UnlockedFolderConfirmModal
         prompt={folderConfirmPrompt}
         vaultName={folderConfirmVaultName}

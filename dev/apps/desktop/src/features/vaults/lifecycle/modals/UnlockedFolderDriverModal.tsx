@@ -2,16 +2,14 @@ import { useMemo } from "react";
 import { jobStepCopy } from "@upriv/shared";
 import { Button, JobProgressBar, Modal } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
+import type { MountDriver } from "@/lib/unlockedFolderDriver";
 
-/** The driver an encrypted vault's unlocked folder needs on this computer. */
-export type UnlockedFolderDriver = "winfsp" | "fuse";
-
-const MISSING_KEYS: Record<UnlockedFolderDriver, I18nKey> = {
+const MISSING_KEYS: Record<MountDriver, I18nKey> = {
   winfsp: "unlocked_folder.driver.winfsp_missing",
   fuse: "unlocked_folder.driver.fuse_missing",
 };
 
-const INSTALL_KEYS: Record<UnlockedFolderDriver, { idle: I18nKey; busy: I18nKey }> = {
+const INSTALL_KEYS: Record<MountDriver, { idle: I18nKey; busy: I18nKey }> = {
   winfsp: {
     idle: "modal.app_settings.action.install_driver",
     busy: "modal.app_settings.action.install_driver_busy",
@@ -25,7 +23,7 @@ const INSTALL_KEYS: Record<UnlockedFolderDriver, { idle: I18nKey; busy: I18nKey 
 interface UnlockedFolderDriverModalProps {
   /** The vault that opened without its unlocked folder; `null` hides the window. */
   vaultName: string | null;
-  driver: UnlockedFolderDriver;
+  driver: MountDriver;
   installing: boolean;
   onInstall: () => void;
   onDismiss: () => void;

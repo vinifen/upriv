@@ -123,8 +123,7 @@
         "libc6 (>= 2.28)"
       ],
       "recommends": [
-        "libappindicator3-1",
-        "fuse3"
+        "libappindicator3-1"
       ]
     },
     "win": {

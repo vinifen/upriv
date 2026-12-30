@@ -92,8 +92,9 @@ export function AppSettingsModal({
   const openRef = useRef(open);
   openRef.current = open;
   const dataFolderService = useDataFolderService();
-  const here = hereDevice(useDeviceInfo(useDeviceService()));
-  const driver = useUnlockedFolderDriver(open, here);
+  const deviceInfo = useDeviceInfo(useDeviceService());
+  const here = hereDevice(deviceInfo);
+  const driver = useUnlockedFolderDriver(open, deviceInfo);
   const settingsTooNew = holdsTooNew(useTooNew(), "app_settings");
   const {
     settings,

@@ -1,3 +1,4 @@
+import { unlockedFolderDriver } from "@/lib/unlockedFolderDriver";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
   appEditAllowed,
@@ -164,7 +165,9 @@ export function useVaultLifecycleActions({
     getSettingsSnapshot,
     reportDataFolderIntegrityFailure,
   } = useAppSettingsContext();
-  const here = hereDevice(useDeviceInfo(useDeviceService()));
+  const device = useDeviceInfo(useDeviceService());
+  const here = hereDevice(device);
+  const driverKind = unlockedFolderDriver(device?.system);
   const {
     purgeForVaultClose,
     flushWorkspaceSnapshot,
@@ -801,9 +804,9 @@ export function useVaultLifecycleActions({
   /** Install the driver the unlocked folder needs, then attach again. */
   const installUnlockedFolderDriver = useCallback(() => {
     const prompt = driverPrompt;
-    if (!prompt || driverInstalling) return;
+    if (!prompt || !driverKind || driverInstalling) return;
     setDriverInstalling(true);
-    const install = here?.system === "windows" ? rpcWinFspInstall : rpcFuseInstall;
+    const install = driverKind === "winfsp" ? rpcWinFspInstall : rpcFuseInstall;
     void install()
       .catch(() => false)
       .then((installed) => {
@@ -813,7 +816,7 @@ export function useVaultLifecycleActions({
         else
           showToast(t("unlocked_folder.none.driver_missing", { name: vaultName(prompt.vaultId) }));
       });
-  }, [driverInstalling, driverPrompt, here?.system, showToast, startAttach, t, vaultName]);
+  }, [driverInstalling, driverPrompt, driverKind, showToast, startAttach, t, vaultName]);
 
   const startOpenPipeline = useCallback(
     (vaultId: string): boolean => {
@@ -1913,7 +1916,7 @@ export function useVaultLifecycleActions({
     },
     plainFolders,
     driverPromptVaultName: driverPrompt ? vaultName(driverPrompt.vaultId) : null,
-    driverKind: here?.system === "windows" ? ("winfsp" as const) : ("fuse" as const),
+    driverKind,
     driverInstalling,
     onDriverInstall: installUnlockedFolderDriver,
     onDriverDismiss: () => {

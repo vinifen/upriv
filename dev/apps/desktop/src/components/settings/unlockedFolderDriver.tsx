@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import type { HereDevice } from "@upriv/shared";
+import type { DeviceInfo } from "@upriv/shared";
+import { unlockedFolderDriver } from "@/lib/unlockedFolderDriver";
 import { Button } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { isElectronRenderer } from "@/lib/invoke";
@@ -7,24 +8,16 @@ import { rpcFuseInstall, rpcFuseStatus, rpcWinFspInstall, rpcWinFspStatus } from
 
 export type UnlockedFolderDriver = ReturnType<typeof useUnlockedFolderDriver>;
 
-type UnlockedFolderDriverKind = "winfsp" | "fuse" | "none";
-
 /**
  * The driver an encrypted vault's unlocked folder needs on this computer:
  * WinFsp on Windows, the distro FUSE package on Linux, none elsewhere.
  * `known` stays false until the device and the driver's status are read; a
  * switch that turns a folder on waits for it.
  */
-export function useUnlockedFolderDriver(open: boolean, device: HereDevice | null) {
-  const kind: UnlockedFolderDriverKind = !isElectronRenderer()
-    ? "none"
-    : device?.system === "windows"
-      ? "winfsp"
-      : device?.system === "linux"
-        ? "fuse"
-        : "none";
+export function useUnlockedFolderDriver(open: boolean, device: DeviceInfo | null) {
+  const kind = isElectronRenderer() ? unlockedFolderDriver(device?.system) : null;
   const hasDevice = device !== null;
-  const applicable = kind !== "none";
+  const applicable = kind !== null;
   const [status, setStatus] = useState<
     "checking" | "ready" | "missing" | "installing" | "unavailable" | "installed"
   >("checking");
