@@ -1529,7 +1529,9 @@ const FileTreeRow = memo(function FileTreeRow({
                 {name}
               </Text>
             )}
-            {isDirty ? <View style={styles.dirtyDot} /> : null}
+            {isDirty ? (
+              <View style={[styles.dirtyDot, { backgroundColor: colors.onSurface }]} />
+            ) : null}
             {problemMark ? (
               <View
                 accessibilityRole="image"
@@ -1705,7 +1707,6 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#ffffff",
     flexShrink: 0,
   },
   folderMarkPartial: { opacity: 0.5 },

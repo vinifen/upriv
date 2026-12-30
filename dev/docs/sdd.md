@@ -1666,7 +1666,7 @@ Fixed order in right area: `Backups` → `Settings` → `Lock|Unlock`.
 |---------|-----|-------|-----|
 | White | `#FFFFFF` | `Upriv-wordmark-white.svg`, `Upriv-wordmark-white.png` | Dark UI, splash, default header on `#0f172a` |
 | Black | `#000000` | `Upriv-wordmark-black.svg`, `Upriv-wordmark-black.png` | Light backgrounds, print |
-| Navy | `#0B0E1E` | `Upriv-wordmark-navy.svg`, `Upriv-wordmark-navy.png` | Brand wordmark on light/neutral surfaces |
+| Navy | `#0B0E1E` | `Upriv-wordmark-navy.svg`, `Upriv-wordmark-navy.png` | Brand wordmark on light surfaces |
 
 Default in-app header: **white** variant. The wordmark keeps the U taller than the body of priv. The app icon keeps the U and puts a blue line in place of priv. App icon tile background: `#0f172a` (see `Upriv.svg` / `Upriv-icon.svg`). Brand sources: `dev/docs/brand/`; desktop UI copies: `dev/apps/desktop/assets/`.
 

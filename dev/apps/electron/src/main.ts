@@ -489,7 +489,8 @@ async function createWindow(): Promise<void> {
     minWidth: 640,
     minHeight: 480,
     title: "Upriv",
-    // Default-theme `background` in `@upriv/shared` palettes (renderer `index.html` splash).
+    // Default-theme `background` in `@upriv/shared` palettes, as the `index.html` splash; the
+    // page's theme takes its place below.
     backgroundColor: "#081425",
     show: false,
     ...(icon ? { icon } : {}),
@@ -520,6 +521,10 @@ async function createWindow(): Promise<void> {
 
   const win = mainWindow;
   win.once("ready-to-show", () => win.show());
+  // The strip a resize shows before the page paints it has the theme's color.
+  win.webContents.on("did-change-theme-color", (_event, color) => {
+    if (color) win.setBackgroundColor(color);
+  });
 
   hardenProductionWindow(mainWindow);
 

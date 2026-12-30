@@ -1,4 +1,9 @@
-import { FolderSessionDraft, useFolderSessionDraft, useThemeChoice } from "@upriv/shared/react";
+import {
+  FolderSessionDraft,
+  useFolderSessionDraft,
+  useThemeChoice,
+  type ThemeChoice,
+} from "@upriv/shared/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import {
@@ -235,6 +240,10 @@ export function AppSettingsModal({
     [clearSaveFailure],
   );
 
+  const themeChoice = useThemeChoice((draft ?? settings).ui.theme, (patch) =>
+    patchDraft("ui", patch),
+  );
+
   const setDraftHiddenSession = useCallback(
     (value: boolean) => {
       setDiscardConfirmOpen(false);
@@ -462,10 +471,7 @@ export function AppSettingsModal({
               />
             ) : null}
             {sectionId === "themes" ? (
-              <ThemesFields
-                settings={formSettings.ui}
-                onChange={(patch) => patchDraft("ui", patch)}
-              />
+              <ThemesFields theme={formSettings.ui.theme} choice={themeChoice} />
             ) : null}
             {sectionId === "general" ? (
               <GeneralFields
@@ -588,14 +594,13 @@ function ThemePreview({ theme }: { theme: UiTheme }) {
 }
 
 function ThemesFields({
-  settings,
-  onChange,
+  theme: current,
+  choice: { other, otherChecked, choose },
 }: {
-  settings: AppSettings["ui"];
-  onChange: (patch: Partial<AppSettings["ui"]>) => void;
+  theme: UiTheme;
+  choice: ThemeChoice;
 }) {
   const { t } = useTranslation();
-  const { other, otherChecked, choose } = useThemeChoice(settings.theme, onChange);
   const otherLabel = t("modal.app_settings.option.theme.other");
   const options = OTHER_THEMES.map((theme) => ({
     value: theme,
@@ -617,7 +622,7 @@ function ThemesFields({
             <PolicyRadioOption
               key={theme}
               value={theme}
-              checked={settings.theme === theme}
+              checked={current === theme}
               icon={<ThemePreview theme={theme} />}
               title={t(`modal.app_settings.option.theme.${theme}`)}
               description={t(`modal.app_settings.option.theme.${theme}_desc` as I18nKey)}

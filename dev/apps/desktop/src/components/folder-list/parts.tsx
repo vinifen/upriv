@@ -36,7 +36,7 @@ export function PlaceMark({ place }: { place: number | null }) {
         place === null
           ? "border border-dashed border-outline-variant"
           : place === 1
-            ? "bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-accent"
+            ? "bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-on-surface"
             : "bg-surface-container-highest text-on-surface-variant",
       ].join(" ")}
     >
@@ -63,7 +63,7 @@ const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
   },
   unsaved: {
     key: "folder_list.badge.unsaved",
-    className: "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--accent)]",
+    className: "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-on-surface",
   },
   removing: {
     key: "folder_list.badge.removing",

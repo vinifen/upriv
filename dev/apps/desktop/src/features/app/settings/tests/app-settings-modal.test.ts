@@ -87,7 +87,9 @@ afterEach(cleanup);
 
 describe("AppSettingsModal", () => {
   it("remembers the dropdown theme when switching between the five radios", async () => {
-    render(createElement(AppSettingsModal, { open: true, onClose: vi.fn(), onNotice: vi.fn() }));
+    const modal = (open: boolean) =>
+      createElement(AppSettingsModal, { open, onClose: vi.fn(), onNotice: vi.fn() });
+    const { rerender } = render(modal(true));
     await act(async () => undefined);
     press("modal.app_settings.section.themes");
     expect(screen.getAllByRole("radio")).toHaveLength(5);
@@ -105,6 +107,14 @@ describe("AppSettingsModal", () => {
     expect(picker.disabled).toBe(true);
     fireEvent.click(other);
     expect(picker.textContent).toContain("option.theme.sand");
+
+    fireEvent.click(screen.getByRole("radio", { name: /option.theme.black/ }));
+    rerender(modal(false));
+    rerender(modal(true));
+    await act(async () => undefined);
+    press("modal.app_settings.section.themes");
+    const reopened = screen.getByRole("combobox", { name: /option.theme.other/ });
+    expect(reopened.textContent).toContain("option.theme.sand");
   });
 
   it("offers Graphite in Themes and keeps theme choices out of General", async () => {

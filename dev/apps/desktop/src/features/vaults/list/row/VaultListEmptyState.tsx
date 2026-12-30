@@ -59,9 +59,7 @@ export function VaultListEmptyState({
         </Button>
       </div>
 
-      <p className="max-w-sm text-xs text-on-surface-variant/80">
-        {t("empty.no_vaults_drop_hint")}
-      </p>
+      <p className="max-w-sm text-xs text-on-surface-variant">{t("empty.no_vaults_drop_hint")}</p>
     </div>
   );
 }

@@ -1,4 +1,9 @@
-import { FolderSessionDraft, useFolderSessionDraft } from "@upriv/shared/react";
+import {
+  FolderSessionDraft,
+  useFolderSessionDraft,
+  useThemeChoice,
+  type ThemeChoice,
+} from "@upriv/shared/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -229,6 +234,10 @@ export function AppSettingsModal({
       );
     },
     [clearSaveFailure],
+  );
+
+  const themeChoice = useThemeChoice((draft ?? settings).ui.theme, (patch) =>
+    patchDraft("ui", patch),
   );
 
   const setDraftHiddenSession = useCallback(
@@ -474,6 +483,7 @@ export function AppSettingsModal({
             {/* A newer Upriv's app_settings.toml: every field shows its default and none changes. */}
             <fieldset disabled={settingsTooNew} className="min-w-0">
               {renderAppSettingsSection(sectionId, formSettings, patchDraft, {
+                themeChoice,
                 showHiddenVaultsSession: draftShowHiddenVaultsSession,
                 onShowHiddenVaultsSessionChange: setDraftHiddenSession,
                 saved: listBase,
@@ -493,6 +503,7 @@ export function AppSettingsModal({
 }
 
 interface SectionContext {
+  themeChoice: ThemeChoice;
   showHiddenVaultsSession: boolean;
   onShowHiddenVaultsSessionChange: (value: boolean) => void;
   /** The settings the lists' change is sent from. */
@@ -517,12 +528,7 @@ function renderAppSettingsSection(
         />
       );
     case "themes":
-      return (
-        <AppSettingsThemesSection
-          settings={draft.ui}
-          onChange={(patch) => patchDraft("ui", patch)}
-        />
-      );
+      return <AppSettingsThemesSection theme={draft.ui.theme} choice={context.themeChoice} />;
     case "general":
       return (
         <AppSettingsGeneralSection

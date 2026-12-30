@@ -46,7 +46,7 @@ import {
   type VaultGroup,
   type VaultListItem,
 } from "@upriv/shared";
-import { useThemeChoice } from "@upriv/shared/react";
+import type { ThemeChoice } from "@upriv/shared/react";
 import { GroupedVaultPicker } from "@/features/vaults/list/modals/GroupedVaultPicker";
 
 interface SectionPatchProps<S extends keyof AppSettings> {
@@ -99,10 +99,15 @@ function ThemePreview({ theme }: { theme: UiTheme }) {
   );
 }
 
-export function AppSettingsThemesSection({ settings, onChange }: SectionPatchProps<"ui">) {
+export function AppSettingsThemesSection({
+  theme: current,
+  choice: { other, otherChecked, choose },
+}: {
+  theme: UiTheme;
+  choice: ThemeChoice;
+}) {
   const { t } = useTranslation();
   const themeGroup = useId();
-  const { other, otherChecked, choose } = useThemeChoice(settings.theme, onChange);
   const otherLabel = t("modal.app_settings.option.theme.other");
   const options = OTHER_THEMES.map((theme) => ({
     value: theme,
@@ -125,7 +130,7 @@ export function AppSettingsThemesSection({ settings, onChange }: SectionPatchPro
               key={theme}
               groupName={themeGroup}
               value={theme}
-              checked={settings.theme === theme}
+              checked={current === theme}
               icon={<ThemePreview theme={theme} />}
               title={t(`modal.app_settings.option.theme.${theme}`)}
               description={t(`modal.app_settings.option.theme.${theme}_desc`)}

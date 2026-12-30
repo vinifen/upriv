@@ -30,20 +30,13 @@ describe("cssCustomProperties", () => {
     }
   });
 
-  it("keeps the palettes distinct", () => {
-    expect(THEME_PALETTES.dark.background).toBe("#081425");
-    expect(THEME_PALETTES.black.background).toBe("#000000");
-    expect(THEME_PALETTES.graphite.background).toBe("#1c1c1c");
-    expect(THEME_PALETTES.wine.background).toBe("#1d1016");
-    expect(THEME_PALETTES.neutral.background).toBe("#282f3e");
-    expect(THEME_PALETTES.amethyst.background).toBe("#191322");
-    expect(THEME_PALETTES.coffee.background).toBe("#201713");
-    expect(THEME_PALETTES.petrol.background).toBe("#0d1c21");
-    expect(THEME_PALETTES.sand.background).toBe("#f2ebdf");
-    expect(THEME_PALETTES.slate.background).toBe("#20252b");
-    expect(THEME_PALETTES.amber.background).toBe("#1c180f");
-    expect(themeSwatches("ice")).toEqual(["#d6f6ff", "#ffffff", "#005c91"]);
-    expect(THEME_PALETTES.light.background).toBe("#d6dde8");
+  it("gives every theme a background and a swatch of its own", () => {
+    expect(new Set(UI_THEMES.map((theme) => colorsForTheme(theme).background)).size).toBe(
+      UI_THEMES.length,
+    );
+    expect(new Set(UI_THEMES.map((theme) => themeSwatches(theme).join())).size).toBe(
+      UI_THEMES.length,
+    );
   });
 
   it("stores translucent colors as 8-digit hex, not rgba()", () => {

@@ -589,7 +589,7 @@ function LogFileRow({
               {entry.filename}
             </span>
             {entry.isCurrent ? (
-              <span className="rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
+              <span className="rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-on-surface">
                 {t("modal.logs.badge.active")}
               </span>
             ) : null}
@@ -692,13 +692,13 @@ function LogLineRow({ line }: { line: ParsedLogLine }) {
   return (
     <div className="min-w-0 max-w-full">
       <div className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <span className="shrink-0 tabular-nums text-on-surface-variant/80">{line.index}</span>
+        <span className="shrink-0 tabular-nums text-on-surface-variant">{line.index}</span>
         <span className="shrink-0 tabular-nums text-on-surface-variant">{line.timestamp}</span>
         <span className={`shrink-0 font-semibold ${logLevelClass(line.level)}`}>{line.level}</span>
         <span className="min-w-0 break-words text-on-surface">{line.event}</span>
       </div>
       {line.fields ? (
-        <p className="mt-0.5 min-w-0 max-w-full break-words pl-0 text-on-surface-variant/90 [overflow-wrap:anywhere] sm:pl-[4.5rem]">
+        <p className="mt-0.5 min-w-0 max-w-full break-words pl-0 text-on-surface-variant [overflow-wrap:anywhere] sm:pl-[4.5rem]">
           {line.fields}
         </p>
       ) : null}

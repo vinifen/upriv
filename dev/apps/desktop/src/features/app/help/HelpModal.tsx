@@ -117,9 +117,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
         onClose={onClose}
         panelClassName="max-w-3xl"
         footer={
-          <p className="text-center font-mono text-xs text-on-surface-variant/80">
-            {versionCredit}
-          </p>
+          <p className="text-center font-mono text-xs text-on-surface-variant">{versionCredit}</p>
         }
       >
         <p className="mb-4 text-sm text-on-surface-variant">{t("modal.help.hint")}</p>
@@ -131,7 +129,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("modal.help.search_placeholder")}
-            className={`${settingsControlClass} placeholder:text-on-surface-variant/70`}
+            className={`${settingsControlClass} placeholder:text-on-surface-variant`}
             autoComplete="off"
             spellCheck={false}
           />

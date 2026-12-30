@@ -51,7 +51,7 @@ export function MarkdownViewToggle({ mode, onChange }: MarkdownViewToggleProps) 
             <Icon
               name={side.icon}
               size={14}
-              color={active ? colors.onSurface : colorAlpha(colors.onSurfaceVariant, 0.6)}
+              color={active ? colors.onSurface : colors.onSurfaceVariant}
             />
           </View>
         );

@@ -75,7 +75,7 @@ function policyRadioBadgeColors(
     case "default":
       return {
         backgroundColor: colorAlpha(colors.accent, 0.15),
-        color: colors.accent,
+        color: colors.onSurface,
       };
   }
 }

@@ -551,7 +551,9 @@ function TabChip({
             >
               {name}
             </Text>
-            {isDirty ? <View style={styles.dirtyDot} /> : null}
+            {isDirty ? (
+              <View style={[styles.dirtyDot, { backgroundColor: colors.onSurface }]} />
+            ) : null}
           </View>
         </View>
       </View>
@@ -636,7 +638,6 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#ffffff",
     flexShrink: 0,
   },
   tabClose: {

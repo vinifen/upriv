@@ -618,7 +618,7 @@ function LogFileRow({
             </Text>
             {entry.isCurrent ? (
               <View style={[styles.badge, { backgroundColor: colorAlpha(colors.accent, 0.15) }]}>
-                <Text style={[styles.badgeText, { color: colors.accent }]}>
+                <Text style={[styles.badgeText, { color: colors.onSurface }]}>
                   {t("modal.logs.badge.active")}
                 </Text>
               </View>
@@ -718,7 +718,7 @@ function LogLineRow({
   return (
     <View style={styles.logLine}>
       <View style={styles.logLineMeta}>
-        <Text style={[mono, styles.logIndex, { color: colorAlpha(colors.onSurfaceVariant, 0.8) }]}>
+        <Text style={[mono, styles.logIndex, { color: colors.onSurfaceVariant }]}>
           {line.index}
         </Text>
         <Text style={[mono, { color: colors.onSurfaceVariant }]}>{line.timestamp}</Text>
@@ -728,10 +728,7 @@ function LogLineRow({
         <Text style={[mono, styles.logEvent, { color: colors.onSurface }]}>{line.event}</Text>
       </View>
       {line.fields ? (
-        <Text
-          style={[mono, styles.logFields, { color: colorAlpha(colors.onSurfaceVariant, 0.9) }]}
-          selectable
-        >
+        <Text style={[mono, styles.logFields, { color: colors.onSurfaceVariant }]} selectable>
           {line.fields}
         </Text>
       ) : null}

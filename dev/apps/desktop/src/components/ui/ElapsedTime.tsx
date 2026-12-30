@@ -30,5 +30,5 @@ export function ElapsedTime({ startedAt, layout = "block", fallback = null }: El
       </span>
     );
   }
-  return <p className="mt-3 text-xs leading-relaxed text-on-surface-variant/90">{label}</p>;
+  return <p className="mt-3 text-xs leading-relaxed text-on-surface-variant">{label}</p>;
 }

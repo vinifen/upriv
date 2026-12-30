@@ -276,11 +276,11 @@ describe("FileEditorPane", () => {
     const introBtn = await screen.findByRole("button", { name: "Intro" });
     const detailsBtn = screen.getByRole("button", { name: "Details" });
     expect(introBtn.getAttribute("aria-current")).toBe("location");
-    expect(introBtn.className).toContain("text-accent");
+    expect(introBtn.className).toContain("border-accent");
 
     fireEvent.click(detailsBtn);
     expect(detailsBtn.getAttribute("aria-current")).toBe("location");
-    expect(detailsBtn.className).toContain("text-accent");
+    expect(detailsBtn.className).toContain("border-accent");
     expect(introBtn.getAttribute("aria-current")).toBeNull();
   });
 

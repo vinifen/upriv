@@ -139,7 +139,7 @@ export function MarkdownOutlinePanel({
                       style={[
                         styles.entryText,
                         isActive
-                          ? { color: colors.accent, fontWeight: "600" }
+                          ? { color: colors.onSurface, fontWeight: "600" }
                           : entry.level === 0
                             ? { color: colors.onSurface, fontWeight: "600" }
                             : { color: colors.onSurfaceVariant },

@@ -452,7 +452,7 @@ const FileTreeRow = memo(function FileTreeRow({
             <span className="min-w-0 truncate">{name}</span>
           )}
           {isDirty ? (
-            <span className="size-1.5 shrink-0 rounded-full bg-white" aria-hidden />
+            <span className="size-1.5 shrink-0 rounded-full bg-on-surface" aria-hidden />
           ) : null}
           {problemMark ? <ProblemMark mark={problemMark} /> : null}
           {folderMark === "all" || folderMark === "some" ? (

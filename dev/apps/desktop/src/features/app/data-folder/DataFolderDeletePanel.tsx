@@ -224,7 +224,7 @@ export function DataFolderDeletePanel({
             <label htmlFor={confirmId} className="block text-xs text-on-surface-variant">
               {t("modal.data_folder_delete.confirm", { phrase })}
             </label>
-            <p className="font-mono text-xs text-on-surface-variant/80">{phrase}</p>
+            <p className="font-mono text-xs text-on-surface-variant">{phrase}</p>
             <input
               id={confirmId}
               type="text"

@@ -303,12 +303,12 @@
   }
 
   ::highlight(file-search-match) {
-    background-color: color-mix(in srgb, var(--accent) 30%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 15%, transparent);
     color: inherit;
   }
 
   ::highlight(file-search-active) {
-    background-color: color-mix(in srgb, var(--accent) 70%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 30%, transparent);
     outline: 1px solid var(--accent);
     color: inherit;
   }
