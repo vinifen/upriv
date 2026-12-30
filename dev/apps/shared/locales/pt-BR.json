@@ -893,6 +893,7 @@
   "modal.vault_settings.section.kdf": "Esforço de desbloqueio",
   "modal.vault_settings.section.kdf_intro": "O quão difícil é adivinhar a senha offline. Mais memória ou mais passadas encarecem cada tentativa, e o cofre leva mais tempo para desbloquear em qualquer aparelho.",
   "modal.vault_settings.area.general": "Geral",
+  "modal.vault_settings.area.general_title": "Configurações gerais",
   "modal.vault_settings.area.password": "Senha",
   "modal.vault_settings.area.kdf": "Esforço de desbloqueio",
   "modal.vault_settings.area.password_save_confirm": "Alterar a senha do cofre? Todos os arquivos são reescritos com uma nova chave. Guarde as duas senhas até terminar.",

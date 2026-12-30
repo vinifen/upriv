@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { vaultRowFixture } from "../../vault/tests/fixtures.shared";
-import { vaultRowControls, vaultSettingsMenuEntries, type VaultRowControls } from "../areas";
+import {
+  VAULT_SETTINGS_MENU_I18N,
+  vaultRowControls,
+  vaultSettingsAreaTitleKey,
+  vaultSettingsMenuEntries,
+  type VaultRowControls,
+} from "../areas";
 import type { VaultPipelineListStatus } from "../../vault/types";
+
+describe("vaultSettingsAreaTitleKey", () => {
+  it("names General in full and the other screens as the menu does", () => {
+    expect(vaultSettingsAreaTitleKey("general")).toBe("modal.vault_settings.area.general_title");
+    for (const area of ["group", "password", "kdf", "storage"] as const) {
+      expect(vaultSettingsAreaTitleKey(area)).toBe(VAULT_SETTINGS_MENU_I18N[area]);
+    }
+  });
+});
 
 describe("vaultSettingsMenuEntries", () => {
   /** The ids the menu shows at once, then the ids under its More options row. */

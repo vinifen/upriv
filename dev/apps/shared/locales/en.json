@@ -893,6 +893,7 @@
   "modal.vault_settings.section.kdf": "Unlock effort",
   "modal.vault_settings.section.kdf_intro": "How hard the password is to guess offline. More memory or more passes make every guess cost more, and the vault take longer to unlock on every device.",
   "modal.vault_settings.area.general": "General",
+  "modal.vault_settings.area.general_title": "General settings",
   "modal.vault_settings.area.password": "Password",
   "modal.vault_settings.area.kdf": "Unlock effort",
   "modal.vault_settings.area.password_save_confirm": "Change the vault password? Every file is rewritten with a new key. Keep both passwords until it is done.",

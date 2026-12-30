@@ -893,6 +893,7 @@
   "modal.vault_settings.section.kdf": "Esfuerzo de desbloqueo",
   "modal.vault_settings.section.kdf_intro": "Qué tan difícil es adivinar la contraseña sin conexión. Más memoria o más pasadas encarecen cada intento, y la bóveda tarda más en desbloquearse en cualquier dispositivo.",
   "modal.vault_settings.area.general": "General",
+  "modal.vault_settings.area.general_title": "Configuración general",
   "modal.vault_settings.area.password": "Contraseña",
   "modal.vault_settings.area.kdf": "Esfuerzo de desbloqueo",
   "modal.vault_settings.area.password_save_confirm": "¿Cambiar la contraseña de la bóveda? Todos los archivos se reescriben con una clave nueva. Guarda las dos contraseñas hasta que termine.",

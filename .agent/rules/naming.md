@@ -27,7 +27,7 @@ One word for each thing, in code, files, texts, and docs. A name says whose a th
 | File kind (notices, logs, too new) | `app_settings` | `vault_settings` |
 | i18n keys | `modal.app_settings.*` | `modal.vault_settings.*` |
 | Window | App settings, Configurações do aplicativo, Configuración de la aplicación | Vault settings, Configurações do cofre, Configuración de la bóveda |
-| Item in its Settings menu | App, Aplicativo, Aplicación | General, Geral, General |
+| Item in its Settings menu | App, Aplicativo, Aplicación | General, Geral, General (its screen's title: General settings, Configurações gerais, Configuración general) |
 
 A screen about the app lives in `features/app/`, one about a vault in `features/vaults/`.
 

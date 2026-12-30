@@ -46,8 +46,11 @@ export const VAULT_SETTINGS_MENU_I18N = {
   delete: "modal.delete_vault.title",
 } as const satisfies Record<VaultSettingsMenuEntryId, I18nKey>;
 
+/** The window's title: the screen's name in the menu, except General, too vague on its own. */
 export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
-  return VAULT_SETTINGS_MENU_I18N[area];
+  return area === "general"
+    ? "modal.vault_settings.area.general_title"
+    : VAULT_SETTINGS_MENU_I18N[area];
 }
 
 /**
