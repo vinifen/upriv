@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /** First line of the portable file. A second wrap leaves the file alone. */
@@ -23,9 +25,39 @@ export function wrapPortableAppImage(payload: Buffer): Buffer {
   return Buffer.concat([Buffer.from(script, "utf8"), payload]);
 }
 
-export function wrapAppImageFile(file: string): void {
+/** Check the finished payload even when --prepackaged skips afterPack. */
+function checkLinuxBinaries(file: string, releaseDir: string): void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upriv-appimage-check-"));
+  try {
+    execFileSync(path.resolve(file), ["--appimage-extract", "resources/bin/*"], {
+      cwd: dir,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    for (const name of ["upriv-daemon", "libupriv_fuse.so"]) {
+      const packed = path.join(dir, "squashfs-root", "resources", "bin", name);
+      const stat = fs.lstatSync(packed, { throwIfNoEntry: false });
+      if (!stat?.isFile() || !stat.size || (name === "upriv-daemon" && !(stat.mode & 0o100))) {
+        throw new Error(`AppImage missing or invalid resources/bin/${name}`);
+      }
+      if (!fs.readFileSync(packed).equals(fs.readFileSync(path.join(releaseDir, name)))) {
+        throw new Error(`AppImage resources/bin/${name} differs from the release build`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function wrapAppImageFile(file: string, releaseDir: string): void {
   const current = fs.readFileSync(file);
   if (current.subarray(0, PORTABLE_LAUNCHER_MARK.length).equals(PORTABLE_LAUNCHER_MARK)) return;
+  try {
+    checkLinuxBinaries(file, releaseDir);
+  } catch (error) {
+    // Keep a failed build out of the installer's *.AppImage selection.
+    fs.renameSync(file, `${file}.invalid`);
+    throw error;
+  }
   const wrapped = wrapPortableAppImage(current);
   const tmp = `${file}.wrapping`;
   fs.writeFileSync(tmp, wrapped, { mode: 0o755 });
@@ -36,7 +68,7 @@ export function wrapAppImageFile(file: string): void {
 export function wrapAppImageArtifacts(artifactPaths: readonly string[]): void {
   for (const artifact of artifactPaths) {
     if (path.extname(artifact) !== ".AppImage") continue;
-    wrapAppImageFile(artifact);
+    wrapAppImageFile(artifact, path.resolve(__dirname, "../../../target/release"));
   }
 }
 

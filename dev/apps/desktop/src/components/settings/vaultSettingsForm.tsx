@@ -27,7 +27,6 @@ import {
   type CompressionPreset,
   type DeviceGroups,
   type FolderRow,
-  type EncryptedFolderSwitch,
   type HereDevice,
   type InheritedUse,
   type PolicyRadioBadge,
@@ -51,7 +50,7 @@ import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { useFolderListService, useDataFolderService } from "@/platform/services";
 import { IntegerInput } from "./IntegerInput";
-import { UnlockedFolderDriverNotice, useUnlockedFolderDriver } from "./unlockedFolderDriver";
+import { driverNotice, type UnlockedFolderDriver } from "./unlockedFolderDriver";
 
 export const settingsControlClass =
   "w-full rounded-lg border-0 bg-surface-container-highest px-2.5 py-2 text-sm text-on-surface outline-none ring-0 focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3 sm:py-2.5";
@@ -450,6 +449,7 @@ function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
 }
 
 interface VaultSettingsUnlockedFolderSectionProps extends SectionPatchProps<"unlocked_folder"> {
+  driver: UnlockedFolderDriver;
   /** As loaded; an empty list for a vault being created. */
   saved: VaultSettings["unlocked_folder"];
   here: HereDevice | null;
@@ -475,6 +475,7 @@ interface VaultSettingsUnlockedFolderSectionProps extends SectionPatchProps<"unl
  * the vault's own list of folders on this device.
  */
 export function VaultSettingsUnlockedFolderSection({
+  driver,
   settings,
   onChange,
   saved,
@@ -488,7 +489,6 @@ export function VaultSettingsUnlockedFolderSection({
 }: VaultSettingsUnlockedFolderSectionProps) {
   const { t } = useTranslation();
   const switchGroup = useId();
-  const driver = useUnlockedFolderDriver();
   const folderWanted = !plaintext && encryptedFolderOn(appUnlocked, settings);
   const list = useListOnScreen({
     list: "unlocked",
@@ -525,14 +525,6 @@ export function VaultSettingsUnlockedFolderSection({
   const unchosen =
     showUnchosen && !plaintext && encryptedFolderUnchosen(appUnlocked, settings, here);
 
-  const setEncrypted = (when_encrypted: EncryptedFolderSwitch) => {
-    const turnsOn = encryptedFolderOn(appUnlocked, { ...settings, when_encrypted });
-    void (async () => {
-      if (turnsOn && !(await driver.ensureInstalled())) return;
-      onChange({ when_encrypted });
-    })();
-  };
-
   return (
     <SettingsFormGrid>
       <SettingsField
@@ -566,16 +558,16 @@ export function VaultSettingsUnlockedFolderSection({
               description={t(
                 `modal.vault_settings.option.unlocked_folder.when_encrypted.${value}_desc`,
               )}
-              onSelect={() => setEncrypted(value)}
+              onSelect={() => onChange({ when_encrypted: value })}
+              footer={driverNotice(
+                driver,
+                !plaintext &&
+                  encryptedFolderOn(appUnlocked, { ...settings, when_encrypted: value }),
+                settings.when_encrypted === value,
+              )}
             />
           ))}
         </div>
-        <UnlockedFolderDriverNotice
-          kind={driver.kind}
-          missing={folderWanted && driver.missing}
-          busy={driver.busy}
-          onInstall={driver.ensureInstalled}
-        />
       </SettingsField>
       <SettingsField
         label={t("modal.vault_settings.field.unlocked_folder.list")}

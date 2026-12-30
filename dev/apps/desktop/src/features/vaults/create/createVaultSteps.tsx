@@ -78,6 +78,7 @@ import {
   VaultSettingsSection,
   VaultSettingsStorageSection,
   VaultSettingsUnlockedFolderSection,
+  type UnlockedFolderDriver,
 } from "@/components/settings";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 
@@ -102,6 +103,7 @@ interface StepProps extends Partial<CreateVaultStepFocusProps> {
   here?: HereDevice | null;
   /** The app's unlocked folders: what As App settings means for a new vault. */
   appUnlocked?: AppUnlockedFolders;
+  driver?: UnlockedFolderDriver;
   /** The app's backup folders: what As App settings means for a new vault. */
   appBackups?: AppBackupFolders;
 }
@@ -787,8 +789,9 @@ function CreateVaultSettingsStep(form: StepProps) {
 
       <CreateVaultSection id="unlocked_folder" form={form}>
         <SettingsLockedFields draft={draft}>
-          {appUnlocked ? (
+          {appUnlocked && form.driver ? (
             <VaultSettingsUnlockedFolderSection
+              driver={form.driver}
               settings={draft.unlocked_folder}
               saved={{ ...draft.unlocked_folder, devices: NOTHING_SAVED }}
               here={here}

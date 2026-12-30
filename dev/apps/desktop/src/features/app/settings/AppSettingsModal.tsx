@@ -7,7 +7,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
-import { VaultSettingsSection } from "@/components/settings";
+import {
+  VaultSettingsSection,
+  useUnlockedFolderDriver,
+  type UnlockedFolderDriver,
+} from "@/components/settings";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import {
   hereDevice,
@@ -89,6 +93,7 @@ export function AppSettingsModal({
   openRef.current = open;
   const dataFolderService = useDataFolderService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
+  const driver = useUnlockedFolderDriver(open, here);
   const settingsTooNew = holdsTooNew(useTooNew(), "app_settings");
   const {
     settings,
@@ -310,6 +315,9 @@ export function AppSettingsModal({
     encryptedFolderUnchosen(formSettings.unlocked_folders, null, here) &&
     !encryptedFolderUnchosen(listBase.unlocked_folders, null, here);
   const listsBlocked =
+    (driver.pending &&
+      formSettings.unlocked_folders.when_encrypted &&
+      !listBase.unlocked_folders.when_encrypted) ||
     unlockedUnchosen ||
     // The same rows the list marks: a row may not repeat Beside the data folder.
     listDraftBlocks(
@@ -483,6 +491,7 @@ export function AppSettingsModal({
                 themeChoice,
                 showHiddenVaultsSession: draftShowHiddenVaultsSession,
                 onShowHiddenVaultsSessionChange: setDraftHiddenSession,
+                driver,
                 saved: listBase,
                 here,
                 dataFolderPath: resolvedRootPath,
@@ -504,6 +513,7 @@ interface SectionContext {
   showHiddenVaultsSession: boolean;
   onShowHiddenVaultsSessionChange: (value: boolean) => void;
   /** The settings the lists' change is sent from. */
+  driver: UnlockedFolderDriver;
   saved: AppSettings;
   here: HereDevice | null;
   dataFolderPath: string | null;
@@ -543,6 +553,7 @@ function renderAppSettingsSection(
     case "unlocked_folders":
       return (
         <AppSettingsUnlockedFoldersSection
+          driver={context.driver}
           settings={draft.unlocked_folders}
           saved={context.saved.unlocked_folders}
           here={context.here}

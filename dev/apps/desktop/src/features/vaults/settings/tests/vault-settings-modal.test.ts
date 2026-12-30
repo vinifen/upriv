@@ -10,6 +10,17 @@ import {
 } from "@upriv/shared";
 import { VaultSettingsModal } from "../VaultSettingsModal";
 
+const fuseInstall = vi.fn<() => Promise<boolean>>();
+vi.mock("@/lib/invoke", async (original) => ({
+  ...(await original<typeof import("@/lib/invoke")>()),
+  isElectronRenderer: () => true,
+}));
+vi.mock("@/lib/rpc", async (original) => ({
+  ...(await original<typeof import("@/lib/rpc")>()),
+  rpcFuseStatus: async () => ({ applicable: true, installed: false }),
+  rpcFuseInstall: () => fuseInstall(),
+}));
+
 const rename = vi.fn<(id: string, name: string) => Promise<{ id: string; displayName: string }>>();
 const context = {
   settings: createDefaultAppSettings(),
@@ -36,8 +47,13 @@ vi.mock("@/platform/services", () => {
     rename: (id: string, name: string) => rename(id, name),
   };
   const device = { info: async () => ({ id: "a".repeat(32), system: "linux" }) };
-  const none = {};
+  const none = { resolve: async () => ({ status: "found", rootPath: "/data/Upriv/.upriv" }) };
+  const folders = {
+    session: async () => null,
+    status: async () => ({ state: "ok", details: null }),
+  };
   return {
+    useFolderListService: () => folders,
     useVaultService: () => vault,
     useDeviceService: () => device,
     useDataFolderService: () => none,
@@ -123,6 +139,31 @@ beforeEach(() => rename.mockReset());
 afterEach(cleanup);
 
 describe("VaultSettingsModal", () => {
+  it("waits for Install when the vault explicitly selects On", async () => {
+    fuseInstall.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce(true);
+    render(
+      createElement(VaultSettingsModal, {
+        vault: NOTES,
+        area: "general",
+        open: true,
+        onClose: vi.fn(),
+        onNotice: vi.fn(),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "modal.vault_settings.section.unlocked_folder" }),
+    );
+    const on = screen.getByRole<HTMLInputElement>("radio", { name: /when_encrypted.on/ });
+    fireEvent.click(on);
+    expect(on.checked).toBe(true);
+    expect(fuseInstall).not.toHaveBeenCalled();
+    await act(async () => press("modal.app_settings.action.install_fuse"));
+    expect(screen.getByRole("alert").textContent).toBe("unlocked_folder.driver.fuse_unavailable");
+    await act(async () => press("modal.app_settings.action.install_fuse"));
+    expect(fuseInstall).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("unlocked_folder.driver.fuse_missing")).toBeNull();
+  });
+
   it("closes with a toast once the settings are saved", async () => {
     const { onClose, onNotice, resolve } = await saveNewName();
     expect(onClose).not.toHaveBeenCalled();

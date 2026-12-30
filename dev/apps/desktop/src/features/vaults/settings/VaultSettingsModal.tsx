@@ -36,6 +36,8 @@ import {
   VaultSettingsGroupSection,
   VaultSettingsOverwritingSection,
   VaultSettingsSection,
+  useUnlockedFolderDriver,
+  type UnlockedFolderDriver,
 } from "@/components/settings";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useVaultSettings } from "./hooks/useVaultSettings";
@@ -62,6 +64,7 @@ import {
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   VAULT_UNLOCKED_LIST,
   isEmptyVaultListChanges,
+  encryptedFolderOn,
   encryptedFolderUnchosen,
   listDraftBlocks,
   listsSavedNotice,
@@ -180,6 +183,7 @@ export function VaultSettingsModal({
   } = useAppSettingsContext();
   const vaultService = useVaultService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
+  const driver = useUnlockedFolderDriver(open, here);
   const hereIdRef = useRef(here?.id ?? null);
   hereIdRef.current = here?.id ?? null;
   const vaultId = vault?.id ?? null;
@@ -718,7 +722,11 @@ export function VaultSettingsModal({
     activeArea === "general" &&
     draft &&
     baseline &&
-    ((unlockedUnchosen(draft) && !unlockedUnchosen(baseline)) ||
+    ((driver.pending &&
+      !storageModeIsPlaintext(draft.storage.mode) &&
+      draft.unlocked_folder.when_encrypted !== baseline.unlocked_folder.when_encrypted &&
+      encryptedFolderOn(appSettings.unlocked_folders, draft.unlocked_folder)) ||
+      (unlockedUnchosen(draft) && !unlockedUnchosen(baseline)) ||
       listDraftBlocks(
         baseline.unlocked_folder.devices,
         draft.unlocked_folder.devices,
@@ -1001,6 +1009,7 @@ export function VaultSettingsModal({
                       },
                       {
                         app: appSettings,
+                        driver,
                         saved: baseline ?? formSettings,
                         here,
                         vaultId: vault.id,
@@ -1132,6 +1141,7 @@ function renderGeneralSection(
     app: AppSettings;
     /** The settings as loaded: a save sends the lists' change from here. */
     saved: VaultSettings;
+    driver: UnlockedFolderDriver;
     here: HereDevice | null;
     vaultId: string;
   },
@@ -1153,6 +1163,7 @@ function renderGeneralSection(
     case "unlocked_folder":
       return (
         <VaultSettingsUnlockedFolderSection
+          driver={lists.driver}
           settings={draft.unlocked_folder}
           saved={lists.saved.unlocked_folder}
           here={lists.here}

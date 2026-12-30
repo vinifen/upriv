@@ -11,6 +11,17 @@ import {
 } from "@upriv/shared";
 import { AppSettingsModal } from "../AppSettingsModal";
 
+const fuseInstall = vi.fn<() => Promise<boolean>>();
+vi.mock("@/lib/invoke", async (original) => ({
+  ...(await original<typeof import("@/lib/invoke")>()),
+  isElectronRenderer: () => true,
+}));
+vi.mock("@/lib/rpc", async (original) => ({
+  ...(await original<typeof import("@/lib/rpc")>()),
+  rpcFuseStatus: async () => ({ applicable: true, installed: false }),
+  rpcFuseInstall: () => fuseInstall(),
+}));
+
 const replaceSettings = vi.fn<() => Promise<ListsSaved>>();
 const settings = createDefaultAppSettings();
 const session = vi.fn(async (_list: string, _vault: string | null, pick?: unknown) => pick ?? null);
@@ -86,6 +97,51 @@ beforeEach(() => replaceSettings.mockReset());
 afterEach(cleanup);
 
 describe("AppSettingsModal", () => {
+  it("selects On without installing FUSE and waits for an explicit successful install", async () => {
+    const id = "a".repeat(32);
+    settings.unlocked_folders.devices[id] = {
+      system: "linux",
+      order: ["beside_data_folder"],
+      next_number: 1,
+      rows: [],
+    };
+    try {
+      fuseInstall.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      render(createElement(AppSettingsModal, { open: true, onClose: vi.fn(), onNotice: vi.fn() }));
+      await act(async () => undefined);
+      press("modal.app_settings.section.unlocked_folders");
+      const radio = screen.getByRole<HTMLInputElement>("radio", { name: /when_encrypted.on/ });
+      const saveButton = screen.getByRole<HTMLButtonElement>("button", {
+        name: "modal.vault_settings.save",
+      });
+      const install = "modal.app_settings.action.install_fuse";
+      const button = screen.getByRole("button", { name: install });
+      expect(button.matches(":disabled")).toBe(true);
+      fireEvent.click(radio);
+      expect(radio.checked).toBe(true);
+      expect(screen.getByText("unlocked_folder.driver.fuse_missing")).toBeTruthy();
+      expect(button.matches(":disabled")).toBe(false);
+      expect(fuseInstall).not.toHaveBeenCalled();
+      expect(saveButton.disabled).toBe(true);
+      await act(async () => press(install));
+      expect(fuseInstall).toHaveBeenCalledOnce();
+      expect(screen.getByRole("alert").textContent).toBe("unlocked_folder.driver.fuse_unavailable");
+      expect(saveButton.disabled).toBe(true);
+      fireEvent.click(screen.getByRole("radio", { name: /when_encrypted.off/ }));
+      expect(button.matches(":disabled")).toBe(true);
+      fireEvent.click(radio);
+      expect(fuseInstall).toHaveBeenCalledOnce();
+      await act(async () => press(install));
+      expect(fuseInstall).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(install)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText("unlocked_folder.driver.ready")).toBeTruthy();
+      expect(saveButton.disabled).toBe(false);
+    } finally {
+      delete settings.unlocked_folders.devices[id];
+    }
+  });
+
   it("remembers the dropdown theme when switching between the five radios", async () => {
     const modal = (open: boolean) =>
       createElement(AppSettingsModal, { open, onClose: vi.fn(), onNotice: vi.fn() });

@@ -10,6 +10,40 @@ import {
 } from "../portableAppImage";
 
 describe("wrapPortableAppImage", () => {
+  it.runIf(process.platform === "linux")("only wraps a payload with both release binaries", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "upriv-image-build-"));
+    try {
+      const file = path.join(root, "Upriv.AppImage");
+      const helper = path.join(root, "libupriv_fuse.so");
+      fs.writeFileSync(path.join(root, "upriv-daemon"), "daemon", { mode: 0o755 });
+      fs.writeFileSync(helper, "helper");
+      const payload = `#!/bin/sh
+set -eu
+[ "$1" = --appimage-extract ] && [ "$2" = 'resources/bin/*' ] || exit 1
+bin=squashfs-root/resources/bin
+mkdir -p "$bin"
+cp "$(dirname "$0")/upriv-daemon" "$bin/"
+`;
+      fs.writeFileSync(file, payload, { mode: 0o755 });
+      expect(() => wrapAppImageFile(file, root)).toThrow("resources/bin/libupriv_fuse.so");
+      expect(fs.existsSync(file)).toBe(false);
+      expect(fs.readFileSync(`${file}.invalid`, "utf8")).toBe(payload);
+      fs.renameSync(`${file}.invalid`, file);
+
+      fs.appendFileSync(file, 'printf stale > "$bin/libupriv_fuse.so"\n');
+      expect(() => wrapAppImageFile(file, root)).toThrow("differs from the release build");
+
+      fs.renameSync(`${file}.invalid`, file);
+      fs.appendFileSync(file, 'cp "$(dirname "$0")/libupriv_fuse.so" "$bin/"\n');
+      wrapAppImageFile(file, root);
+      expect(fs.readFileSync(file).subarray(0, PORTABLE_LAUNCHER_MARK.length)).toEqual(
+        PORTABLE_LAUNCHER_MARK,
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the payload after the launcher and does not wrap twice", () => {
     const payload = Buffer.from("not-an-elf-but-the-bytes-we-keep\n$(echo HACKED)\n");
     const wrapped = wrapPortableAppImage(payload);
@@ -30,7 +64,7 @@ describe("wrapPortableAppImage", () => {
     expect(portableFile).toBe(file);
     expect(fs.readFileSync(extracted)).toEqual(payload);
 
-    wrapAppImageFile(file);
+    wrapAppImageFile(file, root);
     expect(fs.readFileSync(file)).toEqual(wrapped);
   });
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useUnlockedFolderDriver } from "@/components/settings";
 import { Button, FooterNotice, Modal } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
@@ -6,6 +7,7 @@ import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useCreateVaultService, useDeviceService, useJobService } from "@/platform/services";
 import {
   NO_VAULT_GROUPS,
+  encryptedFolderOn,
   PASSWORD_WEAKNESS_I18N_KEYS,
   type CreateVaultDraft,
   type CreateVaultLists,
@@ -59,6 +61,8 @@ export function CreateVaultModal({
   } = useAppSettingsContext();
   const deviceInfo = useDeviceInfo(useDeviceService());
   const here = useMemo(() => hereDevice(deviceInfo), [deviceInfo]);
+  const driver = useUnlockedFolderDriver(open, here);
+  const [folderSwitchEdited, setFolderSwitchEdited] = useState(false);
   const lists = useMemo<CreateVaultLists>(
     () => ({ here, appUnlocked: appSettings.unlocked_folders }),
     [here, appSettings.unlocked_folders],
@@ -125,7 +129,10 @@ export function CreateVaultModal({
   } = wizard;
 
   useEffect(() => {
-    if (!open) setCreateError(null);
+    if (!open) {
+      setCreateError(null);
+      setFolderSwitchEdited(false);
+    }
     invalidateImportPicks();
   }, [open]);
 
@@ -136,7 +143,14 @@ export function CreateVaultModal({
     problemRef.current?.scrollIntoView({ block: "end", behavior: reduce ? "auto" : "smooth" });
   });
 
+  const driverPending =
+    folderSwitchEdited &&
+    driver.pending &&
+    draft.storage.mode !== "plain_text" &&
+    encryptedFolderOn(appSettings.unlocked_folders, draft.unlocked_folder);
+
   const createVault = () => {
+    if (driverPending) return;
     setCreateError(null);
     try {
       handleCreate();
@@ -181,7 +195,7 @@ export function CreateVaultModal({
               // As an armed Stop: red, and it says what the next press does.
               variant={footerWeaknessOpen ? "danger" : isLastStep ? "primary" : "secondary"}
               size="md"
-              disabled={!canCreate}
+              disabled={!canCreate || driverPending}
               onClick={createVault}
             >
               {t(footerWeaknessOpen ? "vault.create.action.confirm" : "vault.create.action.create")}
@@ -231,7 +245,16 @@ export function CreateVaultModal({
             errors: inlineErrors,
             refusedCreates,
             problemRef,
-            onChange: patchDraft,
+            driver,
+            onChange: (patch) => {
+              if (
+                patch.unlocked_folder &&
+                patch.unlocked_folder.when_encrypted !== draft.unlocked_folder.when_encrypted
+              ) {
+                setFolderSwitchEdited(true);
+              }
+              patchDraft(patch);
+            },
             groups,
             groupsUnavailable,
             includeHidden,

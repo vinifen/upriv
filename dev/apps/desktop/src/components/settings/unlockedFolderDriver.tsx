@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { useDeviceInfo } from "@upriv/shared/react";
+import type { HereDevice } from "@upriv/shared";
 import { Button } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { isElectronRenderer } from "@/lib/invoke";
 import { rpcFuseInstall, rpcFuseStatus, rpcWinFspInstall, rpcWinFspStatus } from "@/lib/rpc";
-import { useDeviceService } from "@/platform/services";
 
-export type UnlockedFolderDriverKind = "winfsp" | "fuse" | "none";
+export type UnlockedFolderDriver = ReturnType<typeof useUnlockedFolderDriver>;
+
+type UnlockedFolderDriverKind = "winfsp" | "fuse" | "none";
 
 /**
  * The driver an encrypted vault's unlocked folder needs on this computer:
@@ -14,8 +15,7 @@ export type UnlockedFolderDriverKind = "winfsp" | "fuse" | "none";
  * `known` stays false until the device and the driver's status are read; a
  * switch that turns a folder on waits for it.
  */
-export function useUnlockedFolderDriver() {
-  const device = useDeviceInfo(useDeviceService());
+export function useUnlockedFolderDriver(open: boolean, device: HereDevice | null) {
   const kind: UnlockedFolderDriverKind = !isElectronRenderer()
     ? "none"
     : device?.system === "windows"
@@ -23,71 +23,79 @@ export function useUnlockedFolderDriver() {
       : device?.system === "linux"
         ? "fuse"
         : "none";
+  const hasDevice = device !== null;
   const applicable = kind !== "none";
-  const [known, setKnown] = useState(false);
-  const [missing, setMissing] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<
+    "checking" | "ready" | "missing" | "installing" | "unavailable" | "installed"
+  >("checking");
+  const known = status !== "checking";
+  const busy = status === "installing";
+  const missing = status === "missing" || status === "unavailable" || busy;
 
   useEffect(() => {
+    if (!open) {
+      setStatus("checking");
+      return;
+    }
     if (!applicable) {
-      setKnown(device !== null);
+      setStatus(hasDevice ? "ready" : "checking");
       return;
     }
     let cancelled = false;
-    const status = kind === "fuse" ? rpcFuseStatus() : rpcWinFspStatus();
-    void status
+    void (kind === "fuse" ? rpcFuseStatus() : rpcWinFspStatus())
       .then((row) => {
         if (cancelled) return;
-        setMissing(row.applicable && !row.installed);
-        setKnown(true);
+        setStatus(row.applicable && !row.installed ? "missing" : "ready");
       })
       .catch(() => {
         if (cancelled) return;
-        setMissing(true);
-        setKnown(true);
+        setStatus("missing");
       });
     return () => {
       cancelled = true;
     };
-  }, [applicable, device, kind]);
+  }, [open, applicable, hasDevice, kind]);
 
-  /** True once the driver is there: installed now when it was missing. False before it is known. */
-  async function ensureInstalled(): Promise<boolean> {
-    if (!known) return false;
-    if (!applicable || !missing) return true;
-    setBusy(true);
+  /** Only the install button can request system authorization. */
+  async function install() {
+    if (!known || busy || !applicable || !missing) return;
+    setStatus("installing");
     try {
       const ok = kind === "fuse" ? await rpcFuseInstall() : await rpcWinFspInstall();
-      setMissing(!ok);
-      return ok;
+      setStatus(ok ? "installed" : "unavailable");
     } catch {
-      setMissing(true);
-      return false;
-    } finally {
-      setBusy(false);
+      setStatus("unavailable");
     }
   }
 
-  return { missing, known, busy, ensureInstalled, kind };
+  return { status, missing, known, busy, install, kind, pending: !known || missing };
 }
 
 /**
  * The driver is missing while a folder is wanted: a step the person can take,
  * so it reads in the attention color, with its install button.
  */
-export function UnlockedFolderDriverNotice({
-  kind,
-  missing,
-  busy,
-  onInstall,
+export function driverNotice(driver: UnlockedFolderDriver, needed: boolean, selected: boolean) {
+  if (!needed || (!driver.missing && !(selected && driver.status === "installed"))) return null;
+  return <UnlockedFolderDriverNotice driver={driver} selected={selected} />;
+}
+
+function UnlockedFolderDriverNotice({
+  driver,
+  selected,
 }: {
-  kind: UnlockedFolderDriverKind;
-  missing: boolean;
-  busy: boolean;
-  onInstall: () => Promise<boolean>;
+  driver: UnlockedFolderDriver;
+  selected: boolean;
 }) {
+  const { kind, busy, install, status } = driver;
   const { t } = useTranslation();
-  if (!missing || kind === "none") return null;
+  if (status === "installed") {
+    return (
+      <p role="status" className="text-xs text-on-surface">
+        {t("unlocked_folder.driver.ready")}
+      </p>
+    );
+  }
   const missingKey: I18nKey =
     kind === "fuse"
       ? "unlocked_folder.driver.fuse_missing"
@@ -105,13 +113,22 @@ export function UnlockedFolderDriverNotice({
       <p className="text-xs leading-relaxed text-vault-recovery" role="status">
         {t(missingKey)}
       </p>
+      {selected && status === "unavailable" ? (
+        <p role="alert" className="text-xs text-on-error-container">
+          {t(
+            kind === "fuse"
+              ? "unlocked_folder.driver.fuse_unavailable"
+              : "unlocked_folder.driver.winfsp_unavailable",
+          )}
+        </p>
+      ) : null}
       <Button
         type="button"
         variant="secondary"
         size="md"
         disabled={busy}
         onClick={() => {
-          void onInstall();
+          void install();
         }}
       >
         {busy ? t(busyKey) : t(installKey)}

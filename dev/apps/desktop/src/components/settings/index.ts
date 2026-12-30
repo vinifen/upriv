@@ -7,7 +7,11 @@ export { VaultChangeKdfFields } from "./VaultChangeKdfFields";
 export { KdfCostFields, VaultSettingsKdfSection } from "./KdfCostFields";
 export { VaultChangeStorageFields } from "./VaultChangeStorageFields";
 export { UnlockedFolderLineView } from "./UnlockedFolderLineView";
-export { UnlockedFolderDriverNotice, useUnlockedFolderDriver } from "./unlockedFolderDriver";
+export {
+  driverNotice,
+  useUnlockedFolderDriver,
+  type UnlockedFolderDriver,
+} from "./unlockedFolderDriver";
 export {
   PolicyRadioOption,
   settingsControlClass,

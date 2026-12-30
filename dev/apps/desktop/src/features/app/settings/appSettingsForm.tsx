@@ -8,10 +8,10 @@ import {
   settingsControlClass,
   SettingsField,
   SettingsFormGrid,
-  UnlockedFolderDriverNotice,
+  driverNotice,
   usePickFolder,
   useListOnScreen,
-  useUnlockedFolderDriver,
+  type UnlockedFolderDriver,
 } from "@/components/settings";
 import { useTranslation } from "@/i18n";
 import {
@@ -709,6 +709,7 @@ export function AppSettingsBackupsSection({
 }
 
 interface AppSettingsUnlockedFoldersSectionProps extends SectionPatchProps<"unlocked_folders"> {
+  driver: UnlockedFolderDriver;
   /** As loaded: a row loaded as it is keeps its path unchecked. */
   saved: AppSettings["unlocked_folders"];
   here: HereDevice | null;
@@ -723,6 +724,7 @@ interface AppSettingsUnlockedFoldersSectionProps extends SectionPatchProps<"unlo
  * the app's list, and whether encrypted vaults get a folder at all.
  */
 export function AppSettingsUnlockedFoldersSection({
+  driver,
   settings,
   onChange,
   saved,
@@ -731,7 +733,6 @@ export function AppSettingsUnlockedFoldersSection({
   lockedHint = null,
 }: AppSettingsUnlockedFoldersSectionProps) {
   const { t } = useTranslation();
-  const driver = useUnlockedFolderDriver();
   const list = useListOnScreen({
     list: "unlocked",
     groups: settings.devices,
@@ -774,22 +775,11 @@ export function AppSettingsUnlockedFoldersSection({
               description={t(
                 `modal.vault_settings.option.unlocked_folder.when_encrypted.${value}_app_desc`,
               )}
-              onSelect={() => {
-                const when_encrypted = value === "on";
-                void (async () => {
-                  if (when_encrypted && !(await driver.ensureInstalled())) return;
-                  onChange({ when_encrypted });
-                })();
-              }}
+              onSelect={() => onChange({ when_encrypted: value === "on" })}
+              footer={driverNotice(driver, value === "on", settings.when_encrypted)}
             />
           ))}
         </div>
-        <UnlockedFolderDriverNotice
-          kind={driver.kind}
-          missing={settings.when_encrypted && driver.missing}
-          busy={driver.busy}
-          onInstall={driver.ensureInstalled}
-        />
       </SettingsField>
       <SettingsField
         label={t("modal.app_settings.field.unlocked_folders.list")}
