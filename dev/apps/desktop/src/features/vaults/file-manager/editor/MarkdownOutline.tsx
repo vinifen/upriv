@@ -140,7 +140,7 @@ export function MarkdownOutlinePanel({
                       "block w-full whitespace-nowrap py-0.5 pr-3 text-left text-xs leading-5 border-l-2 transition-colors",
                       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
                       isActive
-                        ? "border-accent bg-accent/10 font-medium text-accent hover:bg-accent/15"
+                        ? "border-accent bg-accent/10 font-medium text-on-surface hover:bg-accent/15"
                         : [
                             "border-transparent hover:bg-surface-container-highest hover:text-on-surface",
                             entry.level === 0

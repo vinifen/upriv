@@ -67,7 +67,7 @@ export function DeviceNameInput({
           onPress={edit.cancel}
         />
         <Button
-          label={t("modal.settings.save")}
+          label={t("modal.vault_settings.save")}
           size="sm"
           disabled={edit.busy}
           onPress={() => void edit.save()}

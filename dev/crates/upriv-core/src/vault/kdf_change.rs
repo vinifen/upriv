@@ -127,7 +127,7 @@ mod tests {
     use super::*;
     use crate::store::{open_store, read_key_copy, read_prefix, KeyId, ARGON2_LANES};
     use crate::test_support::{
-        data_folder_with, dir_bytes, quiet_config, test_job_id, FAST_KDF, OTHER_KDF,
+        data_folder_with, dir_bytes, quiet_settings, test_job_id, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::closed_store::{steady, unlock_counted};
     use crate::vault::{
@@ -138,7 +138,7 @@ mod tests {
 
     fn notes() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
@@ -180,8 +180,9 @@ mod tests {
         assert!(crate::vault::list_backups(&root, "notes")
             .unwrap()
             .is_empty());
-        let config = crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        assert!(config.security.password_changed_at.is_none());
+        let settings =
+            crate::settings::load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        assert!(settings.security.password_changed_at.is_none());
         drop(after);
         open_vault(&root, "notes", PW).unwrap();
         assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), b"first");

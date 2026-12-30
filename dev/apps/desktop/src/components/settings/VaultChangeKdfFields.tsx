@@ -2,7 +2,7 @@ import { useId } from "react";
 import {
   changeKdfFormCost,
   kdfCostsEqual,
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
   type ChangeKdfFieldsState,
   type KdfCost,
 } from "@upriv/shared";
@@ -53,12 +53,12 @@ export function VaultChangeKdfFields({
     <div className="space-y-3">
       {blocked ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t(requireVaultConfigEditLockedI18nKey("action.change_kdf"))}
+          {t(requireVaultEditLockedI18nKey("action.change_kdf"))}
         </p>
       ) : null}
 
       <p className="text-xs leading-relaxed text-on-surface-variant">
-        {t("modal.settings.change_kdf_intro")}
+        {t("modal.vault_settings.change_kdf_intro")}
       </p>
       <p className="text-xs leading-relaxed text-on-surface-variant">
         {t("vault.change_kdf.backups_note")}

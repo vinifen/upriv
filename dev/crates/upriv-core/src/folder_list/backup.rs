@@ -1,5 +1,5 @@
-//! The backup folder lists: the app's (`[backups]` in `settings.toml`) and
-//! each vault's (`[backup]` in its `config.toml`), and the folder a vault's
+//! The backup folder lists: the app's (`[backups]` in `app_settings.toml`) and
+//! each vault's (`[backup]` in its `vault_settings.toml`), and the folder a vault's
 //! zips go to in each choice.
 //!
 //! The default path keeps them in `upriv-backups/<id>/` beside its `.upriv`.
@@ -39,7 +39,7 @@ impl FixedChoice for AppBackupChoice {
 /// A vault list's fixed choices, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaultBackupChoice {
-    /// As System settings: the app's list.
+    /// As App settings: the app's list.
     Inherit,
     DefaultPath,
 }
@@ -56,7 +56,7 @@ impl FixedChoice for VaultBackupChoice {
     }
 }
 
-/// `[backups]` in `settings.toml`.
+/// `[backups]` in `app_settings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppBackupFolders {
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn session_priority_preserves_the_remaining_order_and_is_scoped_to_the_list() {
-        use crate::folder_list::session::{preference, prioritize, Member, Preference};
+        use crate::folder_list::session::{list_pick, prioritize, Member, Pick};
         let here = crate::device::this_device();
         let root = tempfile::tempdir().unwrap();
         let mut app = app_with(
@@ -337,7 +337,7 @@ mod tests {
             ],
         );
         let original = app.devices.order_here(here);
-        let mut pick = Preference {
+        let mut pick = Pick {
             choice: Member::Row(2),
             order: vec![
                 Member::Row(1),
@@ -346,7 +346,7 @@ mod tests {
             ],
             path: Some("/two".into()),
         };
-        preference(root.path(), ListKind::Backup, None, Some(pick.clone()));
+        list_pick(root.path(), ListKind::Backup, None, Some(pick.clone()));
         prioritize(root.path(), Some("vault"), &mut app.devices);
         assert_eq!(app.devices.order_here(here), original);
         let mut runtime = app.clone();
@@ -356,7 +356,7 @@ mod tests {
             [original[2], original[0], original[1]]
         );
         pick.choice = Member::Row(1);
-        preference(root.path(), ListKind::Backup, None, Some(pick));
+        list_pick(root.path(), ListKind::Backup, None, Some(pick));
         prioritize(root.path(), None, &mut app.devices);
         assert_eq!(app.devices.order_here(here), original);
     }

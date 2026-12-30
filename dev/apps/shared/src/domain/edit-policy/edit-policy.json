@@ -17,8 +17,6 @@
     "clipboard": "anytime",
     "file_manager": "anytime",
     "backup": "anytime",
-    "policy": "anytime",
-    "security.wipe": "anytime",
     "security.overwrite": "anytime",
     "security.hide_sizes": "anytime",
     "seven_zip": "anytime",
@@ -42,13 +40,12 @@
     "unlocked_folders": "no_open_session",
     "unlocked_folders.other_devices": "anytime",
     "backups": "anytime",
-    "data_folder": "root_idle",
-    "app.last_opened_vault": "anytime"
+    "data_folder": "root_idle"
   },
   "lockedI18n": {
-    "vault.display_name": "modal.settings.field.vault.display_name_locked",
-    "unlocked_folder": "modal.settings.field.unlocked_folder.locked",
-    "unlocked_folder.confirm_changes": "modal.settings.field.unlocked_folder.confirm_changes_locked",
+    "vault.display_name": "modal.vault_settings.field.vault.display_name_locked",
+    "unlocked_folder": "modal.vault_settings.field.unlocked_folder.locked",
+    "unlocked_folder.confirm_changes": "modal.vault_settings.field.unlocked_folder.confirm_changes_locked",
     "action.change_password": "vault.change_password.vault_unlocked",
     "action.finish_password_change": "vault.change_password.vault_unlocked",
     "action.change_kdf": "vault.change_kdf.vault_unlocked",
@@ -57,9 +54,9 @@
     "action.delete": "modal.delete_vault.hold.busy",
     "action.delete_backups": "modal.backup.delete_locked"
   },
-  "rustConfigSaveQuietTargets": ["unlocked_folder"],
+  "rustSettingsSaveQuietTargets": ["unlocked_folder"],
   "plainLeftoverLocked": ["unlocked_folder", "vault.display_name", "vault.id"],
-  "plainLeftoverLockedI18n": "modal.settings.field.plain_leftover_locked",
+  "plainLeftoverLockedI18n": "modal.vault_settings.field.plain_leftover_locked",
   "backupCopyLocked": ["vault.display_name", "vault.id"],
-  "backupCopyLockedI18n": "modal.settings.field.backup_copy_locked"
+  "backupCopyLockedI18n": "modal.vault_settings.field.backup_copy_locked"
 }

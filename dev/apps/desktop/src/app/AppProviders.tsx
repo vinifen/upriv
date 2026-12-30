@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
-import {
-  AppSettingsProvider,
-  DataFolderGate,
-  DesktopDataFolderDeleteProvider,
-} from "@/features/system/settings";
+import { DataFolderGate, DesktopDataFolderDeleteProvider } from "@/features/app/data-folder";
+import { AppSettingsProvider } from "@/features/app/settings";
 import { FileManagerProvider } from "@/features/vaults/file-manager";
 import { createServices, ServicesProvider } from "@/platform/services";
 import { FileNoticeToasts } from "./FileNoticeToasts";

@@ -4,8 +4,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use upriv_core::config::vault_config::VaultDeletingSection;
 use upriv_core::host_fs::{path_text, HostFsQuery};
+use upriv_core::settings::vault_settings::VaultDeletingSection;
 use upriv_core::{
     abort_import_vault, backup_listing, close_all_vaults, close_all_vaults_now, delete_backups,
     delete_vault, export_backups, export_logical_seven_zip, export_plain_zip, export_store_zip,
@@ -18,7 +18,7 @@ use upriv_core::{
     save_backup_now, seven_zip_export_available, sweep_unfinished, vault_list_item, ArchiveAnswers,
     BlockedItems, ChosenItem, DataFolder, DeleteMode, ExportInclude, FsDeleted, ImportExtras,
     ImportNote, ImportProbe, ImportedVault, KdfCost, OsFolder, PreviewKind, StoreExportInclude,
-    UprivError, VaultConfig,
+    UprivError, VaultSettings,
 };
 
 use super::secret::{secret_bytes, SecretString};
@@ -277,7 +277,7 @@ struct VaultExportParams {
     #[serde(default)]
     archive_unencrypted: bool,
     #[serde(default)]
-    seven_zip: Option<upriv_core::config::vault_config::VaultSevenZipSection>,
+    seven_zip: Option<upriv_core::settings::vault_settings::VaultSevenZipSection>,
     /// `.upriv-meta/` of a `.7z` or a plain-text `.zip` carries the file-manager layout.
     #[serde(default)]
     include_workspace: bool,
@@ -304,7 +304,7 @@ struct BackupWriteParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultImportStoreParams {
-    settings: VaultConfig,
+    settings: VaultSettings,
     archive_path: String,
     /// The name a folder's picker showed, when the path does not end in it.
     #[serde(default)]
@@ -318,7 +318,7 @@ struct VaultImportStoreParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultImport7zParams {
-    settings: VaultConfig,
+    settings: VaultSettings,
     password: SecretString,
     /// The unlock effort the new store is sealed with.
     kdf: KdfCost,
@@ -343,7 +343,7 @@ struct VaultImport7zParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultImportFilesZipParams {
-    settings: VaultConfig,
+    settings: VaultSettings,
     password: SecretString,
     /// The unlock effort the new store is sealed with.
     kdf: KdfCost,
@@ -365,7 +365,7 @@ struct VaultImportFilesZipParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultImportOsPathParams {
-    settings: VaultConfig,
+    settings: VaultSettings,
     password: SecretString,
     /// The unlock effort the new store is sealed with.
     kdf: KdfCost,
@@ -1539,7 +1539,7 @@ fn import_probe_json(probe: &ImportProbe) -> Value {
         "note": probe.note.map(ImportNote::as_str),
     });
     if let Some(carried) = probe.settings.read() {
-        body["settings"] = json!(carried.config);
+        body["settings"] = json!(carried.settings);
         body["kdf"] = json!(carried.kdf);
     }
     body
@@ -1778,7 +1778,7 @@ mod file_buffer_tests {
 
 #[cfg(test)]
 mod import_probe_tests {
-    use upriv_core::{CarriedSettings, EmbeddedVaultSettings, ImportProbeKind};
+    use upriv_core::{CarriedSettings, CarriedVaultSettings, ImportProbeKind};
 
     use super::*;
 
@@ -1796,14 +1796,14 @@ mod import_probe_tests {
 
     #[test]
     fn a_vault_answers_its_name_its_settings_and_what_was_chosen_with_it() {
-        let config: VaultConfig = serde_json::from_value(json!({
+        let settings: VaultSettings = serde_json::from_value(json!({
             "vault": { "id": "notes", "display_name": "My notes", "order": 1 },
             "storage": { "mode": "encrypted" }
         }))
         .unwrap();
         let effort = json!({ "memoryMib": 256, "passes": 8 });
-        let carried = EmbeddedVaultSettings {
-            config: config.clone(),
+        let carried = CarriedVaultSettings {
+            settings: settings.clone(),
             kdf: serde_json::from_value(effort.clone()).unwrap(),
         };
         let body = import_probe_json(&ImportProbe {
@@ -1824,7 +1824,7 @@ mod import_probe_tests {
                 "backupCount": 2,
                 "otherItems": 3,
                 "note": null,
-                "settings": config,
+                "settings": settings,
                 "kdf": effort,
             })
         );

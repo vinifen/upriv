@@ -1,10 +1,10 @@
 export {
-  applyEmbeddedVaultSettings,
-  parseEmbeddedVaultSettings,
-  revertEmbeddedVaultSettings,
-  type EmbeddedSettingsSnapshot,
-  type EmbeddedVaultSettings,
-} from "./applyEmbeddedVaultSettings";
+  applyCarriedVaultSettings,
+  parseCarriedVaultSettings,
+  revertCarriedVaultSettings,
+  type CarriedSettingsSnapshot,
+  type CarriedVaultSettings,
+} from "./carriedVaultSettings";
 export { buildCreateVaultResult, resolveCreateVaultGroupAssignment } from "./buildResult";
 export { createDraftFromBackup, groupIdContainingVault } from "./createDraftFromBackup";
 export {

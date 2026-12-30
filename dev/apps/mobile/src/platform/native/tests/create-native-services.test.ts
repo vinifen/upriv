@@ -16,7 +16,7 @@ const HERE = "a".repeat(32);
 const ROW = "content://com.android.externalstorage.documents/tree/1234-5678%3AUpriv";
 const DOCUMENTS = "content://com.android.externalstorage.documents/tree/primary%3ADocuments";
 const PICKED = "content://com.android.externalstorage.documents/tree/primary%3ADownload";
-const RESOLVE = { bootstrap: { locale: "en" } };
+const RESOLVE = { initialSettings: { locale: "en" } };
 
 const state = {
   /** What the bridge serves at the data folder root. */
@@ -236,7 +236,9 @@ describe("the phone's data folder", () => {
       new RpcError(DATA_FOLDER_ERROR_CODES.BUSY, "a removal still writes"),
     );
     const changes = { groups: { [HERE]: ROW_FIRST } };
-    await expect(dataFolder.apply({ changes, bootstrap: { locale: "en" } })).rejects.toMatchObject({
+    await expect(
+      dataFolder.apply({ changes, initialSettings: { locale: "en" } }),
+    ).rejects.toMatchObject({
       code: DATA_FOLDER_ERROR_CODES.BUSY,
     });
     expect(state.root).toBe(DOCUMENTS);
@@ -263,7 +265,7 @@ describe("the phone's data folder", () => {
       file: "groups",
       renamedTo: "vault_groups.toml.corrupt.x",
     };
-    const newer = { file: "settings", formatVersion: 2, readsUpTo: 1 };
+    const newer = { file: "app_settings", formatVersion: 2, readsUpTo: 1 };
     rpc.rpcDataFolderResolve.mockResolvedValue({
       status: "found",
       rootPath: "/upriv-saf-root",
@@ -348,12 +350,12 @@ describe("the phone's data folder", () => {
     await dataFolder.resolve(RESOLVE);
     const changes = { groups: { [HERE]: ROW_FIRST } };
 
-    await expect(dataFolder.apply({ changes, bootstrap: { locale: "en" } })).resolves.toMatchObject(
-      {
-        rootPath: ROW,
-        switched: true,
-      },
-    );
+    await expect(
+      dataFolder.apply({ changes, initialSettings: { locale: "en" } }),
+    ).resolves.toMatchObject({
+      rootPath: ROW,
+      switched: true,
+    });
     expect(bridge.safPersist).toHaveBeenCalledWith(ROW);
     expect(state.root).toBe(ROW);
     expect(rpc.rpcDataFolderApply).toHaveBeenCalledWith(expect.objectContaining({ changes }));
@@ -379,7 +381,7 @@ describe("the phone's data folder", () => {
     });
     await dataFolder.apply({
       changes: { groups: { [HERE]: ROW_FIRST } },
-      bootstrap: { locale: "en" },
+      initialSettings: { locale: "en" },
     });
     const mounts = bridge.mountSafRoot.mock.calls.length;
     const { mountedDataFolder } = await import("../phoneDataFolder");
@@ -398,7 +400,7 @@ describe("the phone's data folder", () => {
     });
     await dataFolder.apply({
       changes: { groups: { [HERE]: ROW_FIRST } },
-      bootstrap: { locale: "en" },
+      initialSettings: { locale: "en" },
     });
     expect(state.root).toBe(ROW);
   });
@@ -411,7 +413,7 @@ describe("the phone's data folder", () => {
           [HERE]: { rows: [{ number: 2, name: "", path: PICKED }], order: ["default", 2] },
         },
       },
-      bootstrap: { locale: "en" },
+      initialSettings: { locale: "en" },
     });
     expect(bridge.mountTree).toHaveBeenCalledWith(PICKED);
   });
@@ -425,7 +427,7 @@ describe("the phone's data folder", () => {
     await expect(
       dataFolder.apply({
         changes: { groups: { [HERE]: ROW_FIRST } },
-        bootstrap: { locale: "en" },
+        initialSettings: { locale: "en" },
       }),
     ).rejects.toMatchObject({ code: "io_error" });
     expect(state.root).toBe(DOCUMENTS);
@@ -453,7 +455,7 @@ describe("the phone's data folder", () => {
     await expect(
       dataFolder.apply({
         changes: { groups: { [HERE]: ROW_FIRST } },
-        bootstrap: { locale: "en" },
+        initialSettings: { locale: "en" },
       }),
     ).resolves.toMatchObject({ switched: false, firstAway });
     expect(state.root).toBe(DOCUMENTS);
@@ -466,7 +468,7 @@ describe("the phone's data folder", () => {
     const request = {
       changes: { groups: {} },
       open: "default" as const,
-      bootstrap: { locale: "en" },
+      initialSettings: { locale: "en" },
     };
     await dataFolder.apply(request);
     expect(state.root).toBe(DOCUMENTS);
@@ -487,7 +489,7 @@ describe("the phone's data folder", () => {
 
     await dataFolder.apply({
       changes: { groups: { [HERE]: DEFAULT_FIRST } },
-      bootstrap: { locale: "en" },
+      initialSettings: { locale: "en" },
     });
     expect(bridge.pickPhoneFolder).toHaveBeenCalledWith(DOCUMENTS);
     expect(bridge.safPersist).toHaveBeenCalledWith(DOCUMENTS);
@@ -499,7 +501,7 @@ describe("the phone's data folder", () => {
     const { dataFolder } = await services();
     const request = {
       changes: { groups: { [HERE]: DEFAULT_FIRST } },
-      bootstrap: { locale: "en" },
+      initialSettings: { locale: "en" },
     };
 
     bridge.pickPhoneFolder.mockResolvedValueOnce(null);

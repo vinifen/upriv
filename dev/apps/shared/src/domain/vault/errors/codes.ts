@@ -67,10 +67,10 @@ export const VAULT_ERROR_CODES = {
   PLAIN_SPACE_SHORT: "plain_space_short",
   PLAIN_FOLDER_UNWRITABLE: "plain_folder_unwritable",
   PLAIN_FOLDER_LOST: "plain_folder_lost",
-  /** Config save refused while session open / mid-close (edit-policy quiet targets). */
-  CONFIG_BUSY: "vault_config_busy",
-  /** The vault's `config.toml` does not parse, or a save sent settings core refuses. */
-  CONFIG_INVALID: "vault_config_invalid",
+  /** Settings save refused while session open / mid-close (edit-policy quiet targets). */
+  SETTINGS_BUSY: "vault_settings_busy",
+  /** The vault's `vault_settings.toml` does not parse, or a save sent settings core refuses. */
+  SETTINGS_INVALID: "vault_settings_invalid",
   PATH_NOT_FOUND: "vault_path_not_found",
   PATH_EXISTS: "vault_path_exists",
   FILE_TOO_LARGE: "vault_file_too_large",
@@ -153,7 +153,7 @@ export const VAULT_ERROR_CODES = {
   PASSWORD_UNCHANGED: "password_unchanged",
   /** The unlock effort asked matches the header's. Not a broken vault header. */
   KDF_UNCHANGED: "kdf_unchanged",
-  /** A Storage change asked for the value `config.toml` already shows; refused before the password. */
+  /** A Storage change asked for the value `vault_settings.toml` already shows; refused before the password. */
   STORAGE_UNCHANGED: "storage_unchanged",
   /** A plain-text `.zip` export into a folder where an interrupted one could not be identified and wiped. */
   PLAIN_EXPORT_RECOVERY_UNAVAILABLE: "plain_export_recovery_unavailable",

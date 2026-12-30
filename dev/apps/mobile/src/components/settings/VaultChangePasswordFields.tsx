@@ -1,10 +1,10 @@
 import {
   createVaultErrorI18nKey,
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
   type ChangePasswordFieldsState,
   type PasswordWeakness,
 } from "@upriv/shared";
-import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
@@ -69,7 +69,7 @@ export function VaultChangePasswordFields({
   return (
     <View style={{ gap: spacing.md }}>
       {blocked ? (
-        <FieldHint>{t(requireVaultConfigEditLockedI18nKey("action.change_password"))}</FieldHint>
+        <FieldHint>{t(requireVaultEditLockedI18nKey("action.change_password"))}</FieldHint>
       ) : null}
       <FieldLabel disabled={blocked}>{t("vault.change_password.current")}</FieldLabel>
       <PasswordInput

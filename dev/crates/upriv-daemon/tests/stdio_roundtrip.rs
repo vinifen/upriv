@@ -753,7 +753,7 @@ fn stdio_app_settings_save_rejects_flattened_shape() {
     // Flattened ui/logging/app at the top level must fail — envelope is required.
     writeln!(
         stdin,
-        r#"{{"type":"request","id":9,"method":"app_settings_save","params":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}"#
+        r#"{{"type":"request","id":9,"method":"app_settings_save","params":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","last_opened_vault":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -785,7 +785,7 @@ fn stdio_app_settings_save_wrote_true_roundtrip() {
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":11,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}}}"#
+        r#"{{"type":"request","id":11,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","last_opened_vault":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}}}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -826,7 +826,7 @@ fn next_answer(lines: &std::sync::mpsc::Receiver<String>) -> serde_json::Value {
 fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once() {
     let root = tempfile::tempdir().expect("tempdir");
     upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
-    let settings = root.path().join(".upriv/settings.toml");
+    let settings = root.path().join(".upriv/app_settings.toml");
     let text = std::fs::read_to_string(&settings).expect("read settings");
     assert!(text.contains("level = \"info\""), "text={text}");
     let text = text
@@ -846,7 +846,7 @@ fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":1,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":1,"method":"data_folder_resolve","params":{{"initialSettings":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -856,7 +856,7 @@ fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":2,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"es","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}}}"#
+        r#"{{"type":"request","id":2,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"es","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","last_opened_vault":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}}}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -884,7 +884,7 @@ fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once
 fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_once() {
     let root = tempfile::tempdir().expect("tempdir");
     upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
-    let settings = root.path().join(".upriv/settings.toml");
+    let settings = root.path().join(".upriv/app_settings.toml");
     let text = std::fs::read_to_string(&settings).expect("read settings");
     assert!(text.contains("format_version = 1"), "text={text}");
     let newer = text.replacen("format_version = 1", "format_version = 2", 1);
@@ -912,7 +912,7 @@ fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_onc
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":2,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":2,"method":"data_folder_resolve","params":{{"initialSettings":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -921,7 +921,7 @@ fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_onc
     assert_eq!(resolve["result"]["status"], "found", "resolve={resolve}");
     assert_eq!(
         resolve["result"]["tooNew"],
-        serde_json::json!([{ "file": "settings", "formatVersion": 2, "readsUpTo": 1 }]),
+        serde_json::json!([{ "file": "app_settings", "formatVersion": 2, "readsUpTo": 1 }]),
         "resolve={resolve}"
     );
 
@@ -955,10 +955,10 @@ fn stdio_log_list_get_delete_roundtrip() {
     let _ready = read_line(&mut stdout);
     let _event = read_line(&mut stdout);
 
-    // Persist settings + open logging session (emits settings_saved / app_started).
+    // Persist settings + open logging session (emits app_settings_saved / app_started).
     writeln!(
         stdin,
-        r#"{{"type":"request","id":20,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}}}"#
+        r#"{{"type":"request","id":20,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","last_opened_vault":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}}}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -979,7 +979,7 @@ fn stdio_log_list_get_delete_roundtrip() {
     let files = list["result"]["files"].as_array().expect("files array");
     assert!(
         !files.is_empty(),
-        "expected at least one log file after settings_saved"
+        "expected at least one log file after app_settings_saved"
     );
     let filename = files[0]["filename"].as_str().expect("filename").to_string();
     assert!(filename.ends_with(".log"));
@@ -998,7 +998,7 @@ fn stdio_log_list_get_delete_roundtrip() {
     assert_eq!(get["ok"], true, "get={get}");
     let content = get["result"]["file"]["content"].as_str().expect("content");
     assert!(
-        content.contains("settings_saved") || content.contains("app_started"),
+        content.contains("app_settings_saved") || content.contains("app_started"),
         "content={content}"
     );
 
@@ -1045,7 +1045,7 @@ fn stdio_log_list_mid_session_missing_root_is_not_found() {
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":30,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}}}"#
+        r#"{{"type":"request","id":30,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","last_opened_vault":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}}}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -1055,7 +1055,7 @@ fn stdio_log_list_mid_session_missing_root_is_not_found() {
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":31,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":31,"method":"data_folder_resolve","params":{{"initialSettings":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -1098,7 +1098,7 @@ fn stdio_log_list_mid_session_upriv_that_is_not_a_folder_is_not_found_and_stays(
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":40,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}}}"#
+        r#"{{"type":"request","id":40,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","last_opened_vault":"","vault_list_keep_search":true,"lifecycle_confirm_quit_now":true,"vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}}}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -1108,7 +1108,7 @@ fn stdio_log_list_mid_session_upriv_that_is_not_a_folder_is_not_found_and_stays(
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":41,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":41,"method":"data_folder_resolve","params":{{"initialSettings":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -1251,8 +1251,8 @@ fn stdio_delete_active_default_leaves_no_logs_and_allows_setup_again() {
         assert_eq!(answer["ok"], true, "{answer}");
         answer["result"].clone()
     };
-    let bootstrap = json!({"bootstrap":{"locale":"en"}});
-    let found = call(1, "data_folder_resolve", bootstrap.clone());
+    let initial = json!({"initialSettings":{"locale":"en"}});
+    let found = call(1, "data_folder_resolve", initial.clone());
     assert_eq!(found["source"], "default");
     assert_eq!(found["rootPath"], root.root().to_str().unwrap());
     let probe = call(2, "data_folder_delete_probe", json!({}));
@@ -1266,14 +1266,14 @@ fn stdio_delete_active_default_leaves_no_logs_and_allows_setup_again() {
     assert_eq!(deleted["inUse"], true);
     assert!(!home.path().join(".upriv").exists());
     assert_eq!(
-        call(4, "data_folder_resolve", bootstrap.clone())["status"],
+        call(4, "data_folder_resolve", initial.clone())["status"],
         "needs_setup"
     );
     assert!(!home.path().join(".upriv").exists());
     // Setup again lands where the rule does: the anchor holds no data folder
     // and is not named Upriv, so it makes `Upriv/` in it.
-    call(5, "data_folder_apply", bootstrap);
-    assert!(home.path().join("Upriv/.upriv/settings.toml").is_file());
+    call(5, "data_folder_apply", initial);
+    assert!(home.path().join("Upriv/.upriv/app_settings.toml").is_file());
     child.kill().unwrap();
     child.wait().unwrap();
 }
@@ -1317,7 +1317,7 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
     let away = base.join("first-away");
     let path = |folder: &std::path::Path| folder.to_str().unwrap().to_owned();
     let row = |number: u32, name: &str| json!({ "kind": "row", "number": number, "name": name });
-    let resolve = || json!({ "bootstrap": { "locale": "en" } });
+    let resolve = || json!({ "initialSettings": { "locale": "en" } });
 
     launch(&home, |call| {
         let device = call("device_info", json!({}))["id"].clone();
@@ -1390,7 +1390,7 @@ fn stdio_a_vault_whose_drive_changed_under_it_is_told_once() {
     let dir = tempfile::tempdir().unwrap();
     let (mut child, stdin, stdout, _stderr) = daemon_with_open_vault(dir.path());
     let mut call = caller(stdin, stdout);
-    let resolve = json!({ "bootstrap": { "locale": "en" } });
+    let resolve = json!({ "initialSettings": { "locale": "en" } });
     assert_eq!(
         call("data_folder_resolve", resolve)["result"]["status"],
         "found"

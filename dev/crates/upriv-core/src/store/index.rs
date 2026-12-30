@@ -54,7 +54,7 @@ pub struct DeadBlobSpan {
 /// (`crate::device::ThisDevice::record_key`).
 ///
 /// Sealed inside the encrypted index so an edit to unauthenticated
-/// `config.toml` or `settings.toml` cannot turn on the unlocked folder or
+/// `vault_settings.toml` or `app_settings.toml` cannot turn on the unlocked folder or
 /// redirect it to an unapproved path without the user confirming after unlock.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedUnlockedFolders {
@@ -120,7 +120,7 @@ pub struct VaultIndex {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub key_copies_due: bool,
     /// Where the vault's files appear while it is open. An open writes plain
-    /// text to disk only when this and the copy in `config.toml` both say so.
+    /// text to disk only when this and the copy in `vault_settings.toml` both say so.
     /// Every seal carries it as it is; only the Storage change and a reset at
     /// open set it. Written only when it is not the default; a missing one
     /// reads as the default.
@@ -133,7 +133,7 @@ pub struct VaultIndex {
     pub unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
     /// Ask before a new or changed unlocked folder is used, on every device
     /// of this vault. Written only when `false`; a missing one reads `true`.
-    /// `config.toml` holds its copy (`[unlocked_folder] confirm_changes`),
+    /// `vault_settings.toml` holds its copy (`[unlocked_folder] confirm_changes`),
     /// which decides nothing.
     #[serde(skip_serializing_if = "is_true")]
     pub confirm_changes: bool,
@@ -180,7 +180,7 @@ pub struct VaultIndex {
     #[serde(skip)]
     pub writes: SessionWrites,
     /// Not sealed. The vault hides its file sizes (`[security] hide_sizes`),
-    /// as `config.toml` said when the session or the job on the closed vault
+    /// as `vault_settings.toml` said when the session or the job on the closed vault
     /// began: each seal pads this index, and each record written pads its
     /// blob ([`super::record`]). Off for a store with no vault around it.
     #[serde(skip)]

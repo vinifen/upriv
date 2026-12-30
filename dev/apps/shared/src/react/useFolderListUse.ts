@@ -34,7 +34,7 @@ export interface UseFolderListUseOptions<
   vaultId: string | null;
   /** Who uses the folders of an unlocked folder list. */
   user?: FolderUser;
-  /** The app's list, which a vault's As System settings follows. */
+  /** The app's list, which a vault's As App settings follows. */
   app?: ListOfDevices<A>;
 }
 
@@ -55,7 +55,7 @@ export interface FolderListUse<F extends string, A extends string> {
   sessionFailed: boolean;
   preserveSession?: (next: DeviceGroups<F>, restored: boolean) => void;
   selectSession?: (choice: Choice<F>) => void;
-  /** The app's choice in use, behind As System settings. */
+  /** The app's choice in use, behind As App settings. */
   appUsed: Choice<A> | null;
 }
 

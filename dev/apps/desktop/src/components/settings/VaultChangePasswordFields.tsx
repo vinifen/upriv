@@ -1,10 +1,10 @@
 import { useId, useRef } from "react";
 import {
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
   type ChangePasswordFieldsState,
   type PasswordWeakness,
 } from "@upriv/shared";
-import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { useTranslation } from "@/i18n";
 import { createVaultErrorI18nKey } from "@/lib/errorMessages";
@@ -73,7 +73,7 @@ export function VaultChangePasswordFields({
     <div className="space-y-3">
       {blocked ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t(requireVaultConfigEditLockedI18nKey("action.change_password"))}
+          {t(requireVaultEditLockedI18nKey("action.change_password"))}
         </p>
       ) : null}
       <SettingsField

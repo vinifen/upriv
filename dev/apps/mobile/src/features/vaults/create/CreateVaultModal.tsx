@@ -11,7 +11,7 @@ import {
   type CreateVaultStepId,
   type VaultGroup,
 } from "@upriv/shared";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import {
   importFolderListingFailed,
   releasePendingImport,
@@ -214,16 +214,16 @@ export function CreateVaultModal({
       ) : null}
       {discardConfirmOpen ? (
         <>
-          <Text style={typography.bodyMuted}>{t("modal.settings.discard_confirm")}</Text>
+          <Text style={typography.bodyMuted}>{t("modal.vault_settings.discard_confirm")}</Text>
           <ModalFooterActions layout="confirm">
             <Button
               variant="danger"
-              label={t("modal.settings.discard_confirm_action")}
+              label={t("modal.vault_settings.discard_confirm_action")}
               onPress={handleDiscardAndClose}
             />
             <Button
               variant="ghost"
-              label={t("modal.settings.discard_keep_editing")}
+              label={t("modal.vault_settings.discard_keep_editing")}
               onPress={dismissFooterConfirm}
             />
           </ModalFooterActions>

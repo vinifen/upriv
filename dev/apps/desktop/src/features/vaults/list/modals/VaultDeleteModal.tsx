@@ -100,7 +100,7 @@ function VaultDeleteWindow({
           <label htmlFor={confirmId} className="block text-sm text-on-surface-variant">
             {t("modal.delete_vault.confirm")}
           </label>
-          <p className="font-mono text-xs text-on-surface-variant/80">{vault.id}</p>
+          <p className="font-mono text-xs text-on-surface-variant">{vault.id}</p>
           <input
             id={confirmId}
             type="text"

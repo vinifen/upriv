@@ -5,7 +5,7 @@ vi.mock("@/lib/invoke", () => invoke);
 
 import { rpcDataFolderApply, rpcDataFolderReturned } from "@/lib/rpc";
 
-const request = { changes: { groups: {} }, bootstrap: { locale: "en" } };
+const request = { changes: { groups: {} }, initialSettings: { locale: "en" } };
 
 beforeEach(() => invoke.desktopInvokeRaw.mockReset());
 

@@ -1,5 +1,5 @@
 import { NO_VAULT_GROUPS, type VaultGroup } from "../vault-groups";
-import { kdfCostFromChoice, normalizeVaultSettingsConfig } from "../vault-settings";
+import { kdfCostFromChoice, normalizeVaultSettings } from "../vault-settings";
 import { normalizeStoredName } from "../format/storedName";
 import { displayNameToVaultId } from "../vault/displayName";
 import { createVaultMakesNewStore } from "./importKind";
@@ -26,7 +26,7 @@ export function buildCreateVaultResult(
   const vaultId = displayNameToVaultId(draft.displayName, existingIds);
   const displayName = normalizeStoredName(draft.displayName);
 
-  const settings = normalizeVaultSettingsConfig({
+  const settings = normalizeVaultSettings({
     vault: {
       id: vaultId,
       display_name: displayName,

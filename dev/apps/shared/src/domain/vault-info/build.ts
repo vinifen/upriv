@@ -15,7 +15,7 @@ import {
   type InfoTranslate,
 } from "../info";
 import { ARGON2_LANES, formatKdfMemory } from "../vault-settings/kdf";
-import type { VaultSettingsConfig } from "../vault-settings";
+import type { VaultSettings } from "../vault-settings";
 import type { VaultKeyStatus } from "../vault/keyChanges";
 import type { VaultSession } from "../vault/types";
 import {
@@ -122,7 +122,7 @@ export function buildVaultInfoSections(
     locale,
     deviceRegistry,
   } = snapshot;
-  const config = settings === "reading" ? null : settings;
+  const read = settings === "reading" ? null : settings;
 
   const displayStatus = resolveVaultListStatus(vault, pipeline);
   const fileManagerEligible = displayStatus === "open";
@@ -167,8 +167,8 @@ export function buildVaultInfoSections(
             : {
                 id: "import_started_at",
                 label: t("modal.info.field.import_started_at"),
-                value: config?.importing?.started_at
-                  ? formatIsoDate(config.importing.started_at, locale)
+                value: read?.importing?.started_at
+                  ? formatIsoDate(read.importing.started_at, locale)
                   : "—",
               },
         ]
@@ -266,8 +266,8 @@ export function buildVaultInfoSections(
       : {
           id: "password_changed_at",
           label: t("modal.info.field.password_changed_at"),
-          value: config?.security.password_changed_at
-            ? formatIsoDate(config.security.password_changed_at, locale)
+          value: read?.security.password_changed_at
+            ? formatIsoDate(read.security.password_changed_at, locale)
             : "—",
         },
     {
@@ -337,13 +337,13 @@ export function buildVaultInfoSections(
                   t("modal.info.field.unlocked_folder_when_encrypted"),
                 ),
               ]
-            : config
+            : read
               ? [
                   {
                     id: "unlocked_folder_when_encrypted",
                     label: t("modal.info.field.unlocked_folder_when_encrypted"),
                     value: t(
-                      `modal.info.value.encrypted_switch.${config.unlocked_folder.when_encrypted}`,
+                      `modal.info.value.encrypted_switch.${read.unlocked_folder.when_encrypted}`,
                     ),
                   },
                 ]
@@ -357,26 +357,26 @@ export function buildVaultInfoSections(
             t("modal.info.field.unlocked_folder_confirm_changes"),
           ),
         ]
-      : config
+      : read
         ? [
             {
               id: "unlocked_folder_confirm_changes",
               label: t("modal.info.field.unlocked_folder_confirm_changes"),
-              value: yesNo(t, config.unlocked_folder.confirm_changes),
+              value: yesNo(t, read.unlocked_folder.confirm_changes),
             },
           ]
         : []),
   ];
 
-  /** `config.toml`'s rows, each with its value once the file is read. */
-  const configRows: { id: string; label: string; value: (read: VaultSettingsConfig) => string }[] =
+  /** `vault_settings.toml`'s rows, each with its value once the file is read. */
+  const settingsRows: { id: string; label: string; value: (settings: VaultSettings) => string }[] =
     [
       ...(vault.storageMode === "plain_text"
         ? [
             {
               id: "plain_files",
               label: t("modal.info.field.plain_files"),
-              value: (read: VaultSettingsConfig) =>
+              value: (read: VaultSettings) =>
                 t(`modal.info.value.plain_files.${read.storage.plain_files}`),
             },
           ]
@@ -388,22 +388,22 @@ export function buildVaultInfoSections(
       },
       {
         id: "backup_when",
-        label: t("modal.settings.field.backup.when"),
+        label: t("modal.vault_settings.field.backup.when"),
         value: (read) =>
           t(
             read.backup.skip_unchanged
-              ? "modal.settings.option.backup.changed"
-              : "modal.settings.option.backup.every_lock",
+              ? "modal.vault_settings.option.backup.changed"
+              : "modal.vault_settings.option.backup.every_lock",
           ),
       },
       {
         id: "backup_keep_current",
-        label: t("modal.settings.field.backup.keep_current"),
+        label: t("modal.vault_settings.field.backup.keep_current"),
         value: (read) => yesNo(t, read.backup.keep_current),
       },
       {
         id: "backup_keep_last",
-        label: t("modal.settings.field.backup.keep_last"),
+        label: t("modal.vault_settings.field.backup.keep_last"),
         value: (read) => String(read.backup.keep_last),
       },
       {
@@ -421,7 +421,7 @@ export function buildVaultInfoSections(
         id: "auto_close_when_busy",
         label: t("modal.info.field.auto_close_when_busy"),
         value: (read) =>
-          t(`modal.settings.field.auto_close.when_busy.${read.auto_close.when_busy}`),
+          t(`modal.vault_settings.field.auto_close.when_busy.${read.auto_close.when_busy}`),
       },
       {
         id: "clipboard",
@@ -435,12 +435,12 @@ export function buildVaultInfoSections(
       },
       {
         id: "file_manager_confirm_suspicious_links",
-        label: t("modal.settings.field.file_manager.confirm_suspicious_links"),
+        label: t("modal.vault_settings.field.file_manager.confirm_suspicious_links"),
         value: (read) => yesNo(t, read.file_manager.confirm_suspicious_links),
       },
       {
         id: "file_manager_confirm_delete",
-        label: t("modal.settings.field.file_manager.confirm_delete"),
+        label: t("modal.vault_settings.field.file_manager.confirm_delete"),
         value: (read) => yesNo(t, read.file_manager.confirm_delete),
       },
       {
@@ -454,12 +454,12 @@ export function buildVaultInfoSections(
         value: (read) => yesNo(t, read.security.hide_sizes),
       },
     ];
-  const configFields: InfoField[] =
+  const settingsFields: InfoField[] =
     settings === "reading"
-      ? configRows.map((row) => loadingField(row.id, row.label))
-      : config
-        ? configRows.map((row) => ({ id: row.id, label: row.label, value: row.value(config) }))
-        : [{ id: "config_unavailable", label: t("modal.info.field.config"), value: "—" }];
+      ? settingsRows.map((row) => loadingField(row.id, row.label))
+      : read
+        ? settingsRows.map((row) => ({ id: row.id, label: row.label, value: row.value(read) }))
+        : [{ id: "settings_unavailable", label: t("modal.info.field.settings"), value: "—" }];
 
   const backups = backupSections?.flatMap((section) => section.entries) ?? null;
   const inUse = backupSections?.find((section) => section.kind === "in_use");
@@ -509,7 +509,7 @@ export function buildVaultInfoSections(
       fields: unlockedFields,
     },
     { id: "crypto", title: t("modal.info.section.crypto"), fields: cryptoFields },
-    { id: "config", title: t("modal.info.section.config"), fields: configFields },
+    { id: "settings", title: t("modal.info.section.settings"), fields: settingsFields },
     { id: "backups", title: t("modal.info.section.backups"), fields: backupFields },
   ];
 }

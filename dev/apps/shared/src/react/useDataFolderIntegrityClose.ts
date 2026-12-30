@@ -3,8 +3,8 @@ import { shouldBumpDataFolderEpoch } from "../domain";
 
 /**
  * A data folder lost mid-session (`data_folder_not_found`) and the phone's
- * grant codes: report to the Gate and close the caller modal. The in-memory
- * preferences reset to the defaults, and the Gate searches for a data folder
+ * grant codes: report to the Gate and close the caller modal. The settings
+ * in memory reset to the defaults, and the Gate searches for a data folder
  * that answers. Not `io_error`.
  */
 export function useDataFolderIntegrityClose(

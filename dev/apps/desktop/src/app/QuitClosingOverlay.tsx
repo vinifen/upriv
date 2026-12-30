@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useElapsed } from "@upriv/shared/react";
 import { Button, ElapsedTime, JobStopButton, Modal } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { CloseNowModal } from "@/features/vaults/lifecycle";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useDesktopEvent } from "@/lib/useDesktopEvent";

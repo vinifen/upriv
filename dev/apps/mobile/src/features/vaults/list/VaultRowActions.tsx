@@ -17,7 +17,7 @@ import {
   type VaultSettingsAreaId,
 } from "@upriv/shared";
 import { DropdownMenu, FloatingToast, IconButton, type DropdownMenuItem } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { revealInOsFileManager } from "@/lib/revealInFileManager";

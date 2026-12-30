@@ -121,7 +121,7 @@ Where vault data lives (`UPRIV_DISTRIBUTION`) — **portable is only a desktop p
 | **macOS**   | DMG → Application Support (`installed` always; never portable-beside-`.app`) | **No**                                           | Mac only (experimental / unsigned scaffold) |
 | **Android** | Storage-access grant, Documents/Upriv by default                             | **No** — no “USB beside APK” model; not Electron | Android SDK + NDK (`npm run build:ffi` in `apps/mobile`) |
 
-Adding folders to the data folder list (⋯ → Data folder) works with either packaging; it is not the same as portable packaging. The list is per device, so a portable copy on a USB drive opens the folder beside it on a machine it has not seen.
+Adding folders to the data folder list (gear menu → Data folder) works with either packaging; it is not the same as portable packaging. The list is per device, so a portable copy on a USB drive opens the folder beside it on a machine it has not seen.
 
 ## Linux packaging
 
@@ -166,7 +166,7 @@ Build **on a Mac** only (`electron-builder --mac`). Not cross-built from Linux/W
 
 ## Third-party notices
 
-Every package carries one text file naming the software of other authors it includes, each with its license, where its source is, and the notices its license asks to keep. System Info opens it (Info → App → Third-party notices). `scripts/third-party-notices.mjs` writes it from what the build includes, with no dependency of its own:
+Every package carries one text file naming the software of other authors it includes, each with its license, where its source is, and the notices its license asks to keep. App Info opens it (Info → App → Third-party notices). `scripts/third-party-notices.mjs` writes it from what the build includes, with no dependency of its own:
 
 | Mode | Run by | Names | Lands in |
 | --- | --- | --- | --- |

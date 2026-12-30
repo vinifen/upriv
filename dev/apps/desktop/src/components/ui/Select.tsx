@@ -1,4 +1,12 @@
-import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Icon } from "@/components/icons";
 import { ABOVE_MODAL_Z_INDEX, AnchoredPopover } from "./AnchoredPopover";
 
@@ -7,6 +15,7 @@ export type SelectOptionTone = "default" | "muted" | "danger";
 export interface SelectOption<T extends string | number> {
   value: T;
   label: string;
+  icon?: ReactNode;
   tone?: SelectOptionTone;
 }
 
@@ -76,10 +85,11 @@ export function Select<T extends string | number>({
   const [activeIndex, setActiveIndex] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const selectedLabel = useMemo(
-    () => options.find((option) => option.value === value)?.label ?? String(value),
+  const selectedOption = useMemo(
+    () => options.find((option) => option.value === value),
     [options, value],
   );
+  const selectedLabel = selectedOption?.label ?? String(value);
   const compact = size === "sm";
   const name = ariaLabel ?? selectedLabel;
   const attachedBelow = open && menuSide === "below";
@@ -164,6 +174,7 @@ export function Select<T extends string | number>({
               className="pointer-events-none invisible col-start-1 row-start-1 flex h-10 w-max items-center px-1 pr-2 text-xs sm:text-sm"
             >
               <span className="flex items-center gap-2 px-2.5">
+                {option.icon}
                 <span className="shrink-0 whitespace-nowrap">{option.label}</span>
                 <span className="w-4 shrink-0" />
               </span>
@@ -205,6 +216,7 @@ export function Select<T extends string | number>({
               : "rounded-xl",
         ].join(" ")}
       >
+        {selectedOption?.icon}
         <span className="min-w-0 flex-1 truncate">{triggerLabel ?? selectedLabel}</span>
         <Icon
           name="chevron-down"
@@ -254,6 +266,7 @@ export function Select<T extends string | number>({
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => pick(option.value)}
                 >
+                  {option.icon}
                   <span className="min-w-0 flex-1 truncate">{option.label}</span>
                   <span
                     aria-hidden

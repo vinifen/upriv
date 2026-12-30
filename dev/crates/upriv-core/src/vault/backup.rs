@@ -44,7 +44,7 @@ use super::backup_folder::{
     remove_if_empty, targets, zip_bytes_of, BackupTarget, InUse,
 };
 use super::carried_backups::{CarriedBackup, CarriedNames};
-use super::embedded_settings::snapshot_settings_bytes;
+use super::carried_settings::snapshot_settings_bytes;
 use super::erase::{DeleteMode, Eraser, Reach};
 use super::export_folder::{
     check_export_folder, ExportedFile, NumberedExportName, NumberedExportTarget,
@@ -57,8 +57,6 @@ use super::persistence::{
     VaultPersistence, WrittenZip, DEFAULT_PATH_REF,
 };
 use super::zip_io::{open_backup, read_small_zip_entry, BackupRead, OpenedBackup};
-use crate::config::list_saves::keep_row_id;
-use crate::config::{load_vault_config, VaultBackupRetention, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::failure::classify_write_failure;
@@ -80,6 +78,8 @@ use crate::session::{
     ensure_backups_not_read, ensure_data_folder_idle, try_with_vault_dir_lock, with_vault_dir_lock,
     BackupReadGuard, Job, JobKind,
 };
+use crate::settings::list_saves::keep_row_id;
+use crate::settings::{load_vault_settings, VaultBackupRetention, VaultSettings};
 use crate::store::{load_header, portable_name, KdfCost, KeyId, StoreAnchor, VaultHeader};
 use crate::time::{filename_stamp_at, filename_stamp_to_time, utc_filename_stamp};
 
@@ -1566,21 +1566,21 @@ impl CopiedStore {
 }
 
 /// Write this vault's close backup where its backups go, then rotate that
-/// folder ([`apply_retention`]), by `config`, the vault config the close read,
-/// as `job`, which the close's Close now stops. While `config` keeps every
+/// folder ([`apply_retention`]), by `settings`, the vault settings the close read,
+/// as `job`, which the close's Close now stops. While `settings` keeps every
 /// backup the zip goes to `saves/`, which no rotation touches.
 /// The close decides whether a zip is due (its `[backup]` settings, or a
 /// session that always backs up); this writes it from `store`.
 pub(crate) fn backup_on_close(
     root: &DataFolder,
     vault_id: &str,
-    config: &VaultConfig,
+    settings: &VaultSettings,
     store: &CopiedStore,
     job: &Job,
     rotate: impl FnOnce(),
 ) -> Result<WrittenBackup> {
     let vault_dir = root.vault_dir(vault_id)?;
-    let into = if config.backup.retention == VaultBackupRetention::KeepAll {
+    let into = if settings.backup.retention == VaultBackupRetention::KeepAll {
         BackupDir::CloseSave
     } else {
         BackupDir::Rotating
@@ -1602,7 +1602,7 @@ pub(crate) fn backup_on_close(
         vault_id,
         &written.folder,
         &written.path,
-        config,
+        settings,
         job,
         rotate,
     );
@@ -1629,16 +1629,23 @@ fn log_rotation_failed(vault_id: &str, error: &UprivError) {
     );
 }
 
-/// [`backup_on_close`] with the vault config as it is now, leaving nothing
-/// out: the backup of a close whose take-out left no blob in `data/`.
+/// [`backup_on_close`] with the vault settings as they are now, leaving
+/// nothing out: the backup of a close whose take-out left no blob in `data/`.
 #[cfg(test)]
 pub(crate) fn close_backup_zip(
     root: &DataFolder,
     vault_id: &str,
     job: &Job,
 ) -> Result<WrittenBackup> {
-    let config = load_vault_config(root.vault_dir(vault_id)?)?;
-    backup_on_close(root, vault_id, &config, &CopiedStore::default(), job, || {})
+    let settings = load_vault_settings(root.vault_dir(vault_id)?)?;
+    backup_on_close(
+        root,
+        vault_id,
+        &settings,
+        &CopiedStore::default(),
+        job,
+        || {},
+    )
 }
 
 /// Zip this closed vault's `store/` straight into `saves/` where its backups
@@ -1928,7 +1935,7 @@ fn save_zip_before_change(
     into: BackupDir,
     job: &Job,
 ) -> std::result::Result<PathBuf, BackupSkip> {
-    load_vault_config(vault_dir).map_err(|_| BackupSkip::Failed)?;
+    load_vault_settings(vault_dir).map_err(|_| BackupSkip::Failed)?;
     let needed = zip_bytes_of(vault_dir, vault_id).unwrap_or(0);
     let target = start_backup_place(root, vault_id, vault_dir, needed, reserve, job)
         .ok_or(BackupSkip::NoRoom)?;
@@ -2269,7 +2276,7 @@ fn write_backup_zip(
         let holds = held_by_a_copy(vault_dir, &copied.damaged)?;
         list_written_zip(vault_dir, vault_id, place, &name, written_at, holds, &proof)?;
         recorded_pending = true;
-        let zip = super::zip_io::zip_store_with_config_to_path(
+        let zip = super::zip_io::zip_store_with_settings_to_path(
             &store,
             &super::zip_io::StoreEnvelope::backup(vault_id),
             &settings,
@@ -2400,7 +2407,7 @@ fn install_zip(target: &InstallTarget<'_>, partial: &Path, stamp: &str) -> Resul
 }
 
 /// Rotation: keep the newest zips this vault wrote in `folder`, the folder in
-/// use, as `config` (the vault config the close read) says, and erase the
+/// use, as `settings` (the vault settings the close read) says, and erase the
 /// rest by its Overwriting mode, with the steps of the Backups window's
 /// delete (`super::backup_delete`). The zips go in the order they were
 /// written, so a clock that runs behind never makes a new zip look old. A
@@ -2421,7 +2428,7 @@ fn apply_retention(
     vault_id: &str,
     folder: &str,
     newest: &Path,
-    config: &VaultConfig,
+    settings: &VaultSettings,
     job: &Job,
     rotate: impl FnOnce(),
 ) -> (usize, Result<()>) {
@@ -2429,7 +2436,7 @@ fn apply_retention(
         return (0, Ok(()));
     }
     let picked = with_vault_dir_lock(vault_dir, || {
-        let rotation = rotation_targets(vault_dir, vault_id, folder, newest, config)?;
+        let rotation = rotation_targets(vault_dir, vault_id, folder, newest, settings)?;
         let kept = keep_lost_data(vault_dir, vault_id, folder, &rotation.keep);
         if !rotation.targets.is_empty() {
             rotate();
@@ -2528,8 +2535,8 @@ fn keep_lost_data(vault_dir: &Path, vault_id: &str, folder: &str, keep: &[KeepLo
 
 /// What rotation erases in `folder`, the folder in use, recorded on the disk
 /// before any is set aside: every delete of a zip there that did not finish,
-/// with its own mode, then each zip beyond what `config` keeps that no copy
-/// reads, with the Overwriting mode of `config`. In Count mode, each
+/// with its own mode, then each zip beyond what `settings` keeps that no copy
+/// reads, with the Overwriting mode of `settings`. In Count mode, each
 /// recorded file within `keep_last`
 /// other than `newest` is checked with [`super::zip_io::backup_written`]: real
 /// backups count, files that read and hold no backup stay and drop their
@@ -2546,9 +2553,9 @@ fn rotation_targets(
     vault_id: &str,
     folder: &str,
     newest: &Path,
-    config: &VaultConfig,
+    settings: &VaultSettings,
 ) -> Result<Rotation> {
-    let mode = config.security.overwrite;
+    let mode = settings.security.overwrite;
     let mut rotation = Rotation {
         targets: Vec::new(),
         keep: Vec::new(),
@@ -2592,7 +2599,7 @@ fn rotation_targets(
             new: false,
         })
         .collect();
-    let keep = config.backup.keep_last.max(1) as usize;
+    let keep = settings.backup.keep_last.max(1) as usize;
     let mut kept = 0usize;
     let mut not_backups = 0usize;
     let mut remaining = Vec::with_capacity(saved.backups_written.len());
@@ -2609,7 +2616,7 @@ fn rotation_targets(
             }
             continue;
         }
-        if config.backup.retention == VaultBackupRetention::KeepAll {
+        if settings.backup.retention == VaultBackupRetention::KeepAll {
             remaining.push(written.clone());
             continue;
         }
@@ -4268,7 +4275,7 @@ mod tests {
         outside: bool,
         mode: DeleteMode,
     ) -> Result<crate::vault::VaultDeleteOutcome> {
-        let choice = crate::config::vault_config::VaultDeletingSection {
+        let choice = crate::settings::vault_settings::VaultDeletingSection {
             outside_backups: outside,
             overwrite: mode,
             identity: None,
@@ -4310,7 +4317,7 @@ mod tests {
         aside
     }
 
-    fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> crate::settings::VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -4321,7 +4328,7 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     #[test]
@@ -4329,7 +4336,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4356,7 +4363,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4372,7 +4379,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4499,7 +4506,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4569,13 +4576,13 @@ mode = "encrypted"
         )
         .unwrap();
         let expected =
-            super::super::embedded_settings::store_zip_readme(&stamp, store_bytes).unwrap();
+            super::super::carried_settings::store_zip_readme(&stamp, store_bytes).unwrap();
         assert_eq!(entry("README.md"), expected.into_bytes());
         // Its settings name the vault.
         let carried = probe_import_zip_bytes(&crate::host_fs::read(&zip).unwrap()).unwrap();
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
-        let parsed = carried.settings.read().expect("config.toml");
-        assert_eq!(parsed.config.vault.display_name, "Notes");
+        let parsed = carried.settings.read().expect("vault_settings.toml");
+        assert_eq!(parsed.settings.vault.display_name, "Notes");
         assert_eq!(parsed.kdf, Some(FAST_KDF));
         save_backup(&root, "notes", &format!("data/rotating/{stamp}-notes.zip")).unwrap();
         let saved = backups.join("saves").join(format!("{stamp}-notes.zip"));
@@ -4621,7 +4628,7 @@ mode = "encrypted"
     /// names: locks within one second take the name of a zip already deleted.
     #[test]
     fn a_new_vault_keeps_its_two_newest_backups_and_deletes_the_oldest() {
-        let keep_last = crate::config::vault_config::VaultBackupSection::default().keep_last;
+        let keep_last = crate::settings::vault_settings::VaultBackupSection::default().keep_last;
         let (_tmp, root) = vault_with_rows(&[], keep_last);
         let rotating = zips_dir(&data_folder(&root), false);
         let mut written: Vec<Vec<u8>> = Vec::new();
@@ -4670,11 +4677,11 @@ mode = "encrypted"
     /// once no backup is there, README and all. One that holds a backup stays.
     #[test]
     fn a_removed_row_takes_its_folder_along_once_no_backup_is_in_it() {
-        use crate::config::{
-            load_app_settings_at, save_app_settings_at, save_vault_config_checked, AppListChanges,
-            VaultListChanges,
-        };
         use crate::folder_list::{FixedChoice, GroupChange, ListChanges};
+        use crate::settings::{
+            load_app_settings_at, save_app_settings_at, save_vault_settings_checked,
+            AppListChanges, VaultListChanges,
+        };
         /// This device's rows of a list, all removed.
         fn no_rows<F: FixedChoice>() -> ListChanges<F> {
             let mut changes = ListChanges::default();
@@ -4709,12 +4716,12 @@ mode = "encrypted"
                 };
                 save_app_settings_at(root.root(), &settings, &lists).unwrap();
             } else {
-                let config = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
+                let vault_settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
                 let lists = VaultListChanges {
                     backup: no_rows(),
                     ..VaultListChanges::default()
                 };
-                save_vault_config_checked(&root, "notes", &config, &lists).unwrap();
+                save_vault_settings_checked(&root, "notes", &vault_settings, &lists).unwrap();
             }
             let left = std::fs::read_dir(drive.path()).unwrap().count();
             assert_eq!(left, usize::from(!emptied), "app: {app}");
@@ -4755,9 +4762,9 @@ mode = "encrypted"
     #[test]
     fn save_now_pins_a_zip_that_close_retention_keeps() {
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.keep_last = 1;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.keep_last = 1;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let saved = save_backup_now(&root, "notes", &test_job_id())
             .unwrap()
             .entry;
@@ -4795,9 +4802,9 @@ mode = "encrypted"
     #[test]
     fn save_now_works_with_close_backups_off() {
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.enabled = false;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let saved = save_backup_now(&root, "notes", &test_job_id())
             .unwrap()
             .entry;
@@ -4807,9 +4814,9 @@ mode = "encrypted"
     #[test]
     fn a_save_holds_the_primary_index_twice_when_a_seal_stopped_between_them() {
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.enabled = false;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let index = root
             .vault_store_dir("notes")
             .unwrap()
@@ -4843,9 +4850,9 @@ mode = "encrypted"
     #[test]
     fn a_backup_action_during_an_open_here_waits_for_it_and_is_not_refused() {
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.enabled = false;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let saved = save_backup_now(&root, "notes", &test_job_id())
             .unwrap()
             .entry;
@@ -4876,7 +4883,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4935,7 +4942,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4983,9 +4990,9 @@ mode = "encrypted"
         use crate::vault::{close_vault, open_vault};
 
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.enabled = false;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let err = save_backup_now(&root, "notes", &test_job_id()).unwrap_err();
         assert!(matches!(err, UprivError::VaultMustBeClosed));
@@ -5038,7 +5045,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -5093,7 +5100,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -5149,9 +5156,9 @@ mode = "encrypted"
     #[test]
     fn pinning_with_a_taken_name_in_saves_keeps_both_and_picks_a_free_name() {
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.keep_last = 5;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.keep_last = 5;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
 
         // Unnamed zip colliding with another backup zip in `saves/` takes the next free stamp.
         let first = close_backup_zip(&root, "notes", &Job::untracked()).unwrap();
@@ -5266,7 +5273,7 @@ mode = "encrypted"
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -5301,9 +5308,9 @@ mode = "encrypted"
     /// A vault `notes` with two backups in `rotating/`, and their keys.
     fn vault_with_two_backups() -> (tempfile::TempDir, DataFolder, String, String) {
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.keep_last = 50;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.keep_last = 50;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let first = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
@@ -5368,7 +5375,7 @@ mode = "encrypted"
         assert!(names.contains(&format!("{stem}/")));
         assert!(names.contains(&format!("{stem}/notes/")));
         assert!(names.contains(&format!("{stem}/notes/README.md")));
-        assert!(names.contains(&format!("{stem}/notes/config.toml")));
+        assert!(names.contains(&format!("{stem}/notes/vault_settings.toml")));
         assert!(names.contains(&format!("{stem}/notes/store/header/vault.header")));
         // It keeps when the backup was written, beside the vault folder.
         assert!(names.contains(&format!("{stem}/.upriv-meta/upriv-backup.json")));
@@ -5382,10 +5389,11 @@ mode = "encrypted"
         // Imports cleanly and preserves settings and store contents.
         let carried = probe_import_zip_bytes(&bytes).unwrap();
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
-        let config = sample_config("from-export", "From export");
+        let settings = sample_settings("from-export", "From export");
         let source = written.path.to_str().unwrap();
         let imported =
-            crate::vault::import_store(&root, config, source, None, false, &test_job_id()).unwrap();
+            crate::vault::import_store(&root, settings, source, None, false, &test_job_id())
+                .unwrap();
         crate::vault::open_vault(&root, &imported.id, b"pass-word-ok").unwrap();
         crate::vault::close_vault(&root, &imported.id).unwrap();
     }
@@ -5420,10 +5428,10 @@ mode = "encrypted"
         let out = tempfile::tempdir().unwrap();
         let keys = [backup.key.clone()];
         let vault_from = |path: &Path, id: &str| {
-            let config = sample_config(id, id);
+            let settings = sample_settings(id, id);
             let source = path.to_str().unwrap();
             let job = test_job_id();
-            let made = crate::vault::import_store(&root, config, source, None, false, &job);
+            let made = crate::vault::import_store(&root, settings, source, None, false, &job);
             open_vault(&root, id, PASSWORD).unwrap();
             crate::vault::close_vault(&root, id).unwrap();
             made.unwrap().parts_damaged
@@ -5432,7 +5440,7 @@ mode = "encrypted"
             (blob.as_str(), 1),
             ("store/header/vault.header", 0),
             ("store/index/root.idx.enc", 0),
-            ("notes/config.toml", 0),
+            ("notes/vault_settings.toml", 0),
             ("notes/README.md", 0),
         ]
         .into_iter()
@@ -5657,11 +5665,11 @@ mode = "encrypted"
         let reading = BackupReadGuard::enter(&vault_dir, vec![zip.clone()]).unwrap();
         assert!(matches!(
             delete_notes(&root, false),
-            Err(UprivError::VaultConfigBusy { .. })
+            Err(UprivError::VaultSettingsBusy { .. })
         ));
         assert!(matches!(
             crate::vault::rename_vault(&root, "notes", "Journal"),
-            Err(UprivError::VaultConfigBusy { .. })
+            Err(UprivError::VaultSettingsBusy { .. })
         ));
         assert!(locate_backup_zip(&root, "notes", &name)
             .unwrap()
@@ -5672,7 +5680,7 @@ mode = "encrypted"
         drop(reading);
         assert!(matches!(
             delete_notes(&root, false),
-            Err(UprivError::VaultConfigBusy { .. })
+            Err(UprivError::VaultSettingsBusy { .. })
         ));
         drop(second);
         delete_notes(&root, false).unwrap();
@@ -5706,19 +5714,19 @@ mode = "encrypted"
         assert!(!zip.host_exists());
     }
 
-    /// Rotation by `notes`'s config, keeping its last zip, after the newest
+    /// Rotation by `notes`'s settings, keeping its last zip, after the newest
     /// zip of its data folder.
     fn keep_last_one(vault_dir: &Path) -> Result<()> {
-        let mut config = load_vault_config(vault_dir).unwrap();
-        config.backup.retention = VaultBackupRetention::KeepLast;
-        config.backup.keep_last = 1;
+        let mut settings = load_vault_settings(vault_dir).unwrap();
+        settings.backup.retention = VaultBackupRetention::KeepLast;
+        settings.backup.keep_last = 1;
         let newest = backup_zips_newest_first(vault_dir).remove(0);
         let (_, rotated) = apply_retention(
             vault_dir,
             "notes",
             DEFAULT_PATH_REF,
             &newest,
-            &config,
+            &settings,
             &Job::untracked(),
             || {},
         );
@@ -5731,9 +5739,9 @@ mode = "encrypted"
         let vault_dir = root.vault_dir("notes").unwrap();
         let old = locate_backup_zip(&root, "notes", &oldest).unwrap();
         let latest = locate_backup_zip(&root, "notes", &newest).unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        config.backup.retention = VaultBackupRetention::KeepLast;
-        config.backup.keep_last = 1;
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        settings.backup.retention = VaultBackupRetention::KeepLast;
+        settings.backup.keep_last = 1;
         let original = crate::host_fs::read(&latest).unwrap();
         corrupt_backup_meta_crc(&latest);
         for contents in [
@@ -5746,7 +5754,7 @@ mode = "encrypted"
                 "notes",
                 DEFAULT_PATH_REF,
                 &latest,
-                &config,
+                &settings,
                 &Job::untracked(),
                 || {},
             )
@@ -5849,10 +5857,10 @@ mode = "encrypted"
     /// first.
     fn vault_with_rows(rows: &[&Path], keep_last: u32) -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.keep_last = keep_last;
-        backup_rows(&mut config, rows);
-        create_vault(&root, config, PASSWORD, FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.keep_last = keep_last;
+        backup_rows(&mut settings, rows);
+        create_vault(&root, settings, PASSWORD, FAST_KDF).unwrap();
         (tmp, root)
     }
 
@@ -5886,9 +5894,12 @@ mode = "encrypted"
     /// `notes`.
     fn use_always(root: &DataFolder, choice: Choice<VaultBackupChoice>) {
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        config.backup.devices.use_always_here(this_device(), choice);
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        settings
+            .backup
+            .devices
+            .use_always_here(this_device(), choice);
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
     }
 
     fn zips_in(dir: &Path) -> Vec<String> {
@@ -5916,8 +5927,8 @@ mode = "encrypted"
 
     /// The order of this device's backup list of `notes`.
     fn order(root: &DataFolder) -> Vec<Choice<VaultBackupChoice>> {
-        let config = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        config.backup.devices.order_here(this_device())
+        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        settings.backup.devices.order_here(this_device())
     }
 
     fn row_named(number: u32) -> crate::folder_list::ChoiceName {
@@ -6025,7 +6036,7 @@ mode = "encrypted"
 
     /// The app's backup list of this device: `path`, then the default path.
     fn app_backup_row(root: &DataFolder, path: &Path) {
-        crate::config::update_app_settings(root.root(), |settings| {
+        crate::settings::update_app_settings(root.root(), |settings| {
             settings
                 .backups
                 .devices
@@ -6038,7 +6049,7 @@ mode = "encrypted"
     #[test]
     fn linked_backup_container_refuses_move_and_import() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         let written = close_backup(&root);
         let original = std::fs::read(&written.path).unwrap();
         let key = list_backups(&root, "notes").unwrap().remove(0).key;
@@ -6069,9 +6080,10 @@ mode = "encrypted"
         ));
         assert_eq!(std::fs::read(&written.path).unwrap(), original);
         // Nor does an import write behind the link.
-        let config = sample_config("copy", "Copy");
+        let settings = sample_settings("copy", "Copy");
         let source = zip.path.to_str().unwrap();
-        let copied = crate::vault::import_store(&root, config, source, None, true, &test_job_id());
+        let copied =
+            crate::vault::import_store(&root, settings, source, None, true, &test_job_id());
         assert_eq!(copied.unwrap().backups_left_out, 0);
         assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
         assert_eq!(
@@ -6088,11 +6100,11 @@ mode = "encrypted"
         let shared = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[own.path(), named.path()], 1);
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
         let device = this_device().id.clone().unwrap();
-        let rows = &mut config.backup.devices.0.get_mut(&device).unwrap().rows;
+        let rows = &mut settings.backup.devices.0.get_mut(&device).unwrap().rows;
         rows[1].name = "USB disk".into();
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         app_backup_row(&root, shared.path());
 
         let row = |number, name: &str| crate::folder_list::ChoiceName::Row {
@@ -6133,7 +6145,7 @@ mode = "encrypted"
     fn an_app_row_keeps_each_vault_in_its_own_folder() {
         let drive = exact_tempdir();
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         app_backup_row(&root, drive.path());
         let written = close_backup(&root);
         assert_eq!(
@@ -6210,7 +6222,7 @@ mode = "encrypted"
         assert!(!dir.host_exists());
 
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
         let mut changes = crate::folder_list::ListChanges::default();
         changes.groups.insert(
             this_device().id.clone().unwrap(),
@@ -6219,9 +6231,9 @@ mode = "encrypted"
                 ..crate::folder_list::GroupChange::default()
             },
         );
-        let devices = &mut config.backup.devices;
+        let devices = &mut settings.backup.devices;
         crate::folder_list::apply_changes(devices, &changes, this_device(), &[]).unwrap();
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let again = close_backup(&root);
         assert_eq!(backups_of(&again.path).unwrap(), dir);
     }
@@ -6257,8 +6269,8 @@ mode = "encrypted"
             assert_eq!(in_use.entries.len(), at + 2, "all in one section");
         }
         // The row keeps the ID its folder has.
-        let config = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        let row = &config.backup.devices.rows_here(this_device())[0];
+        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        let row = &settings.backup.devices.rows_here(this_device())[0];
         let there = std::fs::read_to_string(&id_file).unwrap();
         assert_eq!(row.id.as_deref(), Some(there.as_str()));
     }
@@ -6291,16 +6303,16 @@ mode = "encrypted"
             }
         }
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        let kept = config.backup.devices.rows_here(this_device())[0].clone();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        let kept = settings.backup.devices.rows_here(this_device())[0].clone();
         let group = DeviceGroup::with_rows(&[&old, &new]).with_first(Choice::Row(2));
-        config.backup.devices.set_here(group);
-        *config
+        settings.backup.devices.set_here(group);
+        *settings
             .backup
             .devices
             .row_here_mut(this_device(), 1)
             .unwrap() = kept;
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
 
         let written = close_backup(&root);
         assert_eq!(backups_of(&written.path).unwrap(), to);
@@ -6348,8 +6360,8 @@ mode = "encrypted"
             "keep last goes on there"
         );
         assert!(!old.host_exists());
-        let config = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        let row = &config.backup.devices.rows_here(this_device())[0];
+        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        let row = &settings.backup.devices.rows_here(this_device())[0];
         assert_eq!(row.path, path_text(&old.join("Backups")));
     }
 
@@ -6718,9 +6730,9 @@ mode = "encrypted"
         crate::host_fs::create_dir_all(&away).unwrap();
         let (_keep, root) = vault_with_rows(&[&drive], 9);
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        config.backup.keep_current = false;
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        settings.backup.keep_current = false;
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         lock_with(&root, b"one");
         assert_eq!(rotating_zips(&data_folder(&root)).len(), 1);
 
@@ -7210,7 +7222,7 @@ mode = "encrypted"
         matches!(
             read,
             Err(UprivError::FileTooNew {
-                file: crate::config::tolerant::FileKind::Backup,
+                file: crate::settings::tolerant::FileKind::Backup,
                 format_version: 2,
             })
         )
@@ -7275,7 +7287,7 @@ mode = "encrypted"
             Err(UprivError::FileTooNew { .. })
         ));
         let vault_dir = root.vault_dir("notes").unwrap();
-        assert!(load_vault_config(&vault_dir).unwrap().deleting.is_none());
+        assert!(load_vault_settings(&vault_dir).unwrap().deleting.is_none());
         assert!(newer.path.host_is_file());
     }
 
@@ -7292,7 +7304,7 @@ mode = "encrypted"
             Err(UprivError::FileTooNew { .. })
         ));
         let vault_dir = root.vault_dir("notes").unwrap();
-        assert!(load_vault_config(&vault_dir).unwrap().deleting.is_none());
+        assert!(load_vault_settings(&vault_dir).unwrap().deleting.is_none());
 
         delete_notes(&root, false).unwrap();
         assert!(!vault_dir.host_exists());
@@ -7383,9 +7395,9 @@ mode = "encrypted"
     #[test]
     fn keeping_every_backup_puts_each_close_zip_in_saves_beyond_any_later_rotation() {
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.retention = VaultBackupRetention::KeepAll;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.retention = VaultBackupRetention::KeepAll;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         let saves = default_backup_path(&vault_dir).join("saves");
         let kept: Vec<PathBuf> = (0..2)
@@ -7399,10 +7411,10 @@ mode = "encrypted"
             assert_eq!(path.parent(), Some(saves.as_path()));
         }
 
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        config.backup.retention = VaultBackupRetention::KeepLast;
-        config.backup.keep_last = 1;
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        settings.backup.retention = VaultBackupRetention::KeepLast;
+        settings.backup.keep_last = 1;
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let first = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .path;
@@ -7478,9 +7490,9 @@ mode = "encrypted"
 
         // `KeepAll` does not open files or drop records.
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        config.backup.retention = VaultBackupRetention::KeepAll;
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        settings.backup.retention = VaultBackupRetention::KeepAll;
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         crate::host_fs::write(&fourth.path, b"junk in keep all").unwrap();
         let fifth = close_backup(&root);
         let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
@@ -7507,7 +7519,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -7914,14 +7926,14 @@ mode = "encrypted"
         )
         .unwrap();
         let drive = exact_tempdir();
-        let mut config = sample_config("copy", "Copy");
-        backup_rows(&mut config, &[drive.path()]);
+        let mut settings = sample_settings("copy", "Copy");
+        backup_rows(&mut settings, &[drive.path()]);
         let saves = drive.path().join("upriv-copy-backups").join("saves");
         crate::host_fs::create_dir_all(&saves).unwrap();
         let taken = saves.join(written.path.file_name().unwrap());
         crate::host_fs::write(&taken, b"keep").unwrap();
         let source = zip.path.to_str().unwrap();
-        crate::vault::import_store(&root, config, source, None, true, &test_job_id()).unwrap();
+        crate::vault::import_store(&root, settings, source, None, true, &test_job_id()).unwrap();
         let entries = list_backups(&root, "copy").unwrap();
         assert_eq!(crate::host_fs::read(taken).unwrap(), b"keep");
         assert!(entries[0].file_name.ends_with("_2.zip"));
@@ -7946,10 +7958,10 @@ mode = "encrypted"
         )
         .unwrap();
         let drive = tempfile::tempdir().unwrap();
-        let mut config = sample_config("copy", "Copy");
-        backup_rows(&mut config, &[drive.path()]);
+        let mut settings = sample_settings("copy", "Copy");
+        backup_rows(&mut settings, &[drive.path()]);
         let source = zip.path.to_str().unwrap();
-        crate::vault::import_store(&root, config, source, None, true, &test_job_id()).unwrap();
+        crate::vault::import_store(&root, settings, source, None, true, &test_job_id()).unwrap();
         let vault = root.vault_dir("copy").unwrap();
         let backup = list_backups(&root, "copy").unwrap().remove(0).path;
         let sweep = || {
@@ -7991,11 +8003,12 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        let mut config = sample_config("copy", "Copy");
+        let mut settings = sample_settings("copy", "Copy");
         let offline = out.path().join("offline");
-        backup_rows(&mut config, &[&offline]);
+        backup_rows(&mut settings, &[&offline]);
         let source = zip.path.to_str().unwrap();
-        let copied = crate::vault::import_store(&root, config, source, None, true, &test_job_id());
+        let copied =
+            crate::vault::import_store(&root, settings, source, None, true, &test_job_id());
         assert_eq!(copied.unwrap().backups_left_out, 0);
         assert!(!offline.exists());
         let saves = root.backups_dir("copy").unwrap().join("saves");
@@ -8065,7 +8078,7 @@ mode = "encrypted"
         // ends.
         assert!(matches!(
             crate::vault::rename_vault(&root, "notes", "Other"),
-            Err(UprivError::VaultConfigBusy { .. })
+            Err(UprivError::VaultSettingsBusy { .. })
         ));
         assert!(!source.path.host_exists());
         let there = target
@@ -8781,10 +8794,10 @@ mode = "encrypted"
     fn rotating(mode: DeleteMode) -> (tempfile::TempDir, DataFolder) {
         crate::vault::wipe::overwrite_with_zeros();
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.keep_last = 1;
-        config.security.overwrite = mode;
-        create_vault(&root, config, PASSWORD, FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.keep_last = 1;
+        settings.security.overwrite = mode;
+        create_vault(&root, settings, PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         let file = crate::test_support::patterned(3 * u64::from(crate::store::CHUNK_SIZE), 6);
         crate::vault::fs_write_file(&root, "notes", "/a.bin", &file).unwrap();
@@ -8951,9 +8964,9 @@ mode = "encrypted"
         crate::host_fs::write(&secret, b"keep me").unwrap();
         crate::host_fs::write(&zip_named, b"keep me too").unwrap();
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.keep_last = 1;
-        create_vault(&root, config, PASSWORD, FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.keep_last = 1;
+        create_vault(&root, settings, PASSWORD, FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         let craft = || {
             let mut saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
@@ -9031,7 +9044,7 @@ mode = "encrypted"
     #[test]
     fn backup_entry_reports_weaker_and_stronger_unlock_against_the_vault() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/doc.txt", b"secret content").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -9075,7 +9088,7 @@ mode = "encrypted"
     #[test]
     fn backup_entry_reports_vault_id_from_inside_each_zip_across_renames() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/a.txt", b"v1").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -9181,7 +9194,7 @@ mode = "encrypted"
     #[test]
     fn backup_entry_marks_backups_from_a_different_password_generation() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/secret.txt", b"payload").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -9247,9 +9260,9 @@ mode = "encrypted"
         /// [`notes_with_a_backup`], keeping `keep_last` backups there.
         fn notes_keeping(keep_last: u32) -> (tempfile::TempDir, DataFolder) {
             let (tmp, root) = data_folder_with(&[]);
-            let mut config = sample_config("notes", "Notes");
-            config.backup.keep_last = keep_last;
-            create_vault(&root, config, PW, FAST_KDF).unwrap();
+            let mut settings = sample_settings("notes", "Notes");
+            settings.backup.keep_last = keep_last;
+            create_vault(&root, settings, PW, FAST_KDF).unwrap();
             open_vault(&root, "notes", PW).unwrap();
             fs_write_file(&root, "notes", "/a.txt", &[b'a'; 4000]).unwrap();
             fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
@@ -9428,8 +9441,8 @@ mode = "encrypted"
             saves.iter().any(|save| {
                 let id = format!("from-{}", save.stamp);
                 let source = format!("backup:notes/{}", save.key);
-                let config = sample_config(&id, &id);
-                crate::vault::import_store(root, config, &source, None, false, &test_job_id())
+                let settings = sample_settings(&id, &id);
+                crate::vault::import_store(root, settings, &source, None, false, &test_job_id())
                     .unwrap();
                 open_vault(root, &id, PW).unwrap();
                 let read = crate::vault::fs_read_file(root, &id, path);

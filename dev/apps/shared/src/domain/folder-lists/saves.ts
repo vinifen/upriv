@@ -24,7 +24,7 @@ export interface AppListChanges {
   backups: ListChanges<AppBackupChoice>;
 }
 
-/** What a vault settings save changes in the vault's lists (`lists` of `vault_config_save`). */
+/** What a vault settings save changes in the vault's lists (`lists` of `vault_settings_save`). */
 export interface VaultListChanges {
   unlockedFolder: ListChanges<VaultUnlockedChoice>;
   backup: ListChanges<VaultBackupChoice>;
@@ -34,8 +34,8 @@ export interface VaultListChanges {
 export interface ListsSaved {
   deviceRegistryPending?: boolean;
   /**
-   * Ids of vaults whose `config.toml` kept its previous content: a device
-   * group removed in System settings did not change there, and
+   * Ids of vaults whose `vault_settings.toml` kept its previous content: a device
+   * group removed in App settings did not change there, and
    * that vault's own settings can make the change.
    */
   unchangedVaults: string[];

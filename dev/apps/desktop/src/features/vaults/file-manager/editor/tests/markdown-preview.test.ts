@@ -387,9 +387,9 @@ describe("MarkdownOutline", () => {
     const secondBtn = screen.getByRole("button", { name: "Second" });
 
     expect(firstBtn.getAttribute("aria-current")).toBe("location");
-    expect(firstBtn.className).toContain("text-accent");
+    expect(firstBtn.className).toContain("border-accent");
     expect(secondBtn.getAttribute("aria-current")).toBeNull();
-    expect(secondBtn.className).not.toContain("text-accent");
+    expect(secondBtn.className).not.toContain("border-accent");
 
     rerender(
       createElement(I18nProvider, {
@@ -405,7 +405,7 @@ describe("MarkdownOutline", () => {
 
     expect(firstBtn.getAttribute("aria-current")).toBeNull();
     expect(secondBtn.getAttribute("aria-current")).toBe("location");
-    expect(secondBtn.className).toContain("text-accent");
+    expect(secondBtn.className).toContain("border-accent");
   });
 
   it("reports the active heading once the preview lays out", async () => {

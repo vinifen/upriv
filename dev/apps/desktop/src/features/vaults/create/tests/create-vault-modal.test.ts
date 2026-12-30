@@ -19,7 +19,7 @@ const deviceService = {
 };
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
-vi.mock("@/features/system/settings", () => ({
+vi.mock("@/features/app/settings", () => ({
   useAppSettingsContext: () => ({
     settings,
     showHiddenVaultsSession: false,

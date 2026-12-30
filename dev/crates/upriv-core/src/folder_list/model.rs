@@ -23,9 +23,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::chain::ChoiceName;
 use super::folder_id::is_folder_id;
 use super::path_rules::{path_issue, same_path, ListKind};
-use crate::config::tolerant::Fixes;
 use crate::device::{this_device, DeviceId, DeviceSystem, ThisDevice};
 use crate::error::{Result, UprivError};
+use crate::settings::tolerant::Fixes;
 
 /// Longest row name, in characters.
 pub const ROW_NAME_MAX_CHARS: usize = 80;

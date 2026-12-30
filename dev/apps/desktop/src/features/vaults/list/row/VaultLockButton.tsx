@@ -80,7 +80,7 @@ function roleCopy(
  * the same place, Cancel while a delete of the vault waits,
  * Continue on a delete that did not finish, and Needs a newer Upriv, inert,
  * on a row a newer Upriv's file holds. A press goes through the row's arming,
- * so it may wait for a second press (System settings).
+ * so it may wait for a second press (App settings).
  */
 export function VaultLockButton({
   vaultId,

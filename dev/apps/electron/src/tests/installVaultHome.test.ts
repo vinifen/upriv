@@ -75,7 +75,7 @@ describe("windowsInstalledAppHome", () => {
 
   function dataFolder(folder: string): void {
     fs.mkdirSync(path.join(folder, ".upriv", "vaults"), { recursive: true });
-    fs.writeFileSync(path.join(folder, ".upriv", "settings.toml"), folder);
+    fs.writeFileSync(path.join(folder, ".upriv", "app_settings.toml"), folder);
   }
 
   function list(folder: string): void {

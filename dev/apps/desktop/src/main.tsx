@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./RootApp";
-import { AppErrorBoundary } from "@/components/system/AppErrorBoundary";
+import { AppErrorBoundary } from "@/components/app/AppErrorBoundary";
 import "@/styles/globals.css";
 import { applyDocumentTheme } from "@/theme";
 

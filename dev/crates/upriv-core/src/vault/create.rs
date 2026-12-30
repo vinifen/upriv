@@ -1,9 +1,8 @@
-//! Create a new vault directory + `config.toml` + seeded `store/`.
+//! Create a new vault directory + `vault_settings.toml` + seeded `store/`.
 
 use std::io::ErrorKind;
 use std::path::Path;
 
-use crate::config::{save_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::held_folder::HeldFolder;
 use crate::host_fs::HostFsQuery;
@@ -15,6 +14,7 @@ use crate::session::{
     ensure_data_folder_idle, with_unlock_lock, with_vault_dir_lock, with_vault_registry_lock, Job,
     JobKind, PreparingGuard,
 };
+use crate::settings::{save_vault_settings, VaultSettings};
 use crate::store::{
     content_hash_hex, create_seeded_store_with_trust, index_file_hash, open_store, probe_kdf_cost,
     KdfCost,
@@ -29,11 +29,11 @@ use super::welcome::VaultWelcome;
 /// Registry + Argon2id header + seed chunk.
 pub fn create_vault(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     password: &[u8],
     cost: KdfCost,
 ) -> Result<()> {
-    create_vault_with_welcome(root, config, password, cost, None, NewVault::Complete)
+    create_vault_with_welcome(root, settings, password, cost, None, NewVault::Complete)
 }
 
 /// Scratch create as the job `job_id`. The Argon2id wrap cannot be cut short:
@@ -43,21 +43,21 @@ pub fn create_vault(
 /// ([`super::finish_import_session`]).
 pub fn create_vault_as_job(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     password: &[u8],
     cost: KdfCost,
     welcome: Option<VaultWelcome<'_>>,
     for_import: bool,
     job_id: &str,
 ) -> Result<()> {
-    let id = config.vault.id.trim().to_string();
+    let id = settings.vault.id.trim().to_string();
     let made = if for_import {
         NewVault::ForImport
     } else {
         NewVault::Complete
     };
     Job::run(job_id, JobKind::VaultCreate, Some(&id), |job| {
-        create_vault_with_welcome(root, config, password, cost, welcome, made)?;
+        create_vault_with_welcome(root, settings, password, cost, welcome, made)?;
         job.final_step()
             .map_err(|error| abandon_failed_import(root, &id, error))
     })
@@ -103,17 +103,17 @@ pub(super) fn new_vault_open_failure(
 
 /// The marks of what a vault goes through are its own: a create starts with
 /// none but the `[importing]` of an import, whatever settings it was given
-/// (a backup's or an export's `config.toml` carries the source's marks).
-pub(super) fn fresh_marks(config: &mut VaultConfig, made: NewVault) {
-    config.deleting = None;
-    config.importing = (made == NewVault::ForImport)
-        .then(crate::config::vault_config::VaultImportingSection::begun_now);
+/// (a backup's or an export's `vault_settings.toml` carries the source's marks).
+pub(super) fn fresh_marks(settings: &mut VaultSettings, made: NewVault) {
+    settings.deleting = None;
+    settings.importing = (made == NewVault::ForImport)
+        .then(crate::settings::vault_settings::VaultImportingSection::begun_now);
 }
 
 /// Scratch create. `welcome` is sealed in the same pass as the seed chunk.
 pub(super) fn create_vault_with_welcome(
     root: &DataFolder,
-    mut config: VaultConfig,
+    mut settings: VaultSettings,
     password: &[u8],
     cost: KdfCost,
     welcome: Option<VaultWelcome<'_>>,
@@ -122,19 +122,20 @@ pub(super) fn create_vault_with_welcome(
     if password.is_empty() {
         return Err(UprivError::WrongPassword);
     }
-    fresh_marks(&mut config, made);
-    config.unlocked_folder.confirm_changes = true;
+    fresh_marks(&mut settings, made);
+    settings.unlocked_folder.confirm_changes = true;
     let initial_files = match welcome {
         Some(welcome) => welcome.files()?.to_vec(),
         None => Vec::new(),
     };
     // Folder is `vaults/<trimmed>/` (`vault_id_component`). Persist that same id
     // so list does not skip the row (`[vault].id` must match the directory name).
-    let id = config.vault.id.trim().to_string();
-    config.vault.id = id.clone();
-    config.vault.display_name = crate::config::vault_config::normalize_and_validate_display_name(
-        &config.vault.display_name,
-    )?;
+    let id = settings.vault.id.trim().to_string();
+    settings.vault.id = id.clone();
+    settings.vault.display_name =
+        crate::settings::vault_settings::normalize_and_validate_display_name(
+            &settings.vault.display_name,
+        )?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
     let ClaimedDir {
@@ -147,17 +148,17 @@ pub(super) fn create_vault_with_welcome(
             // A crash before the vault is complete leaves the creating marker
             // and this record, and the next launch deletes the folder.
             record_import(root, &id, &dest)?;
-            save_vault_config(&dest, &config)?;
+            save_vault_settings(&dest, &settings)?;
             let store = dest.join(crate::paths::STORE_DIR_NAME);
-            let initial_trust = super::unlocked_trust::initial_trust_on_create(root, &config);
+            let initial_trust = super::unlocked_trust::initial_trust_on_create(root, &settings);
             // Same process-wide Argon2 gate as `open_vault` — never two KDFs at once.
             let seeded = with_unlock_lock(|| {
                 create_seeded_store_with_trust(
                     &store,
                     password,
                     cost,
-                    config.storage,
-                    config.security.hide_sizes,
+                    settings.storage,
+                    settings.security.hide_sizes,
                     &initial_files,
                     initial_trust,
                 )
@@ -173,14 +174,18 @@ pub(super) fn create_vault_with_welcome(
                 PositionsList::build(&seeded.index, index_file_hash(&seeded.sealed_index));
             super::positions::write(&store, &id, &positions);
             let hash = content_hash_hex(&store)?;
-            let mut persistence =
-                VaultPersistence::closed(id.clone(), config.vault.display_name.clone(), Some(hash));
+            let mut persistence = VaultPersistence::closed(
+                id.clone(),
+                settings.vault.display_name.clone(),
+                Some(hash),
+            );
             persistence.index_hash = Some(seeded.logical_hash);
             let files = initial_files
                 .iter()
                 .map(|(_, bytes)| bytes.len() as u64)
                 .fold(0, u64::saturating_add);
-            persistence.files_bytes = Some(recorded_files_bytes(files, config.security.hide_sizes));
+            persistence.files_bytes =
+                Some(recorded_files_bytes(files, settings.security.hide_sizes));
             folder.ensure_same()?;
             save_vault_persistence(&dest, &persistence)?;
             Ok(())
@@ -190,9 +195,9 @@ pub(super) fn create_vault_with_welcome(
         }
         created
     })?;
-    crate::config::app_settings::reconcile_devices(root);
+    crate::settings::app_settings::reconcile_devices(root);
     log_event(LogLevel::Info, "vault_created", &[("id", id.as_str())]);
-    if config.vault.hidden {
+    if settings.vault.hidden {
         log_event(LogLevel::Info, "vault_hidden", &[]);
     }
     Ok(())
@@ -270,7 +275,7 @@ pub(super) fn claim_new_vault_dir(
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::test_support::{data_folder_with, quiet_config, FAST_KDF};
+    use crate::test_support::{data_folder_with, quiet_settings, FAST_KDF};
     use crate::vault::{close_vault, list_vaults, open_vault};
 
     const PW: &[u8] = b"pass-word-ok";
@@ -282,7 +287,7 @@ mod tests {
         crate::host_fs::create_dir_all(&backups).unwrap();
         crate::host_fs::write(backups.join("theirs.zip"), "zip").unwrap();
         assert!(matches!(
-            create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF),
+            create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF),
             Err(UprivError::VaultAlreadyExists(_))
         ));
         assert!(!root.vault_dir("notes").unwrap().host_exists());
@@ -303,20 +308,20 @@ mod tests {
             if let Some(token) = mark {
                 crate::host_fs::write(dest.join(CREATING_MARKER_FILE), token).unwrap();
             }
-            create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+            create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
             assert!(!dest.join(CREATING_MARKER_FILE).host_exists());
             open_vault(&root, "notes", PW).unwrap();
             close_vault(&root, "notes").unwrap();
         }
 
-        for other in ["config.toml", "theirs.txt"] {
+        for other in ["vault_settings.toml", "theirs.txt"] {
             let (_tmp, root) = data_folder_with(&[]);
             let dest = root.vault_dir("notes").unwrap();
             crate::host_fs::create_dir_all(&dest).unwrap();
             crate::host_fs::write(dest.join(CREATING_MARKER_FILE), "cut-off").unwrap();
             crate::host_fs::write(dest.join(other), "kept").unwrap();
             assert!(matches!(
-                create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF),
+                create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF),
                 Err(UprivError::VaultAlreadyExists(_))
             ));
             assert_eq!(crate::host_fs::read(dest.join(other)).unwrap(), b"kept");
@@ -344,7 +349,7 @@ mod tests {
             count.set(count.get() + 1);
             free.set(free.get() + u32::from(take_as_another_process(&path).is_some()));
         })));
-        let made = create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF);
+        let made = create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF);
         crate::paths::observe_atomic_writes(None);
         made.unwrap();
         assert!(asked.get() > 0);
@@ -353,7 +358,7 @@ mod tests {
 
         let _other = held_by_another_process(&root.runtime_lock_path("other").unwrap());
         assert!(matches!(
-            create_vault(&root, quiet_config("other", "Other"), PW, FAST_KDF),
+            create_vault(&root, quiet_settings("other", "Other"), PW, FAST_KDF),
             Err(UprivError::VaultOpenElsewhere(_))
         ));
         assert!(!root.vault_dir("other").unwrap().host_exists());
@@ -366,19 +371,19 @@ mod tests {
     fn a_vault_that_takes_the_place_of_the_one_being_made_is_left_alone() {
         use crate::test_support::{copy_dir, dir_bytes};
         let (_other, other) = data_folder_with(&[]);
-        create_vault(&other, quiet_config("notes", "Theirs"), PW, FAST_KDF).unwrap();
+        create_vault(&other, quiet_settings("notes", "Theirs"), PW, FAST_KDF).unwrap();
         let theirs = other.vault_dir("notes").unwrap();
 
         let (tmp, root) = data_folder_with(&[]);
         let dest = root.vault_dir("notes").unwrap();
         let (making, aside, from) = (dest.clone(), tmp.path().join("aside"), theirs.clone());
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
-            if crate::config::vault_config_path(&making).exists() && !aside.exists() {
+            if crate::settings::vault_settings_path(&making).exists() && !aside.exists() {
                 std::fs::rename(&making, &aside).unwrap();
                 copy_dir(&from, &making);
             }
         })));
-        let made = create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF);
+        let made = create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF);
         crate::paths::observe_atomic_writes(None);
         assert!(
             matches!(made, Err(UprivError::VaultAlreadyExists(_))),
@@ -393,17 +398,21 @@ mod tests {
         let (_tmp, root) = data_folder_with(&[]);
         // data_folder_with creates only a discovery stub. Registering a
         // label requires a clean, writable settings file.
-        crate::config::save_app_settings_at(root.root(), &Default::default(), &Default::default())
-            .unwrap();
-        let mut config = quiet_config("notes", "Notes");
+        crate::settings::save_app_settings_at(
+            root.root(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
         let here = crate::device::this_device();
         let id = here.id.clone().unwrap();
-        config.backup.devices.0.insert(
+        settings.backup.devices.0.insert(
             id.clone(),
             crate::folder_list::DeviceGroup::for_device(here),
         );
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
-        let loaded = crate::config::load_app_settings_at(root.root()).unwrap();
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
+        let loaded = crate::settings::load_app_settings_at(root.root()).unwrap();
         assert_eq!(loaded.settings.devices[&id].number, 1);
     }
 
@@ -414,12 +423,12 @@ mod tests {
     fn a_new_vault_whose_key_does_not_come_out_the_same_is_not_kept() {
         let (_tmp, root) = data_folder_with(&[]);
         crate::store::flip_derived_keks(1);
-        let made = create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF);
+        let made = create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF);
         assert!(matches!(made, Err(UprivError::KeyNotReproducible)));
         assert!(!root.vault_dir("notes").unwrap().host_exists());
         assert!(list_vaults(&root).unwrap().is_empty());
 
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         close_vault(&root, "notes").unwrap();
     }
@@ -449,7 +458,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let root = crate::paths::initialize_data_folder(dir.path()).unwrap();
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
 
         fn check_dirs(dir: &Path) {
             let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;

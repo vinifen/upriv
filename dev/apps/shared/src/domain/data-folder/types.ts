@@ -115,14 +115,14 @@ export interface DataFolderSearchResult {
 }
 
 /**
- * Bootstrap UI prefs that seed a data folder's `settings.toml` **only when
- * it is written new**: a data folder an apply makes, or one whose
- * `settings.toml` is missing. Settings that read are never rewritten from it
- * — see AGENT.md § "Selecting an existing `.upriv`". Today the only pre-root
- * pref is the UI locale. Nested under `bootstrap` on the wire, sent by every
- * resolve and apply.
+ * The settings chosen before a data folder is in use, which seed its
+ * `app_settings.toml` **only when it is written new**: a data folder an apply makes, or one whose
+ * `app_settings.toml` is missing. Settings that read are never rewritten from it
+ * — see AGENT.md § "Selecting an existing `.upriv`". The only one is the UI
+ * locale. Nested under `initialSettings` on the wire, sent by every resolve
+ * and apply.
  */
-export type DataFolderBootstrapPrefs = {
+export type InitialAppSettings = {
   locale: string;
 };
 

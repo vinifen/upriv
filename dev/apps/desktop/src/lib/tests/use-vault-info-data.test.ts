@@ -13,7 +13,7 @@ import {
   type DataFolderService,
   type VaultSecurityService,
   type VaultService,
-  type VaultSettingsConfig,
+  type VaultSettings,
 } from "@upriv/shared";
 import { useVaultInfoData } from "@upriv/shared/react";
 import { backupEntry, dataFolderListing } from "./backupStubs";
@@ -50,7 +50,7 @@ const FOUND: DataFolderResolveResult = {
 };
 
 function renderInfo(shown: VaultListItem = vault) {
-  const settings = deferred<VaultSettingsConfig | null>();
+  const settings = deferred<VaultSettings | null>();
   const root = deferred<DataFolderResolveResult>();
   const backups = deferred<VaultBackupListing>();
   const diskUsage = deferred<VaultDiskUsage | null>();
@@ -112,9 +112,9 @@ describe("useVaultInfoData", () => {
     expect(result.current.snapshot?.paths?.storeOpenPath).toBe("/data/.upriv/vaults/notes/store");
     expect(result.current.snapshot?.settings).toBe("reading");
 
-    const config = { vault: { display_name: "Notes" } } as unknown as VaultSettingsConfig;
-    await act(async () => settings.resolve(config));
-    expect(result.current.snapshot?.settings).toBe(config);
+    const read = { vault: { display_name: "Notes" } } as unknown as VaultSettings;
+    await act(async () => settings.resolve(read));
+    expect(result.current.snapshot?.settings).toBe(read);
   });
 
   it("drops the snapshot when the data folder is gone", async () => {
@@ -170,9 +170,9 @@ describe("useVaultInfoData", () => {
     await waitFor(() => expect(result.current.snapshot).not.toBeNull());
     expect(listedFor).toEqual(["notes"]);
     expect(result.current.snapshot?.quarantinedFiles).toBe("reading");
-    await act(async () => quarantined.resolve(["config.toml.corrupt.20261211120000"]));
+    await act(async () => quarantined.resolve(["vault_settings.toml.corrupt.20261211120000"]));
     expect(result.current.snapshot?.quarantinedFiles).toEqual([
-      "config.toml.corrupt.20261211120000",
+      "vault_settings.toml.corrupt.20261211120000",
     ]);
 
     const failed = renderInfo();

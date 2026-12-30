@@ -4,9 +4,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use super::config::LogConfig;
 use super::format::format_log_line;
 use super::names::{parse_archived_log_name, parse_current_log_name};
+use super::options::LoggerOptions;
 use super::LogLevel;
 use crate::time::{utc_filename_stamp, utc_timestamp_iso_millis};
 
@@ -19,28 +19,28 @@ struct ActiveFile {
 
 /// Append-only structured logger for `.upriv/logs/` (single process writer).
 pub struct Logger {
-    config: LogConfig,
+    options: LoggerOptions,
     inner: Mutex<Option<ActiveFile>>,
 }
 
 impl Logger {
-    /// Open a logger for `config.logs_dir`.
+    /// Open a logger for `options.logs_dir`.
     ///
     /// Does **not** create files until the first successful [`Self::log`] (lazy).
-    pub fn open(config: LogConfig) -> io::Result<Self> {
+    pub fn open(options: LoggerOptions) -> io::Result<Self> {
         Ok(Self {
-            config,
+            options,
             inner: Mutex::new(None),
         })
     }
 
-    pub fn config(&self) -> &LogConfig {
-        &self.config
+    pub fn options(&self) -> &LoggerOptions {
+        &self.options
     }
 
     /// Whether the settings this logger was opened with keep a line of `level`.
     pub fn keeps(&self, level: LogLevel) -> bool {
-        self.config.enabled && level.enabled_at(self.config.min_level)
+        self.options.enabled && level.enabled_at(self.options.min_level)
     }
 
     pub fn log(&self, level: LogLevel, event: &str, fields: &[(&str, &str)]) {
@@ -122,14 +122,14 @@ impl Logger {
         }
 
         if guard.is_none() {
-            ensure_logs_dir(&self.config.logs_dir)?;
-            *guard = Some(open_or_create_active(&self.config)?);
+            ensure_logs_dir(&self.options.logs_dir)?;
+            *guard = Some(open_or_create_active(&self.options)?);
         }
 
         let should_rotate = guard.as_ref().expect("active log file").line_index
-            >= self.config.effective_entries_per_file();
+            >= self.options.effective_entries_per_file();
         if should_rotate {
-            rotate_active(&self.config, guard)?;
+            rotate_active(&self.options, guard)?;
         }
 
         let active = guard.as_mut().expect("active log file");
@@ -145,8 +145,8 @@ impl Logger {
             Err(error) => {
                 // Fail-soft recovery: drop handle and recreate once.
                 *guard = None;
-                ensure_logs_dir(&self.config.logs_dir)?;
-                *guard = Some(open_or_create_active(&self.config)?);
+                ensure_logs_dir(&self.options.logs_dir)?;
+                *guard = Some(open_or_create_active(&self.options)?);
                 let active = guard.as_mut().expect("active log file after recover");
                 active.line_index += 1;
                 let timestamp = utc_timestamp_iso_millis();
@@ -200,17 +200,17 @@ fn ensure_logs_dir(logs_dir: &Path) -> io::Result<()> {
     fs::create_dir_all_private(logs_dir)
 }
 
-fn open_or_create_active(config: &LogConfig) -> io::Result<ActiveFile> {
-    if let Some(resumed) = try_resume_current(config)? {
+fn open_or_create_active(options: &LoggerOptions) -> io::Result<ActiveFile> {
+    if let Some(resumed) = try_resume_current(options)? {
         return Ok(resumed);
     }
-    let next_seq = next_sequence_number(&config.logs_dir)?;
-    create_active_file(config, next_seq, 0)
+    let next_seq = next_sequence_number(&options.logs_dir)?;
+    create_active_file(options, next_seq, 0)
 }
 
-fn try_resume_current(config: &LogConfig) -> io::Result<Option<ActiveFile>> {
+fn try_resume_current(options: &LoggerOptions) -> io::Result<Option<ActiveFile>> {
     let mut candidates: Vec<(u32, PathBuf)> = Vec::new();
-    for entry in fs::read_dir(&config.logs_dir)? {
+    for entry in fs::read_dir(&options.logs_dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let Some(filename) = name.to_str() else {
@@ -246,10 +246,14 @@ fn try_resume_current(config: &LogConfig) -> io::Result<Option<ActiveFile>> {
     }))
 }
 
-fn create_active_file(config: &LogConfig, seq: u32, line_index: u32) -> io::Result<ActiveFile> {
+fn create_active_file(
+    options: &LoggerOptions,
+    seq: u32,
+    line_index: u32,
+) -> io::Result<ActiveFile> {
     let stamp = utc_filename_stamp();
     let filename = format!("current-{seq:06}-{stamp}.log");
-    let path = config.logs_dir.join(filename);
+    let path = options.logs_dir.join(filename);
     let file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -268,7 +272,7 @@ fn archive(current: &Path, archived: &Path) -> io::Result<()> {
     fs::replace_unflushed(current, archived)
 }
 
-fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Result<()> {
+fn rotate_active(options: &LoggerOptions, guard: &mut Option<ActiveFile>) -> io::Result<()> {
     let Some(mut active) = guard.take() else {
         return Ok(());
     };
@@ -277,11 +281,11 @@ fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Resu
 
     let archived = archive_current_path(&active.path);
     archive(&active.path, &archived)?;
-    if let Err(err) = prune_old_files(config) {
+    if let Err(err) = prune_old_files(options) {
         eprintln!("upriv-core: log_prune_failed {:?}", err.kind());
     }
 
-    match create_active_file(config, active.seq + 1, 0) {
+    match create_active_file(options, active.seq + 1, 0) {
         Ok(next) => {
             *guard = Some(next);
             Ok(())
@@ -360,8 +364,8 @@ fn next_sequence_number(logs_dir: &Path) -> io::Result<u32> {
     Ok(max_seq + 1)
 }
 
-fn prune_old_files(config: &LogConfig) -> io::Result<()> {
-    if config.keep_last_entries == 0 {
+fn prune_old_files(options: &LoggerOptions) -> io::Result<()> {
+    if options.keep_last_entries == 0 {
         return Ok(());
     }
 
@@ -369,10 +373,10 @@ fn prune_old_files(config: &LogConfig) -> io::Result<()> {
     // Total on disk may temporarily reach keep_last + current growth (≤ entries_per_file).
     // Do **not** subtract entries_per_file here — that made keep_last == entries_per_file
     // delete every archive on the first rotation (effective retention ≈ 0).
-    let budget = config.keep_last_entries;
+    let budget = options.keep_last_entries;
 
     let mut archived: Vec<(u32, PathBuf, u32)> = Vec::new();
-    for entry in fs::read_dir(&config.logs_dir)? {
+    for entry in fs::read_dir(&options.logs_dir)? {
         let entry = entry?;
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
@@ -418,7 +422,7 @@ mod tests {
     #[test]
     fn rotates_and_archives_current_file() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 2,
@@ -426,7 +430,7 @@ mod tests {
             logs_dir: dir.path().to_path_buf(),
         };
 
-        let logger = Logger::open(config).expect("open");
+        let logger = Logger::open(options).expect("open");
         logger.info("first", &[]);
         logger.info("second", &[]);
         logger.info("third", &[]);
@@ -448,7 +452,7 @@ mod tests {
     #[test]
     fn a_current_file_with_damaged_bytes_goes_on() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 100,
@@ -459,7 +463,7 @@ mod tests {
         fs::write(&current, b"first\n\xff\xfe\x00\nthird\n").unwrap();
         assert_eq!(super::super::store::count_lines(&current).unwrap(), 3);
 
-        Logger::open(config).expect("open").info("fourth", &[]);
+        Logger::open(options).expect("open").info("fourth", &[]);
 
         let bytes = fs::read(&current).unwrap();
         assert!(bytes.starts_with(b"first\n\xff\xfe\x00\nthird\n"));
@@ -473,14 +477,14 @@ mod tests {
     #[test]
     fn respects_min_level() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Warn,
             entries_per_file: 100,
             keep_last_entries: 0,
             logs_dir: dir.path().to_path_buf(),
         };
-        let logger = Logger::open(config).expect("open");
+        let logger = Logger::open(options).expect("open");
         logger.info("skipped", &[]);
         logger.warn("kept", &[]);
         logger.flush();
@@ -507,7 +511,7 @@ mod tests {
     #[test]
     fn disabled_logger_creates_no_files() {
         let dir = temp_logs_dir();
-        let logger = Logger::open(LogConfig::disabled(dir.path().to_path_buf())).expect("open");
+        let logger = Logger::open(LoggerOptions::disabled(dir.path().to_path_buf())).expect("open");
         logger.info("ignored", &[]);
         logger.flush();
         assert!(
@@ -521,14 +525,14 @@ mod tests {
     #[test]
     fn enabled_open_without_log_creates_no_files() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 100,
             keep_last_entries: 0,
             logs_dir: dir.path().to_path_buf(),
         };
-        let _logger = Logger::open(config).expect("open");
+        let _logger = Logger::open(options).expect("open");
         assert!(
             !dir.path().host_exists()
                 || fs::read_dir(dir.path())
@@ -540,14 +544,14 @@ mod tests {
     #[test]
     fn zero_entries_per_file_does_not_rotate_every_line() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 0,
             keep_last_entries: 0,
             logs_dir: dir.path().to_path_buf(),
         };
-        let logger = Logger::open(config).expect("open");
+        let logger = Logger::open(options).expect("open");
         logger.info("one", &[]);
         logger.info("two", &[]);
         logger.info("three", &[]);
@@ -561,14 +565,14 @@ mod tests {
     #[test]
     fn prune_respects_keep_last_entries() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 1,
             keep_last_entries: 2,
             logs_dir: dir.path().to_path_buf(),
         };
-        let logger = Logger::open(config).expect("open");
+        let logger = Logger::open(options).expect("open");
         for index in 0..6 {
             logger.info("entry", &[("n", &index.to_string())]);
         }
@@ -590,14 +594,14 @@ mod tests {
     #[test]
     fn prune_keeps_archive_when_keep_last_equals_entries_per_file() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 2,
             keep_last_entries: 2,
             logs_dir: dir.path().to_path_buf(),
         };
-        let logger = Logger::open(config).expect("open");
+        let logger = Logger::open(options).expect("open");
         for index in 0..6 {
             logger.info("entry", &[("n", &index.to_string())]);
         }
@@ -633,14 +637,14 @@ mod tests {
         )
         .expect("write");
 
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 100,
             keep_last_entries: 0,
             logs_dir: dir.path().to_path_buf(),
         };
-        let logger = Logger::open(config).expect("open");
+        let logger = Logger::open(options).expect("open");
         logger.info("resumed", &[]);
         logger.flush();
 
@@ -663,14 +667,14 @@ mod tests {
     #[test]
     fn recreate_current_after_active_deleted() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 100,
             keep_last_entries: 0,
             logs_dir: dir.path().to_path_buf(),
         };
-        let logger = Logger::open(config).expect("open");
+        let logger = Logger::open(options).expect("open");
         logger.info("before", &[]);
         logger.flush();
 
@@ -700,21 +704,21 @@ mod tests {
     #[test]
     fn effective_entries_per_file_never_exceeds_four_digit_index() {
         let dir = temp_logs_dir();
-        let config = LogConfig {
+        let options = LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 50_000,
             keep_last_entries: 0,
             logs_dir: dir.path().to_path_buf(),
         };
-        assert_eq!(config.effective_entries_per_file(), 1000);
+        assert_eq!(options.effective_entries_per_file(), 1000);
     }
 
     #[test]
     fn refuse_to_recreate_upriv_without_settings() {
         let root = temp_logs_dir();
         let logs = root.path().join(".upriv").join("logs");
-        let logger = Logger::open(LogConfig {
+        let logger = Logger::open(LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 1000,
@@ -726,7 +730,7 @@ mod tests {
         logger.flush();
         assert!(
             !root.path().join(".upriv").host_exists(),
-            "logging must not mkdir .upriv when settings.toml is missing"
+            "logging must not mkdir .upriv when app_settings.toml is missing"
         );
     }
 
@@ -735,9 +739,9 @@ mod tests {
         let root = temp_logs_dir();
         let upriv = root.path().join(".upriv");
         fs::create_dir_all(&upriv).expect("mkdir .upriv");
-        fs::write(upriv.join("settings.toml"), "[package]\nversion = 1\n").expect("settings");
+        fs::write(upriv.join("app_settings.toml"), "[package]\nversion = 1\n").expect("settings");
         let logs = upriv.join("logs");
-        let logger = Logger::open(LogConfig {
+        let logger = Logger::open(LoggerOptions {
             enabled: true,
             min_level: LogLevel::Debug,
             entries_per_file: 1000,

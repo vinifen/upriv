@@ -882,7 +882,7 @@ mod tests {
             matches!(
                 result,
                 Err(UprivError::FileTooNew {
-                    file: crate::config::tolerant::FileKind::Header,
+                    file: crate::settings::tolerant::FileKind::Header,
                     format_version: 2
                 })
             )

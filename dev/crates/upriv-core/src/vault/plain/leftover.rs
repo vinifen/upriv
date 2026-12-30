@@ -22,7 +22,6 @@ use super::explorer_previews::ExplorerPreviews;
 use super::marker::{self, Marker, MARKER_NAME};
 use super::residue;
 use super::sweep::{self, Visit};
-use crate::config::{AppSettings, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, remove_if_only_id, IdFile};
@@ -32,6 +31,7 @@ use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord, RuntimeState};
 use crate::session::{Job, JobKind};
+use crate::settings::{AppSettings, VaultSettings};
 use crate::vault::new_files::flush_folders;
 
 /// `vault_plain_leftover`: what recovery shows for this computer.
@@ -376,7 +376,7 @@ pub(crate) struct PlainDeletePlan {
 pub(crate) struct PlainVaultInfo {
     pub(crate) id: String,
     pub(crate) display_name: String,
-    pub(crate) config: Option<VaultConfig>,
+    pub(crate) settings: Option<VaultSettings>,
 }
 
 /// Inspect every plain-text record and orphan/followable folder of `root`
@@ -389,7 +389,7 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
     root: &DataFolder,
     vaults: &[PlainVaultInfo],
     state: Option<&RuntimeState>,
-    settings: Option<&AppSettings>,
+    app_settings: Option<&AppSettings>,
 ) -> PlainDeletePlan {
     let mut plan = PlainDeletePlan {
         to_wipe: Vec::new(),
@@ -512,13 +512,13 @@ pub(crate) fn inspect_plain_for_data_folder_delete(
         // Repeat discovery on Continue: a crash can follow the mark before
         // a folder known only in RAM has been wiped.
         if !has_reachable_record && device.id.is_some() {
-            if let Some(config) = info.and_then(|item| item.config.as_ref()) {
-                let app_unlocked = settings
+            if let Some(settings) = info.and_then(|item| item.settings.as_ref()) {
+                let app_unlocked = app_settings
                     .map(|s| s.unlocked_folders.clone())
                     .unwrap_or_default();
-                for place in unlocked::chain(&app_unlocked, &config.unlocked_folder, device) {
+                for place in unlocked::chain(&app_unlocked, &settings.unlocked_folder, device) {
                     let destination =
-                        dest::Destination::new(root, place, &config.vault.display_name);
+                        dest::Destination::new(root, place, &settings.vault.display_name);
                     let scan = orphan_at(root, &destination, &vault_id, marker::read_quiet);
                     match scan {
                         // Another vault's, on record: planned with that one.
@@ -659,10 +659,10 @@ pub(crate) fn adopt_orphans(root: &DataFolder, vaults: &[crate::vault::VaultList
         if records.iter().any(PlainRecord::reachable_here) {
             continue;
         }
-        let found = dest::places(root, &vault.config)
+        let found = dest::places(root, &vault.settings)
             .unwrap_or_default()
             .into_iter()
-            .map(|place| dest::Destination::new(root, place, &vault.config.vault.display_name))
+            .map(|place| dest::Destination::new(root, place, &vault.settings.vault.display_name))
             .find_map(|dest| match orphan_at(root, &dest, id, marker::read) {
                 OrphanScan::Found { token, unlocked_id } => Some((dest, token, unlocked_id)),
                 OrphanScan::TooNew | OrphanScan::None => None,
@@ -1016,9 +1016,9 @@ fn ensure_closed(root: &DataFolder, vault_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{load_vault_config, VaultConfig};
     use crate::folder_list::unlocked::ensure_container;
     use crate::folder_probe::FolderState;
+    use crate::settings::{load_vault_settings, VaultSettings};
     use crate::test_support::{data_folder_with, test_job_id, unlocked_rows, VaultSpec, FAST_KDF};
     use std::path::PathBuf;
 
@@ -1428,9 +1428,9 @@ mod tests {
         let (tmp, root) = plain_root();
         let base = tmp.path().join("places");
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        unlocked_rows(&mut config, &[&base]);
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        unlocked_rows(&mut settings, &[&base]);
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let (folder, _) = notes_folder(&tmp);
         leftover(&folder, "notes", "t9");
 
@@ -1496,15 +1496,15 @@ mod tests {
         assert!(folder.join("hello.txt").is_file());
     }
 
-    fn own_folder_config(id: &str, name: &str, parent: &Path, plain: bool) -> VaultConfig {
+    fn own_folder_settings(id: &str, name: &str, parent: &Path, plain: bool) -> VaultSettings {
         let mode = if plain { "plain_text" } else { "encrypted" };
-        let mut config: VaultConfig = toml::from_str(&format!(
+        let mut settings: VaultSettings = toml::from_str(&format!(
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n[storage]\nmode = \"{mode}\"\n"
         ))
-        .expect("config");
-        unlocked_rows(&mut config, &[parent]);
-        config.storage.plain_files = crate::store::VaultPlainFiles::Whole;
-        config
+        .expect("settings");
+        unlocked_rows(&mut settings, &[parent]);
+        settings.storage.plain_files = crate::store::VaultPlainFiles::Whole;
+        settings
     }
 
     fn vault_folder(parent: &Path) -> PathBuf {
@@ -1517,12 +1517,12 @@ mod tests {
         let unplugged = tmp.path().join("unplugged");
         let second = tmp.path().join("second");
         std::fs::create_dir_all(&second).unwrap();
-        let mut config = own_folder_config("notes", "Notes", &unplugged, true);
-        unlocked_rows(&mut config, &[&unplugged, &second]);
-        crate::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = own_folder_settings("notes", "Notes", &unplugged, true);
+        unlocked_rows(&mut settings, &[&unplugged, &second]);
+        crate::create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let device = crate::device::this_device();
         let rows = |root: &DataFolder| {
-            let saved = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
+            let saved = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
             saved.unlocked_folder.devices.order_here(device)
         };
         let listed = rows(&root);
@@ -1561,7 +1561,7 @@ mod tests {
         std::fs::create_dir_all(&parent).unwrap();
         crate::create_vault(
             &root,
-            own_folder_config("notes", "Notes", &parent, true),
+            own_folder_settings("notes", "Notes", &parent, true),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1591,7 +1591,7 @@ mod tests {
         std::fs::create_dir_all(&parent).unwrap();
         crate::create_vault(
             root,
-            own_folder_config("notes", "Notes", &parent, true),
+            own_folder_settings("notes", "Notes", &parent, true),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1701,8 +1701,8 @@ mod tests {
             let root = crate::paths::initialize_data_folder(logical).unwrap();
             let places = logical.join("places");
             crate::host_fs::create_dir_all(&places).unwrap();
-            let config = own_folder_config("notes", "Notes", &places, true);
-            crate::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+            let settings = own_folder_settings("notes", "Notes", &places, true);
+            crate::create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
             crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
             for name in ["list.txt", "kept.txt"] {
                 crate::vault::fs_write_file(&root, "notes", &format!("/{name}"), b"[ ] buy milk")
@@ -1734,9 +1734,9 @@ mod tests {
     fn open_chosen_vault(tmp: &tempfile::TempDir, root: &DataFolder) -> std::path::PathBuf {
         let parent = tmp.path().join("places");
         std::fs::create_dir_all(&parent).unwrap();
-        let mut config = own_folder_config("notes", "Notes", &parent, true);
-        config.storage.plain_files = crate::store::VaultPlainFiles::Chosen;
-        crate::create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = own_folder_settings("notes", "Notes", &parent, true);
+        settings.storage.plain_files = crate::store::VaultPlainFiles::Chosen;
+        crate::create_vault(root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let folder = vault_folder(&parent);
         crate::open_vault(root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs_mkdir(root, "notes", "/docs").unwrap();
@@ -2129,7 +2129,7 @@ mod tests {
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o750)).unwrap();
         crate::create_vault(
             &root,
-            own_folder_config("notes", "Notes", &parent, true),
+            own_folder_settings("notes", "Notes", &parent, true),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -2152,7 +2152,7 @@ mod tests {
         std::fs::create_dir_all(&parent).unwrap();
         crate::create_vault(
             &root,
-            own_folder_config("notes", "Notes", &parent, false),
+            own_folder_settings("notes", "Notes", &parent, false),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -2164,7 +2164,7 @@ mod tests {
         assert!(!parent.join(UNLOCKED_CONTAINER).exists());
     }
 
-    /// A leftover is real plain text on the disk, whatever `config.toml`
+    /// A leftover is real plain text on the disk, whatever `vault_settings.toml`
     /// says the vault is: an open whose copy says encrypted is refused too,
     /// and Delete the folder lets it through.
     #[test]
@@ -2172,7 +2172,7 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         crate::create_vault(
             &root,
-            crate::test_support::quiet_config("notes", "Notes"),
+            crate::test_support::quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )

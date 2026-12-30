@@ -137,7 +137,7 @@ export function useDataFolderNotices({
     if (!choice || opening) return;
     setOpening(true);
     service
-      .apply({ changes: { groups: {} }, open: choice, bootstrap: { locale } })
+      .apply({ changes: { groups: {} }, open: choice, initialSettings: { locale } })
       .then(onOpened)
       .catch(onOpenFailed)
       .finally(() => setOpening(false));

@@ -90,7 +90,7 @@ src/
 | Domain types        | `@upriv/shared` (`shared/`) — `VaultRow`, settings, list sort/view                                                 |
 | Service layer       | `platform/services/` — factory + React context; live adapters in `platform/desktop/`                               |
 | App layout          | `AppShell` + `VaultListHeader` on the vault list home screen                                                       |
-| Feature UI          | `features/vaults/*` or `features/system/*`; compose `components/ui` and `components/settings`                      |
+| Feature UI          | `features/vaults/*` or `features/app/*`; compose `components/ui` and `components/settings`                         |
 | Hook naming         | `useVault*` for vault features; `useApp*` for system-wide (`useAppSettingsContext`, `useAppLogs`, `useAppRefresh`) |
 | Feature public API  | Each feature folder has one `index.ts` — see **Module boundaries (`index.ts`)** below                              |
 | Import line length  | ESLint `import-newlines/enforce`: max **7** specifiers per line; `max-len` 100 cols                                |
@@ -99,32 +99,34 @@ src/
 
 Folder layout (when to add subfolders vs flat files): `dev/docs/ARCHITECTURE.md` §4.1.
 
-Each feature folder under `features/vaults/*` and `features/system/*` has **one** `index.ts`. That file is the **public API** of the folder: it lists exactly what other modules may import from outside.
+Each feature folder under `features/vaults/*` and `features/app/*` has **one** `index.ts`. That file is the **public API** of the folder: it lists exactly what other modules may import from outside.
 
 **Rules**
 
 1. **Export only cross-module symbols** — if a file is imported only by siblings in the same folder (or subfolders), do **not** put it in `index.ts`.
 2. **One index per feature folder** — no nested barrels (`hooks/index.ts`, …). Public symbols are listed in the parent `index.ts` when needed outside the feature.
 3. **`hooks/` per feature** — custom hooks live in `<feature>/hooks/` (functions `use*` only). Types use `<feature>Types.ts` or `vaultListModalsTypes.ts` at the feature root, not inside `hooks/`. No `hooks/index.ts`.
-4. **No umbrella index** — there is no `features/vaults/index.ts` or `features/system/index.ts`. Each sub-feature (`list/`, `lifecycle/`, `settings/`, …) owns its boundary.
+4. **No umbrella index** — there is no `features/vaults/index.ts` or `features/app/index.ts`. Each sub-feature (`list/`, `lifecycle/`, `settings/`, …) owns its boundary.
 5. **Domain types from `@upriv/shared`** — import `VaultListItem`, settings helpers, sort types, etc. from `@upriv/shared`, not re-exported through feature indexes. Feature indexes expose **UI, hooks, and desktop-only adapters** consumed elsewhere.
 6. **Prefer the barrel over deep paths** — outside code imports `@/features/vaults/list`, not `@/features/vaults/list/VaultListPage`. If something is used outside, add it to that folder’s `index.ts` and import from there.
 
 **Current public APIs** (maintain this table when adding exports)
 
-| Module                       | Import path                            | Exports                                                                                                                      |
-| ---------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `vaults/list/`               | `@/features/vaults/list`               | `VaultListPage`, `VaultListLifecycleModals`                                                                                  |
-| `vaults/lifecycle/`          | `@/features/vaults/lifecycle`          | `VaultLifecycleLayer`, `useVaultLifecycleActions`, `VaultLifecycleRequest`                                                   |
-| `vaults/settings/`           | `@/features/vaults/settings`           | `VaultSettingsModal`                                                                                                         |
-| `vaults/create/`             | `@/features/vaults/create`             | `CreateVaultModal`                                                                                                           |
-| `vaults/backups/`            | `@/features/vaults/backups`            | `VaultBackupsModal`                                                                                                          |
-| `vaults/file-manager/`       | `@/features/vaults/file-manager`       | `FileManagerProvider`, `useFileManager`, `FileManagerLayer`                                                                  |
-| `system/settings/`           | `@/features/system/settings`           | `AppSettingsModal`, `AppSettingsProvider`, `useAppSettingsContext`, `DataFolderGate`, `DataFolderModal`, bulk-export helpers |
-| `system/data-folder-export/` | `@/features/system/data-folder-export` | `DataFolderExportPanel`, `useDataFolderExportDestination`, `DataFolderExportControls`, `DataFolderExportDestination`         |
-| `system/refresh/`            | `@/features/system/refresh`            | `useAppRefresh`                                                                                                              |
-| `system/logs/`               | `@/features/system/logs`               | `LogsModal`                                                                                                                  |
-| `system/help/`               | `@/features/system/help`               | `HelpModal`                                                                                                                  |
+| Module                    | Import path                         | Exports                                                                                                              |
+| ------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `vaults/list/`            | `@/features/vaults/list`            | `VaultListPage`, `VaultListLifecycleModals`                                                                          |
+| `vaults/lifecycle/`       | `@/features/vaults/lifecycle`       | `VaultLifecycleLayer`, `useVaultLifecycleActions`, `VaultLifecycleRequest`                                           |
+| `vaults/settings/`        | `@/features/vaults/settings`        | `VaultSettingsModal`                                                                                                 |
+| `vaults/create/`          | `@/features/vaults/create`          | `CreateVaultModal`                                                                                                   |
+| `vaults/backups/`         | `@/features/vaults/backups`         | `VaultBackupsModal`                                                                                                  |
+| `vaults/file-manager/`    | `@/features/vaults/file-manager`    | `FileManagerProvider`, `useFileManager`, `FileManagerLayer`                                                          |
+| `app/settings/`           | `@/features/app/settings`           | `AppSettingsModal`, `AppSettingsProvider`, `useAppSettingsContext`, `useOptionalPasswordSettings`                    |
+| `app/data-folder/`        | `@/features/app/data-folder`        | `DataFolderGate`, `DataFolderModal`, `DesktopDataFolderDeleteProvider`                                               |
+| `app/data-folder-export/` | `@/features/app/data-folder-export` | `DataFolderExportPanel`, `useDataFolderExportDestination`, `DataFolderExportControls`, `DataFolderExportDestination` |
+| `app/refresh/`            | `@/features/app/refresh`            | `useAppRefresh`                                                                                                      |
+| `app/logs/`               | `@/features/app/logs`               | `LogsModal`                                                                                                          |
+| `app/help/`               | `@/features/app/help`               | `HelpModal`                                                                                                          |
+| `app/info/`               | `@/features/app/info`               | `AppInfoModal`, `InfoFieldList`                                                                                      |
 
 **When adding code**
 

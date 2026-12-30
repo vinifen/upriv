@@ -32,12 +32,12 @@ import {
   type InheritedUse,
   type PolicyRadioBadge,
   type VaultBackupChoice,
-  type VaultConfigEditHold,
+  type VaultEditHold,
   type VaultGroup,
-  type VaultSettingsConfig,
+  type VaultSettings,
   groupsForAssignmentPicker,
   groupAssignmentClearOption,
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
   liveDisplayNameError,
   displayNameErrorI18nKey,
 } from "@upriv/shared";
@@ -47,7 +47,7 @@ import {
   type UseFolderListUseOptions,
 } from "@upriv/shared/react";
 import { FolderList, StatusLine, type FixedChoiceOption } from "@/components/folder-list";
-import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { useFolderListService, useDataFolderService } from "@/platform/services";
 import { IntegerInput } from "./IntegerInput";
@@ -138,16 +138,16 @@ export function DisplayNameFieldError({
   );
 }
 
-type VaultListConfig = Pick<VaultSettingsConfig["vault"], "order" | "hidden">;
+type VaultListSettings = Pick<VaultSettings["vault"], "order" | "hidden">;
 
 /** The vault's place in the list: vault settings and the create wizard. */
 export function VaultListFields({
-  config,
+  settings,
   onChange,
   hiddenLockedHint = null,
 }: {
-  config: VaultListConfig;
-  onChange: (patch: Partial<VaultListConfig>) => void;
+  settings: VaultListSettings;
+  onChange: (patch: Partial<VaultListSettings>) => void;
   /** Why Hide this vault cannot change now; `null` when it can. */
   hiddenLockedHint?: string | null;
 }) {
@@ -157,25 +157,25 @@ export function VaultListFields({
   return (
     <SettingsFormGrid>
       <SettingsField
-        label={t("modal.settings.field.vault.order")}
-        hint={t("modal.settings.field.vault.order_help")}
+        label={t("modal.vault_settings.field.vault.order")}
+        hint={t("modal.vault_settings.field.vault.order_help")}
         htmlFor={orderId}
       >
         <IntegerInput
           id={orderId}
           min={0}
-          value={config.order}
+          value={settings.order}
           onChange={(order) => onChange({ order })}
           className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
         />
       </SettingsField>
       <SwitchRow
         id={hiddenId}
-        checked={config.hidden}
+        checked={settings.hidden}
         onChange={(hidden) => onChange({ hidden })}
         disabled={hiddenLockedHint !== null}
-        label={t("modal.settings.field.vault.hidden")}
-        hint={hiddenLockedHint ?? t("modal.settings.field.vault.hidden_help")}
+        label={t("modal.vault_settings.field.vault.hidden")}
+        hint={hiddenLockedHint ?? t("modal.vault_settings.field.vault.hidden_help")}
       />
     </SettingsFormGrid>
   );
@@ -186,8 +186,8 @@ export function VaultFileManagerFields({
   fileManager,
   onFileManagerChange,
 }: {
-  fileManager: VaultSettingsConfig["file_manager"];
-  onFileManagerChange: (patch: Partial<VaultSettingsConfig["file_manager"]>) => void;
+  fileManager: VaultSettings["file_manager"];
+  onFileManagerChange: (patch: Partial<VaultSettings["file_manager"]>) => void;
 }) {
   const { t } = useTranslation();
   const confirmDeleteId = useId();
@@ -197,36 +197,36 @@ export function VaultFileManagerFields({
         id={confirmDeleteId}
         checked={fileManager.confirm_delete}
         onChange={(confirm_delete) => onFileManagerChange({ confirm_delete })}
-        label={t("modal.settings.field.file_manager.confirm_delete")}
-        hint={t("modal.settings.field.file_manager.confirm_delete_help")}
+        label={t("modal.vault_settings.field.file_manager.confirm_delete")}
+        hint={t("modal.vault_settings.field.file_manager.confirm_delete_help")}
       />
       <SwitchRow
         id={confirmDeleteId + "-links"}
         checked={fileManager.confirm_suspicious_links}
         onChange={(confirm_suspicious_links) => onFileManagerChange({ confirm_suspicious_links })}
-        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
-        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
+        label={t("modal.vault_settings.field.file_manager.confirm_suspicious_links")}
+        hint={t("modal.vault_settings.field.file_manager.confirm_suspicious_links_help")}
       />
     </SettingsFormGrid>
   );
 }
 
 interface VaultSettingsVaultSectionProps {
-  config: VaultSettingsConfig["vault"];
-  onChange: (patch: Partial<VaultSettingsConfig["vault"]>) => void;
+  settings: VaultSettings["vault"];
+  onChange: (patch: Partial<VaultSettings["vault"]>) => void;
   hiddenLocked?: boolean;
   /** `vault.display_name` requires closed or recovery. */
   displayNameLocked?: boolean;
   /** The typed name slugs to another vault. */
   displayNameTaken?: boolean;
-  /** Work beside the vault's status that locks fields (`vaultConfigEditHold`). */
-  editHold?: VaultConfigEditHold;
-  fileManager: VaultSettingsConfig["file_manager"];
-  onFileManagerChange: (patch: Partial<VaultSettingsConfig["file_manager"]>) => void;
+  /** Work beside the vault's status that locks fields (`vaultEditHold`). */
+  editHold?: VaultEditHold;
+  fileManager: VaultSettings["file_manager"];
+  onFileManagerChange: (patch: Partial<VaultSettings["file_manager"]>) => void;
 }
 
 export function VaultSettingsVaultSection({
-  config,
+  settings,
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
@@ -241,53 +241,53 @@ export function VaultSettingsVaultSection({
   return (
     <SettingsFormGrid>
       <SettingsField
-        label={t("modal.settings.field.vault.display_name")}
+        label={t("modal.vault_settings.field.vault.display_name")}
         htmlFor={displayNameId}
         disabled={displayNameLocked}
         hint={
           displayNameLocked
-            ? t(requireVaultConfigEditLockedI18nKey("vault.display_name", editHold))
-            : t("modal.settings.field.vault.display_name_help")
+            ? t(requireVaultEditLockedI18nKey("vault.display_name", editHold))
+            : t("modal.vault_settings.field.vault.display_name_help")
         }
       >
         <input
           id={displayNameId}
           type="text"
-          value={config.display_name}
+          value={settings.display_name}
           maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
           disabled={displayNameLocked}
           autoComplete="off"
           spellCheck={false}
           aria-invalid={
-            !displayNameLocked && (displayNameTaken || liveDisplayNameError(config.display_name))
+            !displayNameLocked && (displayNameTaken || liveDisplayNameError(settings.display_name))
               ? true
               : undefined
           }
           onChange={(e) => onChange({ display_name: e.target.value })}
           className={settingsControlClass}
         />
-        {displayNameLocked ? null : <DisplayNameFieldError name={config.display_name} />}
+        {displayNameLocked ? null : <DisplayNameFieldError name={settings.display_name} />}
         {displayNameLocked || !displayNameTaken ? null : (
           <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
             {t("vault.create.error.duplicate")}
           </p>
         )}
       </SettingsField>
-      {config.id ? (
+      {settings.id ? (
         <SettingsField
-          label={t("modal.settings.field.vault.id")}
-          hint={t("modal.settings.field.vault.id_help")}
+          label={t("modal.vault_settings.field.vault.id")}
+          hint={t("modal.vault_settings.field.vault.id_help")}
         >
           <p className="select-all break-all rounded-lg border border-outline-variant/20 bg-surface-container px-3 py-2 font-mono text-xs text-on-surface-variant">
-            {config.id}
+            {settings.id}
           </p>
         </SettingsField>
       ) : null}
       <VaultListFields
-        config={{ order: config.order, hidden: config.hidden || hiddenLocked }}
+        settings={{ order: settings.order, hidden: settings.hidden || hiddenLocked }}
         onChange={onChange}
         hiddenLockedHint={
-          hiddenLocked ? t("modal.settings.field.vault.hidden_locked_by_group") : null
+          hiddenLocked ? t("modal.vault_settings.field.vault.hidden_locked_by_group") : null
         }
       />
       <VaultFileManagerFields fileManager={fileManager} onFileManagerChange={onFileManagerChange} />
@@ -295,9 +295,9 @@ export function VaultSettingsVaultSection({
   );
 }
 
-interface SectionPatchProps<S extends keyof VaultSettingsConfig> {
-  config: VaultSettingsConfig[S];
-  onChange: (patch: Partial<VaultSettingsConfig[S]>) => void;
+interface SectionPatchProps<S extends keyof VaultSettings> {
+  settings: VaultSettings[S];
+  onChange: (patch: Partial<VaultSettings[S]>) => void;
 }
 
 interface VaultSettingsStorageSectionProps extends SectionPatchProps<"storage"> {
@@ -317,7 +317,7 @@ interface VaultSettingsStorageSectionProps extends SectionPatchProps<"storage"> 
  * option's footer, shown always and dimmed until that option is chosen.
  */
 export function VaultSettingsStorageSection({
-  config,
+  settings,
   onChange,
   disabled = false,
   disabledLine = null,
@@ -343,7 +343,7 @@ export function VaultSettingsStorageSection({
           <PolicyRadioOption
             groupName={storageModeGroup}
             value="encrypted"
-            checked={config.mode === "encrypted"}
+            checked={settings.mode === "encrypted"}
             disabled={disabled}
             title={t("modal.storage.option.encrypted")}
             description={t("modal.storage.option.encrypted_desc")}
@@ -353,7 +353,7 @@ export function VaultSettingsStorageSection({
           <PolicyRadioOption
             groupName={storageModeGroup}
             value="plain_text"
-            checked={config.mode === "plain_text"}
+            checked={settings.mode === "plain_text"}
             disabled={disabled}
             title={t("modal.storage.option.plain_text")}
             description={t("modal.storage.option.plain_text_desc")}
@@ -362,7 +362,7 @@ export function VaultSettingsStorageSection({
             footer={
               <div className="space-y-2">
                 <SwitchRow
-                  checked={config.plain_files === "chosen"}
+                  checked={settings.plain_files === "chosen"}
                   disabled={disabled}
                   onChange={(chosen) => onChange({ plain_files: chosen ? "chosen" : "whole" })}
                   label={t("modal.storage.field.plain_files")}
@@ -375,12 +375,12 @@ export function VaultSettingsStorageSection({
           />
         </div>
       </SettingsField>
-      {config.mode === "encrypted" ? (
+      {settings.mode === "encrypted" ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
           {t("warning.encrypted_ram")}
         </p>
       ) : null}
-      {config.mode === "plain_text" ? (
+      {settings.mode === "plain_text" ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">{t("warning.plain_text")}</p>
       ) : null}
     </SettingsFormGrid>
@@ -411,7 +411,7 @@ export function useListOnScreen<F extends string, A extends string = never>(
   };
 }
 
-/** As System settings in a vault's list: the app's first folder, and the one in use behind it. */
+/** As App settings in a vault's list: the app's first folder, and the one in use behind it. */
 function inheritOption(
   title: string,
   { description, now, folder }: InheritedUse,
@@ -451,11 +451,11 @@ function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
 
 interface VaultSettingsUnlockedFolderSectionProps extends SectionPatchProps<"unlocked_folder"> {
   /** As loaded; an empty list for a vault being created. */
-  saved: VaultSettingsConfig["unlocked_folder"];
+  saved: VaultSettings["unlocked_folder"];
   here: HereDevice | null;
   /** The vault's id; `null` while it is being created. */
   vaultId: string | null;
-  /** The app's unlocked folders: what As System settings means here. */
+  /** The app's unlocked folders: what As App settings means here. */
   appUnlocked: AppUnlockedFolders;
   /** A plain-text vault writes its files there: its switch shows, unavailable. */
   plaintext: boolean;
@@ -475,7 +475,7 @@ interface VaultSettingsUnlockedFolderSectionProps extends SectionPatchProps<"unl
  * the vault's own list of folders on this device.
  */
 export function VaultSettingsUnlockedFolderSection({
-  config,
+  settings,
   onChange,
   saved,
   here,
@@ -489,10 +489,10 @@ export function VaultSettingsUnlockedFolderSection({
   const { t } = useTranslation();
   const switchGroup = useId();
   const driver = useUnlockedFolderDriver();
-  const folderWanted = !plaintext && encryptedFolderOn(appUnlocked, config);
+  const folderWanted = !plaintext && encryptedFolderOn(appUnlocked, settings);
   const list = useListOnScreen({
     list: "unlocked",
-    groups: config.devices,
+    groups: settings.devices,
     saved: saved.devices,
     policy: VAULT_UNLOCKED_LIST,
     here,
@@ -518,14 +518,15 @@ export function VaultSettingsUnlockedFolderSection({
   );
   const inheritState = t(
     appUnlocked.when_encrypted
-      ? "modal.settings.option.unlocked_folder.when_encrypted.on"
-      : "modal.settings.option.unlocked_folder.when_encrypted.off",
+      ? "modal.vault_settings.option.unlocked_folder.when_encrypted.on"
+      : "modal.vault_settings.option.unlocked_folder.when_encrypted.off",
   );
 
-  const unchosen = showUnchosen && !plaintext && encryptedFolderUnchosen(appUnlocked, config, here);
+  const unchosen =
+    showUnchosen && !plaintext && encryptedFolderUnchosen(appUnlocked, settings, here);
 
   const setEncrypted = (when_encrypted: EncryptedFolderSwitch) => {
-    const turnsOn = encryptedFolderOn(appUnlocked, { ...config, when_encrypted });
+    const turnsOn = encryptedFolderOn(appUnlocked, { ...settings, when_encrypted });
     void (async () => {
       if (turnsOn && !(await driver.ensureInstalled())) return;
       onChange({ when_encrypted });
@@ -535,19 +536,19 @@ export function VaultSettingsUnlockedFolderSection({
   return (
     <SettingsFormGrid>
       <SettingsField
-        label={t("modal.settings.field.unlocked_folder.when_encrypted")}
+        label={t("modal.vault_settings.field.unlocked_folder.when_encrypted")}
         hint={t(
           plaintext
-            ? "modal.settings.field.unlocked_folder.plain"
+            ? "modal.vault_settings.field.unlocked_folder.plain"
             : phone
-              ? "modal.settings.field.unlocked_folder.phone"
-              : "modal.settings.field.unlocked_folder.when_encrypted_help",
+              ? "modal.vault_settings.field.unlocked_folder.phone"
+              : "modal.vault_settings.field.unlocked_folder.when_encrypted_help",
         )}
         disabled={plaintext || phone}
       >
         <div
           role="radiogroup"
-          aria-label={t("modal.settings.field.unlocked_folder.when_encrypted")}
+          aria-label={t("modal.vault_settings.field.unlocked_folder.when_encrypted")}
           className="grid gap-2"
         >
           {ENCRYPTED_FOLDER_SWITCHES.map((value) => (
@@ -555,14 +556,16 @@ export function VaultSettingsUnlockedFolderSection({
               key={value}
               groupName={switchGroup}
               value={value}
-              checked={config.when_encrypted === value}
+              checked={settings.when_encrypted === value}
               // The chosen option wants a folder its driver cannot give yet.
               attention={folderWanted && driver.missing}
               disabled={plaintext || phone || !driver.known || driver.busy || lockedHint !== null}
-              title={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}`, {
+              title={t(`modal.vault_settings.option.unlocked_folder.when_encrypted.${value}`, {
                 state: inheritState,
               })}
-              description={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}_desc`)}
+              description={t(
+                `modal.vault_settings.option.unlocked_folder.when_encrypted.${value}_desc`,
+              )}
               onSelect={() => setEncrypted(value)}
             />
           ))}
@@ -575,21 +578,21 @@ export function VaultSettingsUnlockedFolderSection({
         />
       </SettingsField>
       <SettingsField
-        label={t("modal.settings.field.unlocked_folder.list")}
+        label={t("modal.vault_settings.field.unlocked_folder.list")}
         hint={t(
           plaintext
-            ? "modal.settings.field.unlocked_folder.list_help_plain"
-            : "modal.settings.field.unlocked_folder.list_help",
+            ? "modal.vault_settings.field.unlocked_folder.list_help_plain"
+            : "modal.vault_settings.field.unlocked_folder.list_help",
         )}
       >
         <FolderList
-          label={t("modal.settings.field.unlocked_folder.list")}
+          label={t("modal.vault_settings.field.unlocked_folder.list")}
           policy={VAULT_UNLOCKED_LIST}
-          groups={config.devices}
+          groups={settings.devices}
           saved={saved.devices}
           here={here}
           lockedHint={lockedHint}
-          missing={unchosen ? t("modal.settings.field.unlocked_folder.unchosen") : null}
+          missing={unchosen ? t("modal.vault_settings.field.unlocked_folder.unchosen") : null}
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
           folderGone={list.folderGone}
@@ -611,14 +614,14 @@ export function VaultSettingsUnlockedFolderSection({
       </SettingsField>
       {vaultId !== null ? (
         <SwitchRow
-          checked={config.confirm_changes}
+          checked={settings.confirm_changes}
           disabled={confirmLockedHint !== null}
           onChange={(confirm_changes) => onChange({ confirm_changes })}
-          label={t("modal.settings.field.unlocked_folder.confirm_changes")}
+          label={t("modal.vault_settings.field.unlocked_folder.confirm_changes")}
           hint={
             confirmLockedHint
               ? confirmLockedHint
-              : t("modal.settings.field.unlocked_folder.confirm_changes_help")
+              : t("modal.vault_settings.field.unlocked_folder.confirm_changes_help")
           }
         />
       ) : null}
@@ -627,8 +630,8 @@ export function VaultSettingsUnlockedFolderSection({
 }
 
 interface VaultSettingsCloseSectionProps {
-  autoClose: VaultSettingsConfig["auto_close"];
-  onAutoCloseChange: (patch: Partial<VaultSettingsConfig["auto_close"]>) => void;
+  autoClose: VaultSettings["auto_close"];
+  onAutoCloseChange: (patch: Partial<VaultSettings["auto_close"]>) => void;
 }
 
 export function VaultSettingsCloseSection({
@@ -646,16 +649,16 @@ export function VaultSettingsCloseSection({
         id={enabledId}
         checked={autoClose.enabled}
         onChange={(enabled) => onAutoCloseChange({ enabled })}
-        label={t("modal.settings.field.auto_close.enabled")}
+        label={t("modal.vault_settings.field.auto_close.enabled")}
       />
       <SettingsField
-        label={t("modal.settings.field.auto_close.when_busy")}
-        hint={t("modal.settings.field.auto_close.when_busy_help")}
+        label={t("modal.vault_settings.field.auto_close.when_busy")}
+        hint={t("modal.vault_settings.field.auto_close.when_busy_help")}
         disabled={!autoClose.enabled}
       >
         <div
           role="radiogroup"
-          aria-label={t("modal.settings.field.auto_close.when_busy")}
+          aria-label={t("modal.vault_settings.field.auto_close.when_busy")}
           className="grid gap-2"
         >
           {AUTO_CLOSE_WHEN_BUSY.map((value) => (
@@ -665,16 +668,16 @@ export function VaultSettingsCloseSection({
               value={value}
               checked={autoClose.when_busy === value}
               disabled={!autoClose.enabled}
-              title={t(`modal.settings.field.auto_close.when_busy.${value}`)}
-              description={t(`modal.settings.field.auto_close.when_busy.${value}_desc`)}
+              title={t(`modal.vault_settings.field.auto_close.when_busy.${value}`)}
+              description={t(`modal.vault_settings.field.auto_close.when_busy.${value}_desc`)}
               onSelect={() => onAutoCloseChange({ when_busy: value })}
             />
           ))}
         </div>
       </SettingsField>
       <SettingsField
-        label={t("modal.settings.field.auto_close.idle_minutes")}
-        hint={t("modal.settings.field.auto_close.idle_minutes_help")}
+        label={t("modal.vault_settings.field.auto_close.idle_minutes")}
+        hint={t("modal.vault_settings.field.auto_close.idle_minutes_help")}
         htmlFor={idleId}
         disabled={!autoClose.enabled}
       >
@@ -693,8 +696,8 @@ export function VaultSettingsCloseSection({
 }
 
 interface VaultSettingsClipboardSectionProps {
-  clipboard: VaultSettingsConfig["clipboard"];
-  onClipboardChange: (patch: Partial<VaultSettingsConfig["clipboard"]>) => void;
+  clipboard: VaultSettings["clipboard"];
+  onClipboardChange: (patch: Partial<VaultSettings["clipboard"]>) => void;
 }
 
 export function VaultSettingsClipboardSection({
@@ -712,14 +715,14 @@ export function VaultSettingsClipboardSection({
         id={enabledId}
         checked={clipboard.enabled}
         onChange={(enabled) => onClipboardChange({ enabled })}
-        label={t("modal.settings.field.clipboard.enabled")}
-        hint={t("modal.settings.field.clipboard.enabled_help", {
+        label={t("modal.vault_settings.field.clipboard.enabled")}
+        hint={t("modal.vault_settings.field.clipboard.enabled_help", {
           seconds: String(passwordSettings.clipboard_clear_seconds),
         })}
       />
       <SettingsField
-        label={t("modal.settings.field.clipboard.clear_minutes")}
-        hint={t("modal.settings.field.clipboard.clear_minutes_help")}
+        label={t("modal.vault_settings.field.clipboard.clear_minutes")}
+        hint={t("modal.vault_settings.field.clipboard.clear_minutes_help")}
         htmlFor={minutesId}
         disabled={!clipboard.enabled}
       >
@@ -734,7 +737,7 @@ export function VaultSettingsClipboardSection({
         />
       </SettingsField>
       <p className="text-xs leading-relaxed text-on-surface-variant">
-        {t("modal.settings.field.clipboard.limitations")}
+        {t("modal.vault_settings.field.clipboard.limitations")}
       </p>
     </SettingsFormGrid>
   );
@@ -746,12 +749,12 @@ interface VaultSettingsBackupSectionProps extends SectionPatchProps<"backup"> {
   here: HereDevice | null;
   /** The vault's id; `null` while it is being created. */
   vaultId: string | null;
-  /** The app's backup folders: what As System settings means here. */
+  /** The app's backup folders: what As App settings means here. */
   appBackups: AppBackupFolders;
 }
 
 export function VaultSettingsBackupSection({
-  config,
+  settings,
   onChange,
   saved,
   here,
@@ -766,7 +769,7 @@ export function VaultSettingsBackupSection({
   const keepCurrentId = useId();
   const list = useListOnScreen({
     list: "backup",
-    groups: config.devices,
+    groups: settings.devices,
     saved,
     policy: VAULT_BACKUP_LIST,
     here,
@@ -786,68 +789,77 @@ export function VaultSettingsBackupSection({
     <SettingsFormGrid>
       <SwitchRow
         id={enabledId}
-        checked={config.enabled}
+        checked={settings.enabled}
         onChange={(enabled) => onChange({ enabled })}
-        label={t("modal.settings.field.backup.enabled")}
+        label={t("modal.vault_settings.field.backup.enabled")}
       />
-      <SettingsField label={t("modal.settings.field.backup.when")} disabled={!config.enabled}>
+      <SettingsField
+        label={t("modal.vault_settings.field.backup.when")}
+        disabled={!settings.enabled}
+      >
         <div
           role="radiogroup"
-          aria-label={t("modal.settings.field.backup.when")}
+          aria-label={t("modal.vault_settings.field.backup.when")}
           className="grid gap-2"
         >
           <PolicyRadioOption
             groupName={whenGroup}
             value="changed"
-            checked={config.skip_unchanged}
-            disabled={!config.enabled}
-            title={t("modal.settings.option.backup.changed")}
-            description={t("modal.settings.option.backup.changed_desc")}
+            checked={settings.skip_unchanged}
+            disabled={!settings.enabled}
+            title={t("modal.vault_settings.option.backup.changed")}
+            description={t("modal.vault_settings.option.backup.changed_desc")}
             onSelect={() => onChange({ skip_unchanged: true })}
             footer={
               <SwitchRow
                 id={keepCurrentId}
-                checked={config.keep_current}
-                disabled={!config.enabled}
+                checked={settings.keep_current}
+                disabled={!settings.enabled}
                 onChange={(keep_current) => onChange({ keep_current })}
-                label={t("modal.settings.field.backup.keep_current")}
-                hint={t("modal.settings.field.backup.keep_current_help")}
+                label={t("modal.vault_settings.field.backup.keep_current")}
+                hint={t("modal.vault_settings.field.backup.keep_current_help")}
               />
             }
           />
           <PolicyRadioOption
             groupName={whenGroup}
             value="every_close"
-            checked={!config.skip_unchanged}
-            disabled={!config.enabled}
-            title={t("modal.settings.option.backup.every_lock")}
-            description={t("modal.settings.option.backup.every_lock_desc")}
+            checked={!settings.skip_unchanged}
+            disabled={!settings.enabled}
+            title={t("modal.vault_settings.option.backup.every_lock")}
+            description={t("modal.vault_settings.option.backup.every_lock_desc")}
             onSelect={() => onChange({ skip_unchanged: false })}
           />
         </div>
       </SettingsField>
-      <SettingsField label={t("modal.settings.field.backup.retention")} disabled={!config.enabled}>
+      <SettingsField
+        label={t("modal.vault_settings.field.backup.retention")}
+        disabled={!settings.enabled}
+      >
         <div
           role="radiogroup"
-          aria-label={t("modal.settings.field.backup.retention")}
+          aria-label={t("modal.vault_settings.field.backup.retention")}
           className="grid gap-2"
         >
           <PolicyRadioOption
             groupName={retentionGroup}
             value="keep_last"
-            checked={config.retention === "keep_last"}
-            disabled={!config.enabled}
-            title={t("modal.settings.option.backup.keep_last")}
-            description={t("modal.settings.option.backup.keep_last_desc")}
+            checked={settings.retention === "keep_last"}
+            disabled={!settings.enabled}
+            title={t("modal.vault_settings.option.backup.keep_last")}
+            description={t("modal.vault_settings.option.backup.keep_last_desc")}
             onSelect={() => onChange({ retention: "keep_last" })}
             footer={
-              <SettingsField label={t("modal.settings.field.backup.keep_last")} htmlFor={keepId}>
+              <SettingsField
+                label={t("modal.vault_settings.field.backup.keep_last")}
+                htmlFor={keepId}
+              >
                 <IntegerInput
                   id={keepId}
                   min={1}
                   max={99}
-                  value={config.keep_last}
-                  disabled={!config.enabled}
+                  value={settings.keep_last}
+                  disabled={!settings.enabled}
                   onChange={(keep_last) => onChange({ keep_last })}
                   className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
                 />
@@ -857,22 +869,22 @@ export function VaultSettingsBackupSection({
           <PolicyRadioOption
             groupName={retentionGroup}
             value="keep_all"
-            checked={config.retention === "keep_all"}
-            disabled={!config.enabled}
-            title={t("modal.settings.option.backup.keep_all")}
-            description={t("modal.settings.option.backup.keep_all_desc")}
+            checked={settings.retention === "keep_all"}
+            disabled={!settings.enabled}
+            title={t("modal.vault_settings.option.backup.keep_all")}
+            description={t("modal.vault_settings.option.backup.keep_all_desc")}
             onSelect={() => onChange({ retention: "keep_all" })}
           />
         </div>
       </SettingsField>
       <SettingsField
-        label={t("modal.settings.field.backup.folder")}
-        hint={t("modal.settings.field.backup.folder_help")}
+        label={t("modal.vault_settings.field.backup.folder")}
+        hint={t("modal.vault_settings.field.backup.folder_help")}
       >
         <FolderList
-          label={t("modal.settings.field.backup.folder")}
+          label={t("modal.vault_settings.field.backup.folder")}
           policy={VAULT_BACKUP_LIST}
-          groups={config.devices}
+          groups={settings.devices}
           saved={saved}
           here={here}
           fixed={[
@@ -880,7 +892,7 @@ export function VaultSettingsBackupSection({
             {
               choice: "default_path",
               title: t("folder_list.choice.default_path"),
-              description: t("modal.settings.field.backup.folder_data_desc"),
+              description: t("modal.vault_settings.field.backup.folder_data_desc"),
               folder: folders.dataFolderBackups,
             },
           ]}
@@ -909,7 +921,7 @@ interface VaultSettingsSevenZipSectionProps extends SectionPatchProps<"seven_zip
 }
 
 export function VaultSettingsSevenZipSection({
-  config,
+  settings,
   onChange,
   disabled = false,
   unencrypted = false,
@@ -917,7 +929,7 @@ export function VaultSettingsSevenZipSection({
   const { t } = useTranslation();
   const compressionId = useId();
   const encryptId = useId();
-  const preset = config.compression;
+  const preset = settings.compression;
 
   const setPreset = (compression: CompressionPreset) => {
     onChange({ compression });
@@ -926,19 +938,19 @@ export function VaultSettingsSevenZipSection({
   return (
     <SettingsFormGrid>
       <SettingsField
-        label={t("modal.settings.field.seven_zip.compression")}
+        label={t("modal.vault_settings.field.seven_zip.compression")}
         htmlFor={compressionId}
-        hint={t("modal.settings.field.seven_zip.compression_help")}
+        hint={t("modal.vault_settings.field.seven_zip.compression_help")}
         disabled={disabled}
       >
         <Select
           id={compressionId}
           value={preset}
           disabled={disabled}
-          aria-label={t("modal.settings.field.seven_zip.compression")}
+          aria-label={t("modal.vault_settings.field.seven_zip.compression")}
           options={COMPRESSION_PRESETS.map((value) => ({
             value,
-            label: t(`modal.settings.option.seven_zip.compression.${value}`),
+            label: t(`modal.vault_settings.option.seven_zip.compression.${value}`),
           }))}
           onChange={setPreset}
         />
@@ -950,21 +962,21 @@ export function VaultSettingsSevenZipSection({
             .filter(Boolean)
             .join(" ")}
         >
-          {t(`modal.settings.option.seven_zip.compression.${preset}_desc`)}
+          {t(`modal.vault_settings.option.seven_zip.compression.${preset}_desc`)}
         </p>
       </SettingsField>
 
       <SwitchRow
         id={encryptId}
-        checked={config.encrypt_file_names}
+        checked={settings.encrypt_file_names}
         onChange={(encrypt_file_names) => onChange({ encrypt_file_names })}
         disabled={disabled || unencrypted}
-        label={t("modal.settings.field.seven_zip.encrypt_file_names_label")}
-        hint={t("modal.settings.field.seven_zip.encrypt_file_names_help")}
+        label={t("modal.vault_settings.field.seven_zip.encrypt_file_names_label")}
+        hint={t("modal.vault_settings.field.seven_zip.encrypt_file_names_help")}
       />
-      {!disabled && !unencrypted && !config.encrypt_file_names ? (
+      {!disabled && !unencrypted && !settings.encrypt_file_names ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t("modal.settings.field.seven_zip.encrypt_file_names_off_warn")}
+          {t("modal.vault_settings.field.seven_zip.encrypt_file_names_off_warn")}
         </p>
       ) : null}
     </SettingsFormGrid>
@@ -1016,7 +1028,7 @@ export function VaultSettingsGroupSection({
         />
       </SettingsField>
       <SettingsField
-        label={t("modal.settings.field.group.new_name")}
+        label={t("modal.vault_settings.field.group.new_name")}
         htmlFor={nameId}
         hint={newNameHint}
         disabled={disabled}
@@ -1042,11 +1054,11 @@ export function VaultSettingsGroupSection({
 
 const POLICY_RADIO_BADGE_CLASS: Record<PolicyRadioBadge, string> = {
   recommended:
-    "rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent",
+    "rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-on-surface",
   "more-secure":
     "rounded bg-[color-mix(in_srgb,var(--vault-status-open)_20%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-vault-open",
   default:
-    "rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent",
+    "rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-on-surface",
   "less-secure":
     "rounded bg-[color-mix(in_srgb,var(--on-error-container)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-on-error-container",
   "not-recommended":

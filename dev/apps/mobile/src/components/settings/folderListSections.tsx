@@ -61,7 +61,7 @@ function useListOnScreen<F extends string, A extends string = never>(
   };
 }
 
-/** As System settings in a vault's list: the app's first folder, and the one in use behind it. */
+/** As App settings in a vault's list: the app's first folder, and the one in use behind it. */
 function inheritOption(
   title: string,
   { description, now, folder }: InheritedUse,
@@ -110,13 +110,13 @@ function shownFolder(folder: string | null): string | null {
  * shows, unavailable, and only plain-text vaults use the folders.
  */
 export function AppUnlockedFoldersSection({
-  config,
+  settings,
   saved,
   here,
   lockedHint = null,
   onChange,
 }: {
-  config: AppUnlockedFolders;
+  settings: AppUnlockedFolders;
   /** As loaded: a row loaded as it is keeps its path unchecked. */
   saved: AppUnlockedFolders;
   here: HereDevice | null;
@@ -127,7 +127,7 @@ export function AppUnlockedFoldersSection({
   const { t } = useTranslation();
   const list = useListOnScreen({
     list: "unlocked",
-    groups: config.devices,
+    groups: settings.devices,
     saved: saved.devices,
     policy: APP_UNLOCKED_LIST,
     here,
@@ -141,17 +141,17 @@ export function AppUnlockedFoldersSection({
         <FieldLabel disabled>
           {t("modal.app_settings.field.unlocked_folders.when_encrypted")}
         </FieldLabel>
-        <FieldHint disabled>{t("modal.settings.field.unlocked_folder.phone")}</FieldHint>
+        <FieldHint disabled>{t("modal.vault_settings.field.unlocked_folder.phone")}</FieldHint>
         <RadioGroup>
           {(["on", "off"] as const).map((value) => (
             <PolicyRadioOption
               key={value}
               value={value}
-              checked={config.when_encrypted === (value === "on")}
+              checked={settings.when_encrypted === (value === "on")}
               disabled
-              title={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}`)}
+              title={t(`modal.vault_settings.option.unlocked_folder.when_encrypted.${value}`)}
               description={t(
-                `modal.settings.option.unlocked_folder.when_encrypted.${value}_app_desc`,
+                `modal.vault_settings.option.unlocked_folder.when_encrypted.${value}_app_desc`,
               )}
               onSelect={() => undefined}
             />
@@ -164,7 +164,7 @@ export function AppUnlockedFoldersSection({
         <FolderList
           label={t("modal.app_settings.field.unlocked_folders.list")}
           policy={APP_UNLOCKED_LIST}
-          groups={config.devices}
+          groups={settings.devices}
           saved={saved.devices}
           here={here}
           lockedHint={lockedHint}
@@ -196,12 +196,12 @@ export function AppUnlockedFoldersSection({
 
 /** Where backups go on this phone for every vault that follows the app's list. */
 export function AppBackupsSection({
-  config,
+  settings,
   saved,
   here,
   onChange,
 }: {
-  config: AppBackupFolders;
+  settings: AppBackupFolders;
   saved: AppBackupFolders;
   here: HereDevice | null;
   onChange: (patch: Partial<AppBackupFolders>) => void;
@@ -209,7 +209,7 @@ export function AppBackupsSection({
   const { t } = useTranslation();
   const list = useListOnScreen({
     list: "backup",
-    groups: config.devices,
+    groups: settings.devices,
     saved: saved.devices,
     policy: APP_BACKUP_LIST,
     here,
@@ -223,14 +223,14 @@ export function AppBackupsSection({
       <FolderList
         label={t("modal.app_settings.section.backups")}
         policy={APP_BACKUP_LIST}
-        groups={config.devices}
+        groups={settings.devices}
         saved={saved.devices}
         here={here}
         fixed={[
           {
             choice: "default_path",
             title: t("folder_list.choice.default_path"),
-            description: t("modal.settings.field.backup.folder_data_desc"),
+            description: t("modal.vault_settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },
         ]}
@@ -255,7 +255,7 @@ export function AppBackupsSection({
  * every device, unavailable on a phone) and this phone's folders.
  */
 export function VaultUnlockedFolderSection({
-  config,
+  settings,
   saved,
   here,
   vaultId,
@@ -265,13 +265,13 @@ export function VaultUnlockedFolderSection({
   confirmLockedHint = null,
   onChange,
 }: {
-  config: VaultUnlockedFolder;
+  settings: VaultUnlockedFolder;
   /** This list as loaded; empty for a vault being created. */
   saved: DeviceGroups<VaultUnlockedChoice>;
   here: HereDevice | null;
   /** The vault's id; `null` while it is being created. */
   vaultId: string | null;
-  /** The app's unlocked folders: what As System settings means here. */
+  /** The app's unlocked folders: what As App settings means here. */
   appUnlocked: AppUnlockedFolders;
   /** A plain-text vault writes its files there: its switch shows, unavailable. */
   plaintext: boolean;
@@ -282,7 +282,7 @@ export function VaultUnlockedFolderSection({
   const { t } = useTranslation();
   const list = useListOnScreen({
     list: "unlocked",
-    groups: config.devices,
+    groups: settings.devices,
     saved,
     policy: VAULT_UNLOCKED_LIST,
     here,
@@ -307,12 +307,14 @@ export function VaultUnlockedFolderSection({
   return (
     <View style={styles.fields}>
       <View style={styles.fieldGroup}>
-        <FieldLabel disabled>{t("modal.settings.field.unlocked_folder.when_encrypted")}</FieldLabel>
+        <FieldLabel disabled>
+          {t("modal.vault_settings.field.unlocked_folder.when_encrypted")}
+        </FieldLabel>
         <FieldHint disabled>
           {t(
             plaintext
-              ? "modal.settings.field.unlocked_folder.plain"
-              : "modal.settings.field.unlocked_folder.phone",
+              ? "modal.vault_settings.field.unlocked_folder.plain"
+              : "modal.vault_settings.field.unlocked_folder.phone",
           )}
         </FieldHint>
         <RadioGroup>
@@ -320,34 +322,36 @@ export function VaultUnlockedFolderSection({
             <PolicyRadioOption
               key={value}
               value={value}
-              checked={config.when_encrypted === value}
+              checked={settings.when_encrypted === value}
               disabled
-              title={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}`, {
+              title={t(`modal.vault_settings.option.unlocked_folder.when_encrypted.${value}`, {
                 state: t(
                   appUnlocked.when_encrypted
-                    ? "modal.settings.option.unlocked_folder.when_encrypted.on"
-                    : "modal.settings.option.unlocked_folder.when_encrypted.off",
+                    ? "modal.vault_settings.option.unlocked_folder.when_encrypted.on"
+                    : "modal.vault_settings.option.unlocked_folder.when_encrypted.off",
                 ),
               })}
-              description={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}_desc`)}
+              description={t(
+                `modal.vault_settings.option.unlocked_folder.when_encrypted.${value}_desc`,
+              )}
               onSelect={() => undefined}
             />
           ))}
         </RadioGroup>
       </View>
       <View style={styles.fieldGroup}>
-        <FieldLabel>{t("modal.settings.field.unlocked_folder.list")}</FieldLabel>
+        <FieldLabel>{t("modal.vault_settings.field.unlocked_folder.list")}</FieldLabel>
         <FieldHint>
           {t(
             plaintext
-              ? "modal.settings.field.unlocked_folder.list_help_plain"
-              : "modal.settings.field.unlocked_folder.list_help",
+              ? "modal.vault_settings.field.unlocked_folder.list_help_plain"
+              : "modal.vault_settings.field.unlocked_folder.list_help",
           )}
         </FieldHint>
         <FolderList
-          label={t("modal.settings.field.unlocked_folder.list")}
+          label={t("modal.vault_settings.field.unlocked_folder.list")}
           policy={VAULT_UNLOCKED_LIST}
-          groups={config.devices}
+          groups={settings.devices}
           saved={saved}
           here={here}
           lockedHint={lockedHint}
@@ -371,13 +375,13 @@ export function VaultUnlockedFolderSection({
       </View>
       {vaultId !== null ? (
         <SwitchRow
-          label={t("modal.settings.field.unlocked_folder.confirm_changes")}
+          label={t("modal.vault_settings.field.unlocked_folder.confirm_changes")}
           hint={
             confirmLockedHint
               ? confirmLockedHint
-              : t("modal.settings.field.unlocked_folder.confirm_changes_help")
+              : t("modal.vault_settings.field.unlocked_folder.confirm_changes_help")
           }
-          value={config.confirm_changes}
+          value={settings.confirm_changes}
           disabled={confirmLockedHint !== null}
           onValueChange={(confirm_changes) => onChange({ confirm_changes })}
         />
@@ -422,10 +426,10 @@ export function VaultBackupFolderField({
   );
   return (
     <View style={styles.fields}>
-      <FieldLabel>{t("modal.settings.field.backup.folder")}</FieldLabel>
-      <FieldHint>{t("modal.settings.field.backup.folder_help")}</FieldHint>
+      <FieldLabel>{t("modal.vault_settings.field.backup.folder")}</FieldLabel>
+      <FieldHint>{t("modal.vault_settings.field.backup.folder_help")}</FieldHint>
       <FolderList
-        label={t("modal.settings.field.backup.folder")}
+        label={t("modal.vault_settings.field.backup.folder")}
         policy={VAULT_BACKUP_LIST}
         groups={devices}
         saved={saved}
@@ -435,7 +439,7 @@ export function VaultBackupFolderField({
           {
             choice: "default_path",
             title: t("folder_list.choice.default_path"),
-            description: t("modal.settings.field.backup.folder_data_desc"),
+            description: t("modal.vault_settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },
         ]}

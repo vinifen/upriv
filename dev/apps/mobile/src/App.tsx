@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { AppErrorBoundary } from "@/components/system/AppErrorBoundary";
+import { AppErrorBoundary } from "@/components/app/AppErrorBoundary";
 import { AppProviders } from "@/providers/AppProviders";
 import { VaultListScreen } from "@/features/vaults/list/VaultListScreen";
 import { useTheme } from "@/theme";

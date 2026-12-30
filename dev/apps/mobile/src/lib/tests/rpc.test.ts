@@ -86,7 +86,7 @@ describe("folder lists on a phone", () => {
       ended: [],
     };
     native.invoke.mockResolvedValue(JSON.stringify({ ok: true, result: applied }));
-    const request = { changes: { groups: {} }, bootstrap: { locale: "en" } };
+    const request = { changes: { groups: {} }, initialSettings: { locale: "en" } };
     const { rpcDataFolderApply } = await import("../rpc");
 
     await rpcDataFolderApply(request);

@@ -12,7 +12,6 @@ use crate::paths::DataFolder;
 use crate::session::{Job, JobKind};
 
 use super::archive_import::{zip_error, NotedSource};
-use super::embedded_settings::ZIP_CONFIG_ENTRY;
 use super::files_zip::probe_files_zip;
 use super::folder_vault::{look_into, ChosenFolder};
 use super::found_vault::{in_zip, Found};
@@ -22,6 +21,7 @@ use super::os_import::ChosenItem;
 use super::package::imported_vault_name;
 use super::vault_source::{header_effort, VaultSource, ZipVault};
 use super::zip_io::buffered_zip_reader;
+use crate::settings::VAULT_SETTINGS_FILE_NAME;
 
 /// What was chosen is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +115,7 @@ impl ImportProbe {
     fn of_vault<S: VaultSource>(source: &mut S) -> Result<Self> {
         let effort = header_effort(source)?;
         let settings = source
-            .read_small(ZIP_CONFIG_ENTRY, SETTINGS_MAX_BYTES)
+            .read_small(VAULT_SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES)
             .and_then(|bytes| read_carried_settings(&mut bytes.as_slice()).ok())
             .unwrap_or_default()
             .with_effort(effort);

@@ -297,7 +297,7 @@ mod tests {
     use crate::paths::DataFolder;
     use crate::session::is_vault_open_at;
     use crate::test_support::{
-        copy_dir, data_folder_with, dir_bytes, listed_session, quiet_config, FAST_KDF,
+        copy_dir, data_folder_with, dir_bytes, listed_session, quiet_settings, FAST_KDF,
     };
     use crate::vault::{
         close_all_vaults, close_vault, close_vault_auto, close_vault_now, create_vault,
@@ -338,7 +338,7 @@ mod tests {
         fn new() -> Self {
             let (tmp, root) = data_folder_with(&[]);
             let vault_dir = root.vault_dir("notes").unwrap();
-            create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+            create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
             open_vault(&root, "notes", PW).unwrap();
             fs_write_file(&root, "notes", "/kept.txt", b"in the older copy").unwrap();
             close_vault(&root, "notes").unwrap();
@@ -372,7 +372,7 @@ mod tests {
                 }
                 Took::AnotherVault => {
                     let (_tmp, other) = data_folder_with(&[]);
-                    create_vault(&other, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+                    create_vault(&other, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
                     copy_dir(&other.root().join(".upriv"), &self.beside("other"));
                 }
             }

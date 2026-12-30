@@ -106,9 +106,9 @@ pub struct ResolveDataFolderOptions {
     /// Directory that contains the executable (tests inject a temp dir).
     /// When set, becomes the app home (list + Default) and env override is ignored.
     pub binary_dir: Option<PathBuf>,
-    /// What the defaults of a data folder whose `settings.toml` is missing
-    /// start with: the Gate's prefs.
-    pub bootstrap: Option<crate::paths::DataFolderBootstrapPrefs>,
+    /// What the defaults of a data folder whose `app_settings.toml` is missing
+    /// start with.
+    pub initial_settings: Option<crate::paths::InitialAppSettings>,
 }
 
 /// Directory that owns the binary.
@@ -251,7 +251,7 @@ fn open_or_classify(path: &Path) -> Result<DataFolder> {
         }
         Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(UprivError::DataFolderNotFound(
-                path.join(crate::paths::DATA_FOLDER_SETTINGS_REL),
+                path.join(crate::paths::APP_SETTINGS_REL),
             ));
         }
         Err(error) => return Err(error),
@@ -259,7 +259,7 @@ fn open_or_classify(path: &Path) -> Result<DataFolder> {
     }
     match DataFolder::discover(path) {
         Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => Err(
-            UprivError::DataFolderNotFound(path.join(crate::paths::DATA_FOLDER_SETTINGS_REL)),
+            UprivError::DataFolderNotFound(path.join(crate::paths::APP_SETTINGS_REL)),
         ),
         other => other,
     }
@@ -278,13 +278,16 @@ pub fn explicit_data_folder() -> Option<PathBuf> {
 }
 
 /// Resolve the data folder: explicit, then the choice this run opened, or the
-/// first of this device's list. A data folder found whose `settings.toml` is missing,
+/// first of this device's list. A data folder found whose `app_settings.toml` is missing,
 /// or does not parse, gets its defaults written, seeded from
-/// `options.bootstrap`; nothing else is written.
+/// `options.initial_settings`; nothing else is written.
 pub fn resolve_data_folder(options: ResolveDataFolderOptions) -> Result<ResolveDataFolder> {
     let resolved = resolve_place(&options)?;
     if let ResolveDataFolder::Found { root, .. } = &resolved {
-        crate::config::write_missing_settings(root.root(), options.bootstrap.as_ref())?;
+        crate::settings::write_missing_app_settings(
+            root.root(),
+            options.initial_settings.as_ref(),
+        )?;
     }
     Ok(resolved)
 }
@@ -406,8 +409,8 @@ pub(crate) fn data_folder_of_row(row: &Row) -> PathBuf {
 /// data folder yet. It writes nothing: every request and every log line looks
 /// the data folder up this way, and a log line may come from a read made
 /// under the settings lock, so only the Gate's resolve and an apply write a
-/// missing `settings.toml`.
-pub(crate) fn chosen_data_folder() -> Result<Option<DataFolder>> {
+/// missing `app_settings.toml`.
+pub fn chosen_data_folder() -> Result<Option<DataFolder>> {
     if let Some(explicit) = env_data_folder_explicit() {
         return open_or_classify(&explicit).map(Some);
     }
@@ -459,7 +462,7 @@ pub(crate) fn choice_folder() -> Result<PathBuf> {
 /// search finds another data folder or the person picks one.
 pub fn data_folder_lost() -> UprivError {
     let path = choice_folder().unwrap_or_default();
-    UprivError::DataFolderNotFound(path.join(crate::paths::DATA_FOLDER_SETTINGS_REL))
+    UprivError::DataFolderNotFound(path.join(crate::paths::APP_SETTINGS_REL))
 }
 
 /// Default: the folder the rule landed on (`landed`). For a portable copy
@@ -739,16 +742,16 @@ mod tests {
     }
 
     #[test]
-    fn a_found_folder_whose_settings_do_not_parse_gets_them_again_with_the_prefs() {
+    fn a_found_folder_whose_settings_do_not_parse_gets_them_again_with_the_initial_ones() {
         let bin = tempfile::tempdir().unwrap();
         let broken = tempfile::tempdir().unwrap();
         crate::host_fs::create_dir_all(broken.path().join(".upriv")).unwrap();
-        let settings = broken.path().join(".upriv/settings.toml");
+        let settings = broken.path().join(".upriv/app_settings.toml");
         crate::host_fs::write(&settings, "broken").unwrap();
 
         let resolved = resolve_data_folder(ResolveDataFolderOptions {
             explicit: Some(broken.path().to_path_buf()),
-            bootstrap: Some(crate::paths::DataFolderBootstrapPrefs {
+            initial_settings: Some(crate::paths::InitialAppSettings {
                 locale: Some("es".into()),
             }),
             ..bin_options(bin.path())
@@ -761,12 +764,12 @@ mod tests {
                 ..
             }
         ));
-        let loaded = crate::config::load_app_settings_at(broken.path()).unwrap();
+        let loaded = crate::settings::load_app_settings_at(broken.path()).unwrap();
         assert_eq!(loaded.settings.ui.locale, "es");
         let set_aside = std::fs::read_dir(broken.path().join(".upriv"))
             .unwrap()
             .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
-            .filter(|name| name.starts_with("settings.toml.corrupt."))
+            .filter(|name| name.starts_with("app_settings.toml.corrupt."))
             .count();
         assert_eq!(set_aside, 1);
     }
@@ -982,7 +985,7 @@ mod tests {
         assert!(root
             .root()
             .join(".upriv")
-            .join("settings.toml")
+            .join("app_settings.toml")
             .host_is_file());
 
         std::env::remove_var(ENV_DISTRIBUTION);

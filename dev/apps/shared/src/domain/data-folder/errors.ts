@@ -56,7 +56,7 @@ export function shouldBumpDataFolderEpoch(error: unknown): boolean {
 }
 
 /**
- * The data folder in use is gone (case B): the in-memory preferences reset,
+ * The data folder in use is gone (case B): the settings in memory reset,
  * and the Gate resolves again. It stays the one to open, so the Gate shows
  * the list while a search looks for a data folder that answers.
  */

@@ -2,9 +2,9 @@ import { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { shownPath } from "@/components/folder-list";
 import { SettingsAccordionSection } from "@/components/settings";
-import { InfoFieldList } from "@/features/system/info/InfoFieldList";
+import { InfoFieldList } from "@/features/app/info/InfoFieldList";
 import { Button, ContentSkeleton, Modal } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import {
   buildVaultInfoSections,

@@ -42,11 +42,11 @@
 
 use std::path::Path;
 
-use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{is_quitting, with_open_session, CloseBackup, Job, JobKind};
+use crate::settings::load_vault_settings;
 use crate::store::{unique_file_name, unique_folder_name};
 
 use super::fs::fs_seal_staged_imports;
@@ -109,7 +109,7 @@ pub fn import_into_vault(
         // A vault an import made and an error after files got in, a quit, or
         // a crash cut off is the person's to keep or delete; only their
         // unlock drops its mark.
-        if load_vault_config(&vault_dir).is_ok_and(|config| config.importing.is_some()) {
+        if load_vault_settings(&vault_dir).is_ok_and(|settings| settings.importing.is_some()) {
             return Err(UprivError::VaultImportUnfinished);
         }
         super::refuse_newer_vault_files(root, &vault_dir)?;
@@ -361,13 +361,13 @@ mod tests {
     use crate::host_fs::HostFsQuery;
 
     use super::*;
-    use crate::config::VaultConfig;
     use crate::folder_list::unlocked::EncryptedSwitch;
     use crate::folder_list::UNLOCKED_CONTAINER;
+    use crate::settings::VaultSettings;
     use crate::store::{is_reserved_logical, VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::FAST_KDF;
     use crate::test_support::{
-        data_folder_with, listed_session, quiet_config, test_job_id, unlocked_rows,
+        data_folder_with, listed_session, quiet_settings, test_job_id, unlocked_rows,
     };
     use crate::vault::create::{create_vault_with_welcome, NewVault};
     use crate::vault::fs::{fs_ensure_folder_path_staged, fs_read_file, fs_write_staged};
@@ -387,10 +387,10 @@ mod tests {
         })
     }
 
-    /// A closed vault `notes` made with `config`, holding no file.
-    fn closed_vault(config: VaultConfig) -> (tempfile::TempDir, DataFolder) {
+    /// A closed vault `notes` made with `settings`, holding no file.
+    fn closed_vault(settings: VaultSettings) -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
+        create_vault_with_welcome(&root, settings, PW, FAST_KDF, None, NewVault::Complete).unwrap();
         (tmp, root)
     }
 
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn the_chosen_item_lands_under_its_own_name_or_the_next_free_one() {
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let album = album(&tmp);
         fs::create_dir_all(album.join("empty")).unwrap();
         let photo = tmp.path().join("photo.jpg");
@@ -533,7 +533,7 @@ mod tests {
 
     #[test]
     fn a_picked_folder_lands_under_the_name_its_picker_gave() {
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         // A phone's tree table reaches a picked folder by its key.
         let tree = tmp.path().join("3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c");
         fs::create_dir_all(tree.join("sub")).unwrap();
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn a_name_the_vault_cannot_hold_lands_made_portable_and_counted() {
         use crate::store::META_DIR;
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let album = album(&tmp);
         fs::write(album.join("aux.txt"), b"device").unwrap();
         fs::write(album.join("sub/nota."), b"dot").unwrap();
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn a_plain_reserved_chosen_name_refuses_before_unlock() {
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let photo = tmp.path().join(".upriv-plain-marker");
         fs::write(&photo, b"marker").unwrap();
         let folder = tmp.path().join(".upriv-plain-dir");
@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn an_item_the_walk_finds_refuses_the_import_before_any_unlock() {
         use crate::error::ImportBlockReason;
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let album = album(&tmp);
         let _socket = std::os::unix::net::UnixListener::bind(album.join("agent.sock")).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -678,7 +678,7 @@ mod tests {
         if crate::test_support::running_as_root() {
             return;
         }
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let album = album(&tmp);
         let locked = album.join("locked.txt");
         fs::write(&locked, b"secret").unwrap();
@@ -711,7 +711,7 @@ mod tests {
         if crate::test_support::running_as_root() {
             return;
         }
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let album = album(&tmp);
         fs::create_dir_all(album.join("db")).unwrap();
         fs::write(album.join("db/rows"), b"rows").unwrap();
@@ -741,7 +741,7 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         create_vault_with_welcome(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             PW,
             FAST_KDF,
             None,
@@ -753,7 +753,7 @@ mod tests {
             matches!(refused, Err(UprivError::VaultImportUnfinished)),
             "{refused:?}"
         );
-        assert!(load_vault_config(root.vault_dir("notes").unwrap())
+        assert!(load_vault_settings(root.vault_dir("notes").unwrap())
             .unwrap()
             .importing
             .is_some());
@@ -764,10 +764,10 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         fs::create_dir_all(&places).unwrap();
-        let mut config = quiet_config("notes", "Notes");
-        config.unlocked_folder.when_encrypted = EncryptedSwitch::On;
-        unlocked_rows(&mut config, &[&places]);
-        create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.unlocked_folder.when_encrypted = EncryptedSwitch::On;
+        unlocked_rows(&mut settings, &[&places]);
+        create_vault_with_welcome(&root, settings, PW, FAST_KDF, None, NewVault::Complete).unwrap();
         staged(&root, &["a.txt"]);
         assert_eq!(session(&root), Some("importing"));
         let refused = open_vault(&root, "notes", PW);
@@ -792,7 +792,7 @@ mod tests {
 
     #[test]
     fn a_stop_keeps_the_files_that_got_in_and_closes_the_vault() {
-        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (_tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         staged(&root, &["a.txt", "b.txt"]);
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             session.close_backup = CloseBackup::Always;
@@ -818,7 +818,7 @@ mod tests {
 
     #[test]
     fn a_stop_names_the_files_the_copy_had_already_failed_to_read() {
-        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (_tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         staged(&root, &["a.txt"]);
         let unreadable = ImportUnreadable {
             count: 1,
@@ -856,7 +856,7 @@ mod tests {
     /// lands under the same name again.
     #[test]
     fn a_stop_with_no_file_in_leaves_the_vault_as_it_was() {
-        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (_tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let before = held_paths(&root);
         staged(&root, &[]);
         fs_ensure_folder_path_staged(&root, "notes", "Album/inner", &mut HashSet::new()).unwrap();
@@ -878,7 +878,7 @@ mod tests {
 
     #[test]
     fn a_failure_keeps_the_files_that_got_in_closes_the_vault_and_answers_the_error() {
-        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (_tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         staged(&root, &["a.txt"]);
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             session.close_backup = CloseBackup::Always;
@@ -906,7 +906,7 @@ mod tests {
     /// so an import into it goes in.
     #[test]
     fn an_import_goes_into_a_vault_whose_store_lost_its_data_folder() {
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let data = root
             .vault_store_dir("notes")
             .unwrap()
@@ -930,7 +930,7 @@ mod tests {
         let endings: [fn() -> UprivError; 2] =
             [|| UprivError::JobStopped, crate::test_support::short_of_ram];
         for ending in endings {
-            let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+            let (_tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
             staged(&root, &["a.txt"]);
             let cut = end_import(
                 &root,
@@ -967,7 +967,7 @@ mod tests {
             Some(UprivError::JobStopped),
             Some(crate::test_support::short_of_ram()),
         ] {
-            let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+            let (_tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
             staged(&root, &["a.txt"]);
             let index_dir = root
                 .vault_store_dir("notes")
@@ -1008,13 +1008,13 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         fs::create_dir_all(&places).unwrap();
-        let mut config = quiet_config("notes", "Notes");
-        config.storage = VaultStorage {
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.storage = VaultStorage {
             mode: VaultStorageMode::PlainText,
             plain_files: VaultPlainFiles::Whole,
         };
-        unlocked_rows(&mut config, &[&places]);
-        create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
+        unlocked_rows(&mut settings, &[&places]);
+        create_vault_with_welcome(&root, settings, PW, FAST_KDF, None, NewVault::Complete).unwrap();
 
         staged(&root, &["a.txt"]);
         let unlocked = places.join(UNLOCKED_CONTAINER);
@@ -1035,7 +1035,7 @@ mod tests {
 
     #[test]
     fn back_up_when_it_ends_writes_a_backup_whatever_the_vault_s_settings_say() {
-        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         let imported = import(&root, &album(&tmp), BlockedItems::Refuse, true).unwrap();
         assert!(imported.closed.backup_folder.is_some());
         assert!(!imported.closed.backup_failed);
@@ -1053,7 +1053,7 @@ mod tests {
 
     #[test]
     fn a_whole_import_with_files_it_could_not_read_still_writes_its_backup() {
-        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let (_tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
         staged(&root, &["a.txt"]);
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             session.close_backup = CloseBackup::Always;
@@ -1093,9 +1093,9 @@ mod tests {
 
     #[test]
     fn without_back_up_when_it_ends_the_import_writes_none_and_the_next_close_does() {
-        let mut config = quiet_config("notes", "Notes");
-        config.backup.enabled = true;
-        let (tmp, root) = closed_vault(config);
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.backup.enabled = true;
+        let (tmp, root) = closed_vault(settings);
         let imported = import(&root, &album(&tmp), BlockedItems::Refuse, false).unwrap();
         assert_eq!(imported.closed.backup_folder, None);
         assert!(list_backups(&root, "notes").unwrap().is_empty());

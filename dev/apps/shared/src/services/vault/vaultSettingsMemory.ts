@@ -1,13 +1,13 @@
-import type { VaultSettingsConfig } from "../../domain/vault-settings";
+import type { VaultSettings } from "../../domain/vault-settings";
 
-/** Last `config.toml` read or saved in the data folder in use, keyed by vault id. */
-const remembered = new Map<string, VaultSettingsConfig>();
+/** Last `vault_settings.toml` read or saved in the data folder in use, keyed by vault id. */
+const remembered = new Map<string, VaultSettings>();
 /** Core's name for this stay in the data folder; `null` for none. */
 let dataFolder: string | null = null;
 
-/** Hermes does not provide `structuredClone`. The config is plain JSON. */
-function cloneConfig(config: VaultSettingsConfig): VaultSettingsConfig {
-  return JSON.parse(JSON.stringify(config)) as VaultSettingsConfig;
+/** Hermes does not provide `structuredClone`. The settings are plain JSON. */
+function cloneSettings(settings: VaultSettings): VaultSettings {
+  return JSON.parse(JSON.stringify(settings)) as VaultSettings;
 }
 
 /**
@@ -20,11 +20,11 @@ export function keepVaultSettingsOf(activation: string | null = null): void {
   remembered.clear();
 }
 
-export function rememberVaultSettings(vaultId: string, config: VaultSettingsConfig): void {
-  remembered.set(vaultId, cloneConfig(config));
+export function rememberVaultSettings(vaultId: string, settings: VaultSettings): void {
+  remembered.set(vaultId, cloneSettings(settings));
 }
 
-export function peekVaultSettings(vaultId: string): VaultSettingsConfig | undefined {
+export function peekVaultSettings(vaultId: string): VaultSettings | undefined {
   return remembered.get(vaultId);
 }
 

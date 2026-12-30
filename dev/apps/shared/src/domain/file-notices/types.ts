@@ -1,9 +1,9 @@
 /** A file core reads that a notice can name (wire `file`). */
 export type NoticeFile =
-  /** The data folder's `.upriv/settings.toml`. */
-  | "settings"
-  /** A vault's `config.toml`. */
-  | "config"
+  /** The data folder's `.upriv/app_settings.toml`. */
+  | "app_settings"
+  /** A vault's `vault_settings.toml`. */
+  | "vault_settings"
   /** `.upriv/vault_groups.toml`. */
   | "groups"
   /** The data folder list in the app home. */

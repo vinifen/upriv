@@ -9,7 +9,7 @@ All **non-UI** project text must be in **English**:
 | In scope | Examples |
 |----------|----------|
 | Documentation | `README.md`, `prd.md`, `sdd.md`, `LOCALE.md`, package READMEs |
-| Config & data | TOML keys/comments, JSON field names, log messages, error codes |
+| Settings & data | TOML keys/comments, JSON field names, log messages, error codes |
 | Code | Identifiers, comments, commit messages, CLI help |
 | API / FFI | Command names, event names, structured errors |
 
@@ -39,6 +39,10 @@ Upriv is a name: no locale translates it, and every text writes it Upriv (capita
 
 **Delete** erases data (`Excluir` or `Apagar`; `Eliminar` or `Borrar`). **Remove** takes something off a list or out of a place, and its files stay (`Remover` or `Tirar`; `Quitar`). No text uses one for the other.
 
+### Settings
+
+**Settings** are `Configurações` and `Configuración`, never `Preferências` or `Ajustes` (a phone's own settings keep the name the phone gives them). Names in every layer: [`naming.md`](../../.agent/rules/naming.md).
+
 ### Plain text
 
 A **plain-text** vault, folder, or export (adjective), **plain text** (noun). `texto puro` in Portuguese and `texto plano` in Spanish, never another word for it.
@@ -51,7 +55,7 @@ A **plain-text** vault, folder, or export (adjective), **plain text** (noun). `t
 
 ### Runtime locale
 
-User preference in `.upriv/settings.toml`:
+The language is saved in `.upriv/app_settings.toml`:
 
 ```toml
 [ui]

@@ -1,15 +1,15 @@
-import type { VaultSettingsConfig } from "@upriv/shared";
+import type { VaultSettings } from "@upriv/shared";
 import { SwitchRow } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { DeleteModeOptions } from "./DeleteModeChoice";
 import { SettingsFormGrid } from "./vaultSettingsForm";
 
 /** The two `[security]` fields the section edits, in vault settings and in the create wizard. */
-type OverwritingConfig = Pick<VaultSettingsConfig["security"], "overwrite" | "hide_sizes">;
+type OverwritingSettings = Pick<VaultSettings["security"], "overwrite" | "hide_sizes">;
 
 interface VaultSettingsOverwritingSectionProps {
-  config: OverwritingConfig;
-  onChange: (patch: Partial<OverwritingConfig>) => void;
+  settings: OverwritingSettings;
+  onChange: (patch: Partial<OverwritingSettings>) => void;
   /** The vault stores plain text: the wipe of its folder at close gets its own line. */
   plaintext: boolean;
 }
@@ -20,7 +20,7 @@ interface VaultSettingsOverwritingSectionProps {
  * from the next delete, edit, or close, and Hide file sizes from the next open.
  */
 export function VaultSettingsOverwritingSection({
-  config,
+  settings,
   onChange,
   plaintext,
 }: VaultSettingsOverwritingSectionProps) {
@@ -28,22 +28,22 @@ export function VaultSettingsOverwritingSection({
   const lineClass = "text-xs leading-relaxed text-on-surface-variant";
   return (
     <SettingsFormGrid>
-      <p className={lineClass}>{t("modal.settings.field.overwrite.intro")}</p>
+      <p className={lineClass}>{t("modal.vault_settings.field.overwrite.intro")}</p>
       <DeleteModeOptions
-        value={config.overwrite}
+        value={settings.overwrite}
         onChange={(overwrite) => onChange({ overwrite })}
         describes="setting"
-        name={{ label: t("modal.settings.section.overwriting") }}
+        name={{ label: t("modal.vault_settings.section.overwriting") }}
       />
       {plaintext ? (
-        <p className={lineClass}>{t("modal.settings.field.overwrite.plain_note")}</p>
+        <p className={lineClass}>{t("modal.vault_settings.field.overwrite.plain_note")}</p>
       ) : null}
-      <p className={lineClass}>{t("modal.settings.field.overwrite.note")}</p>
+      <p className={lineClass}>{t("modal.vault_settings.field.overwrite.note")}</p>
       <SwitchRow
-        checked={config.hide_sizes}
+        checked={settings.hide_sizes}
         onChange={(hide_sizes) => onChange({ hide_sizes })}
-        label={t("modal.settings.field.hide_sizes.title")}
-        hint={t("modal.settings.field.hide_sizes.description")}
+        label={t("modal.vault_settings.field.hide_sizes.title")}
+        hint={t("modal.vault_settings.field.hide_sizes.description")}
       />
     </SettingsFormGrid>
   );

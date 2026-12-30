@@ -47,8 +47,8 @@ pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
         if !switched && old.vaults == vaults && old.tree == tree && old.lost.is_none() {
             return false;
         }
-        crate::config::tolerant::clear_logged();
-        crate::config::file_notices::clear_suppressions();
+        crate::settings::tolerant::clear_logged();
+        crate::settings::file_notices::clear_suppressions();
         crate::runtime_state::clear_logged();
     }
     *in_use = Some(InUse {
@@ -166,12 +166,12 @@ mod tests {
         name: &str,
     ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let (tmp, root) = data_folder_with(&[]);
-        let config = toml::from_str(&format!(
+        let settings = toml::from_str(&format!(
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n\
              [storage]\nmode = \"encrypted\"\n"
         ))
         .unwrap();
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         open_vault(&root, id, b"pass-word-ok").unwrap();
         let vault_dir = root.vault_dir(id).unwrap();
         (tmp, root.root().to_path_buf(), vault_dir)

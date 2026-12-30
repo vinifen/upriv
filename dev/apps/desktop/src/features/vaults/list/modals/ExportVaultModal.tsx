@@ -13,7 +13,7 @@ import {
   SwitchRow,
   Toast,
 } from "@/components/ui";
-import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import {
   PolicyRadioOption,
@@ -47,7 +47,7 @@ import {
   type VaultExportRequest,
   type VaultExportRun,
   type VaultListItem,
-  type VaultSettingsConfig,
+  type VaultSettings,
   type WindowFailure,
 } from "@upriv/shared";
 import { usePasswordWeakness, useSecondPress } from "@upriv/shared/react";
@@ -226,7 +226,7 @@ export function ExportVaultModal({
   const plainPasswordRef = useRef<HTMLInputElement>(null);
   const passwordRefs = { seven_zip: sevenZipPasswordRef, plain_zip: plainPasswordRef };
   const [chosenFormat, setChosenFormat] = useState<VaultExportFormat>(DEFAULT_VAULT_EXPORT_FORMAT);
-  const [sevenZip, setSevenZip] = useState<VaultSettingsConfig["seven_zip"]>(DEFAULT_SEVEN_ZIP);
+  const [sevenZip, setSevenZip] = useState<VaultSettings["seven_zip"]>(DEFAULT_SEVEN_ZIP);
   const [passwords, setPasswords] = useState(NO_PASSWORDS);
   const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
@@ -739,7 +739,7 @@ export function ExportVaultModal({
                     held={archiveFields.choice === "none"}
                   >
                     <VaultSettingsSevenZipSection
-                      config={sevenZip}
+                      settings={sevenZip}
                       disabled={exporting}
                       unencrypted={sevenZipUnencrypted}
                       onChange={(patch) => setSevenZip((current) => ({ ...current, ...patch }))}

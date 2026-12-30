@@ -1,6 +1,6 @@
 import { Icon } from "@/components/icons";
 import { Button, DropdownPanel, MenuPanelGroup, MenuPanelOption } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import {
   SORT_DIRECTION_ICON,

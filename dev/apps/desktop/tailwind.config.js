@@ -40,7 +40,6 @@ export default {
           keys: themeColor("--vault-status-keys"),
           erase: themeColor("--vault-status-erase"),
           open: themeColor("--vault-status-open"),
-          closed: themeColor("--vault-status-closed"),
           recovery: themeColor("--vault-status-recovery"),
         },
       },

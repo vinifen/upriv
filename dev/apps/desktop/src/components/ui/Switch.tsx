@@ -44,8 +44,8 @@ export function Switch({
       <span
         aria-hidden
         className={[
-          "pointer-events-none inline-block h-5 w-5 rounded-full bg-on-primary shadow-sm transition-transform",
-          checked ? "translate-x-5" : "translate-x-0.5",
+          "pointer-events-none inline-block h-5 w-5 rounded-full shadow-sm transition",
+          checked ? "translate-x-5 bg-on-primary" : "translate-x-0.5 bg-on-surface-variant",
         ].join(" ")}
       />
     </button>

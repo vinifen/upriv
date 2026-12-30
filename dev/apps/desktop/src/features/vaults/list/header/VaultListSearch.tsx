@@ -88,7 +88,7 @@ export function VaultListSearch({ value, onChange }: VaultListSearchProps) {
         {showHint ? (
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm leading-10 text-on-surface-variant/70"
+            className="pointer-events-none absolute inset-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm leading-10 text-on-surface-variant"
           >
             {placeholder}
           </span>

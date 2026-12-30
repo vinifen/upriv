@@ -43,7 +43,7 @@ export function MarkdownViewToggle({ mode, onChange }: MarkdownViewToggleProps) 
             "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
             side.mode === mode
               ? "bg-surface-container-highest text-on-surface"
-              : "text-on-surface-variant/60",
+              : "text-on-surface-variant",
           ].join(" ")}
         >
           <Icon name={side.icon} size={14} />

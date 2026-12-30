@@ -12,9 +12,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::disk;
-use crate::config::tolerant::{FileKind, Version};
 use crate::error::Result;
 use crate::renames::{refused, Renames};
+use crate::settings::tolerant::{FileKind, Version};
 
 pub(super) const MARKER_NAME: &str = ".upriv-plain";
 const MARKER_FORMAT_VERSION: u32 = 1;
@@ -98,7 +98,7 @@ pub(super) fn read(folder: &Path) -> io::Result<Option<Marker>> {
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<MarkerTooNew>())
         {
-            crate::config::too_new::log_met(
+            crate::settings::too_new::log_met(
                 FileKind::Marker,
                 Some(&folder.join(MARKER_NAME)),
                 newer.0,

@@ -254,18 +254,20 @@ pub(crate) fn record_commit(
 ) {
     let recorded = match record {
         CommitRecord::Hash => super::persistence::record_store_hash(vault_dir, vault_id, tree),
-        CommitRecord::Rewritten => crate::config::load_vault_config(vault_dir).and_then(|config| {
-            let hash =
-                crate::store::content_hash_hex(vault_dir.join(crate::paths::STORE_DIR_NAME))?;
-            super::persistence::record_store_rewritten(
-                vault_dir,
-                vault_id,
-                &config.vault.display_name,
-                &hash,
-                tree,
-                None,
-            )
-        }),
+        CommitRecord::Rewritten => {
+            crate::settings::load_vault_settings(vault_dir).and_then(|settings| {
+                let hash =
+                    crate::store::content_hash_hex(vault_dir.join(crate::paths::STORE_DIR_NAME))?;
+                super::persistence::record_store_rewritten(
+                    vault_dir,
+                    vault_id,
+                    &settings.vault.display_name,
+                    &hash,
+                    tree,
+                    None,
+                )
+            })
+        }
     };
     if recorded.is_err() {
         // Fixed fields only: an error's text can hold a folder path.

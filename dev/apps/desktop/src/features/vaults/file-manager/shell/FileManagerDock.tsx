@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
 import { Collapse, IconButton } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import {
   DOCK_COLLAPSE_MS,

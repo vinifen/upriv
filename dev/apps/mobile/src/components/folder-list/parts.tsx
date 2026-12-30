@@ -66,7 +66,10 @@ export function PlaceMark({ place }: { place: number | null }) {
     >
       <Text
         accessibilityLabel={t("folder_list.position", { number: place })}
-        style={[styles.placeText, { color: place === 1 ? colors.accent : colors.onSurfaceVariant }]}
+        style={[
+          styles.placeText,
+          { color: place === 1 ? colors.onSurface : colors.onSurfaceVariant },
+        ]}
       >
         {place}
       </Text>
@@ -93,7 +96,7 @@ function badgeColors(kind: BadgeKind, colors: ThemeColors) {
         color: colors.vaultStatusOpen,
       };
     case "unsaved":
-      return { backgroundColor: colorAlpha(colors.accent, 0.18), color: colors.accent };
+      return { backgroundColor: colorAlpha(colors.accent, 0.18), color: colors.onSurface };
     case "removing":
       return { backgroundColor: colors.surfaceContainerHighest, color: colors.onSurfaceVariant };
     case "deleting":

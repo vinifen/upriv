@@ -8,7 +8,7 @@ export type {
   DataFolderPlainKeptReason,
   DataFolderPlainKeptWarning,
   DataFolderSearchResult,
-  DataFolderBootstrapPrefs,
+  InitialAppSettings,
   DataFolderResolveResult,
   DataFolderResolveSource,
   DataFolderReturned,

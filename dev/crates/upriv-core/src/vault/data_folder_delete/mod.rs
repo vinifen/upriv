@@ -51,10 +51,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::config::app_settings::{read_settings_readonly, DeviceRegistry};
-use crate::config::tolerant::read_toml_readonly;
-use crate::config::vault_config::load_vault_config_readonly;
-use crate::config::{vault_config_path, vault_groups_path, AppSettings, VaultGroupsFile};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{DataFolderDeleteRefusal, Result, UprivError};
 use crate::folder_list::backup_dirs::remove_empty_backup_folders;
@@ -72,6 +68,10 @@ use crate::paths::opened::forget_opened_choice;
 use crate::paths::{app_home_dir, DataFolder, DATA_FOLDER_README, STORE_DIR_NAME};
 use crate::runtime_state::{load_runtime_state_readonly, release_recorded_mount};
 use crate::session::{record_unlock_success, with_vault_dir_lock, DataFolderJob, Job, JobKind};
+use crate::settings::app_settings::{read_app_settings_readonly, DeviceRegistry};
+use crate::settings::tolerant::read_toml_readonly;
+use crate::settings::vault_settings::load_vault_settings_readonly;
+use crate::settings::{vault_groups_path, vault_settings_path, AppSettings, VaultGroupsFile};
 
 use super::backup::{
     data_folder_zips, has_written_outside_backups, outside_zips_for_data_folder_delete,
@@ -118,7 +118,7 @@ pub struct DataFolderDeleteProbe {
     pub too_new: bool,
     /// Plain-text folders the delete cannot wipe.
     pub plain_kept: Vec<PlainKeptWarning>,
-    /// This data folder's `[devices]` registry from `settings.toml`, so the
+    /// This data folder's `[devices]` registry from `app_settings.toml`, so the
     /// window labels devices of `plain_kept` accurately even for another data
     /// folder or at the Gate.
     pub devices: DeviceRegistry,
@@ -156,7 +156,7 @@ fn real_vault_dirs(vaults_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(dirs)
 }
 
-/// True when any of the vault's own files (other than `config.toml`, checked
+/// True when any of the vault's own files (other than `vault_settings.toml`, checked
 /// separately) was written by a newer Upriv. Strictly read-only.
 fn vault_store_or_backups_too_new(vault_dir: &Path) -> bool {
     if matches!(
@@ -249,8 +249,8 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
     };
 
     let mut too_new = false;
-    let settings = match read_settings_readonly(root.root()) {
-        Ok(settings) => settings,
+    let app_settings = match read_app_settings_readonly(root.root()) {
+        Ok(app_settings) => app_settings,
         Err(UprivError::FileTooNew { .. }) => {
             too_new = true;
             None
@@ -278,8 +278,8 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
     let mut plain_vaults = Vec::with_capacity(dirs.len());
 
     for (folder_name, vault_dir) in &dirs {
-        let config = match load_vault_config_readonly(vault_dir) {
-            Ok(config) => config,
+        let settings = match load_vault_settings_readonly(vault_dir) {
+            Ok(settings) => settings,
             Err(UprivError::FileTooNew { .. }) => {
                 too_new = true;
                 None
@@ -292,7 +292,7 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
         if has_written_outside_backups(vault_dir) {
             has_outside_backups = true;
         }
-        let display_name = config
+        let display_name = settings
             .as_ref()
             .map(|c| c.vault.display_name.clone())
             .filter(|name| !name.is_empty())
@@ -300,7 +300,7 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
         plain_vaults.push(PlainVaultInfo {
             id: folder_name.clone(),
             display_name,
-            config,
+            settings,
         });
     }
 
@@ -308,7 +308,7 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
         &root,
         &plain_vaults,
         state.as_ref(),
-        settings.as_ref(),
+        app_settings.as_ref(),
     );
 
     Ok(DataFolderDeleteProbe {
@@ -322,12 +322,12 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
         has_outside_backups,
         too_new,
         plain_kept: plain_plan.kept,
-        devices: settings.map(|s| s.devices).unwrap_or_default(),
+        devices: app_settings.map(|s| s.devices).unwrap_or_default(),
     })
 }
 
 /// Read-only list of this device's SAF backup tree URIs recorded in the target
-/// data folder's `settings.toml` and vault `config.toml` files. Used on Android
+/// data folder's `app_settings.toml` and vault `vault_settings.toml` files. Used on Android
 /// to mount outside backup trees before deleting a non-active data folder with
 /// `outside_backups = true`.
 pub fn data_folder_backup_trees(row: Option<u32>) -> Result<Vec<String>> {
@@ -343,12 +343,12 @@ pub fn data_folder_backup_trees(row: Option<u32>) -> Result<Vec<String>> {
             }
         }
     };
-    if let Ok(Some(settings)) = read_settings_readonly(root.root()) {
-        take(settings.backups.devices.rows_here(device));
+    if let Ok(Some(app_settings)) = read_app_settings_readonly(root.root()) {
+        take(app_settings.backups.devices.rows_here(device));
     }
     for (_, vault_dir) in real_vault_dirs(&root.vaults_dir()).unwrap_or_default() {
-        if let Ok(Some(config)) = load_vault_config_readonly(&vault_dir) {
-            take(config.backup.devices.rows_here(device));
+        if let Ok(Some(settings)) = load_vault_settings_readonly(&vault_dir) {
+            take(settings.backup.devices.rows_here(device));
         }
     }
     Ok(trees.into_iter().collect())
@@ -436,7 +436,7 @@ fn delete_as(
     });
     let effective_mode = effective_mark.overwrite;
 
-    let settings = read_settings_readonly(root.root()).ok().flatten();
+    let app_settings = read_app_settings_readonly(root.root()).ok().flatten();
     let state = load_runtime_state_readonly(&root).ok().flatten();
     let dirs = real_vault_dirs(&root.vaults_dir())?;
 
@@ -448,8 +448,8 @@ fn delete_as(
 
     for (folder_name, vault_dir) in dirs {
         let mut is_newer = false;
-        let config = match load_vault_config_readonly(&vault_dir) {
-            Ok(config) => config,
+        let settings = match load_vault_settings_readonly(&vault_dir) {
+            Ok(settings) => settings,
             Err(UprivError::FileTooNew { .. }) => {
                 is_newer = true;
                 None
@@ -459,12 +459,12 @@ fn delete_as(
         if vault_store_or_backups_too_new(&vault_dir) {
             is_newer = true;
         }
-        let display_name = config
+        let display_name = settings
             .as_ref()
             .map(|c| c.vault.display_name.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| folder_name.clone());
-        let vault_deleting = config.as_ref().and_then(|c| c.deleting);
+        let vault_deleting = settings.as_ref().and_then(|c| c.deleting);
         let vault_deleting_outside =
             vault_deleting.is_some_and(|deleting| deleting.outside_backups);
         // The identity the data folder's mark recorded, else the one the
@@ -489,7 +489,7 @@ fn delete_as(
         plain_vaults.push(PlainVaultInfo {
             id: folder_name.clone(),
             display_name: display_name.clone(),
-            config,
+            settings,
         });
         vault_plans.push(VaultDeletePlan {
             id: folder_name,
@@ -503,12 +503,12 @@ fn delete_as(
         });
     }
 
-    let unlocked_containers = row_unlocked_containers(&root, settings.as_ref(), &plain_vaults);
+    let unlocked_containers = row_unlocked_containers(&root, app_settings.as_ref(), &plain_vaults);
     let plain_plan = inspect_plain_for_data_folder_delete(
         &root,
         &plain_vaults,
         state.as_ref(),
-        settings.as_ref(),
+        app_settings.as_ref(),
     );
 
     // Acquire every vault's cross-process runtime lock before the mark.
@@ -649,7 +649,7 @@ fn delete_as(
     eraser.passes(effective_mode == DeleteMode::All, |eraser| {
         // 1. Each vault folder in order.
         for vault in &vault_plans {
-            let config = vault_config_path(&vault.dir);
+            let settings = vault_settings_path(&vault.dir);
             erase_vault_files(
                 eraser,
                 &vault.dir,
@@ -659,7 +659,7 @@ fn delete_as(
                 &vault.outside,
                 &mut kept_outside_dirs,
             )?;
-            eraser.file(&config, Reach::Whole, effective_mode)?;
+            eraser.file(&settings, Reach::Whole, effective_mode)?;
             // A vault whose backups are left keeps its folder, so a Continue
             // makes its plan again and erases them.
             if !vault.backups.left_in(eraser) {
@@ -873,15 +873,16 @@ fn forget_in_list(target: &DataFolderTarget) {
 /// vault's.
 fn row_unlocked_containers(
     root: &DataFolder,
-    settings: Option<&AppSettings>,
+    app_settings: Option<&AppSettings>,
     vaults: &[PlainVaultInfo],
 ) -> Vec<PathBuf> {
     let device = this_device();
-    let app = settings.map(|settings| settings.unlocked_folders.devices.rows_here(device));
+    let app =
+        app_settings.map(|app_settings| app_settings.unlocked_folders.devices.rows_here(device));
     let own = vaults
         .iter()
-        .filter_map(|vault| vault.config.as_ref())
-        .map(|config| config.unlocked_folder.devices.rows_here(device));
+        .filter_map(|vault| vault.settings.as_ref())
+        .map(|settings| settings.unlocked_folder.devices.rows_here(device));
     app.into_iter()
         .chain(own)
         .flatten()
@@ -899,8 +900,8 @@ mod tests {
     use crate::folder_list::DeviceGroup;
     use crate::paths::{
         content_of, initialize_data_folder, open_or_initialize_data_folder, resolve_data_folder,
-        DataFolderContent, EnvGuard, ResolveDataFolder, ResolveDataFolderOptions,
-        DATA_FOLDER_SETTINGS_REL, ENV_LOCK,
+        DataFolderContent, EnvGuard, ResolveDataFolder, ResolveDataFolderOptions, APP_SETTINGS_REL,
+        ENV_LOCK,
     };
     use crate::test_support::{exact_tempdir, test_job_id, FAST_KDF};
     use crate::vault::lost_sessions::{data_folder_entered, forget_data_folder_in_use};
@@ -977,12 +978,12 @@ mod tests {
     }
 
     fn make_vault(root: &DataFolder, id: &str, name: &str, hidden: bool) {
-        let config = toml::from_str(&format!(
+        let settings = toml::from_str(&format!(
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\nhidden = {hidden}\n\
              [storage]\nmode = \"encrypted\"\n"
         ))
         .unwrap();
-        create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        create_vault(root, settings, b"pass-word-ok", FAST_KDF).unwrap();
     }
 
     #[test]
@@ -1020,7 +1021,7 @@ mod tests {
         );
         assert!(matches!(result, Err(UprivError::DataFolderDeleteChanged)));
         assert!(!mark_path(&upriv).exists());
-        assert!(home.path().join(DATA_FOLDER_SETTINGS_REL).exists());
+        assert!(home.path().join(APP_SETTINGS_REL).exists());
     }
 
     #[test]
@@ -1113,7 +1114,7 @@ mod tests {
             .join("store/header/vault.header");
         std::fs::write(header, br#"{"format_version":99}"#).unwrap();
         assert!(data_folder_delete_probe(None).unwrap().too_new);
-        assert!(crate::config::too_new::too_new_files(Some(root.root()), None).is_empty());
+        assert!(crate::settings::too_new::too_new_files(Some(root.root()), None).is_empty());
     }
 
     #[test]
@@ -1122,10 +1123,10 @@ mod tests {
         let root = initialize_data_folder(home.path()).unwrap();
         make_vault(&root, "notes", "Notes", false);
         let dir = root.vault_dir("notes").unwrap();
-        let mut config = crate::config::load_vault_config(&dir).unwrap();
+        let mut settings = crate::settings::load_vault_settings(&dir).unwrap();
         let outside = tempfile::tempdir().unwrap();
-        crate::test_support::unlocked_rows(&mut config, &[outside.path()]);
-        crate::config::save_vault_config(&dir, &config).unwrap();
+        crate::test_support::unlocked_rows(&mut settings, &[outside.path()]);
+        crate::settings::save_vault_settings(&dir, &settings).unwrap();
         let container = outside.path().join(UNLOCKED_CONTAINER);
         crate::folder_list::unlocked::ensure_container(&container).unwrap();
         let folder = container.join("Notes");
@@ -1298,9 +1299,9 @@ mod tests {
         save_row_below_default(home.path(), &gone);
         make_vault(&root, "notes", "Notes", false);
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
-        crate::test_support::unlocked_rows(&mut config, &[&drive]);
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
+        crate::test_support::unlocked_rows(&mut settings, &[&drive]);
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         crate::folder_list::unlocked::ensure_container(&drive.join(UNLOCKED_CONTAINER)).unwrap();
 
         delete_confirmed(Some(1), DeleteMode::None, false, false, &test_job_id()).unwrap();
@@ -1322,7 +1323,11 @@ mod tests {
             let outside_keep = tempfile::tempdir().unwrap();
             let outside_file = outside_keep.path().join("keep.txt");
             std::fs::write(&outside_file, b"keep-me").unwrap();
-            std::fs::write(other.root().join(".upriv/settings.toml.corrupt.1"), b"bad").unwrap();
+            std::fs::write(
+                other.root().join(".upriv/app_settings.toml.corrupt.1"),
+                b"bad",
+            )
+            .unwrap();
             std::fs::write(other.logs_dir().join("current-1.log"), b"log-line").unwrap();
             std::fs::write(other.vaults_dir().join("stray.txt"), b"stray").unwrap();
             #[cfg(unix)]
@@ -1400,7 +1405,7 @@ mod tests {
         let applied = apply_data_folder(&DataFolderApply {
             changes: Default::default(),
             open: None,
-            bootstrap: Default::default(),
+            initial_settings: Default::default(),
         });
         assert!(matches!(applied, Err(UprivError::DataFolderDeleting(_))));
 
@@ -1499,20 +1504,16 @@ mod tests {
         make_vault(&target, "newer", "Newer Vault", false);
         make_vault(&target, "broken", "Broken Vault", false);
 
-        // Make `settings.toml` and `newer/config.toml` look written by a newer Upriv.
+        // Make `app_settings.toml` and `newer/vault_settings.toml` look written by a newer Upriv.
+        std::fs::write(target.root().join(APP_SETTINGS_REL), "format_version = 9\n").unwrap();
         std::fs::write(
-            target.root().join(DATA_FOLDER_SETTINGS_REL),
+            vault_settings_path(target.vault_dir("newer").unwrap()),
             "format_version = 9\n",
         )
         .unwrap();
+        // Damage `broken/vault_settings.toml` and remove its header.
         std::fs::write(
-            vault_config_path(target.vault_dir("newer").unwrap()),
-            "format_version = 9\n",
-        )
-        .unwrap();
-        // Damage `broken/config.toml` and remove its header.
-        std::fs::write(
-            vault_config_path(target.vault_dir("broken").unwrap()),
+            vault_settings_path(target.vault_dir("broken").unwrap()),
             "not valid toml [[[",
         )
         .unwrap();
@@ -1525,7 +1526,7 @@ mod tests {
         assert!(probe.too_new);
         assert_eq!(probe.vaults, 2);
         assert_eq!(
-            std::fs::read_to_string(vault_config_path(target.vault_dir("broken").unwrap()))
+            std::fs::read_to_string(vault_settings_path(target.vault_dir("broken").unwrap()))
                 .unwrap(),
             "not valid toml [[["
         );
@@ -1642,7 +1643,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn all_mode_cut_after_first_pass_overwrites_every_vault_header_and_config() {
+    fn all_mode_cut_after_first_pass_overwrites_every_vault_header_and_settings() {
         let home = TestHome::new();
         let target_dir = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(target_dir.path()).unwrap();
@@ -1657,7 +1658,7 @@ mod tests {
         assert!(err.is_err(), "cut after first pass stops before pass 2");
         assert!(mark_path(&target.root().join(".upriv")).exists());
 
-        // Every vault's header and config.toml had their bytes overwritten in pass 1.
+        // Every vault's header and vault_settings.toml had their bytes overwritten in pass 1.
         for id in ["first", "second"] {
             let vdir = target.vault_dir(id).unwrap();
             let header = std::fs::read(vdir.join("store/header/vault.header")).unwrap();
@@ -1665,10 +1666,10 @@ mod tests {
                 header.iter().all(|&b| b == 0),
                 "{id} header must be zeroed after pass 1"
             );
-            let cfg = std::fs::read(vault_config_path(&vdir)).unwrap();
+            let settings = std::fs::read(vault_settings_path(&vdir)).unwrap();
             assert!(
-                cfg.iter().all(|&b| b == 0),
-                "{id} config.toml must be zeroed after pass 1"
+                settings.iter().all(|&b| b == 0),
+                "{id} vault_settings.toml must be zeroed after pass 1"
             );
         }
 
@@ -1748,9 +1749,9 @@ mod tests {
     /// The vault `id` with one backup, in the first of `rows` or, with none,
     /// beside the data folder. Answers the zip's path.
     fn make_vault_backed_up(root: &DataFolder, id: &str, rows: &[&Path]) -> PathBuf {
-        let mut config = crate::test_support::quiet_config(id, id);
-        crate::test_support::backup_rows(&mut config, rows);
-        create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = crate::test_support::quiet_settings(id, id);
+        crate::test_support::backup_rows(&mut settings, rows);
+        create_vault(root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let saved = crate::vault::save_backup_now(root, id, &test_job_id()).unwrap();
         saved.entry.path
     }

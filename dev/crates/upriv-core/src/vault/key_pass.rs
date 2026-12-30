@@ -618,7 +618,7 @@ mod tests {
     use super::*;
     use crate::store::{open_store, read_prefix, VaultHeader, KEY_COPY_LEN};
     use crate::test_support::{
-        data_folder_with, patterned, quiet_config, test_job_id, FAST_KDF, OTHER_KDF,
+        data_folder_with, patterned, quiet_settings, test_job_id, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::{
         change_vault_password, close_vault, create_vault, fs_delete, fs_read_file,
@@ -630,7 +630,7 @@ mod tests {
 
     fn notes() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -923,9 +923,9 @@ mod tests {
     /// empty one.
     fn shown_sizes() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = quiet_config("notes", "Notes");
-        config.security.hide_sizes = false;
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.security.hide_sizes = false;
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         for (path, body) in files() {
             fs_write_file(&root, "notes", path, &body).unwrap();
@@ -945,9 +945,9 @@ mod tests {
     /// Turn the vault's Hide file sizes `on` or off, for its next open.
     fn hide_sizes(root: &DataFolder, on: bool) {
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
-        config.security.hide_sizes = on;
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
+        settings.security.hide_sizes = on;
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
     }
 
     /// How a file's blob ends, as the sealed index on disk names it.

@@ -4,7 +4,7 @@ import type { VaultTooNew } from "../too-new/types";
 /**
  * What `vault_list` says of a vault beside closed: open, closing, in
  * recovery (a pending password change included), being deleted (a delete
- * started, and `config.toml` holds `[deleting]`, or a create or store copy
+ * started, and `vault_settings.toml` holds `[deleting]`, or a create or store copy
  * never finished it and the launch sweep removes it), creating (a create or
  * a store copy still makes it), or importing (an import fills it: one that
  * made it, from its unlock on, or one into the vault as it is). Either of the
@@ -16,7 +16,7 @@ export type VaultSession = "open" | "closing" | "recovery" | "deleting" | "creat
 export type PasswordChangeState = "none" | "pending" | "unfinished";
 
 /**
- * Storage mode from `config.toml` → `[storage] mode`.
+ * Storage mode from `vault_settings.toml` → `[storage] mode`.
  *
  * - `encrypted` — default. Rest = `store/`. While open: decrypt in RAM
  *   (FUSE/WinFsp on desktop; in-app file manager on mobile).
@@ -399,7 +399,7 @@ export function listHasLiveVaultSession(
 
 /**
  * A delete that is not running: the row is `deleting` from `[deleting]` in
- * its `config.toml`, and no delete of it runs here or in core. Continue goes
+ * its `vault_settings.toml`, and no delete of it runs here or in core. Continue goes
  * on with it.
  */
 export function isVaultDeleteUnfinished(

@@ -1,4 +1,4 @@
-//! A session preference only promotes a member of the current saved order.
+//! A pick for this run only promotes a member of the current saved order.
 //! Keep the saved order intact for fallback and for every settings writer.
 use super::{Choice, DeviceGroup, DeviceGroups, FixedChoice, ListKind};
 use crate::device::this_device;
@@ -19,27 +19,27 @@ pub enum Member {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Preference {
+pub struct Pick {
     pub choice: Member,
     pub order: Vec<Member>,
     pub path: Option<String>,
 }
 
 type Key = (PathBuf, ListKind, Option<String>);
-static PICKS: LazyLock<Mutex<HashMap<Key, Preference>>> = LazyLock::new(Default::default);
+static PICKS: LazyLock<Mutex<HashMap<Key, Pick>>> = LazyLock::new(Default::default);
 
-fn picks() -> MutexGuard<'static, HashMap<Key, Preference>> {
+fn picks() -> MutexGuard<'static, HashMap<Key, Pick>> {
     PICKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The pick of one list for this run. A row picked before its save is known by
 /// the path the save gives it.
-pub fn preference(
+pub fn list_pick(
     root: &Path,
     kind: ListKind,
     vault: Option<&str>,
-    set: Option<Preference>,
-) -> Option<Preference> {
+    set: Option<Pick>,
+) -> Option<Pick> {
     let key = (root.to_owned(), kind, vault.map(str::to_owned));
     let mut picks = picks();
     if let Some(mut pick) = set {
@@ -78,7 +78,7 @@ pub(crate) fn prioritize<F: FixedChoice>(
     vault: Option<&str>,
     groups: &mut DeviceGroups<F>,
 ) {
-    let Some(pick) = preference(root, F::LIST, vault, None) else {
+    let Some(pick) = list_pick(root, F::LIST, vault, None) else {
         return;
     };
     let device = this_device();
@@ -116,8 +116,8 @@ mod tests {
     const INHERIT: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Inherit);
     const DEFAULT_PATH: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::DefaultPath);
 
-    fn pick(choice: Member, order: &[Member], path: Option<&str>) -> Option<Preference> {
-        Some(Preference {
+    fn pick(choice: Member, order: &[Member], path: Option<&str>) -> Option<Pick> {
+        Some(Pick {
             choice,
             order: order.to_vec(),
             path: path.map(str::to_owned),
@@ -133,7 +133,7 @@ mod tests {
             fixed(VaultBackupChoice::DefaultPath),
         ];
         let set = pick(order[1].clone(), &order, None);
-        preference(root, ListKind::Backup, Some("notes"), set);
+        list_pick(root, ListKind::Backup, Some("notes"), set);
         let mut groups = DeviceGroups::<VaultBackupChoice>::default();
         prioritize(root, Some("notes"), &mut groups);
         assert_eq!(groups.order_here(this_device()), [DEFAULT_PATH, INHERIT]);
@@ -165,7 +165,7 @@ mod tests {
             let mut groups = DeviceGroups::default();
             groups.set_here(group.clone());
             let set = pick(Member::Row(1), &order, Some(typed));
-            preference(root, ListKind::Backup, Some("notes"), set);
+            list_pick(root, ListKind::Backup, Some("notes"), set);
             prioritize(root, Some("notes"), &mut groups);
             assert_eq!(groups.order_here(this_device())[0], Choice::Row(1));
         }

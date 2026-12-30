@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use crate::error::UprivError;
 
 /// `reason` is `disk_full`, `permission`, or `other`. `kind` names the error
-/// (`io`, `store`, `config`, `path`, `archive`, `other`). `os` is the raw code
+/// (`io`, `store`, `settings`, `path`, `archive`, `other`). `os` is the raw code
 /// when one exists.
 pub(crate) struct WriteFailureClass {
     pub reason: &'static str,
@@ -18,7 +18,7 @@ pub(crate) fn classify_write_failure(error: &UprivError) -> WriteFailureClass {
     let kind = match error {
         UprivError::Io(_) => "io",
         UprivError::VaultStoreInvalid { .. } | UprivError::VaultIndexUnreadable { .. } => "store",
-        UprivError::VaultConfigInvalid { .. } => "config",
+        UprivError::VaultSettingsInvalid { .. } => "settings",
         UprivError::VaultPathNotFound(_) => "path",
         UprivError::ImportArchiveInvalid { .. } => "archive",
         _ => "other",

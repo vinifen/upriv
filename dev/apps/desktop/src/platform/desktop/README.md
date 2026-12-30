@@ -4,17 +4,17 @@ Real `AppServices` implementations that call `upriv-daemon` via `desktopInvokeRa
 
 ## Live adapters
 
-| Service       | Desktop                                                    |
-| ------------- | ---------------------------------------------------------- |
-| `dataFolder`  | `data_folder_*` RPCs + `pick_directory`                    |
-| `appSettings` | `app_settings_get` / `app_settings_save`                   |
-| `logs`        | `log_list` / `log_get` / `log_delete`                      |
-| `vault`       | list / create / import / config / rename / delete / export |
-| `lifecycle`   | `vault_open` / `vault_close`                               |
-| `vaultGroups` | group list / create / update / delete / reorder            |
-| `filesystem`  | `vault_fs_*` (in-app file manager)                         |
-| `backups`     | `backup_*` (ciphertext `backups/<stamp>-<id>.zip`)         |
-| `createVault` | `pick_file` + `vault_import_probe`                         |
+| Service       | Desktop                                                      |
+| ------------- | ------------------------------------------------------------ |
+| `dataFolder`  | `data_folder_*` RPCs + `pick_directory`                      |
+| `appSettings` | `app_settings_get` / `app_settings_save`                     |
+| `logs`        | `log_list` / `log_get` / `log_delete`                        |
+| `vault`       | list / create / import / settings / rename / delete / export |
+| `lifecycle`   | `vault_open` / `vault_close`                                 |
+| `vaultGroups` | group list / create / update / delete / reorder              |
+| `filesystem`  | `vault_fs_*` (in-app file manager)                           |
+| `backups`     | `backup_*` (ciphertext `backups/<stamp>-<id>.zip`)           |
+| `createVault` | `pick_file` + `vault_import_probe`                           |
 
 `createServices()` always returns `createDesktopServices()`. Vault calls need the Electron preload.
 

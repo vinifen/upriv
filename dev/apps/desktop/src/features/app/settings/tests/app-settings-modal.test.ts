@@ -1,0 +1,288 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  OTHER_THEMES,
+  catalogTranslator,
+  createDefaultAppSettings,
+  loadLocale,
+  type ListsSaved,
+} from "@upriv/shared";
+import { AppSettingsModal } from "../AppSettingsModal";
+
+const replaceSettings = vi.fn<() => Promise<ListsSaved>>();
+const settings = createDefaultAppSettings();
+const session = vi.fn(async (_list: string, _vault: string | null, pick?: unknown) => pick ?? null);
+const folders = { session, status: async () => ({ state: "ok", details: null }) };
+const context = {
+  settings,
+  replaceSettings: () => replaceSettings(),
+  showHiddenVaultsSession: false,
+  setShowHiddenVaultsSession: vi.fn(),
+  settingsOnDisk: true,
+  reportDataFolderIntegrityFailure: vi.fn(async () => undefined),
+  getSettingsSnapshot: () => settings,
+};
+
+vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("../AppSettingsContext", () => ({ useAppSettingsContext: () => context }));
+vi.mock("@/platform/services", () => {
+  const dataFolder = {
+    resolve: async () => ({ status: "found", rootPath: "/data/Upriv/.upriv" }),
+    status: async () => ({ state: "ok", content: "valid", details: null }),
+  };
+  const device = { info: async () => ({ id: "a".repeat(32), system: "linux" }) };
+  const tooNew: never[] = [];
+  return {
+    useDataFolderService: () => dataFolder,
+    useDeviceService: () => device,
+    useFolderListService: () => folders,
+    useTooNew: () => tooNew,
+  };
+});
+
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const lockSwitch = () =>
+  screen.getByRole("switch", { name: "modal.app_settings.field.lifecycle_confirm_lock" });
+
+/** Open the window, turn a switch, and confirm Save; the save answers when the test says. */
+async function save() {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  replaceSettings.mockReturnValueOnce(
+    new Promise((done, fail) => {
+      resolve = () => done({ unchangedVaults: [], keptFolders: [] });
+      reject = fail;
+    }),
+  );
+  const props = { open: true, onClose: vi.fn(), onNotice: vi.fn() };
+  const view = render(createElement(AppSettingsModal, props));
+  await act(async () => undefined);
+  press("modal.app_settings.section.general");
+  const before = lockSwitch().getAttribute("aria-checked");
+  fireEvent.click(lockSwitch());
+  press("modal.vault_settings.save");
+  press("modal.vault_settings.save_confirm_action");
+  await waitFor(() => expect(replaceSettings).toHaveBeenCalledOnce());
+  return {
+    ...props,
+    before,
+    hide: () => view.rerender(createElement(AppSettingsModal, { ...props, open: false })),
+    resolve: () => act(async () => resolve()),
+    reject: () => act(async () => reject(new Error("no"))),
+  };
+}
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+});
+beforeEach(() => replaceSettings.mockReset());
+afterEach(cleanup);
+
+describe("AppSettingsModal", () => {
+  it("remembers the dropdown theme when switching between the five radios", async () => {
+    const modal = (open: boolean) =>
+      createElement(AppSettingsModal, { open, onClose: vi.fn(), onNotice: vi.fn() });
+    const { rerender } = render(modal(true));
+    await act(async () => undefined);
+    press("modal.app_settings.section.themes");
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    const other = screen.getByRole("radio", { name: /option.theme.other/ });
+    const picker = screen.getByRole<HTMLButtonElement>("combobox", { name: /option.theme.other/ });
+    expect(picker.disabled).toBe(true);
+    fireEvent.click(other);
+    expect(picker.disabled).toBe(false);
+    // Give the dropdown a visible anchor in jsdom.
+    picker.getBoundingClientRect = () => new DOMRect(100, 100, 260, 40);
+    fireEvent.click(picker);
+    expect(await screen.findAllByRole("option")).toHaveLength(OTHER_THEMES.length);
+    fireEvent.click(screen.getByRole("option", { name: /option.theme.sand/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /option.theme.black/ }));
+    expect(picker.disabled).toBe(true);
+    fireEvent.click(other);
+    expect(picker.textContent).toContain("option.theme.sand");
+
+    fireEvent.click(screen.getByRole("radio", { name: /option.theme.black/ }));
+    rerender(modal(false));
+    rerender(modal(true));
+    await act(async () => undefined);
+    press("modal.app_settings.section.themes");
+    const reopened = screen.getByRole("combobox", { name: /option.theme.other/ });
+    expect(reopened.textContent).toContain("option.theme.sand");
+  });
+
+  it("offers Graphite in Themes and keeps theme choices out of General", async () => {
+    render(createElement(AppSettingsModal, { open: true, onClose: vi.fn(), onNotice: vi.fn() }));
+    await act(async () => undefined);
+    press("modal.app_settings.section.general");
+    const group = { name: "modal.app_settings.field.theme" };
+    expect(screen.queryByRole("radiogroup", group)).toBeNull();
+    press("modal.app_settings.section.themes");
+    const graphite = screen.getByRole<HTMLInputElement>("radio", { name: /option.theme.graphite/ });
+    fireEvent.click(graphite);
+    expect(graphite.checked).toBe(true);
+  });
+
+  it("moves the second backup path up while keeping the active path for this session", async () => {
+    const id = "a".repeat(32);
+    settings.backups.devices[id] = {
+      system: "linux",
+      order: ["default_path", 1],
+      next_number: 2,
+      rows: [{ number: 1, path: "/media/usb", name: "USB" }],
+    };
+    try {
+      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [], keptFolders: [] });
+      const onClose = vi.fn();
+      render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
+      await act(async () => undefined);
+      press("modal.app_settings.section.backups");
+      await screen.findByText("USB");
+      session.mockClear();
+      fireEvent.keyDown(screen.getAllByRole("button", { name: "action.drag_reorder" })[1], {
+        key: "ArrowUp",
+      });
+      expect(
+        screen
+          .getByText("folder_list.choice.default_path")
+          .closest("li")
+          ?.classList.contains("border-[var(--accent)]"),
+      ).toBe(true);
+      const usb = screen.getByRole("button", { name: "folder_list.action.select: USB" });
+      const current = screen.getByText("folder_list.choice.default_path");
+      fireEvent.click(usb);
+      expect(usb.closest("button")?.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
+      fireEvent.click(screen.getByText("folder_list.action.select"));
+      expect(current.closest("button")?.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
+      expect(session).not.toHaveBeenCalled();
+      press("modal.vault_settings.save");
+      press("modal.vault_settings.save_confirm_action");
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      expect(replaceSettings).toHaveBeenCalledOnce();
+      expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
+        choice: "default_path",
+        path: null,
+        order: [1, "default_path"],
+      });
+    } finally {
+      delete settings.backups.devices[id];
+    }
+  });
+
+  it("keeps the active path for this session when the row that moved is renamed too", async () => {
+    const id = "a".repeat(32);
+    settings.backups.devices[id] = {
+      system: "linux",
+      order: ["default_path", 1],
+      next_number: 2,
+      rows: [{ number: 1, path: "/media/usb", name: "USB" }],
+    };
+    try {
+      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [], keptFolders: [] });
+      const onClose = vi.fn();
+      render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
+      await act(async () => undefined);
+      press("modal.app_settings.section.backups");
+      await screen.findByText("USB");
+      session.mockClear();
+      fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
+      fireEvent.click(screen.getByText("folder_list.action.edit"));
+      fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1" } });
+      fireEvent.change(screen.getByLabelText("folder_list.field.name"), {
+        target: { value: "Red drive" },
+      });
+      press("modal.vault_settings.save");
+      press("modal.vault_settings.save_confirm_action");
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
+        choice: "default_path",
+        path: null,
+        order: [1, "default_path"],
+      });
+    } finally {
+      delete settings.backups.devices[id];
+    }
+  });
+
+  it("uses the backup path only after confirming Save and leaves settings on disk alone", async () => {
+    const id = "a".repeat(32);
+    settings.backups.devices[id] = {
+      system: "linux",
+      order: ["default_path", 1],
+      next_number: 2,
+      rows: [{ number: 1, path: "/media/usb", name: "USB" }],
+    };
+    try {
+      const onClose = vi.fn();
+      render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
+      await act(async () => undefined);
+      press("modal.app_settings.section.backups");
+      const row = await screen.findByText("USB");
+      const current = screen.getByText("folder_list.choice.default_path");
+      const accent = "border-[var(--accent)]";
+      expect(current.closest("li")?.classList.contains(accent)).toBe(true);
+      session.mockClear();
+      fireEvent.click(row);
+      expect(row.closest("li")?.classList.contains(accent)).toBe(true);
+      expect(screen.getByText("folder_list.session_only").closest("li")).toBe(row.closest("li"));
+      expect(current.closest("li")?.classList.contains(accent)).toBe(false);
+      fireEvent.click(current);
+      expect(current.closest("li")?.classList.contains(accent)).toBe(true);
+      expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
+      expect(screen.queryByText("folder_list.session_only")).toBeNull();
+      fireEvent.click(row);
+      expect(session).not.toHaveBeenCalled();
+      expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
+      press("modal.vault_settings.save");
+      expect(session).not.toHaveBeenCalled();
+      press("modal.vault_settings.save_confirm_action");
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
+        choice: 1,
+        path: "/media/usb",
+        order: ["default_path", 1],
+      });
+      expect(replaceSettings).not.toHaveBeenCalled();
+    } finally {
+      delete settings.backups.devices[id];
+    }
+  });
+
+  it("closes with a toast in the saved language", async () => {
+    const saved = catalogTranslator(await loadLocale("en"))("modal.app_settings.saved_closed");
+    const { onClose, onNotice, resolve } = await save();
+    expect(onClose).not.toHaveBeenCalled();
+    await resolve();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
+  it("stays with the reason and the change when it fails, until an edit", async () => {
+    const { onClose, onNotice, before, reject } = await save();
+    await reject();
+    expect(screen.getByRole("alert").textContent).toMatch(/^error\./);
+    expect(lockSwitch().getAttribute("aria-checked")).not.toBe(before);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.click(lockSwitch());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("closes while it saves, and the toast says how it ended", async () => {
+    const { onClose, onNotice, hide, reject } = await save();
+    press("action.close");
+    expect(onClose).toHaveBeenCalledOnce();
+    hide();
+    await reject();
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^error\./));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});

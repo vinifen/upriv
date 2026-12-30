@@ -341,7 +341,7 @@ mod tests {
             (&[&a, &b], Some(ImportNote::SeveralVaults)),
             (&[&in_data_folder], Some(ImportNote::DataFolder)),
             // A plain-text export, whose documents hold a vault.
-            (&[&a, ".upriv-meta/config.toml"], None),
+            (&[&a, ".upriv-meta/vault_settings.toml"], None),
         ] {
             let tmp = holding(names);
             assert_eq!(looked(tmp.path()), Err(note), "{names:?}");

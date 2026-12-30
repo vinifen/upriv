@@ -9,13 +9,13 @@ mod backup_delete;
 mod backup_folder;
 mod backup_meta;
 mod carried_backups;
+mod carried_settings;
 mod closed_store;
 mod create;
 mod data_folder;
 mod data_folder_delete;
 mod data_folder_export;
 mod delete;
-mod embedded_settings;
 mod erase;
 mod export;
 mod export_folder;
@@ -70,12 +70,12 @@ mod zip_io;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::config::tolerant::FileKind;
-use crate::config::vault_config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::paths::DataFolder;
 use crate::runtime_state::{sweep_stale_mount_leaves, vault_is_live, RecordedSession};
 use crate::session::{is_letting_go, is_vault_closing_at, is_vault_open_at};
+use crate::settings::tolerant::FileKind;
+use crate::settings::vault_settings::{load_vault_settings, VaultSettings};
 use crate::store::{
     content_hash_hex, probe_header, KdfCost, PasswordChangeState, VaultStorageMode,
 };
@@ -89,6 +89,7 @@ pub use backup::{
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub(crate) use backup_folder::{app_containers as app_backup_containers, backup_folder_id};
+pub use carried_settings::CarriedVaultSettings;
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
 pub use data_folder::{
@@ -107,7 +108,6 @@ pub use data_folder_export::{
     data_folder_backup_preview, export_data_folder, DataFolderExport, DataFolderExportInclude,
 };
 pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
-pub use embedded_settings::EmbeddedVaultSettings;
 pub use erase::DeleteMode;
 pub use export::{
     export_logical_seven_zip, export_plain_zip, export_store_zip, BackupScope, StoreExportInclude,
@@ -233,7 +233,7 @@ pub struct VaultListItem {
     /// that a quit or a crash stopped, which Continue goes on with.
     pub delete_unfinished: bool,
     /// The mode a delete that started goes on with, while `[deleting]` is in
-    /// its `config.toml`.
+    /// its `vault_settings.toml`.
     pub delete_mode: Option<DeleteMode>,
     /// The row is `recovery` because an error after files got in, a quit, or
     /// a crash cut off the import that filled it: an unlock keeps the files
@@ -260,7 +260,7 @@ pub struct VaultListItem {
     /// window that did not start it (e.g. after a reload) can still watch
     /// progress and stop it.
     pub active_job: Option<String>,
-    /// A file this vault needs that a newer Upriv wrote: its `config.toml`,
+    /// A file this vault needs that a newer Upriv wrote: its `vault_settings.toml`,
     /// its `persistence.json`, a header file, or `state.json`. The vault
     /// then needs a newer Upriv: a locked row offers only Info, and an
     /// unlocked one keeps its lock.
@@ -277,44 +277,44 @@ pub(crate) struct VaultListEntry {
     pub storage_mode: VaultStorageMode,
     /// Absolute path to `vaults/<id>/`.
     pub vault_dir: PathBuf,
-    pub config: VaultConfig,
-    /// A newer Upriv wrote the vault's `config.toml`: `config` holds the
+    pub settings: VaultSettings,
+    /// A newer Upriv wrote the vault's `vault_settings.toml`: `settings` holds the
     /// defaults, with the folder's name as its id and name.
-    pub config_too_new: bool,
+    pub settings_too_new: bool,
 }
 
 impl VaultListEntry {
-    fn of(vault_dir: PathBuf, config: VaultConfig) -> Self {
+    fn of(vault_dir: PathBuf, settings: VaultSettings) -> Self {
         Self {
-            id: config.vault.id.clone(),
-            display_name: config.vault.display_name.clone(),
-            order: config.vault.order,
-            hidden: config.vault.hidden,
-            storage_mode: config.storage_mode(),
+            id: settings.vault.id.clone(),
+            display_name: settings.vault.display_name.clone(),
+            order: settings.vault.order,
+            hidden: settings.vault.hidden,
+            storage_mode: settings.storage_mode(),
             vault_dir,
-            config,
-            config_too_new: false,
+            settings,
+            settings_too_new: false,
         }
     }
 
-    /// The row of a vault whose `config.toml` a newer Upriv wrote: its name,
+    /// The row of a vault whose `vault_settings.toml` a newer Upriv wrote: its name,
     /// mode, and marks stay unread, and the folder's name stands for both
     /// its id and its name.
     fn too_new(vault_dir: PathBuf) -> Option<Self> {
         let id = vault_dir.file_name()?.to_str()?.to_string();
-        let config = crate::config::vault_config::default_recovered_config(id.clone(), id);
+        let settings = crate::settings::vault_settings::default_recovered_settings(id.clone(), id);
         Some(Self {
-            config_too_new: true,
-            ..Self::of(vault_dir, config)
+            settings_too_new: true,
+            ..Self::of(vault_dir, settings)
         })
     }
 }
 
-/// List vaults under `root` by scanning `.upriv/vaults/*/config.toml`.
+/// List vaults under `root` by scanning `.upriv/vaults/*/vault_settings.toml`.
 ///
-/// A folder whose `config.toml` does not load comes back when that is safe
+/// A folder whose `vault_settings.toml` does not load comes back when that is safe
 /// ([`recover_dir`]): renamed outside Upriv, or with a missing or broken
-/// `config.toml`. Any other folder is skipped and logged.
+/// `vault_settings.toml`. Any other folder is skipped and logged.
 /// Sort is by `[vault].order` ascending, then `display_name` (casefold), then `id`
 /// (casefold) for a stable tie-break.
 pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry>> {
@@ -339,10 +339,10 @@ pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry
     let mut entries = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
     for vault_dir in dirs {
-        match load_vault_config(&vault_dir) {
-            Ok(config) => {
-                if seen_ids.insert(config.vault.id.clone()) {
-                    entries.push(VaultListEntry::of(vault_dir, config));
+        match load_vault_settings(&vault_dir) {
+            Ok(settings) => {
+                if seen_ids.insert(settings.vault.id.clone()) {
+                    entries.push(VaultListEntry::of(vault_dir, settings));
                 }
             }
             Err(UprivError::FileTooNew { .. }) => {
@@ -353,11 +353,11 @@ pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry
                 }
             }
             Err(_) => {
-                if let Some((recovered_dir, config)) =
+                if let Some((recovered_dir, settings)) =
                     recover_dir::recover_vault_dir(root, &vault_dir)
                 {
-                    if seen_ids.insert(config.vault.id.clone()) {
-                        entries.push(VaultListEntry::of(recovered_dir, config));
+                    if seen_ids.insert(settings.vault.id.clone()) {
+                        entries.push(VaultListEntry::of(recovered_dir, settings));
                     }
                     continue;
                 }
@@ -496,7 +496,7 @@ fn list_item_from_entry(
             Err(_) => (None, false),
         };
     let too_new = [
-        (entry.config_too_new, FileKind::Config),
+        (entry.settings_too_new, FileKind::VaultSettings),
         (persistence_too_new, FileKind::Persistence),
         (header_too_new, FileKind::Header),
         (listed.too_new, FileKind::State),
@@ -516,9 +516,9 @@ fn list_item_from_entry(
         .creates
         .get(&entry.id)
         .is_some_and(|token| unfinished::vault_creating_matches(&entry.vault_dir, token));
-    let filling = entry.config.importing.is_some();
+    let filling = entry.settings.importing.is_some();
     let held = (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
-    let deleting = entry.config.deleting.is_some();
+    let deleting = entry.settings.deleting.is_some();
     let plain_records = if is_vault_open_at(&entry.vault_dir) {
         Vec::new()
     } else {
@@ -599,13 +599,13 @@ fn list_item_from_entry(
             && deleting
             && !making
             && !is_vault_closing_at(&entry.vault_dir),
-        delete_mode: entry.config.deleting.map(|deleting| deleting.overwrite),
+        delete_mode: entry.settings.deleting.map(|deleting| deleting.overwrite),
         import_unfinished,
         plain_leftover,
         plain_records,
         plain_record_unreadable,
         outside_backups,
-        overwrite: entry.config.security.overwrite,
+        overwrite: entry.settings.security.overwrite,
         active_job,
         too_new,
     }
@@ -768,31 +768,31 @@ pub fn vault_list_item(root: &DataFolder, vault_id: &str) -> Result<VaultListIte
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
     }
-    let config = load_vault_config(&vault_dir)?;
+    let settings = load_vault_settings(&vault_dir)?;
     Ok(list_item_from_entry(
         root,
-        &VaultListEntry::of(vault_dir, config),
+        &VaultListEntry::of(vault_dir, settings),
         &listed_state(root),
     ))
 }
 
 /// [`UprivError::FileTooNew`] when a file the work on the vault at
-/// `vault_dir` needs is one a newer Upriv wrote: its `config.toml`, its
+/// `vault_dir` needs is one a newer Upriv wrote: its `vault_settings.toml`, its
 /// `persistence.json`, either header file, or `state.json`. Every call on one
 /// vault runs it before any key is derived or anything is written.
 pub(crate) fn refuse_newer_vault_files(root: &DataFolder, vault_dir: &Path) -> Result<()> {
-    crate::config::tolerant::refuse_newer_toml(
-        &crate::config::vault_config_path(vault_dir),
-        FileKind::Config,
-        crate::config::vault_config::CONFIG_FORMAT_VERSION,
+    crate::settings::tolerant::refuse_newer_toml(
+        &crate::settings::vault_settings_path(vault_dir),
+        FileKind::VaultSettings,
+        crate::settings::vault_settings::VAULT_SETTINGS_FORMAT_VERSION,
     )?;
-    crate::config::tolerant::json_version_readable(
+    crate::settings::tolerant::json_version_readable(
         &persistence::persistence_path(vault_dir),
         FileKind::Persistence,
         persistence::PERSISTENCE_FORMAT_VERSION,
     )?;
     crate::store::refuse_newer_header_files(&vault_dir.join(crate::paths::STORE_DIR_NAME))?;
-    crate::config::tolerant::json_version_readable(
+    crate::settings::tolerant::json_version_readable(
         &root.state_path(),
         FileKind::State,
         crate::runtime_state::STATE_FORMAT_VERSION,
@@ -860,7 +860,7 @@ mod tests {
         );
     }
 
-    /// A `config.toml` a newer Upriv wrote lists its folder by its name with
+    /// A `vault_settings.toml` a newer Upriv wrote lists its folder by its name with
     /// `too_new`, and stays; one `state.json` a newer Upriv wrote holds every
     /// vault. Each refuses the work on its vault, and no byte changes.
     #[test]
@@ -871,26 +871,26 @@ mod tests {
         ]);
         let notes = root.vault_dir("notes").unwrap();
         let trip = root.vault_dir("trip").unwrap();
-        let config = crate::config::vault_config_path(&notes);
-        let newer_config = "format_version = 2\n[vault]\nid = \"renamed\"\n";
-        crate::host_fs::write(&config, newer_config).unwrap();
+        let settings = crate::settings::vault_settings_path(&notes);
+        let newer_settings = "format_version = 2\n[vault]\nid = \"renamed\"\n";
+        crate::host_fs::write(&settings, newer_settings).unwrap();
 
         let rows = list_vaults(&root).unwrap();
         let row = |id: &str| rows.iter().find(|row| row.id == id).unwrap().clone();
         assert_eq!(row("notes").display_name, "notes");
-        assert_eq!(row("notes").too_new, Some(FileKind::Config));
+        assert_eq!(row("notes").too_new, Some(FileKind::VaultSettings));
         assert_eq!(row("trip").too_new, None);
         assert!(matches!(
             refuse_newer_vault_files(&root, &notes),
             Err(UprivError::FileTooNew {
-                file: FileKind::Config,
+                file: FileKind::VaultSettings,
                 ..
             })
         ));
         refuse_newer_vault_files(&root, &trip).unwrap();
         assert_eq!(
-            crate::host_fs::read_to_string(&config).unwrap(),
-            newer_config
+            crate::host_fs::read_to_string(&settings).unwrap(),
+            newer_settings
         );
 
         let newer_state = r#"{"format_version":2}"#;
@@ -949,7 +949,7 @@ mod tests {
     fn the_data_folder_size_counts_upriv_and_the_backups_beside_it_and_follows_no_link() {
         let (tmp, root) = data_folder_with(&[]);
         let before = data_folder_size(&root).unwrap();
-        assert!(before > 0, "settings.toml is in it");
+        assert!(before > 0, "app_settings.toml is in it");
         let upriv = root.upriv_dir();
         crate::host_fs::create_dir_all(upriv.join("vaults").join("a").join("store")).unwrap();
         crate::host_fs::write(
@@ -986,7 +986,7 @@ mod tests {
             ),
             (
                 upriv.clone(),
-                "settings.toml.corrupt.20261211120000_2".to_string(),
+                "app_settings.toml.corrupt.20261211120000_2".to_string(),
             ),
             (home.clone(), format!("{list}.corrupt.20261211120000")),
         ];
@@ -1000,7 +1000,11 @@ mod tests {
         crate::host_fs::create_dir_all(upriv.join("logs.corrupt.20261211120000")).unwrap();
         crate::host_fs::write(home.join("notes.toml.corrupt.20261211120000"), b"x").unwrap();
         let vault = root.vault_dir("notes").unwrap();
-        crate::host_fs::write(vault.join("config.toml.corrupt.20261211120000"), b"x").unwrap();
+        crate::host_fs::write(
+            vault.join("vault_settings.toml.corrupt.20261211120000"),
+            b"x",
+        )
+        .unwrap();
 
         let [state, settings, list] = named.map(|(_, name)| name);
         assert_eq!(
@@ -1015,7 +1019,7 @@ mod tests {
         );
         assert_eq!(
             vault_quarantined_files(&root, "notes").unwrap(),
-            ["config.toml.corrupt.20261211120000"]
+            ["vault_settings.toml.corrupt.20261211120000"]
         );
         assert!(matches!(
             vault_quarantined_files(&root, "gone"),
@@ -1051,7 +1055,7 @@ mod tests {
         let other = root.vault_dir("other").unwrap();
         crate::host_fs::create_dir_all(&other).unwrap();
         crate::host_fs::write(
-            other.join("config.toml"),
+            other.join("vault_settings.toml"),
             r#"
 [vault]
 id = "other"
@@ -1090,7 +1094,7 @@ mode = "not_a_mode"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1107,7 +1111,7 @@ mode = "not_a_mode"
         let bad_mount = root.vault_dir("rel-mount").unwrap();
         crate::host_fs::create_dir_all(&bad_mount).unwrap();
         crate::host_fs::write(
-            bad_mount.join("config.toml"),
+            bad_mount.join("vault_settings.toml"),
             r#"
 [vault]
 id = "rel-mount"
@@ -1130,7 +1134,7 @@ path = "not/absolute"
         assert!(entries.iter().any(|e| e.id == "good"));
     }
 
-    fn sample_config(id: &str, name: &str) -> VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -1141,14 +1145,14 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     #[test]
     fn create_open_close_empty_vault() {
         let (_tmp, root) = data_folder_with(&[]);
-        let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
+        let settings = sample_settings("notes", "Notes");
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).expect("create");
         let listed = list_vaults(&root).expect("list");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "notes");
@@ -1189,7 +1193,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1240,7 +1244,7 @@ mode = "encrypted"
             let (_tmp, root) = data_folder_with(&[]);
             create_vault(
                 &root,
-                sample_config("notes", "Notes"),
+                sample_settings("notes", "Notes"),
                 b"pass-word-ok",
                 FAST_KDF,
             )
@@ -1264,10 +1268,10 @@ mode = "encrypted"
     #[test]
     fn a_plain_text_vault_upriv_ended_without_locking_is_in_recovery_until_its_folder_goes() {
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.storage.mode = VaultStorageMode::PlainText;
-        unlocked_rows(&mut config, &[tmp.path()]);
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.storage.mode = VaultStorageMode::PlainText;
+        unlocked_rows(&mut settings, &[tmp.path()]);
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         end_without_locking(&root);
         assert_eq!(listed_session(&root, "notes"), Some("recovery"));
         assert!(matches!(
@@ -1281,8 +1285,8 @@ mode = "encrypted"
     #[test]
     fn create_open_blocks_root_switch_until_close() {
         let (_tmp, root) = data_folder_with(&[]);
-        let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
+        let settings = sample_settings("notes", "Notes");
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).expect("create");
         // Do not assert idle here: parallel tests may hold UNLOCK_GATE during Argon2.
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         assert!(crate::vault_activity_blocks_root_switch());
@@ -1298,7 +1302,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("  notes  ", "Notes"),
+            sample_settings("  notes  ", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1308,17 +1312,17 @@ mode = "encrypted"
         assert_eq!(listed[0].id, "notes");
         let looked_up = vault_list_item(&root, "  notes  ").expect("lookup padded id");
         assert_eq!(looked_up.id, "notes");
-        let saved =
-            crate::config::load_vault_config(root.vault_dir("notes").unwrap()).expect("config");
+        let saved = crate::settings::load_vault_settings(root.vault_dir("notes").unwrap())
+            .expect("settings");
         assert_eq!(saved.vault.id, "notes");
     }
 
     #[test]
     fn create_rejects_duplicate_id() {
         let (_tmp, root) = data_folder_with(&[]);
-        let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg.clone(), b"pass-word-ok", FAST_KDF).unwrap();
-        let err = create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).unwrap_err();
+        let settings = sample_settings("notes", "Notes");
+        create_vault(&root, settings.clone(), b"pass-word-ok", FAST_KDF).unwrap();
+        let err = create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap_err();
         assert!(matches!(
             err,
             crate::error::UprivError::VaultAlreadyExists(_)
@@ -1330,7 +1334,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1345,7 +1349,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1380,7 +1384,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1411,7 +1415,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1428,11 +1432,11 @@ mode = "encrypted"
 
         let alias_dir = root.vaults_dir().join("notes2");
         copy_tree(&notes, &alias_dir);
-        let cfg = alias_dir.join("config.toml");
-        let rewritten = crate::host_fs::read_to_string(&cfg)
+        let settings = alias_dir.join("vault_settings.toml");
+        let rewritten = crate::host_fs::read_to_string(&settings)
             .unwrap()
             .replace("id = \"notes\"", "id = \"notes2\"");
-        crate::host_fs::write(&cfg, rewritten).unwrap();
+        crate::host_fs::write(&settings, rewritten).unwrap();
 
         open_vault(&root, "notes2", b"pass-word-ok")
             .expect("same ciphertext under a new folder id is a new throttle key (in-app only)");
@@ -1453,17 +1457,17 @@ mode = "encrypted"
     }
 
     #[test]
-    fn corrupt_vault_config_is_quarantined_and_recovered_as_encrypted() {
+    fn corrupt_vault_settings_are_quarantined_and_recovered_as_encrypted() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "My Notes"),
+            sample_settings("notes", "My Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        crate::host_fs::write(vault_dir.join("config.toml"), b"[vault\nbroken =").unwrap();
+        crate::host_fs::write(vault_dir.join("vault_settings.toml"), b"[vault\nbroken =").unwrap();
 
         let listed = list_vaults(&root).unwrap();
         assert_eq!(listed.len(), 1);
@@ -1479,7 +1483,7 @@ mode = "encrypted"
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with("config.toml.corrupt.")
+                    .starts_with("vault_settings.toml.corrupt.")
             })
             .unwrap();
         assert_eq!(
@@ -1487,7 +1491,7 @@ mode = "encrypted"
             b"[vault\nbroken ="
         );
 
-        let recovered_cfg = load_vault_config(&vault_dir).unwrap();
+        let recovered_cfg = load_vault_settings(&vault_dir).unwrap();
         assert_eq!(
             recovered_cfg.unlocked_folder.when_encrypted,
             crate::folder_list::unlocked::EncryptedSwitch::Off
@@ -1502,7 +1506,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "My Notes"),
+            sample_settings("notes", "My Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1545,8 +1549,8 @@ mode = "encrypted"
 
         let listed = list_vaults(&root).unwrap();
         assert!(listed.is_empty());
-        assert!(!stray.join("config.toml").exists());
-        assert!(!creating.join("config.toml").exists());
+        assert!(!stray.join("vault_settings.toml").exists());
+        assert!(!creating.join("vault_settings.toml").exists());
     }
 
     fn corrupt_copies(vault_dir: &std::path::Path) -> usize {
@@ -1557,24 +1561,24 @@ mode = "encrypted"
                 entry
                     .file_name()
                     .to_str()
-                    .is_some_and(|name| name.starts_with("config.toml.corrupt."))
+                    .is_some_and(|name| name.starts_with("vault_settings.toml.corrupt."))
             })
             .count()
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_config_that_does_not_read_is_left_as_it_is() {
+    fn settings_that_do_not_read_are_left_as_they_are() {
         use std::os::unix::fs::PermissionsExt;
         if crate::test_support::running_as_root() {
             return;
         }
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "My Notes");
-        config.vault.order = 7;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "My Notes");
+        settings.vault.order = 7;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let path = vault_dir.join("config.toml");
+        let path = vault_dir.join("vault_settings.toml");
         let before = std::fs::read(&path).unwrap();
 
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -1583,7 +1587,7 @@ mode = "encrypted"
 
         assert!(
             listed.unwrap().is_empty(),
-            "a config that did not read is skipped"
+            "a vault whose settings did not read is skipped"
         );
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert_eq!(corrupt_copies(&vault_dir), 0);
@@ -1597,14 +1601,14 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "My Notes"),
+            sample_settings("notes", "My Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
         .unwrap();
         let copy = root.vaults_dir().join("notes - Copy");
         copy_tree(&root.vault_dir("notes").unwrap(), &copy);
-        let config_before = std::fs::read(copy.join("config.toml")).unwrap();
+        let settings_before = std::fs::read(copy.join("vault_settings.toml")).unwrap();
 
         let listed = list_vaults(&root).unwrap();
 
@@ -1613,8 +1617,8 @@ mode = "encrypted"
         assert!(copy.is_dir(), "the copy keeps its folder");
         assert!(!root.vaults_dir().join("notes-copy").exists());
         assert_eq!(
-            std::fs::read(copy.join("config.toml")).unwrap(),
-            config_before
+            std::fs::read(copy.join("vault_settings.toml")).unwrap(),
+            settings_before
         );
     }
 
@@ -1623,7 +1627,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "My Notes"),
+            sample_settings("notes", "My Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1666,12 +1670,12 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "My Notes"),
+            sample_settings("notes", "My Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
         .unwrap();
-        crate::config::create_vault_group_with_sort(
+        crate::settings::create_vault_group_with_sort(
             &root,
             "work",
             "Work",
@@ -1681,8 +1685,8 @@ mode = "encrypted"
             false,
         )
         .unwrap();
-        crate::config::update_app_settings(root.root(), |settings| {
-            settings.app.last_opened_vault = "notes".into();
+        crate::settings::update_app_settings(root.root(), |settings| {
+            settings.ui.last_opened_vault = "notes".into();
         })
         .unwrap();
         crate::runtime_state::mark_session_open(&root, "notes", None).unwrap();
@@ -1697,11 +1701,11 @@ mode = "encrypted"
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "work-notes");
         assert_eq!(listed[0].display_name, "My Notes");
-        let known = crate::config::known_vault_ids(&root).unwrap();
-        let groups = crate::config::load_vault_groups(&root, &known).unwrap();
+        let known = crate::settings::known_vault_ids(&root).unwrap();
+        let groups = crate::settings::load_vault_groups(&root, &known).unwrap();
         assert_eq!(groups[0].vaults, ["work-notes"]);
-        let settings = crate::config::load_app_settings_at(root.root()).unwrap();
-        assert_eq!(settings.settings.app.last_opened_vault, "work-notes");
+        let loaded = crate::settings::load_app_settings_at(root.root()).unwrap();
+        assert_eq!(loaded.settings.ui.last_opened_vault, "work-notes");
         let saved = persistence::load_vault_persistence(root.vault_dir("work-notes").unwrap())
             .unwrap()
             .unwrap();
@@ -1715,7 +1719,7 @@ mode = "encrypted"
     fn a_folder_renamed_outside_upriv_takes_its_backups_along_unless_its_new_id_has_some() {
         let (_tmp, root) = data_folder_with(&[]);
         for (id, name) in [("notes", "My Notes"), ("diary", "Diary")] {
-            create_vault(&root, sample_config(id, name), b"pass-word-ok", FAST_KDF).unwrap();
+            create_vault(&root, sample_settings(id, name), b"pass-word-ok", FAST_KDF).unwrap();
             let backups = root.backups_dir(id).unwrap().join("rotating");
             crate::host_fs::create_dir_all(&backups).unwrap();
             crate::host_fs::write(backups.join(format!("{id}.zip")), id).unwrap();

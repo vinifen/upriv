@@ -1,6 +1,6 @@
 //! The unlocked folder lists: the app's (`[unlocked_folders]` in
-//! `settings.toml`) and each vault's (`[unlocked_folder]` in its
-//! `config.toml`), the folder each vault gets on this device, and the
+//! `app_settings.toml`) and each vault's (`[unlocked_folder]` in its
+//! `vault_settings.toml`), the folder each vault gets on this device, and the
 //! `upriv-unlocked` folder Upriv makes inside a row.
 //!
 //! A vault's unlocked folder is `{row}/upriv-unlocked/{vault name}`, or
@@ -48,7 +48,7 @@ impl FixedChoice for AppUnlockedChoice {
 /// A vault list's fixed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaultUnlockedChoice {
-    /// As System settings: the app's list.
+    /// As App settings: the app's list.
     Inherit,
 }
 
@@ -73,7 +73,7 @@ pub enum EncryptedSwitch {
     Off,
 }
 
-/// `[unlocked_folders]` in `settings.toml`.
+/// `[unlocked_folders]` in `app_settings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppUnlockedFolders {
@@ -92,7 +92,7 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
-/// `[unlocked_folder]` in a vault's `config.toml`.
+/// `[unlocked_folder]` in a vault's `vault_settings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultUnlockedFolder {
@@ -252,7 +252,7 @@ impl UnlockedPlace {
 }
 
 /// The unlocked folders of a vault on this device, first to last, each once:
-/// the vault's own order, with the app's in the place of As System settings.
+/// the vault's own order, with the app's in the place of As App settings.
 /// Empty when neither list names a folder.
 pub fn chain(
     app: &AppUnlockedFolders,

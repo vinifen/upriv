@@ -2,9 +2,9 @@ import { createLiveVaultService, RpcError, type CreateVaultInput } from "@upriv/
 import {
   rpcImportContentUri,
   rpcImportRoom,
-  rpcVaultConfigGet,
+  rpcVaultSettingsGet,
   rpcVaultDiskUsage,
-  rpcVaultConfigSave,
+  rpcVaultSettingsSave,
   rpcVaultCreate,
   rpcVaultDelete,
   rpcVaultDiscardImport,
@@ -69,7 +69,7 @@ const contentIo: ContentTreeImportIo = {
 /** The ids the last `vault_list` answer named as taken. */
 let lastTakenIds: readonly string[] = [];
 
-/** Native → `upriv-ffi` vault list / create / import / import into / config / rename / delete / export. */
+/** Native → `upriv-ffi` vault list / create / import / import into / settings / rename / delete / export. */
 export const nativeVaultService = createLiveVaultService({
   async listVaults() {
     const { vaults, fileNotices, tooNew, takenIds } = await rpcVaultList();
@@ -90,13 +90,13 @@ export const nativeVaultService = createLiveVaultService({
     return rpcVaultCreate(input, job);
   },
   async getSettings(vaultId) {
-    return rpcVaultConfigGet(vaultId);
+    return rpcVaultSettingsGet(vaultId);
   },
   async diskUsage(vaultId) {
     return rpcVaultDiskUsage(vaultId);
   },
-  async saveSettings(vaultId, config, lists) {
-    const saved = await rpcVaultConfigSave(vaultId, config, lists);
+  async saveSettings(vaultId, settings, lists) {
+    const saved = await rpcVaultSettingsSave(vaultId, settings, lists);
     // A row picked on this phone is reached at its tree's root.
     await mountDeviceTrees();
     return saved;

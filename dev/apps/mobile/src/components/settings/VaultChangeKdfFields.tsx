@@ -2,7 +2,7 @@ import { View } from "react-native";
 import {
   changeKdfFormCost,
   kdfCostsEqual,
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
   type ChangeKdfFieldsState,
   type KdfCost,
 } from "@upriv/shared";
@@ -48,9 +48,9 @@ export function VaultChangeKdfFields({
   return (
     <View style={{ gap: spacing.md }}>
       {blocked ? (
-        <FieldHint>{t(requireVaultConfigEditLockedI18nKey("action.change_kdf"))}</FieldHint>
+        <FieldHint>{t(requireVaultEditLockedI18nKey("action.change_kdf"))}</FieldHint>
       ) : null}
-      <FieldHint>{t("modal.settings.change_kdf_intro")}</FieldHint>
+      <FieldHint>{t("modal.vault_settings.change_kdf_intro")}</FieldHint>
       <FieldHint>{t("vault.change_kdf.backups_note")}</FieldHint>
       <FieldLabel disabled={blocked}>{t("vault.change_kdf.current")}</FieldLabel>
       <PasswordInput

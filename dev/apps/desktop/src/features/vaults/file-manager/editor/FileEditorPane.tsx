@@ -325,8 +325,8 @@ function EditorWithLineNumbers({
           className={[
             "rounded-[2px] p-0 m-0 text-transparent select-none",
             isActive
-              ? "bg-[color-mix(in_srgb,var(--accent)_70%,transparent)] ring-1 ring-accent"
-              : "bg-[color-mix(in_srgb,var(--accent)_30%,transparent)]",
+              ? "bg-[color-mix(in_srgb,var(--accent)_30%,transparent)] ring-1 ring-accent"
+              : "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)]",
           ].join(" ")}
         >
           {shownContent.slice(match.start, match.end)}

@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { vaultRowFixture } from "../../vault/tests/fixtures.shared";
-import { vaultRowControls, vaultSettingsMenuEntries, type VaultRowControls } from "../areas";
+import {
+  VAULT_SETTINGS_MENU_I18N,
+  vaultRowControls,
+  vaultSettingsAreaTitleKey,
+  vaultSettingsMenuEntries,
+  type VaultRowControls,
+} from "../areas";
 import type { VaultPipelineListStatus } from "../../vault/types";
+
+describe("vaultSettingsAreaTitleKey", () => {
+  it("names General in full and the other screens as the menu does", () => {
+    expect(vaultSettingsAreaTitleKey("general")).toBe("modal.vault_settings.area.general_title");
+    for (const area of ["group", "password", "kdf", "storage"] as const) {
+      expect(vaultSettingsAreaTitleKey(area)).toBe(VAULT_SETTINGS_MENU_I18N[area]);
+    }
+  });
+});
 
 describe("vaultSettingsMenuEntries", () => {
   /** The ids the menu shows at once, then the ids under its More options row. */
@@ -17,7 +32,7 @@ describe("vaultSettingsMenuEntries", () => {
 
   it("puts Group under More options on a closed vault of either mode, with Delete vault last", () => {
     const closed = {
-      first: ["preferences"],
+      first: ["general"],
       more: ["group", "password", "kdf", "storage", "delete"],
     };
     expect(menu()).toEqual(closed);
@@ -32,13 +47,13 @@ describe("vaultSettingsMenuEntries", () => {
 
   it("offers Reset workspace under More options while the vault is open", () => {
     expect(menu({ session: "open" })).toEqual({
-      first: ["preferences"],
+      first: ["general"],
       more: ["group", "reset_workspace"],
     });
   });
 
-  it("offers Preferences and Group alone while the vault is closing or busy", () => {
-    const busy = { first: ["preferences"], more: ["group"] };
+  it("offers General and Group alone while the vault is closing or busy", () => {
+    const busy = { first: ["general"], more: ["group"] };
     expect(menu({ session: "closing" })).toEqual(busy);
     expect(menu({}, { openingVaultIds: ["demo"] })).toEqual(busy);
     expect(menu({}, { exportingVaultIds: ["demo"] })).toEqual(busy);
@@ -46,21 +61,21 @@ describe("vaultSettingsMenuEntries", () => {
 
   it("keeps Delete vault for a vault in recovery, without the password screens", () => {
     expect(menu({ session: "recovery" })).toEqual({
-      first: ["preferences"],
+      first: ["general"],
       more: ["group", "delete"],
     });
   });
 
   it("shows the change in progress at once so that screen can reopen", () => {
     expect(menu({}, { storageChangeVaultIds: ["demo"] })).toEqual({
-      first: ["preferences", "storage"],
+      first: ["general", "storage"],
       more: ["group"],
     });
     expect(menu({}, { kdfChangeVaultIds: ["demo"] })).toEqual({
-      first: ["preferences", "kdf"],
+      first: ["general", "kdf"],
       more: ["group"],
     });
-    const password = { first: ["preferences", "password"], more: ["group"] };
+    const password = { first: ["general", "password"], more: ["group"] };
     expect(menu({}, { passwordChangeVaultIds: ["demo"] })).toEqual(password);
     expect(menu({ storageMode: "plain_text" }, { passwordChangeVaultIds: ["demo"] })).toEqual(
       password,
@@ -133,7 +148,7 @@ describe("vaultRowControls", () => {
   });
 
   it("holds a locked row a newer Upriv's file names, and leaves an unlocked one its Lock", () => {
-    expect(vaultRowControls(vaultRowFixture({ tooNew: "config" })).tooNew).toBe(true);
+    expect(vaultRowControls(vaultRowFixture({ tooNew: "vault_settings" })).tooNew).toBe(true);
     expect(vaultRowControls(vaultRowFixture({ tooNew: "state", session: "recovery" })).tooNew).toBe(
       true,
     );

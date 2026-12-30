@@ -126,12 +126,12 @@ describe("parseVaultListResult", () => {
   it("reads the vaults array and the notices it carries", () => {
     const { vaults, fileNotices } = parseVaultListResult({
       vaults: [{ id: "a", displayName: "A", plainRecordUnreadable: true }],
-      fileNotices: [{ kind: "missing", file: "config", vaultId: "a" }],
+      fileNotices: [{ kind: "missing", file: "vault_settings", vaultId: "a" }],
     });
     expect(vaults).toHaveLength(1);
     expect(vaults[0]?.id).toBe("a");
     expect(vaults[0]?.plainRecordUnreadable).toBe(true);
-    expect(fileNotices).toEqual([{ kind: "missing", file: "config", vaultId: "a" }]);
+    expect(fileNotices).toEqual([{ kind: "missing", file: "vault_settings", vaultId: "a" }]);
     expect(parseVaultListResult({ vaults: [] }).fileNotices).toEqual([]);
   });
 

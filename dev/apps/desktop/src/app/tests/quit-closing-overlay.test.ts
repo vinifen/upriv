@@ -25,7 +25,7 @@ vi.mock("@/lib/rpc", async (original) => ({
   rpcVaultCloseHurry: events.hurry,
 }));
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
-vi.mock("@/features/system/settings", () => ({
+vi.mock("@/features/app/settings", () => ({
   useAppSettingsContext: () => {
     const settings = createDefaultAppSettings();
     return {

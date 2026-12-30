@@ -1,10 +1,10 @@
 /** @vitest-environment jsdom */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VaultListItem, VaultSettingsConfig } from "@upriv/shared";
+import type { VaultListItem, VaultSettings } from "@upriv/shared";
 import { useIdleAutoClose, type IdleSessionEvent } from "@upriv/shared/react";
 
-type AutoClose = VaultSettingsConfig["auto_close"];
+type AutoClose = VaultSettings["auto_close"];
 
 const start = new Date("2026-06-01T00:00:00.000Z");
 const vault = { id: "notes", session: "open" } as VaultListItem;

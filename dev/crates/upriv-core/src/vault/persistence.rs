@@ -12,15 +12,15 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::file_notices::NoticeVault;
-use crate::config::tolerant::{
-    json_version_readable, read_json_file, record_file_text, settle, FileKind, FileShape, Fixes,
-};
 use crate::device::{this_device, DeviceId, DeviceSystem};
 use crate::error::Result;
 use crate::folder_list::folder_id::is_folder_id;
 use crate::folder_list::StandIn;
 use crate::paths;
+use crate::settings::file_notices::NoticeVault;
+use crate::settings::tolerant::{
+    json_version_readable, read_json_file, record_file_text, settle, FileKind, FileShape, Fixes,
+};
 use crate::time::utc_timestamp_iso_millis;
 
 use super::erase::DeleteMode;
@@ -221,7 +221,7 @@ pub struct VaultPersistence {
     /// Upriv came from.
     #[serde(default)]
     pub vault_id: String,
-    /// The name its last close recorded, for a vault whose `config.toml`
+    /// The name its last close recorded, for a vault whose `vault_settings.toml`
     /// is gone.
     #[serde(default)]
     pub display_name: String,
@@ -576,10 +576,10 @@ pub(crate) fn load_vault_persistence_readonly(
     vault_dir: &Path,
 ) -> Result<Option<VaultPersistence>> {
     let path = persistence_path(vault_dir);
-    match crate::config::tolerant::read_json_readonly::<VaultPersistence>(&path)? {
-        crate::config::tolerant::FileRead::Read(saved) => Ok(Some(saved)),
-        crate::config::tolerant::FileRead::Missing
-        | crate::config::tolerant::FileRead::Unparsed(_) => Ok(None),
+    match crate::settings::tolerant::read_json_readonly::<VaultPersistence>(&path)? {
+        crate::settings::tolerant::FileRead::Read(saved) => Ok(Some(saved)),
+        crate::settings::tolerant::FileRead::Missing
+        | crate::settings::tolerant::FileRead::Unparsed(_) => Ok(None),
     }
 }
 
@@ -596,10 +596,10 @@ pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<Vaul
     let id = folder_id(vault_dir);
     let read = || read_json_file::<VaultPersistence>(&path, id.as_deref());
     let first = read()?;
-    let name = matches!(first, crate::config::tolerant::FileRead::Unparsed(_))
-        .then(|| crate::config::load_vault_config(vault_dir).ok())
+    let name = matches!(first, crate::settings::tolerant::FileRead::Unparsed(_))
+        .then(|| crate::settings::load_vault_settings(vault_dir).ok())
         .flatten()
-        .map(|config| config.vault.display_name);
+        .map(|settings| settings.vault.display_name);
     let vault = id.as_deref().map(|id| NoticeVault {
         id,
         name: name.as_deref(),
@@ -647,7 +647,7 @@ fn persistence_text(persistence: &VaultPersistence) -> Result<String> {
 /// Read without quarantine. Only unfinished deletes may still reference
 /// outside folders in a copy of the data folder.
 pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
-    use crate::config::tolerant::FileRead;
+    use crate::settings::tolerant::FileRead;
     let path = persistence_path(vault_dir);
     let mut saved =
         match read_json_file::<VaultPersistence>(&path, folder_id(vault_dir).as_deref())? {
@@ -691,11 +691,11 @@ pub(super) fn update_vault_persistence(
     write_vault_persistence(&persistence_path(vault_dir), &persistence)
 }
 
-/// A closed record for a vault with none, named as its `config.toml` names
+/// A closed record for a vault with none, named as its `vault_settings.toml` names
 /// it, or by its id.
 fn fresh_record(vault_dir: &Path, vault_id: &str) -> VaultPersistence {
-    let display_name = crate::config::load_vault_config(vault_dir)
-        .map(|config| config.vault.display_name)
+    let display_name = crate::settings::load_vault_settings(vault_dir)
+        .map(|settings| settings.vault.display_name)
         .unwrap_or_else(|_| vault_id.to_string());
     VaultPersistence::closed(vault_id.to_string(), display_name, None)
 }
@@ -922,13 +922,13 @@ mod tests {
     /// what it did: the close reads and writes the records in one hold.
     #[test]
     fn a_close_waits_for_the_records_and_keeps_what_was_written() {
-        use crate::test_support::{data_folder_with, quiet_config, FAST_KDF};
+        use crate::test_support::{data_folder_with, quiet_settings, FAST_KDF};
         use crate::vault::{close_vault, create_vault, open_vault};
 
         let password = b"pass-word-ok";
         let (_tmp, root) = data_folder_with(&[]);
         let id = "records-held";
-        create_vault(&root, quiet_config(id, "Notes"), password, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings(id, "Notes"), password, FAST_KDF).unwrap();
         open_vault(&root, id, password).unwrap();
         let dir = root.vault_dir(id).unwrap();
         let held = hold_records();

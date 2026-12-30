@@ -12,7 +12,7 @@ import {
   NO_VAULT_GROUPS,
   isVaultInHiddenGroup,
   resolveVaultListStatus,
-  normalizeVaultSettingsConfig,
+  normalizeVaultSettings,
   peekVaultSettings,
   vaultSettingsEqual,
   vaultSettingsEqualIgnoringIdentity,
@@ -21,15 +21,15 @@ import {
   VAULT_SETTINGS_MENU_ICON,
   vaultSettingsToListPatch,
   vaultSettingsIdentityListPatch,
-  vaultConfigEditAllowed,
+  vaultEditAllowed,
   VAULT_BACKUP_LIST,
   VAULT_UNLOCKED_LIST,
   isEmptyVaultListChanges,
   listDraftBlocks,
   listsSavedNotice,
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
   vaultListChanges,
-  vaultConfigEditHold,
+  vaultEditHold,
   vaultRowControls,
   rebaseQuietLockedVaultSettings,
   normalizeStoredName,
@@ -39,7 +39,7 @@ import {
   type VaultListItem,
   type VaultPipelineListStatus,
   type VaultSettingsAreaId,
-  type VaultSettingsConfig,
+  type VaultSettings,
   type VaultStorage,
   type KdfCost,
 } from "@upriv/shared";
@@ -75,14 +75,14 @@ import {
   VaultChangeKdfFields,
   VaultChangePasswordFields,
 } from "@/components/settings";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { VaultChangeStorageFields } from "./VaultChangeStorageFields";
 import { VaultSettingsForm, VaultSettingsGroupSection } from "./vaultSettingsForm";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
 
-function cloneSettings(config: VaultSettingsConfig): VaultSettingsConfig {
-  return JSON.parse(JSON.stringify(config)) as VaultSettingsConfig;
+function cloneSettings(settings: VaultSettings): VaultSettings {
+  return JSON.parse(JSON.stringify(settings)) as VaultSettings;
 }
 
 /** A Save still in flight, or one that failed, which the window shows again on reopen. */
@@ -90,7 +90,7 @@ type PendingSave = {
   vaultId: string;
   area: VaultSettingsAreaId;
   /** The values being saved, or the ones that did not save. */
-  config: VaultSettingsConfig | null;
+  settings: VaultSettings | null;
   /** `null` while it runs; the error line once it failed. */
   failure: string | null;
 };
@@ -178,9 +178,9 @@ export function VaultSettingsModal({
   const settingsSaveBlocked = Boolean(
     vault && vaultRowControls(vault, pipelineListStatus).settingsSaveBlocked,
   );
-  const editHold = vault ? vaultConfigEditHold(vault, pipelineListStatus) : {};
-  const editAllowed = (target: Parameters<typeof vaultConfigEditAllowed>[0]) =>
-    vault != null && vaultConfigEditAllowed(target, vault, pipelineListStatus);
+  const editHold = vault ? vaultEditHold(vault, pipelineListStatus) : {};
+  const editAllowed = (target: Parameters<typeof vaultEditAllowed>[0]) =>
+    vault != null && vaultEditAllowed(target, vault, pipelineListStatus);
   const displayNameLocked = !editAllowed("vault.display_name");
   /** This device's unlocked folder group and the encrypted switch — `vault_quiet`. */
   const unlockedLocked = !editAllowed("unlocked_folder");
@@ -192,8 +192,8 @@ export function VaultSettingsModal({
   const finishBlocked = !editAllowed("action.finish_password_change");
   const activeArea = open ? area : null;
 
-  const [draft, setDraft] = useState<VaultSettingsConfig | null>(null);
-  const [baseline, setBaseline] = useState<VaultSettingsConfig | null>(null);
+  const [draft, setDraft] = useState<VaultSettings | null>(null);
+  const [baseline, setBaseline] = useState<VaultSettings | null>(null);
   const [busy, setBusy] = useState(false);
   /** Outlives closing the window: a save keeps running and its result still applies. */
   const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
@@ -212,7 +212,7 @@ export function VaultSettingsModal({
   const showHiddenVaults = appSettings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
   const hiddenLocked = Boolean(vault && isVaultInHiddenGroup(groups, vault.id));
   const lockDraftHidden = useCallback(() => {
-    const withHidden = (current: VaultSettingsConfig | null) => {
+    const withHidden = (current: VaultSettings | null) => {
       if (!current || current.vault.hidden) return current;
       return { ...current, vault: { ...current.vault, hidden: true } };
     };
@@ -231,7 +231,7 @@ export function VaultSettingsModal({
 
   const loadGen = useRef(0);
   /** Draft object seeded from the last read. A different object means the user edited. */
-  const settingsSeedRef = useRef<VaultSettingsConfig | null>(null);
+  const settingsSeedRef = useRef<VaultSettings | null>(null);
   const [seededFor, setSeededFor] = useState<string | null>(null);
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -243,13 +243,11 @@ export function VaultSettingsModal({
     const migrating = identityMigratingRef.current && identityMigratingToRef.current === vaultId;
     if (!migrating) {
       const remembered = peekVaultSettings(vaultId);
-      const seededBaseline = remembered
-        ? cloneSettings(normalizeVaultSettingsConfig(remembered))
-        : null;
+      const seededBaseline = remembered ? cloneSettings(normalizeVaultSettings(remembered)) : null;
       // A save still running, or one that failed, shows its values again.
-      const pending = pendingSave?.vaultId === vaultId ? pendingSave.config : null;
+      const pending = pendingSave?.vaultId === vaultId ? pendingSave.settings : null;
       if (pending) {
-        const shown = cloneSettings(normalizeVaultSettingsConfig(pending));
+        const shown = cloneSettings(normalizeVaultSettings(pending));
         // A seed other than the draft marks it edited, so the settings read keeps it.
         settingsSeedRef.current = cloneSettings(shown);
         setBaseline(seededBaseline);
@@ -282,7 +280,7 @@ export function VaultSettingsModal({
   const pendingGroupName = normalizeStoredName(newGroupName);
   const groupDirty = pendingGroupName.length > 0 || selectedGroupId !== baselineGroupId;
 
-  const sessionDraft = useFolderSessionDraft(activeArea === "preferences" ? vaultId : null, () => {
+  const sessionDraft = useFolderSessionDraft(activeArea === "general" ? vaultId : null, () => {
     setSaveConfirmOpen(false);
     setDiscardConfirmOpen(false);
   });
@@ -290,7 +288,7 @@ export function VaultSettingsModal({
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
     [draft, baseline],
   );
-  const preferencesDirty = settingsDirty || sessionDraft.dirty;
+  const generalDirty = settingsDirty || sessionDraft.dirty;
   const displayNameTakenByAnother = Boolean(
     draft &&
     baseline &&
@@ -344,8 +342,8 @@ export function VaultSettingsModal({
   );
 
   const areaDirty =
-    activeArea === "preferences"
-      ? preferencesDirty
+    activeArea === "general"
+      ? generalDirty
       : activeArea === "group"
         ? groupDirty
         : (changes.active?.dirty ?? false);
@@ -394,8 +392,8 @@ export function VaultSettingsModal({
     setLoadTimedOut(false);
     setSelectedGroupId(groupsRef.current.find((group) => group.vaults.includes(vaultId))?.id ?? "");
     setNewGroupName("");
-    const apply = (settings: VaultSettingsConfig) => {
-      const normalized = cloneSettings(normalizeVaultSettingsConfig(settings));
+    const apply = (settings: VaultSettings) => {
+      const normalized = cloneSettings(normalizeVaultSettings(settings));
       setBaseline(cloneSettings(normalized));
       setDraft((current) => {
         if (settingsSeedRef.current && current && current !== settingsSeedRef.current) {
@@ -452,7 +450,7 @@ export function VaultSettingsModal({
   }, []);
 
   const patchDraft = useCallback(
-    <S extends keyof VaultSettingsConfig>(section: S, patch: Partial<VaultSettingsConfig[S]>) => {
+    <S extends keyof VaultSettings>(section: S, patch: Partial<VaultSettings[S]>) => {
       setDiscardConfirmOpen(false);
       setSaveConfirmOpen(false);
       clearSaveFailure();
@@ -494,15 +492,8 @@ export function VaultSettingsModal({
     if (!openRef.current || vaultIdRef.current !== pendingSave.vaultId) showToast(failure);
   }, [submitLimit.timedOut, busy, pendingSave, showToast, t]);
 
-  const persistPreferences = useCallback(async () => {
-    if (
-      !vault ||
-      !draft ||
-      busy ||
-      !preferencesDirty ||
-      !baseline ||
-      !vaultService.canPersistSettings
-    )
+  const saveGeneral = useCallback(async () => {
+    if (!vault || !draft || busy || !generalDirty || !baseline || !vaultService.canPersistSettings)
       return;
     if (vaultRowControls(vault, pipelineListStatus).settingsSaveBlocked) return;
     if (submitInFlightRef.current) return;
@@ -511,13 +502,13 @@ export function VaultSettingsModal({
     setBusy(true);
     const fromId = vault.id;
     const rebased = rebaseQuietLockedVaultSettings(draft, baseline, vault, pipelineListStatus);
-    const normalized = normalizeVaultSettingsConfig(rebased);
+    const normalized = normalizeVaultSettings(rebased);
     const locked = isVaultInHiddenGroup(groupsRef.current, fromId);
     let toSave =
       locked && !normalized.vault.hidden
         ? { ...normalized, vault: { ...normalized.vault, hidden: true } }
         : normalized;
-    setPendingSave({ vaultId: fromId, area: "preferences", config: toSave, failure: null });
+    setPendingSave({ vaultId: fromId, area: "general", settings: toSave, failure: null });
     let failure: string | null = null;
     let renamedIdentity: { id: string; displayName: string } | null = null;
     renameCommittedRef.current = false;
@@ -622,7 +613,7 @@ export function VaultSettingsModal({
         setBusy(false);
         const savedId = renamedIdentity?.id ?? fromId;
         setPendingSave(
-          failure ? { vaultId: savedId, area: "preferences", config: toSave, failure } : null,
+          failure ? { vaultId: savedId, area: "general", settings: toSave, failure } : null,
         );
       }
     }
@@ -632,7 +623,7 @@ export function VaultSettingsModal({
     vault,
     draft,
     busy,
-    preferencesDirty,
+    generalDirty,
     baseline,
     pipelineListStatus,
     vaultService,
@@ -653,7 +644,7 @@ export function VaultSettingsModal({
     setBusy(true);
     const forId = vault.id;
     const name = vault.displayName;
-    setPendingSave({ vaultId: forId, area: "group", config: null, failure: null });
+    setPendingSave({ vaultId: forId, area: "group", settings: null, failure: null });
     let failure: string | null = null;
     const showing = () => openRef.current && vaultIdRef.current === forId;
     try {
@@ -674,7 +665,7 @@ export function VaultSettingsModal({
       submitInFlightRef.current = false;
       if (generation === busyGenRef.current) {
         setBusy(false);
-        setPendingSave(failure ? { vaultId: forId, area: "group", config: null, failure } : null);
+        setPendingSave(failure ? { vaultId: forId, area: "group", settings: null, failure } : null);
       }
     }
   }, [
@@ -690,7 +681,7 @@ export function VaultSettingsModal({
   ]);
 
   const resetActiveAreaDraft = () => {
-    if (activeArea === "preferences") {
+    if (activeArea === "general") {
       if (baseline) setDraft(cloneSettings(baseline));
     } else if (activeArea === "group") {
       setSelectedGroupId(baselineGroupId);
@@ -740,7 +731,7 @@ export function VaultSettingsModal({
   const handleSaveClick = () => {
     if (settingsSaveBlocked) return;
     if (!activeArea || !areaDirty || busy) return;
-    if (activeArea === "preferences" && draft) {
+    if (activeArea === "general" && draft) {
       const validation = validateDisplayName(draft.vault.display_name);
       if (validation || displayNameTakenByAnother) return;
     }
@@ -756,9 +747,9 @@ export function VaultSettingsModal({
   const handleConfirmSave = () => {
     if (settingsSaveBlocked) return;
     if (!activeArea || busy) return;
-    if (activeArea === "preferences") {
+    if (activeArea === "general") {
       dismissFooterConfirm();
-      void persistPreferences();
+      void saveGeneral();
       return;
     }
     if (activeArea === "group") {
@@ -786,13 +777,13 @@ export function VaultSettingsModal({
   const saveLabel = changeScreen
     ? t(saveConfirmOpen ? changeScreen.confirmLabelKey : changeScreen.labelKey)
     : saveConfirmOpen
-      ? t("modal.settings.save_confirm_action")
-      : t("modal.settings.save");
+      ? t("modal.vault_settings.save_confirm_action")
+      : t("modal.vault_settings.save");
 
   const hereId = here?.id ?? null;
   /** A row of a list misses its path, or names one it may not. */
   const listsBlocked = Boolean(
-    activeArea === "preferences" &&
+    activeArea === "general" &&
     draft &&
     baseline &&
     (listDraftBlocks(
@@ -809,7 +800,7 @@ export function VaultSettingsModal({
     busy ||
     !areaDirty ||
     listsBlocked ||
-    (activeArea === "preferences" && !vaultService.canPersistSettings) ||
+    (activeArea === "general" && !vaultService.canPersistSettings) ||
     (changeScreen !== null && !changeScreen.canSubmit);
 
   /**
@@ -825,8 +816,8 @@ export function VaultSettingsModal({
   const confirmCopy = changeScreen
     ? t(changeScreen.confirmKey)
     : activeArea === "group"
-      ? t("modal.settings.area.group_save_confirm")
-      : t("modal.settings.save_confirm");
+      ? t("modal.vault_settings.area.group_save_confirm")
+      : t("modal.vault_settings.save_confirm");
   /** What the confirmation warns of: a new password that is easy to guess, or a lower effort. */
   const confirmRiskKey =
     activeArea === "password" && passwordWeakness
@@ -837,7 +828,7 @@ export function VaultSettingsModal({
     <View style={styles.footerCol}>
       <View>
         {discardConfirmOpen ? (
-          <Text style={typography.bodyMuted}>{t("modal.settings.discard_confirm")}</Text>
+          <Text style={typography.bodyMuted}>{t("modal.vault_settings.discard_confirm")}</Text>
         ) : saveConfirmOpen ? (
           <>
             <Text style={typography.bodyMuted}>{confirmCopy}</Text>
@@ -849,7 +840,7 @@ export function VaultSettingsModal({
           </>
         ) : busy && submitLimit.visible ? (
           <Text style={typography.bodyMuted} accessibilityLiveRegion="polite">
-            {savingHere ? t("modal.settings.saving") : t("modal.settings.saving_other")}
+            {savingHere ? t("modal.vault_settings.saving") : t("modal.vault_settings.saving_other")}
           </Text>
         ) : saveFailure ? (
           <Text
@@ -865,14 +856,14 @@ export function VaultSettingsModal({
           <Button
             variant="danger"
             size="md"
-            label={t("modal.settings.discard_confirm_action")}
+            label={t("modal.vault_settings.discard_confirm_action")}
             disabled={busy}
             onPress={handleDiscardConfirmed}
           />
           <Button
             variant="ghost"
             size="md"
-            label={t("modal.settings.discard_keep_editing")}
+            label={t("modal.vault_settings.discard_keep_editing")}
             disabled={busy}
             onPress={dismissFooterConfirm}
           />
@@ -900,7 +891,7 @@ export function VaultSettingsModal({
             <Button
               size="md"
               variant="ghost"
-              label={t("modal.settings.save_cancel")}
+              label={t("modal.vault_settings.save_cancel")}
               disabled={busy}
               onPress={dismissFooterConfirm}
             />
@@ -981,7 +972,7 @@ export function VaultSettingsModal({
             <ActivityIndicator color={colors.accent} />
           </View>
         ) : draft ? (
-          activeArea === "preferences" ? (
+          activeArea === "general" ? (
             <VaultSettingsForm
               draft={draft}
               patchDraft={patchDraft}
@@ -989,17 +980,12 @@ export function VaultSettingsModal({
               displayNameTaken={displayNameTakenByAnother}
               unlockedLockedHint={
                 unlockedLocked
-                  ? t(requireVaultConfigEditLockedI18nKey("unlocked_folder", editHold))
+                  ? t(requireVaultEditLockedI18nKey("unlocked_folder", editHold))
                   : null
               }
               unlockedConfirmLockedHint={
                 unlockedConfirmLocked
-                  ? t(
-                      requireVaultConfigEditLockedI18nKey(
-                        "unlocked_folder.confirm_changes",
-                        editHold,
-                      ),
-                    )
+                  ? t(requireVaultEditLockedI18nKey("unlocked_folder.confirm_changes", editHold))
                   : null
               }
               editHold={editHold}
@@ -1052,7 +1038,7 @@ export function VaultSettingsModal({
                 </>
               ) : (
                 <>
-                  <FieldHint>{t("modal.settings.change_password_help")}</FieldHint>
+                  <FieldHint>{t("modal.vault_settings.change_password_help")}</FieldHint>
                   <Text style={[typography.bodyMuted, { color: colors.onErrorContainer }]}>
                     {t("warning.password_loss")}
                   </Text>

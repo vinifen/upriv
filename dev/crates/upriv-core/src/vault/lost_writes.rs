@@ -13,10 +13,10 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 
-use crate::config::file_notices::{note_changes_lost, NoticeVault};
 use crate::error::Result;
 use crate::logging::{log_event, LogLevel};
 use crate::session::OpenSession;
+use crate::settings::file_notices::{note_changes_lost, NoticeVault};
 use crate::store::{
     blob_path, mutation_blob_ids, new_pieces_read, open_index_under, pieces_end, ChunkBlobMutation,
     FileProblem, Keyring, VaultIndex, VaultNode,
@@ -272,11 +272,11 @@ fn blob_id(node: Option<&VaultNode>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::file_notices::{waiting_for, FileNoticeKind};
     use crate::paths::DataFolder;
     use crate::session::with_open_session;
+    use crate::settings::file_notices::{waiting_for, FileNoticeKind};
     use crate::store::CHUNK_SIZE;
-    use crate::test_support::{data_folder_with, patterned, quiet_config, FAST_KDF};
+    use crate::test_support::{data_folder_with, patterned, quiet_settings, FAST_KDF};
     use crate::vault::{
         close_vault, create_vault,
         fs::{flush_pending_writes, fs_flush, fs_relocate, fs_set_len},
@@ -289,7 +289,7 @@ mod tests {
     /// id of its own, since the notices are process-wide.
     fn open_with_a_file(id: &str) -> (tempfile::TempDir, DataFolder, Vec<u8>) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_config(id, "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings(id, "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, id, PW).unwrap();
         let saved = patterned(u64::from(CHUNK_SIZE) + 10, 1);
         fs_write_file(&root, id, "/a.bin", &saved).unwrap();

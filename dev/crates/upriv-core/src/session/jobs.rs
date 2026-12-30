@@ -57,7 +57,7 @@ pub(crate) enum JobKind {
     /// The Unlock effort change of a closed vault.
     KdfChange,
     /// The Storage change of a closed vault: its storage value sealed in the
-    /// index, then copied into `config.toml`.
+    /// index, then copied into `vault_settings.toml`.
     StorageChange,
     /// The pass after an open that brings every blob in line with the vault:
     /// its key copy the header's, its size rounded or not as the vault says.

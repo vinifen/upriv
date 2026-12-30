@@ -40,7 +40,7 @@ import {
   matchesBackupDeleteConfirmation,
   queuedBackupKeys,
   toggleBackupSection,
-  vaultConfigEditLockedI18nKey,
+  vaultEditLockedI18nKey,
   type BackupListSection,
   type BackupNameRoom,
   type BackupSectionKind,
@@ -600,7 +600,7 @@ export function VaultBackupsModal({
         ) : null}
       </div>
     ) : undefined;
-  const deleteLockedKey = vaultConfigEditLockedI18nKey("action.delete_backups");
+  const deleteLockedKey = vaultEditLockedI18nKey("action.delete_backups");
 
   return (
     <Modal
@@ -745,7 +745,7 @@ export function VaultBackupsModal({
                 <label htmlFor={confirmInputId} className="block text-sm text-on-surface-variant">
                   {t("modal.backup.delete_confirm")}
                 </label>
-                <p className="font-mono text-xs text-on-surface-variant/80">
+                <p className="font-mono text-xs text-on-surface-variant">
                   {backupDeleteConfirmPhrase(vault.id, deleteCount)}
                 </p>
                 <input
@@ -974,7 +974,7 @@ function BackupSection({
         <div className="flex min-w-0 items-center gap-0.5">
           <PathLine
             path={section.folder}
-            className="min-w-0 flex-1 font-mono text-[11px] text-on-surface-variant/80"
+            className="min-w-0 flex-1 font-mono text-[11px] text-on-surface-variant"
           />
           <CopyPathButton path={section.folder} row />
           {reachable ? <RevealPathButton path={section.folder} row /> : null}
@@ -1411,7 +1411,7 @@ function BackupRow({
                 {title}
               </span>
               {entry.saved ? (
-                <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-accent">
+                <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-on-surface">
                   {t("modal.backup.saved_badge")}
                 </span>
               ) : null}

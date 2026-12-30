@@ -40,7 +40,7 @@ export const CORE_RPC_COMMANDS = {
   /** The data folder list: every device's group, and where Default is. */
   DATA_FOLDER_LIST: "data_folder_list",
   /**
-   * The bytes of every file in the data folder's `.upriv`, for System Info. A
+   * The bytes of every file in the data folder's `.upriv`, for App Info. A
    * walk of every file: core runs it on the folder lane, off the line other
    * calls answer on.
    */
@@ -103,7 +103,7 @@ export const CORE_RPC_COMMANDS = {
   VAULT_CHANGE_PASSWORD_FINISH: "vault_change_password_finish",
   /** A job: a new Argon2id unlock cost for the closed vault. The password and keys stay. */
   VAULT_CHANGE_KDF: "vault_change_kdf",
-  /** A job: the closed vault's storage value sealed with its password, then copied to `config.toml`. */
+  /** A job: the closed vault's storage value sealed with its password, then copied to `vault_settings.toml`. */
   VAULT_CHANGE_STORAGE: "vault_change_storage",
   /**
    * A job after each open: every blob in line with the vault, its key copy the
@@ -118,7 +118,7 @@ export const CORE_RPC_COMMANDS = {
    */
   VAULT_CLOSE_PHASE: "vault_close_phase",
   VAULT_CLOSE_HURRY: "vault_close_hurry",
-  VAULT_CONFIG_GET: "vault_config_get",
+  VAULT_SETTINGS_GET: "vault_settings_get",
   /**
    * Regular-file bytes under `store/` and `unclaimed/`. Metadata only; not the
    * vault list. A walk of every file: core runs it on the folder lane.
@@ -126,7 +126,7 @@ export const CORE_RPC_COMMANDS = {
   VAULT_DISK_USAGE: "vault_disk_usage",
   /** Where an open vault's keys stand (files waiting, key copies). Light; reads RAM only. */
   VAULT_KEY_STATUS: "vault_key_status",
-  VAULT_CONFIG_SAVE: "vault_config_save",
+  VAULT_SETTINGS_SAVE: "vault_settings_save",
   /** Deep rename: display name + folder/`[vault].id` migration (vault closed). */
   VAULT_RENAME: "vault_rename",
   /** A job on the delete lane: the vault's files go with the chosen mode, its folder last. */

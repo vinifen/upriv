@@ -21,7 +21,7 @@ export function fileNoticeToast(notice: FileNotice): FileNoticeToast | null {
     case "quarantined": {
       const name = notice.renamedTo ?? "";
       switch (notice.file) {
-        case "config":
+        case "vault_settings":
         case "persistence":
           return { key: `toast.file_quarantined.${notice.file}`, params: { name, vault } };
         case "blob":
@@ -32,10 +32,10 @@ export function fileNoticeToast(notice: FileNotice): FileNoticeToast | null {
     }
     case "missing":
       switch (notice.file) {
-        case "settings":
-          return { key: "toast.file_missing.settings", params: {} };
-        case "config":
-          return { key: "toast.file_missing.config", params: { vault } };
+        case "app_settings":
+          return { key: "toast.file_missing.app_settings", params: {} };
+        case "vault_settings":
+          return { key: "toast.file_missing.vault_settings", params: { vault } };
         default:
           return null;
       }

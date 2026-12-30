@@ -41,12 +41,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use crate::config::VaultConfig;
 use crate::error::{ImportBlockReason, ImportBlockedItem, Result, UprivError};
 use crate::folder_probe::file_size_limit;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{is_quitting, Job, JobKind};
+use crate::settings::VaultSettings;
 use crate::store::{
     is_skipped_on_import, largest_storable, portable_name, portable_os_name, stored_bytes, KdfCost,
     LARGEST_RECORDED_FILE,
@@ -1178,7 +1178,7 @@ fn shown_path(chosen: Option<&str>, raw: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 pub fn import_logical_os_path(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     source: &Path,
@@ -1192,7 +1192,7 @@ pub fn import_logical_os_path(
     if let Some(welcome) = welcome {
         welcome.files()?;
     }
-    let vault_id = config.vault.id.clone();
+    let vault_id = settings.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         let mut planned = plan_os_path(source, ChosenName::Dropped)?;
         if planned.is_file() && crate::store::is_plain_internal(planned.landing_name()) {
@@ -1208,7 +1208,7 @@ pub fn import_logical_os_path(
         let mut changed = 0;
         // A stop before the copy keeps every file out.
         let mut not_reached = planned.file_count();
-        let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
+        let filled = fill_new_vault(root, settings, new_password, cost, job, |id| {
             let ingested = ingest_planned(root, id, &planned, import_slots(), job)?;
             // The stop answers through the unfinished fill, which keeps or
             // removes the vault. The files already left out, and the counts
@@ -1351,15 +1351,15 @@ pub(crate) fn ingest_import_reader(
 
 /// Drop the import of a new vault that has not finished, without flushing a
 /// backup, then delete the vault: a phone's picked folder, when no file got
-/// in. Only a vault an import is filling goes: one whose `config.toml` holds
+/// in. Only a vault an import is filling goes: one whose `vault_settings.toml` holds
 /// `[importing]`, or whose create is recorded as unfinished. Any other vault,
 /// open or closed, is refused (`VaultNotImporting`) and left as it is. A
 /// vault already gone leaves only its record to drop.
 pub fn abort_import_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
     let vault_dir = root.vault_dir(vault_id)?;
     if vault_dir.host_is_dir()
-        && !crate::config::load_vault_config(&vault_dir)
-            .is_ok_and(|config| config.importing.is_some())
+        && !crate::settings::load_vault_settings(&vault_dir)
+            .is_ok_and(|settings| settings.importing.is_some())
         && !super::unfinished::vault_creating_unfinished(root, vault_id, &vault_dir)
     {
         return Err(UprivError::VaultNotImporting);
@@ -1391,7 +1391,7 @@ mod tests {
     use crate::vault::fs::STAGED_IMPORT_WAVE;
     use crate::vault::import_line::LINE_FILES;
 
-    fn config() -> VaultConfig {
+    fn settings() -> VaultSettings {
         toml::from_str(
             r#"
 [vault]
@@ -1402,7 +1402,7 @@ order = 1
 mode = "encrypted"
 "#,
         )
-        .expect("config")
+        .expect("settings")
     }
 
     #[test]
@@ -1417,7 +1417,7 @@ mode = "encrypted"
 
         import_logical_os_path(
             &root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             &single,
@@ -1447,7 +1447,7 @@ mode = "encrypted"
         };
         import_logical_os_path(
             &root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             &dir,
@@ -1479,7 +1479,7 @@ mode = "encrypted"
     ) -> Result<ImportedVault> {
         import_logical_os_path(
             root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             source,
@@ -1852,11 +1852,11 @@ mode = "encrypted"
         let open = single.clone();
         when_a_copy_begins(move || write_over(&open, b"mail, and more"));
         let import = |id: &str| {
-            let mut config = config();
-            config.vault.id = id.into();
+            let mut settings = settings();
+            settings.vault.id = id.into();
             import_logical_os_path(
                 &root,
-                config,
+                settings,
                 b"pass-word-ok",
                 FAST_KDF,
                 &single,
@@ -1925,7 +1925,7 @@ mode = "encrypted"
             });
             import_logical_os_path(
                 &root,
-                config(),
+                settings(),
                 b"pass-word-ok",
                 slow,
                 &dir,
@@ -1973,7 +1973,7 @@ mode = "encrypted"
     fn ingest_session(root: &DataFolder) {
         crate::create_vault_as_job(
             root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -2427,7 +2427,7 @@ mode = "encrypted"
         crate::store::flip_derived_keks(1);
         crate::create_vault_as_job(
             &root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -2446,7 +2446,7 @@ mode = "encrypted"
     #[test]
     fn a_streamed_tree_is_stored_then_closed() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
+        crate::create_vault(&root, settings(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs_ensure_folder(&root, "notes", "/", "empty").unwrap();
         crate::vault::fs_ensure_folder(&root, "notes", "/", "trip").unwrap();
@@ -2483,7 +2483,7 @@ mode = "encrypted"
     #[test]
     fn the_discard_of_an_import_refuses_a_vault_no_import_fills() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
+        crate::create_vault(&root, settings(), b"pass-word-ok", FAST_KDF).unwrap();
         let dir = root.vault_dir("notes").unwrap();
         assert!(matches!(
             abort_import_vault(&root, "notes"),
@@ -2543,7 +2543,7 @@ mode = "encrypted"
             }
         }
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
+        crate::create_vault(&root, settings(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let err = ingest_import_reader(&root, "notes", "/", "db.bin", &mut Refused, 0, &job())
             .unwrap_err();
@@ -2565,7 +2565,7 @@ mode = "encrypted"
     #[test]
     fn a_stopped_file_import_leaves_no_file() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
+        crate::create_vault(&root, settings(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let id = job();
         crate::session::stop_job(&id).unwrap();
@@ -2583,7 +2583,7 @@ mode = "encrypted"
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault_as_job(
             &root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -2592,7 +2592,7 @@ mode = "encrypted"
         )
         .unwrap();
         let marked = || {
-            crate::config::load_vault_config(root.vault_dir("notes").unwrap())
+            crate::settings::load_vault_settings(root.vault_dir("notes").unwrap())
                 .unwrap()
                 .importing
                 .is_some()
@@ -2620,7 +2620,7 @@ mode = "encrypted"
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault_as_job(
             &root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -2631,7 +2631,7 @@ mode = "encrypted"
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], 5, &job()).unwrap();
         let marked = || {
-            crate::config::load_vault_config(root.vault_dir("notes").unwrap())
+            crate::settings::load_vault_settings(root.vault_dir("notes").unwrap())
                 .unwrap()
                 .importing
                 .is_some()
@@ -2668,17 +2668,17 @@ mode = "encrypted"
     #[test]
     fn a_new_vault_never_takes_the_marks_its_settings_carry() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        let mut carried = config();
-        carried.deleting = Some(crate::config::vault_config::VaultDeletingSection {
+        let mut carried = settings();
+        carried.deleting = Some(crate::settings::vault_settings::VaultDeletingSection {
             outside_backups: true,
             overwrite: crate::vault::DeleteMode::All,
             identity: None,
         });
-        carried.importing = Some(crate::config::vault_config::VaultImportingSection {
+        carried.importing = Some(crate::settings::vault_settings::VaultImportingSection {
             started_at: "2026-11-24T00:20:46.000Z".into(),
         });
         crate::create_vault(&root, carried, b"pass-word-ok", FAST_KDF).unwrap();
-        let made = crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
+        let made = crate::settings::load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
         assert_eq!(made.deleting, None);
         assert_eq!(made.importing, None);
     }
@@ -2690,7 +2690,7 @@ mode = "encrypted"
         crate::host_fs::write(&file, b"marker").unwrap();
         let err = import_logical_os_path(
             &root,
-            config(),
+            settings(),
             b"pass-word-ok",
             FAST_KDF,
             &file,

@@ -160,11 +160,11 @@ export function vaultRowClickLabelKey(click: VaultRowClick): I18nKey | null {
     case "resume_unlock":
       return "action.unlock";
     case "settings_password":
-      return "modal.settings.area.password";
+      return "modal.vault_settings.area.password";
     case "settings_kdf":
-      return "modal.settings.area.kdf";
+      return "modal.vault_settings.area.kdf";
     case "settings_storage":
-      return "modal.settings.area.storage";
+      return "modal.vault_settings.area.storage";
     case "export":
       return "action.export_vault";
     case "data_folder":
@@ -180,7 +180,7 @@ export function vaultRowClickLabelKey(click: VaultRowClick): I18nKey | null {
   }
 }
 
-/** Whether this role waits for a second press, from the two System settings switches. */
+/** Whether this role waits for a second press, from the two App settings switches. */
 export function vaultRowButtonTwoStep(
   role: VaultRowButtonRole,
   ui: { lifecycle_confirm_stop: boolean; lifecycle_confirm_lock: boolean },

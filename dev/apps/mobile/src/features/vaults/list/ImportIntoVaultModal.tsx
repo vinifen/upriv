@@ -3,8 +3,8 @@ import { StyleSheet, Text, View } from "react-native";
 import {
   IMPORT_INTO_PROGRESS_COPY,
   importIntoLanding,
-  requireVaultConfigEditLockedI18nKey,
-  vaultConfigEditAllowed,
+  requireVaultEditLockedI18nKey,
+  vaultEditAllowed,
   type ImportIntoChoice,
   type ImportIntoSource,
   type VaultListItem,
@@ -110,7 +110,7 @@ function ImportIntoVaultWindow({
     if (reason !== null) onClearFailure();
   };
   const running = job?.vaultId === vault.id ? job : null;
-  const blocked = !vaultConfigEditAllowed("action.import_into", vault, pipelineListStatus);
+  const blocked = !vaultEditAllowed("action.import_into", vault, pipelineListStatus);
   const ready =
     !blocked &&
     !picking &&
@@ -203,7 +203,7 @@ function ImportIntoVaultWindow({
         <View style={styles.body}>
           {blocked ? (
             <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
-              {t(requireVaultConfigEditLockedI18nKey("action.import_into"))}
+              {t(requireVaultEditLockedI18nKey("action.import_into"))}
             </Text>
           ) : null}
           <View style={styles.group}>

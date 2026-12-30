@@ -1,12 +1,8 @@
 import type { AppServices } from "@upriv/shared";
 import { useEffect, type ReactNode } from "react";
 import { AppState } from "react-native";
-import {
-  AppSettingsProvider,
-  SettingsPersistErrorToast,
-  DataFolderGate,
-  MobileDataFolderDeleteProvider,
-} from "@/features/system/settings";
+import { DataFolderGate, MobileDataFolderDeleteProvider } from "@/features/app/data-folder";
+import { AppSettingsProvider, SettingsPersistErrorToast } from "@/features/app/settings";
 import { FileManagerProvider } from "@/features/vaults/file-manager";
 import { DropdownOverlayProvider } from "@/components/ui/DropdownOverlayHost";
 import { ThemeProvider } from "@/theme";

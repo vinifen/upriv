@@ -8,7 +8,7 @@ import {
   type StagedDataFolderDelete,
   type WorkspaceResetBlock,
 } from "@upriv/shared/react";
-import { DataFolderDeletePanel } from "@/features/system/settings/DataFolderDeletePanel";
+import { DataFolderDeletePanel } from "@/features/app/data-folder/DataFolderDeletePanel";
 import { ResetWorkspaceModal } from "../ResetWorkspaceModal";
 
 const state = vi.hoisted(() => ({

@@ -223,7 +223,7 @@
   "skipped": [
     ".upriv-meta",
     "docs/.upriv-meta",
-    ".upriv-meta/config.toml",
+    ".upriv-meta/vault_settings.toml",
     ".upriv-plain",
     ".upriv-plain-marker",
     "docs/.upriv-plain.tmp/a.txt"

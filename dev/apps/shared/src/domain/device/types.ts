@@ -14,7 +14,7 @@ export interface DeviceInfo {
 }
 
 /**
- * One `[devices.<id>]` of the data folder's `settings.toml`: the number its
+ * One `[devices.<id>]` of the data folder's `app_settings.toml`: the number its
  * system reserves for it while it has a saved group, and its nickname.
  */
 export interface DeviceLabel {

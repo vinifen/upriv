@@ -3,7 +3,7 @@ import type { AppLogFile } from "./types";
 import type { ParsedLogLevel, ParsedLogLine } from "./parsed";
 
 const LOG_LINE_RE = /^(\d{4})\s+(\S+)\s+(DEBUG|INFO|WARN|ERROR)\s+(\S+)(?:\s+(.*))?$/;
-// Line index is 4 digits (0001–1000) — matches Rust writer cap in `LogConfig::effective_entries_per_file`.
+// Line index is 4 digits (0001–1000) — matches Rust writer cap in `LoggerOptions::effective_entries_per_file`.
 
 export function formatLogFileDate(iso: string, locale: string): string {
   return formatIsoDate(iso, locale);

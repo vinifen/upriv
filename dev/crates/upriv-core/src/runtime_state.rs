@@ -19,14 +19,14 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::config::tolerant::{
-    log_fixes, read_json_object, read_record, record_file_text, settle, FileKind, FileRead, Fixes,
-};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, IdFile};
 use crate::lockfile::VaultLock;
 use crate::paths::{self, DataFolder};
+use crate::settings::tolerant::{
+    log_fixes, read_json_object, read_record, record_file_text, settle, FileKind, FileRead, Fixes,
+};
 
 /// The layout of `state.json` this Upriv writes, and the highest it reads.
 pub(crate) const STATE_FORMAT_VERSION: u32 = 1;
@@ -455,7 +455,7 @@ fn note_unreadable_record(kind: &'static str) {
             &[("kind", kind)],
         );
     }
-    crate::config::file_notices::note_record_unreadable();
+    crate::settings::file_notices::note_record_unreadable();
 }
 
 /// The state `object` holds. `None` when it is not the shape of `state.json`:
@@ -593,7 +593,7 @@ impl UnfinishedFileRecord {
 /// Read without invoking quarantine or repair. A malformed source must
 /// stop a copy before reservation would change the live recovery records.
 pub(crate) fn export_snapshot(root: &DataFolder) -> Result<Option<Vec<u8>>> {
-    use crate::config::tolerant::{parse_json_object, read_bytes};
+    use crate::settings::tolerant::{parse_json_object, read_bytes};
     with_state_lock(|| {
         let path = root.state_path();
         let Some(bytes) = read_bytes(&path)? else {
@@ -601,7 +601,8 @@ pub(crate) fn export_snapshot(root: &DataFolder) -> Result<Option<Vec<u8>>> {
         };
         let mut fixes = Fixes::default();
         let parsed = parse_json_object(&bytes, FileKind::State, STATE_FORMAT_VERSION, &mut fixes);
-        match crate::config::too_new::note(&path, FileKind::State, STATE_FORMAT_VERSION, parsed)? {
+        match crate::settings::too_new::note(&path, FileKind::State, STATE_FORMAT_VERSION, parsed)?
+        {
             FileRead::Missing => Ok(None),
             FileRead::Read(object) => {
                 if state_from(object, &mut fixes).is_none() || !fixes.is_empty() {
@@ -619,7 +620,7 @@ pub(crate) fn export_snapshot(root: &DataFolder) -> Result<Option<Vec<u8>>> {
 /// wrote it.
 pub(crate) fn load_runtime_state_readonly(root: &DataFolder) -> Result<Option<RuntimeState>> {
     let path = root.state_path();
-    match crate::config::tolerant::read_json_object_readonly(
+    match crate::settings::tolerant::read_json_object_readonly(
         &path,
         FileKind::State,
         STATE_FORMAT_VERSION,
@@ -680,16 +681,16 @@ pub(crate) fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Res
         }
     }
     let body = record_file_text(STATE_FORMAT_VERSION, &stored)?;
-    let original = crate::config::tolerant::read_bytes(&path)?;
+    let original = crate::settings::tolerant::read_bytes(&path)?;
     if let Some(bytes) = &original {
-        let parsed = crate::config::tolerant::parse_json_object(
+        let parsed = crate::settings::tolerant::parse_json_object(
             bytes,
             FileKind::State,
             STATE_FORMAT_VERSION,
             &mut Fixes::default(),
         );
         if matches!(
-            crate::config::too_new::note(&path, FileKind::State, STATE_FORMAT_VERSION, parsed)?,
+            crate::settings::too_new::note(&path, FileKind::State, STATE_FORMAT_VERSION, parsed)?,
             FileRead::Unparsed(_)
         ) {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
@@ -1204,7 +1205,7 @@ mod tests {
     use crate::test_support::FAST_KDF;
     use crate::vault::{close_vault, create_vault, open_vault};
 
-    fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> crate::settings::VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -1215,7 +1216,7 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     /// A drive connected again gets another device number, and exFAT numbers
@@ -1283,7 +1284,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1315,7 +1316,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )

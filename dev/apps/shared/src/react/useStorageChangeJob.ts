@@ -33,7 +33,7 @@ export interface StorageChangeJobEvents {
 
 /**
  * The Storage change of a closed vault: the password unlocks it, then its
- * storage value is sealed in the index and copied to `config.toml`. Owned by
+ * storage value is sealed in the index and copied to `vault_settings.toml`. Owned by
  * the vault list so it keeps running when the settings window closes. One at
  * a time.
  */

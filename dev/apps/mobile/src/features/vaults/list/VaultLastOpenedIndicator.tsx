@@ -8,7 +8,7 @@ interface VaultLastOpenedIndicatorProps {
   size?: number;
 }
 
-/** Marks the vault id stored in `[app].last_opened_vault` (global pointer). */
+/** Marks the vault id stored in `[ui].last_opened_vault` (global pointer). */
 export function VaultLastOpenedIndicator({
   active = false,
   size = 14,

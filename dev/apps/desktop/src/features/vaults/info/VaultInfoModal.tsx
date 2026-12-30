@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { VaultSettingsSection } from "@/components/settings";
-import { InfoFieldList } from "@/features/system/info/InfoFieldList";
+import { InfoFieldList } from "@/features/app/info/InfoFieldList";
 import { Button, ContentSkeleton, Modal } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import {
   useBackupService,
   useFolderListService,

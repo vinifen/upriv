@@ -16,7 +16,7 @@ import {
   type VaultKeyStatus,
   type VaultListItem,
   type VaultInfoSizes,
-  type VaultSettingsConfig,
+  type VaultSettings,
 } from "../domain";
 import type {
   BackupService,
@@ -50,7 +50,7 @@ export interface UseVaultInfoDataOptions {
 /** What core answers for one vault, each part on its own as it lands. */
 interface ReadParts {
   vaultId: string;
-  settings: VaultSettingsConfig | null | "reading";
+  settings: VaultSettings | null | "reading";
   paths: VaultInfoPaths | null;
   /** `null` while the list is read. */
   backupSections: VaultBackupSection[] | null;
@@ -171,23 +171,25 @@ export function useVaultInfoData({
         fail(error);
       },
     );
-    void dataFolderService.resolve({ bootstrap: { locale: localeRef.current } }).then((root) => {
-      if (root.status !== "found") {
-        fail(dataFolderGoneRpcError());
-        return;
-      }
-      const base = dataFolderPathOf(root, fallbackDataFolderBase);
-      const store = `.upriv/vaults/${current.id}/store`;
-      const backups = `${SHARED_BACKUPS_CONTAINER}/${current.id}`;
-      land({
-        paths: {
-          storePath: dataFolderShownPath(base, store),
-          backupsPath: dataFolderShownPath(base, backups),
-          storeOpenPath: dataFolderOpenPath(base, store),
-          backupsOpenPath: dataFolderOpenPath(base, backups),
-        },
-      });
-    }, fail);
+    void dataFolderService
+      .resolve({ initialSettings: { locale: localeRef.current } })
+      .then((root) => {
+        if (root.status !== "found") {
+          fail(dataFolderGoneRpcError());
+          return;
+        }
+        const base = dataFolderPathOf(root, fallbackDataFolderBase);
+        const store = `.upriv/vaults/${current.id}/store`;
+        const backups = `${SHARED_BACKUPS_CONTAINER}/${current.id}`;
+        land({
+          paths: {
+            storePath: dataFolderShownPath(base, store),
+            backupsPath: dataFolderShownPath(base, backups),
+            storeOpenPath: dataFolderOpenPath(base, store),
+            backupsOpenPath: dataFolderOpenPath(base, backups),
+          },
+        });
+      }, fail);
 
     return () => {
       cancelled = true;

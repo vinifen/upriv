@@ -25,8 +25,8 @@ use zip::ZipArchive;
 
 use super::package::Package;
 use super::zip_io::{try_read_small_zip_entry, BackupRead};
-use crate::config::tolerant::{FileKind, Version};
 use crate::error::UprivError;
+use crate::settings::tolerant::{FileKind, Version};
 use crate::store::META_DIR;
 
 /// Its name in `.upriv-meta/`.

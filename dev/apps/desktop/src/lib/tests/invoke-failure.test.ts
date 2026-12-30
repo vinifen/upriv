@@ -52,9 +52,9 @@ describe("parseInvokeFailure", () => {
 
   it("keeps multiline daemon messages", () => {
     const err = parseInvokeFailure(
-      new Error("Error invoking remote method 'x': Error: invalid_config: line 1\nline 2"),
+      new Error("Error invoking remote method 'x': Error: vault_settings_invalid: line 1\nline 2"),
     );
-    expect(err.code).toBe("invalid_config");
+    expect(err.code).toBe("vault_settings_invalid");
     expect(err.message).toBe("line 1\nline 2");
   });
 

@@ -45,9 +45,9 @@ export const KDF_MEMORY_UNIT_CHOICES: readonly KdfMemoryUnitChoice[] = ["auto", 
 
 /** The label of each unit, in the select's list and on its button. */
 export const KDF_MEMORY_UNIT_LABEL: Record<KdfMemoryUnitChoice, I18nKey> = {
-  auto: "modal.settings.kdf.unit_auto",
-  MiB: "modal.settings.kdf.unit_mib",
-  GiB: "modal.settings.kdf.unit_gib",
+  auto: "modal.vault_settings.kdf.unit_auto",
+  MiB: "modal.vault_settings.kdf.unit_mib",
+  GiB: "modal.vault_settings.kdf.unit_gib",
 };
 
 /** The limit a number beyond the range becomes, when it was beyond one. */
@@ -182,14 +182,15 @@ export function memoryLine(
   choice: KdfMemoryUnitChoice = "auto",
 ): KdfText {
   const read = readMemoryInput(text, choice);
-  if (!read) return { key: "modal.settings.kdf.read.memory_empty", params: { last: String(last) } };
+  if (!read)
+    return { key: "modal.vault_settings.kdf.read.memory_empty", params: { last: String(last) } };
   const value = decimals(read.typed, choice === "GiB" ? 10 : 3, locale);
   const gib = read.unit === "GiB";
   if (read.limit === "max") {
     return {
       key: gib
-        ? "modal.settings.kdf.read.memory_over_gib"
-        : "modal.settings.kdf.read.memory_over_mib",
+        ? "modal.vault_settings.kdf.read.memory_over_gib"
+        : "modal.vault_settings.kdf.read.memory_over_mib",
       params: {
         value,
         mib: String(MAX_KDF_MEMORY_MIB),
@@ -200,8 +201,8 @@ export function memoryLine(
   if (read.limit === "min") {
     return {
       key: gib
-        ? "modal.settings.kdf.read.memory_under_gib"
-        : "modal.settings.kdf.read.memory_under_mib",
+        ? "modal.vault_settings.kdf.read.memory_under_gib"
+        : "modal.vault_settings.kdf.read.memory_under_mib",
       params: { value, mib: String(MIN_KDF_MEMORY_MIB) },
     };
   }
@@ -209,21 +210,22 @@ export function memoryLine(
   if (gib) {
     return {
       key: read.exact
-        ? "modal.settings.kdf.read.memory_gib_exact"
-        : "modal.settings.kdf.read.memory_gib_rounded",
+        ? "modal.vault_settings.kdf.read.memory_gib_exact"
+        : "modal.vault_settings.kdf.read.memory_gib_rounded",
       params: { value, mib },
     };
   }
   if (!read.exact) {
-    return { key: "modal.settings.kdf.read.memory_mib_rounded", params: { value, mib } };
+    return { key: "modal.vault_settings.kdf.read.memory_mib_rounded", params: { value, mib } };
   }
-  if (read.mib < MIB_PER_GIB) return { key: "modal.settings.kdf.read.memory_mib", params: { mib } };
+  if (read.mib < MIB_PER_GIB)
+    return { key: "modal.vault_settings.kdf.read.memory_mib", params: { mib } };
   const inGib = read.mib / MIB_PER_GIB;
   const whole = Number.isInteger(inGib * 100);
   return {
     key: whole
-      ? "modal.settings.kdf.read.memory_mib_gib_exact"
-      : "modal.settings.kdf.read.memory_mib_gib_rounded",
+      ? "modal.vault_settings.kdf.read.memory_mib_gib_exact"
+      : "modal.vault_settings.kdf.read.memory_mib_gib_rounded",
     params: { mib, gib: decimals(inGib, whole ? 2 : 1, locale) },
   };
 }
@@ -233,21 +235,21 @@ export function passesLine(text: string, last: number): KdfText {
   const read = readPassesInput(text);
   if (!read) {
     return last === 1
-      ? { key: "modal.settings.kdf.read.passes_empty_one" }
-      : { key: "modal.settings.kdf.read.passes_empty", params: { n: String(last) } };
+      ? { key: "modal.vault_settings.kdf.read.passes_empty_one" }
+      : { key: "modal.vault_settings.kdf.read.passes_empty", params: { n: String(last) } };
   }
   if (read.limit === "max") {
     return {
-      key: "modal.settings.kdf.read.passes_over",
+      key: "modal.vault_settings.kdf.read.passes_over",
       params: { n: read.typed, max: String(MAX_KDF_PASSES) },
     };
   }
   if (read.limit === "min") {
-    return { key: "modal.settings.kdf.read.passes_under", params: { n: read.typed } };
+    return { key: "modal.vault_settings.kdf.read.passes_under", params: { n: read.typed } };
   }
   return read.passes === 1
-    ? { key: "modal.settings.kdf.read.passes_one" }
-    : { key: "modal.settings.kdf.read.passes", params: { n: String(read.passes) } };
+    ? { key: "modal.vault_settings.kdf.read.passes_one" }
+    : { key: "modal.vault_settings.kdf.read.passes", params: { n: String(read.passes) } };
 }
 
 /** What a memory amount means, for the last option: its badge and its text. */
@@ -256,21 +258,21 @@ export function memoryRange(mib: number): KdfRange {
     return {
       badge: "less-secure",
       tone: "less-secure",
-      text: { key: "modal.settings.kdf.range.memory_least" },
+      text: { key: "modal.vault_settings.kdf.range.memory_least" },
     };
   }
-  if (mib < 256) return { text: { key: "modal.settings.kdf.range.memory_low" } };
+  if (mib < 256) return { text: { key: "modal.vault_settings.kdf.range.memory_low" } };
   if (mib === 256) {
-    return { badge: "default", text: { key: "modal.settings.kdf.range.memory_default" } };
+    return { badge: "default", text: { key: "modal.vault_settings.kdf.range.memory_default" } };
   }
-  if (mib < 1024) return { text: { key: "modal.settings.kdf.range.memory_more" } };
+  if (mib < 1024) return { text: { key: "modal.vault_settings.kdf.range.memory_more" } };
   if (mib < 2048) {
-    return { badge: "more-secure", text: { key: "modal.settings.kdf.range.memory_much" } };
+    return { badge: "more-secure", text: { key: "modal.vault_settings.kdf.range.memory_much" } };
   }
   if (mib <= 4096) {
-    return { badge: "more-secure", text: { key: "modal.settings.kdf.range.memory_large" } };
+    return { badge: "more-secure", text: { key: "modal.vault_settings.kdf.range.memory_large" } };
   }
-  return { badge: "more-secure", text: { key: "modal.settings.kdf.range.memory_largest" } };
+  return { badge: "more-secure", text: { key: "modal.vault_settings.kdf.range.memory_largest" } };
 }
 
 /**
@@ -283,23 +285,24 @@ export function passesRange(passes: number, locale: string): KdfRange {
     return {
       badge: "less-secure",
       tone: "less-secure",
-      text: { key: "modal.settings.kdf.range.passes_one" },
+      text: { key: "modal.vault_settings.kdf.range.passes_one" },
     };
   }
-  if (passes < 8) return { text: { key: "modal.settings.kdf.range.passes_few" } };
+  if (passes < 8) return { text: { key: "modal.vault_settings.kdf.range.passes_few" } };
   if (passes === 8) {
-    return { badge: "default", text: { key: "modal.settings.kdf.range.passes_default" } };
+    return { badge: "default", text: { key: "modal.vault_settings.kdf.range.passes_default" } };
   }
-  if (passes < 16) return { text: { key: "modal.settings.kdf.range.passes_more", params: times } };
+  if (passes < 16)
+    return { text: { key: "modal.vault_settings.kdf.range.passes_more", params: times } };
   if (passes <= 32) {
     return {
       badge: "more-secure",
-      text: { key: "modal.settings.kdf.range.passes_many", params: times },
+      text: { key: "modal.vault_settings.kdf.range.passes_many", params: times },
     };
   }
   return {
     badge: "more-secure",
-    text: { key: "modal.settings.kdf.range.passes_most", params: times },
+    text: { key: "modal.vault_settings.kdf.range.passes_most", params: times },
   };
 }
 

@@ -24,7 +24,7 @@ import {
   matchesBackupDeleteConfirmation,
   queuedBackupKeys,
   toggleBackupSection,
-  vaultConfigEditLockedI18nKey,
+  vaultEditLockedI18nKey,
   type BackupListSection,
   type BackupNameRoom,
   type BackupSectionKind,
@@ -610,7 +610,7 @@ export function VaultBackupsModal({
         ) : null}
       </View>
     ) : undefined;
-  const deleteLockedKey = vaultConfigEditLockedI18nKey("action.delete_backups");
+  const deleteLockedKey = vaultEditLockedI18nKey("action.delete_backups");
 
   return (
     <Modal
@@ -754,9 +754,7 @@ export function VaultBackupsModal({
             })}
           </Text>
           <Text style={typography.bodyMuted}>{t("modal.backup.delete_confirm")}</Text>
-          <Text style={[typography.mono, styles.confirmPhrase]}>
-            {backupDeleteConfirmPhrase(vault.id, deleteCount)}
-          </Text>
+          <Text style={typography.mono}>{backupDeleteConfirmPhrase(vault.id, deleteCount)}</Text>
           <ThemedInput
             value={confirmText}
             onChangeText={setConfirmText}
@@ -1399,7 +1397,7 @@ function BackupRow({
               </Text>
               {entry.saved ? (
                 <View style={[styles.badge, { backgroundColor: colorAlpha(colors.accent, 0.15) }]}>
-                  <Text style={[styles.badgeText, { color: colors.accent }]}>
+                  <Text style={[styles.badgeText, { color: colors.onSurface }]}>
                     {t("modal.backup.saved_badge")}
                   </Text>
                 </View>
@@ -1653,5 +1651,4 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg,
     gap: spacing.sm,
   },
-  confirmPhrase: { opacity: 0.8 },
 });

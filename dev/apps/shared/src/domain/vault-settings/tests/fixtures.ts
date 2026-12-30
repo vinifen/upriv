@@ -1,16 +1,16 @@
 import type { StorageMode } from "../../vault";
-import type { VaultSettingsConfig } from "..";
+import type { VaultSettings } from "..";
 
-/** Minimal valid `VaultSettingsConfig` for domain tests. */
+/** Minimal valid `VaultSettings` for domain tests. */
 export function vaultSettingsFixture(
   overrides: {
     storageMode?: StorageMode;
-    sevenZip?: Partial<VaultSettingsConfig["seven_zip"]>;
-    vault?: Partial<VaultSettingsConfig["vault"]>;
-    security?: Partial<VaultSettingsConfig["security"]>;
-    clipboard?: Partial<VaultSettingsConfig["clipboard"]>;
+    sevenZip?: Partial<VaultSettings["seven_zip"]>;
+    vault?: Partial<VaultSettings["vault"]>;
+    security?: Partial<VaultSettings["security"]>;
+    clipboard?: Partial<VaultSettings["clipboard"]>;
   } = {},
-): VaultSettingsConfig {
+): VaultSettings {
   const storageMode = overrides.storageMode ?? "encrypted";
   return {
     vault: {

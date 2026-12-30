@@ -193,7 +193,7 @@ describe("the range of a memory amount", () => {
     [8192, "memory_largest", "more-secure"],
   ] as const)("%i MiB reads %s", (mib, key, badge) => {
     const range = memoryRange(mib);
-    expect(range.text.key).toBe(`modal.settings.kdf.range.${key}`);
+    expect(range.text.key).toBe(`modal.vault_settings.kdf.range.${key}`);
     expect(range.badge).toBe(badge);
   });
 
@@ -217,7 +217,7 @@ describe("the range of a pass count", () => {
     [64, "passes_most", "more-secure"],
   ] as const)("%i passes read %s", (passes, key, badge) => {
     const range = passesRange(passes, "en");
-    expect(range.text.key).toBe(`modal.settings.kdf.range.${key}`);
+    expect(range.text.key).toBe(`modal.vault_settings.kdf.range.${key}`);
     expect(range.badge).toBe(badge);
   });
 

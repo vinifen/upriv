@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 
 use zip::ZipArchive;
 
-use crate::config::{save_vault_config, taken_vault_ids, VaultConfig};
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::folder_list::backup_dirs::zips_dir;
 use crate::held_folder::HeldFolder;
@@ -25,6 +24,7 @@ use crate::host_fs::{folder_identity, File, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
 use crate::session::{with_vault_dir_lock, BackupReadGuard, Job, JobKind};
+use crate::settings::{save_vault_settings, taken_vault_ids, VaultSettings};
 use crate::store::{
     blob_file_id, content_hash_hex, ensure_danger_notice, inspect_header_versions, vault_identity,
     VaultStorage, DATA_DIR_NAME,
@@ -36,9 +36,9 @@ use super::carried_backups::{
     clear_published_marker, prepare_external_saves, publish_staged, remove_staged,
     stage_carried_backups, staging_dir,
 };
+use super::carried_settings::parse_carried_vault_settings;
 use super::create::{claim_new_vault_dir, fresh_marks, ClaimedDir, NewVault};
 use super::data_folder_export::vault_dirs;
-use super::embedded_settings::{parse_embedded_settings, ZIP_CONFIG_ENTRY};
 use super::export::{hold_closed_vault, with_held_vault, ClosedVaultUse};
 use super::folder_vault::{look_into, ChosenFolder};
 use super::found_vault::{in_zip, Found};
@@ -54,6 +54,7 @@ use super::vault_source::{
     header_effort, total_size, SourceFile, VaultFiles, VaultSource, ZipVault,
 };
 use super::zip_io::{buffered_zip_reader, copy_through, PacedFile, ZIP_COPY_BUFFER};
+use crate::settings::VAULT_SETTINGS_FILE_NAME;
 
 /// A vault copied into this data folder, and what did not come in whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,23 +120,23 @@ impl ChosenZip {
 /// `saves/` in the first of the new vault's backup folders that answers.
 pub fn import_store(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     source: &str,
     name: Option<&str>,
     keep_backups: bool,
     job_id: &str,
 ) -> Result<ImportedStore> {
-    let vault_id = config.vault.id.clone();
+    let vault_id = settings.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         let path = Path::new(source);
         if path.host_is_dir() {
-            return copy_from_folder(root, config, ChosenItem { path, name }, keep_backups, job);
+            return copy_from_folder(root, settings, ChosenItem { path, name }, keep_backups, job);
         }
         let chosen = ChosenZip::open(root, source)?;
         let reader = buffered_zip_reader(chosen.file)?;
         copy_from_zip(
             root,
-            config,
+            settings,
             reader,
             chosen.len,
             &chosen.name,
@@ -149,16 +150,16 @@ pub fn import_store(
 #[cfg(test)]
 pub(super) fn import_store_zip(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     zip_bytes: &[u8],
     keep_backups: bool,
     job_id: &str,
 ) -> Result<ImportedStore> {
-    let vault_id = config.vault.id.clone();
+    let vault_id = settings.vault.id.clone();
     let len = zip_bytes.len() as u64;
     let reader = std::io::Cursor::new(zip_bytes);
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
-        copy_from_zip(root, config, reader, len, "Notes.zip", keep_backups, job)
+        copy_from_zip(root, settings, reader, len, "Notes.zip", keep_backups, job)
     })
 }
 
@@ -166,7 +167,7 @@ pub(super) fn import_store_zip(
 /// person knows as `chosen`.
 fn copy_from_zip<R: Read + Seek>(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     reader: R,
     len: u64,
     chosen: &str,
@@ -180,7 +181,7 @@ fn copy_from_zip<R: Read + Seek>(
         return Err(archive_invalid("this .zip holds no vault"));
     };
     let mut vault = ZipVault::new(archive, &source_failed, found, len);
-    copy_vault(root, config, &mut vault, chosen, keep_backups, job)
+    copy_vault(root, settings, &mut vault, chosen, keep_backups, job)
 }
 
 /// Copy the vault in the folder `chosen`. One of this data folder's own is
@@ -188,7 +189,7 @@ fn copy_from_zip<R: Read + Seek>(
 /// registry's lock, and a rename that holds that one waits for the folder's.
 fn copy_from_folder(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     chosen: ChosenItem<'_>,
     keep_backups: bool,
     job: &Job,
@@ -205,7 +206,7 @@ fn copy_from_folder(
         with_held_vault(hold, || Ok(()))?;
     }
     let (name, ..) = ChosenName::Kept(chosen.name).of(chosen.path);
-    copy_vault(root, config, &mut vault, &name, keep_backups, job)
+    copy_vault(root, settings, &mut vault, &name, keep_backups, job)
 }
 
 /// The vault of this data folder whose `store/` is the folder `store`,
@@ -224,7 +225,7 @@ fn own_vault_at(root: &DataFolder, store: &Path) -> Result<Option<String>> {
 /// here, before the new vault's folder exists.
 fn copy_vault<S: VaultSource>(
     root: &DataFolder,
-    mut config: VaultConfig,
+    mut settings: VaultSettings,
     source: &mut S,
     chosen: &str,
     keep_backups: bool,
@@ -232,10 +233,10 @@ fn copy_vault<S: VaultSource>(
 ) -> Result<ImportedStore> {
     header_effort(source)?;
     // The copy keeps the storage value sealed in its index, which only its
-    // password could change, so the new `config.toml` holds the copy of it
-    // the source carries, whatever `config` says. One that disagrees with the
+    // password could change, so the new `vault_settings.toml` holds the copy of it
+    // the source carries, whatever `settings` says. One that disagrees with the
     // sealed value meets a reset at the first open.
-    config.storage = carried_storage(source);
+    settings.storage = carried_storage(source);
     let mut files = source.files()?;
     job.ensure_running()?;
     ensure_vault_fits(root, &files.store, chosen)?;
@@ -243,16 +244,16 @@ fn copy_vault<S: VaultSource>(
         files.backups.clear();
     }
     job.set_total(source.bytes_to_read(&files));
-    make_vault(root, config, source, &files, job)
+    make_vault(root, settings, source, &files, job)
 }
 
 /// The storage value in the settings the vault carries. Settings that are not
 /// there, do not read, or are a newer Upriv's carry the default.
 fn carried_storage<S: VaultSource>(source: &mut S) -> VaultStorage {
     source
-        .read_small(ZIP_CONFIG_ENTRY, SETTINGS_MAX_BYTES)
-        .and_then(|bytes| parse_embedded_settings(&bytes).ok())
-        .map(|settings| settings.config.storage)
+        .read_small(VAULT_SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES)
+        .and_then(|bytes| parse_carried_vault_settings(&bytes).ok())
+        .map(|carried| carried.settings.storage)
         .unwrap_or_default()
 }
 
@@ -270,17 +271,18 @@ fn ensure_vault_fits<P>(root: &DataFolder, files: &[SourceFile<P>], chosen: &str
     ensure_free_bytes(root, total_size(files))
 }
 
-fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<String> {
-    config.vault.display_name = crate::config::vault_config::normalize_and_validate_display_name(
-        &config.vault.display_name,
-    )?;
+fn prepare_imported_id(root: &DataFolder, settings: &mut VaultSettings) -> Result<String> {
+    settings.vault.display_name =
+        crate::settings::vault_settings::normalize_and_validate_display_name(
+            &settings.vault.display_name,
+        )?;
     let mut existing: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
     existing.sort();
-    if config.vault.id.trim().is_empty() {
-        config.vault.id = display_name_to_vault_id(&config.vault.display_name, &existing);
+    if settings.vault.id.trim().is_empty() {
+        settings.vault.id = display_name_to_vault_id(&settings.vault.display_name, &existing);
     }
-    let id = config.vault.id.trim().to_string();
-    config.vault.id = id.clone();
+    let id = settings.vault.id.trim().to_string();
+    settings.vault.id = id.clone();
     Ok(id)
 }
 
@@ -293,15 +295,15 @@ fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<St
 /// the launch sweep can finish publishing them after an interruption.
 fn make_vault<S: VaultSource>(
     root: &DataFolder,
-    mut config: VaultConfig,
+    mut settings: VaultSettings,
     source: &mut S,
     files: &VaultFiles<S::Place>,
     job: &Job,
 ) -> Result<ImportedStore> {
     // A copied store is whole once its copy lands; until then the record
     // below covers it, and a cut-off copy is removed.
-    fresh_marks(&mut config, NewVault::Complete);
-    let id = prepare_imported_id(root, &mut config)?;
+    fresh_marks(&mut settings, NewVault::Complete);
+    let id = prepare_imported_id(root, &mut settings)?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
     let ClaimedDir {
@@ -315,7 +317,7 @@ fn make_vault<S: VaultSource>(
         let mut published = false;
         let created: Result<ImportedStore> = (|| {
             let token = record_import(root, &id, &dest)?;
-            save_vault_config(&dest, &config)?;
+            save_vault_settings(&dest, &settings)?;
             let store = dest.join(STORE_DIR_NAME);
             let damaged = copy_store(source, &files.store, &folder, &store, job)?;
             ensure_danger_notice(&store)?;
@@ -326,7 +328,7 @@ fn make_vault<S: VaultSource>(
             let mut staged = 0;
             if !files.backups.is_empty() {
                 // A folder that cannot take them leaves them all out.
-                if let Ok(place) = BackupPlace::first(root, &config, &id, &dest) {
+                if let Ok(place) = BackupPlace::first(root, &settings, &id, &dest) {
                     let (place, token) = waiting.insert((place, token));
                     staged =
                         stage_carried_backups(source, files, &store, &place.staging, token, job)?;
@@ -334,7 +336,7 @@ fn make_vault<S: VaultSource>(
             }
             folder.ensure_same()?;
             job.final_step()?;
-            let name = config.vault.display_name.clone();
+            let name = settings.vault.display_name.clone();
             let hash = content_hash_hex(&store).ok();
             let mut record = VaultPersistence::closed(id.clone(), name, hash);
             record.note_changed_blobs(damaged.changed);
@@ -367,7 +369,7 @@ fn make_vault<S: VaultSource>(
         }
         created
     })?;
-    crate::config::app_settings::reconcile_devices(root);
+    crate::settings::app_settings::reconcile_devices(root);
     log_event(LogLevel::Info, "vault_imported", &[("id", id.as_str())]);
     log_count("import_parts_damaged", imported.parts_damaged);
     log_count("import_backups_left_out", imported.backups_left_out);
@@ -481,14 +483,14 @@ struct BackupPlace {
 impl BackupPlace {
     /// The first folder that can take a zip now, of the lists the wizard set
     /// for the vault `id` at `vault`.
-    fn first(root: &DataFolder, config: &VaultConfig, id: &str, vault: &Path) -> Result<Self> {
+    fn first(root: &DataFolder, settings: &VaultSettings, id: &str, vault: &Path) -> Result<Self> {
         use super::backup::check_backup_dirs;
         use super::backup_folder::{reach, ready_container, targets_of};
         use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
-        let app = crate::config::load_app_settings_at(root.root())?
+        let app = crate::settings::load_app_settings_at(root.root())?
             .settings
             .backups;
-        let chain = targets_of(&app, &config.backup.devices, id, vault);
+        let chain = targets_of(&app, &settings.backup.devices, id, vault);
         let mut first = FolderState::Refused;
         for at in 0..chain.len() {
             let limit = FOLDER_STATUS_CHECK_LIMIT;
@@ -551,13 +553,14 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
-    use crate::config::load_vault_config;
+    use crate::settings::load_vault_settings;
     use crate::store::{
         VaultPlainFiles, VaultStorageMode, HEADER_COPY_FILE_NAME, HEADER_DIR_NAME,
         HEADER_FILE_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
     };
     use crate::test_support::{
-        data_folder_with, quiet_config, test_job_id, vault_files, WatchedSource, ZipBytes, FAST_KDF,
+        data_folder_with, quiet_settings, test_job_id, vault_files, WatchedSource, ZipBytes,
+        FAST_KDF,
     };
     use crate::vault::os_import::{with_file_limit, with_free_bytes};
     use crate::vault::{
@@ -571,7 +574,7 @@ mod tests {
     /// The closed vault `notes` with `files`, which writes no backup of its
     /// own.
     fn notes_with(root: &DataFolder, files: &[(&str, &[u8])]) {
-        create_vault(root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(root, "notes", PW).unwrap();
         for (path, body) in files {
             fs_write_file(root, "notes", &format!("/{path}"), body).unwrap();
@@ -594,8 +597,8 @@ mod tests {
 
     /// Make the vault `copy` from `zip`.
     fn copy(root: &DataFolder, zip: &ZipBytes) -> Result<ImportedStore> {
-        let config = quiet_config("copy", "Copy");
-        import_store_zip(root, config, &zip.0, false, &test_job_id())
+        let settings = quiet_settings("copy", "Copy");
+        import_store_zip(root, settings, &zip.0, false, &test_job_id())
     }
 
     fn whole(id: &str) -> ImportedStore {
@@ -675,11 +678,11 @@ mod tests {
         let zip = exported(&root, StoreExportInclude::default());
         let store = crate::test_support::dir_bytes(&root.vault_store_dir("notes").unwrap());
 
-        create_vault(&root, quiet_config("other", "Other"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("other", "Other"), PW, FAST_KDF).unwrap();
         open_vault(&root, "other", PW).unwrap();
         open_vault(&root, "notes", PW).unwrap();
-        let config = quiet_config("restored", "Restored");
-        let restored = import_store(&root, config, &backup, None, false, &test_job_id()).unwrap();
+        let settings = quiet_settings("restored", "Restored");
+        let restored = import_store(&root, settings, &backup, None, false, &test_job_id()).unwrap();
         assert_eq!(restored, whole("restored"));
         assert_eq!(copy(&root, &zip).unwrap(), whole("copy"));
         close_vault(&root, "notes").unwrap();
@@ -725,11 +728,11 @@ mod tests {
             let vault = delete_vault(&during, "notes", Default::default(), false, &test_job_id());
             *seen.borrow_mut() = Some((
                 matches!(zip, Err(UprivError::BackupInUse)),
-                matches!(vault, Err(UprivError::VaultConfigBusy { .. })),
+                matches!(vault, Err(UprivError::VaultSettingsBusy { .. })),
             ));
         })));
-        let config = quiet_config("copy", "Copy");
-        let copied = import_store(&root, config, &backup, None, false, &test_job_id());
+        let settings = quiet_settings("copy", "Copy");
+        let copied = import_store(&root, settings, &backup, None, false, &test_job_id());
         crate::paths::observe_atomic_writes(None);
         copied.unwrap();
         assert_eq!(*refused.borrow(), Some((true, true)));
@@ -856,8 +859,8 @@ mod tests {
             ("no-index", without(INDEX_DIR_NAME), "index"),
             ("all-damaged", all_damaged, "header"),
         ] {
-            let config = quiet_config(id, id);
-            let copied = import_store_zip(&root, config, &zip.0, false, &test_job_id()).unwrap();
+            let settings = quiet_settings(id, id);
+            let copied = import_store_zip(&root, settings, &zip.0, false, &test_job_id()).unwrap();
             // They are no part of a file.
             assert_eq!(copied, whole(id));
             let refused = open_vault(&root, id, PW).map(|_| ());
@@ -905,8 +908,8 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let missing = tmp.path().join("no-such.zip");
         for source in ["Notes.zip", missing.to_str().unwrap()] {
-            let config = quiet_config("copy", "Copy");
-            let refused = import_store(&root, config, source, None, false, &test_job_id());
+            let settings = quiet_settings("copy", "Copy");
+            let refused = import_store(&root, settings, source, None, false, &test_job_id());
             assert!(
                 matches!(refused, Err(UprivError::ImportArchiveNotFound(_))),
                 "{refused:?}"
@@ -962,9 +965,9 @@ mod tests {
         len: u64,
         id: &str,
     ) -> Result<ImportedStore> {
-        let config = quiet_config("copy", "Copy");
+        let settings = quiet_settings("copy", "Copy");
         Job::run(id, JobKind::VaultImport, Some("copy"), |job| {
-            copy_from_zip(root, config, reader, len, "Notes.zip", true, job)
+            copy_from_zip(root, settings, reader, len, "Notes.zip", true, job)
         })
     }
 
@@ -1016,7 +1019,7 @@ mod tests {
     fn a_vault_that_takes_the_place_of_the_copy_is_left_alone() {
         use crate::test_support::{copy_dir, dir_bytes};
         let (_other, other) = data_folder_with(&[]);
-        create_vault(&other, quiet_config("copy", "Theirs"), PW, FAST_KDF).unwrap();
+        create_vault(&other, quiet_settings("copy", "Theirs"), PW, FAST_KDF).unwrap();
         let theirs = other.vault_dir("copy").unwrap();
 
         let (tmp, root) = data_folder_with(&[]);
@@ -1060,8 +1063,8 @@ mod tests {
     /// the copy in its settings.
     fn storage_of(root: &DataFolder, id: &str) -> (VaultStorage, VaultStorage) {
         let store = crate::store::open_store(root.vault_store_dir(id).unwrap(), PW).unwrap();
-        let config = load_vault_config(root.vault_dir(id).unwrap()).unwrap();
-        (store.index.storage, config.storage)
+        let settings = load_vault_settings(root.vault_dir(id).unwrap()).unwrap();
+        (store.index.storage, settings.storage)
     }
 
     /// The copy keeps the storage value sealed in the vault, whatever the
@@ -1071,21 +1074,21 @@ mod tests {
     #[test]
     fn a_copy_keeps_its_sealed_storage_and_takes_the_copy_it_carries() {
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = quiet_config("notes", "Notes");
-        config.storage = PLAIN_WHOLE;
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.storage = PLAIN_WHOLE;
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
         let zip = exported(&root, StoreExportInclude::default());
         let import = |id: &str, zip: &ZipBytes| {
-            let config = quiet_config(id, id);
-            assert_eq!(config.storage, VaultStorage::default());
-            import_store_zip(&root, config, &zip.0, false, &test_job_id()).unwrap();
+            let settings = quiet_settings(id, id);
+            assert_eq!(settings.storage, VaultStorage::default());
+            import_store_zip(&root, settings, &zip.0, false, &test_job_id()).unwrap();
             storage_of(&root, id)
         };
         let carried = (PLAIN_WHOLE, PLAIN_WHOLE);
         assert_eq!(import("copy", &zip), carried);
         let backup = backed_up(&root);
-        let config = quiet_config("restored", "Restored");
-        import_store(&root, config, &backup, None, false, &test_job_id()).unwrap();
+        let settings = quiet_settings("restored", "Restored");
+        import_store(&root, settings, &backup, None, false, &test_job_id()).unwrap();
         assert_eq!(storage_of(&root, "restored"), carried);
         let first = ZipBytes::holding(&[("Notes-upriv/notes/packed.bin", b"x")]);
         let mut archive = ZipArchive::new(Cursor::new(&zip.0)).unwrap();
@@ -1106,22 +1109,22 @@ mod tests {
         assert_eq!(import("behind", &behind), carried);
 
         let default = (PLAIN_WHOLE, VaultStorage::default());
-        let missing = zip.with(|name| !name.ends_with("/config.toml"), &[]);
+        let missing = zip.with(|name| !name.ends_with("/vault_settings.toml"), &[]);
         assert_eq!(import("missing", &missing), default);
-        let damaged = zip.clone().replace("/config.toml", b"not toml");
+        let damaged = zip.clone().replace("/vault_settings.toml", b"not toml");
         assert_eq!(import("damaged", &damaged), default);
         let mut settings = toml::to_string(&{
-            let mut config = quiet_config("notes", "Notes");
-            config.storage = PLAIN_WHOLE;
-            config
+            let mut settings = quiet_settings("notes", "Notes");
+            settings.storage = PLAIN_WHOLE;
+            settings
         })
         .unwrap()
         .into_bytes();
         settings.resize(SETTINGS_MAX_BYTES as usize, b'\n');
-        let largest = zip.clone().replace("/config.toml", &settings);
+        let largest = zip.clone().replace("/vault_settings.toml", &settings);
         assert_eq!(import("largest", &largest), carried);
         settings.push(b'\n');
-        let too_large = zip.replace("/config.toml", &settings);
+        let too_large = zip.replace("/vault_settings.toml", &settings);
         assert_eq!(import("too-large", &too_large), default);
     }
 
@@ -1148,7 +1151,7 @@ mod tests {
                     matches!(
                         refused,
                         Err(UprivError::FileTooNew {
-                            file: crate::config::tolerant::FileKind::Header,
+                            file: crate::settings::tolerant::FileKind::Header,
                             format_version: 2,
                         })
                     ),
@@ -1159,10 +1162,10 @@ mod tests {
         }
 
         let settings = b"format_version = 2\n[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
-        let newer_settings = zip.replace("/config.toml", settings);
+        let newer_settings = zip.replace("/vault_settings.toml", settings);
         assert_eq!(copy(&root, &newer_settings).unwrap(), whole("copy"));
-        let config = load_vault_config(root.vault_dir("copy").unwrap()).unwrap();
-        assert_eq!(config.vault.display_name, "Copy");
+        let settings = load_vault_settings(root.vault_dir("copy").unwrap()).unwrap();
+        assert_eq!(settings.vault.display_name, "Copy");
         assert!(vault_files(&root, "copy", PW).is_empty());
     }
 
@@ -1176,9 +1179,9 @@ mod tests {
 
     /// Make the vault `id`, with its backups, from the folder `chosen`.
     fn copy_folder(root: &DataFolder, id: &str, chosen: &Path) -> Result<ImportedStore> {
-        let config = quiet_config(id, id);
+        let settings = quiet_settings(id, id);
         let source = chosen.to_str().unwrap();
-        import_store(root, config, source, None, true, &test_job_id())
+        import_store(root, settings, source, None, true, &test_job_id())
     }
 
     /// An unzipped export, and the folder a system adds around it, bring the
@@ -1277,7 +1280,7 @@ mod tests {
         let (seen, during, folder) = (Rc::clone(&held), root.clone(), vault.clone());
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             let delete = delete_vault(&during, "notes", Default::default(), false, &test_job_id());
-            let refused = matches!(delete, Err(UprivError::VaultConfigBusy { .. }));
+            let refused = matches!(delete, Err(UprivError::VaultSettingsBusy { .. }));
             let lock_is_free = crate::session::try_with_vault_dir_lock(&folder, || Ok(())).is_ok();
             seen.set((refused, lock_is_free));
         })));
@@ -1355,8 +1358,8 @@ mod tests {
         let (_tmp, root) = data_folder_with(&[]);
         let copied_while = |id: &str, during: Box<dyn FnMut()>| {
             crate::paths::observe_atomic_writes(Some(during));
-            let config = quiet_config("copy", "Copy");
-            let copied = import_store(&root, config, chosen.to_str().unwrap(), None, true, id);
+            let settings = quiet_settings("copy", "Copy");
+            let copied = import_store(&root, settings, chosen.to_str().unwrap(), None, true, id);
             crate::paths::observe_atomic_writes(None);
             assert!(nothing_left(&root), "{copied:?}");
             copied

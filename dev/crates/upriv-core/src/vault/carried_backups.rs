@@ -222,7 +222,7 @@ pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path
 /// Called only for a matching vault marker and device record.
 pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result<()> {
     let dir = root.vault_dir(id)?;
-    if dir.join("config.toml").host_is_file() {
+    if dir.join("vault_settings.toml").host_is_file() {
         let targets = super::backup_folder::targets(root, id, &dir);
         for target in targets.iter().filter(|target| !target.is_default_path()) {
             // An import stages nothing behind a link.
@@ -462,7 +462,7 @@ mod tests {
     use zip::ZipArchive;
 
     use super::*;
-    use crate::config::VaultConfig;
+    use crate::settings::VaultSettings;
     use crate::test_support::{data_folder_with, dir_bytes, test_job_id, ZipBytes, FAST_KDF};
     use crate::vault::{
         close_vault, create_vault, export_store_zip, import_store, list_backups, open_vault,
@@ -471,7 +471,7 @@ mod tests {
 
     const PW: &[u8] = b"pass-word-ok";
 
-    fn sample_config(id: &str, name: &str) -> VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> VaultSettings {
         toml::from_str(&format!(
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n"
         ))
@@ -480,15 +480,15 @@ mod tests {
 
     /// Make the vault `id` from the `.zip` at `path`.
     fn import(root: &DataFolder, id: &str, path: &Path, keep_backups: bool) -> ImportedStore {
-        let config = sample_config(id, id);
+        let settings = sample_settings(id, id);
         let source = path.to_str().unwrap();
-        import_store(root, config, source, None, keep_backups, &test_job_id()).unwrap()
+        import_store(root, settings, source, None, keep_backups, &test_job_id()).unwrap()
     }
 
     /// A vault `notes` with a backup its close wrote and a save, exported
     /// with its backups into `out`.
     fn exported_with_backups(root: &DataFolder, out: &Path) -> PathBuf {
-        create_vault(root, sample_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(root, sample_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(root, "notes", PW).unwrap();
         close_vault(root, "notes").unwrap();
         save_backup_now(root, "notes", &test_job_id()).unwrap();
@@ -587,7 +587,7 @@ mod tests {
             );
         }
         // A zip that is no backup, and a backup of another vault.
-        create_vault(&root, sample_config("other", "Other"), PW, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("other", "Other"), PW, FAST_KDF).unwrap();
         save_backup_now(&root, "other", &test_job_id()).unwrap();
         let of_another = list_backups(&root, "other").unwrap().remove(0).path;
         let of_another = crate::host_fs::read(of_another).unwrap();
@@ -691,9 +691,14 @@ mod tests {
         std::fs::create_dir(&staging).unwrap();
         let sentinel = staging.join("unrelated");
         std::fs::write(&sentinel, b"keep").unwrap();
-        let config = sample_config("copy", "Copy");
-        let refused =
-            super::super::import::import_store_zip(&root, config, b"invalid", true, &test_job_id());
+        let settings = sample_settings("copy", "Copy");
+        let refused = super::super::import::import_store_zip(
+            &root,
+            settings,
+            b"invalid",
+            true,
+            &test_job_id(),
+        );
         assert!(refused.is_err());
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
         assert_eq!(import(&root, "copy", &zip, true).backups_left_out, 2);
@@ -814,8 +819,8 @@ mod tests {
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             let _ = crate::session::stop_job(&stopping);
         })));
-        let config = sample_config("copy", "Copy");
-        let imported = import_store(&root, config, zip.to_str().unwrap(), None, true, &id);
+        let settings = sample_settings("copy", "Copy");
+        let imported = import_store(&root, settings, zip.to_str().unwrap(), None, true, &id);
         crate::paths::observe_atomic_writes(None);
         assert!(
             matches!(imported, Err(UprivError::JobStopped)),

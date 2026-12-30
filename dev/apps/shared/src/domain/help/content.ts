@@ -4,7 +4,7 @@ export const HELP_SECTIONS = [
   { id: "unlock_lock", defaultOpen: false },
   { id: "vault_settings", defaultOpen: false },
   { id: "backups", defaultOpen: false },
-  { id: "system_settings", defaultOpen: false },
+  { id: "app_settings", defaultOpen: false },
   { id: "data_folder", defaultOpen: false },
   { id: "logs", defaultOpen: false },
   { id: "security", defaultOpen: false },
@@ -39,7 +39,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.vault_settings.4",
   ],
   backups: ["modal.help.body.backups.1", "modal.help.body.backups.2"],
-  system_settings: ["modal.help.body.system_settings.1", "modal.help.body.system_settings.2"],
+  app_settings: ["modal.help.body.app_settings.1", "modal.help.body.app_settings.2"],
   data_folder: [
     "modal.help.body.data_folder.1",
     "modal.help.body.data_folder.2",

@@ -151,7 +151,7 @@ export const FileEditorSearch = forwardRef<FileEditorSearchHandle, FileEditorSea
           }}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={handleKeyDown}
-          className="h-full min-w-0 flex-1 bg-transparent text-[11px] leading-5 text-on-surface outline-none placeholder:text-on-surface-variant/60"
+          className="h-full min-w-0 flex-1 bg-transparent text-[11px] leading-5 text-on-surface outline-none placeholder:text-on-surface-variant"
         />
         {matchLabel ? (
           <span

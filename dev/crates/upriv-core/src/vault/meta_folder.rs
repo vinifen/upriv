@@ -4,7 +4,7 @@
 //! `upriv-backup.json` there (`super::backup_meta`).
 //!
 //! An export writes it only when a toggle asks for what it carries: the
-//! settings, `config.toml` (the same bytes a store zip carries, without device folder lists) with
+//! settings, `vault_settings.toml` (the same bytes a store zip carries, without device folder lists) with
 //! `export.json` (the unlock effort of the vault's header,
 //! `{"format_version":1,"unlock_effort":{"memory_mib":<n>,"passes":<n>}}`),
 //! and `.upriv-workspace.json` (the file manager workspace, under the name it
@@ -18,24 +18,24 @@ use std::path::Path;
 
 use zeroize::Zeroizing;
 
-use crate::config::tolerant::{FileKind, Version};
-use crate::config::too_new::log_met;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
+use crate::settings::tolerant::{FileKind, Version};
+use crate::settings::too_new::log_met;
 use crate::store::{
     probe_kdf_cost, read_logical_file, KdfCost, VaultIndex, INTERNAL_WORKSPACE_FILE, META_DIR,
     VAULT_FS_MAX_INLINE_BYTES,
 };
 
-use super::embedded_settings::{
-    parse_embedded_settings, snapshot_settings_bytes, EmbeddedVaultSettings,
+use super::carried_settings::{
+    parse_carried_vault_settings, snapshot_settings_bytes, CarriedVaultSettings,
 };
 use super::fs::fs_write_file;
 use super::seven_zip_pack::LogicalSource;
 use super::welcome::{seal_welcome_if_absent, VaultWelcome};
+use crate::settings::VAULT_SETTINGS_FILE_NAME;
 
-const SETTINGS_FILE: &str = "config.toml";
 const EFFORT_FILE: &str = "export.json";
 const README_FILE: &str = "README.md";
 const README_TEXT: &str = include_str!("META-FOLDER-README.md");
@@ -43,7 +43,7 @@ const README_TEXT: &str = include_str!("META-FOLDER-README.md");
 /// The `format_version` of `export.json`.
 const EXPORT_META_FORMAT_VERSION: u32 = 1;
 
-/// Far above any real `config.toml`. Only this much of a carried one is read.
+/// Far above any real `vault_settings.toml`. Only this much of a carried one is read.
 pub(super) const SETTINGS_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Far above any real `export.json`.
@@ -103,7 +103,7 @@ pub(crate) fn meta_folder_files(
             });
         }
         files.push(MetaFile {
-            name: SETTINGS_FILE,
+            name: VAULT_SETTINGS_FILE_NAME,
             bytes: Zeroizing::new(snapshot_settings_bytes(vault_dir)?),
         });
     }
@@ -159,7 +159,7 @@ pub(crate) enum MetaMember {
 /// What `name`, a path under `.upriv-meta/` (`Package::meta`), is.
 pub(crate) fn meta_member(name: &str) -> MetaMember {
     match name {
-        SETTINGS_FILE => MetaMember::Settings,
+        VAULT_SETTINGS_FILE_NAME => MetaMember::Settings,
         EFFORT_FILE => MetaMember::Effort,
         INTERNAL_WORKSPACE_FILE => MetaMember::Workspace,
         _ => MetaMember::Other,
@@ -178,7 +178,7 @@ fn read_capped(reader: &mut dyn Read, cap: u64) -> std::io::Result<Option<Zeroiz
     Ok(Some(bytes))
 }
 
-/// The settings a carried `config.toml` holds. One that cannot be read counts
+/// The settings a carried `vault_settings.toml` holds. One that cannot be read counts
 /// as missing, and one a newer Upriv wrote is not used: the wizard then shows
 /// its own defaults.
 pub(crate) fn read_carried_settings(reader: &mut dyn Read) -> std::io::Result<CarriedSettings> {
@@ -186,10 +186,10 @@ pub(crate) fn read_carried_settings(reader: &mut dyn Read) -> std::io::Result<Ca
         log_event(LogLevel::Warn, "import_settings_unreadable", &[]);
         return Ok(CarriedSettings::None);
     };
-    match parse_embedded_settings(&bytes) {
+    match parse_carried_vault_settings(&bytes) {
         Ok(settings) => Ok(CarriedSettings::Read(Box::new(settings))),
         Err(UprivError::FileTooNew { format_version, .. }) => {
-            log_met(FileKind::CarriedConfig, None, format_version);
+            log_met(FileKind::CarriedSettings, None, format_version);
             Ok(CarriedSettings::TooNew)
         }
         Err(_) => {
@@ -199,7 +199,7 @@ pub(crate) fn read_carried_settings(reader: &mut dyn Read) -> std::io::Result<Ca
     }
 }
 
-/// A carried `config.toml`, as an import reads it.
+/// A carried `vault_settings.toml`, as an import reads it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum CarriedSettings {
     /// None is carried, or the one carried does not read.
@@ -208,12 +208,12 @@ pub enum CarriedSettings {
     /// A newer Upriv wrote it, so it is not used: the vault takes the
     /// wizard's settings.
     TooNew,
-    Read(Box<EmbeddedVaultSettings>),
+    Read(Box<CarriedVaultSettings>),
 }
 
 impl CarriedSettings {
     /// The settings, when they read.
-    pub fn read(&self) -> Option<&EmbeddedVaultSettings> {
+    pub fn read(&self) -> Option<&CarriedVaultSettings> {
         match self {
             Self::Read(settings) => Some(settings.as_ref()),
             Self::None | Self::TooNew => None,
@@ -228,16 +228,16 @@ impl CarriedSettings {
     /// The vault's name they hold, as the person typed it.
     pub(crate) fn vault_name(&self) -> Option<&str> {
         self.read()
-            .map(|settings| settings.config.vault.display_name.as_str())
+            .map(|carried| carried.settings.vault.display_name.as_str())
     }
 
     /// The settings with the effort read beside them. No settings carry no
     /// effort.
     pub(crate) fn with_effort(self, kdf: Option<KdfCost>) -> Self {
         match self {
-            Self::Read(mut settings) => {
-                settings.kdf = kdf;
-                Self::Read(settings)
+            Self::Read(mut carried) => {
+                carried.kdf = kdf;
+                Self::Read(carried)
             }
             other => other,
         }
@@ -319,12 +319,12 @@ mod tests {
 
     #[test]
     fn only_the_two_files_at_its_top_are_read() {
-        assert_eq!(meta_member("config.toml"), MetaMember::Settings);
+        assert_eq!(meta_member("vault_settings.toml"), MetaMember::Settings);
         assert_eq!(meta_member(".upriv-workspace.json"), MetaMember::Workspace);
         assert_eq!(meta_member("export.json"), MetaMember::Effort);
         assert_eq!(meta_member("workspace.json"), MetaMember::Other);
         assert_eq!(meta_member("README.md"), MetaMember::Other);
-        assert_eq!(meta_member("extra/config.toml"), MetaMember::Other);
+        assert_eq!(meta_member("extra/vault_settings.toml"), MetaMember::Other);
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
         );
         let mut settings: &[u8] = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
         let parsed = read_carried_settings(&mut settings).unwrap();
-        assert_eq!(parsed.read().unwrap().config.vault.display_name, "Notes");
+        assert_eq!(parsed.read().unwrap().settings.vault.display_name, "Notes");
     }
 
     /// A missing or invalid number reads as 1, and a newer file stays unused.

@@ -76,7 +76,7 @@ export interface VaultSecurityService {
   changeKdf(vaultId: string, input: ChangeVaultKdfInput): Promise<KdfChangeResult>;
   /**
    * The vault's storage value sealed in its index with the password, then
-   * copied to `config.toml` (`vault_change_storage`). No file is converted.
+   * copied to `vault_settings.toml` (`vault_change_storage`). No file is converted.
    * The value the copy already holds is refused before the password
    * (`storage_unchanged`).
    */

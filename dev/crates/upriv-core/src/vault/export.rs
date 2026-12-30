@@ -17,9 +17,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::config::load_vault_config;
-use crate::config::vault_config::VaultSevenZipSection;
-use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::VaultLock;
@@ -31,12 +28,15 @@ use crate::session::{
     record_unlock_failure, record_unlock_success, with_unlock_lock, with_vault_dir_lock, Job,
     JobKind, PreparingGuard,
 };
+use crate::settings::load_vault_settings;
+use crate::settings::vault_settings::VaultSevenZipSection;
+use crate::settings::VaultSettings;
 use crate::store::{index_logical_hash, is_reserved_logical, open_store, VaultIndex};
 use crate::time::utc_filename_stamp;
 
 use super::backup::vault_id_log_field;
 use super::carried_backups::carried_bytes;
-use super::embedded_settings::snapshot_settings_bytes;
+use super::carried_settings::snapshot_settings_bytes;
 use super::export_folder::{
     check_export_folder, ExportedFile, NumberedExportName, NumberedExportTarget,
 };
@@ -50,7 +50,7 @@ use super::seven_zip_pack::{
     LogicalSource, PackLimits, ReadableExport,
 };
 use super::unread::note_unread_blobs;
-use super::zip_io::{store_zip_bytes, zip_store_with_config_to_path, PacedFile, StoreEnvelope};
+use super::zip_io::{store_zip_bytes, zip_store_with_settings_to_path, PacedFile, StoreEnvelope};
 
 /// What closed-vault work touches, which decides what it refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub(super) fn hold_closed_vault(
     ensure_vault_session_closed(&vault_dir)?;
     let preparing = PreparingGuard::enter_exclusive(&vault_dir)?;
     let lock = hold_vault(root, vault_id)?;
-    if load_vault_config(&vault_dir)?.deleting.is_some() {
+    if load_vault_settings(&vault_dir)?.deleting.is_some() {
         return Err(UprivError::VaultDeleting);
     }
     super::refuse_newer_vault_files(root, &vault_dir)?;
@@ -163,7 +163,7 @@ pub struct StoreExportInclude {
     pub backups: BackupScope,
 }
 
-/// Zip of `store/` plus `README.md` and `config.toml` (no zip password),
+/// Zip of `store/` plus `README.md` and `vault_settings.toml` (no zip password),
 /// written into `dest_dir` as `{display_name}-upriv.zip` by the job `job_id`,
 /// in its package (`{display_name}-upriv/{vault_id}/`), with what `include`
 /// asks for. This vault must be closed.
@@ -195,7 +195,7 @@ pub fn export_store_zip(
                 with_held_vault(&hold, || {
                     crate::store::ensure_danger_notice(&hold.store)?;
                     let settings = snapshot_settings_bytes(&hold.vault_dir)?;
-                    let zip = zip_store_with_config_to_path(
+                    let zip = zip_store_with_settings_to_path(
                         &hold.store,
                         &envelope,
                         &settings,
@@ -223,7 +223,7 @@ pub fn export_store_zip(
 /// Where an export of this vault as `kind` goes in `dest_dir`, and the
 /// package it holds, named like that free file name.
 struct ExportPlan {
-    config: VaultConfig,
+    settings: VaultSettings,
     target: NumberedExportTarget,
     package: Package,
 }
@@ -240,14 +240,14 @@ fn export_target(
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
     }
-    let config = load_vault_config(&vault_dir)?;
+    let settings = load_vault_settings(&vault_dir)?;
     check_export_folder(root, dest_dir)?;
-    let display_name = &config.vault.display_name;
+    let display_name = &settings.vault.display_name;
     let name = NumberedExportName::new(&export_stem(display_name, kind), kind.extension());
     let target = NumberedExportTarget::new(dest_dir, name)?;
     let package = Package::new(&target.stem(), vault_id);
     Ok(ExportPlan {
-        config,
+        settings,
         target,
         package,
     })
@@ -377,7 +377,7 @@ pub fn export_logical_seven_zip(
         if archive_password.is_none() {
             super::unfinished::require_plain_export_recovery(dest_dir)?;
         }
-        let opts = options.cloned().unwrap_or(plan.config.seven_zip);
+        let opts = options.cloned().unwrap_or(plan.settings.seven_zip);
         let package_folder = plan.package.outer().unwrap_or(&plan.package.vault);
         let vault_folder = plan.package.root();
         with_logical_store(
@@ -513,9 +513,9 @@ pub fn export_plain_zip(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::VaultConfig;
     use crate::error::UprivError;
     use crate::session::stop_job;
+    use crate::settings::VaultSettings;
     use crate::store::SEED_LOGICAL_PATH;
     use crate::test_support::{data_folder_with, test_job_id, write_with_folders, FAST_KDF};
     use crate::vault::create::create_vault;
@@ -594,7 +594,7 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "My notes"),
+            sample_settings("notes", "My notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -771,7 +771,7 @@ mod tests {
         assert_eq!(left.len(), right.len());
         for ((left_name, left_body), (right_name, right_body)) in left.iter().zip(right.iter()) {
             assert_eq!(left_name, right_name);
-            if left_name == super::super::embedded_settings::ZIP_README_ENTRY {
+            if left_name == super::super::carried_settings::ZIP_README_ENTRY {
                 assert!(left_body.windows(9).any(|window| window == b"Created: "));
                 assert!(right_body.windows(9).any(|window| window == b"Created: "));
             } else {
@@ -831,7 +831,7 @@ mod tests {
         entries
     }
 
-    fn sample_config(id: &str, name: &str) -> VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -842,7 +842,7 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     #[test]
@@ -850,7 +850,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -869,7 +869,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -900,7 +900,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -911,12 +911,12 @@ mode = "encrypted"
         // The export's vault folder names the vault.
         let carried = probe_import_zip_bytes(&bytes).unwrap();
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
-        let parsed = carried.settings.read().expect("config.toml");
-        assert_eq!(parsed.config.vault.display_name, "Notes");
+        let parsed = carried.settings.read().expect("vault_settings.toml");
+        assert_eq!(parsed.settings.vault.display_name, "Notes");
         assert_eq!(parsed.kdf, Some(FAST_KDF));
         let readme = super::super::zip_io::read_store_zip_entry(
             std::io::Cursor::new(on_disk),
-            super::super::embedded_settings::ZIP_README_ENTRY,
+            super::super::carried_settings::ZIP_README_ENTRY,
         )
         .unwrap()
         .expect("README.md");
@@ -968,7 +968,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -987,14 +987,14 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         write_with_folders(&root, "notes", "/docs/hi.txt", b"hello-export");
-        fs_write_file(&root, "notes", "/config.toml", b"user-config").unwrap();
+        fs_write_file(&root, "notes", "/vault_settings.toml", b"user-settings").unwrap();
         fs_write_file(
             &root,
             "notes",
@@ -1023,7 +1023,7 @@ mode = "encrypted"
         ));
         let imported = import_logical_seven_zip(
             &root,
-            sample_config("notes-7z", "Notes 7z"),
+            sample_settings("notes-7z", "Notes 7z"),
             b"pass-word-ok",
             FAST_KDF,
             &bytes,
@@ -1041,8 +1041,9 @@ mode = "encrypted"
         assert!(!json.contains("Notes/files"), "{json}");
         let body = crate::vault::fs::fs_read_file(&root, &imported, "/docs/hi.txt").unwrap();
         assert_eq!(body, b"hello-export");
-        let named = crate::vault::fs::fs_read_file(&root, &imported, "/config.toml").unwrap();
-        assert_eq!(named, b"user-config");
+        let named =
+            crate::vault::fs::fs_read_file(&root, &imported, "/vault_settings.toml").unwrap();
+        assert_eq!(named, b"user-settings");
         let workspace =
             crate::vault::fs::fs_read_file(&root, &imported, "/.upriv-workspace.json").unwrap();
         assert!(workspace.is_empty());
@@ -1054,7 +1055,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1062,7 +1063,7 @@ mode = "encrypted"
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
         let imported = import_logical_seven_zip(
             &root,
-            sample_config("notes-7z", "Notes 7z"),
+            sample_settings("notes-7z", "Notes 7z"),
             b"pass-word-ok",
             FAST_KDF,
             &bytes,
@@ -1087,7 +1088,7 @@ mode = "encrypted"
         };
         crate::vault::create::create_vault_with_welcome(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             Some(first),
@@ -1101,7 +1102,7 @@ mode = "encrypted"
         };
         let imported = import_logical_seven_zip(
             &root,
-            sample_config("notes-7z", "Notes 7z"),
+            sample_settings("notes-7z", "Notes 7z"),
             b"pass-word-ok",
             FAST_KDF,
             &bytes,
@@ -1136,7 +1137,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1152,7 +1153,7 @@ mode = "encrypted"
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
         let imported = import_logical_seven_zip(
             &root,
-            sample_config("notes-7z", "Notes 7z"),
+            sample_settings("notes-7z", "Notes 7z"),
             b"pass-word-ok",
             FAST_KDF,
             &bytes,
@@ -1220,8 +1221,8 @@ mode = "encrypted"
             [
                 ".upriv-workspace.json",
                 "README.md",
-                "config.toml",
-                "export.json"
+                "export.json",
+                "vault_settings.toml"
             ]
         );
         let names: Vec<String> = zip::ZipArchive::new(std::io::Cursor::new(zip.as_slice()))
@@ -1229,21 +1230,22 @@ mode = "encrypted"
             .file_names()
             .map(str::to_string)
             .collect();
-        assert!(names.contains(&"My notes-plain-text/.upriv-meta/config.toml".to_string()));
+        assert!(names.contains(&"My notes-plain-text/.upriv-meta/vault_settings.toml".to_string()));
         let bodies = zip_bodies(&zip);
-        let configs = meta_bodies(&zip);
+        let meta_files = meta_bodies(&zip);
         let body = |name: &str| {
             let found = bodies
                 .iter()
-                .chain(&configs)
+                .chain(&meta_files)
                 .find(|(entry, _)| entry == name);
             found.expect("entry").1.clone()
         };
         assert_eq!(body("docs/hi.txt"), b"hello-export");
         assert_eq!(body(".upriv-workspace.json"), LAYOUT);
-        let settings = body("config.toml");
-        let parsed = crate::vault::embedded_settings::parse_embedded_settings(&settings).unwrap();
-        assert_eq!(parsed.config.vault.display_name, "My notes");
+        let settings = body("vault_settings.toml");
+        let parsed =
+            crate::vault::carried_settings::parse_carried_vault_settings(&settings).unwrap();
+        assert_eq!(parsed.settings.vault.display_name, "My notes");
         let effort = body("export.json");
         assert_eq!(
             crate::vault::meta_folder::read_carried_effort(&mut effort.as_slice()).unwrap(),
@@ -1270,7 +1272,7 @@ mode = "encrypted"
         assert_eq!(zip_names(&zip), ["docs/", "docs/hi.txt", "empty/"]);
         assert_eq!(
             meta_names(&zip),
-            ["README.md", "config.toml", "export.json"]
+            ["README.md", "export.json", "vault_settings.toml"]
         );
     }
 
@@ -1278,9 +1280,9 @@ mode = "encrypted"
     fn individual_exports_omit_folder_lists() {
         let (_tmp, root) = notes_root();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
-        crate::test_support::backup_rows(&mut config, &[Path::new("/media/usb/upriv")]);
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
+        crate::test_support::backup_rows(&mut settings, &[Path::new("/media/usb/upriv")]);
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let store_lists = || {
             let out = tempfile::tempdir().unwrap();
             let file = export_store_zip(
@@ -1297,7 +1299,7 @@ mode = "encrypted"
                 .settings
                 .read()
                 .unwrap()
-                .config
+                .settings
                 .backup
                 .devices
                 .clone()
@@ -1308,11 +1310,11 @@ mode = "encrypted"
             let zip = plain_zip(&root, "notes", include).unwrap();
             meta_bodies(&zip)
                 .into_iter()
-                .find(|(name, _)| name == "config.toml")
+                .find(|(name, _)| name == "vault_settings.toml")
                 .map(|(_, body)| {
-                    super::super::embedded_settings::parse_embedded_settings(&body)
+                    super::super::carried_settings::parse_carried_vault_settings(&body)
                         .unwrap()
-                        .config
+                        .settings
                         .backup
                         .devices
                 })
@@ -1433,7 +1435,7 @@ mode = "encrypted"
         );
         let id = import_logical_seven_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"new-vault-pass",
             FAST_KDF,
             &bytes,
@@ -1545,7 +1547,7 @@ mode = "encrypted"
             .into_iter()
             .next()
             .expect("a blob");
-        for kept in [root.settings_path(), blob, backup.entry.path] {
+        for kept in [root.app_settings_path(), blob, backup.entry.path] {
             assert_eq!(mode(&kept), 0o600, "{}", kept.display());
         }
 
@@ -1830,16 +1832,16 @@ mode = "encrypted"
         tree.bridge.free_at_most.store(150_000, Ordering::Relaxed);
         assert!(matches!(zip(), Err(UprivError::ExportSpaceShort)));
         assert!(matches!(
-            packed(crate::config::vault_config::SevenZipCompression::None),
+            packed(crate::settings::vault_settings::SevenZipCompression::None),
             Err(UprivError::ExportSpaceShort)
         ));
         crate::vault::wait_for_partials();
         assert!(tree.names().is_empty(), "{:?}", tree.names());
-        packed(crate::config::vault_config::SevenZipCompression::Low).unwrap();
+        packed(crate::settings::vault_settings::SevenZipCompression::Low).unwrap();
 
         tree.bridge.free_at_most.store(u64::MAX, Ordering::Relaxed);
         zip().unwrap();
-        packed(crate::config::vault_config::SevenZipCompression::None).unwrap();
+        packed(crate::settings::vault_settings::SevenZipCompression::None).unwrap();
         assert_eq!(tree.names().len(), 3);
     }
 
@@ -1984,7 +1986,7 @@ mode = "encrypted"
             probe
                 .settings
                 .read()
-                .map(|found| found.config.vault.display_name.as_str()),
+                .map(|found| found.settings.vault.display_name.as_str()),
             Some("My notes")
         );
         assert!(probe.workspace);
@@ -2008,7 +2010,7 @@ mode = "encrypted"
         };
         let id = import_logical_files_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"new-password",
             FAST_KDF,
             &zip,
@@ -2036,7 +2038,7 @@ mode = "encrypted"
         };
         let id = import_logical_files_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"new-password",
             FAST_KDF,
             &zip,
@@ -2060,7 +2062,7 @@ mode = "encrypted"
         let zip = plain_zip(&root, "notes", VAULT_FILES_ONLY).unwrap();
         let id = import_logical_files_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"new-password",
             FAST_KDF,
             &zip,
@@ -2083,7 +2085,7 @@ mode = "encrypted"
         let zip = plain_zip(&root, "notes", VAULT_FILES_ONLY).unwrap();
         let id = import_logical_files_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"new-password",
             FAST_KDF,
             &zip,
@@ -2106,7 +2108,7 @@ mode = "encrypted"
         let zip = plain_zip(&root, "notes", VAULT_FILES_ONLY).unwrap();
         let id = import_logical_files_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"new-password",
             FAST_KDF,
             &zip,
@@ -2131,9 +2133,9 @@ mode = "encrypted"
             probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).unwrap();
         // The settings it carries name the vault.
         assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
-        let settings = probe.settings.read().expect("settings");
-        assert_eq!(settings.config.vault.display_name, "My notes");
-        assert_eq!(settings.kdf, Some(FAST_KDF));
+        let carried = probe.settings.read().expect("settings");
+        assert_eq!(carried.settings.vault.display_name, "My notes");
+        assert_eq!(carried.kdf, Some(FAST_KDF));
         assert!(matches!(
             probe_logical_seven_zip(&root, &bytes, b"not-the-password", &test_job_id()),
             Err(UprivError::WrongPassword)
@@ -2142,8 +2144,9 @@ mode = "encrypted"
 
     /// Make the vault `id` a copy of the one `source` names.
     fn copy_of(root: &DataFolder, id: &str, source: &str) -> String {
-        let config = sample_config(id, id);
-        let copied = crate::vault::import_store(root, config, source, None, false, &test_job_id());
+        let settings = sample_settings(id, id);
+        let copied =
+            crate::vault::import_store(root, settings, source, None, false, &test_job_id());
         copied.unwrap().id
     }
 
@@ -2267,7 +2270,7 @@ mode = "encrypted"
         assert!(probed_plain.workspace);
         let imported_plain = crate::vault::import_logical_files_zip_path(
             &root,
-            sample_config("imp-plain", "Imp plain"),
+            sample_settings("imp-plain", "Imp plain"),
             b"new-password",
             FAST_KDF,
             &renamed_plain,
@@ -2312,7 +2315,7 @@ mode = "encrypted"
                 .map(|entry| entry.name())
                 .collect();
             assert!(
-                raw_names.contains(&"My notes-sevenzip/.upriv-meta/config.toml"),
+                raw_names.contains(&"My notes-sevenzip/.upriv-meta/vault_settings.toml"),
                 "{raw_names:?}"
             );
             assert!(
@@ -2336,7 +2339,7 @@ mode = "encrypted"
         assert_eq!(probed_seven.vault_name.as_deref(), Some("My notes"));
         let imported_seven = crate::vault::import_logical_seven_zip_path(
             &root,
-            sample_config("imp-seven", "Imp seven"),
+            sample_settings("imp-seven", "Imp seven"),
             b"new-password",
             FAST_KDF,
             &renamed_seven,
@@ -2373,8 +2376,8 @@ mode = "encrypted"
         let (_tmp, root) = vault_with_a_layout();
         let out = tempfile::tempdir().unwrap();
         for compression in [
-            crate::config::vault_config::SevenZipCompression::None,
-            crate::config::vault_config::SevenZipCompression::Medium,
+            crate::settings::vault_settings::SevenZipCompression::None,
+            crate::settings::vault_settings::SevenZipCompression::Medium,
         ] {
             let options = VaultSevenZipSection {
                 encrypt_file_names: false,
@@ -2411,7 +2414,7 @@ mode = "encrypted"
         let (_tmp, root) = vault_with_a_layout();
         let out = tempfile::tempdir().unwrap();
         let options = VaultSevenZipSection {
-            compression: crate::config::vault_config::SevenZipCompression::High,
+            compression: crate::settings::vault_settings::SevenZipCompression::High,
             ..VaultSevenZipSection::default()
         };
         let file = export_logical_seven_zip(
@@ -2435,7 +2438,7 @@ mode = "encrypted"
         );
         let id = import_logical_seven_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"pass-word-ok",
             FAST_KDF,
             &bytes,
@@ -2456,7 +2459,7 @@ mode = "encrypted"
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
         let id = import_logical_seven_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"pass-word-ok",
             FAST_KDF,
             &bytes,
@@ -2496,7 +2499,7 @@ mode = "encrypted"
         assert_eq!(probe.vault_name.as_deref(), Some("notes"));
         let id = import_logical_seven_zip(
             &root,
-            sample_config("copy", "Copy"),
+            sample_settings("copy", "Copy"),
             b"pass-word-ok",
             FAST_KDF,
             &bytes,
@@ -2517,7 +2520,7 @@ mode = "encrypted"
         let (_tmp, root) = notes_root();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(fs_mkdir(&root, "notes", "/.upriv-meta").is_err());
-        assert!(fs_write_file(&root, "notes", "/.upriv-meta/config.toml", b"x").is_err());
+        assert!(fs_write_file(&root, "notes", "/.upriv-meta/vault_settings.toml", b"x").is_err());
         // The folder is there, so the name alone refuses the file.
         fs_mkdir(&root, "notes", "/docs").unwrap();
         assert!(fs_write_file(&root, "notes", "/docs/.upriv-meta", b"x").is_err());
@@ -2529,7 +2532,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -2545,7 +2548,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -2563,14 +2566,14 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
         .unwrap();
         create_vault(
             &root,
-            sample_config("other", "Other"),
+            sample_settings("other", "Other"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -2586,7 +2589,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -2625,7 +2628,7 @@ mode = "encrypted"
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -2790,7 +2793,7 @@ mode = "encrypted"
         assert_eq!(probed.vault_name.as_deref(), Some("My notes"));
         import_logical_seven_zip(
             &root,
-            sample_config("notes-copy", "Notes copy"),
+            sample_settings("notes-copy", "Notes copy"),
             b"new-vault-pass",
             FAST_KDF,
             &bytes,
@@ -2817,7 +2820,7 @@ mode = "encrypted"
         let settings_bytes = snapshot_settings_bytes(&root.vault_dir("notes").unwrap()).unwrap();
         let out = tempfile::tempdir().unwrap();
         let single_store_path = out.path().join("repacked-store.zip");
-        zip_store_with_config_to_path(
+        zip_store_with_settings_to_path(
             &store_dir,
             &StoreEnvelope::export(Package::single_folder("notes")),
             &settings_bytes,
@@ -2851,7 +2854,8 @@ mode = "encrypted"
             let mut zip = zip::ZipWriter::new(&mut repacked_plain);
             let opts = zip::write::FileOptions::default()
                 .compression_method(zip::CompressionMethod::Stored);
-            zip.start_file(".upriv-meta/config.toml", opts).unwrap();
+            zip.start_file(".upriv-meta/vault_settings.toml", opts)
+                .unwrap();
             zip.write_all(&settings_bytes).unwrap();
             zip.start_file(".upriv-meta/.upriv-workspace.json", opts)
                 .unwrap();
@@ -2867,7 +2871,7 @@ mode = "encrypted"
         assert!(probed_plain.workspace);
         let imported_plain = import_logical_files_zip(
             &root,
-            sample_config("repacked-plain", "Repacked plain"),
+            sample_settings("repacked-plain", "Repacked plain"),
             b"new-password",
             FAST_KDF,
             &repacked_plain,
@@ -2897,7 +2901,7 @@ mode = "encrypted"
             writer
                 .push_archive_entries(
                     vec![
-                        sevenz_rust2::ArchiveEntry::new_file(".upriv-meta/config.toml"),
+                        sevenz_rust2::ArchiveEntry::new_file(".upriv-meta/vault_settings.toml"),
                         sevenz_rust2::ArchiveEntry::new_file(".upriv-meta/.upriv-workspace.json"),
                         sevenz_rust2::ArchiveEntry::new_file("notes/docs/hi.txt"),
                     ],
@@ -2916,7 +2920,7 @@ mode = "encrypted"
         assert_eq!(probed_repacked_7z.vault_name.as_deref(), Some("My notes"));
         let imported_repacked_7z = import_logical_seven_zip(
             &root,
-            sample_config("repacked-7z", "Repacked 7z"),
+            sample_settings("repacked-7z", "Repacked 7z"),
             b"new-password",
             FAST_KDF,
             &repacked_7z,
@@ -2967,7 +2971,7 @@ mode = "encrypted"
         assert_eq!(probed_loose.vault_name, None);
         let imported_loose = import_logical_seven_zip(
             &root,
-            sample_config("loose-7z", "Loose 7z"),
+            sample_settings("loose-7z", "Loose 7z"),
             b"new-password",
             FAST_KDF,
             &loose_7z,

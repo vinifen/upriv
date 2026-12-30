@@ -51,8 +51,8 @@ function storageOutcome(over: Partial<StorageChangeOutcome>): StorageChangeOutco
 const WRONG_PASSWORD = new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong");
 
 describe("useVaultChangeScreens", () => {
-  it("names no screen for the preferences, and the one the window shows otherwise", () => {
-    const { result, rerender } = render(options({ area: "preferences" }));
+  it("names no screen for General, and the one the window shows otherwise", () => {
+    const { result, rerender } = render(options({ area: "general" }));
     expect(result.current.active).toBeNull();
     rerender(options({ area: "kdf" }));
     expect(result.current.active?.area).toBe("kdf");
@@ -205,7 +205,9 @@ describe("useVaultChangeScreens", () => {
     const { result } = render(opts);
     expect(result.current.password.mode).toBe("finish");
     expect(result.current.password.labelKey).toBe("vault.change_password.finish");
-    expect(result.current.password.confirmKey).toBe("modal.settings.area.password_finish_confirm");
+    expect(result.current.password.confirmKey).toBe(
+      "modal.vault_settings.area.password_finish_confirm",
+    );
     act(() => result.current.password.editFinishPassword("new-pass-word"));
     expect(result.current.password.dirty).toBe(true);
     expect(result.current.password.canSubmit).toBe(true);

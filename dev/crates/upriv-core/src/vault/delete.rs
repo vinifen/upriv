@@ -2,7 +2,7 @@
 //! person chose ([`DeleteMode`]: `none`, `keys`, or `all`) and the delete
 //! engine (`super::erase`).
 //!
-//! 1. The delete is recorded in `config.toml` (`[deleting]`, with the mode,
+//! 1. The delete is recorded in `vault_settings.toml` (`[deleting]`, with the mode,
 //!    the outside-backups choice, and the vault's content identity) and
 //!    flushed. From then the vault's row
 //!    is `deleting` and nothing opens or changes it
@@ -33,11 +33,11 @@
 //!    `keys` overwrites in every file, made durable, then every other byte;
 //!    names go in the second, and so does all of `persistence.json`, which
 //!    opens nothing and tells a Continue where the outside zips are. Then
-//!    `config.toml`, of which only the name
+//!    `vault_settings.toml`, of which only the name
 //!    goes, then the empty folder, and `upriv-backups/<id>/` with its
 //!    `rotating/` and `saves/`, then `upriv-backups/`, once each is empty.
 //!
-//! `config.toml` goes last, once every other name is gone, and is never
+//! `vault_settings.toml` goes last, once every other name is gone, and is never
 //! overwritten there: at every point a crash, a quit, or a removal that
 //! fails can stop the delete, the row is there, as `deleting`, and starting
 //! the delete again (Continue) goes on from what is left, with the choice it
@@ -47,13 +47,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::list_saves::{release_rows, LeavingRows};
-use crate::config::vault_config::VaultDeletingSection;
-use crate::config::{
-    load_app_settings_at, load_vault_config, remove_vault_from_groups, save_vault_config,
-    serialize_vault_config_toml, update_app_settings, vault_config_path, VaultConfig,
-    VaultIdentitySection,
-};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
@@ -63,6 +56,13 @@ use crate::paths::{
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     record_unlock_success, with_vault_dir_lock, ClosingGuard, Job, JobKind,
+};
+use crate::settings::list_saves::{release_rows, LeavingRows};
+use crate::settings::vault_settings::VaultDeletingSection;
+use crate::settings::{
+    load_app_settings_at, load_vault_settings, remove_vault_from_groups, save_vault_settings,
+    serialize_vault_settings_toml, update_app_settings, vault_settings_path, VaultIdentitySection,
+    VaultSettings,
 };
 use crate::store::{blob_file_id, DATA_DIR_NAME, HEADER_DIR_NAME, INDEX_DIR_NAME};
 
@@ -81,7 +81,7 @@ fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
         || is_vault_preparing_at(vault_dir)
         || is_vault_backup_read_at(vault_dir)
     {
-        return Err(UprivError::VaultConfigBusy {
+        return Err(UprivError::VaultSettingsBusy {
             target: "action.delete".into(),
         });
     }
@@ -89,7 +89,7 @@ fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
 }
 
 /// Refused with [`UprivError::VaultDeleting`] once a delete of the vault at
-/// `vault_dir` started: its `config.toml` holds `[deleting]`.
+/// `vault_dir` started: its `vault_settings.toml` holds `[deleting]`.
 pub(crate) fn refuse_deleting(vault_dir: &Path) -> Result<()> {
     if is_deleting(vault_dir) {
         return Err(UprivError::VaultDeleting);
@@ -99,7 +99,7 @@ pub(crate) fn refuse_deleting(vault_dir: &Path) -> Result<()> {
 
 /// True once a delete of the vault at `vault_dir` started.
 pub(crate) fn is_deleting(vault_dir: &Path) -> bool {
-    load_vault_config(vault_dir).is_ok_and(|config| config.deleting.is_some())
+    load_vault_settings(vault_dir).is_ok_and(|settings| settings.deleting.is_some())
 }
 
 fn clear_last_opened(root: &DataFolder, vault_id: &str) -> Result<()> {
@@ -108,12 +108,12 @@ fn clear_last_opened(root: &DataFolder, vault_id: &str) -> Result<()> {
         Err(UprivError::DataFolderNotFound(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
-    if loaded.settings.app.last_opened_vault.trim() != vault_id {
+    if loaded.settings.ui.last_opened_vault.trim() != vault_id {
         return Ok(());
     }
     update_app_settings(root.root(), |settings| {
-        if settings.app.last_opened_vault.trim() == vault_id {
-            settings.app.last_opened_vault.clear();
+        if settings.ui.last_opened_vault.trim() == vault_id {
+            settings.ui.last_opened_vault.clear();
         }
     })
 }
@@ -209,11 +209,11 @@ fn delete_as(
             || is_vault_preparing_at(&vault_dir)
             || is_vault_backup_read_at(&vault_dir)
         {
-            return Err(UprivError::VaultConfigBusy {
+            return Err(UprivError::VaultSettingsBusy {
                 target: "action.delete".into(),
             });
         }
-        let config = load_vault_config(&vault_dir)?;
+        let settings = load_vault_settings(&vault_dir)?;
         super::refuse_newer_vault_files(root, &vault_dir)?;
         super::plain::refuse_if_elsewhere(root, vault_id)?;
         release_vault(root, vault_id)?;
@@ -224,16 +224,16 @@ fn delete_as(
         let _lock = crate::lockfile::acquire_vault_lock(lock_path)?;
         // A delete that did not finish goes on with the choice it began with,
         // and its backups are the zips of the identity it recorded.
-        let continued = config.deleting.is_some();
-        let mut choice = config.deleting.unwrap_or(choice);
+        let continued = settings.deleting.is_some();
+        let mut choice = settings.deleting.unwrap_or(choice);
         choice.identity = choice
             .identity
             .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
         refuse_newer_data_folder_backups(&vault_dir)?;
         let mut outside = outside_zips(root, &vault_dir, choice.outside_backups)?;
-        let rows = LeavingRows::of_vault(&config);
+        let rows = LeavingRows::of_vault(&settings);
         let folder_id = super::backup_folder::backup_folder_id(&vault_dir, vault_id);
-        mark_deleting(&vault_dir, config, choice)?;
+        mark_deleting(&vault_dir, settings, choice)?;
         super::plain::clear_for_delete(root, vault_id)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
         record_unlock_success(&vault_dir);
@@ -260,54 +260,54 @@ fn delete_as(
                 ("now", if job.hurried() { "true" } else { "false" }),
             ],
         );
-        crate::config::app_settings::reconcile_devices(root);
+        crate::settings::app_settings::reconcile_devices(root);
         Ok(outcome)
     })
 }
 
-/// Record the delete in `config.toml` and flush it, unless a delete that did
+/// Record the delete in `vault_settings.toml` and flush it, unless a delete that did
 /// not finish recorded it already.
 ///
 /// In a mode that overwrites, the file is written down to its mark
-/// ([`deleting_config`]), and the file it replaced is overwritten whole once
+/// ([`deleting_settings`]), and the file it replaced is overwritten whole once
 /// the new one is surely in place, as a header copy is. So the last step only
 /// removes its name, and a removal that fails leaves a file that reads.
 fn mark_deleting(
     vault_dir: &Path,
-    mut config: VaultConfig,
+    mut settings: VaultSettings,
     choice: VaultDeletingSection,
 ) -> Result<()> {
-    if config.deleting.is_some() {
+    if settings.deleting.is_some() {
         return Ok(());
     }
     if choice.overwrite.overwrites() {
-        let body = serialize_vault_config_toml(&deleting_config(&config, choice))?;
+        let body = serialize_vault_settings_toml(&deleting_settings(&settings, choice))?;
         PreviousCopies::Erase.write_alone(
             &vault_dir.join(STORE_DIR_NAME),
-            &vault_config_path(vault_dir),
+            &vault_settings_path(vault_dir),
             body.as_bytes(),
             CopyPart::Whole,
         )?;
     } else {
-        config.deleting = Some(choice);
-        save_vault_config(vault_dir, &config)?;
+        settings.deleting = Some(choice);
+        save_vault_settings(vault_dir, &settings)?;
     }
     Ok(())
 }
 
-/// `config.toml` of a vault a delete in a mode that overwrites runs on: what
+/// `vault_settings.toml` of a vault a delete in a mode that overwrites runs on: what
 /// lists the row (`[vault]` id, name, order, hidden), its storage copy, its
 /// marks, and `choice`, which is all a Continue reads. Every list of folders
 /// and every other setting are left out.
-fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultConfig {
-    VaultConfig {
+fn deleting_settings(settings: &VaultSettings, choice: VaultDeletingSection) -> VaultSettings {
+    VaultSettings {
         vault: VaultIdentitySection {
-            id: config.vault.id.clone(),
-            display_name: config.vault.display_name.clone(),
-            order: config.vault.order,
-            hidden: config.vault.hidden,
+            id: settings.vault.id.clone(),
+            display_name: settings.vault.display_name.clone(),
+            order: settings.vault.order,
+            hidden: settings.vault.hidden,
         },
-        storage: config.storage,
+        storage: settings.storage,
         unlocked_folder: Default::default(),
         backup: Default::default(),
         security: Default::default(),
@@ -316,7 +316,7 @@ fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultC
         file_manager: Default::default(),
         seven_zip: Default::default(),
         deleting: Some(choice),
-        importing: config.importing.clone(),
+        importing: settings.importing.clone(),
     }
 }
 
@@ -331,9 +331,9 @@ fn release_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
 /// at the start of every slot, and every record ([`Reach::Pieces`]); any
 /// other file of `store/data/`, every file of `unclaimed/` and the waiting folder,
 /// the header and index files, the positions list, `persistence.json`, and a
-/// `config.toml` a crash left aside whole; what opens each zip of its
+/// `vault_settings.toml` a crash left aside whole; what opens each zip of its
 /// `upriv-backups/<id>/` beside `.upriv`; nothing in any other file.
-/// `config.toml` itself loses only its name, in every mode
+/// `vault_settings.toml` itself loses only its name, in every mode
 /// ([`mark_deleting`]).
 pub(crate) fn vault_reach<'a>(
     vault_dir: &Path,
@@ -348,22 +348,22 @@ pub(crate) fn vault_reach<'a>(
         store.join(INDEX_DIR_NAME),
     ];
     let whole_files = [store.join(POSITIONS_FILE_NAME), persistence_path(vault_dir)];
-    let config = vault_config_path(vault_dir);
+    let settings = vault_settings_path(vault_dir);
     // The file the mark's write sets aside on Windows and in a storage-access
-    // folder (`config.toml.old.<pid>.<nonce>`), until it is erased.
-    let config_aside = config
+    // folder (`vault_settings.toml.old.<pid>.<nonce>`), until it is erased.
+    let settings_aside = settings
         .file_name()
         .map(|name| format!("{}{ASIDE_MARK}", name.to_string_lossy()))
         .unwrap_or_default();
     let backups = default_backup_path(vault_dir);
     move |path: &Path| {
-        if path == config {
+        if path == settings {
             Reach::Name
-        } else if path.parent() == config.parent()
+        } else if path.parent() == settings.parent()
             && path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&config_aside))
+                .is_some_and(|name| name.starts_with(&settings_aside))
         {
             Reach::Whole
         } else if path.starts_with(&data) {
@@ -381,7 +381,7 @@ pub(crate) fn vault_reach<'a>(
     }
 }
 
-/// Erase every file of `vault_dir` (except `config.toml`), its `backups` in
+/// Erase every file of `vault_dir` (except `vault_settings.toml`), its `backups` in
 /// the data folder, and its `outside` backup zips in the delete order,
 /// inside one pass of [`Eraser::passes`]. Appends outside folders that kept
 /// a zip to `kept`. Shared by Delete vault and Delete data folder.
@@ -395,7 +395,7 @@ pub(crate) fn erase_vault_files<'a>(
     kept: &mut Vec<PathBuf>,
 ) -> Result<()> {
     let store = vault_dir.join(STORE_DIR_NAME);
-    let config = vault_config_path(vault_dir);
+    let settings = vault_settings_path(vault_dir);
     let persistence = persistence_path(vault_dir);
     let firsts = [
         store.join(DATA_DIR_NAME),
@@ -445,7 +445,7 @@ pub(crate) fn erase_vault_files<'a>(
         vault_dir.join(UNCLAIMED_DIR_NAME),
         vault_dir.join(ERASING_DIR_NAME),
         persistence,
-        config,
+        settings,
     ];
     for path in eraser.entries_besides(vault_dir, &handled)? {
         eraser.tree(&path, reach, mode)?;
@@ -471,7 +471,7 @@ fn erase_vault(
         .then(|| super::positions::read_in(&store))
         .flatten();
     let reach = vault_reach(vault_dir, list.as_ref());
-    let config = vault_config_path(vault_dir);
+    let settings = vault_settings_path(vault_dir);
     let mut backups = data_folder_zips(vault_dir, choice.identity, continued)?;
     let mut eraser = Eraser::new(job);
     if mode.overwrites() {
@@ -488,15 +488,15 @@ fn erase_vault(
             eraser, vault_dir, &reach, mode, &backups, outside, &mut kept,
         )
     })?;
-    // `config.toml` goes only once every other name is gone, in one pass,
+    // `vault_settings.toml` goes only once every other name is gone, in one pass,
     // and only its name: a removal that fails, or a cut in the first pass of
     // `all`, keeps a file that reads, with the `[deleting]` mark and
     // Continue.
     #[cfg(test)]
-    if take_failed_config_removal() {
-        return Err(std::io::Error::other("test: config.toml is held").into());
+    if take_failed_settings_removal() {
+        return Err(std::io::Error::other("test: vault_settings.toml is held").into());
     }
-    eraser.file(&config, Reach::Name, mode)?;
+    eraser.file(&settings, Reach::Name, mode)?;
     eraser.settle()?;
     crate::host_fs::remove_dir(vault_dir)?;
     backups.remove_folders();
@@ -505,19 +505,19 @@ fn erase_vault(
 
 #[cfg(test)]
 thread_local! {
-    /// The next removal of `config.toml` on this thread fails, as one an
+    /// The next removal of `vault_settings.toml` on this thread fails, as one an
     /// indexer or an antivirus holds open fails on Windows.
-    static FAILED_CONFIG_REMOVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAILED_SETTINGS_REMOVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(all(test, unix))]
-fn fail_config_removal() {
-    FAILED_CONFIG_REMOVAL.with(|fail| fail.set(true));
+fn fail_settings_removal() {
+    FAILED_SETTINGS_REMOVAL.with(|fail| fail.set(true));
 }
 
 #[cfg(test)]
-fn take_failed_config_removal() -> bool {
-    FAILED_CONFIG_REMOVAL.with(|fail| fail.replace(false))
+fn take_failed_settings_removal() -> bool {
+    FAILED_SETTINGS_REMOVAL.with(|fail| fail.replace(false))
 }
 
 /// What the delete did outside the data folder. A zip whose delete did not
@@ -555,7 +555,7 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{data_folder_with, exact_tempdir, quiet_config, test_job_id};
+    use crate::test_support::{data_folder_with, exact_tempdir, quiet_settings, test_job_id};
     use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
     #[cfg(unix)]
     use {
@@ -583,7 +583,7 @@ mod tests {
     fn notes() -> (tempfile::TempDir, DataFolder) {
         crate::vault::wipe::overwrite_with_zeros();
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", &[1; 10_000]).unwrap();
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
@@ -754,7 +754,7 @@ mod tests {
 
     /// Overwrite everything reaches what opens every file of the vault, made
     /// durable, before any other byte: cut there, every name stays,
-    /// `config.toml` keeps its mark, `persistence.json` its records, and only
+    /// `vault_settings.toml` keeps its mark, `persistence.json` its records, and only
     /// bodies are left. Continue goes on from the first pass with the mode the
     /// delete began with.
     #[cfg(unix)]
@@ -881,7 +881,7 @@ mod tests {
         let job = test_job_id();
         let stop = job.clone();
         let mut calls = 0;
-        // The first write a delete makes is its record in `config.toml`; the
+        // The first write a delete makes is its record in `vault_settings.toml`; the
         // stop then ends it before the first file.
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             calls += 1;
@@ -906,7 +906,7 @@ mod tests {
 
         delete(&root, DeleteMode::Keys, false).unwrap();
         assert_eq!(skipped_hash(&dir), None);
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         let item = crate::vault::vault_list_item(&root, "notes").unwrap();
         assert_eq!(item.session, None);
     }
@@ -956,19 +956,19 @@ mod tests {
         }
     }
 
-    /// In a mode that overwrites, the delete writes `config.toml` down to
+    /// In a mode that overwrites, the delete writes `vault_settings.toml` down to
     /// what lists the row and its mark when it begins, and overwrites the
     /// file that held the rest: the folder lists and other settings. Its
     /// last step removes only the name, so a removal that fails leaves a
     /// file that reads, the row `deleting` with Continue, which ends it.
     #[cfg(unix)]
     #[test]
-    fn config_toml_keeps_only_its_mark_and_a_removal_that_fails_keeps_continue() {
+    fn vault_settings_keep_only_their_mark_and_a_removal_that_fails_keeps_continue() {
         for mode in [DeleteMode::Keys, DeleteMode::All] {
             let (tmp, root) = notes();
             let dir = root.vault_dir("notes").unwrap();
-            let mut config = load_vault_config(&dir).unwrap();
-            config.backup.devices.0.insert(
+            let mut settings = load_vault_settings(&dir).unwrap();
+            settings.backup.devices.0.insert(
                 crate::device::DeviceId::parse("3e301fc022fc5185e12822bc2a251f64").unwrap(),
                 crate::folder_list::DeviceGroup {
                     membership: None,
@@ -983,18 +983,18 @@ mod tests {
                     }],
                 },
             );
-            save_vault_config(&dir, &config).unwrap();
+            save_vault_settings(&dir, &settings).unwrap();
             let (link, _) =
-                linked(&[vault_config_path(&dir)], &tmp.path().join("config")).remove(0);
+                linked(&[vault_settings_path(&dir)], &tmp.path().join("settings")).remove(0);
 
-            fail_config_removal();
+            fail_settings_removal();
             assert!(delete(&root, mode, false).is_err());
             assert!(
                 link.read().iter().all(|byte| *byte == 0),
                 "{mode:?}: the replaced file is overwritten whole"
             );
             assert!(!dir.join(STORE_DIR_NAME).host_exists(), "{mode:?}");
-            let kept = load_vault_config(&dir).unwrap();
+            let kept = load_vault_settings(&dir).unwrap();
             assert_eq!(kept.deleting.map(|deleting| deleting.overwrite), Some(mode));
             assert_eq!(kept.vault.display_name, "Notes");
             assert!(kept.backup.devices.is_empty());
@@ -1189,13 +1189,13 @@ mod tests {
         let dir = root.vault_dir("notes").unwrap();
         let store = dir.join(STORE_DIR_NAME);
         let identity = crate::store::vault_identity(&store).unwrap();
-        let mut config = crate::config::load_vault_config(&dir).unwrap();
-        config.deleting = Some(VaultDeletingSection {
+        let mut settings = crate::settings::load_vault_settings(&dir).unwrap();
+        settings.deleting = Some(VaultDeletingSection {
             overwrite: DeleteMode::None,
             outside_backups: false,
             identity: Some(identity),
         });
-        crate::config::save_vault_config(&dir, &config).unwrap();
+        crate::settings::save_vault_settings(&dir, &settings).unwrap();
         for sub in [HEADER_DIR_NAME, DATA_DIR_NAME] {
             crate::host_fs::remove_dir_all(store.join(sub)).unwrap();
         }
@@ -1218,9 +1218,9 @@ mod tests {
             let row = drive.path();
             if in_a_row {
                 let vault_dir = root.vault_dir("notes").unwrap();
-                let mut config = load_vault_config(&vault_dir).unwrap();
-                crate::test_support::backup_rows(&mut config, &[row]);
-                save_vault_config(&vault_dir, &config).unwrap();
+                let mut settings = load_vault_settings(&vault_dir).unwrap();
+                crate::test_support::backup_rows(&mut settings, &[row]);
+                save_vault_settings(&vault_dir, &settings).unwrap();
             }
             let zip = saved_backup(&root);
             assert_eq!(zip.starts_with(row), in_a_row);
@@ -1264,15 +1264,15 @@ mod tests {
         let (tmp, root) = notes();
         let (own, shared) = (tmp.path().join("own"), tmp.path().join("shared"));
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        crate::test_support::unlocked_rows(&mut config, &[&own, &shared]);
-        save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        crate::test_support::unlocked_rows(&mut settings, &[&own, &shared]);
+        save_vault_settings(&vault_dir, &settings).unwrap();
         let container = |row: &Path| row.join(crate::folder_list::UNLOCKED_CONTAINER);
         for row in [&own, &shared] {
             std::fs::create_dir(row).unwrap();
             crate::folder_list::unlocked::ensure_container(&container(row)).unwrap();
         }
-        let mut other = crate::test_support::quiet_config("other", "Other");
+        let mut other = crate::test_support::quiet_settings("other", "Other");
         crate::test_support::unlocked_rows(&mut other, &[&shared]);
         create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
         delete(&root, DeleteMode::Keys, false).unwrap();
@@ -1290,7 +1290,7 @@ mod tests {
             let identity = crate::store::vault_identity(&dir.join(STORE_DIR_NAME));
             assert!(identity.is_some());
             cut_short(&root, mode);
-            let mark = load_vault_config(&dir).unwrap().deleting.unwrap();
+            let mark = load_vault_settings(&dir).unwrap().deleting.unwrap();
             assert_eq!(mark.overwrite, mode);
             assert_eq!(mark.identity, identity, "{mode:?}");
         }
@@ -1384,11 +1384,11 @@ mod tests {
         let (_tmp, root) = data_folder_with(&[]);
         let dir = root.vault_dir("notes").unwrap();
         crate::host_fs::create_dir_all(&dir).unwrap();
-        assert!(!crate::config::known_vault_ids(&root)
+        assert!(!crate::settings::known_vault_ids(&root)
             .unwrap()
             .contains("notes"));
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
-        assert!(crate::config::load_vault_config(&dir).is_ok());
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
+        assert!(crate::settings::load_vault_settings(&dir).is_ok());
     }
 
     #[test]
@@ -1416,7 +1416,7 @@ mod tests {
         assert!(matches!(
             err,
             UprivError::FileTooNew {
-                file: crate::config::tolerant::FileKind::Persistence,
+                file: crate::settings::tolerant::FileKind::Persistence,
                 format_version: 2
             }
         ));
@@ -1434,7 +1434,7 @@ mod tests {
         let dir = root.vault_dir("notes").unwrap();
         let _hold = crate::session::PreparingGuard::enter_exclusive(&dir).expect("hold");
         let err = delete(&root, DeleteMode::Keys, false).unwrap_err();
-        assert!(matches!(err, UprivError::VaultConfigBusy { .. }));
+        assert!(matches!(err, UprivError::VaultSettingsBusy { .. }));
         assert!(dir.host_is_dir());
         assert!(!is_deleting(&dir));
     }
@@ -1475,7 +1475,7 @@ mod tests {
     fn a_recorded_delete_reads_its_mode_and_a_mode_it_does_not_know_as_keys() {
         let (_tmp, root) = notes();
         let dir = root.vault_dir("notes").unwrap();
-        let path = vault_config_path(&dir);
+        let path = vault_settings_path(&dir);
         let toml = crate::host_fs::read_to_string(&path).unwrap();
         for (deleting, mode) in [
             (
@@ -1489,7 +1489,7 @@ mod tests {
             ),
         ] {
             crate::host_fs::write(&path, format!("{toml}\n[deleting]\n{deleting}")).unwrap();
-            let recorded = load_vault_config(&dir).unwrap().deleting.unwrap();
+            let recorded = load_vault_settings(&dir).unwrap().deleting.unwrap();
             assert_eq!(recorded.overwrite, mode, "{deleting}");
             assert!(recorded.outside_backups);
         }
@@ -1517,6 +1517,6 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, UprivError::VaultNotFound(_)));
         assert!(real_vault.host_is_dir());
-        assert!(vault_config_path(&real_vault).host_exists());
+        assert!(vault_settings_path(&real_vault).host_exists());
     }
 }

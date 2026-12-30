@@ -11,13 +11,13 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::folder_list::unlocked::UnlockedPlace;
 use crate::folder_list::{Skipped, Walk};
 use crate::folder_probe::FolderState;
 use crate::host_fs::path_text;
 use crate::paths::DataFolder;
+use crate::settings::load_vault_settings;
 use crate::store::VaultStorageMode;
 
 use super::plain::{classify_folder, PlainFolderClass};
@@ -81,10 +81,10 @@ pub fn unlocked_destination(
     vault_id: &str,
     mode: VaultStorageMode,
 ) -> Result<UnlockedDestination> {
-    let config = load_vault_config(root.vault_dir(vault_id)?)?;
+    let settings = load_vault_settings(root.vault_dir(vault_id)?)?;
     match mode {
-        VaultStorageMode::PlainText => super::plain::plain_destination(root, vault_id, &config),
-        VaultStorageMode::Encrypted => super::unlocked_folder::mount_destination(root, &config),
+        VaultStorageMode::PlainText => super::plain::plain_destination(root, vault_id, &settings),
+        VaultStorageMode::Encrypted => super::unlocked_folder::mount_destination(root, &settings),
     }
 }
 
@@ -93,21 +93,21 @@ mod tests {
     use super::*;
     use crate::folder_list::unlocked::EncryptedSwitch;
     use crate::folder_list::UNLOCKED_CONTAINER;
-    use crate::test_support::{data_folder_with, quiet_config, unlocked_rows, FAST_KDF};
+    use crate::test_support::{data_folder_with, quiet_settings, unlocked_rows, FAST_KDF};
     use crate::vault::create_vault;
 
     /// A closed vault `notes` whose unlocked folder row on this device is
-    /// `<tmp>/places`, made with `edit` applied to its config.
+    /// `<tmp>/places`, made with `edit` applied to its settings.
     fn notes(
-        edit: impl FnOnce(&mut crate::config::VaultConfig),
+        edit: impl FnOnce(&mut crate::settings::VaultSettings),
     ) -> (tempfile::TempDir, DataFolder, std::path::PathBuf) {
         let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         crate::host_fs::create_dir_all(&places).unwrap();
-        let mut config = quiet_config("notes", "Notes");
-        unlocked_rows(&mut config, &[&places]);
-        edit(&mut config);
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
+        unlocked_rows(&mut settings, &[&places]);
+        edit(&mut settings);
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         (tmp, root, places)
     }
 
@@ -130,8 +130,8 @@ mod tests {
 
     #[test]
     fn an_encrypted_vault_with_its_folder_off_wants_none() {
-        let (_tmp, root, _places) = notes(|config| {
-            config.unlocked_folder.when_encrypted = EncryptedSwitch::Off;
+        let (_tmp, root, _places) = notes(|settings| {
+            settings.unlocked_folder.when_encrypted = EncryptedSwitch::Off;
         });
         assert_eq!(
             unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap(),
@@ -142,8 +142,8 @@ mod tests {
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn an_encrypted_vault_with_its_folder_on_names_the_mount_point_and_makes_nothing() {
-        let (_tmp, root, places) = notes(|config| {
-            config.unlocked_folder.when_encrypted = EncryptedSwitch::On;
+        let (_tmp, root, places) = notes(|settings| {
+            settings.unlocked_folder.when_encrypted = EncryptedSwitch::On;
         });
         let path =
             folder_of(unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap());
@@ -155,8 +155,8 @@ mod tests {
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_folder_wanted_and_none_chosen_is_unset() {
-        let (_tmp, root, _places) = notes(|config| {
-            config.unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
+        let (_tmp, root, _places) = notes(|settings| {
+            settings.unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
                 when_encrypted: EncryptedSwitch::On,
                 confirm_changes: true,
                 devices: Default::default(),

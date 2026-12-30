@@ -99,9 +99,9 @@ describe("vaultRowClick", () => {
     expect(vaultRowClickLabelKey("file_manager")).toBe("action.open_upriv");
     expect(vaultRowClickLabelKey("unlock")).toBe("action.unlock");
     expect(vaultRowClickLabelKey("resume_unlock")).toBe("action.unlock");
-    expect(vaultRowClickLabelKey("settings_password")).toBe("modal.settings.area.password");
-    expect(vaultRowClickLabelKey("settings_kdf")).toBe("modal.settings.area.kdf");
-    expect(vaultRowClickLabelKey("settings_storage")).toBe("modal.settings.area.storage");
+    expect(vaultRowClickLabelKey("settings_password")).toBe("modal.vault_settings.area.password");
+    expect(vaultRowClickLabelKey("settings_kdf")).toBe("modal.vault_settings.area.kdf");
+    expect(vaultRowClickLabelKey("settings_storage")).toBe("modal.vault_settings.area.storage");
     expect(vaultRowClickLabelKey("export")).toBe("action.export_vault");
     expect(vaultRowClickLabelKey("data_folder")).toBe("app.menu.data_folder");
     expect(vaultRowClickLabelKey("import_into")).toBe("action.import_into");

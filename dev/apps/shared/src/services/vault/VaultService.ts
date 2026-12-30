@@ -1,6 +1,6 @@
 import type { KdfCost } from "../../domain/vault-settings/kdf";
 import type { VaultExportRequest, VaultExportResult, VaultListItem } from "../../domain/vault-list";
-import type { VaultSettingsConfig } from "../../domain/vault-settings";
+import type { VaultSettings } from "../../domain/vault-settings";
 import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
 import type { VaultDeleteOutcome, VaultDeleteRequest, VaultRow } from "../../domain/vault";
 import type { CreateEnding } from "../../domain/vault-create/importBlocked";
@@ -26,7 +26,7 @@ export interface CreateVaultInput {
    * keeps the one its header holds and sends none.
    */
   kdf?: KdfCost;
-  settings: VaultSettingsConfig;
+  settings: VaultSettings;
   importPackage?: VaultImportPackage;
   /**
    * Welcome `README.md` + layout (`buildVaultWelcomeFiles`). Scratch and
@@ -52,9 +52,9 @@ export interface VaultRenameResult {
   idChanged: boolean;
 }
 
-/** Vault list and per-vault config access (native or desktop RPC, or in-memory mock). */
+/** Vault list and per-vault settings access (native or desktop RPC, or in-memory mock). */
 export interface VaultService {
-  /** Live when `vault_config_save` is wired (desktop/native). */
+  /** Live when `vault_settings_save` is wired (desktop/native). */
   readonly canPersistSettings: boolean;
   /** Live when `vault_delete` is wired. */
   readonly canDeleteVault: boolean;
@@ -81,7 +81,7 @@ export interface VaultService {
   takenIds(): readonly string[];
 
   /**
-   * Scratch create: writes `config.toml` + seeded `store/` (password is not stored).
+   * Scratch create: writes `vault_settings.toml` + seeded `store/` (password is not stored).
    * `input.importPackage` routes to an import instead. `input.welcome` adds
    * `README.md` and the layout that opens it. Runs as the job `job`. A stop
    * of an import that fills the vault (files, a folder, a `.7z`, a `.zip` of
@@ -112,8 +112,8 @@ export interface VaultService {
     events: ClosePhaseEvents,
   ): Promise<ImportedInto>;
 
-  /** Load `vaults/<id>/config.toml` equivalent. */
-  getSettings(vaultId: string): Promise<VaultSettingsConfig | undefined>;
+  /** Load `vaults/<id>/vault_settings.toml` equivalent. */
+  getSettings(vaultId: string): Promise<VaultSettings | undefined>;
 
   /**
    * On-disk size of regular files in `store/` and `unclaimed/`. Metadata only.
@@ -122,12 +122,12 @@ export interface VaultService {
   diskUsage(vaultId: string): Promise<VaultDiskUsage | null>;
 
   /**
-   * Persist settings (`vault_config_save` — enforces edit-policy on quiet
+   * Persist settings (`vault_settings_save` — enforces edit-policy on quiet
    * targets). Its lists are not read: `lists` carries what changed in them.
    */
   registerSettings(
     vaultId: string,
-    config: VaultSettingsConfig,
+    settings: VaultSettings,
     lists?: VaultListChanges,
   ): Promise<ListsSaved>;
 
@@ -140,7 +140,7 @@ export interface VaultService {
   /**
    * Delete the vault as the job `input.job` (`vault_delete`), with
    * `input.mode`: its files and every backup in the data folder, then its
-   * folder, `config.toml` last. With `outsideBackups`, what it wrote to its
+   * folder, `vault_settings.toml` last. With `outsideBackups`, what it wrote to its
    * folders outside the data folder goes too. `now` removes what is not
    * overwritten yet with no overwrite; `JobService.hurry` asks the same of
    * one running. A delete that did not finish goes on with the choice it

@@ -21,7 +21,7 @@ const rpc = vi.hoisted(() => ({ rpcRevealOsPath: vi.fn(async () => undefined) })
 const vaultService = vi.hoisted(() => ({ canExportVault: false, canImportInto: true }));
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
-vi.mock("@/features/system/settings", () => ({
+vi.mock("@/features/app/settings", () => ({
   useAppSettingsContext: () => ({ settings: createDefaultAppSettings() }),
 }));
 vi.mock("@/platform/services", () => ({
@@ -226,18 +226,18 @@ describe("Settings menu", () => {
     return screen.getAllByRole("menuitem", { hidden: true }).map((item) => item.textContent);
   }
 
-  it("shows Preferences first and Group under More options", () => {
+  it("shows General first and Group under More options", () => {
     const { onOpenDelete, onOpenSettings } = show(CLOSED);
     fireEvent.click(settingsButton());
-    const inSight = ["modal.settings.area.preferences"];
+    const inSight = ["modal.vault_settings.area.general"];
     expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
     expect(entries()).toEqual([
       ...inSight,
-      "modal.settings.area.group",
-      "modal.settings.area.password",
-      "modal.settings.area.kdf",
-      "modal.settings.area.storage",
+      "modal.vault_settings.area.group",
+      "modal.vault_settings.area.password",
+      "modal.vault_settings.area.kdf",
+      "modal.vault_settings.area.storage",
       "modal.delete_vault.title",
     ]);
     // Delete vault is a window of its own, never a settings screen.
@@ -251,8 +251,8 @@ describe("Settings menu", () => {
     fireEvent.click(settingsButton());
     pressMoreOptions();
     expect(entries()).toEqual([
-      "modal.settings.area.preferences",
-      "modal.settings.area.group",
+      "modal.vault_settings.area.general",
+      "modal.vault_settings.area.group",
       "modal.reset_workspace.title",
     ]);
     fireEvent.click(menuItem("modal.reset_workspace.title")!);
@@ -263,11 +263,11 @@ describe("Settings menu", () => {
   it("opens the settings screen of an entry, above or under More options", () => {
     const { onOpenDelete, onOpenSettings } = show(CLOSED);
     fireEvent.click(settingsButton());
-    fireEvent.click(menuItem("modal.settings.area.preferences")!);
-    expect(onOpenSettings).toHaveBeenCalledWith("notes", "preferences");
+    fireEvent.click(menuItem("modal.vault_settings.area.general")!);
+    expect(onOpenSettings).toHaveBeenCalledWith("notes", "general");
     fireEvent.click(settingsButton());
     pressMoreOptions();
-    fireEvent.click(menuItem("modal.settings.area.storage")!);
+    fireEvent.click(menuItem("modal.vault_settings.area.storage")!);
     expect(onOpenSettings).toHaveBeenLastCalledWith("notes", "storage");
     expect(onOpenDelete).not.toHaveBeenCalled();
   });

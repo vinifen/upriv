@@ -340,8 +340,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     );
   };
 
-  const matchColor = colorAlpha(colors.accent, 0.3);
-  const activeColor = colorAlpha(colors.accent, 0.7);
+  const matchColor = colorAlpha(colors.accent, 0.15);
+  const activeColor = colorAlpha(colors.accent, 0.3);
   const mirror = (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.mirror, { paddingRight }]}>
       {blocks.map(({ text, lineCount }, block) => (

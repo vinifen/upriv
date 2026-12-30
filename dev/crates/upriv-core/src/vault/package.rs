@@ -127,8 +127,8 @@ impl Package {
     }
 
     /// `path`, relative to the package folder, as an archive member beside
-    /// the vault folder: `My notes-plain-text/.upriv-meta/config.toml` (or
-    /// `.upriv-meta/config.toml` without an outer folder).
+    /// the vault folder: `My notes-plain-text/.upriv-meta/vault_settings.toml` (or
+    /// `.upriv-meta/vault_settings.toml` without an outer folder).
     pub(crate) fn beside(&self, path: &str) -> String {
         let path = path.trim_start_matches('/');
         match &self.outer {
@@ -296,8 +296,8 @@ mod tests {
         );
         assert_eq!(package.member("a/b.txt"), "Notes-upriv/notes-2026/a/b.txt");
         assert_eq!(
-            package.beside(".upriv-meta/config.toml"),
-            "Notes-upriv/.upriv-meta/config.toml"
+            package.beside(".upriv-meta/vault_settings.toml"),
+            "Notes-upriv/.upriv-meta/vault_settings.toml"
         );
     }
 
@@ -315,11 +315,11 @@ mod tests {
     }
 
     #[test]
-    fn find_two_folder_matches_outer_and_vault_with_optional_config() {
+    fn find_two_folder_matches_outer_and_vault_with_optional_settings() {
         let found = Package::find_two_folder_in_zip([
             "Notes-upriv/",
             "Notes-upriv/notes/",
-            "Notes-upriv/notes/config.toml",
+            "Notes-upriv/notes/vault_settings.toml",
             "Notes-upriv/notes/store/header/vault.header",
             "__MACOSX/Notes-upriv/._notes",
         ])
@@ -336,28 +336,28 @@ mod tests {
         );
 
         let with_meta = Package::find_two_folder_in_zip([
-            "Notes-plain-text/.upriv-meta/config.toml",
+            "Notes-plain-text/.upriv-meta/vault_settings.toml",
             "Notes-plain-text/.upriv-meta/README.md",
             "Notes-plain-text/notes/docs/hi.txt",
         ])
         .unwrap();
         assert_eq!(with_meta, Package::new("Notes-plain-text", "notes"));
         assert_eq!(
-            with_meta.meta("Notes-plain-text/.upriv-meta/config.toml"),
-            Some("config.toml")
+            with_meta.meta("Notes-plain-text/.upriv-meta/vault_settings.toml"),
+            Some("vault_settings.toml")
         );
         assert_eq!(with_meta.meta("Notes-plain-text/.upriv-meta/"), None);
         assert_eq!(
-            with_meta.meta("Notes-plain-text/notes/.upriv-meta/config.toml"),
+            with_meta.meta("Notes-plain-text/notes/.upriv-meta/vault_settings.toml"),
             None
         );
         assert_eq!(
-            with_meta.inside("Notes-plain-text/.upriv-meta/config.toml"),
+            with_meta.inside("Notes-plain-text/.upriv-meta/vault_settings.toml"),
             None
         );
-        // Config folder alone names no vault folder.
+        // A settings folder alone names no vault folder.
         assert_eq!(
-            Package::find_two_folder_in_zip(["O/.upriv-meta/config.toml"]),
+            Package::find_two_folder_in_zip(["O/.upriv-meta/vault_settings.toml"]),
             None
         );
         // Anything outside breaks the two-folder package.
@@ -368,7 +368,7 @@ mod tests {
             &["O/V/a.txt", "O/W/b.txt"][..],
             &["O/V/a.txt", "P/V/b.txt"][..],
             &["O/V/../W/a.txt"][..],
-            &[".upriv-meta/config.toml", "V/a.txt"][..],
+            &[".upriv-meta/vault_settings.toml", "V/a.txt"][..],
         ] {
             assert_eq!(
                 Package::find_two_folder_in_zip(names.iter().copied()),
@@ -379,9 +379,9 @@ mod tests {
     }
 
     #[test]
-    fn find_one_folder_matches_repacked_vault_with_optional_config() {
+    fn find_one_folder_matches_repacked_vault_with_optional_settings() {
         let found = Package::find_one_folder_in_zip([
-            ".upriv-meta/config.toml",
+            ".upriv-meta/vault_settings.toml",
             "notes/",
             "notes/docs/hi.txt",
         ])
@@ -391,10 +391,13 @@ mod tests {
         assert_eq!(found.root(), "notes");
         assert_eq!(found.folders(), ["notes/"]);
         assert_eq!(found.inside("notes/docs/hi.txt"), Some("docs/hi.txt"));
-        assert_eq!(found.meta(".upriv-meta/config.toml"), Some("config.toml"));
         assert_eq!(
-            found.beside(".upriv-meta/config.toml"),
-            ".upriv-meta/config.toml"
+            found.meta(".upriv-meta/vault_settings.toml"),
+            Some("vault_settings.toml")
+        );
+        assert_eq!(
+            found.beside(".upriv-meta/vault_settings.toml"),
+            ".upriv-meta/vault_settings.toml"
         );
         assert!(found.is_package_folder("notes/"));
         assert!(found.is_package_folder(".upriv-meta/"));
@@ -404,7 +407,7 @@ mod tests {
             &["a.txt"][..],
             &["a.txt", "V/b.txt"][..],
             &["V/a.txt", "W/b.txt"][..],
-            &[".upriv-meta/config.toml"][..],
+            &[".upriv-meta/vault_settings.toml"][..],
             &["V/../W/a.txt"][..],
         ] {
             assert_eq!(

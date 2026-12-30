@@ -145,10 +145,10 @@ vi.mock("@/platform/services", () => ({
   useVaultService: () => mocks.vaultService,
   useDataFolderService: () => mocks.empty,
 }));
-vi.mock("@/features/system/settings", () => ({
+vi.mock("@/features/app/settings", () => ({
   useAppSettingsContext: () => mocks.settings,
 }));
-vi.mock("@/features/system/refresh", () => ({ useAppRefresh: () => mocks.refresh }));
+vi.mock("@/features/app/refresh", () => ({ useAppRefresh: () => mocks.refresh }));
 vi.mock("@/features/vaults/file-manager", () => ({ useFileManager: () => mocks.fileManager }));
 vi.mock("@/features/vaults/lifecycle", () => ({
   useVaultLifecycleActions: (options: (typeof mocks.lifecycleOptions)["current"]) => {
@@ -258,7 +258,7 @@ describe("useVaultListScreen: a file dropped on the list", () => {
   it.each<[string, (screen: Screen) => void]>([
     ["Groups", (screen) => screen.header.onOpenGroups()],
     ["Export copy", (screen) => screen.list.onExportVault(NOTES)],
-    ["the system's Info", (screen) => screen.header.onOpenSystemInfo()],
+    ["the system's Info", (screen) => screen.header.onOpenAppInfo()],
     ["a vault's Info", (screen) => screen.list.onOpenVaultInfo("notes")],
   ])("is not taken while %s is open over it", async (_window, open) => {
     const hook = await renderScreen([NOTES]);

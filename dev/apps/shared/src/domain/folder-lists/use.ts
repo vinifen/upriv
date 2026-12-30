@@ -54,7 +54,7 @@ export function listUse<F extends string>(
   });
 }
 
-/** What As System settings stands for on this device, as its card says it. */
+/** What As App settings stands for on this device, as its card says it. */
 export interface InheritedUse {
   description: string;
   /** The app's folder in use, when it is not the first of that list. */

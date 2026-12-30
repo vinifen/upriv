@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::config::{load_app_settings_at, load_vault_config};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::Result;
 use crate::folder_list::backup::{self, AppBackupFolders, BackupPlace, VaultBackupChoice};
@@ -25,6 +24,7 @@ use crate::folder_probe::{
 };
 use crate::host_fs::HostFsQuery;
 use crate::paths::DataFolder;
+use crate::settings::{load_app_settings_at, load_vault_settings};
 
 use super::persistence::{load_vault_persistence, update_vault_persistence, VaultPersistence};
 
@@ -40,8 +40,8 @@ fn backup_lists(root: &DataFolder, vault_dir: &Path) -> BackupLists {
         app: load_app_settings_at(root.root())
             .map(|loaded| loaded.settings.backups)
             .unwrap_or_default(),
-        vault: load_vault_config(vault_dir)
-            .map(|config| config.backup.devices)
+        vault: load_vault_settings(vault_dir)
+            .map(|settings| settings.backup.devices)
             .unwrap_or_default(),
     }
 }

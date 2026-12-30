@@ -101,7 +101,7 @@ export interface KdfChangeScreen extends VaultChangeScreen {
 
 export interface StorageChangeScreen extends VaultChangeScreen {
   area: "storage";
-  /** The copy in `config.toml`, which the screen starts from. */
+  /** The copy in `vault_settings.toml`, which the screen starts from. */
   current: VaultStorage | null;
   /** `null` until the screen shows with a copy to start from. */
   fields: ChangeStorageFieldsState | null;
@@ -117,7 +117,7 @@ export interface UseVaultChangeScreensOptions {
   vaultListStatus: VaultDisplayStatus;
   /** The unlock effort the list row read from the header. */
   kdf: KdfCost | undefined;
-  /** The storage value's copy in `config.toml`. */
+  /** The storage value's copy in `vault_settings.toml`. */
   storage: VaultStorage | null;
   /** A password change left files on an earlier key: the screen finishes it. */
   passwordChangeUnfinished: boolean;
@@ -373,11 +373,11 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
         ? "vault.change_password.submitting"
         : "vault.change_password.submit",
     confirmLabelKey: finishing
-      ? "modal.settings.finish_confirm_action"
-      : "modal.settings.change_confirm_action",
+      ? "modal.vault_settings.finish_confirm_action"
+      : "modal.vault_settings.change_confirm_action",
     confirmKey: finishing
-      ? "modal.settings.area.password_finish_confirm"
-      : "modal.settings.area.password_save_confirm",
+      ? "modal.vault_settings.area.password_finish_confirm"
+      : "modal.vault_settings.area.password_save_confirm",
     riskKey: null,
     submit: () => {
       const current = latest.current;
@@ -439,8 +439,8 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     job: kdfJob,
     progressStages: KDF_CHANGE_PROGRESS_STAGES,
     labelKey: kdfJob ? "vault.change_kdf.submitting" : "vault.change_kdf.submit",
-    confirmLabelKey: "modal.settings.change_confirm_action",
-    confirmKey: "modal.settings.area.kdf_save_confirm",
+    confirmLabelKey: "modal.vault_settings.change_confirm_action",
+    confirmKey: "modal.vault_settings.area.kdf_save_confirm",
     riskKey:
       kdfForm !== null &&
       currentKdf !== undefined &&
@@ -493,8 +493,8 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     job: storageJob,
     progressStages: STORAGE_CHANGE_PROGRESS_STAGES,
     labelKey: storageJob ? "vault.change_storage.submitting" : "vault.change_storage.submit",
-    confirmLabelKey: "modal.settings.change_confirm_action",
-    confirmKey: "modal.settings.area.storage_save_confirm",
+    confirmLabelKey: "modal.vault_settings.change_confirm_action",
+    confirmKey: "modal.vault_settings.area.storage_save_confirm",
     riskKey: null,
     submit: () => {
       const current = latest.current;

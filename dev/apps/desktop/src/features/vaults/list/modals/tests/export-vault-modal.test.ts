@@ -56,9 +56,9 @@ const PASSWORD_LABEL = "vault.export.dialog.vault_password";
 const ARCHIVE_SAME = "vault.export.dialog.seven_zip_archive_same";
 const ARCHIVE_OWN = "vault.export.dialog.seven_zip_archive_own";
 const ARCHIVE_NONE = "vault.export.dialog.seven_zip_archive_none";
-const INSECURE = "modal.settings.badge.insecure";
+const INSECURE = "modal.vault_settings.badge.insecure";
 const STRONG_PASSWORD = "the quiet river behind us";
-const ENCRYPT_NAMES = "modal.settings.field.seven_zip.encrypt_file_names_label";
+const ENCRYPT_NAMES = "modal.vault_settings.field.seven_zip.encrypt_file_names_label";
 
 interface HarnessProps {
   onConfirm: (request: VaultExportRequest, dir: string) => void;
@@ -291,7 +291,7 @@ describe("ExportVaultModal", () => {
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
 
     expect(radio(ARCHIVE_SAME).checked).toBe(true);
-    expect(card(ARCHIVE_SAME).textContent).toContain("modal.settings.badge.default");
+    expect(card(ARCHIVE_SAME).textContent).toContain("modal.vault_settings.badge.default");
     expect(inactive(newPasswordInput())).toBe(true);
     const below = Boolean(
       radio(ARCHIVE_OWN).compareDocumentPosition(folderInputs()[1]) &
@@ -686,7 +686,7 @@ describe("ExportVaultModal", () => {
     );
     const formats = radios.map((input) => input.getAttribute("value"));
     expect(formats).toEqual(["store_zip", "seven_zip", "plain_zip"]);
-    expect(card(PLAIN_TITLE).textContent).toContain("modal.settings.badge.insecure");
+    expect(card(PLAIN_TITLE).textContent).toContain("modal.vault_settings.badge.insecure");
     expect(card(PLAIN_TITLE).className).toContain("--danger-border");
 
     fireEvent.click(screen.getByText(PLAIN_TITLE));
@@ -820,24 +820,26 @@ describe("ExportVaultModal", () => {
     openMore(SEVEN_ZIP_TITLE);
     fireEvent.click(screen.getByText(ZIP_TITLE));
     const select = within(sevenZipCard).getByRole("combobox", {
-      name: "modal.settings.field.seven_zip.compression",
+      name: "modal.vault_settings.field.seven_zip.compression",
     });
     expect(inactive(select)).toBe(true);
 
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
     expect(inactive(select)).toBe(false);
-    expect(select.textContent).toContain("modal.settings.option.seven_zip.compression.none");
+    expect(select.textContent).toContain("modal.vault_settings.option.seven_zip.compression.none");
     expect(
-      within(sevenZipCard).getByText("modal.settings.option.seven_zip.compression.none_desc"),
+      within(sevenZipCard).getByText("modal.vault_settings.option.seven_zip.compression.none_desc"),
     ).toBeDefined();
 
     fireEvent.click(select);
     fireEvent.click(
-      screen.getByRole("option", { name: "modal.settings.option.seven_zip.compression.high" }),
+      screen.getByRole("option", {
+        name: "modal.vault_settings.option.seven_zip.compression.high",
+      }),
     );
-    expect(select.textContent).toContain("modal.settings.option.seven_zip.compression.high");
+    expect(select.textContent).toContain("modal.vault_settings.option.seven_zip.compression.high");
     expect(
-      within(sevenZipCard).getByText("modal.settings.option.seven_zip.compression.high_desc"),
+      within(sevenZipCard).getByText("modal.vault_settings.option.seven_zip.compression.high_desc"),
     ).toBeDefined();
 
     fireEvent.change(passwordInput(), { target: { value: STRONG_PASSWORD } });

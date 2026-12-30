@@ -226,7 +226,7 @@ export function FileManagerTabBar({
                   <span className="flex min-w-0 items-center gap-1.5 [grid-area:1/1]">
                     <span className="min-w-0 truncate">{name}</span>
                     {dirty ? (
-                      <span className="size-1.5 shrink-0 rounded-full bg-white" aria-hidden />
+                      <span className="size-1.5 shrink-0 rounded-full bg-on-surface" aria-hidden />
                     ) : null}
                   </span>
                 </span>

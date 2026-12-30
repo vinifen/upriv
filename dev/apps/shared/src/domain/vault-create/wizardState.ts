@@ -1,10 +1,10 @@
 import type { ErrorMessage } from "../vault/errors/insufficientRam";
-import type { EmbeddedSettingsSnapshot, EmbeddedVaultSettings } from "./applyEmbeddedVaultSettings";
+import type { CarriedSettingsSnapshot, CarriedVaultSettings } from "./carriedVaultSettings";
 import {
-  applyEmbeddedVaultSettings,
+  applyCarriedVaultSettings,
   applyImportVaultName,
-  revertEmbeddedVaultSettings,
-} from "./applyEmbeddedVaultSettings";
+  revertCarriedVaultSettings,
+} from "./carriedVaultSettings";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
   CREATE_VAULT_IMPORT_UNREAD,
@@ -33,8 +33,8 @@ export interface CreateVaultWizardContext {
 }
 
 /** The vault settings the chosen file carries, kept so a switch can take them out again. */
-interface CarriedSettings {
-  embedded: EmbeddedVaultSettings;
+interface WizardCarriedSettings {
+  read: CarriedVaultSettings;
   /** The draft right after they went in. `null` while they are not in it. */
   applied: CreateVaultDraft | null;
 }
@@ -48,8 +48,8 @@ export interface CreateVaultWizardState {
   /** Counts what was chosen, so each choice is looked into once: the same file chosen again too. */
   choice: number;
   /** The draft as the last choice left it, before anything the file carries filled it. */
-  chosen: EmbeddedSettingsSnapshot;
-  carried: CarriedSettings | null;
+  chosen: CarriedSettingsSnapshot;
+  carried: WizardCarriedSettings | null;
   currentStep: CreateVaultStepId;
   /** Steps the user tried to leave — gates inline errors and stepper badges. */
   attemptedSteps: ReadonlySet<CreateVaultStepId>;
@@ -150,20 +150,20 @@ function firstInvalidStep(
  * ask. They never touch this device's folder choices.
  */
 function settleCarriedSettings(
-  carried: CarriedSettings | null,
+  carried: WizardCarriedSettings | null,
   draft: CreateVaultDraft,
-  chosen: EmbeddedSettingsSnapshot,
+  chosen: CarriedSettingsSnapshot,
 ): Pick<CreateVaultWizardState, "carried" | "draft"> {
   if (!carried) return { carried, draft };
   const wanted = importUsesCarriedSettings(draft);
   if (wanted && !carried.applied) {
-    const applied = applyEmbeddedVaultSettings(draft, carried.embedded, chosen);
+    const applied = applyCarriedVaultSettings(draft, carried.read, chosen);
     return { carried: { ...carried, applied }, draft: applied };
   }
   if (!wanted && carried.applied) {
     return {
       carried: { ...carried, applied: null },
-      draft: revertEmbeddedVaultSettings(draft, carried.applied, chosen),
+      draft: revertCarriedVaultSettings(draft, carried.applied, chosen),
     };
   }
   return { carried, draft };
@@ -175,7 +175,7 @@ function forgetChosenFile(
   draft: CreateVaultDraft,
 ): CreateVaultDraft {
   const cleared = carried?.applied
-    ? revertEmbeddedVaultSettings(draft, carried.applied, chosen)
+    ? revertCarriedVaultSettings(draft, carried.applied, chosen)
     : draft;
   return { ...cleared, ...CREATE_VAULT_IMPORT_UNREAD };
 }
@@ -197,7 +197,7 @@ function takeFound(
     importOtherItems: found.otherItems,
     importNote: found.note,
     importCarriesWorkspace: found.carriesWorkspace,
-    importCarriesSettings: found.embedded !== null,
+    importCarriesSettings: found.carried !== null,
     importSettingsTooNew: found.settingsTooNew,
     importBackupCount: found.backupCount,
     // Settings a newer Upriv wrote are not used: their switch turns off and stays so.
@@ -208,8 +208,7 @@ function takeFound(
     ? applyImportVaultName(known, found.vaultName, state.chosen, existingDisplayNames)
     : known;
   // A second password test of the same file reads the same settings.
-  const carried =
-    state.carried ?? (found.embedded ? { embedded: found.embedded, applied: null } : null);
+  const carried = state.carried ?? (found.carried ? { read: found.carried, applied: null } : null);
   const settled = settleCarriedSettings(carried, named, state.chosen);
   const untouched = createVaultDraftEqual(state.draft, state.baseline);
   return {

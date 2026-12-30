@@ -62,11 +62,11 @@ impl VaultSpec {
     }
 }
 
-/// Write `vaults/<id>/config.toml` under `vaults_parent` and return the vault dir.
+/// Write `vaults/<id>/vault_settings.toml` under `vaults_parent` and return the vault dir.
 pub fn write_vault_dir(vaults_parent: &Path, spec: &VaultSpec) -> PathBuf {
     let dir = vaults_parent.join(spec.id);
     crate::host_fs::create_dir_all(&dir).unwrap();
-    crate::host_fs::write(dir.join("config.toml"), spec.to_toml()).unwrap();
+    crate::host_fs::write(dir.join("vault_settings.toml"), spec.to_toml()).unwrap();
     dir
 }
 
@@ -83,7 +83,7 @@ pub fn data_folder_with(specs: &[VaultSpec]) -> (TempDir, DataFolder) {
     let vaults_dir = root_path.join(".upriv/vaults");
     crate::host_fs::create_dir_all(&vaults_dir).unwrap();
     crate::host_fs::write(
-        root_path.join(".upriv/settings.toml"),
+        root_path.join(".upriv/app_settings.toml"),
         "[package]\nversion = 1\n",
     )
     .unwrap();
@@ -144,9 +144,9 @@ pub fn short_of_ram() -> crate::error::UprivError {
 pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, DataFolder) {
     crate::vault::wipe::overwrite_with_zeros();
     let (tmp, root) = data_folder_with(&[]);
-    let mut config = quiet_config("notes", "Notes");
-    config.security.overwrite = mode;
-    crate::vault::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+    let mut settings = quiet_settings("notes", "Notes");
+    settings.security.overwrite = mode;
+    crate::vault::create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
     crate::vault::open_vault(&root, "notes", b"pass-word-ok").unwrap();
     (tmp, root)
 }
@@ -266,28 +266,28 @@ pub fn dir_bytes(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-/// A vault config of `id` named `name`, encrypted, that writes no backup on
-/// close.
-pub fn quiet_config(id: &str, name: &str) -> crate::config::VaultConfig {
-    let mut config: crate::config::VaultConfig = toml::from_str(&format!(
+/// The settings of the vault `id` named `name`, encrypted, that writes no
+/// backup on close.
+pub fn quiet_settings(id: &str, name: &str) -> crate::settings::VaultSettings {
+    let mut settings: crate::settings::VaultSettings = toml::from_str(&format!(
         "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n[storage]\nmode = \"encrypted\"\n"
     ))
     .unwrap();
-    config.backup.enabled = false;
-    config
+    settings.backup.enabled = false;
+    settings
 }
 
-/// This device's unlocked folder rows for `config`, one per parent, first to
+/// This device's unlocked folder rows for `settings`, one per parent, first to
 /// last.
-pub fn unlocked_rows(config: &mut crate::config::VaultConfig, parents: &[&Path]) {
+pub fn unlocked_rows(settings: &mut crate::settings::VaultSettings, parents: &[&Path]) {
     let group = crate::folder_list::DeviceGroup::with_rows(parents);
-    config.unlocked_folder.devices.set_here(group);
+    settings.unlocked_folder.devices.set_here(group);
 }
 
-/// This device's backup rows for `config`, one per folder, first to last.
-pub fn backup_rows(config: &mut crate::config::VaultConfig, folders: &[&Path]) {
+/// This device's backup rows for `settings`, one per folder, first to last.
+pub fn backup_rows(settings: &mut crate::settings::VaultSettings, folders: &[&Path]) {
     let group = crate::folder_list::DeviceGroup::with_rows(folders);
-    config.backup.devices.set_here(group);
+    settings.backup.devices.set_here(group);
 }
 
 /// The paths of the files the open vault `vault_id` holds, as a person sees

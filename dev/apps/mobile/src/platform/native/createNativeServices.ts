@@ -112,8 +112,8 @@ const nativeAppSettingsService: AppSettingsService = {
     };
   },
 
-  async save(config, lists) {
-    const saved = await rpcAppSettingsSave(normalizeAppSettings(config), lists);
+  async save(settings, lists) {
+    const saved = await rpcAppSettingsSave(normalizeAppSettings(settings), lists);
     await mountDeviceTrees();
     return saved;
   },

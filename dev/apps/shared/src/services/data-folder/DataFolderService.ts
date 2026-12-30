@@ -12,7 +12,7 @@ import type {
   DataFolderListView,
   DataFolderReturned,
   DataFolderSearchResult,
-  DataFolderBootstrapPrefs,
+  InitialAppSettings,
   DataFolderResolveResult,
 } from "../../domain/data-folder";
 
@@ -21,7 +21,7 @@ export interface DataFolderApplyRequest {
   /** What the person changed in the list. Empty leaves it as it is. */
   changes: ListChanges<DataFolderChoice>;
   /** What new settings start with. A data folder whose settings read keeps them. */
-  bootstrap: DataFolderBootstrapPrefs;
+  initialSettings: InitialAppSettings;
   /**
    * The choice to open until Upriv closes, wherever it is in the list. Left
    * out, the first one opens when the change put another there or took the
@@ -41,11 +41,11 @@ export interface DataFolderApplyRequest {
  */
 export interface DataFolderService {
   /**
-   * Which data folder this device uses. `bootstrap` seeds the settings of
+   * Which data folder this device uses. `initialSettings` seeds the settings of
    * one found without them; settings that read stay as they are.
    */
   resolve(options: {
-    bootstrap: DataFolderBootstrapPrefs;
+    initialSettings: InitialAppSettings;
     explicitPath?: string | null;
     /** Debug-only; honored by the daemon only when `UPRIV_DEV` is set. */
     binaryDir?: string | null;
@@ -59,7 +59,7 @@ export interface DataFolderService {
 
   /**
    * The bytes of every file in the data folder in use (its `.upriv`), for
-   * System Info. A walk of every file, which takes long on a slow drive.
+   * App Info. A walk of every file, which takes long on a slow drive.
    */
   size(): Promise<number>;
 

@@ -557,7 +557,7 @@ function highlighted(node: PreviewTextNode, actions: PreviewActions): ReactNode 
         style={{
           backgroundColor: colorAlpha(
             actions.colors.accent,
-            match.index === actions.activeMatch ? 0.7 : 0.3,
+            match.index === actions.activeMatch ? 0.3 : 0.15,
           ),
         }}
       >

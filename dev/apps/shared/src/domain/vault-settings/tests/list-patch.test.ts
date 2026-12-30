@@ -11,8 +11,8 @@ import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
 import { vaultSettingsFixture } from "./fixtures";
 
 describe("vaultSettingsToListPatch", () => {
-  it("maps list fields from config, never the storage mode a save cannot change", () => {
-    const config = vaultSettingsFixture({
+  it("maps list fields from settings, never the storage mode a save cannot change", () => {
+    const settings = vaultSettingsFixture({
       storageMode: "plain_text",
       vault: {
         display_name: "Work Docs",
@@ -21,15 +21,15 @@ describe("vaultSettingsToListPatch", () => {
       },
       security: { overwrite: "all" },
     });
-    expect(vaultSettingsToListPatch(config)).toEqual({
-      id: config.vault.id,
+    expect(vaultSettingsToListPatch(settings)).toEqual({
+      id: settings.vault.id,
       displayName: "Work Docs",
       order: 5,
       hidden: true,
       overwrite: "all",
     });
-    const row = vaultListItemFixture({ id: config.vault.id, storageMode: "encrypted" });
-    const patched = applyVaultSettingsListPatch(row, vaultSettingsToListPatch(config));
+    const row = vaultListItemFixture({ id: settings.vault.id, storageMode: "encrypted" });
+    const patched = applyVaultSettingsListPatch(row, vaultSettingsToListPatch(settings));
     expect(patched.storageMode).toBe("encrypted");
     // Delete vault starts on it, and the Backups window names it, with no reload.
     expect(patched.overwrite).toBe("all");
@@ -42,17 +42,17 @@ describe("vaultSettingsToListPatch", () => {
   });
 
   it("carries the effective id after rename without extra flags", () => {
-    const config = vaultSettingsFixture({
+    const settings = vaultSettingsFixture({
       vault: { id: "work-docs", display_name: "Work Docs" },
     });
-    expect(vaultSettingsToListPatch(config).id).toBe("work-docs");
+    expect(vaultSettingsToListPatch(settings).id).toBe("work-docs");
   });
 
   it("applies patch onto a list row including id remap", () => {
-    const config = vaultSettingsFixture({
+    const settings = vaultSettingsFixture({
       vault: { id: "work-docs", display_name: "Work Docs", order: 2, hidden: false },
     });
-    const patch = vaultSettingsToListPatch(config);
+    const patch = vaultSettingsToListPatch(settings);
     const row = vaultListItemFixture({
       id: "notes",
       displayName: "Notes",

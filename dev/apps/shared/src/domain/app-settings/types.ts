@@ -9,13 +9,27 @@ import {
 } from "../folder-lists";
 
 export type LocaleId = "en" | "pt-BR" | "es";
-export type UiTheme = "dark" | "neutral" | "light";
+export const MAIN_THEMES = ["dark", "black", "graphite", "light"] as const;
+export const OTHER_THEMES = [
+  "neutral",
+  "wine",
+  "amethyst",
+  "coffee",
+  "petrol",
+  "sand",
+  "slate",
+  "amber",
+  "ice",
+] as const;
+export const UI_THEMES = [...MAIN_THEMES, ...OTHER_THEMES] as const;
+export type UiTheme = (typeof UI_THEMES)[number];
 export const DEFAULT_UI_THEME: UiTheme = "dark";
 /** Same four values as `LOG_LEVEL_PRESETS` / Rust `LogLevel` filter. */
 export type LogLevel = "error" | "warn" | "info" | "debug";
 
 export const APP_SETTINGS_SECTIONS = [
   "language",
+  "themes",
   "general",
   "passwords",
   "unlocked_folders",
@@ -28,7 +42,7 @@ export const APP_SETTINGS_SECTIONS = [
 
 export type AppSettingsSectionId = (typeof APP_SETTINGS_SECTIONS)[number];
 
-export interface PasswordSettingsConfig {
+export interface PasswordSettings {
   /** Seconds before a copied password is cleared from the clipboard (`10..=600`). */
   clipboard_clear_seconds: number;
   /** Generated password length for vaults (`12..=128`). */
@@ -37,7 +51,7 @@ export interface PasswordSettingsConfig {
   generated_seven_zip_length: number;
 }
 
-export interface AppSettingsConfig {
+export interface AppSettings {
   ui: {
     locale: LocaleId;
     theme: UiTheme;
@@ -76,7 +90,7 @@ export interface AppSettingsConfig {
     vault_list_allow_drag_into_group: boolean;
     /**
      * Minimized file-manager dock expanded (chip tower vs count button).
-     * Toggled from the dock itself — not a System settings checkbox.
+     * Toggled from the dock itself — not an App settings checkbox.
      */
     file_manager_dock_expanded: boolean;
     /**
@@ -106,20 +120,15 @@ export interface AppSettingsConfig {
      * false. Unlock only opens its password window, so it never asks twice.
      */
     lifecycle_confirm_lock: boolean;
+    /** The vault opened last in this data folder, by its id. Empty when none was. */
+    last_opened_vault: string;
   };
-  passwords: PasswordSettingsConfig;
+  passwords: PasswordSettings;
   logging: {
     enabled: boolean;
     level: LogLevel;
     entries_per_file: number;
     keep_last_entries: number;
-  };
-  app: {
-    /**
-     * `[app].last_opened_vault` in `settings.toml` — last vault id opened in the UI.
-     * Empty string when unset; always written on serialize.
-     */
-    last_opened_vault: string;
   };
   /** `[unlocked_folders]`: the encrypted vaults switch and the app's list, per device. */
   unlocked_folders: AppUnlockedFolders;
@@ -128,16 +137,18 @@ export interface AppSettingsConfig {
 }
 
 export type AppSettingsPatch = {
-  ui?: Partial<AppSettingsConfig["ui"]>;
-  passwords?: Partial<AppSettingsConfig["passwords"]>;
-  logging?: Partial<AppSettingsConfig["logging"]>;
-  app?: Partial<AppSettingsConfig["app"]>;
-  unlocked_folders?: Partial<AppSettingsConfig["unlocked_folders"]>;
-  backups?: Partial<AppSettingsConfig["backups"]>;
+  ui?: Partial<AppSettings["ui"]>;
+  passwords?: Partial<AppSettings["passwords"]>;
+  logging?: Partial<AppSettings["logging"]>;
+  unlocked_folders?: Partial<AppSettings["unlocked_folders"]>;
+  backups?: Partial<AppSettings["backups"]>;
 };
 
-/** True when saveable System Settings prefs match (`ui`, `logging`, and the lists; ignores `app`). */
-export function appSettingsEqual(a: AppSettingsConfig, b: AppSettingsConfig): boolean {
+/**
+ * True when what the App settings window saves is the same in both.
+ * `ui.last_opened_vault` is left out: the vault list writes it.
+ */
+export function appSettingsEqual(a: AppSettings, b: AppSettings): boolean {
   return (
     a.ui.locale === b.ui.locale &&
     a.ui.theme === b.ui.theme &&

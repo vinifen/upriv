@@ -65,7 +65,7 @@ pub enum DeleteMode {
 }
 
 impl DeleteMode {
-    /// The name `config.toml`, `persistence.json`, the wire, and the log use.
+    /// The name `vault_settings.toml`, `persistence.json`, the wire, and the log use.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
@@ -111,7 +111,7 @@ pub(crate) enum Reach<'a> {
     /// Nothing: a file that holds no key.
     NoKeys,
     /// Only its name, in every mode: a file that holds nothing left to
-    /// hide, such as `config.toml` once a delete wrote it down to its mark.
+    /// hide, such as `vault_settings.toml` once a delete wrote it down to its mark.
     Name,
 }
 
@@ -1125,7 +1125,7 @@ mod tests {
     fn backup_entries() -> Vec<(String, Vec<u8>)> {
         [
             ("README.md".into(), vec![b'r'; 300]),
-            ("config.toml".into(), vec![b'c'; 120]),
+            ("vault_settings.toml".into(), vec![b'c'; 120]),
             ("store/header/vault.header".into(), vec![b'h'; 900]),
             ("store/header/vault.header.copy".into(), vec![b'H'; 900]),
             ("store/index/root.idx.enc".into(), INDEX.to_vec()),
@@ -1165,7 +1165,7 @@ mod tests {
             let inner = name.strip_prefix("notes/").unwrap();
             let after = if inner.ends_with(&format!("{LISTED}.blob")) {
                 blob_by_slots()
-            } else if inner == "config.toml"
+            } else if inner == "vault_settings.toml"
                 || inner.starts_with("store/header/")
                 || inner.starts_with("store/index/")
                 || inner == "store/positions.json"

@@ -4,7 +4,7 @@ import type { I18nKey } from "../../i18n/catalog";
  * How a delete removes its files (core `DeleteMode`), for a vault and for
  * backups alike: `keys` overwrites what lets a password open them (the
  * header, index, positions, and `persistence.json` files, every key copy,
- * every piece's nonce block, every record, the `config.toml` a vault's
+ * every piece's nonce block, every record, the `vault_settings.toml` a vault's
  * delete replaced when it began, and the same pieces inside a backup zip),
  * `all` overwrites every byte, and `none` removes them as they are.
  */
@@ -37,21 +37,21 @@ export const DELETE_MODE_I18N = {
     title: "modal.delete_mode.keys.title",
     description: "modal.delete_mode.keys.description",
     dataFolder: "modal.delete_mode.keys.data_folder",
-    setting: "modal.settings.field.overwrite.keys.description",
+    setting: "modal.vault_settings.field.overwrite.keys.description",
     step: "job.step.overwriting_keys",
   },
   none: {
     title: "modal.delete_mode.none.title",
     description: "modal.delete_mode.none.description",
     dataFolder: "modal.delete_mode.none.data_folder",
-    setting: "modal.settings.field.overwrite.none.description",
+    setting: "modal.vault_settings.field.overwrite.none.description",
     step: "job.step.removing",
   },
   all: {
     title: "modal.delete_mode.all.title",
     description: "modal.delete_mode.all.description",
     dataFolder: "modal.delete_mode.all.data_folder",
-    setting: "modal.settings.field.overwrite.all.description",
+    setting: "modal.vault_settings.field.overwrite.all.description",
     step: "job.step.overwriting_all",
   },
 } as const satisfies Record<

@@ -423,7 +423,7 @@ mod tests {
     use super::*;
     use crate::session::{stop_job, with_open_session};
     use crate::test_support::{
-        data_folder_with, open_vault_files, quiet_config, test_job_id, wait_for_files, FAST_KDF,
+        data_folder_with, open_vault_files, quiet_settings, test_job_id, wait_for_files, FAST_KDF,
     };
     use crate::vault::fs::{fs_read_file, fs_tree_revision};
     use crate::vault::{close_vault, create_vault, open_vault};
@@ -435,7 +435,7 @@ mod tests {
     /// A data folder with the open vault `notes`, and that vault's folder.
     fn open_notes() -> (tempfile::TempDir, DataFolder, PathBuf) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         let dir = root.vault_dir("notes").unwrap();
         (tmp, root, dir)

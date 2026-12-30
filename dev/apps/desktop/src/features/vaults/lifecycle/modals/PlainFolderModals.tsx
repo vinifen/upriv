@@ -66,7 +66,7 @@ export function PlainPlaceModal({
   onClose,
   onContinue,
 }: PlainPlaceModalProps) {
-  const settingsTooNew = holdsTooNew(useTooNew(), "settings");
+  const settingsTooNew = holdsTooNew(useTooNew(), "app_settings");
   const appChoices = editable && !settingsTooNew;
   const { t, locale } = useTranslation();
   const localeRef = useRef(locale);
@@ -101,7 +101,7 @@ export function PlainPlaceModal({
   useEffect(() => {
     if (!open || !system) return;
     let cancelled = false;
-    void dataFolderService.resolve({ bootstrap: { locale: localeRef.current } }).then(
+    void dataFolderService.resolve({ initialSettings: { locale: localeRef.current } }).then(
       (resolved) => {
         if (!cancelled) setDataFolder(resolved.status === "found" ? resolved.rootPath : null);
       },

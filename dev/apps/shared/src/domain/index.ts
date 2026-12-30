@@ -17,7 +17,7 @@ export * from "./format";
 export * from "./help";
 export * from "./import-into";
 export * from "./info";
-export * from "./system-info";
+export * from "./app-info";
 export * from "./vault-info";
 export * from "./icons";
 export * from "./jobs";

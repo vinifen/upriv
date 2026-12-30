@@ -2,25 +2,25 @@ import type { StorageMode } from "../vault/types";
 import type { VaultGroup } from "../vault-groups/types";
 import type { VaultListItem } from "../vault-list/types";
 import { kdfCostsEqual, type KdfCost } from "./kdf";
-import type { VaultSettingsConfig, VaultSettingsListPatch } from "./types";
+import type { VaultSettings, VaultSettingsListPatch } from "./types";
 
 /**
- * List fields synced on save (`vault_config_save` / `vault_rename`): `[vault]`
+ * List fields synced on save (`vault_settings_save` / `vault_rename`): `[vault]`
  * and the Overwriting mode.
  */
-export function vaultSettingsToListPatch(config: VaultSettingsConfig): VaultSettingsListPatch {
+export function vaultSettingsToListPatch(settings: VaultSettings): VaultSettingsListPatch {
   return {
-    id: config.vault.id.trim(),
-    displayName: config.vault.display_name,
-    order: config.vault.order,
-    hidden: config.vault.hidden,
-    overwrite: config.security.overwrite,
+    id: settings.vault.id.trim(),
+    displayName: settings.vault.display_name,
+    order: settings.vault.order,
+    hidden: settings.vault.hidden,
+    overwrite: settings.security.overwrite,
   };
 }
 
 /** List patch after `vault_rename` — identity only; other fields stay as already on the list. */
 export function vaultSettingsIdentityListPatch(
-  baseline: VaultSettingsConfig,
+  baseline: VaultSettings,
   id: string,
   displayName: string,
 ): VaultSettingsListPatch {

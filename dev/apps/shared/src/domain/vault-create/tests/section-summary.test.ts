@@ -44,7 +44,7 @@ describe("createVaultSectionSummary", () => {
     expect(text("list")).toBe("Shown in the list");
     expect(text("file_manager")).toBe("Asks for confirmation");
     expect(text("storage")).toBe("Encrypted directory");
-    expect(text("unlocked_folder")).toBe("As System settings");
+    expect(text("unlocked_folder")).toBe("As App settings");
     expect(text("overwriting")).toBe("Overwrite the keys");
   });
 

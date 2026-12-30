@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { UiTheme } from "../../app-settings/types";
-import { THEME_PALETTES, colorsForTheme } from "../palettes";
+import { UI_THEMES } from "../../app-settings/types";
+import { THEME_PALETTES, colorsForTheme, themeSwatches } from "../palettes";
 import {
   RADII,
   CONTROL_HEIGHT_MD,
@@ -10,10 +10,8 @@ import {
 } from "../tokens";
 import { THEME_CSS_VAR_NAMES, cssCustomProperties } from "../cssVars";
 
-const THEMES: UiTheme[] = ["dark", "neutral", "light"];
-
 describe("cssCustomProperties", () => {
-  it.each(THEMES)("%s maps every palette field and radii", (theme) => {
+  it.each(UI_THEMES)("%s maps every palette field and radii", (theme) => {
     const vars = cssCustomProperties(theme);
     const palette = colorsForTheme(theme);
 
@@ -32,14 +30,17 @@ describe("cssCustomProperties", () => {
     }
   });
 
-  it("keeps the three palettes distinct", () => {
-    expect(THEME_PALETTES.dark.background).toBe("#081425");
-    expect(THEME_PALETTES.neutral.background).toBe("#282f3e");
-    expect(THEME_PALETTES.light.background).toBe("#d6dde8");
+  it("gives every theme a background and a swatch of its own", () => {
+    expect(new Set(UI_THEMES.map((theme) => colorsForTheme(theme).background)).size).toBe(
+      UI_THEMES.length,
+    );
+    expect(new Set(UI_THEMES.map((theme) => themeSwatches(theme).join())).size).toBe(
+      UI_THEMES.length,
+    );
   });
 
   it("stores translucent colors as 8-digit hex, not rgba()", () => {
-    for (const theme of THEMES) {
+    for (const theme of UI_THEMES) {
       for (const value of Object.values(THEME_PALETTES[theme])) {
         expect(value).not.toMatch(/rgba?\(/i);
       }

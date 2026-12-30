@@ -12,7 +12,7 @@
 //! nothing to keep.
 //!
 //! An import that fills a whole new vault marks it `[importing]` in its own
-//! `config.toml` instead, from the create on, and drops the mark once every
+//! `vault_settings.toml` instead, from the create on, and drops the mark once every
 //! file is in. One an error after files got in, a quit, or a crash cut off
 //! keeps the mark and the files its seals hold: that vault is in recovery
 //! until the person keeps it (an unlock) or deletes it. Nothing removes it
@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use crate::config::{load_vault_config, save_vault_config};
 use crate::error::Result;
 use crate::host_fs::{tree_uri_of, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
@@ -34,6 +33,7 @@ use crate::runtime_state::{
     UnfinishedFileRecord, UnfinishedWork,
 };
 use crate::session::{job_status, Job};
+use crate::settings::{load_vault_settings, save_vault_settings};
 
 use super::backup::vault_id_log_field;
 use super::export_folder::PART_SUFFIX;
@@ -216,9 +216,9 @@ pub(super) fn end_import_mark(root: &DataFolder, vault_id: &str) {
     };
     let dropped = (0..2).any(|_| {
         crate::session::with_vault_dir_lock(&vault_dir, || {
-            let mut config = load_vault_config(&vault_dir)?;
-            if config.importing.take().is_some() {
-                save_vault_config(&vault_dir, &config)?;
+            let mut settings = load_vault_settings(&vault_dir)?;
+            if settings.importing.take().is_some() {
+                save_vault_settings(&vault_dir, &settings)?;
             }
             Ok(())
         })
@@ -617,7 +617,7 @@ mod tests {
         assert!(partial.host_exists());
     }
 
-    fn sample_config(id: &str) -> crate::config::VaultConfig {
+    fn sample_settings(id: &str) -> crate::settings::VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -628,15 +628,15 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     fn create_notes(root: &DataFolder) {
-        crate::vault::create_vault(root, sample_config("notes"), b"pass-word-ok", FAST_KDF)
+        crate::vault::create_vault(root, sample_settings("notes"), b"pass-word-ok", FAST_KDF)
             .unwrap();
     }
 
-    /// Simulates a create or store copy cut off mid-flight: `config.toml` and
+    /// Simulates a create or store copy cut off mid-flight: `vault_settings.toml` and
     /// `store/` exist, `persistence.json` has not landed yet, and both the
     /// creating marker and the `state.json` record remain.
     fn cut_off_create(root: &DataFolder) -> PathBuf {
@@ -741,7 +741,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_sweep_deletes_a_create_cut_off_before_config_landed() {
+    fn a_sweep_deletes_a_create_cut_off_before_its_settings_landed() {
         let (_tmp, root) = data_folder_with(&[]);
         let dir = root.vault_dir("notes").unwrap();
         crate::host_fs::create_dir_all(&dir).unwrap();
@@ -834,7 +834,7 @@ mode = "encrypted"
     fn cut_off_import(root: &DataFolder) {
         crate::create_vault_as_job(
             root,
-            sample_config("notes"),
+            sample_settings("notes"),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -887,7 +887,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         crate::create_vault_as_job(
             &root,
-            sample_config("notes"),
+            sample_settings("notes"),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -909,7 +909,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         crate::create_vault_as_job(
             &root,
-            sample_config("notes"),
+            sample_settings("notes"),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -948,8 +948,8 @@ mode = "encrypted"
         let kept = row(&root);
         assert_eq!(kept.session, None);
         assert!(!kept.import_unfinished);
-        let config = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        assert_eq!(config.importing, None);
+        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        assert_eq!(settings.importing, None);
     }
 
     #[test]
@@ -965,7 +965,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         crate::create_vault_as_job(
             &root,
-            sample_config("notes"),
+            sample_settings("notes"),
             b"pass-word-ok",
             FAST_KDF,
             None,

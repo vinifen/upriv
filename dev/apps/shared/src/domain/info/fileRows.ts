@@ -6,10 +6,10 @@ import type { InfoField, InfoTranslate } from "./types";
 /** Each file core reports as written by a newer Upriv, by its name on disk. */
 const TOO_NEW_FILE_NAMES: Record<TooNewFileKind, string> = {
   data_folder_list: DATA_FOLDER_LIST_FILE,
-  settings: "settings.toml",
+  app_settings: "app_settings.toml",
   state: "state.json",
   groups: "vault_groups.toml",
-  config: "config.toml",
+  vault_settings: "vault_settings.toml",
   persistence: "persistence.json",
   header: "vault.header",
 };

@@ -38,7 +38,7 @@ import { VaultLockButton } from "./VaultLockButton";
 import { VaultRowActions } from "./VaultRowActions";
 import { VaultStatusBadge } from "./VaultStatusBadge";
 import { VaultFileManagerIndicator } from "@/features/vaults/file-manager";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 
 export interface VaultRowDropTargetProps {
   ref?: (node: View | null) => void;
@@ -128,7 +128,7 @@ export function VaultRow({
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
     vaultRowPresentation(vault, pipelineListStatus);
   const { fontScale } = useWindowDimensions();
-  const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
+  const isLastOpened = appSettings.ui.last_opened_vault.trim() === vault.id;
   const density = VAULT_ROW_DENSITY[viewMode === "blocks" ? "default" : viewMode];
   const blockTitleSize = VAULT_ROW_DENSITY.blocks.titleSize;
   const { chrome, onLayout: onChromeLayout } = useVaultRowChrome();

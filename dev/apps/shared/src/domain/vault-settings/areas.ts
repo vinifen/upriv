@@ -1,5 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
-import { vaultConfigEditAllowed } from "../edit-policy";
+import { vaultEditAllowed } from "../edit-policy";
 import type { IconName } from "../icons";
 import {
   isVaultTooNewHeld,
@@ -13,7 +13,7 @@ import {
  * Screens of the vault settings window. Each has its own footer action: Save,
  * Change password (or Finish), Change unlock effort, or Change storage.
  */
-const VAULT_SETTINGS_AREAS = ["preferences", "group", "password", "kdf", "storage"] as const;
+const VAULT_SETTINGS_AREAS = ["general", "group", "password", "kdf", "storage"] as const;
 
 /** The screens whose change takes the vault's password and runs as a job on a closed vault. */
 const CLOSED_VAULT_CHANGES = [
@@ -37,17 +37,20 @@ export interface VaultSettingsMenuEntry {
 }
 
 export const VAULT_SETTINGS_MENU_I18N = {
-  preferences: "modal.settings.area.preferences",
-  password: "modal.settings.area.password",
-  kdf: "modal.settings.area.kdf",
-  storage: "modal.settings.area.storage",
-  group: "modal.settings.area.group",
+  general: "modal.vault_settings.area.general",
+  password: "modal.vault_settings.area.password",
+  kdf: "modal.vault_settings.area.kdf",
+  storage: "modal.vault_settings.area.storage",
+  group: "modal.vault_settings.area.group",
   reset_workspace: "modal.reset_workspace.title",
   delete: "modal.delete_vault.title",
 } as const satisfies Record<VaultSettingsMenuEntryId, I18nKey>;
 
+/** The window's title: the screen's name in the menu, except General, too vague on its own. */
 export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
-  return VAULT_SETTINGS_MENU_I18N[area];
+  return area === "general"
+    ? "modal.vault_settings.area.general_title"
+    : VAULT_SETTINGS_MENU_I18N[area];
 }
 
 /**
@@ -60,7 +63,7 @@ export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
  * start (`action.delete`: closed or in recovery), so an open vault has none.
  * A vault being deleted offers that window alone, so it can reopen with its
  * progress or Continue. A vault a newer Upriv's file holds offers none.
- * Preferences and any running change or deletion appear immediately. The
+ * General and any running change or deletion appear immediately. The
  * others wait under More options (`more`).
  */
 export function vaultSettingsMenuEntries(
@@ -71,9 +74,9 @@ export function vaultSettingsMenuEntries(
   if (isVaultTooNewHeld(vault, status)) return [];
   if (status === "deleting") return [{ id: "delete", more: false }];
   const changesAllowed =
-    vaultConfigEditAllowed("action.change_password", vault, pipeline) &&
-    vaultConfigEditAllowed("action.change_kdf", vault, pipeline) &&
-    vaultConfigEditAllowed("action.change_storage", vault, pipeline);
+    vaultEditAllowed("action.change_password", vault, pipeline) &&
+    vaultEditAllowed("action.change_kdf", vault, pipeline) &&
+    vaultEditAllowed("action.change_storage", vault, pipeline);
   const inFlight = pipeline.passwordChangeVaultIds?.includes(vault.id)
     ? "password"
     : pipeline.kdfChangeVaultIds?.includes(vault.id)
@@ -87,10 +90,10 @@ export function vaultSettingsMenuEntries(
     (area) => changesAllowed || !closedChange(area) || area === inFlight,
   );
   if (status === "open") ids.push("reset_workspace");
-  else if (vaultConfigEditAllowed("action.delete", vault, pipeline)) ids.push("delete");
+  else if (vaultEditAllowed("action.delete", vault, pipeline)) ids.push("delete");
   return ids.map((id) => ({
     id,
-    more: id !== "preferences" && id !== inFlight,
+    more: id !== "general" && id !== inFlight,
   }));
 }
 
@@ -105,7 +108,7 @@ export type VaultRowControls = {
   settingsGearBlocked: boolean;
   /** Settings Save, including a screen that was already open. */
   settingsSaveBlocked: boolean;
-  /** Drag handle and the order write. Same statuses as Save: a reorder is a config write. */
+  /** Drag handle and the order write. Same statuses as Save: a reorder is a settings write. */
   dragBlocked: boolean;
   /**
    * A file a newer Upriv wrote holds the row (`isVaultTooNewHeld`): its
@@ -130,13 +133,13 @@ const SETTINGS_GEAR_BLOCKED = new Set<VaultDisplayStatus>([
 ]);
 
 /**
- * `vault_config_save` returns `vault_busy` while export, a backup, a delete
+ * `vault_settings_save` returns `vault_busy` while export, a backup, a delete
  * of its backups, or a password, Unlock effort, or Storage change holds the
  * vault, and `vault_deleting` once a delete of the vault began. Removing a
  * leftover folder ends with the folder gone, so its folder waits too. An
  * import that fills the vault holds its settings until it ends.
  */
-const CONFIG_WRITE_BLOCKED = new Set<VaultDisplayStatus>([
+const SETTINGS_WRITE_BLOCKED = new Set<VaultDisplayStatus>([
   "importing",
   "exporting",
   "backing_up",
@@ -154,9 +157,9 @@ export function vaultRowControls(
 ): VaultRowControls {
   const status = resolveVaultListStatus(vault, pipeline);
   const moreMenuBlocked = MORE_MENU_BLOCKED.has(status);
-  const configWriteBlocked = CONFIG_WRITE_BLOCKED.has(status);
+  const settingsWriteBlocked = SETTINGS_WRITE_BLOCKED.has(status);
   const settingsGearBlocked = SETTINGS_GEAR_BLOCKED.has(status);
-  const settingsSaveBlocked = settingsGearBlocked || configWriteBlocked;
+  const settingsSaveBlocked = settingsGearBlocked || settingsWriteBlocked;
   return {
     moreMenuBlocked,
     settingsGearBlocked,
@@ -168,7 +171,7 @@ export function vaultRowControls(
 
 /** Glyph names shared by desktop and mobile `Icon` catalogs. */
 export const VAULT_SETTINGS_MENU_ICON = {
-  preferences: "settings",
+  general: "settings",
   password: "lock",
   kdf: "cpu",
   storage: "encrypted",

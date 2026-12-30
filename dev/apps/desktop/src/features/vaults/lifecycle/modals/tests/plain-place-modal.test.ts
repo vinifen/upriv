@@ -129,7 +129,7 @@ describe("PlainPlaceModal", () => {
   });
 
   it("keeps only this vault's folder available with newer app settings", async () => {
-    tooNew = [{ file: "settings", formatVersion: 2, readsUpTo: 1 }];
+    tooNew = [{ file: "app_settings", formatVersion: 2, readsUpTo: 1 }];
     const onContinue = show(true);
     expect(screen.getByText("modal.app_settings.too_new")).toBeTruthy();
     expect(screen.queryByText("plain.place.app_locked")).toBeNull();

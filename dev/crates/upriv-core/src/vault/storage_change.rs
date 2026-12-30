@@ -1,9 +1,9 @@
 //! The Storage change of a closed vault: its storage value, sealed in the
-//! index with the password, then copied into `config.toml`.
+//! index with the password, then copied into `vault_settings.toml`.
 //!
 //! In order, as one job:
 //!
-//! 1. A choice equal to the copy is refused from `config.toml` alone, before
+//! 1. A choice equal to the copy is refused from `vault_settings.toml` alone, before
 //!    any unlock: the screen starts from the copy.
 //! 2. The password unlocks the store under the unlock limit, and the open's
 //!    checks apply. Argon2id cannot be cut short: a stop during it lands
@@ -23,11 +23,11 @@
 
 use serde::Serialize;
 
-use crate::config::{load_vault_config, save_vault_config};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
+use crate::settings::{load_vault_settings, save_vault_settings};
 use crate::store::VaultStorage;
 
 use super::closed_store::{steady, unlock_counted, with_closed_vault};
@@ -61,8 +61,8 @@ fn change_storage(
     job: &Job,
 ) -> Result<StorageChangeResult> {
     with_closed_vault(root, vault_id, |vault_dir| {
-        let mut config = load_vault_config(vault_dir)?;
-        if config.storage == storage {
+        let mut settings = load_vault_settings(vault_dir)?;
+        if settings.storage == storage {
             return Err(UprivError::StorageUnchanged);
         }
         job.begin(JobStep::Unlocking, 0);
@@ -79,11 +79,11 @@ fn change_storage(
             job.begin(JobStep::Finishing, 0);
             store.index.storage = storage;
             if storage.is_plain() {
-                super::unlocked_trust::approve_current_plain(root, &mut store.index, &config);
+                super::unlocked_trust::approve_current_plain(root, &mut store.index, &settings);
             }
             store.seal(Vec::new())?;
-            config.storage = storage;
-            save_vault_config(vault_dir, &config)?;
+            settings.storage = storage;
+            save_vault_settings(vault_dir, &settings)?;
             log_event(
                 LogLevel::Info,
                 "vault_storage_changed",
@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::store::{open_store, VaultPlainFiles, VaultStorageMode};
     use crate::test_support::{
-        data_folder_with, quiet_config, test_job_id, unlocked_rows, FAST_KDF, OTHER_KDF,
+        data_folder_with, quiet_settings, test_job_id, unlocked_rows, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::{close_vault, create_vault, open_vault, StorageReset};
 
@@ -121,9 +121,9 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         crate::host_fs::create_dir_all(&places).unwrap();
-        let mut config = quiet_config("notes", "Notes");
-        unlocked_rows(&mut config, &[&places]);
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
+        unlocked_rows(&mut settings, &[&places]);
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
         let folder = places
             .join(crate::folder_list::UNLOCKED_CONTAINER)
             .join("Notes");
@@ -136,7 +136,7 @@ mod tests {
     }
 
     fn copy(root: &DataFolder) -> VaultStorage {
-        load_vault_config(root.vault_dir("notes").unwrap())
+        load_vault_settings(root.vault_dir("notes").unwrap())
             .unwrap()
             .storage
     }
@@ -267,9 +267,9 @@ mod tests {
     fn a_vault_being_deleted_is_refused() {
         let (_tmp, root, _folder) = notes();
         let dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&dir).unwrap();
-        config.deleting = Some(crate::config::vault_config::VaultDeletingSection::default());
-        save_vault_config(&dir, &config).unwrap();
+        let mut settings = load_vault_settings(&dir).unwrap();
+        settings.deleting = Some(crate::settings::vault_settings::VaultDeletingSection::default());
+        save_vault_settings(&dir, &settings).unwrap();
         assert!(matches!(
             change(&root, PW, PLAIN_WHOLE),
             Err(UprivError::VaultDeleting)
@@ -298,10 +298,10 @@ mod tests {
     fn a_crash_between_the_two_writes_leaves_a_disagreement_the_next_open_resets() {
         let (_tmp, root, folder) = notes();
         let dir = root.vault_dir("notes").unwrap();
-        let config_path = crate::config::vault_config_path(&dir);
-        let before = std::fs::read(&config_path).unwrap();
+        let settings_path = crate::settings::vault_settings_path(&dir);
+        let before = std::fs::read(&settings_path).unwrap();
         change(&root, PW, PLAIN_WHOLE).unwrap();
-        std::fs::write(&config_path, before).unwrap();
+        std::fs::write(&settings_path, before).unwrap();
         assert_eq!(copy(&root), VaultStorage::default());
         assert_eq!(sealed(&root), PLAIN_WHOLE);
 
