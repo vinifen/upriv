@@ -1,8 +1,8 @@
 /**
  * Hidden vaults — list/UI contract that does not need vault I/O.
  *
- * When `vault_list` / `vault_config_save` replace the mock, add:
- * - `[vault] hidden = true` survives `vault_config_save` + `vault_list`
+ * When `vault_list` / `vault_settings_save` replace the mock, add:
+ * - `[vault] hidden = true` survives `vault_settings_save` + `vault_list`
  * - toggling hidden updates the list item without a name in `log_event`
  * - the session log line is `vault_hidden` with no vault id or display name
  * - open / export / last-opened still work for a hidden vault after show-hidden
@@ -19,7 +19,7 @@ import {
   VAULT_HIDDEN_LOG_EVENT,
   shouldRecordVaultHidden,
 } from "../../logs";
-import { buildSystemInfoSections } from "../../system-info";
+import { buildAppInfoSections } from "../../app-info";
 import type { InfoTranslate } from "../../info";
 import { DEFAULT_VAULT_LIST_SORT } from "../sort";
 import { filterVisibleVaults } from "../visibility";
@@ -56,7 +56,7 @@ describe("hidden vaults", () => {
     expect(createDefaultAppSettings().ui.always_show_hidden_vaults).toBe(false);
   });
 
-  it("persists hidden on the create result that will become config.toml", () => {
+  it("persists hidden on the create result that will become vault_settings.toml", () => {
     const result = buildCreateVaultResult(createVaultDraftFixture([], { hidden: true }), []);
     expect(result.settings.vault.hidden).toBe(true);
   });
@@ -114,9 +114,9 @@ describe("hidden vaults", () => {
     expect(shouldRecordVaultHidden(true, false)).toBe(false);
   });
 
-  it("labels System Info inventory as excluding hidden vaults", () => {
+  it("labels App Info inventory as excluding hidden vaults", () => {
     const settings = createDefaultAppSettings();
-    const sections = buildSystemInfoSections(
+    const sections = buildAppInfoSections(
       {
         app: { version: "0.1.0-beta", distribution: "dev", versionOffline: true },
         device: { id: null, system: "linux" },

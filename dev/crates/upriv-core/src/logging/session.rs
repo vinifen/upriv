@@ -16,12 +16,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::config::LogConfig;
+use super::options::LoggerOptions;
 use super::store::{self, LogFileInfo};
 use super::writer::Logger;
-use crate::config::{discover_bootstrap_root, load_app_settings, LoggingSettings};
 use crate::error::Result as CoreResult;
+use crate::paths::chosen_data_folder;
 use crate::paths::{data_folder_lost, DataFolder};
+use crate::settings::{load_app_settings, LoggingSettings};
 
 static SESSION: OnceLock<Mutex<SessionState>> = OnceLock::new();
 static APP_STARTED_EMITTED: AtomicBool = AtomicBool::new(false);
@@ -52,7 +53,7 @@ pub fn clear_logging_session() {
     guard.logs_dir = None;
 }
 
-/// Ensure a logger is open for the current data folder (idempotent unless config/dir changed).
+/// Ensure a logger is open for the current data folder (idempotent unless options/dir changed).
 ///
 /// Uses on-disk `[logging]` settings. If no data folder is available yet (or the
 /// marker vanished), clears any stale session logger and returns `Ok(None)`.
@@ -91,16 +92,16 @@ pub fn install_logging_at(
     logs_dir: &Path,
     settings: &LoggingSettings,
 ) -> io::Result<Option<Arc<Logger>>> {
-    let desired = LogConfig::from_settings(settings, logs_dir);
+    let desired = LoggerOptions::from_settings(settings, logs_dir);
     let mut guard = session()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let (replacing, path_changed) = if let Some(existing) = guard.logger.as_ref() {
-        if existing.config() == &desired {
+        if existing.options() == &desired {
             return Ok(Some(existing.clone()));
         }
-        let path_changed = existing.config().logs_dir != desired.logs_dir;
+        let path_changed = existing.options().logs_dir != desired.logs_dir;
         existing.flush();
         guard.logger = None;
         (true, path_changed)
@@ -112,12 +113,12 @@ pub fn install_logging_at(
     guard.logs_dir = Some(logs_dir.to_path_buf());
 
     // Settings-only change on the same root — not a data-folder switch.
-    if replacing && !path_changed && logger.config().enabled {
+    if replacing && !path_changed && logger.options().enabled {
         logger.info(
             "logging_reconfigure",
             &[
                 ("enabled", "true"),
-                ("level", logger.config().min_level.filter_str()),
+                ("level", logger.options().min_level.filter_str()),
             ],
         );
     }
@@ -141,7 +142,7 @@ pub fn session_logger() -> Option<Arc<Logger>> {
 /// - True bootstrap (never ready this process, no root) → `Ok(None)` (empty list)
 /// - Mid-session missing, or a `.upriv` that is no folder → typed `Err` (fail loud)
 fn require_session_logs_dir() -> CoreResult<Option<PathBuf>> {
-    match discover_bootstrap_root() {
+    match chosen_data_folder() {
         Ok(Some(root)) => {
             let dir = root.logs_dir();
             let mut guard = session()
@@ -390,7 +391,7 @@ mod tests {
         std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
         initialize_data_folder(home.path()).unwrap();
         let logs = home.path().join(".upriv").join("logs");
-        let settings = crate::config::AppSettings::default().logging;
+        let settings = crate::settings::AppSettings::default().logging;
         install_logging_at(&logs, &settings).unwrap();
 
         log_data_folder_ready("test");

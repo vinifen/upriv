@@ -18,7 +18,7 @@ vi.mock("@/i18n", () => ({
       params?.name ? `${key}:${params.name}` : key,
   }),
 }));
-vi.mock("@/features/system/settings", () => ({ useAppSettingsContext: () => appSettings }));
+vi.mock("@/features/app/settings", () => ({ useAppSettingsContext: () => appSettings }));
 
 const WORK: VaultGroup = {
   id: "work",
@@ -60,8 +60,8 @@ describe("VaultGroupsModal", () => {
     };
     render(createElement(VaultGroupsModal, props));
     fireEvent.change(nameInput(), { target: { value: "Work" } });
-    press("modal.settings.save");
-    press("modal.settings.save_confirm_action");
+    press("modal.vault_settings.save");
+    press("modal.vault_settings.save_confirm_action");
     return props;
   }
   const nameInput = () => screen.getAllByRole("textbox")[0] as HTMLInputElement;
@@ -89,7 +89,7 @@ describe("VaultGroupsModal", () => {
     const { onClose } = show(() => new Promise(() => undefined));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
-    expect(screen.queryByText("modal.settings.discard_confirm")).toBeNull();
+    expect(screen.queryByText("modal.vault_settings.discard_confirm")).toBeNull();
   });
 });
 

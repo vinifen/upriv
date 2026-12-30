@@ -24,7 +24,7 @@ import {
   matchesBackupDeleteConfirmation,
   queuedBackupKeys,
   toggleBackupSection,
-  vaultConfigEditLockedI18nKey,
+  vaultEditLockedI18nKey,
   type BackupListSection,
   type BackupNameRoom,
   type BackupSectionKind,
@@ -610,7 +610,7 @@ export function VaultBackupsModal({
         ) : null}
       </View>
     ) : undefined;
-  const deleteLockedKey = vaultConfigEditLockedI18nKey("action.delete_backups");
+  const deleteLockedKey = vaultEditLockedI18nKey("action.delete_backups");
 
   return (
     <Modal

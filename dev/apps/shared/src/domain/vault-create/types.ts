@@ -1,7 +1,7 @@
 import type { ErrorMessage } from "../vault/errors/insufficientRam";
 import type { KdfCost } from "../vault-settings/kdf";
 import type { KdfChoice } from "../vault-settings/kdfInput";
-import type { VaultSettingsConfig } from "../vault-settings";
+import type { VaultSettings } from "../vault-settings";
 
 export type CreateVaultSource = "import" | "scratch";
 
@@ -129,11 +129,11 @@ export interface CreateVaultDraft {
   archivePasswordTestError: ErrorMessage | null;
   /** What a vault made from a `.7z` opens with. */
   vaultPasswordChoice: CreateVaultPasswordChoice;
-  auto_close: VaultSettingsConfig["auto_close"];
-  clipboard: VaultSettingsConfig["clipboard"];
+  auto_close: VaultSettings["auto_close"];
+  clipboard: VaultSettings["clipboard"];
   /** The backup choices, with every device's group a file's settings carried. */
-  backup: VaultSettingsConfig["backup"];
-  /** The unlock effort the new store is sealed with — written to `vault.header`, not `config.toml`. */
+  backup: VaultSettings["backup"];
+  /** The unlock effort the new store is sealed with — written to `vault.header`, not `vault_settings.toml`. */
   kdf: KdfChoice;
   /**
    * The effort the vault being copied already holds in its `vault.header`,
@@ -141,13 +141,13 @@ export interface CreateVaultDraft {
    * chosen.
    */
   archiveKdf: KdfCost | null;
-  storage: VaultSettingsConfig["storage"];
+  storage: VaultSettings["storage"];
   /** The unlocked folder switch and every device's group a file's settings carried. */
-  unlocked_folder: VaultSettingsConfig["unlocked_folder"];
-  security: Omit<VaultSettingsConfig["security"], "password_changed_at">;
+  unlocked_folder: VaultSettings["unlocked_folder"];
+  security: Omit<VaultSettings["security"], "password_changed_at">;
   /** Carried from an import so create does not reset compression the form does not show. */
-  seven_zip: VaultSettingsConfig["seven_zip"];
-  file_manager: VaultSettingsConfig["file_manager"];
+  seven_zip: VaultSettings["seven_zip"];
+  file_manager: VaultSettings["file_manager"];
   order: number;
   /** The vault's own switch. A group it joins decides over it (`createVaultVisibility`). */
   hidden: boolean;
@@ -163,8 +163,8 @@ export interface CreateVaultResult {
   vaultId: string;
   displayName: string;
   order: number;
-  storageMode: VaultSettingsConfig["storage"]["mode"];
-  settings: VaultSettingsConfig;
+  storageMode: VaultSettings["storage"]["mode"];
+  settings: VaultSettings;
   /** Set when the create seals a new store — persisted to `vault.header` only. */
   kdf?: KdfCost;
   groupAssignment: CreateVaultGroupAssignment;

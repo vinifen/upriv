@@ -11,7 +11,7 @@ import {
 import { Icon } from "@/components/icons";
 import { Button, Modal, SwitchRow } from "@/components/ui";
 import { useWindowSave } from "@upriv/shared/react";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import {

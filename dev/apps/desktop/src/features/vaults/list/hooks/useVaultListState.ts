@@ -49,7 +49,7 @@ export function useVaultListState(
     onGroupedVaultsReordered?: (groupId: string, vaults: string[]) => void;
     /** Persist group `order` after a root-row drop (one RPC). */
     onRootGroupsReordered?: (orders: { id: string; order: number }[]) => void;
-    /** Persist ungrouped vault `order` after a root-row drop (`config.toml` / mock settings). */
+    /** Persist ungrouped vault `order` after a root-row drop (`vault_settings.toml` / mock settings). */
     onRootVaultsReordered?: (orders: { id: string; order: number }[]) => void;
     /** Drop tried to reorder while sort is not `order`, or while search is active (toast). */
     onReorderBlocked?: (scope: "root" | "group" | "search") => void;

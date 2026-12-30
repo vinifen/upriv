@@ -57,7 +57,7 @@ it("persists only this vault's link choice on confirmation", async () => {
   });
 });
 
-it("honors the saved preference", async () => {
+it("honors the saved setting", async () => {
   const { result, open } = setup(false);
   await act(async () => result.current.request("http://example.org/", "", open));
   expect(open).toHaveBeenCalledOnce();

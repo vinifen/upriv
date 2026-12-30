@@ -166,7 +166,7 @@ Build **on a Mac** only (`electron-builder --mac`). Not cross-built from Linux/W
 
 ## Third-party notices
 
-Every package carries one text file naming the software of other authors it includes, each with its license, where its source is, and the notices its license asks to keep. System Info opens it (Info → App → Third-party notices). `scripts/third-party-notices.mjs` writes it from what the build includes, with no dependency of its own:
+Every package carries one text file naming the software of other authors it includes, each with its license, where its source is, and the notices its license asks to keep. App Info opens it (Info → App → Third-party notices). `scripts/third-party-notices.mjs` writes it from what the build includes, with no dependency of its own:
 
 | Mode | Run by | Names | Lands in |
 | --- | --- | --- | --- |

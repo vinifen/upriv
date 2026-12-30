@@ -49,8 +49,8 @@ describe("importClassificationFromProbe", () => {
       }),
     );
     expect(found).toMatchObject({ layout: "files", vaultName: "test", carriesWorkspace: true });
-    expect(found?.embedded?.settings.vault).toEqual(settings.vault);
-    expect(found?.embedded?.kdf).toEqual({ memoryMib: 1024, passes: 4 });
+    expect(found?.carried?.settings.vault).toEqual(settings.vault);
+    expect(found?.carried?.kdf).toEqual({ memoryMib: 1024, passes: 4 });
   });
 
   it("says when the settings are a newer Upriv's, and what files hold a vault", () => {

@@ -88,9 +88,9 @@ describe("errorDisplayI18nKey", () => {
     expect(errorDisplayI18nKey(new RpcError("file_in_use", "held"))).toBe("error.file_in_use");
   });
 
-  it("maps vault_config_busy to the settings busy key", () => {
-    expect(errorDisplayI18nKey(new RpcError("vault_config_busy", "quiet"))).toBe(
-      "error.vault_config_busy",
+  it("maps vault_settings_busy to the settings busy key", () => {
+    expect(errorDisplayI18nKey(new RpcError("vault_settings_busy", "quiet"))).toBe(
+      "error.vault_settings_busy",
     );
   });
 
@@ -103,9 +103,9 @@ describe("errorDisplayI18nKey", () => {
     );
   });
 
-  it("maps vault_config_invalid to its own copy", () => {
-    expect(errorDisplayI18nKey(new RpcError("vault_config_invalid", "changes nothing"))).toBe(
-      "error.vault_config_invalid",
+  it("maps vault_settings_invalid to its own copy", () => {
+    expect(errorDisplayI18nKey(new RpcError("vault_settings_invalid", "changes nothing"))).toBe(
+      "error.vault_settings_invalid",
     );
   });
 

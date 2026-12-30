@@ -37,7 +37,7 @@ const FAILURES_BEFORE_BLOCK: usize = 5;
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct OpenSession {
     pub vault_id: String,
-    /// The vault's name as `config.toml` gave it at open. A rename needs the
+    /// The vault's name as `vault_settings.toml` gave it at open. A rename needs the
     /// vault closed, so it holds for the session; the explorer's root shows it.
     pub display_name: String,
     #[zeroize(skip)]
@@ -109,7 +109,7 @@ pub struct OpenSession {
     /// (`vault_blobs_update`, `vault::update_blobs`); a close sets it.
     #[zeroize(skip)]
     pub(crate) blobs_update: Option<Arc<AtomicBool>>,
-    /// The open found the sealed storage value and its copy in `config.toml`
+    /// The open found the sealed storage value and its copy in `vault_settings.toml`
     /// disagreeing and reset both: no unlocked folder attaches to this
     /// session, even when the reset could not be written.
     #[zeroize(skip)]

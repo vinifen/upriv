@@ -13,7 +13,7 @@ import {
   type IdleLockResult,
   type IdleVaultClock,
   type VaultListItem,
-  type VaultSettingsConfig,
+  type VaultSettings,
 } from "../domain";
 import { scheduleInterval, scheduleTimeout } from "./schedule";
 
@@ -34,7 +34,7 @@ export interface UseIdleAutoCloseOptions {
   vaults: readonly VaultListItem[];
   /** App setting. Off: sleep and time away count. On: only time Upriv is running counts. */
   keepOpenOnWake: boolean;
-  loadAutoClose: (vaultId: string) => Promise<VaultSettingsConfig["auto_close"] | null>;
+  loadAutoClose: (vaultId: string) => Promise<VaultSettings["auto_close"] | null>;
   /**
    * `pause` when the computer sleeps or the phone freezes Upriv.
    * `resume` when that pause ends. `check` when the window is focused again

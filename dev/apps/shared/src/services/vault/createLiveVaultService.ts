@@ -6,7 +6,7 @@ import {
   type VaultCloseState,
 } from "../../domain/vault-lifecycle/closePhase";
 import type { EndedVault } from "../../domain/vault-lifecycle/endedSessions";
-import type { VaultSettingsConfig } from "../../domain/vault-settings";
+import type { VaultSettings } from "../../domain/vault-settings";
 import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
 import type { ImportedInto, ImportIntoInput } from "./importInto";
 import { forgetVaultSettings, rememberVaultSettings } from "./vaultSettingsMemory";
@@ -31,16 +31,16 @@ export interface LiveVaultRpc {
   /** The taken ids of the last `listVaults` answer; omitted adapters take none. */
   takenIds?: () => readonly string[];
   createVault: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
-  getSettings: (vaultId: string) => Promise<VaultSettingsConfig | undefined>;
+  getSettings: (vaultId: string) => Promise<VaultSettings | undefined>;
   /**
    * Regular-file bytes under `store/` and `unclaimed/`. Omitted adapters leave
    * Info on an em dash.
    */
   diskUsage?: (vaultId: string) => Promise<VaultDiskUsage>;
-  /** Persist full `config.toml` via `vault_config_save` (enforces edit-policy). */
+  /** Persist full `vault_settings.toml` via `vault_settings_save` (enforces edit-policy). */
   saveSettings?: (
     vaultId: string,
-    config: VaultSettingsConfig,
+    settings: VaultSettings,
     lists?: VaultListChanges,
   ) => Promise<ListsSaved>;
   /** Deep rename via `vault_rename` (display name + optional folder migration). */
@@ -131,14 +131,14 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
     },
     diskUsage: (vaultId) => (rpc.diskUsage ? rpc.diskUsage(vaultId) : Promise.resolve(null)),
 
-    async registerSettings(vaultId, config, lists) {
+    async registerSettings(vaultId, settings, lists) {
       if (!rpc.saveSettings) {
         notImplemented("Vault settings save");
       }
-      const saved = await rpc.saveSettings(vaultId, config, lists);
-      // Preferences open on this at once; the window reads the file again for
+      const saved = await rpc.saveSettings(vaultId, settings, lists);
+      // The settings window opens on this at once; the window reads the file again for
       // a switch core made meanwhile.
-      rememberVaultSettings(vaultId, config);
+      rememberVaultSettings(vaultId, settings);
       return saved;
     },
 

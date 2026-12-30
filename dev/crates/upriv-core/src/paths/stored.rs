@@ -1,5 +1,5 @@
 //! Desktop paths have a portable spelling on disk. Only the owning device
-//! may resolve a preference. Resolution alone does not establish ownership
+//! may resolve a saved path. Resolution alone does not establish ownership
 //! of a file, a backup directory or an unlocked folder.
 
 use crate::device::DeviceSystem;

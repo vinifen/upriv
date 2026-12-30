@@ -8,7 +8,7 @@ const focused = vi.hoisted(() => vi.fn());
 
 vi.mock("react-native", () => ({ View: "view" }));
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("@/features/system/settings", () => ({
+vi.mock("@/features/app/settings", () => ({
   useOptionalPasswordSettings: () => ({ generated_vault_length: 18 }),
 }));
 vi.mock("@/hooks/useGeneratePassword", () => ({

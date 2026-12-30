@@ -41,7 +41,7 @@ describe("applyVaultListSort", () => {
     expect(sorted.map((v) => v.id)).toEqual(["b", "a"]);
   });
 
-  it("uses default sort config", () => {
+  it("uses default sort settings", () => {
     expect(DEFAULT_VAULT_LIST_SORT).toEqual({ mode: "order", direction: "asc" });
     expect(canReorderVaultList(DEFAULT_VAULT_LIST_SORT)).toBe(true);
     expect(canReorderVaultList({ mode: "order", direction: "desc" })).toBe(true);

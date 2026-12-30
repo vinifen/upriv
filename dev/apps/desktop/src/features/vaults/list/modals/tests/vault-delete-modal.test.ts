@@ -65,8 +65,8 @@ function modeRadio(mode: "keys" | "none" | "all"): HTMLInputElement {
 
 /** The mode that wears the window's one badge, which says Recommended. */
 function recommended(): string | undefined {
-  const badge = screen.getByText(/^modal\.settings\.badge\./);
-  expect(badge.textContent).toBe("modal.settings.badge.recommended");
+  const badge = screen.getByText(/^modal\.vault_settings\.badge\./);
+  expect(badge.textContent).toBe("modal.vault_settings.badge.recommended");
   return badge.closest("label")?.querySelector<HTMLInputElement>("input[type=radio]")?.value;
 }
 

@@ -31,20 +31,20 @@ export interface VaultListModalsHandle {
   setAppSettingsDirty: (dirty: boolean) => void;
   dataFolderOpen: boolean;
   dataFolderDirty: boolean;
-  /** Returns false when System settings or Groups has unsaved edits. */
+  /** Returns false when App settings or Groups has unsaved edits. */
   setDataFolderOpen: (open: boolean) => boolean;
   setDataFolderDirty: (dirty: boolean) => void;
   groupsOpen: boolean;
   groupsDirty: boolean;
-  /** Returns false when System settings or Data folder has unsaved edits. */
+  /** Returns false when App settings or Data folder has unsaved edits. */
   setGroupsOpen: (open: boolean) => boolean;
   setGroupsDirty: (dirty: boolean) => void;
   logsOpen: boolean;
   setLogsOpen: (open: boolean) => void;
   helpOpen: boolean;
   setHelpOpen: (open: boolean) => void;
-  systemInfoOpen: boolean;
-  setSystemInfoOpen: (open: boolean) => void;
+  appInfoOpen: boolean;
+  setAppInfoOpen: (open: boolean) => void;
   vaultInfoVaultId: string | null;
   setVaultInfoVaultId: (id: string | null) => void;
   vaultInfoVault: VaultListItem | null;

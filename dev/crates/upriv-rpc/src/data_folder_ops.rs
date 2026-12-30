@@ -21,8 +21,8 @@ use upriv_core::{
 };
 
 use super::{
-    bootstrap_prefs, current_root_path_for_log, err, leave_then_reopen_logging,
-    log_data_folder_applied, map_core_err, ok, path_utf8, BootstrapPrefsParams, RpcResponse,
+    current_root_path_for_log, err, initial_app_settings, leave_then_reopen_logging,
+    log_data_folder_applied, map_core_err, ok, path_utf8, InitialAppSettingsParams, RpcResponse,
 };
 
 fn optional_path(path: Option<PathBuf>) -> Result<Option<String>, RpcResponse> {
@@ -63,7 +63,7 @@ struct ApplyParams {
     /// Open this choice until Upriv closes, wherever it is in the list.
     #[serde(default)]
     open: Option<Choice<DataFolderChoice>>,
-    bootstrap: Option<BootstrapPrefsParams>,
+    initial_settings: Option<InitialAppSettingsParams>,
 }
 
 /// Save the person's edits of the list and open the data folder they lead to.
@@ -72,8 +72,8 @@ pub(super) fn apply(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let bootstrap = match bootstrap_prefs(parsed.bootstrap.as_ref()) {
-        Ok(prefs) => prefs,
+    let initial_settings = match initial_app_settings(parsed.initial_settings.as_ref()) {
+        Ok(initial) => initial,
         Err(response) => return response,
     };
     // Vaults of a data folder a resolve found lost can never close: any still
@@ -92,7 +92,7 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     let applied = match apply_data_folder(&DataFolderApply {
         changes: parsed.changes,
         open: parsed.open,
-        bootstrap,
+        initial_settings,
     }) {
         Ok(applied) => applied,
         Err(error) => return map_core_err(error),
@@ -103,7 +103,7 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     };
     let source = applied.source.as_str();
     if applied.switched {
-        upriv_core::config::enter_data_folder(&applied.root, applied.switched);
+        upriv_core::settings::enter_data_folder(&applied.root, applied.switched);
         leave_then_reopen_logging(
             prev_logger.as_deref(),
             from_path.as_deref(),

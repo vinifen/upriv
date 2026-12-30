@@ -1,5 +1,5 @@
 //! Zip envelope of a ciphertext `store/` tree (no zip password):
-//! `README.md`, `config.toml`, and `store/`, in the vault folder of a package
+//! `README.md`, `vault_settings.toml`, and `store/`, in the vault folder of a package
 //! (`super::package`): `<id>/` in a backup, `<stem>/<id>/` in an export. A
 //! backup also holds `.upriv-meta/upriv-backup.json` beside that folder
 //! (`super::backup_meta`), which an export of the vault does not.
@@ -20,10 +20,11 @@ use crate::session::Job;
 
 use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in};
 use super::carried_backups::{carried_bytes, CarriedBackup, CARRIED_BACKUPS_DIR};
-use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
+use super::carried_settings::{store_zip_readme, ZIP_README_ENTRY};
 use super::package::Package;
 use super::positions::{hash_index_file, read_bounded, read_valid, PositionsList};
 use super::unread::GapReader;
+use crate::settings::VAULT_SETTINGS_FILE_NAME;
 
 use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
@@ -599,7 +600,7 @@ pub(super) fn read_small_zip_entry<R: Read + Seek>(
 /// The byte ranges of the backup zip at `path` that open its data, for a
 /// delete that holds no key, as `(offset, len)` sorted by offset: every entry
 /// under `store/header/` and `store/index/` of its envelope, its positions
-/// list, and `config.toml` (it holds the vault name and preferences), whole; and each
+/// list, and `vault_settings.toml` (it holds the vault name), whole; and each
 /// entry under `store/data/` by the slot rule with the zip's own positions list
 /// (`store::slot_ranges`): its key copy, the block at the start of every
 /// slot, every record its footers chain, and every byte outside the slots.
@@ -642,7 +643,7 @@ fn store_zip_ranges_with_ram(path: &Path, available: Option<u64>) -> Option<Vec<
         if name.starts_with(&header)
             || name.starts_with(&index)
             || name == positions
-            || name == ZIP_CONFIG_ENTRY
+            || name == VAULT_SETTINGS_FILE_NAME
         {
             ranges.push(whole);
         } else if let Some(blob) = name.strip_prefix(&data) {
@@ -819,16 +820,16 @@ fn read_zip_entry_checked(
 
 /// The package folders of `envelope`; for a backup written at `backup`, its
 /// `upriv-backup.json` beside the vault folder; then `README.md` and
-/// `config.toml` beside `store/` in the vault folder.
+/// `vault_settings.toml` beside `store/` in the vault folder.
 ///
 /// The warning file already in `store/` is copied with the tree, and each
 /// byte copied from `store/` counts toward `job`. Returns the writer and the
 /// blobs the disk could not read in full.
 #[allow(clippy::too_many_arguments)]
-fn write_zip_with_config<W: Write + std::io::Seek>(
+fn write_zip_with_settings<W: Write + std::io::Seek>(
     tree: &ZipTree<'_>,
     envelope: &StoreEnvelope,
-    config_toml: &[u8],
+    settings_toml: &[u8],
     readme: &str,
     backup: Option<&str>,
     carried: &[CarriedBackup],
@@ -852,9 +853,9 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
         .map_err(|e| zip_err(src, e))?;
     zip.write_all(readme.as_bytes())
         .map_err(|e| zip_err(src, e))?;
-    zip.start_file(envelope.member(ZIP_CONFIG_ENTRY), options)
+    zip.start_file(envelope.member(VAULT_SETTINGS_FILE_NAME), options)
         .map_err(|e| zip_err(src, e))?;
-    zip.write_all(config_toml).map_err(|e| zip_err(src, e))?;
+    zip.write_all(settings_toml).map_err(|e| zip_err(src, e))?;
     zip.add_directory(format!("{}/", envelope.member(STORE_DIR_NAME)), options)
         .map_err(|e| zip_err(src, e))?;
     let unread = tree.write(&mut zip, options, job)?;
@@ -893,7 +894,7 @@ fn write_carried_backups<W: Write + Seek>(
     Ok(())
 }
 
-/// A zip of `store/` [`zip_store_with_config_to_path`] wrote.
+/// A zip of `store/` [`zip_store_with_settings_to_path`] wrote.
 #[derive(Debug)]
 pub(super) struct StoreZip {
     pub size: u64,
@@ -901,7 +902,7 @@ pub(super) struct StoreZip {
     pub unread: Vec<String>,
 }
 
-/// Zip of `store/` plus `README.md` and `config.toml` in `envelope`, written
+/// Zip of `store/` plus `README.md` and `vault_settings.toml` in `envelope`, written
 /// to `dest`, with no file of `leave_out` (paths below `store/`): a close
 /// leaves out the blobs the vault let go of that are still in `data/`. Each
 /// write fails once `job` is asked to stop. Its progress counts the bytes of
@@ -920,10 +921,10 @@ pub(super) struct StoreZip {
 /// [`note_unread_blobs`](super::unread::note_unread_blobs) once the zip is in
 /// place.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn zip_store_with_config_to_path(
+pub(super) fn zip_store_with_settings_to_path(
     store: &Path,
     envelope: &StoreEnvelope,
-    config_toml: &[u8],
+    settings_toml: &[u8],
     created_stamp: &str,
     backup: bool,
     carried: &[CarriedBackup],
@@ -939,10 +940,10 @@ pub(super) fn zip_store_with_config_to_path(
     let readme = store_zip_readme(created_stamp, tree.bytes)?;
     let file = store_zip_file(job, PacedFile::new(created))?;
     let backup = backup.then_some(created_stamp);
-    let (mut file, unread) = write_zip_with_config(
+    let (mut file, unread) = write_zip_with_settings(
         &tree,
         envelope,
-        config_toml,
+        settings_toml,
         &readme,
         backup,
         carried,
@@ -962,7 +963,7 @@ pub(super) fn zip_store_with_config_to_path(
 }
 
 /// End records, zip64 records, and room for small entries written beside a
-/// tree, such as `README.md`, `config.toml`, and a backup's
+/// tree, such as `README.md`, `vault_settings.toml`, and a backup's
 /// `upriv-backup.json`, or a log that grows while it is copied.
 pub(super) const ZIP_SLACK: u64 = 1024 * 1024;
 
@@ -976,7 +977,7 @@ fn zip_overhead_for_len(len: usize) -> u64 {
     30 + 46 + 2 * 28 + 2 * len as u64
 }
 
-/// At most how many bytes [`zip_store_with_config_to_path`] writes for a
+/// At most how many bytes [`zip_store_with_settings_to_path`] writes for a
 /// backup of `store` in `envelope`: its files, what each entry adds, and
 /// [`ZIP_SLACK`].
 pub(super) fn store_zip_bytes(store: &Path, envelope: &StoreEnvelope) -> Result<u64> {
@@ -1039,7 +1040,7 @@ pub(super) fn finish_zip_file<W: Write + Seek>(mut zip: ZipWriter<W>, dest: &Pat
     written_len(out, dest)
 }
 
-/// The file at `path` in a store zip's envelope (`config.toml`, or
+/// The file at `path` in a store zip's envelope (`vault_settings.toml`, or
 /// `store/data/ab/….blob`). `None` when the zip holds no store or lacks it.
 #[cfg(test)]
 pub(crate) fn read_store_zip_entry<R: Read + Seek>(
@@ -1229,7 +1230,7 @@ fn is_single_zip_segment(name: &str) -> bool {
 /// backups, streamed directly into each entry of `dest` without temp files or
 /// buffering a full archive in RAM. Each `(entry_name, src, vault_id)` becomes
 /// a valid Stored `.zip` holding `<entry_stem>/<vault_id>/{README.md,
-/// config.toml, store/...}` and `<entry_stem>/.upriv-meta/upriv-backup.json`
+/// vault_settings.toml, store/...}` and `<entry_stem>/.upriv-meta/upriv-backup.json`
 /// ([`repackage_store_zip_to_path`]). Answers the zip's size, and how many
 /// parts of the backups were damaged.
 pub(super) fn zip_packaged_backups_to_path(
@@ -1661,7 +1662,7 @@ fn write_stored_eocd<W: Write>(
     Ok(written + 22)
 }
 
-/// Where a store zip keeps `README.md`, `config.toml`, and `store/`: the
+/// Where a store zip keeps `README.md`, `vault_settings.toml`, and `store/`: the
 /// vault folder of its package (`super::package`). A backup's is one folder
 /// named after the vault's id when it was written (`notes/store/…`); an
 /// export's sits in an outer folder named like the file
@@ -1979,7 +1980,7 @@ mod tests {
         let out = tmp.path().join("store.zip");
         let id = crate::test_support::test_job_id();
         let job = Job::start(&id).unwrap();
-        zip_store_with_config_to_path(
+        zip_store_with_settings_to_path(
             &src,
             &StoreEnvelope::backup("notes"),
             b"[vault]\n",
@@ -1997,7 +1998,7 @@ mod tests {
         assert_eq!(status.bytes_done, 13);
         let envelope = [
             "README.md",
-            "config.toml",
+            "vault_settings.toml",
             "store/",
             &format!("store/{STORE_DANGER_FILE_NAME}"),
             "store/data/",
@@ -2033,7 +2034,7 @@ mod tests {
         // An export holds the same envelope in its package, and no
         // `.upriv-meta/`: it is no backup.
         let package = Package::new("Notes-upriv", "notes");
-        zip_store_with_config_to_path(
+        zip_store_with_settings_to_path(
             &src,
             &StoreEnvelope::export(package),
             b"[vault]\n",
@@ -2141,7 +2142,7 @@ mod tests {
     #[test]
     #[ignore]
     fn store_transfer_cost_report() {
-        use crate::test_support::{data_folder_with, quiet_config, test_job_id, FAST_KDF};
+        use crate::test_support::{data_folder_with, quiet_settings, test_job_id, FAST_KDF};
         use crate::vault::{
             close_vault, create_vault, export_store_zip, fs_read_file, fs_write_file, import_store,
             open_vault, save_backup_now,
@@ -2152,7 +2153,7 @@ mod tests {
         for (files, size) in [(1000, 4096), (16, 4 * 1024 * 1024)] {
             let (_tmp, root) = data_folder_with(&[]);
             let out = tempfile::tempdir().unwrap();
-            create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+            create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
             open_vault(&root, "notes", PW).unwrap();
             let data = vec![42; size];
             for i in 0..files {
@@ -2173,10 +2174,10 @@ mod tests {
                 )
                 .unwrap();
                 let export = start.elapsed();
-                let config = quiet_config(&format!("copy{i}"), &format!("Copy {i}"));
+                let settings = quiet_settings(&format!("copy{i}"), &format!("Copy {i}"));
                 let start = Instant::now();
                 let source = zip.path.to_str().unwrap();
-                let copied = import_store(&root, config, source, None, false, &test_job_id());
+                let copied = import_store(&root, settings, source, None, false, &test_job_id());
                 let id = copied.unwrap().id;
                 eprintln!(
                     "{files} x {size} bytes: backup {backup:?}, export {export:?}, import {:?}",
@@ -2200,7 +2201,7 @@ mod tests {
         let id = crate::test_support::test_job_id();
         let job = Job::start(&id).unwrap();
         let out = tmp.path().join("store.zip");
-        zip_store_with_config_to_path(
+        zip_store_with_settings_to_path(
             &src,
             &StoreEnvelope::backup("notes"),
             b"[vault]\n",
@@ -2226,7 +2227,7 @@ mod tests {
         crate::host_fs::create_dir_all(src.join("data")).unwrap();
         crate::host_fs::write(src.join("header").join("vault.header"), b"header-bytes").unwrap();
         crate::host_fs::write(src.join("data").join("a.blob"), b"cipher").unwrap();
-        let config = b"[vault]\ndisplay_name = \"Notes\"\n";
+        let settings = b"[vault]\ndisplay_name = \"Notes\"\n";
         for (envelope, backup) in [
             (StoreEnvelope::backup("notes"), true),
             (
@@ -2236,10 +2237,10 @@ mod tests {
         ] {
             let out = tmp.path().join("store.zip");
             let job = Job::untracked();
-            zip_store_with_config_to_path(
+            zip_store_with_settings_to_path(
                 &src,
                 &envelope,
-                config,
+                settings,
                 "20260529120000",
                 backup,
                 &[],
@@ -2255,7 +2256,7 @@ mod tests {
             assert_eq!(found, envelope);
             assert_eq!(found.package().vault, "notes");
             for (path, body) in [
-                (ZIP_CONFIG_ENTRY, &config[..]),
+                (VAULT_SETTINGS_FILE_NAME, &settings[..]),
                 ("store/header/vault.header", b"header-bytes"),
                 ("store/data/a.blob", b"cipher"),
             ] {
@@ -2274,7 +2275,7 @@ mod tests {
         let (tmp, root) = crate::test_support::data_folder_with(&[]);
         create_vault(
             &root,
-            crate::test_support::quiet_config("notes", "Notes"),
+            crate::test_support::quiet_settings("notes", "Notes"),
             PW,
             FAST_KDF,
         )
@@ -2284,10 +2285,10 @@ mod tests {
         fs_write_file(&root, "notes", "/big.bin", &big).unwrap();
         fs_write_file(&root, "notes", "/small.txt", b"small").unwrap();
         close_vault(&root, "notes").unwrap();
-        let mut config =
-            crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        config.backup.enabled = true;
-        crate::config::save_vault_config(root.vault_dir("notes").unwrap(), &config).unwrap();
+        let mut settings =
+            crate::settings::load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        settings.backup.enabled = true;
+        crate::settings::save_vault_settings(root.vault_dir("notes").unwrap(), &settings).unwrap();
         let zip = super::super::backup::close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .path;
@@ -2352,7 +2353,7 @@ mod tests {
             let name = entry.name();
             let name = name.strip_prefix("notes/").unwrap_or(name).to_string();
             let (start, len) = (entry.data_start(), entry.size());
-            let whole = name == ZIP_CONFIG_ENTRY
+            let whole = name == VAULT_SETTINGS_FILE_NAME
                 || name.starts_with("store/header/")
                 || name.starts_with("store/index/")
                 || name == format!("store/{POSITIONS_FILE_NAME}");
@@ -2444,7 +2445,7 @@ mod tests {
             let mut cursor = Cursor::new(Vec::new());
             let mut zip = ZipWriter::new(&mut cursor);
             let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-            zip.start_file("config.toml", options).unwrap();
+            zip.start_file("vault_settings.toml", options).unwrap();
             zip.write_all(b"[vault]\n").unwrap();
             zip.start_file(header, options).unwrap();
             zip.write_all(b"header-bytes").unwrap();
@@ -2456,18 +2457,18 @@ mod tests {
     }
 
     #[test]
-    fn store_zip_keeps_config_out_of_the_store_tree() {
+    fn a_store_zip_keeps_the_settings_out_of_the_store_tree() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join(crate::paths::STORE_DIR_NAME);
         crate::host_fs::create_dir_all(src.join("header")).unwrap();
         crate::host_fs::write(src.join("header").join("vault.header"), b"header-bytes").unwrap();
         crate::host_fs::write(src.join(STORE_DANGER_FILE_NAME), b"notice").unwrap();
-        let config = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 3\n";
+        let settings = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 3\n";
         let out = tmp.path().join("store.zip");
-        zip_store_with_config_to_path(
+        zip_store_with_settings_to_path(
             &src,
             &StoreEnvelope::backup("notes"),
-            config,
+            settings,
             "20260529120000",
             true,
             &[],
@@ -2478,10 +2479,10 @@ mod tests {
         )
         .unwrap();
         let zipped = crate::host_fs::read(&out).unwrap();
-        let read = read_store_zip_entry(Cursor::new(zipped.clone()), ZIP_CONFIG_ENTRY)
+        let read = read_store_zip_entry(Cursor::new(zipped.clone()), VAULT_SETTINGS_FILE_NAME)
             .unwrap()
             .unwrap();
-        assert_eq!(read, config);
+        assert_eq!(read, settings);
         let mut archive = ZipArchive::new(Cursor::new(zipped.clone())).unwrap();
         let names: Vec<String> = (0..archive.len())
             .map(|index| archive.by_index(index).unwrap().name().to_string())
@@ -2490,7 +2491,11 @@ mod tests {
             "notes/{}/{STORE_DANGER_FILE_NAME}",
             crate::paths::STORE_DIR_NAME
         );
-        for member in [danger.as_str(), "notes/config.toml", "notes/README.md"] {
+        for member in [
+            danger.as_str(),
+            "notes/vault_settings.toml",
+            "notes/README.md",
+        ] {
             assert_eq!(
                 names.iter().filter(|name| name.as_str() == member).count(),
                 1,

@@ -28,9 +28,9 @@ use uuid::Uuid;
 use super::index::ChunkVersion;
 use super::kdf::{derive_kek, KdfCost, Kek, ARGON2_LANES, SALT_LEN};
 use super::keys::{wrapped_len, KeyId, Keyring, MAX_KEYS};
-use crate::config::tolerant::{FileKind, Version, FORMAT_VERSION_KEY};
 use crate::error::{Result, UprivError};
 use crate::paths;
+use crate::settings::tolerant::{FileKind, Version, FORMAT_VERSION_KEY};
 
 /// The store's number: every store file carries it (the header files their
 /// `format_version`, the index files and the key copies the four bytes after
@@ -401,7 +401,7 @@ impl HeaderRead {
 /// the file was read, is missing, or hit an I/O error (`EIO`, `EACCES`, …), so
 /// a read failure on one slot still allows fallback to its twin without
 /// overwriting the unreadable slot. What each file holds of the store's
-/// number is noted ([`crate::config::too_new`]).
+/// number is noted ([`crate::settings::too_new`]).
 pub(crate) fn read_header_files(store_dir: &Path) -> [HeaderRead; 2] {
     read_header_pair(store_dir, true)
 }
@@ -418,7 +418,7 @@ fn read_header_pair(store_dir: &Path, report: bool) -> [HeaderRead; 2] {
             if !report {
                 return;
             }
-            crate::config::too_new::note_found(
+            crate::settings::too_new::note_found(
                 FileKind::Header,
                 &path,
                 STORE_FORMAT_VERSION,

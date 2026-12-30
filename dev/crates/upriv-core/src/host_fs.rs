@@ -3075,7 +3075,7 @@ mod tests {
         );
         save_data_folder_list(home.path(), &list).unwrap();
 
-        assert!(crate::config::discover_bootstrap_root().unwrap().is_none());
+        assert!(crate::paths::chosen_data_folder().unwrap().is_none());
         assert!(matches!(
             resolve_data_folder(ResolveDataFolderOptions::default()).unwrap(),
             ResolveDataFolder::ChoiceFailed { .. }
@@ -3084,7 +3084,7 @@ mod tests {
         let _mounted = Mounted::new();
         let logical = Path::new(SAF_DATA_FOLDER);
         crate::paths::initialize_data_folder(logical).unwrap();
-        let found = crate::config::discover_bootstrap_root().unwrap().unwrap();
+        let found = crate::paths::chosen_data_folder().unwrap().unwrap();
         assert_eq!(found.root(), logical);
         std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
     }
@@ -3095,7 +3095,7 @@ mod tests {
     fn bridge_rewrite_never_truncates_the_live_file() {
         let _guard = TEST_MOUNT.lock().unwrap();
         let mounted = Mounted::new();
-        let logical = Path::new(SAF_DATA_FOLDER).join(".upriv/settings.toml");
+        let logical = Path::new(SAF_DATA_FOLDER).join(".upriv/app_settings.toml");
         crate::paths::write_bytes_atomic(&logical, b"theme = \"dark\"\nlocale = \"en\"\n").unwrap();
         crate::paths::write_bytes_atomic(&logical, b"theme = \"light\"\n").unwrap();
         assert_eq!(super::read(&logical).unwrap(), b"theme = \"light\"\n");
@@ -3104,7 +3104,7 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, vec!["settings.toml".to_string()]);
+        assert_eq!(names, vec!["app_settings.toml".to_string()]);
     }
 
     /// A removed drive is an I/O failure of the data folder, not a deleted `.upriv`.
@@ -3185,17 +3185,19 @@ mod tests {
         crate::paths::initialize_data_folder(logical).unwrap();
         let vault = logical.join(".upriv/vaults/notes");
         super::create_dir_all(&vault).unwrap();
-        let config =
-            crate::config::vault_config::default_recovered_config("notes".into(), "Notes".into());
-        crate::config::save_vault_config(&vault, &config).unwrap();
-        crate::config::load_vault_config(&vault).unwrap();
+        let settings = crate::settings::vault_settings::default_recovered_settings(
+            "notes".into(),
+            "Notes".into(),
+        );
+        crate::settings::save_vault_settings(&vault, &settings).unwrap();
+        crate::settings::load_vault_settings(&vault).unwrap();
 
         std::fs::remove_dir_all(dir.path().join(".upriv/vaults/notes")).unwrap();
-        match crate::config::load_vault_config(&vault) {
-            Err(crate::UprivError::VaultConfigInvalid { detail, .. }) => {
-                assert_eq!(detail, "missing config.toml");
+        match crate::settings::load_vault_settings(&vault) {
+            Err(crate::UprivError::VaultSettingsInvalid { detail, .. }) => {
+                assert_eq!(detail, "missing vault_settings.toml");
             }
-            other => panic!("expected a missing config.toml, got {other:?}"),
+            other => panic!("expected a missing vault_settings.toml, got {other:?}"),
         }
 
         crate::paths::validate_data_folder(logical).unwrap();
@@ -3244,7 +3246,7 @@ mod tests {
 
         let root = crate::paths::initialize_data_folder(logical).unwrap();
         assert_eq!(root.root(), logical);
-        let config: crate::config::VaultConfig = toml::from_str(
+        let settings: crate::settings::VaultSettings = toml::from_str(
             r#"
 [vault]
 id = "notes"
@@ -3257,7 +3259,7 @@ mode = "encrypted"
         .unwrap();
         crate::vault::create_vault(
             &root,
-            config,
+            settings,
             b"pass-word-ok",
             crate::test_support::FAST_KDF,
         )
@@ -3271,7 +3273,7 @@ mode = "encrypted"
             "the logical vault path is not a real directory"
         );
         assert!(crate::host_fs::is_dir(&vault_dir));
-        crate::config::load_vault_config(&vault_dir).unwrap();
+        crate::settings::load_vault_settings(&vault_dir).unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         let opened = crate::store::open_store(&store, b"pass-word-ok").unwrap();
         let expected = crate::store::seed_plaintext(opened.header.content_identity);
@@ -3288,7 +3290,7 @@ mode = "encrypted"
         crate::vault::close_vault(&root, "notes").unwrap();
         assert!(mounted
             .root()
-            .join(".upriv/vaults/notes/config.toml")
+            .join(".upriv/vaults/notes/vault_settings.toml")
             .is_file());
         assert!(!logical.exists());
         let _ = mounted;
@@ -3336,9 +3338,12 @@ mode = "encrypted"
         }
         let _unmount = Unmount;
         let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
-        let config =
-            crate::config::vault_config::default_recovered_config("notes".into(), "Notes".into());
-        crate::vault::create_vault(&root, config, PASSWORD, crate::test_support::FAST_KDF).unwrap();
+        let settings = crate::settings::vault_settings::default_recovered_settings(
+            "notes".into(),
+            "Notes".into(),
+        );
+        crate::vault::create_vault(&root, settings, PASSWORD, crate::test_support::FAST_KDF)
+            .unwrap();
         let looks = |folder: &str| {
             let folder = format!(".upriv/vaults/notes/{folder}");
             let mut calls = bridge.calls.lock().unwrap();
@@ -3555,7 +3560,7 @@ mode = "encrypted"
         // A phone's data folder has no path: inside the zip it is `Upriv`.
         assert!(archive
             .file_names()
-            .any(|entry| entry == "phone-copy/Upriv/.upriv/settings.toml"));
+            .any(|entry| entry == "phone-copy/Upriv/.upriv/app_settings.toml"));
         // Nothing was written beside the data folder.
         assert!(!data.root().join(name).exists());
         assert!(!export.root.exists());

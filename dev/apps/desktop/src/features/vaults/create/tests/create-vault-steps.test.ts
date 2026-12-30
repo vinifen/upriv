@@ -87,15 +87,15 @@ function switchOn(label: string): boolean {
 }
 
 const SECTIONS = [
-  "modal.settings.section.kdf",
-  "modal.settings.section.backup",
-  "modal.settings.section.storage",
-  "modal.settings.section.unlocked_folder",
-  "modal.settings.section.auto_close",
-  "modal.settings.section.clipboard",
+  "modal.vault_settings.section.kdf",
+  "modal.vault_settings.section.backup",
+  "modal.vault_settings.section.storage",
+  "modal.vault_settings.section.unlocked_folder",
+  "modal.vault_settings.section.auto_close",
+  "modal.vault_settings.section.clipboard",
   "vault.create.section.list",
   "vault.create.section.file_manager",
-  "modal.settings.section.overwriting",
+  "modal.vault_settings.section.overwriting",
 ];
 
 describe("the .7z field locks", () => {
@@ -137,7 +137,7 @@ describe("the .7z field locks", () => {
       (fieldset) => !fieldset.parentElement?.closest("fieldset:disabled"),
     );
     expect(lockedSections.length).toBe(SECTIONS.length);
-    expect(isDisabled("modal.settings.field.group.new_name")).toBe(false);
+    expect(isDisabled("modal.vault_settings.field.group.new_name")).toBe(false);
   });
 
   it("leaves the .7z's password open while settings are locked", () => {
@@ -218,12 +218,12 @@ describe("the vault password of a .7z", () => {
       });
     const { rerender } = render(step("common"));
     const same = choice("archive").closest("label");
-    expect(same?.textContent).toContain("modal.settings.badge.insecure");
+    expect(same?.textContent).toContain("modal.vault_settings.badge.insecure");
     expect(same?.textContent).toContain("password_weakness.common");
     expect(screen.getAllByText("password_weakness.common")).toHaveLength(1);
 
     rerender(step(null));
-    expect(same?.textContent).not.toContain("modal.settings.badge.insecure");
+    expect(same?.textContent).not.toContain("modal.vault_settings.badge.insecure");
   });
 
   it("hands Enter in the .7z's password to the wizard, which tests it", () => {
@@ -306,7 +306,7 @@ describe("a problem in a section", () => {
     expect(isOpen(LIST)).toBe(false);
     rerender(step(2, ["group_missing"]).element);
     expect(isOpen(LIST)).toBe(true);
-    expect(isOpen("modal.settings.section.backup")).toBe(false);
+    expect(isOpen("modal.vault_settings.section.backup")).toBe(false);
   });
 
   it("hands over the first one on the screen, for the window to show", () => {
@@ -319,7 +319,7 @@ describe("a problem in a section", () => {
 describe("the Overwriting section", () => {
   afterEach(cleanup);
 
-  const OVERWRITING = "modal.settings.section.overwriting";
+  const OVERWRITING = "modal.vault_settings.section.overwriting";
 
   function mode(value: "keys" | "none" | "all"): HTMLInputElement {
     return screen.getByRole("radio", {
@@ -336,9 +336,11 @@ describe("the Overwriting section", () => {
 
     fireEvent.click(header(OVERWRITING));
     expect(mode("keys").checked).toBe(true);
-    const sizes = screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" });
+    const sizes = screen.getByRole("switch", {
+      name: "modal.vault_settings.field.hide_sizes.title",
+    });
     expect(sizes.getAttribute("aria-checked")).toBe("true");
-    expect(screen.queryByText("modal.settings.field.overwrite.plain_note")).toBeNull();
+    expect(screen.queryByText("modal.vault_settings.field.overwrite.plain_note")).toBeNull();
   });
 
   it("puts the choices into the draft's security, keeping its other fields", () => {
@@ -348,7 +350,9 @@ describe("the Overwriting section", () => {
     expect(onChange).toHaveBeenLastCalledWith({
       security: { ...draft.security, overwrite: "all" },
     });
-    fireEvent.click(screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: "modal.vault_settings.field.hide_sizes.title" }),
+    );
     expect(onChange).toHaveBeenLastCalledWith({
       security: { ...draft.security, hide_sizes: false },
     });
@@ -362,9 +366,11 @@ describe("the Overwriting section", () => {
       security: { ...empty.security, overwrite: "none", hide_sizes: false },
     });
     expect(mode("none").checked).toBe(true);
-    const sizes = screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" });
+    const sizes = screen.getByRole("switch", {
+      name: "modal.vault_settings.field.hide_sizes.title",
+    });
     expect(sizes.getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText("modal.settings.field.overwrite.plain_note")).toBeTruthy();
+    expect(screen.getByText("modal.vault_settings.field.overwrite.plain_note")).toBeTruthy();
   });
 });
 
@@ -464,10 +470,10 @@ describe("what was chosen", () => {
   });
 
   it("says the storage is the copied vault's only for a copied vault", () => {
-    showSection("modal.settings.section.storage", vaultFolder());
+    showSection("modal.vault_settings.section.storage", vaultFolder());
     expect(screen.getByText("vault.create.storage_copied")).toBeTruthy();
     cleanup();
-    showSection("modal.settings.section.storage", vaultFolder({ importLayout: null }));
+    showSection("modal.vault_settings.section.storage", vaultFolder({ importLayout: null }));
     expect(screen.queryByText("vault.create.storage_copied")).toBeNull();
   });
 });
@@ -497,10 +503,12 @@ describe("password generation and clipboard settings", () => {
 
   it("renders the clipboard section and lets the user toggle timed clearing", () => {
     const draft = createEmptyCreateVaultDraft([]);
-    const onChange = showSection("modal.settings.section.clipboard", draft);
-    expect(switchOn("modal.settings.field.clipboard.enabled")).toBe(true);
-    expect(screen.getByText("modal.settings.field.clipboard.limitations")).toBeTruthy();
-    fireEvent.click(screen.getByRole("switch", { name: "modal.settings.field.clipboard.enabled" }));
+    const onChange = showSection("modal.vault_settings.section.clipboard", draft);
+    expect(switchOn("modal.vault_settings.field.clipboard.enabled")).toBe(true);
+    expect(screen.getByText("modal.vault_settings.field.clipboard.limitations")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("switch", { name: "modal.vault_settings.field.clipboard.enabled" }),
+    );
     expect(onChange).toHaveBeenCalledWith({
       clipboard: { ...draft.clipboard, enabled: false },
     });

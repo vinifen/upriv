@@ -1,4 +1,4 @@
-/** Lines per rotated log file (`[logging] entries_per_file` in settings.toml). */
+/** Lines per rotated log file (`[logging] entries_per_file` in app_settings.toml). */
 export const LOG_ENTRIES_PER_FILE = 1000;
 
 /** Default retention — 10k lines (~10 files at 1000 lines each). */

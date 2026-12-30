@@ -1,4 +1,4 @@
-import { configEditGateAllows } from "../edit-policy/policy";
+import { editGateAllows } from "../edit-policy/policy";
 import type { VaultDisplayStatus } from "../vault/types";
 import { kdfCostsEqual, type KdfCost } from "./kdf";
 import { kdfCostFromChoice, type KdfField, type KdfMemoryField } from "./kdfInput";
@@ -40,7 +40,7 @@ export function changePasswordFormCanSubmit(fields: {
   submitting?: boolean;
 }): boolean {
   if (fields.submitting) return false;
-  if (!configEditGateAllows("vault_closed", { vaultStatus: fields.vaultListStatus })) {
+  if (!editGateAllows("vault_closed", { vaultStatus: fields.vaultListStatus })) {
     return false;
   }
   const passwordsMatch =
@@ -55,7 +55,7 @@ export function changePasswordFormCanSubmit(fields: {
 
 /**
  * The effort the screen's two fields save, read as Save reads them. The
- * current effort comes from `store/header/vault.header` (never `config.toml`).
+ * current effort comes from `store/header/vault.header` (never `vault_settings.toml`).
  */
 export function changeKdfFormCost(
   fields: Pick<ChangeKdfFieldsState, "memory" | "passes">,
@@ -77,7 +77,7 @@ export function changeKdfFormCanSubmit(
   },
 ): boolean {
   if (fields.submitting) return false;
-  if (!configEditGateAllows("vault_closed", { vaultStatus: fields.vaultListStatus })) {
+  if (!editGateAllows("vault_closed", { vaultStatus: fields.vaultListStatus })) {
     return false;
   }
   if (fields.password.length === 0) return false;
@@ -93,7 +93,7 @@ function sameStorage(a: VaultStorage, b: VaultStorage): boolean {
   return a.mode === b.mode && a.plain_files === b.plain_files;
 }
 
-/** The Storage screen starts from `config.toml`'s copy, the value the vault list shows. */
+/** The Storage screen starts from `vault_settings.toml`'s copy, the value the vault list shows. */
 export function changeStorageFormIsDirty(fields: {
   password: string;
   storage: VaultStorage;
@@ -111,7 +111,7 @@ export function changeStorageFormCanSubmit(fields: {
   submitting?: boolean;
 }): boolean {
   if (fields.submitting) return false;
-  if (!configEditGateAllows("vault_closed", { vaultStatus: fields.vaultListStatus })) {
+  if (!editGateAllows("vault_closed", { vaultStatus: fields.vaultListStatus })) {
     return false;
   }
   return fields.password.length > 0 && !sameStorage(fields.storage, fields.current);

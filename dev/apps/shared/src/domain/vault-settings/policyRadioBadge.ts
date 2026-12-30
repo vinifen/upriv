@@ -6,12 +6,12 @@ export type PolicyRadioBadge =
 
 /** Prop value → catalog key. One table so desktop and mobile cannot drift. */
 export const POLICY_RADIO_BADGE_I18N = {
-  recommended: "modal.settings.badge.recommended",
-  "less-secure": "modal.settings.badge.less_secure",
-  "not-recommended": "modal.settings.badge.not_recommended",
-  insecure: "modal.settings.badge.insecure",
-  default: "modal.settings.badge.default",
-  "more-secure": "modal.settings.badge.more_secure",
+  recommended: "modal.vault_settings.badge.recommended",
+  "less-secure": "modal.vault_settings.badge.less_secure",
+  "not-recommended": "modal.vault_settings.badge.not_recommended",
+  insecure: "modal.vault_settings.badge.insecure",
+  default: "modal.vault_settings.badge.default",
+  "more-secure": "modal.vault_settings.badge.more_secure",
 } as const satisfies Record<PolicyRadioBadge, I18nKey>;
 
 /** `PolicyRadioOption` takes one badge or several, shown in this order. */

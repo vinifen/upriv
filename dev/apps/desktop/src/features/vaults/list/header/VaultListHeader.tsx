@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { UprivWordmark } from "@/components/brand/UprivWordmark";
 import { Icon } from "@/components/icons";
 import { DropdownMenu, IconButton } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 
 interface VaultListHeaderProps {
@@ -12,11 +12,11 @@ interface VaultListHeaderProps {
   /** More than one vault is open — offer a single close-all action. */
   showCloseAllVaults?: boolean;
   onCloseAllVaults?: () => void;
-  onOpenSystemSettings?: () => void;
+  onOpenAppSettings?: () => void;
   onOpenDataFolder?: () => void;
   onViewLogs?: () => void;
   onOpenHelp?: () => void;
-  onOpenSystemInfo?: () => void;
+  onOpenAppInfo?: () => void;
   onOpenGroups?: () => void;
 }
 
@@ -26,11 +26,11 @@ export function VaultListHeader({
   isRefreshing = false,
   showCloseAllVaults = false,
   onCloseAllVaults,
-  onOpenSystemSettings,
+  onOpenAppSettings,
   onOpenDataFolder,
   onViewLogs,
   onOpenHelp,
-  onOpenSystemInfo,
+  onOpenAppInfo,
   onOpenGroups,
 }: VaultListHeaderProps) {
   const { t } = useTranslation();
@@ -43,10 +43,10 @@ export function VaultListHeader({
   const settingsItems = useMemo(
     () => [
       {
-        id: "system-settings",
-        label: t("app.menu.system_settings"),
+        id: "app-settings",
+        label: t("app.menu.app_settings"),
         icon: <Icon name="settings" size={18} />,
-        onSelect: onOpenSystemSettings,
+        onSelect: onOpenAppSettings,
       },
       {
         id: "groups",
@@ -61,7 +61,7 @@ export function VaultListHeader({
         onSelect: onOpenDataFolder,
       },
     ],
-    [t, onOpenSystemSettings, onOpenGroups, onOpenDataFolder],
+    [t, onOpenAppSettings, onOpenGroups, onOpenDataFolder],
   );
 
   const overflowItems = useMemo(
@@ -104,10 +104,10 @@ export function VaultListHeader({
         onSelect: onOpenHelp,
       },
       {
-        id: "system-info",
-        label: t("app.menu.system_info"),
+        id: "app-info",
+        label: t("app.menu.app_info"),
         icon: <Icon name="info" size={18} />,
-        onSelect: onOpenSystemInfo,
+        onSelect: onOpenAppInfo,
       },
     ],
     [
@@ -119,7 +119,7 @@ export function VaultListHeader({
       onOverwrite,
       onViewLogs,
       onOpenHelp,
-      onOpenSystemInfo,
+      onOpenAppInfo,
     ],
   );
 

@@ -55,11 +55,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use sevenz_rust2::{Archive, ArchiveEntry, Block, BlockDecoder, EncoderMethod, Password};
 use zeroize::Zeroizing;
 
-use crate::config::VaultConfig;
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::host_fs::{File, Metadata};
 use crate::paths::DataFolder;
 use crate::session::{Job, JobKind, ProgressReader};
+use crate::settings::VaultSettings;
 use crate::store::{is_skipped_on_import, KdfCost, META_DIR};
 use crate::sys_memory::mem_available_bytes;
 
@@ -92,7 +92,7 @@ const WORKER_SLACK: u64 = 64 * 1024 * 1024;
 /// What an LZMA or LZMA2 decoder holds beside its window and probabilities:
 /// its input buffer and its own fields.
 const DECODER_STATE: u64 = 1024 * 1024;
-/// The most a password test decodes to reach the carried `config.toml`:
+/// The most a password test decodes to reach the carried `vault_settings.toml`:
 /// settings that end past it are not read.
 const SETTINGS_PROBE_CAP: u64 = 16 * 1024 * 1024;
 
@@ -260,7 +260,7 @@ enum ArchiveMember {
     Directory(Option<String>),
     /// Logical path in the new vault.
     File(String),
-    /// `config.toml` of `.upriv-meta/`, beside the vault folder.
+    /// `vault_settings.toml` of `.upriv-meta/`, beside the vault folder.
     Settings,
     /// `export.json` of `.upriv-meta/`, the unlock effort.
     Effort,
@@ -978,7 +978,7 @@ struct SevenZipInput<'p, S, M> {
 #[allow(clippy::too_many_arguments)]
 fn import_archive<S, M>(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     input: SevenZipInput<'_, S, M>,
@@ -1024,7 +1024,7 @@ where
         .filter(|part| matches!(part, Part::File(_)))
         .count();
     let mut lost = Vec::new();
-    let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
+    let filled = fill_new_vault(root, settings, new_password, cost, job, |id| {
         make_folders(root, id, &plan.folders, job)?;
         job.advance(skipped_bytes(archive, &plan.blocks));
         let mut layout = None;
@@ -1088,7 +1088,7 @@ struct ProbeTarget {
 /// costs what its block holds up to its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ProbePlan {
-    /// The carried `config.toml`, read for its settings while it costs no
+    /// The carried `vault_settings.toml`, read for its settings while it costs no
     /// more than [`SETTINGS_PROBE_CAP`] to reach.
     settings: Option<ProbeTarget>,
     /// The member read to its checksum to prove the password: the carried
@@ -1157,7 +1157,7 @@ fn probe_plan(archive: &Archive, members: &[ArchiveMember], password_proved: boo
 }
 
 /// Decode `target`'s block up to it and read it to its end, to its checksum:
-/// its settings when `settings`, as the carried `config.toml`, with the
+/// its settings when `settings`, as the carried `vault_settings.toml`, with the
 /// unlock effort of a `export.json` the walk passes on its way there
 /// (an export writes it just before the settings).
 fn probe_member<S: Read + Seek>(
@@ -1350,7 +1350,7 @@ pub fn probe_logical_seven_zip_path(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn import_logical_seven_zip(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     archive_bytes: &[u8],
@@ -1358,7 +1358,7 @@ pub(super) fn import_logical_seven_zip(
     extras: ImportExtras<'_>,
     job_id: &str,
 ) -> Result<ImportedVault> {
-    let vault_id = config.vault.id.clone();
+    let vault_id = settings.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         let source = || job.progress_reader(io::Cursor::new(archive_bytes));
         let input = SevenZipInput {
@@ -1371,7 +1371,7 @@ pub(super) fn import_logical_seven_zip(
         let answers = ArchiveAnswers::default();
         import_archive(
             root,
-            config,
+            settings,
             new_password,
             cost,
             input,
@@ -1390,7 +1390,7 @@ pub(super) fn import_logical_seven_zip(
 #[allow(clippy::too_many_arguments)]
 pub fn import_logical_seven_zip_path(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     archive_path: &Path,
@@ -1399,7 +1399,7 @@ pub fn import_logical_seven_zip_path(
     answers: ArchiveAnswers,
     job_id: &str,
 ) -> Result<ImportedVault> {
-    let vault_id = config.vault.id.clone();
+    let vault_id = settings.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         let (file, metadata) = open_archive_file(archive_path)?;
         let input = SevenZipInput {
@@ -1411,7 +1411,7 @@ pub fn import_logical_seven_zip_path(
         };
         import_archive(
             root,
-            config,
+            settings,
             new_password,
             cost,
             input,
@@ -1471,9 +1471,9 @@ mod tests {
         let layout = layout_of(&[
             ("Notes-sevenzip", true),
             ("Notes-sevenzip/notes", true),
-            ("Notes-sevenzip/notes/config.toml", false),
+            ("Notes-sevenzip/notes/vault_settings.toml", false),
             ("Notes-sevenzip/notes/docs/hi.txt", false),
-            ("Notes-sevenzip/.upriv-meta/config.toml", false),
+            ("Notes-sevenzip/.upriv-meta/vault_settings.toml", false),
             ("Notes-sevenzip/.upriv-meta/.upriv-workspace.json", false),
             ("Notes-sevenzip/.upriv-meta/README.md", false),
         ])
@@ -1491,10 +1491,13 @@ mod tests {
             classify_archive_member(&member("Notes-sevenzip/notes", true), &layout).unwrap(),
             ArchiveMember::Directory(None)
         ));
-        match classify_archive_member(&member("Notes-sevenzip/notes/config.toml", false), &layout)
-            .unwrap()
+        match classify_archive_member(
+            &member("Notes-sevenzip/notes/vault_settings.toml", false),
+            &layout,
+        )
+        .unwrap()
         {
-            ArchiveMember::File(logical) => assert_eq!(logical, "config.toml"),
+            ArchiveMember::File(logical) => assert_eq!(logical, "vault_settings.toml"),
             other => panic!("expected a file, got {other:?}"),
         }
         match classify_archive_member(&member("Notes-sevenzip/notes/docs/hi.txt", false), &layout)
@@ -1523,7 +1526,7 @@ mod tests {
 
         assert!(matches!(
             classify_archive_member(
-                &member("Notes-sevenzip/.upriv-meta/config.toml", false),
+                &member("Notes-sevenzip/.upriv-meta/vault_settings.toml", false),
                 &layout
             )
             .unwrap(),
@@ -1547,8 +1550,8 @@ mod tests {
         ));
         // A vault never holds `.upriv-meta/`: inside the vault folder it is skipped.
         for inside in [
-            "Notes-sevenzip/notes/.upriv-meta/config.toml",
-            "Notes-sevenzip/notes/docs/.upriv-meta/config.toml",
+            "Notes-sevenzip/notes/.upriv-meta/vault_settings.toml",
+            "Notes-sevenzip/notes/docs/.upriv-meta/vault_settings.toml",
         ] {
             assert!(matches!(
                 classify_archive_member(&member(inside, false), &layout).unwrap(),
@@ -1582,7 +1585,7 @@ mod tests {
         let repacked = layout_of(&[
             ("notes", true),
             ("notes/docs/hi.txt", false),
-            (".upriv-meta/config.toml", false),
+            (".upriv-meta/vault_settings.toml", false),
         ])
         .unwrap();
         assert_eq!(
@@ -1590,7 +1593,8 @@ mod tests {
             SevenZipLayout::Package(Package::single_folder("notes"))
         );
         assert!(matches!(
-            classify_archive_member(&member(".upriv-meta/config.toml", false), &repacked).unwrap(),
+            classify_archive_member(&member(".upriv-meta/vault_settings.toml", false), &repacked)
+                .unwrap(),
             ArchiveMember::Settings
         ));
         match classify_archive_member(&member("notes/docs/hi.txt", false), &repacked).unwrap() {
@@ -1640,16 +1644,16 @@ mod tests {
             ArchiveMember::Directory(Some(ref d)) if d == "docs"
         ));
 
-        // Config-only archives or empty archives have no vault content.
+        // An archive with settings alone, or an empty one, has no vault content.
         assert!(layout_of(&[]).is_err());
-        assert!(layout_of(&[(".upriv-meta/config.toml", false)]).is_err());
-        assert!(layout_of(&[("Outer/.upriv-meta/config.toml", false)]).is_err());
+        assert!(layout_of(&[(".upriv-meta/vault_settings.toml", false)]).is_err());
+        assert!(layout_of(&[("Outer/.upriv-meta/vault_settings.toml", false)]).is_err());
     }
 
     #[test]
     fn file_node_is_not_treated_as_a_parent_directory() {
         let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, config("notes"), b"pass-word-ok", FAST_KDF).unwrap();
+        create_vault(&root, settings("notes"), b"pass-word-ok", FAST_KDF).unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs::fs_create_named_file(&root, "notes", "/", "docs").unwrap();
         let err = crate::vault::fs::fs_ensure_folder_path_staged(
@@ -1673,7 +1677,7 @@ mod tests {
         allow_large: false,
     };
 
-    fn config(id: &str) -> VaultConfig {
+    fn settings(id: &str) -> VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -1684,7 +1688,7 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     /// A name and what its file holds.
@@ -1837,7 +1841,7 @@ mode = "encrypted"
             let extras = ImportExtras::default();
             import_archive(
                 root,
-                config(id),
+                settings(id),
                 NEW_PW,
                 FAST_KDF,
                 input,
@@ -2024,7 +2028,7 @@ mode = "encrypted"
         assert_eq!(probe.vault_name.as_deref(), Some("notes"));
         import_logical_seven_zip_path(
             &root,
-            config("from-path"),
+            settings("from-path"),
             NEW_PW,
             FAST_KDF,
             &path,
@@ -2148,7 +2152,7 @@ mode = "encrypted"
     fn a_wrong_password_answers_as_one_whatever_the_archive_holds() {
         let (_tmp, root) = data_folder_with(&[]);
         let files: [TestFile; 3] = [
-            (".upriv-meta/config.toml", CARRIED_SETTINGS),
+            (".upriv-meta/vault_settings.toml", CARRIED_SETTINGS),
             ("notes/a.txt", b"alpha"),
             ("notes/b.txt", b"beta"),
         ];
@@ -2174,7 +2178,7 @@ mode = "encrypted"
                         matches!(
                             import_logical_seven_zip(
                                 &root,
-                                config(&id),
+                                settings(&id),
                                 NEW_PW,
                                 FAST_KDF,
                                 &archive,
@@ -2361,7 +2365,7 @@ mode = "encrypted"
     fn damage_in_what_upriv_keeps_beside_the_vault_costs_no_file() {
         let (_tmp, root) = data_folder_with(&[]);
         let files: [TestFile; 3] = [
-            (".upriv-meta/config.toml", CARRIED_SETTINGS),
+            (".upriv-meta/vault_settings.toml", CARRIED_SETTINGS),
             (".upriv-meta/.upriv-workspace.json", b"{\"kept\":true}"),
             ("notes/a.txt", b"alpha"),
         ];
@@ -2374,7 +2378,7 @@ mode = "encrypted"
             };
             let imported = import_logical_seven_zip(
                 &root,
-                config(id),
+                settings(id),
                 NEW_PW,
                 FAST_KDF,
                 archive,
@@ -2431,7 +2435,7 @@ mode = "encrypted"
             assert!(
                 import_logical_seven_zip(
                     &root,
-                    config(&id),
+                    settings(&id),
                     NEW_PW,
                     FAST_KDF,
                     cut,
@@ -2857,7 +2861,7 @@ mode = "encrypted"
         // Carried settings that cost little are read, even past a cheaper
         // file, and prove the password when they can.
         let carried = [
-            (".upriv-meta/config.toml", 100, Some(0)),
+            (".upriv-meta/vault_settings.toml", 100, Some(0)),
             ("notes/a", 10, Some(1)),
         ];
         let settings = at(0, 0);
@@ -2891,7 +2895,7 @@ mode = "encrypted"
                     SETTINGS_PROBE_CAP,
                     Some(0),
                 ),
-                (".upriv-meta/config.toml", 1, Some(0)),
+                (".upriv-meta/vault_settings.toml", 1, Some(0)),
                 ("notes/a", 10, Some(1)),
             ],
             &[0, 1],
@@ -2940,7 +2944,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         // The settings and `a.txt` in the clear, `b.txt` under the password.
         let archive = mixed_archive(&[
-            (".upriv-meta/config.toml", CARRIED_SETTINGS, false),
+            (".upriv-meta/vault_settings.toml", CARRIED_SETTINGS, false),
             ("notes/a.txt", b"al", false),
             ("notes/b.txt", b"beta beta", true),
         ]);
@@ -3098,7 +3102,7 @@ mode = "encrypted"
             (
                 Some(ImportNote::DataFolder),
                 vec![
-                    "Upriv/.upriv/settings.toml",
+                    "Upriv/.upriv/app_settings.toml",
                     "Upriv/.upriv/vaults/notes/store/header/vault.header",
                 ],
             ),

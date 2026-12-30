@@ -3,12 +3,11 @@
 //! Current surface: `logging`, `time`, `app_version()`, `error`, `device`,
 //! `folder_list` (the
 //! per-device folder lists), `paths` (layout, launch
-//! resolution, initialize), `config` (app `settings.toml` + vault
-//! `config.toml`), `store` (header + index + chunk I/O), `vault` (list /
+//! resolution, initialize), `settings` (app `app_settings.toml` + vault
+//! `vault_settings.toml`), `store` (header + index + chunk I/O), `vault` (list /
 //! create / open / close / fs / backup / delete / import / data folder).
 
 pub mod clipboard;
-pub mod config;
 pub mod device;
 pub mod error;
 mod failure;
@@ -19,6 +18,7 @@ pub mod host_fs;
 pub mod lockfile;
 pub mod logging;
 pub mod mount;
+pub mod settings;
 
 pub mod overwrite;
 pub mod password;
@@ -38,21 +38,21 @@ mod windows_security;
 #[cfg(test)]
 mod test_support;
 
-pub use config::{
-    create_vault_group_with_sort, current_password_settings, delete_vault_group,
-    discover_bootstrap_root, known_vault_ids, load_app_settings, load_app_settings_at,
-    load_vault_config, load_vault_groups, quiet_targets_changed, refuse_config_save_if_busy,
-    remap_grouped_vault_id, reorder_vault_group_vaults, reorder_vault_groups, save_app_settings_at,
-    save_app_settings_session, save_vault_config, save_vault_config_checked, update_vault_group,
-    vault_config_path, vault_groups_path, AppListChanges, AppSectionSettings, AppSettings,
-    ListsSaved, LoadedAppSettings, LoggingSettings, PasswordSettings, UiSettings,
-    UpdateVaultGroupParams, VaultClipboardSection, VaultConfig, VaultGroup, VaultGroupCreate,
-    VaultGroupUpdate, VaultGroupsFile, VaultIdentitySection, VaultListChanges,
-    CONFIG_SAVE_QUIET_TARGETS, VAULT_GROUPS_FILE_NAME,
-};
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{
     DataFolderDeleteRefusal, ImportBlockReason, ImportBlockedItem, Result, UprivError,
+};
+pub use settings::{
+    create_vault_group_with_sort, current_password_settings, delete_vault_group, known_vault_ids,
+    load_app_settings, load_app_settings_at, load_vault_groups, load_vault_settings,
+    quiet_targets_changed, refuse_settings_save_if_busy, remap_grouped_vault_id,
+    reorder_vault_group_vaults, reorder_vault_groups, save_app_settings_at,
+    save_app_settings_session, save_vault_settings, save_vault_settings_checked,
+    update_vault_group, vault_groups_path, vault_settings_path, AppListChanges, AppSettings,
+    ListsSaved, LoadedAppSettings, LoggingSettings, PasswordSettings, UiSettings,
+    UpdateVaultGroupParams, VaultClipboardSection, VaultGroup, VaultGroupCreate, VaultGroupUpdate,
+    VaultGroupsFile, VaultIdentitySection, VaultListChanges, VaultSettings,
+    SETTINGS_SAVE_QUIET_TARGETS, VAULT_GROUPS_FILE_NAME,
 };
 
 pub use trace_cleanup::{hurry_trace_cleanup, wait_for_trace_cleanup};
@@ -62,14 +62,14 @@ pub use password::{
     VAULT_PASSWORD_LENGTH,
 };
 pub use paths::{
-    app_home_dir, data_folder_lost, default_data_folder_anchor, detect_app_distribution,
-    discover_data_folder_upward, display_name_to_vault_id, distribution_str,
-    env_default_data_folder_anchor, explicit_data_folder, init_app_distribution,
-    initialize_data_folder, initialize_data_folder_with_bootstrap, inspect_data_folder_at,
+    app_home_dir, chosen_data_folder, data_folder_lost, default_data_folder_anchor,
+    detect_app_distribution, discover_data_folder_upward, display_name_to_vault_id,
+    distribution_str, env_default_data_folder_anchor, explicit_data_folder, init_app_distribution,
+    initialize_data_folder, initialize_data_folder_with, inspect_data_folder_at,
     is_data_folder_marker, open_or_initialize_data_folder, resolve_data_folder,
     setup_default_data_folder_anchor, suggested_data_folder, validate_data_folder, AppDistribution,
-    DataFolder, DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource, OpenedDataFolder,
-    ResolveDataFolder, ResolveDataFolderOptions, DATA_FOLDER_SETTINGS_REL,
+    DataFolder, DataFolderContent, DataFolderSource, InitialAppSettings, OpenedDataFolder,
+    ResolveDataFolder, ResolveDataFolderOptions, APP_SETTINGS_REL,
 };
 pub use runtime_state::{sweep_stale_mount_leaves, vault_held_elsewhere};
 pub use session::{
@@ -110,22 +110,21 @@ pub use vault::{
     waits_for_data_folder, ArchiveAnswers, AttachAnswer, AttachDecision, BackupDeleteOutcome,
     BackupDeletingEntry, BackupDestination, BackupEntry, BackupListing, BackupNameRoom,
     BackupPreview, BackupScope, BackupSection, BackupSkip, BlobsUpdate, BlockedItems,
-    CarriedSettings, Checks, ChosenItem, CloseState, CloseVaultOutcome, DataFolderApplied,
-    DataFolderApply, DataFolderDeleteOutcome, DataFolderDeleteProbe, DataFolderDetails,
-    DataFolderExport, DataFolderExportInclude, DataFolderReturned, DataFolderSearch,
-    DataFolderStatus, DataFolderView, DeleteMode, EmbeddedVaultSettings, ExportInclude,
-    ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, ImportEnd, ImportExtras,
-    ImportNote, ImportProbe, ImportProbeKind, ImportUnreadable, ImportedInto, ImportedStore,
-    ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups,
-    PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary, PlainFolderClass,
-    PlainHeldFiles, PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver,
-    PlainRecordState, PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport,
-    PlainTotals, PlainUnsend, PlainWipe, PreviewFit, PreviewKind, SavedBackup, SectionDevice,
-    SectionKind, Sizes, StatusList, StorageChangeResult, StorageReset, StoreExportInclude,
-    UnclaimedFile, UnclaimedItem, UnlockedDestination, UnlockedFolderConfirm, UnlockedFolderInfo,
-    VaultDeleteOutcome, VaultDiskUsage, VaultListItem, VaultOpened, VaultPersistence, VaultRebuild,
-    VaultRenameResult, VaultWelcome, BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES,
-    WELCOME_README_LOGICAL_PATH,
+    CarriedSettings, CarriedVaultSettings, Checks, ChosenItem, CloseState, CloseVaultOutcome,
+    DataFolderApplied, DataFolderApply, DataFolderDeleteOutcome, DataFolderDeleteProbe,
+    DataFolderDetails, DataFolderExport, DataFolderExportInclude, DataFolderReturned,
+    DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode, ExportInclude, ExportedFile,
+    FolderDetails, FolderStatus, FsDeleted, FsMoved, ImportEnd, ImportExtras, ImportNote,
+    ImportProbe, ImportProbeKind, ImportUnreadable, ImportedInto, ImportedStore, ImportedVault,
+    KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups, PasswordChangeFinishResult,
+    PasswordChangeResult, PlainCloseSummary, PlainFolderClass, PlainHeldFiles, PlainKeptReason,
+    PlainKeptWarning, PlainLeftover, PlainObserver, PlainRecordState, PlainRecordTarget,
+    PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe, PreviewFit,
+    PreviewKind, SavedBackup, SectionDevice, SectionKind, Sizes, StatusList, StorageChangeResult,
+    StorageReset, StoreExportInclude, UnclaimedFile, UnclaimedItem, UnlockedDestination,
+    UnlockedFolderConfirm, UnlockedFolderInfo, VaultDeleteOutcome, VaultDiskUsage, VaultListItem,
+    VaultOpened, VaultPersistence, VaultRebuild, VaultRenameResult, VaultWelcome,
+    BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH,
 };
 
 /// Application version (from repo-root `VERSION`, set in build.rs).

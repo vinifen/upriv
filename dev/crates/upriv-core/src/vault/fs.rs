@@ -184,7 +184,7 @@ fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
         dropped.extend(layout.dropped());
     }
     let listed = session.index.list_released(dropped);
-    // The vault's Overwriting mode as `config.toml` says now: what the seal
+    // The vault's Overwriting mode as `vault_settings.toml` says now: what the seal
     // does with the index files it replaces, and how its take-out lets blobs
     // go.
     let mode = overwrite_mode(&session.vault_dir);
@@ -2806,7 +2806,7 @@ pub fn fs_unclaimed_put_back(
 }
 
 /// Delete the unclaimed blobs `names` for good, by the vault's Overwriting
-/// mode as `config.toml` says now ([`super::release::delete_unclaimed`]), as
+/// mode as `vault_settings.toml` says now ([`super::release::delete_unclaimed`]), as
 /// the job `job_id` when the file manager names one ([`as_file_delete`]).
 pub fn fs_unclaimed_delete(
     root: &DataFolder,
@@ -2971,7 +2971,7 @@ mod tests {
         }
     }
 
-    fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> crate::settings::VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -2982,7 +2982,7 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     #[test]
@@ -2990,7 +2990,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -3033,7 +3033,7 @@ mode = "encrypted"
         let workspace = "{\"format_version\":1,\"open_tabs\":[\"/README.md\"]}\n";
         crate::vault::create::create_vault_with_welcome(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             Some(crate::vault::VaultWelcome { readme, workspace }),
@@ -3070,7 +3070,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -3086,7 +3086,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -3130,7 +3130,7 @@ mode = "encrypted"
         let readme = "x".repeat(crate::vault::WELCOME_FILE_MAX_BYTES + 1);
         let err = crate::vault::create::create_vault_with_welcome(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             Some(crate::vault::VaultWelcome {
@@ -3149,7 +3149,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -3535,7 +3535,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -3566,7 +3566,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -3616,7 +3616,7 @@ mode = "encrypted"
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4329,8 +4329,8 @@ mode = "encrypted"
                 for _ in 0..2 {
                     // Its close writes no backup, which the report would not time.
                     let (_tmp, root) = data_folder_with(&[]);
-                    let config = crate::test_support::quiet_config("notes", "Notes");
-                    create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+                    let settings = crate::test_support::quiet_settings("notes", "Notes");
+                    create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
                     open_vault(&root, "notes", b"pass-word-ok").unwrap();
                     let started = Instant::now();
                     ingest_planned(&root, "notes", &planned, workers, &Job::untracked()).unwrap();
@@ -4380,7 +4380,7 @@ mode = "encrypted"
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4852,7 +4852,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4891,7 +4891,7 @@ mode = "encrypted"
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -4981,7 +4981,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -5029,7 +5029,7 @@ mode = "encrypted"
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -5596,7 +5596,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -5651,7 +5651,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -5706,7 +5706,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )

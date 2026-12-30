@@ -4,7 +4,7 @@ import { parseSwitch, switchMessage, type FolderSwitch } from "../folder-lists";
 import { parseFolderClass, type PlainFolderClass } from "../vault-plain";
 
 /**
- * The open found the sealed storage value and its copy in `config.toml`
+ * The open found the sealed storage value and its copy in `vault_settings.toml`
  * disagreeing: the vault opened encrypted with no unlocked folder, and both
  * values went back to the default. `unsaved` when a write failed, so the
  * next unlock writes it.

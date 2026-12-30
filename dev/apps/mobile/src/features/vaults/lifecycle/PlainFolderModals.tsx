@@ -63,7 +63,7 @@ export function PlainPlaceModal({
   onClose,
   onContinue,
 }: PlainPlaceModalProps) {
-  const settingsTooNew = holdsTooNew(useTooNew(), "settings");
+  const settingsTooNew = holdsTooNew(useTooNew(), "app_settings");
   const appChoices = editable && !settingsTooNew;
   const { t, locale } = useTranslation();
   const { typography, colors } = useTheme();

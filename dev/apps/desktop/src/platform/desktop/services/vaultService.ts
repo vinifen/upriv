@@ -1,8 +1,8 @@
 import { createLiveVaultService, type CreateVaultInput } from "@upriv/shared";
 import {
   rpcVaultClosePhase,
-  rpcVaultConfigGet,
-  rpcVaultConfigSave,
+  rpcVaultSettingsGet,
+  rpcVaultSettingsSave,
   rpcVaultCreate,
   rpcVaultDelete,
   rpcVaultExportCapabilities,
@@ -24,7 +24,7 @@ import { desktopTooNewStore } from "./tooNewStore";
 /** The ids the last `vault_list` answer named as taken. */
 let lastTakenIds: readonly string[] = [];
 
-/** Desktop → daemon vault list / create / import / import into / config / rename / delete / export. */
+/** Desktop → daemon vault list / create / import / import into / settings / rename / delete / export. */
 export const desktopVaultService = createLiveVaultService({
   listVaults: async () => {
     const { vaults, fileNotices, tooNew, takenIds } = await rpcVaultList();
@@ -40,9 +40,9 @@ export const desktopVaultService = createLiveVaultService({
   },
   takenIds: () => lastTakenIds,
   createVault: (input: CreateVaultInput, job) => rpcVaultCreate(input, job),
-  getSettings: (vaultId) => rpcVaultConfigGet(vaultId),
+  getSettings: (vaultId) => rpcVaultSettingsGet(vaultId),
   diskUsage: (vaultId) => rpcVaultDiskUsage(vaultId),
-  saveSettings: (vaultId, config, lists) => rpcVaultConfigSave(vaultId, config, lists),
+  saveSettings: (vaultId, settings, lists) => rpcVaultSettingsSave(vaultId, settings, lists),
   rename: (vaultId, displayName) => rpcVaultRename(vaultId, displayName),
   deleteVault: (vaultId, input) => rpcVaultDelete(vaultId, input),
   exportVaultToFolder: (vaultId, request, destDir, job) =>

@@ -2,7 +2,7 @@
 //! folders.
 //!
 //! A folder named `.upriv`, or a link to one, is a data folder whatever it
-//! holds: a missing or quarantined `settings.toml` is written
+//! holds: a missing or quarantined `app_settings.toml` is written
 //! again with its defaults when the data folder comes into use. An entry
 //! named `.upriv` that is not a folder is not Upriv's: it is never touched,
 //! and no data folder is made beside it.
@@ -12,19 +12,16 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::config::{serialize_settings_toml_str, AppSettings};
 use crate::error::{Result, UprivError};
-use crate::paths::{DataFolder, DATA_FOLDER_README, DATA_FOLDER_SETTINGS_REL};
+use crate::paths::{DataFolder, APP_SETTINGS_REL, DATA_FOLDER_README};
+use crate::settings::{serialize_app_settings_toml, AppSettings};
 
-/// Preferences a new data folder's `settings.toml` starts with. Applied only
-/// when a data folder is made, or its missing settings are written again;
-/// never to a data folder whose settings read.
-///
-/// Today only carries `locale`. Extend this bag with future pre-root UI prefs
-/// (theme selector on Gate, high-contrast, etc.) without renaming the setup
-/// APIs: the wire and API shape stay the same.
+/// What the person chose before there was a data folder, which its
+/// `app_settings.toml` starts with. Applied only when a data folder is made, or
+/// its missing settings are written again; never to a data folder whose
+/// settings read.
 #[derive(Debug, Clone, Default)]
-pub struct DataFolderBootstrapPrefs {
+pub struct InitialAppSettings {
     /// UI locale (`en` | `pt-BR` | `es`). `None` / empty / whitespace-only →
     /// keep the built-in `"en"` default.
     pub locale: Option<String>,
@@ -117,9 +114,7 @@ pub fn validate_data_folder(dir: impl AsRef<Path>) -> Result<()> {
     let dir = dir.as_ref();
     match content_of(dir)? {
         DataFolderContent::Valid => Ok(()),
-        _ => Err(UprivError::DataFolderNotFound(
-            dir.join(DATA_FOLDER_SETTINGS_REL),
-        )),
+        _ => Err(UprivError::DataFolderNotFound(dir.join(APP_SETTINGS_REL))),
     }
 }
 
@@ -141,7 +136,7 @@ fn ensure_standard_dirs(dir: &Path) -> Result<()> {
 
 /// Take back the data folder that [`open_or_initialize_data_folder`] made in
 /// `dir` when the work that made it then fails: its empty folders, its
-/// `settings.toml`, its ID file, then `.upriv`, and the README beside it while it holds
+/// `app_settings.toml`, its ID file, then `.upriv`, and the README beside it while it holds
 /// Upriv's text. A folder that holds anything else stays, and so does
 /// everything above it.
 pub(crate) fn take_back_new_data_folder(dir: &Path) {
@@ -154,7 +149,7 @@ pub(crate) fn take_back_new_data_folder(dir: &Path) {
     }
     let id = crate::folder_list::IdFile::DataFolder.name();
     let _ = crate::host_fs::remove_file(dir.join(".upriv").join(id));
-    let _ = crate::host_fs::remove_file(dir.join(DATA_FOLDER_SETTINGS_REL));
+    let _ = crate::host_fs::remove_file(dir.join(APP_SETTINGS_REL));
     if crate::host_fs::remove_dir(dir.join(".upriv")).is_err() {
         return;
     }
@@ -170,21 +165,21 @@ pub struct OpenedDataFolder {
 }
 
 /// Open the data folder in `dir`, or make one there when it holds no
-/// `.upriv`. A data folder whose `settings.toml` is missing or quarantined
-/// gets its defaults, from `prefs`; one whose settings read is not written.
+/// `.upriv`. A data folder whose `app_settings.toml` is missing or quarantined
+/// gets its defaults, from `initial`; one whose settings read is not written.
 /// A folder marked with `.upriv/deleting.json` is
 /// [`UprivError::DataFolderDeleting`], and an entry named `.upriv` that is not
 /// a folder is [`UprivError::DataFolderUnrecognized`]; neither writes anything.
 pub fn open_or_initialize_data_folder(
     dir: impl AsRef<Path>,
-    prefs: Option<&DataFolderBootstrapPrefs>,
+    initial: Option<&InitialAppSettings>,
 ) -> Result<OpenedDataFolder> {
     let dir = dir.as_ref();
     match content_of(dir)? {
         DataFolderContent::Valid => {
             ensure_standard_dirs(dir)?;
             let root = DataFolder::discover(dir)?;
-            crate::config::write_missing_settings(root.root(), prefs)?;
+            crate::settings::write_missing_app_settings(root.root(), initial)?;
             Ok(OpenedDataFolder {
                 root,
                 created: false,
@@ -192,7 +187,7 @@ pub fn open_or_initialize_data_folder(
         }
         DataFolderContent::Deleting => Err(UprivError::DataFolderDeleting(dir.join(".upriv"))),
         DataFolderContent::Empty => Ok(OpenedDataFolder {
-            root: initialize_data_folder_with_bootstrap(dir, prefs)?,
+            root: initialize_data_folder_with(dir, initial)?,
             created: true,
         }),
         DataFolderContent::Unrecognized => {
@@ -207,19 +202,19 @@ pub fn open_or_initialize_data_folder(
 /// Create the standard Upriv layout in `dir` and return the opened
 /// [`DataFolder`], with the built-in `"en"` locale.
 pub fn initialize_data_folder(dir: impl AsRef<Path>) -> Result<DataFolder> {
-    initialize_data_folder_with_bootstrap(dir, None)
+    initialize_data_folder_with(dir, None)
 }
 
 /// Create the standard Upriv layout in `dir` and return the opened
-/// [`DataFolder`]. A `settings.toml` that is not there yet is written from
-/// `prefs`; one already there is not touched. A `.upriv` this call makes gets
+/// [`DataFolder`]. An `app_settings.toml` that is not there yet is written from
+/// `initial`; one already there is not touched. A `.upriv` this call makes gets
 /// the README beside it ([`DATA_FOLDER_README`]). A marked
 /// folder is [`UprivError::DataFolderDeleting`] and an entry named `.upriv`
 /// that is not a folder is [`UprivError::DataFolderUnrecognized`], before
 /// anything is written.
-pub fn initialize_data_folder_with_bootstrap(
+pub fn initialize_data_folder_with(
     dir: impl AsRef<Path>,
-    prefs: Option<&DataFolderBootstrapPrefs>,
+    initial: Option<&InitialAppSettings>,
 ) -> Result<DataFolder> {
     let dir = dir.as_ref();
     let made = match content_of(dir)? {
@@ -239,9 +234,9 @@ pub fn initialize_data_folder_with_bootstrap(
         DATA_FOLDER_README.write_in(dir);
     }
 
-    let settings_path = dir.join(DATA_FOLDER_SETTINGS_REL);
+    let settings_path = dir.join(APP_SETTINGS_REL);
     if !settings_path.host_is_file() {
-        let text = serialize_settings_toml_str(&AppSettings::seeded(prefs))?;
+        let text = serialize_app_settings_toml(&AppSettings::seeded(initial))?;
         crate::paths::write_bytes_atomic(&settings_path, text.as_bytes())?;
     }
 
@@ -256,17 +251,17 @@ mod tests {
     use crate::paths::{is_data_folder_marker, DataFolder, README_NAME};
 
     fn settings_text(dir: &Path) -> String {
-        crate::host_fs::read_to_string(dir.join(DATA_FOLDER_SETTINGS_REL)).unwrap()
+        crate::host_fs::read_to_string(dir.join(APP_SETTINGS_REL)).unwrap()
     }
 
     fn write_settings(dir: &Path, text: &str) {
-        let path = dir.join(DATA_FOLDER_SETTINGS_REL);
+        let path = dir.join(APP_SETTINGS_REL);
         crate::host_fs::create_dir_all(path.parent().unwrap()).unwrap();
         crate::host_fs::write(&path, text).unwrap();
     }
 
-    fn bootstrap_locale(locale: &str) -> DataFolderBootstrapPrefs {
-        DataFolderBootstrapPrefs {
+    fn initial_locale(locale: &str) -> InitialAppSettings {
+        InitialAppSettings {
             locale: Some(locale.to_string()),
         }
     }
@@ -282,7 +277,7 @@ mod tests {
         let settings = settings_text(root.root());
         assert!(
             settings.contains("[unlocked_folders]\nwhen_encrypted = false"),
-            "initial settings.toml must show the encrypted vaults switch, got:\n{settings}"
+            "initial app_settings.toml must show the encrypted vaults switch, got:\n{settings}"
         );
     }
 
@@ -326,7 +321,7 @@ mod tests {
         crate::host_fs::create_dir_all(&vault).unwrap();
         take_back_new_data_folder(dir.path());
         assert!(vault.host_is_dir());
-        assert!(dir.path().join(DATA_FOLDER_SETTINGS_REL).host_is_file());
+        assert!(dir.path().join(APP_SETTINGS_REL).host_is_file());
     }
 
     #[cfg(unix)]
@@ -357,16 +352,16 @@ mod tests {
         write_settings(dir.path(), &kept);
 
         let opened =
-            open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("pt-BR"))).unwrap();
+            open_or_initialize_data_folder(dir.path(), Some(&initial_locale("pt-BR"))).unwrap();
         assert!(!opened.created);
         assert_eq!(settings_text(dir.path()), kept);
     }
 
     #[test]
-    fn a_folder_with_no_upriv_gets_one_seeded_from_the_prefs() {
+    fn a_folder_with_no_upriv_gets_one_that_starts_with_the_initial_settings() {
         let dir = tempfile::tempdir().unwrap();
         let opened =
-            open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("pt-BR"))).unwrap();
+            open_or_initialize_data_folder(dir.path(), Some(&initial_locale("pt-BR"))).unwrap();
         assert!(opened.created);
         assert!(is_data_folder_marker(opened.root.root()));
         assert!(settings_text(dir.path()).contains("locale = \"pt-BR\""));
@@ -390,7 +385,7 @@ mod tests {
                 None => crate::host_fs::create_dir_all(dir.path().join(".upriv")).unwrap(),
             }
             let opened =
-                open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("es"))).unwrap();
+                open_or_initialize_data_folder(dir.path(), Some(&initial_locale("es"))).unwrap();
             assert!(!opened.created);
             assert!(settings_text(dir.path()).contains("locale = \"es\""));
             assert!(dir.path().join(".upriv/vaults").host_is_dir());
@@ -403,7 +398,7 @@ mod tests {
         crate::host_fs::create_dir_all(dir.path().join(".upriv/vaults/kept")).unwrap();
         write_settings(dir.path(), "[ui\nlocale = broken\n");
 
-        open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("es"))).unwrap();
+        open_or_initialize_data_folder(dir.path(), Some(&initial_locale("es"))).unwrap();
         assert!(settings_text(dir.path()).contains("locale = \"es\""));
         assert!(
             dir.path().join(".upriv/vaults/kept").host_is_dir(),
@@ -413,7 +408,7 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with("settings.toml.corrupt."))
+            .filter(|name| name.starts_with("app_settings.toml.corrupt."))
             .collect();
         assert_eq!(aside.len(), 1, "{aside:?}");
         assert_eq!(
@@ -467,37 +462,37 @@ mod tests {
     }
 
     #[test]
-    fn initialize_with_bootstrap_writes_ui_locale() {
+    fn a_new_data_folder_takes_the_initial_locale() {
         let dir = tempfile::tempdir().unwrap();
-        let prefs = bootstrap_locale("pt-BR");
-        let root = initialize_data_folder_with_bootstrap(dir.path(), Some(&prefs)).unwrap();
+        let initial = initial_locale("pt-BR");
+        let root = initialize_data_folder_with(dir.path(), Some(&initial)).unwrap();
         let raw = settings_text(root.root());
         assert!(
             raw.contains("locale = \"pt-BR\""),
-            "expected initial settings.toml to carry pt-BR, got:\n{raw}"
+            "expected initial app_settings.toml to carry pt-BR, got:\n{raw}"
         );
         assert!(!raw.contains("locale = \"en\""));
     }
 
     #[test]
-    fn initialize_with_bootstrap_defaults_to_en_when_missing() {
-        for prefs in [
+    fn a_new_data_folder_with_no_initial_locale_is_in_english() {
+        for initial in [
             None,
-            Some(bootstrap_locale("   ")),
-            Some(DataFolderBootstrapPrefs::default()),
+            Some(initial_locale("   ")),
+            Some(InitialAppSettings::default()),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let root = initialize_data_folder_with_bootstrap(dir.path(), prefs.as_ref()).unwrap();
+            let root = initialize_data_folder_with(dir.path(), initial.as_ref()).unwrap();
             assert!(settings_text(root.root()).contains("locale = \"en\""));
         }
     }
 
     #[test]
-    fn initialize_with_bootstrap_serializes_escaped_locale() {
+    fn an_initial_locale_is_escaped() {
         let dir = tempfile::tempdir().unwrap();
-        let prefs = bootstrap_locale("en\"; rogue = \"x");
-        initialize_data_folder_with_bootstrap(dir.path(), Some(&prefs)).unwrap();
-        let loaded = crate::config::load_app_settings_at(dir.path()).unwrap();
+        let initial = initial_locale("en\"; rogue = \"x");
+        initialize_data_folder_with(dir.path(), Some(&initial)).unwrap();
+        let loaded = crate::settings::load_app_settings_at(dir.path()).unwrap();
         assert_eq!(loaded.settings.ui.locale, "en\"; rogue = \"x");
     }
 

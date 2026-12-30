@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
-  appConfigEditAllowed,
+  appEditAllowed,
   canRunIdleAutoClose,
   idleWarningText,
   insufficientRamText,
@@ -92,7 +92,7 @@ import {
   useVaultSecurityService,
   useVaultService,
 } from "@/platform/services";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import type { VaultListLifecycleModals } from "@/features/vaults/list";
 import {
   fileManagerDismissIntent,
@@ -102,8 +102,8 @@ import {
 import type { I18nKey, I18nParams } from "@/i18n/types";
 import {
   rpcFuseInstall,
-  rpcVaultConfigGet,
-  rpcVaultConfigSave,
+  rpcVaultSettingsGet,
+  rpcVaultSettingsSave,
   rpcVaultPlainHeldAnswer,
   rpcVaultUnlockedDestination,
   rpcVaultPlainStatus,
@@ -341,9 +341,9 @@ export function useVaultLifecycleActions({
     setPlaceVaultUnlocked(null);
     if (!placeVaultId) return;
     let cancelled = false;
-    void rpcVaultConfigGet(placeVaultId).then(
-      (config) => {
-        if (!cancelled) setPlaceVaultUnlocked(config.unlocked_folder.devices);
+    void rpcVaultSettingsGet(placeVaultId).then(
+      (vaultSettings) => {
+        if (!cancelled) setPlaceVaultUnlocked(vaultSettings.unlocked_folder.devices);
       },
       () => {
         // Unread, the folder is checked without the vault's rows; Continue
@@ -637,11 +637,11 @@ export function useVaultLifecycleActions({
         uncleanClose: false,
         ...touchVaultLastAccessed(t("vault.last_accessed.just_now")),
       });
-      if (settings.app.last_opened_vault !== vaultId) {
-        void patchSettings({ app: { last_opened_vault: vaultId } });
+      if (settings.ui.last_opened_vault !== vaultId) {
+        void patchSettings({ ui: { last_opened_vault: vaultId } });
       }
     },
-    [closingHold, patchSettings, setVaultRuntimeState, settings.app.last_opened_vault, t],
+    [closingHold, patchSettings, setVaultRuntimeState, settings.ui.last_opened_vault, t],
   );
 
   const revealClosed = useCallback(
@@ -1783,7 +1783,7 @@ export function useVaultLifecycleActions({
       const vaultId = placeVaultId;
       setPlaceSubmitting(true);
       try {
-        const vaultSettings = await rpcVaultConfigGet(vaultId);
+        const vaultSettings = await rpcVaultSettingsGet(vaultId);
         const appSettings = getSettingsSnapshot();
         const place = plainPlaceChanges({
           choice,
@@ -1797,7 +1797,7 @@ export function useVaultLifecycleActions({
             lists: { ...NO_APP_LIST_CHANGES, unlockedFolders: place.changes },
           });
         } else {
-          await rpcVaultConfigSave(vaultId, vaultSettings, {
+          await rpcVaultSettingsSave(vaultId, vaultSettings, {
             ...NO_VAULT_LIST_CHANGES,
             unlockedFolder: place.changes,
           });
@@ -1901,7 +1901,7 @@ export function useVaultLifecycleActions({
     recoveryLeftover,
     placeOpen: placeVaultId !== null,
     placeVaultName: placeVault?.displayName ?? "",
-    placeAppChoices: appConfigEditAllowed("unlocked_folders", vaults, pipelineListStatus),
+    placeAppChoices: appEditAllowed("unlocked_folders", vaults, pipelineListStatus),
     placeAppUnlocked: settings.unlocked_folders.devices,
     placeVaultUnlocked,
     placeSubmitting,

@@ -107,7 +107,7 @@ fn record_of<'a>(
 
 /// Delete the backups `keys` of the closed vault `vault_id`, as the job
 /// `job_id`, by the steps of the module documentation. The zips whose delete
-/// starts now go by the vault's Overwriting mode as its `config.toml` says
+/// starts now go by the vault's Overwriting mode as its `vault_settings.toml` says
 /// now (the default when it does not read); a Continue goes on with the mode
 /// it began with. `now` is Delete now from the start.
 pub fn delete_backups(
@@ -370,7 +370,7 @@ mod tests {
     use crate::session::{stop_job, PreparingGuard};
     use crate::test_support::FAST_KDF;
     use crate::test_support::{
-        backup_rows, data_folder_with, exact_tempdir, quiet_config, test_job_id,
+        backup_rows, data_folder_with, exact_tempdir, quiet_settings, test_job_id,
     };
     use crate::vault::backup::{
         backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
@@ -462,13 +462,13 @@ mod tests {
     fn notes(rows: &[&Path]) -> (tempfile::TempDir, DataFolder) {
         crate::vault::wipe::overwrite_with_zeros();
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = quiet_config("notes", "Notes");
-        config.backup.enabled = true;
-        config.backup.keep_last = 10;
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.backup.enabled = true;
+        settings.backup.keep_last = 10;
         if !rows.is_empty() {
-            backup_rows(&mut config, rows);
+            backup_rows(&mut settings, rows);
         }
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
         (tmp, root)
     }
 
@@ -498,9 +498,9 @@ mod tests {
     /// `notes` lets go of data in `mode` from now on.
     fn set_mode(root: &DataFolder, mode: DeleteMode) {
         let dir = root.vault_dir("notes").unwrap();
-        let mut config = crate::config::load_vault_config(&dir).unwrap();
-        config.security.overwrite = mode;
-        crate::config::save_vault_config(&dir, &config).unwrap();
+        let mut settings = crate::settings::load_vault_settings(&dir).unwrap();
+        settings.security.overwrite = mode;
+        crate::settings::save_vault_settings(&dir, &settings).unwrap();
     }
 
     /// `bytes`, the bytes of the zip at `zip` before its delete, as a delete
@@ -1023,12 +1023,12 @@ mod tests {
     /// A backup of `notes` in its data folder, whatever its list selects.
     fn save_in_data_folder(root: &DataFolder) -> WrittenBackup {
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
-        let rows = std::mem::take(&mut config.backup.devices);
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
+        let rows = std::mem::take(&mut settings.backup.devices);
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let written = backup(root);
-        config.backup.devices = rows;
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        settings.backup.devices = rows;
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         written
     }
 }

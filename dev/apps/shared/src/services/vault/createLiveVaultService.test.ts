@@ -43,9 +43,9 @@ describe("createLiveVaultService", () => {
       saveSettings,
     });
     expect(service.canPersistSettings).toBe(true);
-    const config = { vault: { id: "notes" } } as never;
-    await service.registerSettings("notes", config);
-    expect(saveSettings).toHaveBeenCalledWith("notes", config, undefined);
+    const settings = { vault: { id: "notes" } } as never;
+    await service.registerSettings("notes", settings);
+    expect(saveSettings).toHaveBeenCalledWith("notes", settings, undefined);
   });
 
   it("forwards rename when wired", async () => {
@@ -170,25 +170,25 @@ describe("createLiveVaultService", () => {
     ).rejects.toMatchObject({ code: "not_implemented" });
   });
 
-  it("keeps the last read so preferences can open without waiting", async () => {
+  it("keeps the last read so vault settings open without waiting", async () => {
     forgetVaultSettings("notes");
-    const config = { vault: { id: "notes", display_name: "Notes" } } as never;
+    const settings = { vault: { id: "notes", display_name: "Notes" } } as never;
     const saveSettings = vi.fn(async () => ({ unchangedVaults: [], keptFolders: [] }));
     const deleteVault = vi.fn(async () => ({ outside: "none" as const, folder: null }));
     const service = createLiveVaultService({
       listVaults: vi.fn(async () => []),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(),
-      getSettings: vi.fn(async () => config),
+      getSettings: vi.fn(async () => settings),
       saveSettings,
       deleteVault,
     });
     expect(peekVaultSettings("notes")).toBeUndefined();
     await service.getSettings("notes");
-    expect(peekVaultSettings("notes")).toEqual(config);
-    expect(peekVaultSettings("notes")).not.toBe(config);
-    await service.registerSettings("notes", config);
-    expect(peekVaultSettings("notes")).toEqual(config);
+    expect(peekVaultSettings("notes")).toEqual(settings);
+    expect(peekVaultSettings("notes")).not.toBe(settings);
+    await service.registerSettings("notes", settings);
+    expect(peekVaultSettings("notes")).toEqual(settings);
     await service.deleteVault("notes", {
       mode: "keys",
       outsideBackups: false,
@@ -199,11 +199,11 @@ describe("createLiveVaultService", () => {
   });
 
   it("forgets the settings of a data folder that was left", async () => {
-    const config = { vault: { id: "notes", display_name: "Notes" } } as never;
+    const settings = { vault: { id: "notes", display_name: "Notes" } } as never;
     keepVaultSettingsOf("first");
-    rememberVaultSettings("notes", config);
+    rememberVaultSettings("notes", settings);
     keepVaultSettingsOf("first");
-    expect(peekVaultSettings("notes")).toEqual(config);
+    expect(peekVaultSettings("notes")).toEqual(settings);
     keepVaultSettingsOf("second");
     expect(peekVaultSettings("notes")).toBeUndefined();
   });

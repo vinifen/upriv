@@ -13,7 +13,7 @@ import {
   RpcError,
   isRpcError,
   normalizeAppSettings,
-  normalizeVaultSettingsConfig,
+  normalizeVaultSettings,
   parseAppLogFile,
   parseAttachAnswer,
   parseBackupDestinations,
@@ -104,7 +104,7 @@ import {
   type AllowlistedUiLogEvent,
   type AppLogFile,
   type AppListChanges,
-  type AppSettingsConfig,
+  type AppSettings,
   type AppSettingsLoadResult,
   type CreateVaultInput,
   type CreatedVault,
@@ -140,11 +140,11 @@ import {
   type VaultListItem,
   type VaultListChanges,
   type VaultRebuildResult,
-  type DataFolderBootstrapPrefs,
+  type InitialAppSettings,
   type DataFolderExportInclude,
   type DataFolderResolveResult,
   type VaultRenameResult,
-  type VaultSettingsConfig,
+  type VaultSettings,
   type MovedPath,
   type PlainRecordForget,
   type PreviewKind,
@@ -292,7 +292,7 @@ export async function rpcAppSettingsGet(): Promise<AppSettingsLoadResult> {
   }
   const record = raw as Record<string, unknown>;
   return {
-    settings: normalizeAppSettings(record.settings as AppSettingsConfig),
+    settings: normalizeAppSettings(record.settings as AppSettings),
     rootPath: typeof record.rootPath === "string" ? record.rootPath : null,
     onDisk: record.onDisk === true,
     deviceRegistry: parseDeviceRegistry(record.devices),
@@ -302,7 +302,7 @@ export async function rpcAppSettingsGet(): Promise<AppSettingsLoadResult> {
 
 /** Save the app settings; `lists` carries what changed in the app's folder lists. */
 export async function rpcAppSettingsSave(
-  settings: AppSettingsConfig,
+  settings: AppSettings,
   lists: AppListChanges = NO_APP_LIST_CHANGES,
 ): Promise<ListsSaved & { wrote: boolean }> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.APP_SETTINGS_SAVE, { settings, lists });
@@ -317,13 +317,13 @@ export async function rpcAppSettingsSave(
 }
 
 export async function rpcDataFolderResolve(options: {
-  bootstrap: DataFolderBootstrapPrefs;
+  initialSettings: InitialAppSettings;
   explicitPath?: string | null;
   binaryDir?: string | null;
 }): Promise<DataFolderResolveResult> {
   return parseDataFolderResolve(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RESOLVE, {
-      bootstrap: options.bootstrap,
+      initialSettings: options.initialSettings,
       explicitPath: options.explicitPath ?? null,
       binaryDir: options.binaryDir ?? null,
     }),
@@ -355,7 +355,7 @@ export async function rpcDataFolderApply(
   return parseDataFolderApplied(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_APPLY, {
       changes: request.changes,
-      bootstrap: request.bootstrap,
+      initialSettings: request.initialSettings,
       ...(request.open === undefined ? {} : { open: request.open }),
     }),
   );
@@ -873,26 +873,26 @@ export async function rpcVaultDiskUsage(id: string): Promise<VaultDiskUsage> {
   return usage;
 }
 
-export async function rpcVaultConfigGet(id: string): Promise<VaultSettingsConfig> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_CONFIG_GET, { id });
+export async function rpcVaultSettingsGet(id: string): Promise<VaultSettings> {
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_SETTINGS_GET, { id });
   if (typeof raw !== "object" || raw === null) {
-    throw new RpcError(BRIDGE.INVALID_RESPONSE, "vault_config_get: expected object", raw);
+    throw new RpcError(BRIDGE.INVALID_RESPONSE, "vault_settings_get: expected object", raw);
   }
   const settings = (raw as { settings?: unknown }).settings;
   if (typeof settings !== "object" || settings === null) {
-    throw new RpcError(BRIDGE.INVALID_RESPONSE, "vault_config_get: expected settings", raw);
+    throw new RpcError(BRIDGE.INVALID_RESPONSE, "vault_settings_get: expected settings", raw);
   }
-  return normalizeVaultSettingsConfig(settings as VaultSettingsConfig);
+  return normalizeVaultSettings(settings as VaultSettings);
 }
 
 /** Save a vault's settings; `lists` carries what changed in its folder lists. */
-export async function rpcVaultConfigSave(
+export async function rpcVaultSettingsSave(
   id: string,
-  settings: VaultSettingsConfig,
+  settings: VaultSettings,
   lists: VaultListChanges = NO_VAULT_LIST_CHANGES,
 ): Promise<ListsSaved> {
   return parseListsSaved(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_CONFIG_SAVE, { id, settings, lists }),
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_SETTINGS_SAVE, { id, settings, lists }),
   );
 }
 

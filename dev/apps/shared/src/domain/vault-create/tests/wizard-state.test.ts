@@ -13,7 +13,7 @@ import {
   type CreateVaultWizardAction,
   type CreateVaultWizardContext,
   type CreateVaultWizardState,
-  type EmbeddedVaultSettings,
+  type CarriedVaultSettings,
   type ImportClassification,
 } from "..";
 import type { ErrorMessage } from "../../vault/errors/insufficientRam";
@@ -306,7 +306,7 @@ describe("createVaultWizardReducer / weakness notice in the footer", () => {
 });
 
 describe("createVaultWizardReducer / settings a file carries", () => {
-  const embedded = (): EmbeddedVaultSettings => {
+  const carried = (): CarriedVaultSettings => {
     const settings = vaultSettingsFixture();
     return {
       settings: {
@@ -328,7 +328,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   const pickedZip = (overrides: Partial<CreateVaultDraft> = {}) =>
     picked({ importFileName: "Notes.zip", importFilePath: "/tmp/Notes.zip", ...overrides });
   const withSettings = (draft = picked()) =>
-    reduce(openedAt("password", draft), passed({ embedded: embedded() }));
+    reduce(openedAt("password", draft), passed({ carried: carried() }));
 
   it("fills the draft and says the file carries settings, leaving the name", () => {
     const { draft } = withSettings();
@@ -370,7 +370,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   it("takes the settings out when the switch goes off and back in when it goes on", () => {
     const filled = reduce(
       openedAt("password", picked()),
-      passed({ embedded: embedded(), vaultName: "Carried" }),
+      passed({ carried: carried(), vaultName: "Carried" }),
     );
     const off = reduce(filled, { type: "draftPatched", patch: { importKeepSettings: false } });
     // The name is the file's vault folder, not one of the settings.
@@ -408,7 +408,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
       type: "draftPatched",
       patch: { order: 99 },
     });
-    const tested = reduce(edited, passed({ embedded: embedded() }));
+    const tested = reduce(edited, passed({ carried: carried() }));
     expect(tested.draft).toEqual(edited.draft);
   });
 
@@ -463,7 +463,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   it("takes what core found into the baseline, so reading it is not an edit", () => {
     const state = reduce(
       openedAt("source", pickedZip()),
-      classified({ carriesWorkspace: true, embedded: embedded() }),
+      classified({ carriesWorkspace: true, carried: carried() }),
     );
     expect(state.draft).toMatchObject({
       importLayout: "files",
@@ -519,7 +519,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   it("puts the vault's settings in only while the vault is copied", () => {
     const found = reduce(
       openedAt("source", pickedZip()),
-      classified({ layout: "store", otherItems: 1, embedded: embedded() }),
+      classified({ layout: "store", otherItems: 1, carried: carried() }),
     );
     expect(found.draft.order).toBe(7);
     const asFiles = reduce(found, { type: "draftPatched", patch: { importVaultOnly: false } });

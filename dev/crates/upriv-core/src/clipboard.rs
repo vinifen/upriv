@@ -34,11 +34,11 @@ use rand::RngCore;
 use sha2::Sha256;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::config::{load_vault_config, VaultClipboardSection};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::with_open_session;
+use crate::settings::{load_vault_settings, VaultClipboardSection};
 
 /// Default time before a password copy is cleared from the clipboard (120 s).
 pub const PASSWORD_CLEAR_SECONDS_DEFAULT: u32 = 120;
@@ -275,9 +275,10 @@ impl Drop for ClipHold {
     }
 }
 
-fn ttl_from_config(cfg: &VaultClipboardSection) -> Option<Duration> {
-    if cfg.enabled {
-        let minutes = crate::config::vault_config::clamp_clipboard_clear_minutes(cfg.clear_minutes);
+fn ttl_from_settings(settings: &VaultClipboardSection) -> Option<Duration> {
+    if settings.enabled {
+        let minutes =
+            crate::settings::vault_settings::clamp_clipboard_clear_minutes(settings.clear_minutes);
         Some(Duration::from_secs(u64::from(minutes) * 60))
     } else {
         None
@@ -568,10 +569,10 @@ fn clear_mark_bounded(
 pub fn write_for_vault(root: &DataFolder, vault_id: &str, text: &str) -> Result<()> {
     let vault_dir = root.vault_dir(vault_id)?;
     with_open_session(&vault_dir, |session| {
-        let cfg = load_vault_config(&vault_dir)
-            .map(|config| config.clipboard)
+        let settings = load_vault_settings(&vault_dir)
+            .map(|settings| settings.clipboard)
             .unwrap_or_default();
-        let ttl = ttl_from_config(&cfg);
+        let ttl = ttl_from_settings(&settings);
         let _write_guard = WRITE_GATE.lock().unwrap_or_else(PoisonError::into_inner);
         let mark = write_marked_with_bridge(text)?;
         record_tracked(
@@ -621,7 +622,7 @@ pub(crate) fn reconfigure_password_timer(clear_seconds: u32) {
 
 /// Apply updated `[clipboard]` settings to any currently tracked copy owned
 /// by `vault_dir`: shortens, extends, or cancels its timer in place.
-pub(crate) fn reconfigure_for_vault(vault_dir: &Path, cfg: &VaultClipboardSection) {
+pub(crate) fn reconfigure_for_vault(vault_dir: &Path, settings: &VaultClipboardSection) {
     let mut state = lock_tracker();
     let Some(current) = state.current.as_mut() else {
         return;
@@ -629,7 +630,7 @@ pub(crate) fn reconfigure_for_vault(vault_dir: &Path, cfg: &VaultClipboardSectio
     if !current.owner.is_vault(vault_dir) {
         return;
     }
-    let ttl = ttl_from_config(cfg);
+    let ttl = ttl_from_settings(settings);
     current.ttl = ttl;
     if ttl.is_some() {
         ensure_timer_worker(&mut state);
@@ -765,8 +766,8 @@ pub(crate) static CLIPBOARD_TEST_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{load_vault_config, save_vault_config};
-    use crate::test_support::{data_folder_with, quiet_config, FAST_KDF};
+    use crate::settings::{load_vault_settings, save_vault_settings};
+    use crate::test_support::{data_folder_with, quiet_settings, FAST_KDF};
     use crate::vault::{close_vault, close_vault_now, create_vault, open_vault};
     use std::sync::MutexGuard;
 
@@ -871,7 +872,7 @@ mod tests {
         set_bridge(clipboard.clone());
         let (tmp, root) = data_folder_with(&[]);
         for id in ids {
-            create_vault(&root, quiet_config(id, id), PW, FAST_KDF).unwrap();
+            create_vault(&root, quiet_settings(id, id), PW, FAST_KDF).unwrap();
             open_vault(&root, id, PW).unwrap();
         }
         (set, clipboard, tmp, root)
@@ -903,9 +904,9 @@ mod tests {
     fn a_copy_still_clears_on_close_when_timed_clearing_is_disabled() {
         let (_set, clipboard, _tmp, root) = open_vaults(&["notes"]);
         let dir = root.vault_dir("notes").unwrap();
-        let mut cfg = load_vault_config(&dir).unwrap();
-        cfg.clipboard.enabled = false;
-        save_vault_config(&dir, &cfg).unwrap();
+        let mut settings = load_vault_settings(&dir).unwrap();
+        settings.clipboard.enabled = false;
+        save_vault_settings(&dir, &settings).unwrap();
 
         write_for_vault(&root, "notes", "secret line").unwrap();
         assert!(lock_tracker().current.as_ref().unwrap().ttl.is_none());
@@ -1019,12 +1020,12 @@ mod tests {
         write_sensitive_password("pw-1", 30).unwrap();
         let dir = tempfile::tempdir().unwrap();
         crate::paths::initialize_data_folder(dir.path()).unwrap();
-        let mut settings = crate::config::AppSettings::default();
+        let mut settings = crate::settings::AppSettings::default();
         settings.passwords.clipboard_clear_seconds = 300;
-        crate::config::save_app_settings_at(
+        crate::settings::save_app_settings_at(
             dir.path(),
             &settings,
-            &crate::config::AppListChanges::default(),
+            &crate::settings::AppListChanges::default(),
         )
         .unwrap();
         assert_eq!(
@@ -1148,7 +1149,7 @@ mod tests {
         assert_eq!(
             lock_tracker().current.as_ref().unwrap().ttl,
             Some(Duration::from_secs(
-                u64::from(crate::config::vault_config::CLIPBOARD_CLEAR_MINUTES_MAX) * 60
+                u64::from(crate::settings::vault_settings::CLIPBOARD_CLEAR_MINUTES_MAX) * 60
             ))
         );
         // Turning off timed clearing drops the TTL while keeping the close hold.

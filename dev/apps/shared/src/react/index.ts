@@ -173,11 +173,7 @@ export { MEDIA_ACTIVITY_MS, usePlaybackActivity } from "./usePlaybackActivity";
 export { useValueAfterPaint } from "./useValueAfterPaint";
 export { useDataFolderPath } from "./useDataFolderPath";
 export { useVaultInfoData, type UseVaultInfoDataOptions } from "./useVaultInfoData";
-export {
-  useSystemInfoData,
-  type SystemInfoAppVersion,
-  type UseSystemInfoDataOptions,
-} from "./useSystemInfoData";
+export { useAppInfoData, type AppInfoVersion, type UseAppInfoDataOptions } from "./useAppInfoData";
 export { useDataFolderIntegrityClose } from "./useDataFolderIntegrityClose";
 export { useClosingDisplayHold } from "./useClosingDisplayHold";
 export {

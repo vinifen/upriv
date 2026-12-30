@@ -33,7 +33,7 @@ import { VaultStatusBadge } from "./VaultStatusBadge";
 import { vaultRowDensityClass } from "../lib/vaultListView";
 import { runVaultRowClick } from "./vaultRowClick";
 import type { VaultListPointerDragHandlers } from "./vaultListPointerDrag";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 
 interface VaultRowProps {
   vault: VaultListItem;
@@ -111,7 +111,7 @@ export function VaultRow({
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
     vaultRowPresentation(vault, pipelineListStatus);
   const dragHeld = controls.dragBlocked;
-  const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
+  const isLastOpened = appSettings.ui.last_opened_vault.trim() === vault.id;
   const density =
     viewMode === "blocks" ? vaultRowDensityClass.default : vaultRowDensityClass[viewMode];
   const rowGap = viewMode === "large" ? "gap-4" : "gap-3";

@@ -1,7 +1,7 @@
-import type { VaultSettingsConfig } from "@upriv/shared";
+import type { VaultSettings } from "@upriv/shared";
 import { cloneJson } from "../cloneJson";
 
-const DEFAULTS: VaultSettingsConfig = {
+const DEFAULTS: VaultSettings = {
   vault: {
     id: "",
     display_name: "",
@@ -39,7 +39,7 @@ const DEFAULTS: VaultSettingsConfig = {
 };
 
 type VaultSettingsOverrides = {
-  [K in keyof VaultSettingsConfig]?: Partial<VaultSettingsConfig[K]>;
+  [K in keyof VaultSettings]?: Partial<VaultSettings[K]>;
 };
 
 const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
@@ -86,17 +86,17 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
   },
 };
 
-const RUNTIME_VAULT_SETTINGS = new Map<string, VaultSettingsConfig>();
+const RUNTIME_VAULT_SETTINGS = new Map<string, VaultSettings>();
 
-export function registerMockVaultSettings(config: VaultSettingsConfig): void {
-  RUNTIME_VAULT_SETTINGS.set(config.vault.id, cloneJson(config));
+export function registerMockVaultSettings(settings: VaultSettings): void {
+  RUNTIME_VAULT_SETTINGS.set(settings.vault.id, cloneJson(settings));
 }
 
 export function unregisterMockVaultSettings(vaultId: string): void {
   RUNTIME_VAULT_SETTINGS.delete(vaultId);
 }
 
-export function getMockVaultSettings(vaultId: string): VaultSettingsConfig {
+export function getMockVaultSettings(vaultId: string): VaultSettings {
   const runtime = RUNTIME_VAULT_SETTINGS.get(vaultId);
   if (runtime) return cloneJson(runtime);
 

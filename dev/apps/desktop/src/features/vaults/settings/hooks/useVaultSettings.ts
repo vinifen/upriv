@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVaultService } from "@/platform/services";
-import { peekVaultSettings, type VaultSettingsConfig } from "@upriv/shared";
+import { peekVaultSettings, type VaultSettings } from "@upriv/shared";
 
 export function useVaultSettings(vaultId: string | null, open: boolean) {
   const vaultService = useVaultService();
-  const [config, setConfig] = useState<VaultSettingsConfig | null>(null);
+  const [settings, setSettings] = useState<VaultSettings | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -15,7 +15,7 @@ export function useVaultSettings(vaultId: string | null, open: boolean) {
     if (!open || !vaultId) {
       genRef.current += 1;
       loadedIdRef.current = null;
-      setConfig(null);
+      setSettings(null);
       setLoading(false);
       setLoadError(null);
       return;
@@ -25,17 +25,17 @@ export function useVaultSettings(vaultId: string | null, open: boolean) {
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
-    setConfig(peekVaultSettings(vaultId) ?? null);
+    setSettings(peekVaultSettings(vaultId) ?? null);
     void vaultService
       .getSettings(vaultId)
-      .then((settings) => {
+      .then((read) => {
         if (cancelled || gen !== genRef.current) return;
-        if (!settings) {
+        if (!read) {
           setLoadError(new Error("missing settings"));
           return;
         }
-        loadedIdRef.current = settings.vault.id;
-        setConfig(settings);
+        loadedIdRef.current = read.vault.id;
+        setSettings(read);
       })
       .catch((error: unknown) => {
         if (cancelled || gen !== genRef.current) return;
@@ -50,9 +50,9 @@ export function useVaultSettings(vaultId: string | null, open: boolean) {
     };
   }, [open, vaultId, vaultService, loadAttempt]);
 
-  const replaceConfig = useCallback((next: VaultSettingsConfig) => {
+  const replaceSettings = useCallback((next: VaultSettings) => {
     loadedIdRef.current = next.vault.id;
-    setConfig(next);
+    setSettings(next);
   }, []);
 
   const invalidateLoad = useCallback(() => {
@@ -65,10 +65,10 @@ export function useVaultSettings(vaultId: string | null, open: boolean) {
   }, []);
 
   return {
-    config,
+    settings,
     loading,
     loadError,
-    replaceConfig,
+    replaceSettings,
     invalidateLoad,
     retryLoad,
   };

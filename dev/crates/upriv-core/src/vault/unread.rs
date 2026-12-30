@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 
 use super::os_import::source_gone;
 use super::persistence::update_vault_persistence;
-use crate::config::file_notices::{note_blobs_unread, NoticeVault};
 use crate::error::ImportBlockReason;
 use crate::failure::io_is_disk_read;
 use crate::host_fs::File;
 use crate::logging::{log_event, LogLevel};
+use crate::settings::file_notices::{note_blobs_unread, NoticeVault};
 
 /// How much of a file one failed read gives up.
 const BLOCK: u64 = 4096;
@@ -116,10 +116,10 @@ pub(super) fn note_unread_blobs(vault_dir: &Path, vault_id: &str, file_ids: Vec<
             &[("id", vault_id)],
         );
     }
-    let config = crate::config::load_vault_config(vault_dir).ok();
+    let settings = crate::settings::load_vault_settings(vault_dir).ok();
     note_blobs_unread(NoticeVault {
         id: vault_id,
-        name: config.as_ref().map(|c| c.vault.display_name.as_str()),
+        name: settings.as_ref().map(|c| c.vault.display_name.as_str()),
     });
 }
 
@@ -128,11 +128,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::config::file_notices::{waiting_for, FileNoticeKind};
     use crate::host_fs::test_bad_sectors::bad_sector;
     use crate::paths::DataFolder;
+    use crate::settings::file_notices::{waiting_for, FileNoticeKind};
     use crate::store::{open_store, FileProblem, CHUNK_SIZE};
-    use crate::test_support::{data_folder_with, quiet_config, test_job_id, FAST_KDF};
+    use crate::test_support::{data_folder_with, quiet_settings, test_job_id, FAST_KDF};
     use crate::vault::{
         close_vault, create_vault, export_plain_zip, export_store_zip, fs_problems, fs_read_file,
         fs_read_range, fs_write_file, import_store, load_vault_persistence, open_vault,
@@ -152,7 +152,7 @@ mod tests {
     /// `b.bin`, and where its second chunk starts there.
     fn vault_with_a_wide_file(id: &str) -> (tempfile::TempDir, DataFolder, PathBuf, u64) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_config(id, "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings(id, "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, id, PASSWORD).unwrap();
         fs_write_file(&root, id, "/a.txt", b"first").unwrap();
         fs_write_file(&root, id, "/b.bin", &wide()).unwrap();
@@ -383,8 +383,8 @@ mod tests {
         for (n, (source, file, start)) in sources.into_iter().enumerate() {
             let _bad = bad_sector(&file, start + second + 2 * BLOCK);
             let id = format!("copy-{n}");
-            let config = quiet_config(&id, &id);
-            let copied = import_store(&root, config, &source, None, true, &test_job_id());
+            let settings = quiet_settings(&id, &id);
+            let copied = import_store(&root, settings, &source, None, true, &test_job_id());
             assert_eq!(copied.unwrap().parts_damaged, 1, "{source}");
 
             open_vault(&root, &id, PASSWORD).unwrap();

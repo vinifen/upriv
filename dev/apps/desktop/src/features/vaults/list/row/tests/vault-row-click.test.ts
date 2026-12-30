@@ -31,7 +31,7 @@ const STOPPABLE_WORK = {
 } as const;
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
-vi.mock("@/features/system/settings", () => ({
+vi.mock("@/features/app/settings", () => ({
   useAppSettingsContext: () => ({ settings: createDefaultAppSettings() }),
 }));
 vi.mock("../VaultFileManagerIndicator", () => ({

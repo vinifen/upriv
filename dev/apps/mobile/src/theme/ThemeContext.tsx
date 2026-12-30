@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { DEFAULT_UI_THEME, isLightTheme, type UiTheme } from "@upriv/shared";
-import { useAppSettingsContext } from "@/features/system/settings/AppSettingsContext";
+import { useAppSettingsContext } from "@/features/app/settings/AppSettingsContext";
 import { colorsForTheme, typographyForColors, type ThemeColors } from "./tokens";
 
 interface ThemeContextValue {

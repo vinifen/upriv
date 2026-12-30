@@ -6,7 +6,7 @@ import {
   ROW_ARM_CONFIRM_AFTER_MS,
   createDefaultAppSettings,
   type VaultListItem,
-  type VaultSettingsConfig,
+  type VaultSettings,
 } from "@upriv/shared";
 import { VaultSettingsModal } from "../VaultSettingsModal";
 
@@ -24,7 +24,7 @@ vi.mock("@/i18n", () => ({
     locale: "en",
   }),
 }));
-vi.mock("@/features/system/settings", () => ({
+vi.mock("@/features/app/settings", () => ({
   useAppSettingsContext: () => context,
   useOptionalPasswordSettings: () => context.settings.passwords,
 }));
@@ -46,7 +46,7 @@ vi.mock("@/platform/services", () => {
   };
 });
 
-const SETTINGS: VaultSettingsConfig = {
+const SETTINGS: VaultSettings = {
   vault: { id: "notes", display_name: "Notes", order: 1, hidden: false },
   storage: { mode: "encrypted", plain_files: "chosen" },
   unlocked_folder: { when_encrypted: "inherit", confirm_changes: true, devices: {} },
@@ -89,16 +89,18 @@ async function saveNewName() {
   );
   const props = {
     vault: NOTES,
-    area: "preferences" as const,
+    area: "general" as const,
     open: true,
     onClose: vi.fn(),
     onNotice: vi.fn(),
   };
   const view = render(createElement(VaultSettingsModal, props));
-  fireEvent.click(await screen.findByRole("button", { name: "modal.settings.section.vault" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "modal.vault_settings.section.vault" }),
+  );
   fireEvent.change(nameInput(), { target: { value: "Work" } });
-  press("modal.settings.save");
-  press("modal.settings.save_confirm_action");
+  press("modal.vault_settings.save");
+  press("modal.vault_settings.save_confirm_action");
   await waitFor(() => expect(rename).toHaveBeenCalledWith("notes", "Work"));
   return {
     ...props,
@@ -156,7 +158,7 @@ describe("VaultSettingsModal", () => {
     await reject();
     show();
     expect((await screen.findByRole("alert")).textContent).toBe("error.settings_save_failed");
-    press("modal.settings.section.vault");
+    press("modal.vault_settings.section.vault");
     await act(async () => undefined);
     expect(nameInput().value).toBe("Work");
   });
@@ -197,11 +199,11 @@ describe("VaultSettingsModal", () => {
 
     // The second half of a double press confirms nothing.
     now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS - 1);
-    press("modal.settings.change_confirm_action");
+    press("modal.vault_settings.change_confirm_action");
     expect(onChangePassword).not.toHaveBeenCalled();
 
     now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS);
-    press("modal.settings.change_confirm_action");
+    press("modal.vault_settings.change_confirm_action");
     expect(onChangePassword).toHaveBeenCalledExactlyOnceWith("notes", {
       currentPassword: "a lantern on the far shore",
       newPassword: "password1",
@@ -239,7 +241,7 @@ describe("VaultSettingsModal", () => {
     expect(onChangeKdf).not.toHaveBeenCalled();
 
     now.mockReturnValue(10_000 + ROW_ARM_CONFIRM_AFTER_MS);
-    press("modal.settings.change_confirm_action");
+    press("modal.vault_settings.change_confirm_action");
     expect(onChangeKdf).toHaveBeenCalledExactlyOnceWith("notes", "a lantern on the far shore", {
       memoryMib: 128,
       passes: 8,
@@ -276,9 +278,9 @@ describe("VaultSettingsModal", () => {
     expect(document.activeElement).toBe(confirm);
     // Nothing to confirm while the two differ.
     enter(confirm);
-    expect(screen.queryByText("modal.settings.change_confirm_action")).toBeNull();
+    expect(screen.queryByText("modal.vault_settings.change_confirm_action")).toBeNull();
     type(confirm, "quiet river stones");
     enter(confirm);
-    expect(screen.getByText("modal.settings.change_confirm_action")).toBeDefined();
+    expect(screen.getByText("modal.vault_settings.change_confirm_action")).toBeDefined();
   });
 });

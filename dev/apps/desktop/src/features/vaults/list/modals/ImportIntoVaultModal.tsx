@@ -2,8 +2,8 @@ import { useId, useState } from "react";
 import {
   IMPORT_INTO_PROGRESS_COPY,
   importIntoLanding,
-  vaultConfigEditAllowed,
-  requireVaultConfigEditLockedI18nKey,
+  vaultEditAllowed,
+  requireVaultEditLockedI18nKey,
   type ImportIntoChoice,
   type ImportIntoSource,
   type VaultListItem,
@@ -90,7 +90,7 @@ function ImportIntoVaultWindow({
     if (reason !== null) onClearFailure();
   };
   const running = job?.vaultId === vault.id ? job : null;
-  const blocked = !vaultConfigEditAllowed("action.import_into", vault, pipelineListStatus);
+  const blocked = !vaultEditAllowed("action.import_into", vault, pipelineListStatus);
   const ready =
     !blocked && password.length > 0 && source !== null && backup !== null && passwordError === null;
 
@@ -164,7 +164,7 @@ function ImportIntoVaultWindow({
         <fieldset disabled={blocked} className="min-w-0 space-y-4">
           {blocked ? (
             <p className="text-xs leading-relaxed text-on-surface-variant">
-              {t(requireVaultConfigEditLockedI18nKey("action.import_into"))}
+              {t(requireVaultEditLockedI18nKey("action.import_into"))}
             </p>
           ) : null}
           <SettingsField

@@ -27,8 +27,6 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::config::load_vault_config;
-use crate::config::tolerant::{read_toml_readonly, FileRead};
 use crate::device::{this_device, DeviceSystem, ThisDevice};
 use crate::error::{Result, UprivError};
 use crate::folder_list::data_folder::{
@@ -50,11 +48,12 @@ use crate::paths::opened::{opened_choice, set_opened_choice, stop_waiting_for, O
 use crate::paths::{
     app_home_dir, content_of, data_folder_of_row, default_data_folder, explicit_data_folder,
     folder_name, inspect_data_folder_at, is_content_uri, land, open_or_initialize_data_folder,
-    setup_default_data_folder_anchor, take_back_new_data_folder, DataFolder,
-    DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource, LandError, LandMode, Landing,
-    DATA_FOLDER_SETTINGS_REL,
+    setup_default_data_folder_anchor, take_back_new_data_folder, DataFolder, DataFolderContent,
+    DataFolderSource, InitialAppSettings, LandError, LandMode, Landing, APP_SETTINGS_REL,
 };
 use crate::session::{same_data_folder_upriv, Job, JobKind, STOP_POLL};
+use crate::settings::load_vault_settings;
+use crate::settings::tolerant::{read_toml_readonly, FileRead};
 
 use super::lost_sessions::{active_data_folder_root, end_lost_sessions, lost_work_runs};
 use super::persistence::load_vault_persistence;
@@ -398,10 +397,10 @@ fn details_of(folder: &Path) -> DataFolderDetails {
             continue;
         }
         let vault_dir = entry.path();
-        let Ok(config) = load_vault_config(&vault_dir) else {
+        let Ok(settings) = load_vault_settings(&vault_dir) else {
             continue;
         };
-        if !config.vault.hidden {
+        if !settings.vault.hidden {
             details.vaults += 1;
         }
         let files = load_vault_persistence(&vault_dir)
@@ -522,7 +521,7 @@ pub(crate) fn data_folder_target(
 
     if crate::host_fs::is_unmounted_saf_root(&raw_folder) {
         return Err(UprivError::DataFolderNotFound(
-            raw_folder.join(DATA_FOLDER_SETTINGS_REL),
+            raw_folder.join(APP_SETTINGS_REL),
         ));
     }
 
@@ -535,7 +534,7 @@ pub(crate) fn data_folder_target(
         Ok(DataFolderContent::Deleting) => true,
         Ok(DataFolderContent::Empty) => {
             return Err(UprivError::DataFolderNotFound(
-                folder.join(DATA_FOLDER_SETTINGS_REL),
+                folder.join(APP_SETTINGS_REL),
             ));
         }
         Ok(DataFolderContent::Unrecognized) => {
@@ -548,7 +547,7 @@ pub(crate) fn data_folder_target(
         }
         Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(UprivError::DataFolderNotFound(
-                folder.join(DATA_FOLDER_SETTINGS_REL),
+                folder.join(APP_SETTINGS_REL),
             ));
         }
         Err(error) => return Err(error),
@@ -606,8 +605,8 @@ pub struct DataFolderApply {
     /// the list; else the one in use stays.
     pub open: Option<Choice<DataFolderChoice>>,
     /// What a new data folder's settings start with, and a data folder's
-    /// whose `settings.toml` is missing. Settings that read are kept.
-    pub bootstrap: DataFolderBootstrapPrefs,
+    /// whose `app_settings.toml` is missing. Settings that read are kept.
+    pub initial_settings: InitialAppSettings,
 }
 
 /// What an apply did.
@@ -868,11 +867,12 @@ fn open_landed(
         _ => {}
     }
     let prior = inspect_data_folder_at(folder);
-    let opened =
-        open_or_initialize_data_folder(folder, Some(&request.bootstrap)).and_then(|opened| {
+    let opened = open_or_initialize_data_folder(folder, Some(&request.initial_settings)).and_then(
+        |opened| {
             note_used(list, place, used, folder);
             save(list).map(|()| opened)
-        });
+        },
+    );
     match opened {
         Ok(opened) => Ok((opened, prior)),
         Err(error) => {
@@ -1473,7 +1473,7 @@ mod tests {
         DataFolderApply {
             changes,
             open: None,
-            bootstrap: DataFolderBootstrapPrefs {
+            initial_settings: InitialAppSettings {
                 locale: Some("pt-BR".into()),
             },
         }
@@ -1562,7 +1562,7 @@ mod tests {
         assert_eq!(applied.prior, DataFolderContent::Empty);
         let made = home.path().join("Upriv");
         assert_eq!(applied.root.root(), made.canonicalize().unwrap());
-        let settings = std::fs::read_to_string(made.join(".upriv/settings.toml")).unwrap();
+        let settings = std::fs::read_to_string(made.join(".upriv/app_settings.toml")).unwrap();
         assert!(settings.contains("locale = \"pt-BR\""), "{settings}");
         assert!(DATA_FOLDER_README.is_in(&made));
         assert!(!home.path().join(".upriv").exists());
@@ -1630,7 +1630,7 @@ mod tests {
         let applied =
             apply_data_folder(&request(changes(vec![row(1, usb.path())], Choice::Row(1)))).unwrap();
         assert!(applied.switched && applied.created);
-        assert!(usb.path().join("Upriv/.upriv/settings.toml").is_file());
+        assert!(usb.path().join("Upriv/.upriv/app_settings.toml").is_file());
         assert_eq!(saved_rows(&missing), [row(1, &usb.path().join("Upriv"))]);
     }
 
@@ -1899,7 +1899,7 @@ mod tests {
     }
 
     #[test]
-    fn an_upriv_folder_opens_and_its_missing_settings_take_the_prefs() {
+    fn an_upriv_folder_opens_and_its_missing_settings_take_the_initial_ones() {
         let home = Home::new();
         let bare = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(bare.path().join(".upriv")).unwrap();
@@ -1908,7 +1908,8 @@ mod tests {
                 .unwrap();
         assert!(applied.switched && !applied.created);
         assert_eq!(applied.prior, DataFolderContent::Valid);
-        let settings = std::fs::read_to_string(bare.path().join(".upriv/settings.toml")).unwrap();
+        let settings =
+            std::fs::read_to_string(bare.path().join(".upriv/app_settings.toml")).unwrap();
         assert!(settings.contains("locale = \"pt-BR\""), "{settings}");
         drop(home);
     }
@@ -1993,7 +1994,7 @@ mod tests {
         ] {
             crate::test_support::write_vault_dir(&root.vaults_dir(), &spec);
         }
-        crate::config::set_vault_hidden(root.vault_dir("work").unwrap(), true).unwrap();
+        crate::settings::set_vault_hidden(root.vault_dir("work").unwrap(), true).unwrap();
         let backups = root.backups_dir("notes").unwrap().join("rotating");
         std::fs::create_dir_all(&backups).unwrap();
         std::fs::write(backups.join("20260101000000-notes.zip"), [0u8; 10]).unwrap();
@@ -2458,14 +2459,14 @@ mod tests {
         let usb = tempfile::tempdir().unwrap();
         initialize_data_folder(usb.path()).unwrap();
         let root = initialize_data_folder(lost.path()).unwrap();
-        let config = toml::from_str(
+        let settings = toml::from_str(
             "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n\
              [storage]\nmode = \"encrypted\"\n",
         )
         .unwrap();
         crate::vault::create_vault(
             &root,
-            config,
+            settings,
             b"pass-word-ok",
             crate::test_support::FAST_KDF,
         )
@@ -2636,7 +2637,7 @@ mod tests {
     /// holds no data folder fails, and the environment's data folder refuses.
     #[test]
     fn export_copies_the_chosen_data_folder_and_holds_only_it() {
-        use crate::test_support::{data_folder_job_lock, quiet_config, test_job_id, FAST_KDF};
+        use crate::test_support::{data_folder_job_lock, quiet_settings, test_job_id, FAST_KDF};
         use crate::vault::{
             close_vault, create_vault, export_data_folder, open_vault, DataFolderExportInclude,
         };
@@ -2645,10 +2646,10 @@ mod tests {
         let home = Home::new();
         let _job_slot = data_folder_job_lock();
         let in_use = initialize_data_folder(home.path().join("Upriv")).unwrap();
-        create_vault(&in_use, quiet_config("home", "Home"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&in_use, quiet_settings("home", "Home"), PASSWORD, FAST_KDF).unwrap();
         let away = tempfile::tempdir().unwrap();
         let other = initialize_data_folder(away.path()).unwrap();
-        create_vault(&other, quiet_config("away", "Away"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&other, quiet_settings("away", "Away"), PASSWORD, FAST_KDF).unwrap();
         let empty = tempfile::tempdir().unwrap();
         let rows = vec![row(1, away.path()), row(2, empty.path())];
         save_list(home.path(), rows.clone(), DEFAULT);

@@ -87,7 +87,7 @@ import {
   DEFAULT_DELETE_MODE,
   resolveVaultDisplayStatus,
   storageModeIsPlaintext,
-  vaultConfigEditAllowed,
+  vaultEditAllowed,
   vaultRebuiltToast,
   backupExportedToast,
   backupSavedToast,
@@ -107,8 +107,8 @@ import {
   useVaultService,
 } from "@/platform/services";
 import { shownPath } from "@/components/folder-list";
-import { useAppSettingsContext } from "@/features/system/settings";
-import type { DataFolderExportControls } from "@/features/system/data-folder-export";
+import { useAppSettingsContext } from "@/features/app/settings";
+import type { DataFolderExportControls } from "@/features/app/data-folder-export";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey, mobileErrorText } from "@/lib/errorMessages";
 import {
@@ -1800,7 +1800,7 @@ export function useVaultListScreen() {
     mode: DeleteMode,
     now: boolean,
   ): boolean => {
-    if (!vaultConfigEditAllowed("action.delete_backups", vault, pipelineStatus)) return false;
+    if (!vaultEditAllowed("action.delete_backups", vault, pipelineStatus)) return false;
     return enqueueDelete({
       kind: "backups",
       vaultId: vault.id,
@@ -1864,8 +1864,8 @@ export function useVaultListScreen() {
           sessionWritesRef.current.delete(vaultId);
           sessionWritesRef.current.set(nextId, writtenAt);
         }
-        if (settings.app.last_opened_vault.trim() === vaultId) {
-          void patchSettings({ app: { last_opened_vault: nextId } }, { memoryOnly: true });
+        if (settings.ui.last_opened_vault.trim() === vaultId) {
+          void patchSettings({ ui: { last_opened_vault: nextId } }, { memoryOnly: true });
         }
       }
       setSettingsVault((current) =>
@@ -1883,7 +1883,7 @@ export function useVaultListScreen() {
       setGroups,
       setSettingsVault,
       setVaults,
-      settings.app.last_opened_vault,
+      settings.ui.last_opened_vault,
       vaults,
     ],
   );
@@ -2174,7 +2174,7 @@ export function useVaultListScreen() {
     },
     backupDeleteAllowed:
       backupsVault !== null &&
-      vaultConfigEditAllowed("action.delete_backups", backupsVault, pipelineStatus),
+      vaultEditAllowed("action.delete_backups", backupsVault, pipelineStatus),
     deleteBackups: (keys: readonly string[], mode: DeleteMode, now: boolean) =>
       backupsVault !== null && enqueueBackupDelete(backupsVault, keys, mode, now),
     deleteNowRunning,

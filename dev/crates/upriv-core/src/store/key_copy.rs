@@ -47,8 +47,8 @@ use uuid::Uuid;
 use super::header::{HeaderKdf, KDF_ALG, STORE_FORMAT_VERSION};
 use super::kdf::{Kek, SALT_LEN};
 use super::keys::{wrapped_len, Keyring, MAX_KEYS};
-use crate::config::tolerant::{FileKind, Version};
 use crate::error::{Result, UprivError};
+use crate::settings::tolerant::{FileKind, Version};
 
 /// Bytes of the key copy at the start of every blob; its first chunk starts
 /// here.

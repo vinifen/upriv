@@ -147,7 +147,7 @@ pub(super) fn vault_unlocked_folder_info(params: Value) -> RpcResponse {
 /// With no data folder in use, those of the data folder list, which a
 /// search checks.
 pub(super) fn device_trees_rpc() -> RpcResponse {
-    let root = upriv_core::discover_bootstrap_root().ok().flatten();
+    let root = upriv_core::chosen_data_folder().ok().flatten();
     ok(json!({ "trees": device_trees(root.as_ref()) }))
 }
 
@@ -239,7 +239,7 @@ pub(super) fn backup_folder_forget(params: Value) -> RpcResponse {
 
 pub(super) fn folder_session(params: Value) -> RpcResponse {
     use upriv_core::folder_list::{
-        session::{preference, Preference},
+        session::{list_pick, Pick},
         ListKind,
     };
     #[derive(Deserialize)]
@@ -247,7 +247,7 @@ pub(super) fn folder_session(params: Value) -> RpcResponse {
     struct Params {
         list: StatusListParam,
         vault: Option<String>,
-        set: Option<Preference>,
+        set: Option<Pick>,
     }
     let p: Params = match serde_json::from_value(params) {
         Ok(p) => p,
@@ -264,7 +264,7 @@ pub(super) fn folder_session(params: Value) -> RpcResponse {
         Ok(r) => r,
         Err(e) => return e,
     };
-    ok(json!(preference(
+    ok(json!(list_pick(
         root.root(),
         kind,
         p.vault.as_deref(),

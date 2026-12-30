@@ -6,18 +6,18 @@ describe("parseFileNotices", () => {
   it("reads each notice and leaves out one it does not know", () => {
     expect(
       parseFileNotices([
-        { kind: "quarantined", file: "settings", renamedTo: "settings.toml.corrupt.x" },
-        { kind: "missing", file: "config", vaultId: "notes", vaultName: "Notes" },
+        { kind: "quarantined", file: "app_settings", renamedTo: "app_settings.toml.corrupt.x" },
+        { kind: "missing", file: "vault_settings", vaultId: "notes", vaultName: "Notes" },
         { kind: "record_unreadable", file: "state" },
         { kind: "disk_error", file: "blob", vaultId: "notes" },
         { kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" },
-        { kind: "rewritten", file: "settings" },
+        { kind: "rewritten", file: "app_settings" },
         { kind: "missing", file: "header" },
         "notes",
       ]),
     ).toEqual([
-      { kind: "quarantined", file: "settings", renamedTo: "settings.toml.corrupt.x" },
-      { kind: "missing", file: "config", vaultId: "notes", vaultName: "Notes" },
+      { kind: "quarantined", file: "app_settings", renamedTo: "app_settings.toml.corrupt.x" },
+      { kind: "missing", file: "vault_settings", vaultId: "notes", vaultName: "Notes" },
       { kind: "record_unreadable", file: "state" },
       { kind: "disk_error", file: "blob", vaultId: "notes" },
       { kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" },
@@ -47,22 +47,22 @@ describe("fileNoticeToast", () => {
     expect(
       fileNoticeToast({
         kind: "quarantined",
-        file: "config",
+        file: "vault_settings",
         vaultId: "notes",
-        renamedTo: "config.toml.corrupt.x",
+        renamedTo: "vault_settings.toml.corrupt.x",
       })?.params,
-    ).toEqual({ name: "config.toml.corrupt.x", vault: "notes" });
+    ).toEqual({ name: "vault_settings.toml.corrupt.x", vault: "notes" });
     expect(
       fileNoticeToast({ kind: "quarantined", file: "groups", renamedTo: "g.corrupt" }),
     ).toEqual({ key: "toast.file_quarantined.groups", params: { name: "g.corrupt" } });
   });
 
   it("says a missing settings file was written again, and nothing for one core does not send", () => {
-    expect(fileNoticeToast({ kind: "missing", file: "settings" })?.key).toBe(
-      "toast.file_missing.settings",
+    expect(fileNoticeToast({ kind: "missing", file: "app_settings" })?.key).toBe(
+      "toast.file_missing.app_settings",
     );
-    expect(fileNoticeToast({ kind: "missing", file: "config", vaultId: "notes" })).toEqual({
-      key: "toast.file_missing.config",
+    expect(fileNoticeToast({ kind: "missing", file: "vault_settings", vaultId: "notes" })).toEqual({
+      key: "toast.file_missing.vault_settings",
       params: { vault: "notes" },
     });
     expect(fileNoticeToast({ kind: "missing", file: "state" })).toBeNull();
@@ -79,7 +79,7 @@ describe("fileNoticeToast", () => {
     expect(
       fileNoticeToast({ kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" }),
     ).toEqual({ key: "toast.vault_changes_lost", params: { vault: "Notes" } });
-    expect(fileNoticeToast({ kind: "changes_lost", file: "config" })).toBeNull();
+    expect(fileNoticeToast({ kind: "changes_lost", file: "vault_settings" })).toBeNull();
   });
 
   it("says a record of unfinished work is left as it is", () => {
@@ -97,13 +97,13 @@ describe("fileNoticesMessage", () => {
     expect(
       fileNoticesMessage(
         [
-          { kind: "missing", file: "settings" },
+          { kind: "missing", file: "app_settings" },
           { kind: "missing", file: "state" },
           { kind: "quarantined", file: "groups", renamedTo: "g.corrupt" },
         ],
         t,
       ),
-    ).toBe("toast.file_missing.settings toast.file_quarantined.groups(g.corrupt)");
+    ).toBe("toast.file_missing.app_settings toast.file_quarantined.groups(g.corrupt)");
     expect(fileNoticesMessage([], t)).toBeNull();
     expect(fileNoticesMessage([{ kind: "missing", file: "state" }], t)).toBeNull();
   });

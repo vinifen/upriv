@@ -50,7 +50,7 @@ pub(super) fn rename(params: Value) -> RpcResponse {
         Ok(r) => r,
         Err(e) => return e,
     };
-    match upriv_core::config::app_settings::rename_device(&root, edit) {
+    match upriv_core::settings::app_settings::rename_device(&root, edit) {
         Ok(devices) => ok(json!(devices)),
         Err(e) => super::map_core_err(e),
     }

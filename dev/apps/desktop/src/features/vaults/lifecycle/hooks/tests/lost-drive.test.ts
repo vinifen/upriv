@@ -50,7 +50,7 @@ vi.mock("@/platform/services", () => ({
   useVaultSecurityService: () => mocks.empty,
   useVaultService: () => mocks.vaultService,
 }));
-vi.mock("@/features/system/settings", () => ({ useAppSettingsContext: () => mocks.settings }));
+vi.mock("@/features/app/settings", () => ({ useAppSettingsContext: () => mocks.settings }));
 vi.mock("@/features/vaults/file-manager", () => ({
   useFileManager: () => mocks.fileManager,
   fileManagerDismissIntent: () => null,

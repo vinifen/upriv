@@ -97,14 +97,14 @@ export const ENCRYPTED_FOLDER_SWITCHES = ["inherit", "on", "off"] as const;
 
 export type EncryptedFolderSwitch = (typeof ENCRYPTED_FOLDER_SWITCHES)[number];
 
-/** `[unlocked_folders]` of `settings.toml`. */
+/** `[unlocked_folders]` of `app_settings.toml`. */
 export interface AppUnlockedFolders {
   /** Every device: encrypted vaults get an unlocked folder too. */
   when_encrypted: boolean;
   devices: DeviceGroups<AppUnlockedChoice>;
 }
 
-/** `[unlocked_folder]` of a vault's `config.toml`. */
+/** `[unlocked_folder]` of a vault's `vault_settings.toml`. */
 export interface VaultUnlockedFolder {
   when_encrypted: EncryptedFolderSwitch;
   /** Copy of the sealed `VaultIndex::confirm_changes`; editable only while open. */
@@ -112,7 +112,7 @@ export interface VaultUnlockedFolder {
   devices: DeviceGroups<VaultUnlockedChoice>;
 }
 
-/** `[backups]` of `settings.toml`. */
+/** `[backups]` of `app_settings.toml`. */
 export interface AppBackupFolders {
   devices: DeviceGroups<AppBackupChoice>;
 }

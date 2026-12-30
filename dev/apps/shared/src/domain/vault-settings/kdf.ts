@@ -93,17 +93,17 @@ export interface KdfRadioMeta {
 /** The Memory to unlock radios. Their texts are the texts of their ranges. */
 export const KDF_MEMORY_RADIO_META: Record<KdfMemoryRadio, KdfRadioMeta> = {
   128: {
-    titleKey: "modal.settings.option.kdf.128mib",
-    descKey: "modal.settings.kdf.range.memory_low",
+    titleKey: "modal.vault_settings.option.kdf.128mib",
+    descKey: "modal.vault_settings.kdf.range.memory_low",
   },
   256: {
-    titleKey: "modal.settings.option.kdf.256mib",
-    descKey: "modal.settings.kdf.range.memory_default",
+    titleKey: "modal.vault_settings.option.kdf.256mib",
+    descKey: "modal.vault_settings.kdf.range.memory_default",
     badge: "default",
   },
   1024: {
-    titleKey: "modal.settings.option.kdf.1gib",
-    descKey: "modal.settings.kdf.range.memory_much",
+    titleKey: "modal.vault_settings.option.kdf.1gib",
+    descKey: "modal.vault_settings.kdf.range.memory_much",
     badge: "more-secure",
   },
 };
@@ -111,17 +111,17 @@ export const KDF_MEMORY_RADIO_META: Record<KdfMemoryRadio, KdfRadioMeta> = {
 /** The Passes radios: each text carries at most a recommendation tied to the memory. */
 export const KDF_PASSES_RADIO_META: Record<KdfPassesRadio, KdfRadioMeta> = {
   4: {
-    titleKey: "modal.settings.option.kdf_passes.4",
-    descKey: "modal.settings.option.kdf_passes.4_desc",
+    titleKey: "modal.vault_settings.option.kdf_passes.4",
+    descKey: "modal.vault_settings.option.kdf_passes.4_desc",
   },
   8: {
-    titleKey: "modal.settings.option.kdf_passes.8",
-    descKey: "modal.settings.option.kdf_passes.8_desc",
+    titleKey: "modal.vault_settings.option.kdf_passes.8",
+    descKey: "modal.vault_settings.option.kdf_passes.8_desc",
     badge: "default",
   },
   16: {
-    titleKey: "modal.settings.option.kdf_passes.16",
-    descKey: "modal.settings.option.kdf_passes.16_desc",
+    titleKey: "modal.vault_settings.option.kdf_passes.16",
+    descKey: "modal.vault_settings.option.kdf_passes.16_desc",
     badge: "more-secure",
   },
 };

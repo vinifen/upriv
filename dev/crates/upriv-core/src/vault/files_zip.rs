@@ -28,11 +28,11 @@ use std::path::Path;
 use zeroize::Zeroizing;
 use zip::ZipArchive;
 
-use crate::config::VaultConfig;
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{Job, JobKind};
+use crate::settings::VaultSettings;
 use crate::store::{is_skipped_on_import, KdfCost, META_DIR};
 
 use super::archive_import::{
@@ -88,7 +88,7 @@ enum PlannedZipEntry {
         /// The size its entry declares.
         size: u64,
     },
-    /// `.upriv-meta/config.toml`.
+    /// `.upriv-meta/vault_settings.toml`.
     Settings {
         index: usize,
     },
@@ -349,7 +349,7 @@ fn ingest_planned<'p, R: Read + Seek>(
 #[allow(clippy::too_many_arguments)]
 fn import_reader<R: Read + Seek>(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     reader: R,
@@ -382,7 +382,7 @@ fn import_reader<R: Read + Seek>(
         );
     }
     let mut lost = Vec::new();
-    let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
+    let filled = fill_new_vault(root, settings, new_password, cost, job, |id| {
         let layout = ingest_planned(
             root,
             id,
@@ -413,18 +413,18 @@ fn import_reader<R: Read + Seek>(
 #[cfg(test)]
 pub(super) fn import_logical_files_zip(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     zip_bytes: &[u8],
     extras: ImportExtras<'_>,
     job_id: &str,
 ) -> Result<ImportedVault> {
-    let vault_id = config.vault.id.clone();
+    let vault_id = settings.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         import_reader(
             root,
-            config,
+            settings,
             new_password,
             cost,
             Cursor::new(zip_bytes),
@@ -442,7 +442,7 @@ pub(super) fn import_logical_files_zip(
 #[allow(clippy::too_many_arguments)]
 pub fn import_logical_files_zip_path(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     zip_path: &Path,
@@ -450,12 +450,12 @@ pub fn import_logical_files_zip_path(
     answers: ArchiveAnswers,
     job_id: &str,
 ) -> Result<ImportedVault> {
-    let vault_id = config.vault.id.clone();
+    let vault_id = settings.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         let (file, len) = open_archive(zip_path)?;
         import_reader(
             root,
-            config,
+            settings,
             new_password,
             cost,
             buffered_zip_reader(file)?,
@@ -485,7 +485,7 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::store::stored_bytes;
     use crate::test_support::{
-        data_folder_with, patterned, quiet_config, test_job_id, vault_files, wait_for_files,
+        data_folder_with, patterned, quiet_settings, test_job_id, vault_files, wait_for_files,
         WatchedSource, ZipBytes, FAST_KDF,
     };
 
@@ -541,11 +541,14 @@ mod tests {
         let plan = plan(&[
             "Notes/",
             "Notes/docs/hi.txt",
-            "Notes/config.toml",
+            "Notes/vault_settings.toml",
             "__MACOSX/Notes/._hi.txt",
             "Notes/.DS_Store",
         ]);
-        assert_eq!(logicals(&plan.entries), ["docs/hi.txt", "config.toml"]);
+        assert_eq!(
+            logicals(&plan.entries),
+            ["docs/hi.txt", "vault_settings.toml"]
+        );
     }
 
     #[test]
@@ -559,22 +562,22 @@ mod tests {
     fn the_meta_folder_is_read_only_beside_a_plain_text_exports_vault_folder() {
         let two_folder = plan(&[
             "Notes-plain-text/.upriv-meta/",
-            "Notes-plain-text/.upriv-meta/config.toml",
+            "Notes-plain-text/.upriv-meta/vault_settings.toml",
             "Notes-plain-text/.upriv-meta/.upriv-workspace.json",
             "Notes-plain-text/.upriv-meta/README.md",
             "Notes-plain-text/.upriv-meta/unknown.txt",
             // A vault never holds the name, so inside the vault folder it is skipped.
-            "Notes-plain-text/notes/.upriv-meta/config.toml",
-            "Notes-plain-text/notes/docs/.upriv-meta/config.toml",
+            "Notes-plain-text/notes/.upriv-meta/vault_settings.toml",
+            "Notes-plain-text/notes/docs/.upriv-meta/vault_settings.toml",
             "Notes-plain-text/notes/docs/hi.txt",
         ]);
         // Re-packed without the outer folder: `.upriv-meta/` at root beside the vault folder.
         let one_folder = plan(&[
             ".upriv-meta/",
-            ".upriv-meta/config.toml",
+            ".upriv-meta/vault_settings.toml",
             ".upriv-meta/.upriv-workspace.json",
             ".upriv-meta/README.md",
-            "notes/.upriv-meta/config.toml",
+            "notes/.upriv-meta/vault_settings.toml",
             "notes/docs/hi.txt",
         ]);
         for exported in [two_folder, one_folder] {
@@ -585,7 +588,7 @@ mod tests {
         }
         // A zip of documents carries no settings: its `.upriv-meta/` stays out.
         let documents = plan(&[
-            "Notes/.upriv-meta/config.toml",
+            "Notes/.upriv-meta/vault_settings.toml",
             "Notes/docs/hi.txt",
             "Notes/readme.txt",
         ]);
@@ -615,7 +618,7 @@ mod tests {
         let settings =
             b"format_version = 2\n[vault]\nid = \"notes\"\ndisplay_name = \"My notes\"\n";
         let zip = ZipBytes::holding(&[
-            ("Notes-plain-text/.upriv-meta/config.toml", settings),
+            ("Notes-plain-text/.upriv-meta/vault_settings.toml", settings),
             ("Notes-plain-text/notes/hi.txt", b"hi"),
         ]);
         let probe = probe_import_zip_bytes(&zip.0).unwrap();
@@ -686,10 +689,10 @@ mod tests {
         answers: ArchiveAnswers,
         job_id: &str,
     ) -> Result<ImportedVault> {
-        let config = quiet_config("notes", "Notes");
+        let settings = quiet_settings("notes", "Notes");
         Job::run(job_id, JobKind::VaultImport, Some("notes"), |job| {
             import_reader(
-                root, config, PW, FAST_KDF, reader, len, extras, answers, job,
+                root, settings, PW, FAST_KDF, reader, len, extras, answers, job,
             )
         })
     }
@@ -739,14 +742,14 @@ mod tests {
         let (_tmp, root) = data_folder_with(&[]);
         let zip = ZipBytes::holding(&[
             ("Notes/docs/hi.txt", b"hello-files"),
-            ("Notes/config.toml", b"user-config"),
+            ("Notes/vault_settings.toml", b"user-settings"),
             ("__MACOSX/._hi.txt", b"junk"),
         ]);
         import(&root, &zip, ArchiveAnswers::default()).unwrap();
         assert_eq!(
             held(&root),
             files(&[
-                ("config.toml", b"user-config"),
+                ("vault_settings.toml", b"user-settings"),
                 ("docs/hi.txt", b"hello-files"),
             ])
         );
@@ -942,7 +945,7 @@ mod tests {
         let _bad = crate::host_fs::test_bad_sectors::bad_sector(&path, middle);
         let imported = import_logical_files_zip_path(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             PW,
             FAST_KDF,
             &path,
@@ -1081,9 +1084,17 @@ mod tests {
             ("own", "Notes/readme.md", false),
         ] {
             let zip = ZipBytes::holding(&[(file, b"mine")]);
-            let config = quiet_config(id, id);
-            import_logical_files_zip(&root, config, PW, FAST_KDF, &zip.0, extras, &test_job_id())
-                .unwrap();
+            let settings = quiet_settings(id, id);
+            import_logical_files_zip(
+                &root,
+                settings,
+                PW,
+                FAST_KDF,
+                &zip.0,
+                extras,
+                &test_job_id(),
+            )
+            .unwrap();
             crate::open_vault(&root, id, PW).unwrap();
             let read = |path: &str| crate::vault::fs::fs_read_file(&root, id, path);
             let layout = read("/.upriv-workspace.json").unwrap();

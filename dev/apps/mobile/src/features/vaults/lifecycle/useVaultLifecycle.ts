@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { AppState } from "react-native";
 import {
-  appConfigEditAllowed,
+  appEditAllowed,
   canRunIdleAutoClose,
   idleWarningText,
   insufficientRamText,
@@ -65,7 +65,7 @@ import {
   NO_APP_LIST_CHANGES,
   NO_VAULT_LIST_CHANGES,
 } from "@upriv/shared";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { shownPath } from "@/components/folder-list";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
@@ -91,8 +91,8 @@ import {
 } from "@upriv/shared/react";
 import { useFileManager } from "@/features/vaults/file-manager";
 import {
-  rpcVaultConfigGet,
-  rpcVaultConfigSave,
+  rpcVaultSettingsGet,
+  rpcVaultSettingsSave,
   rpcVaultPlainHeldAnswer,
   rpcVaultUnlockedDestination,
   rpcVaultPlainStatus,
@@ -282,9 +282,9 @@ export function useVaultLifecycle({
     setPlaceVaultUnlocked(null);
     if (!placeVaultId) return;
     let cancelled = false;
-    void rpcVaultConfigGet(placeVaultId).then(
-      (config) => {
-        if (!cancelled) setPlaceVaultUnlocked(config.unlocked_folder.devices);
+    void rpcVaultSettingsGet(placeVaultId).then(
+      (vaultSettings) => {
+        if (!cancelled) setPlaceVaultUnlocked(vaultSettings.unlocked_folder.devices);
       },
       () => {
         // Unread, the folder is checked without the vault's rows; Continue
@@ -483,11 +483,11 @@ export function useVaultLifecycle({
         uncleanClose: false,
         ...touchVaultLastAccessed(t("vault.last_accessed.just_now")),
       });
-      if (settings.app.last_opened_vault !== vaultId) {
-        void patchSettings({ app: { last_opened_vault: vaultId } });
+      if (settings.ui.last_opened_vault !== vaultId) {
+        void patchSettings({ ui: { last_opened_vault: vaultId } });
       }
     },
-    [closingHold, patchSettings, setVaultRuntimeState, settings.app.last_opened_vault, t],
+    [closingHold, patchSettings, setVaultRuntimeState, settings.ui.last_opened_vault, t],
   );
 
   const revealClosed = useCallback(
@@ -1519,7 +1519,7 @@ export function useVaultLifecycle({
       const vaultId = placeVaultId;
       setPlaceSubmitting(true);
       try {
-        const vaultSettings = await rpcVaultConfigGet(vaultId);
+        const vaultSettings = await rpcVaultSettingsGet(vaultId);
         const appSettings = getSettingsSnapshot();
         const place = plainPlaceChanges({
           choice,
@@ -1533,7 +1533,7 @@ export function useVaultLifecycle({
             lists: { ...NO_APP_LIST_CHANGES, unlockedFolders: place.changes },
           });
         } else {
-          await rpcVaultConfigSave(vaultId, vaultSettings, {
+          await rpcVaultSettingsSave(vaultId, vaultSettings, {
             ...NO_VAULT_LIST_CHANGES,
             unlockedFolder: place.changes,
           });
@@ -1627,7 +1627,7 @@ export function useVaultLifecycle({
     recoveryLeftover,
     placeOpen: placeVaultId !== null,
     placeVaultName: placeVault?.displayName ?? "",
-    placeAppChoices: appConfigEditAllowed("unlocked_folders", vaults),
+    placeAppChoices: appEditAllowed("unlocked_folders", vaults),
     placeAppUnlocked: settings.unlocked_folders.devices,
     placeVaultUnlocked,
     placeSubmitting,

@@ -2,15 +2,15 @@ import type { TooNewFile, TooNewFileKind, VaultTooNew } from "./types";
 
 const FILES = new Set<TooNewFileKind>([
   "data_folder_list",
-  "settings",
+  "app_settings",
   "state",
   "groups",
-  "config",
+  "vault_settings",
   "persistence",
   "header",
 ]);
 
-const VAULT_FILES = new Set<VaultTooNew>(["config", "persistence", "header", "state"]);
+const VAULT_FILES = new Set<VaultTooNew>(["vault_settings", "persistence", "header", "state"]);
 
 function wholeNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;

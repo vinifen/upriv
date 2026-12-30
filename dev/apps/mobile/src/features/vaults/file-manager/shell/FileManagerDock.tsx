@@ -20,7 +20,7 @@ import {
 import { useOptimisticValue } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { dockChipBoxShadow, radii, spacing, touchMin } from "@/theme/tokens";

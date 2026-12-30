@@ -44,7 +44,7 @@ import {
   type VaultListItem,
   type VaultPipelineError as VaultPipelineErrorType,
   type VaultRenameResult,
-  type VaultSettingsConfig,
+  type VaultSettings,
 } from "@upriv/shared";
 import {
   applyMockListChanges,
@@ -96,7 +96,7 @@ function mockDeleteConfirmation(row: number | null) {
 let runtimeSettings = createDefaultAppSettings();
 runtimeSettings = {
   ...runtimeSettings,
-  app: { ...runtimeSettings.app, last_opened_vault: "my-encrypted-notes" },
+  ui: { ...runtimeSettings.ui, last_opened_vault: "my-encrypted-notes" },
 };
 let settingsOnDisk = true;
 let mockDevices: DeviceRegistry = {};
@@ -274,10 +274,10 @@ export function createMobileMockServices(): AppServices {
 
     if (idChanged) {
       remapVaultWorkspaceSnapshot(vaultId, newId);
-      if (runtimeSettings.app.last_opened_vault.trim() === vaultId) {
+      if (runtimeSettings.ui.last_opened_vault.trim() === vaultId) {
         runtimeSettings = {
           ...runtimeSettings,
-          app: { ...runtimeSettings.app, last_opened_vault: newId },
+          ui: { ...runtimeSettings.ui, last_opened_vault: newId },
         };
       }
       const kdf = getMockVaultKdfCost(vaultId);
@@ -398,15 +398,15 @@ export function createMobileMockServices(): AppServices {
       async getSettings(vaultId) {
         return getMockVaultSettings(vaultId);
       },
-      async registerSettings(vaultId, config: VaultSettingsConfig, lists) {
+      async registerSettings(vaultId, settings: VaultSettings, lists) {
         const saved = getMockVaultSettings(vaultId);
         registerMockVaultSettings({
-          ...config,
-          vault: { ...config.vault, id: vaultId },
+          ...settings,
+          vault: { ...settings.vault, id: vaultId },
           // As core: a save keeps the storage value; only the Storage change sets it.
           storage: saved.storage,
           unlocked_folder: {
-            ...config.unlocked_folder,
+            ...settings.unlocked_folder,
             devices: lists
               ? applyMockListChanges(
                   saved.unlocked_folder.devices,
@@ -417,7 +417,7 @@ export function createMobileMockServices(): AppServices {
               : saved.unlocked_folder.devices,
           },
           backup: {
-            ...config.backup,
+            ...settings.backup,
             devices: lists
               ? applyMockListChanges(
                   saved.backup.devices,
@@ -703,11 +703,11 @@ export function createMobileMockServices(): AppServices {
           activation: settingsOnDisk ? mockActivation : null,
         };
       },
-      async save(config, lists) {
+      async save(settings, lists) {
         runtimeSettings = {
-          ...cloneJson(config),
+          ...cloneJson(settings),
           unlocked_folders: {
-            ...config.unlocked_folders,
+            ...settings.unlocked_folders,
             devices: lists
               ? applyMockListChanges(
                   runtimeSettings.unlocked_folders.devices,

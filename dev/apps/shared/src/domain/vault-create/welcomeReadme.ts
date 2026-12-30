@@ -107,8 +107,8 @@ export function buildVaultWelcomeFiles(
     `## ${t("vault.welcome_readme.unlocked_heading")}`,
     "",
     t("vault.welcome_readme.unlocked_body", {
-      setting: label("modal.settings.field.unlocked_folder.when_encrypted"),
-      section: label("modal.settings.section.unlocked_folder"),
+      setting: label("modal.vault_settings.field.unlocked_folder.when_encrypted"),
+      section: label("modal.vault_settings.section.unlocked_folder"),
     }),
     "",
     t("vault.welcome_readme.unlocked_plain"),
@@ -116,8 +116,8 @@ export function buildVaultWelcomeFiles(
     `## ${t("vault.welcome_readme.backups_heading")}`,
     "",
     t("vault.welcome_readme.backups_body", {
-      setting: label("modal.settings.field.backup.enabled"),
-      section: label("modal.settings.section.backup"),
+      setting: label("modal.vault_settings.field.backup.enabled"),
+      section: label("modal.vault_settings.section.backup"),
     }),
     "",
     t("vault.welcome_readme.backups_window", { backups: label("action.backups") }),

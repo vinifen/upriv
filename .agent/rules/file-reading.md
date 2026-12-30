@@ -1,17 +1,17 @@
 # Reading Upriv's own files
 
-How core reads and writes the files it keeps: settings, records, and proofs. Code: `upriv-core` `config/tolerant.rs` (the reader), `config/file_notices.rs` (the toasts), `paths::quarantine_corrupt_file`.
+How core reads and writes the files it keeps: settings, records, and proofs. Code: `upriv-core` `settings/tolerant.rs` (the reader), `settings/file_notices.rs` (the toasts), `paths::quarantine_corrupt_file`.
 
 ## Three classes
 
-**Settings** — `settings.toml`, `config.toml` (except its marks), `vault_groups.toml`, `.upriv-data-folders.toml`.
+**Settings** — `app_settings.toml`, `vault_settings.toml` (except its marks), `vault_groups.toml`, `.upriv-data-folders.toml`.
 - A key Upriv does not know is ignored and removed on entry or save.
 - On startup, a data folder switch or a return after a loss, save only TOML files whose reads reported fixes. Only clean idle vaults with a store, no creation marker and no conflicting ID. After staging, compare the original bytes under the same lock as replacement and quarantine. Skip links, newer files and files that changed. A failed cleanup does not block entry. Ordinary reads never trigger this pass.
 - A value that does not read takes that field's default. A bad row is fixed when it can be, otherwise dropped.
 - Drop a line that is invalid UTF-8 or breaks TOML. A broken section header takes its section with it so the keys cannot land in the preceding section. Keep every readable setting without a toast. Restore any lost `[deleting]` or `[importing]` mark from the original text with its defaults.
 - Quarantine only when the damaged file yields no usable table. Rename it to `<name>.corrupt.<stamp>` (`_2`, `_3` when taken), start over with its defaults, and show a toast.
 
-**Records** — `deleting.json`, `state.json`, `persistence.json`, and the `[deleting]` and `[importing]` marks of `config.toml`.
+**Records** — `deleting.json`, `state.json`, `persistence.json`, and the `[deleting]` and `[importing]` marks of `vault_settings.toml`.
 - A key Upriv does not know is ignored.
 - A record holding a value that does not read is never acted on and leaves at its file's next write. A plain-text record keeps its vault locked on every device until the person forgets it; a backup record keeps the zip it names.
 - The presence of `.upriv/deleting.json` blocks entry even when its body is damaged. Continue reads `overwrite` (default `keys`), `outside_backups` (default `false`), and `identities` (each vault's identity; an entry that does not read is absent, and that vault's identity is read again from its store). A newer or unreadable body uses the defaults and no identity. Never quarantine this mark.
@@ -22,12 +22,12 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 
 ## Rules for every class
 
-- **A read never writes** except to quarantine an unreadable file, write the defaults of a missing `settings.toml` (only the Gate's resolve and an apply) or `config.toml`, or correct an id that differs from its folder in `recover_vault_dir`.
+- **A read never writes** except to quarantine an unreadable file, write the defaults of a missing `app_settings.toml` (only the Gate's resolve and an apply) or `vault_settings.toml`, or correct an id that differs from its folder in `recover_vault_dir`.
 - Before quarantine, check that the path still holds a regular file with the failed bytes. A replacement gets a fresh read, up to three reads in total. A link, a special file or a file that keeps changing stays untouched.
 - An I/O error is not a parse error: nothing is quarantined, and the error stays an I/O error.
 - A file with no key at all (empty, or only comments) counts as missing.
 - Log corrections only for a successful read, once per launch per file (`file_read_corrected`). Report counts including `lines` and Upriv's own field paths. Never log a value, a dropped line or the name of an unknown key. A data folder switch resets correction and record notices.
-- A default never lands on the side that does less: a `config.toml` that does not say both `[backup] retention` and `keep_last` keeps every backup (`keep_all`) until a save says them again, with no `index_hash` on the zips' records the next close backs up, with no `spans_overwritten_save` that close overwrites every dead span, with no Overwriting mode the mode is `keys`.
+- A default never lands on the side that does less: a `vault_settings.toml` that does not say both `[backup] retention` and `keep_last` keeps every backup (`keep_all`) until a save says them again, with no `index_hash` on the zips' records the next close backs up, with no `spans_overwritten_save` that close overwrites every dead span, with no Overwriting mode the mode is `keys`.
 - An unreadable file moved aside is "quarantined" in code and logs, and "renamed" in toasts. A missing settings file written again with its defaults is "missing". Suppress only the first recreation notice after quarantine. Leave unrecognized files untouched.
 
 ## The warning
@@ -41,16 +41,16 @@ Every settings file starts with its title line, then:
 # Upriv renames the file with .corrupt and starts over.
 ```
 
-The `config.toml` a copy of a vault carries (in a store `.zip`, a backup, or a `.upriv-meta/`) has its own warning:
+The `vault_settings.toml` a copy of a vault carries (in a store `.zip`, a backup, or a `.upriv-meta/`) has its own warning:
 
 ```
 # Written by Upriv. A copy of the vault's settings, read when a vault is made
 # from it. Lines that cannot be read are left out.
 ```
 
-A comment inside a file sits right above the section it explains: the two folder lists of `settings.toml`, and `[storage]` of a vault's own `config.toml` (never a copy's). That section is written on its own, after its comment (`SettingsBody`); nothing looks for a section's title in finished text.
+A comment inside a file sits right above the section it explains: the two folder lists of `app_settings.toml`, and `[storage]` of a vault's own `vault_settings.toml` (never a copy's). That section is written on its own, after its comment (`SettingsBody`); nothing looks for a section's title in finished text.
 
-Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv settings of this vault.` (`config.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them.
+Titles: `# Upriv settings of this data folder.` (`app_settings.toml`), `# Upriv settings of this vault.` (`vault_settings.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them.
 
 ## `format_version`
 

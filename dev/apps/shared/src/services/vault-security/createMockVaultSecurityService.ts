@@ -74,11 +74,11 @@ function rejectWrongPassword(password: string): void {
 }
 
 export interface MockVaultSecurityHooks {
-  /** Expo Go stamps `password_changed_at` on the in-memory config. */
+  /** Expo Go stamps `password_changed_at` on the in-memory settings. */
   onPasswordChanged?: (vaultId: string) => void;
-  /** Expo Go reads the storage value of the in-memory config. */
+  /** Expo Go reads the storage value of the in-memory settings. */
   storageOf?: (vaultId: string) => VaultStorage | null;
-  /** Expo Go writes the stored value into the in-memory config. */
+  /** Expo Go writes the stored value into the in-memory settings. */
   onStorageChanged?: (vaultId: string, storage: VaultStorage) => void;
 }
 

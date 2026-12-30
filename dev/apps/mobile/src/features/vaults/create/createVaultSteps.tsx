@@ -46,7 +46,7 @@ import {
 } from "@upriv/shared";
 import { releasePendingImport } from "@/platform/native/contentTreeImport";
 import { useCreateVaultService } from "@/platform/services";
-import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -179,15 +179,15 @@ export function renderCreateVaultStep(
 }
 
 const SECTION_TITLES: Record<CreateVaultSectionId, I18nKey> = {
-  kdf: "modal.settings.section.kdf",
-  backup: "modal.settings.section.backup",
-  storage: "modal.settings.section.storage",
-  unlocked_folder: "modal.settings.section.unlocked_folder",
-  auto_close: "modal.settings.section.auto_close",
-  clipboard: "modal.settings.section.clipboard",
+  kdf: "modal.vault_settings.section.kdf",
+  backup: "modal.vault_settings.section.backup",
+  storage: "modal.vault_settings.section.storage",
+  unlocked_folder: "modal.vault_settings.section.unlocked_folder",
+  auto_close: "modal.vault_settings.section.auto_close",
+  clipboard: "modal.vault_settings.section.clipboard",
   list: "vault.create.section.list",
   file_manager: "vault.create.section.file_manager",
-  overwriting: "modal.settings.section.overwriting",
+  overwriting: "modal.vault_settings.section.overwriting",
 };
 
 /** A section, with its choice on the header. It opens by itself on a problem inside it. */
@@ -767,7 +767,7 @@ function CreateVaultSettingsStep(form: StepProps) {
         <SettingsLockedFields draft={draft}>
           {lists ? (
             <VaultSettingsBackupSection
-              config={draft.backup}
+              settings={draft.backup}
               lists={lists}
               onChange={(patch) => onChange({ backup: { ...draft.backup, ...patch } })}
             />
@@ -782,7 +782,7 @@ function CreateVaultSettingsStep(form: StepProps) {
       <CreateVaultSection id="storage" form={form}>
         <SettingsLockedFields draft={draft}>
           <VaultSettingsStorageSection
-            config={draft.storage}
+            settings={draft.storage}
             disabled={!makesNewStore}
             disabledLine={importsVaultCopy(draft) ? t("vault.create.storage_copied") : null}
             onChange={(patch) => onChange({ storage: { ...draft.storage, ...patch } })}
@@ -794,7 +794,7 @@ function CreateVaultSettingsStep(form: StepProps) {
         <SettingsLockedFields draft={draft}>
           {lists ? (
             <VaultUnlockedFolderSection
-              config={draft.unlocked_folder}
+              settings={draft.unlocked_folder}
               saved={lists.saved.unlocked}
               here={lists.here}
               vaultId={null}
@@ -854,7 +854,7 @@ function CreateVaultSettingsStep(form: StepProps) {
               }}
             />
             <FieldErrors errors={createVaultErrorsForField(errors, "group")} />
-            <FieldLabel>{t("modal.settings.field.group.new_name")}</FieldLabel>
+            <FieldLabel>{t("modal.vault_settings.field.group.new_name")}</FieldLabel>
             <ThemedInput
               value={draft.groupName}
               disabled={groupsUnavailable}
@@ -878,7 +878,7 @@ function CreateVaultSettingsStep(form: StepProps) {
           </View>
           <SettingsLockedFields draft={draft}>
             <VaultListFields
-              config={{ order: draft.order, hidden: visibility.hidden }}
+              settings={{ order: draft.order, hidden: visibility.hidden }}
               onChange={onChange}
               hiddenLockedHint={
                 visibility.byGroup
@@ -908,7 +908,7 @@ function CreateVaultSettingsStep(form: StepProps) {
       <CreateVaultSection id="overwriting" form={form}>
         <SettingsLockedFields draft={draft}>
           <VaultSettingsOverwritingSection
-            config={draft.security}
+            settings={draft.security}
             plaintext={draft.storage.mode === "plain_text"}
             onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}
           />

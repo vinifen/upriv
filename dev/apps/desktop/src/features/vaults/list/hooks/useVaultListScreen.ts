@@ -9,8 +9,8 @@ import {
   useVaultSecurityService,
   useVaultService,
 } from "@/platform/services";
-import { useAppSettingsContext } from "@/features/system/settings";
-import { useAppRefresh } from "@/features/system/refresh";
+import { useAppSettingsContext } from "@/features/app/settings";
+import { useAppRefresh } from "@/features/app/refresh";
 import type {
   CreateVaultGroupAssignment,
   CreateVaultPasswords,
@@ -39,7 +39,7 @@ import {
   importSpaceShortText,
   fileNameOfPath,
   vaultCanSaveBackupNow,
-  vaultConfigEditAllowed,
+  vaultEditAllowed,
   vaultDeleteHold,
   isVaultDeleteUnfinished,
   resolveVaultListStatus,
@@ -1598,8 +1598,8 @@ export function useVaultListScreen() {
       if (patch.id && patch.id !== vaultId && settingsVaultId === vaultId) {
         setSettingsVaultId(patch.id);
       }
-      if (patch.id && patch.id !== vaultId && settings.app.last_opened_vault.trim() === vaultId) {
-        void patchSettings({ app: { last_opened_vault: patch.id } }, { memoryOnly: true });
+      if (patch.id && patch.id !== vaultId && settings.ui.last_opened_vault.trim() === vaultId) {
+        void patchSettings({ ui: { last_opened_vault: patch.id } }, { memoryOnly: true });
       }
       recordVaultHiddenIfNeeded(previous?.hidden, patch.hidden);
     },
@@ -1607,7 +1607,7 @@ export function useVaultListScreen() {
       patchSettings,
       recordVaultHiddenIfNeeded,
       setSettingsVaultId,
-      settings.app.last_opened_vault,
+      settings.ui.last_opened_vault,
       settingsVaultId,
       updateVaultSettings,
       vaults,
@@ -1688,7 +1688,7 @@ export function useVaultListScreen() {
     modals.dataFolderOpen ||
     modals.logsOpen ||
     modals.helpOpen ||
-    modals.systemInfoOpen ||
+    modals.appInfoOpen ||
     modals.vaultInfoVaultId ||
     modals.backupVaultId ||
     modals.exportVaultId ||
@@ -1790,7 +1790,7 @@ export function useVaultListScreen() {
    */
   const enqueueBackupDelete = useCallback(
     (vault: VaultListItem, keys: readonly string[], mode: DeleteMode, now: boolean): boolean => {
-      if (!vaultConfigEditAllowed("action.delete_backups", vault, pipelineListStatus)) return false;
+      if (!vaultEditAllowed("action.delete_backups", vault, pipelineListStatus)) return false;
       return enqueueDelete({
         kind: "backups",
         vaultId: vault.id,
@@ -2027,7 +2027,7 @@ export function useVaultListScreen() {
         void refresh();
       },
       isRefreshing,
-      onOpenSystemSettings: () => {
+      onOpenAppSettings: () => {
         if (!modals.setAppSettingsOpen(true)) {
           showToast(
             t(
@@ -2067,7 +2067,7 @@ export function useVaultListScreen() {
       },
       onViewLogs: () => modals.setLogsOpen(true),
       onOpenHelp: () => modals.setHelpOpen(true),
-      onOpenSystemInfo: () => modals.setSystemInfoOpen(true),
+      onOpenAppInfo: () => modals.setAppInfoOpen(true),
     },
     list: {
       vaults,
@@ -2294,7 +2294,7 @@ export function useVaultListScreen() {
       onStopMove: backupMove.stop,
       deleteAllowed:
         modals.backupVault !== null &&
-        vaultConfigEditAllowed("action.delete_backups", modals.backupVault, pipelineListStatus),
+        vaultEditAllowed("action.delete_backups", modals.backupVault, pipelineListStatus),
       deleteQueue: deletes,
       onDelete: (keys: readonly string[], mode: DeleteMode, now: boolean) =>
         modals.backupVault !== null && enqueueBackupDelete(modals.backupVault, keys, mode, now),
@@ -2439,9 +2439,9 @@ export function useVaultListScreen() {
       open: modals.helpOpen,
       onClose: () => modals.setHelpOpen(false),
     },
-    systemInfo: {
-      open: modals.systemInfoOpen,
-      onClose: () => modals.setSystemInfoOpen(false),
+    appInfo: {
+      open: modals.appInfoOpen,
+      onClose: () => modals.setAppInfoOpen(false),
     },
     vaultInfo: {
       vault: modals.vaultInfoVault,

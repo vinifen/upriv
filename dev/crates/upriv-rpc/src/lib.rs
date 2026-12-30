@@ -20,18 +20,18 @@ use upriv_core::logging::{
     Logger,
 };
 use upriv_core::{
-    change_vault_kdf, change_vault_password, change_vault_storage, close_state, close_vault,
-    close_vault_auto, close_vault_now, create_vault_as_job, create_vault_group_with_sort,
-    data_folder_lost, data_folder_quarantined_files, data_folder_size, delete_vault_group,
-    discover_bootstrap_root, finish_import_session, finish_password_change, hurry_close,
-    known_vault_ids, list_vaults, load_app_settings, load_vault_config, load_vault_groups,
-    open_import_session, rebuild_vault, rename_vault, reorder_vault_group_vaults,
-    reorder_vault_groups, resolve_data_folder, save_app_settings_session, suggested_data_folder,
-    update_blobs, update_vault_group, vault_disk_usage, vault_key_status, vault_list_item,
-    vault_quarantined_files, AppSettings, CloseState, DataFolderBootstrapPrefs, DataFolderContent,
-    ImportEnd, KdfCost, ResolveDataFolder, ResolveDataFolderOptions, UpdateVaultGroupParams,
-    VaultConfig, VaultGroup, VaultListItem, VaultPlainFiles, VaultStorage, VaultStorageMode,
-    VaultWelcome,
+    change_vault_kdf, change_vault_password, change_vault_storage, chosen_data_folder, close_state,
+    close_vault, close_vault_auto, close_vault_now, create_vault_as_job,
+    create_vault_group_with_sort, data_folder_lost, data_folder_quarantined_files,
+    data_folder_size, delete_vault_group, finish_import_session, finish_password_change,
+    hurry_close, known_vault_ids, list_vaults, load_app_settings, load_vault_groups,
+    load_vault_settings, open_import_session, rebuild_vault, rename_vault,
+    reorder_vault_group_vaults, reorder_vault_groups, resolve_data_folder,
+    save_app_settings_session, suggested_data_folder, update_blobs, update_vault_group,
+    vault_disk_usage, vault_key_status, vault_list_item, vault_quarantined_files, AppSettings,
+    CloseState, DataFolderContent, ImportEnd, InitialAppSettings, KdfCost, ResolveDataFolder,
+    ResolveDataFolderOptions, UpdateVaultGroupParams, VaultGroup, VaultListItem, VaultPlainFiles,
+    VaultSettings, VaultStorage, VaultStorageMode, VaultWelcome,
 };
 
 mod data_folder_ops;
@@ -117,20 +117,16 @@ struct ResolveParams {
     /// Debug-only alternate app home (`UPRIV_DEV` must be set); rejected otherwise.
     #[serde(default)]
     binary_dir: Option<String>,
-    bootstrap: Option<BootstrapPrefsParams>,
+    initial_settings: Option<InitialAppSettingsParams>,
 }
 
-/// Bootstrap UI prefs that seed a data folder's `settings.toml` only when
-/// it is written new: a data folder an apply makes, or one whose
-/// `settings.toml` is missing.
-///
-/// Wire nests these under `bootstrap` (camelCase) so future pre-root UI prefs
-/// (theme selector on Gate, high-contrast, etc.) extend this bag. Settings
-/// that read are never rewritten from it — see AGENT.md § "Selecting an
-/// existing `.upriv`".
+/// `initialSettings`: what the person chose before there was a data folder. It
+/// seeds a data folder's `app_settings.toml` only when that file is written
+/// new: a data folder an apply makes, or one whose `app_settings.toml` is
+/// missing. Settings that read are never rewritten from it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BootstrapPrefsParams {
+struct InitialAppSettingsParams {
     #[serde(default)]
     locale: Option<String>,
 }
@@ -193,12 +189,12 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_close_phase" => vault_close_phase(req.params),
         "vault_close_hurry" => vault_close_hurry(req.params),
         "vault_export_capabilities" => vault_ops::vault_export_capabilities(req.params),
-        "vault_config_get" => vault_config_get(req.params),
+        "vault_settings_get" => vault_settings_get(req.params),
         "vault_disk_usage" => vault_disk_usage_rpc(req.params),
         "data_folder_size" => data_folder_size_rpc(),
         "quarantined_file_list" => quarantined_file_list(req.params),
         "vault_key_status" => vault_key_status_rpc(req.params),
-        "vault_config_save" => vault_config_save(req.params),
+        "vault_settings_save" => vault_settings_save(req.params),
         "vault_rename" => vault_rename(req.params),
         "vault_delete" => vault_ops::vault_delete(req.params),
         "vault_export" => vault_ops::vault_export(req.params),
@@ -290,12 +286,12 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
             );
         }
     };
-    let bootstrap = match bootstrap_prefs(parsed.bootstrap.as_ref()) {
-        Ok(prefs) => prefs,
+    let initial_settings = match initial_app_settings(parsed.initial_settings.as_ref()) {
+        Ok(initial) => initial,
         Err(response) => return response,
     };
     let options = ResolveDataFolderOptions {
-        bootstrap: Some(bootstrap),
+        initial_settings: Some(initial_settings),
         explicit: match parsed.explicit_path.filter(|s| !s.trim().is_empty()) {
             Some(path) => {
                 let path = PathBuf::from(path);
@@ -320,7 +316,7 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
             };
             let source = source.as_str();
             let switch = place.as_ref().and_then(upriv_core::enter_choice);
-            upriv_core::config::enter_data_folder(&root, false);
+            upriv_core::settings::enter_data_folder(&root, false);
             log_app_started("data_folder_resolve");
             log_data_folder_ready(source);
             // Probe can run more than once on Gate launch — keep at DEBUG.
@@ -367,7 +363,7 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
 /// What core did on its own to a file it could not read, since the last
 /// answer that carried it: each notice is carried once.
 fn file_notices() -> Value {
-    json!(upriv_core::config::file_notices::take_file_notices())
+    json!(upriv_core::settings::file_notices::take_file_notices())
 }
 
 /// The files a newer Upriv wrote, as their last reads found them: those of
@@ -377,7 +373,7 @@ fn too_new(root: Option<&Path>) -> Value {
     let list = upriv_core::app_home_dir()
         .ok()
         .map(|home| upriv_core::folder_list::data_folder::list_path(&home));
-    json!(upriv_core::config::too_new::too_new_files(
+    json!(upriv_core::settings::too_new::too_new_files(
         root,
         list.as_deref()
     ))
@@ -411,25 +407,25 @@ fn fail_loud_data_folder_resolve(error: upriv_core::UprivError) -> RpcResponse {
     map_core_err(error)
 }
 
-/// The preferences a data folder's settings start with, when an apply makes
-/// it or a resolve or an apply finds its `settings.toml` missing.
-/// `bootstrap.locale` is required on every resolve and apply, checked before
+/// What a data folder's settings start with, when an apply makes it or a
+/// resolve or an apply finds its `app_settings.toml` missing.
+/// `initialSettings.locale` is required on every resolve and apply, checked before
 /// anything is written, so those settings never start on the built-in
 /// default locale.
-fn bootstrap_prefs(
-    bootstrap: Option<&BootstrapPrefsParams>,
-) -> Result<DataFolderBootstrapPrefs, RpcResponse> {
-    let locale = bootstrap
-        .and_then(|prefs| prefs.locale.as_deref())
+fn initial_app_settings(
+    params: Option<&InitialAppSettingsParams>,
+) -> Result<InitialAppSettings, RpcResponse> {
+    let locale = params
+        .and_then(|params| params.locale.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
     match locale {
-        Some(value) => Ok(DataFolderBootstrapPrefs {
+        Some(value) => Ok(InitialAppSettings {
             locale: Some(value.to_string()),
         }),
         None => Err(err(
             "invalid_request",
-            "bootstrap.locale is required".into(),
+            "initialSettings.locale is required".into(),
         )),
     }
 }
@@ -467,7 +463,7 @@ fn app_settings_get() -> RpcResponse {
                 },
                 None => None,
             };
-            // Logging session opens lazily on the first `log_event` (e.g. settings_saved).
+            // Logging session opens lazily on the first `log_event` (e.g. app_settings_saved).
             ok(json!({
                 "settings": loaded.settings,
                 "rootPath": root_path,
@@ -618,12 +614,13 @@ fn log_delete(params: Value) -> RpcResponse {
     }
 }
 
-/// Bootstrap (never `data_folder_ready` this process, no `.upriv` yet) → `Ok(None)`.
+/// Before the first data folder (never `data_folder_ready` this process, no
+/// `.upriv` yet) → `Ok(None)`.
 /// After a data folder was ready, finding none is mid-session integrity: the
 /// data folder in use was lost (case B). Its selection stays, and the call
 /// answers `data_folder_not_found`, so the Gate resolves again.
 fn optional_data_folder() -> Result<Option<upriv_core::DataFolder>, RpcResponse> {
-    match discover_bootstrap_root() {
+    match chosen_data_folder() {
         Ok(Some(root)) => Ok(Some(root)),
         Ok(None) if data_folder_was_ready() => Err(map_core_err(data_folder_lost())),
         Ok(None) => Ok(None),
@@ -978,7 +975,7 @@ fn vault_list() -> RpcResponse {
     };
     match list_vaults(&root) {
         Ok(items) => {
-            let taken: Vec<String> = upriv_core::config::backups_folder_ids(&root)
+            let taken: Vec<String> = upriv_core::settings::backups_folder_ids(&root)
                 .into_iter()
                 .filter(|id| !items.iter().any(|item| &item.id == id))
                 .collect();
@@ -1012,7 +1009,7 @@ struct VaultCreateParams {
     password: SecretString,
     /// The unlock effort the new store is sealed with. Every create sends it.
     kdf: KdfCost,
-    settings: VaultConfig,
+    settings: VaultSettings,
     #[serde(default)]
     welcome: Option<VaultWelcomeParams>,
     job: String,
@@ -1235,7 +1232,7 @@ struct VaultChangeStorageParams {
 }
 
 /// Seal a closed vault's storage value with its password, then copy it into
-/// `config.toml`.
+/// `vault_settings.toml`.
 fn vault_change_storage(params: Value) -> RpcResponse {
     let parsed: VaultChangeStorageParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -1429,7 +1426,7 @@ fn vault_close_hurry(params: Value) -> RpcResponse {
     }
 }
 
-/// The bytes of every file in the data folder's `.upriv`, for System Info:
+/// The bytes of every file in the data folder's `.upriv`, for App Info:
 /// `{ bytes }`. A walk of every file, so it runs on the folder lane.
 fn data_folder_size_rpc() -> RpcResponse {
     let root = match require_data_folder() {
@@ -1515,7 +1512,7 @@ fn vault_key_status_rpc(params: Value) -> RpcResponse {
     }
 }
 
-fn vault_config_get(params: Value) -> RpcResponse {
+fn vault_settings_get(params: Value) -> RpcResponse {
     let parsed: VaultIdParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
@@ -1534,12 +1531,12 @@ fn vault_config_get(params: Value) -> RpcResponse {
     if !dir.host_is_dir() {
         return map_core_err(upriv_core::UprivError::VaultNotFound(dir));
     }
-    match load_vault_config(&dir) {
-        Ok(config) => match serde_json::to_value(&config) {
+    match load_vault_settings(&dir) {
+        Ok(settings) => match serde_json::to_value(&settings) {
             Ok(settings) => ok(json!({ "settings": settings })),
             Err(error) => err("invalid_request", error.to_string()),
         },
-        Err(upriv_core::UprivError::VaultConfigInvalid { path, .. }) if !path.host_exists() => {
+        Err(upriv_core::UprivError::VaultSettingsInvalid { path, .. }) if !path.host_exists() => {
             map_core_err(upriv_core::UprivError::VaultNotFound(dir))
         }
         Err(error) => map_core_err(error),
@@ -1548,17 +1545,17 @@ fn vault_config_get(params: Value) -> RpcResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultConfigSaveParams {
+struct VaultSettingsSaveParams {
     id: String,
     /// The settings as the window holds them. Their folder lists are not
     /// read: `lists` carries what changed in them.
-    settings: VaultConfig,
+    settings: VaultSettings,
     #[serde(default)]
     lists: upriv_core::VaultListChanges,
 }
 
-fn vault_config_save(params: Value) -> RpcResponse {
-    let parsed: VaultConfigSaveParams = match serde_json::from_value(params) {
+fn vault_settings_save(params: Value) -> RpcResponse {
+    let parsed: VaultSettingsSaveParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -1574,7 +1571,7 @@ fn vault_config_save(params: Value) -> RpcResponse {
     if !dir.host_is_dir() {
         return map_core_err(upriv_core::UprivError::VaultNotFound(dir));
     }
-    match upriv_core::save_vault_config_checked(&root, id, &parsed.settings, &parsed.lists) {
+    match upriv_core::save_vault_settings_checked(&root, id, &parsed.settings, &parsed.lists) {
         Ok(saved) => ok(
             json!({ "id": id, "deviceRegistryPending": saved.device_registry_pending, "keptFolders": saved.kept_folders }),
         ),
@@ -1612,7 +1609,7 @@ fn vault_rename(params: Value) -> RpcResponse {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AppSettingsSaveParams {
-    /// Nested `AppSettings` (snake_case sections: `ui`, `logging`, `app`). Its
+    /// Nested `AppSettings` (snake_case sections: `ui`, `passwords`, `logging`, …). Its
     /// folder lists are not read: `lists` carries what changed in them.
     settings: AppSettings,
     #[serde(default)]
@@ -1632,7 +1629,7 @@ fn app_settings_save(params: Value) -> RpcResponse {
             let _ = ensure_logging_session();
             log_event(
                 LogLevel::Info,
-                "settings_saved",
+                "app_settings_saved",
                 &[
                     ("wrote", if wrote { "true" } else { "false" }),
                     ("locale", settings.ui.locale.as_str()),
@@ -1658,7 +1655,7 @@ fn app_settings_save(params: Value) -> RpcResponse {
         }
         Err(error) => {
             // Code only. The Display string of a settings error includes a path.
-            log_event(LogLevel::Error, "settings_save_failed", &[]);
+            log_event(LogLevel::Error, "app_settings_save_failed", &[]);
             map_core_err_response(error, false)
         }
     }
@@ -1782,10 +1779,10 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::DataFolderUnavailable(_) => ("data_folder_unavailable", None),
         upriv_core::UprivError::DataFolderSwitchBusy => ("data_folder_switch_busy", None),
         upriv_core::UprivError::VaultNotFound(p) => ("vault_not_found", Some(p.as_path())),
-        upriv_core::UprivError::VaultConfigInvalid { path, .. } => {
-            ("vault_config_invalid", Some(path.as_path()))
+        upriv_core::UprivError::VaultSettingsInvalid { path, .. } => {
+            ("vault_settings_invalid", Some(path.as_path()))
         }
-        upriv_core::UprivError::VaultConfigBusy { .. } => ("vault_config_busy", None),
+        upriv_core::UprivError::VaultSettingsBusy { .. } => ("vault_settings_busy", None),
         upriv_core::UprivError::VaultGroupsInvalid { path, .. } => {
             ("vault_groups_invalid", Some(path.as_path()))
         }
@@ -1943,7 +1940,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultUnlockBlocked { retry_after_secs } => {
             Some(json!({ "retryAfterSecs": retry_after_secs }))
         }
-        upriv_core::UprivError::VaultConfigBusy { target } => Some(json!({ "target": target })),
+        upriv_core::UprivError::VaultSettingsBusy { target } => Some(json!({ "target": target })),
         upriv_core::UprivError::FileTooNew {
             file,
             format_version,
@@ -2442,12 +2439,12 @@ mod contract_tests {
         "vault_close_phase",
         "vault_close_hurry",
         "vault_export_capabilities",
-        "vault_config_get",
+        "vault_settings_get",
         "vault_disk_usage",
         "data_folder_size",
         "quarantined_file_list",
         "vault_key_status",
-        "vault_config_save",
+        "vault_settings_save",
         "vault_rename",
         "vault_delete",
         "vault_export",
@@ -2535,9 +2532,9 @@ mod contract_tests {
         response.error.as_ref().map(|e| e.code.as_str())
     }
 
-    fn vault_config(id: &str, display_name: &str) -> upriv_core::VaultConfig {
-        upriv_core::VaultConfig {
-            vault: upriv_core::config::VaultIdentitySection {
+    fn vault_settings(id: &str, display_name: &str) -> upriv_core::VaultSettings {
+        upriv_core::VaultSettings {
+            vault: upriv_core::settings::VaultIdentitySection {
                 id: id.into(),
                 display_name: display_name.into(),
                 order: 1,
@@ -2560,7 +2557,7 @@ mod contract_tests {
     /// chosen, before it looks for a data folder.
     #[test]
     fn an_import_needs_what_was_chosen() {
-        let settings = json!(vault_config("notes", "Notes"));
+        let settings = json!(vault_settings("notes", "Notes"));
         let new_vault = json!({
             "settings": settings,
             "password": "pass-word-ok",
@@ -2922,20 +2919,20 @@ mod contract_tests {
         );
     }
 
-    fn bootstrap(locale: Option<&str>) -> BootstrapPrefsParams {
-        BootstrapPrefsParams {
+    fn initial_params(locale: Option<&str>) -> InitialAppSettingsParams {
+        InitialAppSettingsParams {
             locale: locale.map(|s| s.to_string()),
         }
     }
 
     #[test]
-    fn bootstrap_prefs_need_a_locale() {
-        assert!(bootstrap_prefs(None).is_err());
-        assert!(bootstrap_prefs(Some(&bootstrap(None))).is_err());
-        assert!(bootstrap_prefs(Some(&bootstrap(Some("")))).is_err());
-        assert!(bootstrap_prefs(Some(&bootstrap(Some("   ")))).is_err());
+    fn the_initial_settings_need_a_locale() {
+        assert!(initial_app_settings(None).is_err());
+        assert!(initial_app_settings(Some(&initial_params(None))).is_err());
+        assert!(initial_app_settings(Some(&initial_params(Some("")))).is_err());
+        assert!(initial_app_settings(Some(&initial_params(Some("   ")))).is_err());
         assert_eq!(
-            bootstrap_prefs(Some(&bootstrap(Some("  es  "))))
+            initial_app_settings(Some(&initial_params(Some("  es  "))))
                 .unwrap()
                 .locale
                 .as_deref(),
@@ -3001,7 +2998,7 @@ mod contract_tests {
         let root = upriv_core::DataFolder::discover(dir.path()).unwrap();
         upriv_core::create_vault(
             &root,
-            vault_config("busy-root", "Busy Root"),
+            vault_settings("busy-root", "Busy Root"),
             b"pass-word-ok",
             upriv_core::KdfCost::new(32, 1).unwrap(),
         )
@@ -3010,7 +3007,7 @@ mod contract_tests {
 
         let blocked = call(
             "data_folder_apply",
-            json!({ "bootstrap": { "locale": "en" } }),
+            json!({ "initialSettings": { "locale": "en" } }),
         );
         assert_eq!(
             error_code(&blocked),
@@ -3022,7 +3019,7 @@ mod contract_tests {
         // The list is left alone: the app home is shared by every test here.
         let after = call(
             "data_folder_apply",
-            json!({ "bootstrap": { "locale": "en" } }),
+            json!({ "initialSettings": { "locale": "en" } }),
         );
         assert_ne!(
             after.error.as_ref().map(|e| e.code.as_str()),

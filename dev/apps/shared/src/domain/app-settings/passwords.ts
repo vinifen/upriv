@@ -1,4 +1,4 @@
-import type { PasswordSettingsConfig } from "./types";
+import type { PasswordSettings } from "./types";
 
 export const PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN = 10;
 export const PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX = 600;
@@ -15,7 +15,7 @@ export const GENERATED_SEVEN_ZIP_PASSWORD_LENGTH = 20;
 const GENERATED_PASSWORD_ALPHABET_SIZE = 69;
 const GENERATED_PASSWORD_CLASS_SIZES = [24, 25, 8, 12] as const;
 
-export const DEFAULT_PASSWORD_SETTINGS: PasswordSettingsConfig = {
+export const DEFAULT_PASSWORD_SETTINGS: PasswordSettings = {
   clipboard_clear_seconds: DEFAULT_PASSWORD_CLIPBOARD_CLEAR_SECONDS,
   generated_vault_length: GENERATED_VAULT_PASSWORD_LENGTH,
   generated_seven_zip_length: GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
@@ -26,7 +26,7 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
   return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
-export function normalizePasswordSettings(raw: unknown): PasswordSettingsConfig {
+export function normalizePasswordSettings(raw: unknown): PasswordSettings {
   const src =
     typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined;
   return {

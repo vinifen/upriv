@@ -1,6 +1,6 @@
 import { buildCreateVaultResult, createEmptyCreateVaultDraft } from "..";
 import type { CreateVaultDraft } from "..";
-import type { VaultSettingsConfig } from "../../vault-settings";
+import type { VaultSettings } from "../../vault-settings";
 
 export function createVaultDraftFixture(
   existingOrders: readonly number[] = [],
@@ -17,6 +17,6 @@ export function createVaultDraftFixture(
 }
 
 /** The settings a default draft would save. */
-export function vaultSettingsFixture(): VaultSettingsConfig {
+export function vaultSettingsFixture(): VaultSettings {
   return buildCreateVaultResult(createVaultDraftFixture(), []).settings;
 }

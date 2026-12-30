@@ -42,8 +42,8 @@ function input(label: string): HTMLInputElement {
   return within(group(label)).getByRole("textbox") as HTMLInputElement;
 }
 
-const MEMORY = "modal.settings.field.kdf.memory";
-const PASSES = "modal.settings.field.kdf.passes";
+const MEMORY = "modal.vault_settings.field.kdf.memory";
+const PASSES = "modal.vault_settings.field.kdf.passes";
 
 beforeAll(() => {
   window.matchMedia = vi
@@ -81,7 +81,7 @@ describe("KdfCostFields", () => {
     }
     const unit = within(group(MEMORY)).getByRole("combobox");
     expect(memoryInput.parentElement?.contains(unit)).toBe(true);
-    expect(unit.textContent).toContain("modal.settings.kdf.unit_mib");
+    expect(unit.textContent).toContain("modal.vault_settings.kdf.unit_mib");
   });
 
   it("chooses a radio, keeping what Another's input holds", () => {
@@ -94,25 +94,25 @@ describe("KdfCostFields", () => {
     const changes = show(kdfChoiceFromCost({ memoryMib: 2048, passes: 8 }));
     const memory = input(MEMORY);
     const unit = within(group(MEMORY)).getByRole("combobox");
-    expect(screen.getByText("modal.settings.option.kdf.memory_other_desc")).toBeTruthy();
+    expect(screen.getByText("modal.vault_settings.option.kdf.memory_other_desc")).toBeTruthy();
 
     // Auto reads 16 as GiB, over the maximum.
     fireEvent.change(memory, { target: { value: "16" } });
-    expect(unit.textContent).toContain("modal.settings.kdf.unit_gib");
+    expect(unit.textContent).toContain("modal.vault_settings.kdf.unit_gib");
     // Focus moving from the input to its unit select applies no limit yet.
     fireEvent.blur(memory, { relatedTarget: unit });
     expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "16", last: 2048, unit: "auto" });
 
     fireEvent.click(unit);
-    fireEvent.click(screen.getByRole("option", { name: "modal.settings.kdf.unit_mib" }));
+    fireEvent.click(screen.getByRole("option", { name: "modal.vault_settings.kdf.unit_mib" }));
     expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "16", last: 2048, unit: "MiB" });
     expect(memory.value).toBe("16");
-    expect(unit.textContent).toContain("modal.settings.kdf.unit_mib");
+    expect(unit.textContent).toContain("modal.vault_settings.kdf.unit_mib");
     expect(
-      screen.getByText('modal.settings.kdf.read.memory_under_mib{"value":"16","mib":"32"}'),
+      screen.getByText('modal.vault_settings.kdf.read.memory_under_mib{"value":"16","mib":"32"}'),
     ).toBeTruthy();
     // Auto's rule is no longer the one that reads the number.
-    expect(screen.queryByText("modal.settings.option.kdf.memory_other_desc")).toBeNull();
+    expect(screen.queryByText("modal.vault_settings.option.kdf.memory_other_desc")).toBeNull();
 
     fireEvent.blur(unit, { relatedTarget: null });
     expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "32", last: 32, unit: "MiB" });
@@ -122,7 +122,7 @@ describe("KdfCostFields", () => {
     const changes = show(kdfChoiceFromCost({ memoryMib: 2048, passes: 8 }));
     const memory = input(MEMORY);
     fireEvent.click(within(group(MEMORY)).getByRole("combobox"));
-    fireEvent.click(screen.getByRole("option", { name: "modal.settings.kdf.unit_gib" }));
+    fireEvent.click(screen.getByRole("option", { name: "modal.vault_settings.kdf.unit_gib" }));
     fireEvent.change(memory, { target: { value: "0" } });
     fireEvent.blur(memory, { relatedTarget: null });
     expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "0.03125", last: 32, unit: "GiB" });
@@ -136,16 +136,18 @@ describe("KdfCostFields", () => {
     fireEvent.change(memory, { target: { value: "1,5 GiB" } });
     expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "1,5", last: 2048, unit: "auto" });
     expect(
-      screen.getByText('modal.settings.kdf.read.memory_gib_exact{"value":"1.5","mib":"1536"}'),
+      screen.getByText(
+        'modal.vault_settings.kdf.read.memory_gib_exact{"value":"1.5","mib":"1536"}',
+      ),
     ).toBeTruthy();
     expect(within(group(MEMORY)).getByRole("combobox").textContent).toContain(
-      "modal.settings.kdf.unit_gib",
+      "modal.vault_settings.kdf.unit_gib",
     );
 
     fireEvent.change(memory, { target: { value: "16" } });
     expect(
       screen.getByText(
-        'modal.settings.kdf.read.memory_over_gib{"value":"16","mib":"8192","gib":"8"}',
+        'modal.vault_settings.kdf.read.memory_over_gib{"value":"16","mib":"8192","gib":"8"}',
       ),
     ).toBeTruthy();
     fireEvent.blur(memory);
@@ -162,7 +164,7 @@ describe("KdfCostFields", () => {
     const changes = show(kdfChoiceFromCost({ memoryMib: 256, passes: 3 }));
     const passes = input(PASSES);
     fireEvent.change(passes, { target: { value: "" } });
-    expect(screen.getByText('modal.settings.kdf.read.passes_empty{"n":"3"}')).toBeTruthy();
+    expect(screen.getByText('modal.vault_settings.kdf.read.passes_empty{"n":"3"}')).toBeTruthy();
     fireEvent.blur(passes);
     expect(changes.at(-1)?.passes).toEqual({ radio: null, text: "3", last: 3 });
   });
@@ -182,12 +184,12 @@ describe("KdfCostFields", () => {
   it("wears the badge of the range Another's number falls in, only while it is chosen", () => {
     show(kdfChoiceFromCost({ memoryMib: 64, passes: 8 }));
     const other = radios(MEMORY)[3].closest("label");
-    expect(other?.textContent).toContain("modal.settings.badge.less_secure");
-    expect(other?.textContent).toContain("modal.settings.kdf.range.memory_least");
+    expect(other?.textContent).toContain("modal.vault_settings.badge.less_secure");
+    expect(other?.textContent).toContain("modal.vault_settings.kdf.range.memory_least");
     cleanup();
     show();
     expect(radios(MEMORY)[3].closest("label")?.textContent).not.toContain(
-      "modal.settings.badge.less_secure",
+      "modal.vault_settings.badge.less_secure",
     );
   });
 });
@@ -208,7 +210,7 @@ describe("VaultSettingsKdfSection", () => {
     expect(radios(MEMORY).find((radio) => radio.checked)?.value).toBe("other");
     expect(input(MEMORY).value).toBe("1536");
     expect(radios(PASSES).find((radio) => radio.checked)?.value).toBe("4");
-    expect(screen.getByText("modal.settings.field.kdf.import_package")).toBeTruthy();
+    expect(screen.getByText("modal.vault_settings.field.kdf.import_package")).toBeTruthy();
     cleanup();
 
     render(

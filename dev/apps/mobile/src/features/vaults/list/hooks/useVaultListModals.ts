@@ -19,7 +19,7 @@ export function useVaultListModals() {
   const [groupsDirty, setGroupsDirty] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [systemInfoOpen, setSystemInfoOpen] = useState(false);
+  const [appInfoOpen, setAppInfoOpen] = useState(false);
   const [vaultInfoVaultId, setVaultInfoVaultId] = useState<string | null>(null);
   /** The vault whose Delete vault window is open. */
   const [resetWorkspaceVaultId, setResetWorkspaceVaultId] = useState<string | null>(null);
@@ -63,8 +63,8 @@ export function useVaultListModals() {
     setLogsOpen,
     helpOpen,
     setHelpOpen,
-    systemInfoOpen,
-    setSystemInfoOpen,
+    appInfoOpen,
+    setAppInfoOpen,
     vaultInfoVaultId,
     setVaultInfoVaultId,
     resetWorkspaceVaultId,

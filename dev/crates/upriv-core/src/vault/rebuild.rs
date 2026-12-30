@@ -84,7 +84,7 @@ pub struct VaultRebuild {
     pub copy: Option<String>,
     /// Why no copy was written before the tree step.
     pub copy_skipped: Option<BackupSkip>,
-    /// The rebuilt tree holds the default storage value, and `config.toml`
+    /// The rebuilt tree holds the default storage value, and `vault_settings.toml`
     /// said another: plain text is off until the Storage change turns it on.
     pub storage_reset: bool,
 }
@@ -397,22 +397,22 @@ fn write_positions(
 }
 
 /// A rebuilt tree holds the default storage value, so the copy in
-/// `config.toml` follows before the open that comes after: a plain-text
+/// `vault_settings.toml` follows before the open that comes after: a plain-text
 /// vault opens encrypted until the Storage change turns plain text on again.
 /// True when the copy was not the default. A copy that cannot be written
 /// disagrees with the tree, and that open resets it.
 fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
-    let Ok(mut config) = crate::config::load_vault_config(vault_dir) else {
+    let Ok(mut settings) = crate::settings::load_vault_settings(vault_dir) else {
         return false;
     };
-    let storage_reset = !config.storage.is_default();
-    let confirm_reset = !config.unlocked_folder.confirm_changes;
+    let storage_reset = !settings.storage.is_default();
+    let confirm_reset = !settings.unlocked_folder.confirm_changes;
     if !storage_reset && !confirm_reset {
         return false;
     }
-    config.storage = VaultStorage::default();
-    config.unlocked_folder.confirm_changes = true;
-    if crate::config::save_vault_config(vault_dir, &config).is_err() {
+    settings.storage = VaultStorage::default();
+    settings.unlocked_folder.confirm_changes = true;
+    if crate::settings::save_vault_settings(vault_dir, &settings).is_err() {
         log_event(
             LogLevel::Warn,
             "vault_storage_copy_kept",
@@ -428,17 +428,17 @@ fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
 /// so a failure here is logged, not returned.
 fn record_rebuild(vault_dir: &Path, vault_id: &str, index: &VaultIndex, keys: &Keyring) {
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
-    let recorded = crate::config::load_vault_config(vault_dir).and_then(|config| {
+    let recorded = crate::settings::load_vault_settings(vault_dir).and_then(|settings| {
         let hash = crate::store::content_hash_hex(&store)?;
         record_store_rewritten(
             vault_dir,
             vault_id,
-            &config.vault.display_name,
+            &settings.vault.display_name,
             &hash,
             Some(index_logical_hash(index, keys)),
             Some(recorded_files_bytes(
                 super::files_bytes(index),
-                config.security.hide_sizes,
+                settings.security.hide_sizes,
             )),
         )
     });
@@ -475,7 +475,7 @@ mod tests {
     const PW: &[u8] = b"pass-word-ok";
     const NEXT: &[u8] = b"next-pass-ok";
 
-    fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> crate::settings::VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -486,12 +486,12 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     fn notes() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         (tmp, root)
     }
 
@@ -619,9 +619,9 @@ mode = "encrypted"
     /// its index lost. Its close writes a backup when `backups` is true.
     fn empties_then_lost_index(backups: bool) -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.backup.enabled = backups;
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        settings.backup.enabled = backups;
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_mkdir(&root, "notes", "/empty").unwrap();
         fs_mkdir(&root, "notes", "/empty/inner").unwrap();
@@ -679,12 +679,12 @@ mode = "encrypted"
     fn a_rebuilt_tree_of_a_plain_text_vault_is_encrypted_and_its_copy_follows() {
         use crate::store::{VaultPlainFiles, VaultStorageMode};
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        config.storage = VaultStorage {
+        let mut settings = sample_settings("notes", "Notes");
+        settings.storage = VaultStorage {
             mode: VaultStorageMode::PlainText,
             plain_files: VaultPlainFiles::Whole,
         };
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
         lose_index(&root);
 
         let rebuilt = rebuild_now(&root, PW).unwrap();
@@ -695,7 +695,7 @@ mode = "encrypted"
             VaultStorage::default()
         );
         let dir = root.vault_dir("notes").unwrap();
-        let copy = crate::config::load_vault_config(&dir).unwrap().storage;
+        let copy = crate::settings::load_vault_settings(&dir).unwrap().storage;
         assert_eq!(copy, VaultStorage::default());
         let opened = open_vault(&root, "notes", PW).unwrap();
         assert_eq!(opened.storage_reset, None);
@@ -1035,9 +1035,9 @@ mode = "encrypted"
     /// A vault `notes` whose backups go to its own row in `drive`.
     fn notes_backing_up_to(drive: &std::path::Path) -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        backup_rows(&mut config, &[drive]);
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        backup_rows(&mut settings, &[drive]);
+        create_vault(&root, settings, PW, FAST_KDF).unwrap();
         (tmp, root)
     }
 
@@ -1198,7 +1198,7 @@ mode = "encrypted"
     #[test]
     fn another_vault_s_password_brings_back_no_header() {
         let (_tmp, root) = notes_with_a_file();
-        create_vault(&root, sample_config("other", "Other"), NEXT, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("other", "Other"), NEXT, FAST_KDF).unwrap();
         open_vault(&root, "other", NEXT).unwrap();
         fs_write_file(&root, "other", "/b.txt", b"another").unwrap();
         close_vault(&root, "other").unwrap();
@@ -1256,7 +1256,7 @@ mode = "encrypted"
         assert!(matches!(
             rebuild_now(&root, PW),
             Err(UprivError::FileTooNew {
-                file: crate::config::tolerant::FileKind::Blob,
+                file: crate::settings::tolerant::FileKind::Blob,
                 format_version: 2
             })
         ));

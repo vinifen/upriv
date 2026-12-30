@@ -10,12 +10,12 @@
 //! the mark is in recovery for the person to keep or delete
 //! ([`super::unfinished`]).
 
-use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::held_folder::HeldFolder;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{take_session, with_open_session, Job, JobStep};
+use crate::settings::VaultSettings;
 use crate::store::{is_reserved_logical, KdfCost};
 
 use super::create::{create_vault_with_welcome, new_vault_open_failure, NewVault};
@@ -112,7 +112,7 @@ impl ImportDestination {
     }
 }
 
-/// Create the vault `config` names, fill it with `fill` (given its id) while
+/// Create the vault `settings` names, fill it with `fill` (given its id) while
 /// `job` runs, and close it. Once the vault is made the job is in its
 /// importing step, so its row tells the create from the import. Once `fill`
 /// has put every file in, a stop has nothing left to stop, and the import
@@ -120,14 +120,21 @@ impl ImportDestination {
 /// as it is ([`ImportDestination::check`]).
 pub(super) fn fill_new_vault(
     root: &DataFolder,
-    config: VaultConfig,
+    settings: VaultSettings,
     new_password: &[u8],
     cost: KdfCost,
     job: &Job,
     fill: impl FnOnce(&str) -> Result<()>,
 ) -> Result<ImportedVault> {
-    let id = config.vault.id.trim().to_string();
-    create_vault_with_welcome(root, config, new_password, cost, None, NewVault::ForImport)?;
+    let id = settings.vault.id.trim().to_string();
+    create_vault_with_welcome(
+        root,
+        settings,
+        new_password,
+        cost,
+        None,
+        NewVault::ForImport,
+    )?;
     let destination = job.import_write(ImportDestination::capture(root, &id))?;
     job.set_step(JobStep::Importing);
     let mut opened = false;
@@ -308,7 +315,7 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::{
-        data_folder_with, quiet_config, short_of_ram, test_job_id, FAST_KDF,
+        data_folder_with, quiet_settings, short_of_ram, test_job_id, FAST_KDF,
     };
     use crate::vault::fs::{fs_read_file, fs_write_staged};
 
@@ -316,7 +323,7 @@ mod tests {
     fn begun(root: &DataFolder, files: &[&str]) {
         create_vault_with_welcome(
             root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             None,
@@ -337,7 +344,7 @@ mod tests {
     }
 
     fn marked(root: &DataFolder) -> bool {
-        crate::config::load_vault_config(root.vault_dir("notes").unwrap())
+        crate::settings::load_vault_settings(root.vault_dir("notes").unwrap())
             .unwrap()
             .importing
             .is_some()
@@ -383,7 +390,7 @@ mod tests {
         crate::store::flip_derived_keks(1);
         let filled = fill_new_vault(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             &Job::untracked(),
@@ -402,7 +409,7 @@ mod tests {
         let dir = root.vault_dir("notes").unwrap();
         let result = fill_new_vault(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             &Job::untracked(),
@@ -427,7 +434,7 @@ mod tests {
         crate::session::stop_job(&job_id).unwrap();
         let stopped = fill_new_vault(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             &job,
@@ -484,7 +491,7 @@ mod tests {
         let job = Job::start(&job_id).unwrap();
         let ended = fill_new_vault(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             &job,
@@ -565,7 +572,7 @@ mod tests {
         let job = Job::start(&job_id).unwrap();
         let kept = fill_new_vault(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             &job,
@@ -594,7 +601,7 @@ mod tests {
         let mut step = None;
         fill_new_vault(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             &job,
@@ -614,7 +621,7 @@ mod tests {
         let job = Job::start(&job_id).unwrap();
         let whole = fill_new_vault(
             &root,
-            quiet_config("notes", "Notes"),
+            quiet_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
             &job,

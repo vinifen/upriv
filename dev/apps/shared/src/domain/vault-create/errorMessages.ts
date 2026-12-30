@@ -30,7 +30,7 @@ export const CREATE_VAULT_ERROR_I18N_KEYS = {
   group_name_too_long: "vault.create.error.group_name_too_long",
   group_name_invalid: "vault.create.error.group_name_invalid",
   unlocked_folder_row_invalid: "folder_list.error.rows_invalid",
-  unlocked_folder_unchosen: "modal.settings.field.unlocked_folder.unchosen",
+  unlocked_folder_unchosen: "modal.vault_settings.field.unlocked_folder.unchosen",
   backup_folder_row_invalid: "folder_list.error.rows_invalid",
 } as const satisfies Record<CreateVaultValidationCode, I18nKey>;
 

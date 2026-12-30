@@ -69,7 +69,7 @@ pub(crate) fn write_mark(upriv_dir: &Path, mark: &DataFolderDeleteMark) -> Resul
 /// that does not read is absent. Never quarantines the file.
 pub(crate) fn read_mark(upriv_dir: &Path) -> Result<Option<DataFolderDeleteMark>> {
     let path = mark_path(upriv_dir);
-    let bytes = match crate::config::tolerant::read_bytes(&path) {
+    let bytes = match crate::settings::tolerant::read_bytes(&path) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok(None),
         Err(error) => {

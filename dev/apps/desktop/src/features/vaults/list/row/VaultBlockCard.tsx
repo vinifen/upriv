@@ -28,7 +28,7 @@ import { VaultRowActions } from "./VaultRowActions";
 import { VaultStatusBadge } from "./VaultStatusBadge";
 import { runVaultRowClick } from "./vaultRowClick";
 import type { VaultListPointerDragHandlers } from "./vaultListPointerDrag";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 
 interface VaultBlockCardProps {
   vault: VaultListItem;
@@ -100,7 +100,7 @@ export function VaultBlockCard({
     vaultRowPresentation(vault, pipelineListStatus);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const dragHeld = controls.dragBlocked;
-  const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
+  const isLastOpened = appSettings.ui.last_opened_vault.trim() === vault.id;
   const when = vaultRowWhen(vault, locale, t);
 
   const activateCard = () => {

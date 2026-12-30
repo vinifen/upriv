@@ -10,7 +10,6 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::config::{known_vault_ids, load_app_settings_at, load_vault_config, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::folder_list::backup::{AppBackupFolders, BackupPlace};
 use crate::folder_list::backup_dirs::zips_dirs;
@@ -22,6 +21,7 @@ use crate::folder_probe::{
     holds_unlocked_mount, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
 };
 use crate::paths::DataFolder;
+use crate::settings::{known_vault_ids, load_app_settings_at, load_vault_settings, VaultSettings};
 
 use super::backup_folder::{backup_folder_id, reach, targets_of, zip_bytes_of, BackupTarget};
 use super::plain::{classify_folder, PlainFolderClass};
@@ -109,7 +109,7 @@ fn unlocked_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Fol
     // The rows of the one list the window shows.
     let chain = match vault_id {
         Some(id) => {
-            let vault = vault_config(root, id).map(|config| config.unlocked_folder);
+            let vault = vault_settings(root, id).map(|settings| settings.unlocked_folder);
             let app = AppUnlockedFolders::default();
             unlocked::chain(&app, &vault.unwrap_or_default(), this_device())
         }
@@ -166,7 +166,7 @@ fn backup_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Folde
                     details: None,
                 };
             };
-            let vault = vault_config(root, id).map(|config| config.backup.devices);
+            let vault = vault_settings(root, id).map(|settings| settings.backup.devices);
             let mut chain = targets_of(&app, &vault.unwrap_or_default(), id, &vault_dir);
             if !chain.iter().any(is_row) {
                 let place = BackupPlace::VaultRow(new_row(path));
@@ -213,8 +213,8 @@ fn backup_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Folde
     }
 }
 
-fn vault_config(root: &DataFolder, id: &str) -> Option<VaultConfig> {
-    root.vault_dir(id).and_then(load_vault_config).ok()
+fn vault_settings(root: &DataFolder, id: &str) -> Option<VaultSettings> {
+    root.vault_dir(id).and_then(load_vault_settings).ok()
 }
 
 /// The zips of the backup folder `dir`, or of each vault's folder in `dir`,
@@ -284,11 +284,11 @@ pub fn device_trees(root: Option<&DataFolder>) -> Vec<String> {
         take(loaded.settings.backups.devices.rows_here(device));
     }
     for id in known_vault_ids(root).unwrap_or_default() {
-        let Ok(config) = root.vault_dir(&id).and_then(load_vault_config) else {
+        let Ok(settings) = root.vault_dir(&id).and_then(load_vault_settings) else {
             continue;
         };
-        take(config.unlocked_folder.devices.rows_here(device));
-        take(config.backup.devices.rows_here(device));
+        take(settings.unlocked_folder.devices.rows_here(device));
+        take(settings.backup.devices.rows_here(device));
     }
     trees.into_iter().collect()
 }
@@ -342,15 +342,15 @@ mod tests {
         std::fs::create_dir_all(&container).unwrap();
         let id = ensure_folder_id(&container, IdFile::Backups).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        crate::test_support::backup_rows(&mut config, &[&old]);
-        config
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        crate::test_support::backup_rows(&mut settings, &[&old]);
+        settings
             .backup
             .devices
             .row_here_mut(this_device(), 1)
             .unwrap()
             .id = Some(id);
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let status = || {
             let path = old.display().to_string();
             let status = folder_status(&root, StatusList::Backup, &path, Some("notes"));
@@ -380,13 +380,13 @@ mod tests {
     fn the_trees_are_those_this_devices_rows_name() {
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = load_vault_config(&vault_dir).unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
         let tree = std::path::Path::new(
             "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
         );
-        crate::test_support::backup_rows(&mut config, &[tree]);
-        crate::test_support::unlocked_rows(&mut config, &[tree, std::path::Path::new("/mnt/a")]);
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        crate::test_support::backup_rows(&mut settings, &[tree]);
+        crate::test_support::unlocked_rows(&mut settings, &[tree, std::path::Path::new("/mnt/a")]);
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         assert_eq!(device_trees(Some(&root)), vec![tree.display().to_string()]);
     }
 }

@@ -55,7 +55,7 @@ export function DeviceNameInput({
           · {device.id.slice(0, DEVICE_TAG_CHARS)}
         </span>
         <IconButton
-          label={t("modal.settings.save")}
+          label={t("modal.vault_settings.save")}
           variant="ghost"
           disabled={edit.busy}
           onClick={() => void edit.save()}

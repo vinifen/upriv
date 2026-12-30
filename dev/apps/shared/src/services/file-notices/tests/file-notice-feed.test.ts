@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { FileNotice } from "../../../domain/file-notices";
 import { createFileNoticeFeed } from "../FileNoticeFeed";
 
-const settings: FileNotice = { kind: "missing", file: "settings" };
+const settings: FileNotice = { kind: "missing", file: "app_settings" };
 const groups: FileNotice = { kind: "quarantined", file: "groups", renamedTo: "g.corrupt" };
 
 describe("createFileNoticeFeed", () => {

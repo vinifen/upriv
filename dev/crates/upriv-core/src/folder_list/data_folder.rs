@@ -19,13 +19,13 @@ use serde::{Deserialize, Serialize};
 use super::chain::{ChoiceName, Switch};
 use super::model::{prepare_groups, Choice, DeviceGroups, FixedChoice, Row};
 use super::path_rules::ListKind;
-use crate::config::tolerant::{
-    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes, SETTINGS_FILE_WARNING,
-};
 use crate::device::{DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
 use crate::host_fs::path_text;
 use crate::paths::stored::stored_here;
+use crate::settings::tolerant::{
+    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes, SETTINGS_FILE_WARNING,
+};
 
 /// The file in the app home.
 pub const DATA_FOLDER_LIST_FILE: &str = ".upriv-data-folders.toml";
@@ -255,7 +255,7 @@ pub fn data_folder_list_in_use(home: &Path) -> Result<DataFolderList> {
 /// removes the file. Upriv runs one instance per machine, so it is the only
 /// writer.
 pub(crate) fn save_data_folder_list(home: &Path, list: &DataFolderList) -> Result<()> {
-    let bytes = crate::config::tolerant::toml_before_save(
+    let bytes = crate::settings::tolerant::toml_before_save(
         &list_path(home),
         FileKind::DataFolderList,
         DATA_FOLDER_LIST_FORMAT_VERSION,
@@ -292,7 +292,7 @@ fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Re
 
 pub(crate) fn clean_list(home: &Path) {
     let _guard = lock_data_folder_list();
-    crate::config::tolerant::clean_toml(&list_path(home), None, |list, bytes| {
+    crate::settings::tolerant::clean_toml(&list_path(home), None, |list, bytes| {
         write_list(home, &list, Some(bytes))
     });
 }

@@ -1,17 +1,18 @@
-import { AppSettingsModal, DataFolderModal } from "@/features/system/settings";
+import { DataFolderModal } from "@/features/app/data-folder";
+import { AppSettingsModal } from "@/features/app/settings";
 import { VaultBackupsModal } from "@/features/vaults/backups";
 import { CreateVaultModal } from "@/features/vaults/create";
 import { FileManagerLayer } from "@/features/vaults/file-manager";
-import { HelpModal } from "@/features/system/help";
-import { SystemInfoModal } from "@/features/system/info";
-import { LogsModal } from "@/features/system/logs";
+import { HelpModal } from "@/features/app/help";
+import { AppInfoModal } from "@/features/app/info";
+import { LogsModal } from "@/features/app/logs";
 import { VaultInfoModal } from "@/features/vaults/info";
 import { VaultLifecycleLayer } from "@/features/vaults/lifecycle";
 import { VaultSettingsModal } from "@/features/vaults/settings";
 import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { AppShell } from "@/components/layout";
 import { Toast } from "@/components/ui";
-import { appConfigEditAllowed } from "@upriv/shared";
+import { appEditAllowed } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { OverwriteModal } from "./modals/OverwriteModal";
 import { VaultListHeader } from "./header/VaultListHeader";
@@ -59,7 +60,7 @@ export function VaultListPage() {
     dataFolder,
     logs,
     help,
-    systemInfo,
+    appInfo,
     vaultInfo,
     deleteVault,
     resetWorkspace,
@@ -253,9 +254,7 @@ export function VaultListPage() {
         onClose={appSettings.onClose}
         onDirtyChange={appSettings.onDirtyChange}
         onNotice={appSettings.onNotice}
-        hasOpenVault={
-          !appConfigEditAllowed("unlocked_folders", list.vaults, list.pipelineListStatus)
-        }
+        hasOpenVault={!appEditAllowed("unlocked_folders", list.vaults, list.pipelineListStatus)}
         vaultName={(vaultId) =>
           list.vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId
         }
@@ -276,7 +275,7 @@ export function VaultListPage() {
         onClose={dataFolder.onClose}
         onDirtyChange={dataFolder.onDirtyChange}
         vaultActivityBlocksChange={
-          !appConfigEditAllowed("data_folder", list.vaults, list.pipelineListStatus)
+          !appEditAllowed("data_folder", list.vaults, list.pipelineListStatus)
         }
         canDeleteInUse={dataFolder.canDeleteInUse}
         exportControls={dataFolder.exportControls}
@@ -285,9 +284,9 @@ export function VaultListPage() {
       <OverwriteModal state={screen.overwrite} />
       <LogsModal open={logs.open} onClose={logs.onClose} />
       <HelpModal open={help.open} onClose={help.onClose} />
-      <SystemInfoModal
-        open={systemInfo.open}
-        onClose={systemInfo.onClose}
+      <AppInfoModal
+        open={appInfo.open}
+        onClose={appInfo.onClose}
         vaults={list.vaults}
         groups={list.groups}
       />

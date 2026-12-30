@@ -58,11 +58,11 @@ use std::path::Path;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::config::{load_vault_config, save_vault_config};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
+use crate::settings::{load_vault_settings, save_vault_settings};
 use crate::store::{
     append_record, convert_files, convert_unclaimed_blob, flush_made_blob, newly_missing,
     sealed_index_bytes, unclaimed_dir, FileProblem, HeaderKdf, KeyId, Keyring, PendingChange,
@@ -470,12 +470,12 @@ fn file_name(path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Write `password_changed_at` into the vault's `config.toml`. A failure is
+/// Write `password_changed_at` into the vault's `vault_settings.toml`. A failure is
 /// logged: the password is changed by then.
 pub(crate) fn record_password_changed(vault_dir: &Path, vault_id: &str) {
-    let saved = load_vault_config(vault_dir).and_then(|mut config| {
-        config.security.password_changed_at = Some(utc_timestamp_iso_millis());
-        save_vault_config(vault_dir, &config)
+    let saved = load_vault_settings(vault_dir).and_then(|mut settings| {
+        settings.security.password_changed_at = Some(utc_timestamp_iso_millis());
+        save_vault_settings(vault_dir, &settings)
     });
     if saved.is_err() {
         log_event(
@@ -900,7 +900,7 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::session::stop_job;
     use crate::store::{open_store, read_key_copy, read_prefix, write_logical_range, CHUNK_SIZE};
-    use crate::test_support::{copy_dir, data_folder_with, dir_bytes, quiet_config, test_job_id};
+    use crate::test_support::{copy_dir, data_folder_with, dir_bytes, quiet_settings, test_job_id};
     use crate::test_support::{listed_session, FAST_KDF, OTHER_KDF};
     use crate::vault::{
         close_vault, create_vault, fs_delete, fs_read_file, fs_unclaimed_list,
@@ -925,7 +925,7 @@ mod tests {
     /// [`OLD`]. Its closes write no backup.
     fn notes_with(files: &[(String, Vec<u8>)]) -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_config("notes", "Notes"), OLD, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings("notes", "Notes"), OLD, FAST_KDF).unwrap();
         open_vault(&root, "notes", OLD).unwrap();
         for (path, body) in files {
             if let Some((folder, _)) = path.rsplit_once('/') {
@@ -1009,8 +1009,9 @@ mod tests {
         ));
         drop(after);
         reads_whole(&root, NEW, &files);
-        let config = crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        assert!(config.security.password_changed_at.is_some());
+        let settings =
+            crate::settings::load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        assert!(settings.security.password_changed_at.is_some());
     }
 
     /// The blob of `path`, under [`OLD`], and its place in a shard folder that
@@ -1185,9 +1186,9 @@ mod tests {
     fn a_stopped_change_leaves_the_backups_holding_the_vault() {
         let (_tmp, root) = notes_with(&sample_files());
         let vault_dir = root.vault_dir("notes").unwrap();
-        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
-        config.backup.enabled = true;
-        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
+        settings.backup.enabled = true;
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let lock = || {
             open_vault(&root, "notes", OLD).unwrap();
             close_vault(&root, "notes").unwrap()
@@ -1564,10 +1565,10 @@ mod tests {
         let vault = root.vault_dir("notes").unwrap();
         assert!(change_pending(&vault));
         // No copy is made of it meanwhile, its own folder chosen included.
-        let config = quiet_config("copy", "Copy");
+        let settings = quiet_settings("copy", "Copy");
         let source = vault.to_str().unwrap();
         assert!(matches!(
-            crate::vault::import_store(&root, config, source, None, false, &test_job_id()),
+            crate::vault::import_store(&root, settings, source, None, false, &test_job_id()),
             Err(UprivError::PasswordChangeInterrupted)
         ));
         // No batch converted: the old password cancels the change.

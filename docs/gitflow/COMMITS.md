@@ -38,7 +38,7 @@ Co-authored-by: Cursor <cursoragent@cursor.com>
 feat(desktop): add vault info modal
 
 List diagnostics were drifting from settings; Info now reads the same
-shared builders as System Info.
+shared builders as App Info.
 ```
 
 ## Message format

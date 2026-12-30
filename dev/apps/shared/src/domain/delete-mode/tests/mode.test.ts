@@ -33,7 +33,7 @@ describe("delete modes", () => {
       expect(DELETE_MODE_I18N[mode].title).toBe(`modal.delete_mode.${mode}.title`);
       expect(DELETE_MODE_I18N[mode].description).toBe(`modal.delete_mode.${mode}.description`);
       expect(DELETE_MODE_I18N[mode].setting).toBe(
-        `modal.settings.field.overwrite.${mode}.description`,
+        `modal.vault_settings.field.overwrite.${mode}.description`,
       );
     }
   });

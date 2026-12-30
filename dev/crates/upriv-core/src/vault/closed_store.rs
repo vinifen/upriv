@@ -22,7 +22,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
@@ -33,6 +32,7 @@ use crate::session::{
     is_vault_closing_at, is_vault_open_at, record_unlock_failure, record_unlock_success,
     with_vault_dir_lock, Job, PreparingGuard,
 };
+use crate::settings::load_vault_settings;
 use crate::store::{
     erasing_items, flush_index_parts, index_file_hash, index_logical_hash, remove_empty_erasing,
     remove_vacated, settle_unclaimed, unlock, Kek, Keyring, ReleasedBlob, Sealed, StoreAnchor,
@@ -82,7 +82,7 @@ pub(crate) struct ClosedStore {
 
 impl ClosedStore {
     /// The store of the vault at `vault_dir` an unlock opened, not settled
-    /// yet, whose seals hide file sizes as its `config.toml` says now.
+    /// yet, whose seals hide file sizes as its `vault_settings.toml` says now.
     /// `index_hash` is the hash of the index file `index` came from, when the
     /// unlock gave one.
     pub(crate) fn new(
@@ -145,7 +145,7 @@ impl ClosedStore {
     /// it never describes the job. Once `work` returns, whatever it answers,
     /// the list of the tree in the store's index file is written
     /// ([`super::positions::write_after_job`]), its rewritten blobs `old` when
-    /// the vault's setting, as `config.toml` said before the job, overwrites
+    /// the vault's setting, as `vault_settings.toml` said before the job, overwrites
     /// what it lets go of; and the folders the take-outs emptied go, with the
     /// waiting folder once empty. A job that wrote no index after an unlock
     /// that found no list leaves none, so the next unlock still notes every
@@ -455,11 +455,11 @@ pub(crate) fn lock_closed_vault<T>(
 }
 
 /// Whether the vault at `vault_dir` hides its file sizes, as its
-/// `config.toml` says now: on when that does not read, as when the setting
+/// `vault_settings.toml` says now: on when that does not read, as when the setting
 /// is absent. A session reads it at its open, a job on the closed vault at
 /// its unlock, and it holds until the end of either.
 pub(crate) fn hide_sizes_setting(vault_dir: &Path) -> bool {
-    load_vault_config(vault_dir).map_or(true, |config| config.security.hide_sizes)
+    load_vault_settings(vault_dir).map_or(true, |settings| settings.security.hide_sizes)
 }
 
 /// The last normal close overwrote every dead span of the very tree `index`

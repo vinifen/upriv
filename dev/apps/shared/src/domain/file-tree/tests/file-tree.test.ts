@@ -269,8 +269,8 @@ describe("foldersToExpandForImportBatch", () => {
         "a/b/c.md",
         "a/d.md",
         "e.md",
-        ".upriv-meta/config.toml",
-        ".upriv-meta\\config.toml",
+        ".upriv-meta/vault_settings.toml",
+        ".upriv-meta\\vault_settings.toml",
         "sub\\.upriv-plain-marker",
       ]),
     ).toEqual(["/", "/a", "/a/b"]);

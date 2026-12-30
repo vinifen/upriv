@@ -2,7 +2,7 @@
 
 To use this vault, choose New vault in Upriv, then Import vault file, and select this ZIP or the folder it unzips to. It keeps its password.
 
-**The ZIP itself has no password.** Upriv encrypts the vault contents inside `store/`. Anyone with the ZIP can read this README and the vault settings in `config.toml`.
+**The ZIP itself has no password.** Upriv encrypts the vault contents inside `store/`. Anyone with the ZIP can read this README and the vault settings in `vault_settings.toml`.
 
 **Leave `store/` unchanged.** Editing or removing files there can prevent Upriv from opening the vault.
 

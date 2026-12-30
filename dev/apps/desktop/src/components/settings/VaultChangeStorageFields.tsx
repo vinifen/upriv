@@ -1,7 +1,7 @@
 import { useId } from "react";
 import {
   plainFolderNote,
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
   type ChangeStorageFieldsState,
   type VaultStorage,
 } from "@upriv/shared";
@@ -15,7 +15,7 @@ import { SettingsField, VaultSettingsStorageSection } from "./vaultSettingsForm"
 
 interface VaultChangeStorageFieldsProps {
   vaultId: string;
-  /** The copy in `config.toml`, which the screen starts from. */
+  /** The copy in `vault_settings.toml`, which the screen starts from. */
   current: VaultStorage;
   /** Blocked when the vault is not strictly closed (`vault_closed` gate). */
   blocked: boolean;
@@ -58,12 +58,12 @@ export function VaultChangeStorageFields({
     <div className="space-y-3">
       {blocked ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t(requireVaultConfigEditLockedI18nKey("action.change_storage"))}
+          {t(requireVaultEditLockedI18nKey("action.change_storage"))}
         </p>
       ) : null}
 
       <VaultSettingsStorageSection
-        config={fields.storage}
+        settings={fields.storage}
         disabled={blocked}
         onChange={(patch) => onChange({ storage: { ...fields.storage, ...patch } })}
         aboveChoice={

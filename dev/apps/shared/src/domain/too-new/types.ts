@@ -5,14 +5,14 @@
 export type TooNewFileKind =
   /** The data folder list in the app home. */
   | "data_folder_list"
-  /** The data folder's `.upriv/settings.toml`. */
-  | "settings"
+  /** The data folder's `.upriv/app_settings.toml`. */
+  | "app_settings"
   /** `.upriv/state.json`. */
   | "state"
   /** `.upriv/vault_groups.toml`. */
   | "groups"
-  /** A vault's `config.toml`. */
-  | "config"
+  /** A vault's `vault_settings.toml`. */
+  | "vault_settings"
   /** A vault's `persistence.json`. */
   | "persistence"
   /** A vault's header files. */
@@ -33,4 +33,4 @@ export interface TooNewFile {
  * The file that keeps a vault row from doing anything but Info (wire
  * `tooNew` of a row): one of its own, or `state.json`.
  */
-export type VaultTooNew = "config" | "persistence" | "header" | "state";
+export type VaultTooNew = "vault_settings" | "persistence" | "header" | "state";

@@ -2,7 +2,7 @@
  * Product edit policy: what may change while a vault or the data folder is busy.
  *
  * Contract: `./edit-policy.json` (bundled at runtime; Rust parity-tests the quiet list).
- * UI locks + `vault_config_save` backstop share this table.
+ * UI locks + `vault_settings_save` backstop share this table.
  */
 
 import {
@@ -18,7 +18,7 @@ import {
 import type { I18nKey } from "../../i18n/catalog";
 import contract from "./edit-policy.json";
 
-export type ConfigEditGate =
+export type EditGate =
   | "anytime"
   | "vault_quiet"
   | "vault_open"
@@ -32,26 +32,23 @@ export type ConfigEditGate =
   | "root_idle"
   | "no_open_session";
 
-export type VaultConfigEditTarget = keyof typeof contract.vault;
-export type AppConfigEditTarget = keyof typeof contract.app;
+export type VaultEditTarget = keyof typeof contract.vault;
+export type AppEditTarget = keyof typeof contract.app;
 
 /** Hybrid product policy — see AGENT.md. Sourced from edit-policy.json. */
-export const VAULT_CONFIG_EDIT_POLICY = contract.vault as Record<
-  VaultConfigEditTarget,
-  ConfigEditGate
->;
+export const VAULT_EDIT_POLICY = contract.vault as Record<VaultEditTarget, EditGate>;
 
-export const APP_CONFIG_EDIT_POLICY = contract.app as Record<AppConfigEditTarget, ConfigEditGate>;
+export const APP_EDIT_POLICY = contract.app as Record<AppEditTarget, EditGate>;
 
 /** Locked-field hint keys (missing target → no dedicated hint). */
-export const VAULT_CONFIG_EDIT_LOCKED_I18N = contract.lockedI18n as Partial<
-  Record<VaultConfigEditTarget, I18nKey>
+export const VAULT_EDIT_LOCKED_I18N = contract.lockedI18n as Partial<
+  Record<VaultEditTarget, I18nKey>
 >;
 
 /** Targets core refuses (`plain_leftover`) until a leftover plaintext folder is removed. */
 const PLAIN_LEFTOVER_LOCKED: ReadonlySet<string> = new Set(contract.plainLeftoverLocked);
 /**
- * Targets core refuses (`vault_config_busy`) while a backup export or a move
+ * Targets core refuses (`vault_settings_busy`) while a backup export or a move
  * works on the vault's backups.
  */
 const BACKUP_COPY_LOCKED: ReadonlySet<string> = new Set(contract.backupCopyLocked);
@@ -61,15 +58,15 @@ const BACKUP_COPY_LOCKED: ReadonlySet<string> = new Set(contract.backupCopyLocke
  * plaintext folder (`plainLeftoverLocked`) and an export or a move of its
  * backups (`backupCopyLocked`).
  */
-export interface VaultConfigEditHold {
+export interface VaultEditHold {
   plainLeftover?: boolean;
   backupCopy?: boolean;
 }
 
-export function vaultConfigEditHold(
+export function vaultEditHold(
   row: VaultRow,
   pipeline: VaultPipelineListStatus = {},
-): VaultConfigEditHold {
+): VaultEditHold {
   return {
     plainLeftover: row.plainLeftover === true,
     backupCopy: pipeline.backupCopyVaultIds?.includes(row.id) === true,
@@ -77,7 +74,7 @@ export function vaultConfigEditHold(
 }
 
 /** The copy of the hold that locks `target`, if one does. */
-function heldLockedI18nKey(target: string, hold: VaultConfigEditHold): I18nKey | undefined {
+function heldLockedI18nKey(target: string, hold: VaultEditHold): I18nKey | undefined {
   if (hold.plainLeftover && PLAIN_LEFTOVER_LOCKED.has(target)) {
     return contract.plainLeftoverLockedI18n as I18nKey;
   }
@@ -87,13 +84,13 @@ function heldLockedI18nKey(target: string, hold: VaultConfigEditHold): I18nKey |
   return undefined;
 }
 
-export type ConfigEditContext = {
+export type EditContext = {
   vaultStatus?: VaultDisplayStatus;
   vaults?: readonly VaultRow[];
   pipeline?: VaultPipelineListStatus;
 };
 
-export function configEditGateAllows(gate: ConfigEditGate, ctx: ConfigEditContext): boolean {
+export function editGateAllows(gate: EditGate, ctx: EditContext): boolean {
   switch (gate) {
     case "anytime":
       return true;
@@ -131,47 +128,47 @@ export function configEditGateAllows(gate: ConfigEditGate, ctx: ConfigEditContex
   }
 }
 
-export function vaultConfigEditAllowed(
-  target: VaultConfigEditTarget,
+export function vaultEditAllowed(
+  target: VaultEditTarget,
   row: VaultRow,
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
-  if (heldLockedI18nKey(target, vaultConfigEditHold(row, pipeline))) return false;
-  const gate = VAULT_CONFIG_EDIT_POLICY[target];
+  if (heldLockedI18nKey(target, vaultEditHold(row, pipeline))) return false;
+  const gate = VAULT_EDIT_POLICY[target];
   let vaultStatus = resolveVaultListStatus(row, pipeline);
   if (vaultStatus === "queued" && resolveVaultDisplayStatus(row) === "open") {
     vaultStatus = "closing";
   }
-  return configEditGateAllows(gate, {
+  return editGateAllows(gate, {
     vaultStatus,
     vaults: [row],
     pipeline,
   });
 }
 
-export function appConfigEditAllowed(
-  target: AppConfigEditTarget,
+export function appEditAllowed(
+  target: AppEditTarget,
   vaults: readonly VaultRow[],
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
-  const gate = APP_CONFIG_EDIT_POLICY[target];
-  return configEditGateAllows(gate, { vaults, pipeline });
+  const gate = APP_EDIT_POLICY[target];
+  return editGateAllows(gate, { vaults, pipeline });
 }
 
-/** i18n key when `vaultConfigEditAllowed` is false; undefined if no dedicated copy. */
-export function vaultConfigEditLockedI18nKey(
-  target: VaultConfigEditTarget,
-  hold: VaultConfigEditHold = {},
+/** i18n key when `vaultEditAllowed` is false; undefined if no dedicated copy. */
+export function vaultEditLockedI18nKey(
+  target: VaultEditTarget,
+  hold: VaultEditHold = {},
 ): I18nKey | undefined {
-  return heldLockedI18nKey(target, hold) ?? VAULT_CONFIG_EDIT_LOCKED_I18N[target];
+  return heldLockedI18nKey(target, hold) ?? VAULT_EDIT_LOCKED_I18N[target];
 }
 
 /** Locked hint for UI-facing targets that always have `lockedI18n` in the contract. */
-export function requireVaultConfigEditLockedI18nKey(
-  target: VaultConfigEditTarget,
-  hold: VaultConfigEditHold = {},
+export function requireVaultEditLockedI18nKey(
+  target: VaultEditTarget,
+  hold: VaultEditHold = {},
 ): I18nKey {
-  const key = vaultConfigEditLockedI18nKey(target, hold);
+  const key = vaultEditLockedI18nKey(target, hold);
   if (!key) {
     throw new Error(`edit-policy lockedI18n missing for ${target}`);
   }

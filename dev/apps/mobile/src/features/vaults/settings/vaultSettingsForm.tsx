@@ -8,7 +8,7 @@ import {
   IDLE_AUTO_CLOSE_MINUTES_MIN,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   VAULT_SETTINGS_SECTIONS,
-  type AppSettingsConfig,
+  type AppSettings,
   type DeviceGroups,
   type HereDevice,
   type VaultBackupChoice,
@@ -17,16 +17,16 @@ import {
   type KdfCost,
   type PolicyRadioBadge,
   type StorageMode,
-  type VaultConfigEditHold,
+  type VaultEditHold,
   type VaultGroup,
-  type VaultSettingsConfig,
+  type VaultSettings,
   type VaultSettingsSectionId,
   groupsForAssignmentPicker,
   groupAssignmentClearOption,
   kdfChoiceFromCost,
-  requireVaultConfigEditLockedI18nKey,
+  requireVaultEditLockedI18nKey,
 } from "@upriv/shared";
-import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
@@ -49,9 +49,9 @@ import {
   DisplayNameFieldError,
 } from "@/components/settings/settingsFields";
 
-type PatchDraft = <S extends keyof VaultSettingsConfig>(
+type PatchDraft = <S extends keyof VaultSettings>(
   section: S,
-  patch: Partial<VaultSettingsConfig[S]>,
+  patch: Partial<VaultSettings[S]>,
 ) => void;
 
 const STORAGE_RADIOS: ReadonlyArray<{
@@ -69,7 +69,7 @@ const STORAGE_WARNING: Partial<Record<StorageMode, I18nKey>> = {
 };
 
 interface VaultSettingsFormProps {
-  draft: VaultSettingsConfig;
+  draft: VaultSettings;
   patchDraft: PatchDraft;
   displayNameLocked?: boolean;
   /** The typed name slugs to another vault. */
@@ -78,8 +78,8 @@ interface VaultSettingsFormProps {
   unlockedLockedHint?: string | null;
   /** Why `confirm` cannot change now (only editable while the vault is open); `null` when it can. */
   unlockedConfirmLockedHint?: string | null;
-  /** Work beside the vault's status that locks fields (`vaultConfigEditHold`). */
-  editHold?: VaultConfigEditHold;
+  /** Work beside the vault's status that locks fields (`vaultEditHold`). */
+  editHold?: VaultEditHold;
   /** What the folder lists need: the app's lists, the vault's as loaded, this device. */
   lists: VaultListsContext;
   hiddenLocked?: boolean;
@@ -87,7 +87,7 @@ interface VaultSettingsFormProps {
 
 /** What a vault's folder lists show beside its draft. */
 export interface VaultListsContext {
-  app: Pick<AppSettingsConfig, "unlocked_folders" | "backups">;
+  app: Pick<AppSettings, "unlocked_folders" | "backups">;
   /** The vault's lists as loaded, empty for a vault being created: a save sends the change from here. */
   saved: {
     unlocked: DeviceGroups<VaultUnlockedChoice>;
@@ -124,7 +124,7 @@ export function VaultSettingsForm({
       {VAULT_SETTINGS_SECTIONS.map((sectionId) => (
         <SettingsAccordionSection
           key={sectionId}
-          title={t(`modal.settings.section.${sectionId}` as I18nKey)}
+          title={t(`modal.vault_settings.section.${sectionId}` as I18nKey)}
         >
           {renderSection(sectionId, draft, patchDraft, locks, lists)}
         </SettingsAccordionSection>
@@ -135,7 +135,7 @@ export function VaultSettingsForm({
 
 function renderSection(
   sectionId: VaultSettingsSectionId,
-  draft: VaultSettingsConfig,
+  draft: VaultSettings,
   patchDraft: PatchDraft,
   locks: {
     displayNameLocked: boolean;
@@ -143,7 +143,7 @@ function renderSection(
     unlockedLockedHint: string | null;
     unlockedConfirmLockedHint: string | null;
     hiddenLocked: boolean;
-    editHold: VaultConfigEditHold;
+    editHold: VaultEditHold;
   },
   lists: VaultListsContext,
 ) {
@@ -151,7 +151,7 @@ function renderSection(
     case "vault":
       return (
         <VaultSection
-          config={draft.vault}
+          settings={draft.vault}
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
           displayNameTaken={locks.displayNameTaken}
@@ -164,7 +164,7 @@ function renderSection(
     case "unlocked_folder":
       return (
         <VaultUnlockedFolderSection
-          config={draft.unlocked_folder}
+          settings={draft.unlocked_folder}
           saved={lists.saved.unlocked}
           here={lists.here}
           vaultId={lists.vaultId}
@@ -192,7 +192,7 @@ function renderSection(
     case "backup":
       return (
         <VaultSettingsBackupSection
-          config={draft.backup}
+          settings={draft.backup}
           lists={lists}
           onChange={(patch) => patchDraft("backup", patch)}
         />
@@ -200,7 +200,7 @@ function renderSection(
     case "overwriting":
       return (
         <VaultSettingsOverwritingSection
-          config={draft.security}
+          settings={draft.security}
           plaintext={draft.storage.mode === "plain_text"}
           onChange={(patch) => patchDraft("security", patch)}
         />
@@ -208,16 +208,16 @@ function renderSection(
   }
 }
 
-type VaultListConfig = Pick<VaultSettingsConfig["vault"], "order" | "hidden">;
+type VaultListSettings = Pick<VaultSettings["vault"], "order" | "hidden">;
 
 /** The vault's place in the list: vault settings and the create wizard. */
 export function VaultListFields({
-  config,
+  settings,
   onChange,
   hiddenLockedHint = null,
 }: {
-  config: VaultListConfig;
-  onChange: (patch: Partial<VaultListConfig>) => void;
+  settings: VaultListSettings;
+  onChange: (patch: Partial<VaultListSettings>) => void;
   /** Why Hide this vault cannot change now; `null` when it can. */
   hiddenLockedHint?: string | null;
 }) {
@@ -225,13 +225,13 @@ export function VaultListFields({
 
   return (
     <View style={styles.fields}>
-      <FieldLabel>{t("modal.settings.field.vault.order")}</FieldLabel>
-      <FieldHint>{t("modal.settings.field.vault.order_help")}</FieldHint>
-      <IntegerInput min={0} value={config.order} onChange={(order) => onChange({ order })} />
+      <FieldLabel>{t("modal.vault_settings.field.vault.order")}</FieldLabel>
+      <FieldHint>{t("modal.vault_settings.field.vault.order_help")}</FieldHint>
+      <IntegerInput min={0} value={settings.order} onChange={(order) => onChange({ order })} />
       <SwitchRow
-        label={t("modal.settings.field.vault.hidden")}
-        hint={hiddenLockedHint ?? t("modal.settings.field.vault.hidden_help")}
-        value={config.hidden}
+        label={t("modal.vault_settings.field.vault.hidden")}
+        hint={hiddenLockedHint ?? t("modal.vault_settings.field.vault.hidden_help")}
+        value={settings.hidden}
         disabled={hiddenLockedHint !== null}
         onValueChange={(hidden) => onChange({ hidden })}
       />
@@ -244,22 +244,22 @@ export function VaultFileManagerFields({
   fileManager,
   onFileManagerChange,
 }: {
-  fileManager: VaultSettingsConfig["file_manager"];
-  onFileManagerChange: (patch: Partial<VaultSettingsConfig["file_manager"]>) => void;
+  fileManager: VaultSettings["file_manager"];
+  onFileManagerChange: (patch: Partial<VaultSettings["file_manager"]>) => void;
 }) {
   const { t } = useTranslation();
 
   return (
     <View style={styles.fields}>
       <SwitchRow
-        label={t("modal.settings.field.file_manager.confirm_delete")}
-        hint={t("modal.settings.field.file_manager.confirm_delete_help")}
+        label={t("modal.vault_settings.field.file_manager.confirm_delete")}
+        hint={t("modal.vault_settings.field.file_manager.confirm_delete_help")}
         value={fileManager.confirm_delete}
         onValueChange={(confirm_delete) => onFileManagerChange({ confirm_delete })}
       />
       <SwitchRow
-        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
-        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
+        label={t("modal.vault_settings.field.file_manager.confirm_suspicious_links")}
+        hint={t("modal.vault_settings.field.file_manager.confirm_suspicious_links_help")}
         value={fileManager.confirm_suspicious_links}
         onValueChange={(confirm_suspicious_links) =>
           onFileManagerChange({ confirm_suspicious_links })
@@ -270,7 +270,7 @@ export function VaultFileManagerFields({
 }
 
 function VaultSection({
-  config,
+  settings,
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
@@ -279,36 +279,36 @@ function VaultSection({
   fileManager,
   onFileManagerChange,
 }: {
-  config: VaultSettingsConfig["vault"];
-  onChange: (patch: Partial<VaultSettingsConfig["vault"]>) => void;
+  settings: VaultSettings["vault"];
+  onChange: (patch: Partial<VaultSettings["vault"]>) => void;
   hiddenLocked?: boolean;
   displayNameLocked?: boolean;
   displayNameTaken?: boolean;
-  editHold?: VaultConfigEditHold;
-  fileManager: VaultSettingsConfig["file_manager"];
-  onFileManagerChange: (patch: Partial<VaultSettingsConfig["file_manager"]>) => void;
+  editHold?: VaultEditHold;
+  fileManager: VaultSettings["file_manager"];
+  onFileManagerChange: (patch: Partial<VaultSettings["file_manager"]>) => void;
 }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   return (
     <View style={styles.fields}>
       <FieldLabel disabled={displayNameLocked}>
-        {t("modal.settings.field.vault.display_name")}
+        {t("modal.vault_settings.field.vault.display_name")}
       </FieldLabel>
       <FieldHint>
         {displayNameLocked
-          ? t(requireVaultConfigEditLockedI18nKey("vault.display_name", editHold))
-          : t("modal.settings.field.vault.display_name_help")}
+          ? t(requireVaultEditLockedI18nKey("vault.display_name", editHold))
+          : t("modal.vault_settings.field.vault.display_name_help")}
       </FieldHint>
       <ThemedInput
-        value={config.display_name}
+        value={settings.display_name}
         maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
         disabled={displayNameLocked}
         autoCorrect={false}
         spellCheck={false}
         onChangeText={(display_name) => onChange({ display_name })}
       />
-      {displayNameLocked ? null : <DisplayNameFieldError name={config.display_name} />}
+      {displayNameLocked ? null : <DisplayNameFieldError name={settings.display_name} />}
       {displayNameLocked || !displayNameTaken ? null : (
         <Text
           style={[typography.body, { color: colors.onErrorContainer }]}
@@ -317,10 +317,10 @@ function VaultSection({
           {t("vault.create.error.duplicate")}
         </Text>
       )}
-      {config.id ? (
+      {settings.id ? (
         <View style={styles.fieldGroup}>
-          <FieldLabel>{t("modal.settings.field.vault.id")}</FieldLabel>
-          <FieldHint>{t("modal.settings.field.vault.id_help")}</FieldHint>
+          <FieldLabel>{t("modal.vault_settings.field.vault.id")}</FieldLabel>
+          <FieldHint>{t("modal.vault_settings.field.vault.id_help")}</FieldHint>
           <View
             style={[
               styles.readOnlyBox,
@@ -331,16 +331,16 @@ function VaultSection({
             ]}
           >
             <Text selectable style={[typography.mono, { color: colors.onSurfaceVariant }]}>
-              {config.id}
+              {settings.id}
             </Text>
           </View>
         </View>
       ) : null}
       <VaultListFields
-        config={{ order: config.order, hidden: config.hidden || hiddenLocked }}
+        settings={{ order: settings.order, hidden: settings.hidden || hiddenLocked }}
         onChange={onChange}
         hiddenLockedHint={
-          hiddenLocked ? t("modal.settings.field.vault.hidden_locked_by_group") : null
+          hiddenLocked ? t("modal.vault_settings.field.vault.hidden_locked_by_group") : null
         }
       />
       <VaultFileManagerFields fileManager={fileManager} onFileManagerChange={onFileManagerChange} />
@@ -354,15 +354,15 @@ function VaultSection({
  * option's footer, shown always and dimmed until that option is chosen.
  */
 export function VaultSettingsStorageSection({
-  config,
+  settings,
   onChange,
   disabled = false,
   disabledLine = null,
   plainNote,
   aboveChoice,
 }: {
-  config: VaultSettingsConfig["storage"];
-  onChange: (patch: Partial<VaultSettingsConfig["storage"]>) => void;
+  settings: VaultSettings["storage"];
+  onChange: (patch: Partial<VaultSettings["storage"]>) => void;
   /** The choice takes no input: a copied store's value, or a change that runs. */
   disabled?: boolean;
   /** Why the choice cannot change, above the options. */
@@ -373,7 +373,7 @@ export function VaultSettingsStorageSection({
   aboveChoice?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const warning = STORAGE_WARNING[config.mode];
+  const warning = STORAGE_WARNING[settings.mode];
   return (
     <View style={styles.fields}>
       <FieldHint>{t("modal.storage.intro")}</FieldHint>
@@ -386,7 +386,7 @@ export function VaultSettingsStorageSection({
           <PolicyRadioOption
             key={mode}
             value={mode}
-            checked={config.mode === mode}
+            checked={settings.mode === mode}
             disabled={disabled}
             title={t(`modal.storage.option.${mode}` as I18nKey)}
             description={t(`modal.storage.option.${mode}_desc` as I18nKey)}
@@ -398,7 +398,7 @@ export function VaultSettingsStorageSection({
                   <SwitchRow
                     label={t("modal.storage.field.plain_files")}
                     hint={t("modal.storage.field.plain_files_help")}
-                    value={config.plain_files === "chosen"}
+                    value={settings.plain_files === "chosen"}
                     disabled={disabled}
                     onValueChange={(chosen) =>
                       onChange({ plain_files: chosen ? "chosen" : "whole" })
@@ -421,23 +421,23 @@ export function VaultSettingsAutoCloseSection({
   autoClose,
   onAutoCloseChange,
 }: {
-  autoClose: VaultSettingsConfig["auto_close"];
-  onAutoCloseChange: (patch: Partial<VaultSettingsConfig["auto_close"]>) => void;
+  autoClose: VaultSettings["auto_close"];
+  onAutoCloseChange: (patch: Partial<VaultSettings["auto_close"]>) => void;
 }) {
   const { t } = useTranslation();
 
   return (
     <View style={styles.fields}>
       <SwitchRow
-        label={t("modal.settings.field.auto_close.enabled")}
+        label={t("modal.vault_settings.field.auto_close.enabled")}
         value={autoClose.enabled}
         onValueChange={(enabled) => onAutoCloseChange({ enabled })}
       />
       <FieldLabel disabled={!autoClose.enabled}>
-        {t("modal.settings.field.auto_close.when_busy")}
+        {t("modal.vault_settings.field.auto_close.when_busy")}
       </FieldLabel>
       <FieldHint disabled={!autoClose.enabled}>
-        {t("modal.settings.field.auto_close.when_busy_help")}
+        {t("modal.vault_settings.field.auto_close.when_busy_help")}
       </FieldHint>
       <RadioGroup>
         {AUTO_CLOSE_WHEN_BUSY.map((value) => (
@@ -446,17 +446,17 @@ export function VaultSettingsAutoCloseSection({
             value={value}
             checked={autoClose.when_busy === value}
             disabled={!autoClose.enabled}
-            title={t(`modal.settings.field.auto_close.when_busy.${value}`)}
-            description={t(`modal.settings.field.auto_close.when_busy.${value}_desc`)}
+            title={t(`modal.vault_settings.field.auto_close.when_busy.${value}`)}
+            description={t(`modal.vault_settings.field.auto_close.when_busy.${value}_desc`)}
             onSelect={() => onAutoCloseChange({ when_busy: value })}
           />
         ))}
       </RadioGroup>
       <FieldLabel disabled={!autoClose.enabled}>
-        {t("modal.settings.field.auto_close.idle_minutes")}
+        {t("modal.vault_settings.field.auto_close.idle_minutes")}
       </FieldLabel>
       <FieldHint disabled={!autoClose.enabled}>
-        {t("modal.settings.field.auto_close.idle_minutes_help")}
+        {t("modal.vault_settings.field.auto_close.idle_minutes_help")}
       </FieldHint>
       <IntegerInput
         min={IDLE_AUTO_CLOSE_MINUTES_MIN}
@@ -473,8 +473,8 @@ export function VaultSettingsClipboardSection({
   clipboard,
   onClipboardChange,
 }: {
-  clipboard: VaultSettingsConfig["clipboard"];
-  onClipboardChange: (patch: Partial<VaultSettingsConfig["clipboard"]>) => void;
+  clipboard: VaultSettings["clipboard"];
+  onClipboardChange: (patch: Partial<VaultSettings["clipboard"]>) => void;
 }) {
   const { t } = useTranslation();
   const passwordSettings = useOptionalPasswordSettings();
@@ -482,18 +482,18 @@ export function VaultSettingsClipboardSection({
   return (
     <View style={styles.fields}>
       <SwitchRow
-        label={t("modal.settings.field.clipboard.enabled")}
-        hint={t("modal.settings.field.clipboard.enabled_help", {
+        label={t("modal.vault_settings.field.clipboard.enabled")}
+        hint={t("modal.vault_settings.field.clipboard.enabled_help", {
           seconds: String(passwordSettings.clipboard_clear_seconds),
         })}
         value={clipboard.enabled}
         onValueChange={(enabled) => onClipboardChange({ enabled })}
       />
       <FieldLabel disabled={!clipboard.enabled}>
-        {t("modal.settings.field.clipboard.clear_minutes")}
+        {t("modal.vault_settings.field.clipboard.clear_minutes")}
       </FieldLabel>
       <FieldHint disabled={!clipboard.enabled}>
-        {t("modal.settings.field.clipboard.clear_minutes_help")}
+        {t("modal.vault_settings.field.clipboard.clear_minutes_help")}
       </FieldHint>
       <IntegerInput
         min={CLIPBOARD_CLEAR_MINUTES_MIN}
@@ -502,78 +502,80 @@ export function VaultSettingsClipboardSection({
         value={clipboard.clear_minutes}
         onChange={(clear_minutes) => onClipboardChange({ clear_minutes })}
       />
-      <FieldHint>{t("modal.settings.field.clipboard.limitations")}</FieldHint>
+      <FieldHint>{t("modal.vault_settings.field.clipboard.limitations")}</FieldHint>
     </View>
   );
 }
 
 export function VaultSettingsBackupSection({
-  config,
+  settings,
   lists,
   onChange,
 }: {
-  config: VaultSettingsConfig["backup"];
+  settings: VaultSettings["backup"];
   lists: VaultListsContext;
-  onChange: (patch: Partial<VaultSettingsConfig["backup"]>) => void;
+  onChange: (patch: Partial<VaultSettings["backup"]>) => void;
 }) {
   const { t } = useTranslation();
   const keepLastRef = useRef<TextInput>(null);
   return (
     <View style={styles.fields}>
       <SwitchRow
-        label={t("modal.settings.field.backup.enabled")}
-        value={config.enabled}
+        label={t("modal.vault_settings.field.backup.enabled")}
+        value={settings.enabled}
         onValueChange={(enabled) => onChange({ enabled })}
       />
-      <FieldLabel disabled={!config.enabled}>{t("modal.settings.field.backup.when")}</FieldLabel>
+      <FieldLabel disabled={!settings.enabled}>
+        {t("modal.vault_settings.field.backup.when")}
+      </FieldLabel>
       <RadioGroup>
         <PolicyRadioOption
           value="changed"
-          checked={config.skip_unchanged}
-          disabled={!config.enabled}
-          title={t("modal.settings.option.backup.changed")}
-          description={t("modal.settings.option.backup.changed_desc")}
+          checked={settings.skip_unchanged}
+          disabled={!settings.enabled}
+          title={t("modal.vault_settings.option.backup.changed")}
+          description={t("modal.vault_settings.option.backup.changed_desc")}
           onSelect={() => onChange({ skip_unchanged: true })}
           footer={
             <SwitchRow
-              label={t("modal.settings.field.backup.keep_current")}
-              hint={t("modal.settings.field.backup.keep_current_help")}
-              value={config.keep_current}
-              disabled={!config.enabled}
+              label={t("modal.vault_settings.field.backup.keep_current")}
+              hint={t("modal.vault_settings.field.backup.keep_current_help")}
+              value={settings.keep_current}
+              disabled={!settings.enabled}
               onValueChange={(keep_current) => onChange({ keep_current })}
             />
           }
         />
         <PolicyRadioOption
           value="every_close"
-          checked={!config.skip_unchanged}
-          disabled={!config.enabled}
-          title={t("modal.settings.option.backup.every_lock")}
-          description={t("modal.settings.option.backup.every_lock_desc")}
+          checked={!settings.skip_unchanged}
+          disabled={!settings.enabled}
+          title={t("modal.vault_settings.option.backup.every_lock")}
+          description={t("modal.vault_settings.option.backup.every_lock_desc")}
           onSelect={() => onChange({ skip_unchanged: false })}
         />
       </RadioGroup>
-      <FieldLabel disabled={!config.enabled}>
-        {t("modal.settings.field.backup.retention")}
+      <FieldLabel disabled={!settings.enabled}>
+        {t("modal.vault_settings.field.backup.retention")}
       </FieldLabel>
       <RadioGroup>
         <PolicyRadioOption
           value="keep_last"
-          checked={config.retention === "keep_last"}
-          disabled={!config.enabled}
-          title={t("modal.settings.option.backup.keep_last")}
-          description={t("modal.settings.option.backup.keep_last_desc")}
+          checked={settings.retention === "keep_last"}
+          disabled={!settings.enabled}
+          title={t("modal.vault_settings.option.backup.keep_last")}
+          description={t("modal.vault_settings.option.backup.keep_last_desc")}
           onSelect={() => onChange({ retention: "keep_last" })}
           primaryInputRef={keepLastRef}
           footer={
             <View style={styles.fieldGroup}>
-              <FieldLabel>{t("modal.settings.field.backup.keep_last")}</FieldLabel>
+              <FieldLabel>{t("modal.vault_settings.field.backup.keep_last")}</FieldLabel>
               <IntegerInput
                 ref={keepLastRef}
                 min={1}
                 max={99}
-                disabled={!config.enabled}
-                value={config.keep_last}
+                disabled={!settings.enabled}
+                value={settings.keep_last}
                 onChange={(keep_last) => onChange({ keep_last })}
               />
             </View>
@@ -581,15 +583,15 @@ export function VaultSettingsBackupSection({
         />
         <PolicyRadioOption
           value="keep_all"
-          checked={config.retention === "keep_all"}
-          disabled={!config.enabled}
-          title={t("modal.settings.option.backup.keep_all")}
-          description={t("modal.settings.option.backup.keep_all_desc")}
+          checked={settings.retention === "keep_all"}
+          disabled={!settings.enabled}
+          title={t("modal.vault_settings.option.backup.keep_all")}
+          description={t("modal.vault_settings.option.backup.keep_all_desc")}
           onSelect={() => onChange({ retention: "keep_all" })}
         />
       </RadioGroup>
       <VaultBackupFolderField
-        devices={config.devices}
+        devices={settings.devices}
         saved={lists.saved.backups}
         here={lists.here}
         vaultId={lists.vaultId}
@@ -607,7 +609,7 @@ export function KdfSection({
   choosesEffort = true,
   archiveKdf = null,
 }: {
-  /** The effort the new store is sealed with: `vault.header`, not `config.toml`. */
+  /** The effort the new store is sealed with: `vault.header`, not `vault_settings.toml`. */
   value: KdfChoice;
   onChange: (next: KdfChoice) => void;
   /** False for a store `.zip` or a backup, whose header already holds the effort. */
@@ -620,10 +622,10 @@ export function KdfSection({
 
   return (
     <View style={styles.fields}>
-      <FieldHint disabled={!choosesEffort}>{t("modal.settings.section.kdf_intro")}</FieldHint>
+      <FieldHint disabled={!choosesEffort}>{t("modal.vault_settings.section.kdf_intro")}</FieldHint>
       <KdfCostFields value={shown} disabled={!choosesEffort} onChange={onChange} />
       {!choosesEffort ? (
-        <FieldHint>{t("modal.settings.field.kdf.import_package")}</FieldHint>
+        <FieldHint>{t("modal.vault_settings.field.kdf.import_package")}</FieldHint>
       ) : null}
     </View>
   );
@@ -660,7 +662,7 @@ export function VaultSettingsGroupSection({
         disabled={creating}
         onChange={onSelectedGroupIdChange}
       />
-      <FieldLabel>{t("modal.settings.field.group.new_name")}</FieldLabel>
+      <FieldLabel>{t("modal.vault_settings.field.group.new_name")}</FieldLabel>
       <ThemedInput
         value={newGroupName}
         maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
@@ -670,7 +672,7 @@ export function VaultSettingsGroupSection({
         placeholder={t("vault.group.create.name_label")}
       />
       <DisplayNameFieldError name={newGroupName} allowEmpty />
-      <FieldHint>{t("modal.settings.field.group.new_name_help")}</FieldHint>
+      <FieldHint>{t("modal.vault_settings.field.group.new_name_help")}</FieldHint>
     </View>
   );
 }

@@ -45,7 +45,6 @@ use self::marker::{Marker, MARKER_NAME};
 use self::names::NameRules;
 use self::sweep::Visit;
 use self::sync::{Loss, Synced, SyncedFile};
-use crate::config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, IdFile};
 use crate::folder_list::{first_that_works, Switch, Try, Walk};
@@ -55,6 +54,7 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{is_vault_closing_at, with_open_session, Job};
+use crate::settings::{load_vault_settings, VaultSettings};
 use crate::store::{
     from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles, VaultStorage,
 };
@@ -329,9 +329,9 @@ pub(crate) fn require_known_device() -> Result<()> {
 pub(crate) fn check_before_unlock(
     root: &DataFolder,
     vault_id: &str,
-    config: &VaultConfig,
+    settings: &VaultSettings,
 ) -> Result<()> {
-    dest::preview_place(root, vault_id, config).map(|_| ())
+    dest::preview_place(root, vault_id, settings).map(|_| ())
 }
 
 /// What the store gives a fill: its size and helper names.
@@ -358,12 +358,12 @@ pub(crate) fn activate(
     job: &Job,
 ) -> Result<Option<Switch>> {
     require_known_device()?;
-    let config = load_vault_config(vault_dir)?;
-    let agreed = agreed_storage(vault_dir, &config)?;
+    let settings = load_vault_settings(vault_dir)?;
+    let agreed = agreed_storage(vault_dir, &settings)?;
     let Some(storage) = agreed.filter(VaultStorage::is_plain) else {
         return Ok(None);
     };
-    let chain = dest::places(root, &config)?;
+    let chain = dest::places(root, &settings)?;
     let whole = storage.plain_files == VaultPlainFiles::Whole;
     let (bytes, helpers) = with_open_session(vault_dir, |session| {
         // Chosen files are checked as they are sent.
@@ -379,7 +379,7 @@ pub(crate) fn activate(
         bytes,
         helpers,
     };
-    let display_name = config.vault.display_name.as_str();
+    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
         if job.is_stopped() {
             return Try::Stop(UprivError::JobStopped);
@@ -1078,7 +1078,7 @@ mod tests {
     use super::*;
     use crate::store::{VaultStorageMode, KEY_COPY_LEN};
     use crate::test_support::{
-        data_folder_with, quiet_config, unlocked_rows, write_with_folders, FAST_KDF,
+        data_folder_with, quiet_settings, unlocked_rows, write_with_folders, FAST_KDF,
     };
     use crate::vault::{fs_read_file, fs_write_file};
     use crate::{close_vault, create_vault, open_vault};
@@ -1102,17 +1102,17 @@ mod tests {
         fn with(
             files: usize,
             plain_files: VaultPlainFiles,
-            edit: impl FnOnce(&mut VaultConfig),
+            edit: impl FnOnce(&mut VaultSettings),
         ) -> Self {
             let (tmp, root) = data_folder_with(&[]);
             let place = tmp.path().join("place");
             std::fs::create_dir(&place).unwrap();
-            let mut config = quiet_config("notes", "Notes");
-            config.storage.mode = VaultStorageMode::PlainText;
-            config.storage.plain_files = plain_files;
-            unlocked_rows(&mut config, &[&place]);
-            edit(&mut config);
-            create_vault(&root, config, PW, FAST_KDF).unwrap();
+            let mut settings = quiet_settings("notes", "Notes");
+            settings.storage.mode = VaultStorageMode::PlainText;
+            settings.storage.plain_files = plain_files;
+            unlocked_rows(&mut settings, &[&place]);
+            edit(&mut settings);
+            create_vault(&root, settings, PW, FAST_KDF).unwrap();
             open_vault(&root, "notes", PW).unwrap();
             let names: Vec<String> = (0..files).map(|n| format!("f{n}.txt")).collect();
             for name in &names {
@@ -1561,10 +1561,10 @@ mod tests {
     #[test]
     fn a_file_left_empty_keeps_the_backup_from_before_it() {
         for (edit, saves) in [(&b""[..], &[false, true][..]), (b"shorter", &[false])] {
-            let open = Open::with(3, VaultPlainFiles::Whole, |config| {
-                config.backup.enabled = true;
-                config.backup.retention = crate::config::VaultBackupRetention::KeepLast;
-                config.backup.keep_last = 1;
+            let open = Open::with(3, VaultPlainFiles::Whole, |settings| {
+                settings.backup.enabled = true;
+                settings.backup.retention = crate::settings::VaultBackupRetention::KeepLast;
+                settings.backup.keep_last = 1;
             });
             close_vault(&open.root, "notes").unwrap();
             open_vault(&open.root, "notes", PW).unwrap();

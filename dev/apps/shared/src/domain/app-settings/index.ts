@@ -1,10 +1,10 @@
 export type {
-  AppSettingsConfig,
+  AppSettings,
   AppSettingsPatch,
   AppSettingsSectionId,
   LocaleId,
   LogLevel,
-  PasswordSettingsConfig,
+  PasswordSettings,
   UiTheme,
 } from "./types";
 export {
@@ -46,4 +46,3 @@ export {
   normalizeAppSettings,
   normalizeVaultListSearch,
 } from "./normalize";
-export { APP_SETTINGS_ERROR_I18N_KEYS } from "./errorMessages";

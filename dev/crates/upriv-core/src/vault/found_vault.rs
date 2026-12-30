@@ -32,9 +32,10 @@ use super::archive_import::listed_name;
 use super::backup::is_zip_file_name;
 use super::backup_meta::backup_meta_path;
 use super::carried_backups::CARRIED_BACKUPS_DIR;
-use super::embedded_settings::{ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
+use super::carried_settings::ZIP_README_ENTRY;
 use super::package::Package;
 use super::persistence::PERSISTENCE_FILE_NAME;
+use crate::settings::VAULT_SETTINGS_FILE_NAME;
 
 /// Zip comment of a plain-text export. Its package's vault folder is the
 /// vault's top folder, and a `store/` there is a document. A zip tool that packs it
@@ -244,7 +245,7 @@ fn other_items<'a>(members: impl Iterator<Item = (&'a str, bool)>, folder: &str)
 fn is_in_vault_folder(part: &str) -> bool {
     [
         ZIP_README_ENTRY,
-        ZIP_CONFIG_ENTRY,
+        VAULT_SETTINGS_FILE_NAME,
         PERSISTENCE_FILE_NAME,
         UNCLAIMED_DIR_NAME,
         ERASING_DIR_NAME,
@@ -314,7 +315,7 @@ mod tests {
                 &[
                     "notes/",
                     "notes/store/header/vault.header",
-                    "notes/config.toml",
+                    "notes/vault_settings.toml",
                 ],
             ),
             // An export, zipped or not.
@@ -401,11 +402,11 @@ mod tests {
             (
                 0,
                 &[
-                    "Notes-upriv/.upriv-meta/config.toml",
+                    "Notes-upriv/.upriv-meta/vault_settings.toml",
                     "Notes-upriv/.upriv-meta/upriv-backup.json",
                     "Notes-upriv/notes/README.md",
-                    "Notes-upriv/notes/config.toml",
-                    "Notes-upriv/notes/config.toml.corrupt.20260611120000",
+                    "Notes-upriv/notes/vault_settings.toml",
+                    "Notes-upriv/notes/vault_settings.toml.corrupt.20260611120000",
                     "Notes-upriv/notes/persistence.json",
                     "Notes-upriv/notes/persistence.json.tmp.41.7",
                     "Notes-upriv/notes/unclaimed/ab00.blob",
@@ -434,21 +435,21 @@ mod tests {
     fn a_data_folder_is_known_before_its_vaults() {
         for name in [
             ".upriv/vaults/notes/store/header/vault.header",
-            "Upriv/.upriv/settings.toml",
+            "Upriv/.upriv/app_settings.toml",
             // An unzipped Export data folder, in the folder a system adds.
             "copy/copy/Upriv/.upriv/",
         ] {
             assert_eq!(found(&[name]), Found::DataFolder, "{name}");
         }
         // Too deep, and a file of that name.
-        assert_eq!(found(&["a/b/c/d/.upriv/settings.toml"]), Found::Files);
+        assert_eq!(found(&["a/b/c/d/.upriv/app_settings.toml"]), Found::Files);
         assert_eq!(found(&["Upriv/.upriv"]), Found::Files);
     }
 
     #[test]
     fn a_vault_in_a_plain_text_export_is_a_document() {
         let names = [
-            "Notes-plain-text/.upriv-meta/config.toml",
+            "Notes-plain-text/.upriv-meta/vault_settings.toml",
             "Notes-plain-text/notes/store/header/vault.header",
         ];
         assert_eq!(found(&names), Found::Files);
@@ -467,8 +468,8 @@ mod tests {
         };
         assert_eq!(found.folder_name(), Some("notes"));
         assert_eq!(
-            found.inside("Notes-upriv/notes/config.toml"),
-            Some("config.toml")
+            found.inside("Notes-upriv/notes/vault_settings.toml"),
+            Some("vault_settings.toml")
         );
         for other in [
             "Notes-upriv/notes",

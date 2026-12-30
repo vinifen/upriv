@@ -12,13 +12,13 @@ use std::path::{Component, Path, PathBuf};
 
 use super::marker;
 use super::volume;
-use crate::config::VaultConfig;
 use crate::device::this_device;
 use crate::error::{PlainDestinationReason, Result, UprivError};
 use crate::folder_list::unlocked::{self, UnlockedPlace};
 use crate::folder_list::{first_that_works, Try, Walk};
 use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
 use crate::paths::{is_inside_upriv_of, path_is_under_reserved_upriv_tree, DataFolder};
+use crate::settings::VaultSettings;
 use crate::vault::unlocked_destination::UnlockedDestination;
 use crate::vault::unlocked_folder::reach_place;
 
@@ -47,8 +47,8 @@ impl Destination {
 
 /// The places of a vault's folder on this device, first to last.
 /// [`UprivError::UnlockedFolderUnset`] when its lists name none.
-pub(super) fn places(root: &DataFolder, config: &VaultConfig) -> Result<Vec<UnlockedPlace>> {
-    let (app, selected) = crate::vault::unlocked_folder::session_lists(root, config)?;
+pub(super) fn places(root: &DataFolder, settings: &VaultSettings) -> Result<Vec<UnlockedPlace>> {
+    let (app, selected) = crate::vault::unlocked_folder::session_lists(root, settings)?;
     let chain = unlocked::chain(&app, &selected, this_device());
     if chain.is_empty() {
         return Err(UprivError::UnlockedFolderUnset);
@@ -69,15 +69,15 @@ pub(super) fn unavailable(root: &DataFolder, chain: &[UnlockedPlace]) -> UprivEr
 pub(crate) fn plain_destination(
     root: &DataFolder,
     vault_id: &str,
-    config: &VaultConfig,
+    settings: &VaultSettings,
 ) -> Result<UnlockedDestination> {
     super::require_known_device()?;
-    let chain = match places(root, config) {
+    let chain = match places(root, settings) {
         Ok(chain) => chain,
         Err(UprivError::UnlockedFolderUnset) => return Ok(UnlockedDestination::Unset),
         Err(error) => return Err(error),
     };
-    let display_name = config.vault.display_name.as_str();
+    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
         match try_place(root, vault_id, &chain, place, display_name) {
             Try::Works(dest) => Try::Works(dest.folder),
@@ -93,11 +93,11 @@ pub(crate) fn plain_destination(
 pub(crate) fn preview_place(
     root: &DataFolder,
     vault_id: &str,
-    config: &VaultConfig,
+    settings: &VaultSettings,
 ) -> Result<(UnlockedPlace, PathBuf, volume::PlainFolderClass)> {
     super::require_known_device()?;
-    let chain = places(root, config)?;
-    let display_name = config.vault.display_name.as_str();
+    let chain = places(root, settings)?;
+    let display_name = settings.vault.display_name.as_str();
     match first_that_works(&chain, |place| {
         try_place(root, vault_id, &chain, place, display_name)
     }) {

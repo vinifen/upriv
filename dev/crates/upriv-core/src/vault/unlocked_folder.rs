@@ -16,8 +16,6 @@ use super::persistence::{note_folder_in_use, VaultList};
 use super::plain::PlainFolderClass;
 use super::unlocked_destination::UnlockedDestination;
 use super::unlocked_trust;
-use crate::config::list_saves::keep_row_id;
-use crate::config::{load_app_settings_at, load_vault_config, save_vault_config, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, holds_only_id, remove_if_only_id, IdFile};
@@ -36,6 +34,10 @@ use crate::runtime_state::mark_session_open;
 use crate::session::{
     is_vault_closing_at, open_session_ids, with_open_session, with_vault_dir_lock, AttachState,
     Job, JobKind,
+};
+use crate::settings::list_saves::keep_row_id;
+use crate::settings::{
+    load_app_settings_at, load_vault_settings, save_vault_settings, VaultSettings,
 };
 use crate::store::VaultStorage;
 
@@ -189,22 +191,22 @@ fn attach(
     })? {
         return Ok(AttachAnswer::Off);
     }
-    let config = load_vault_config(vault_dir)?;
-    let Some(storage) = agreed_storage(vault_dir, &config)? else {
+    let settings = load_vault_settings(vault_dir)?;
+    let Some(storage) = agreed_storage(vault_dir, &settings)? else {
         return Ok(AttachAnswer::Off);
     };
     if storage.is_plain() {
-        return attach_plain(root, vault_id, vault_dir, &config, decision, job);
+        return attach_plain(root, vault_id, vault_dir, &settings, decision, job);
     }
     if !DeviceSystem::current().mounts_folders() {
         return Ok(AttachAnswer::Off);
     }
     if decision == Some(AttachDecision::Reject) {
         let _ = with_vault_dir_lock(vault_dir, || {
-            let mut latest = load_vault_config(vault_dir)?;
+            let mut latest = load_vault_settings(vault_dir)?;
             if latest.unlocked_folder.when_encrypted != EncryptedSwitch::Off {
                 latest.unlocked_folder.when_encrypted = EncryptedSwitch::Off;
-                save_vault_config(vault_dir, &latest)?;
+                save_vault_settings(vault_dir, &latest)?;
             }
             Ok(())
         });
@@ -221,7 +223,7 @@ fn attach(
         );
         return Ok(AttachAnswer::Off);
     }
-    let (app, selected) = session_lists(root, &config)?;
+    let (app, selected) = session_lists(root, &settings)?;
     let vault = &selected;
     let _ = with_open_session(vault_dir, |session| {
         if unlocked_trust::prune_for_this_device(root, &mut session.index, &app, vault) {
@@ -233,7 +235,7 @@ fn attach(
         return Ok(AttachAnswer::Off);
     }
     let chain = unlocked::chain(&app, vault, this_device());
-    let display_name = config.vault.display_name.as_str();
+    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
             return Try::Stop(Stop::Cancelled);
@@ -279,10 +281,10 @@ fn attach(
             }
             if trust_always {
                 let _ = with_vault_dir_lock(vault_dir, || {
-                    let mut latest = load_vault_config(vault_dir)?;
+                    let mut latest = load_vault_settings(vault_dir)?;
                     if latest.unlocked_folder.confirm_changes {
                         latest.unlocked_folder.confirm_changes = false;
-                        save_vault_config(vault_dir, &latest)?;
+                        save_vault_settings(vault_dir, &latest)?;
                     }
                     Ok(())
                 });
@@ -332,16 +334,16 @@ fn attach(
 }
 
 /// The storage value an open vault goes by outside the app: the one sealed in
-/// its index, while its copy, `[storage]` of `config`, says the same. `None`
+/// its index, while its copy, `[storage]` of `settings`, says the same. `None`
 /// once something changed the copy after the open: the vault gets no folder,
 /// and the next unlock resets both.
 pub(crate) fn agreed_storage(
     vault_dir: &Path,
-    config: &VaultConfig,
+    settings: &VaultSettings,
 ) -> Result<Option<VaultStorage>> {
     with_open_session(vault_dir, |session| {
         let sealed = session.index.storage;
-        if sealed == config.storage {
+        if sealed == settings.storage {
             return Ok(Some(sealed));
         }
         log_event(
@@ -360,13 +362,13 @@ fn attach_plain(
     root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
-    config: &VaultConfig,
+    settings: &VaultSettings,
     decision: Option<AttachDecision>,
     job: &Job,
 ) -> Result<AttachAnswer> {
     if decision == Some(AttachDecision::Reject) {
         // Nothing was written to disk: drop the RAM session cleanly without
-        // mutating `config.toml`, so the UI can open the standard place picker
+        // mutating `vault_settings.toml`, so the UI can open the standard place picker
         // (`PlainPlaceModal`) just like when no path is configured.
         super::open_close::drop_unfinished_session(root, vault_id, vault_dir);
         log_event(
@@ -376,7 +378,7 @@ fn attach_plain(
         );
         return Ok(AttachAnswer::Off);
     }
-    let (place, folder, class) = super::plain::preview_place(root, vault_id, config)?;
+    let (place, folder, class) = super::plain::preview_place(root, vault_id, settings)?;
     let trusted = with_open_session(vault_dir, |session| {
         Ok(unlocked_trust::is_plain_place_trusted(
             root,
@@ -405,10 +407,10 @@ fn attach_plain(
         })?;
         if trust_always {
             let _ = with_vault_dir_lock(vault_dir, || {
-                let mut latest = load_vault_config(vault_dir)?;
+                let mut latest = load_vault_settings(vault_dir)?;
                 if latest.unlocked_folder.confirm_changes {
                     latest.unlocked_folder.confirm_changes = false;
-                    save_vault_config(vault_dir, &latest)?;
+                    save_vault_settings(vault_dir, &latest)?;
                 }
                 Ok(())
             });
@@ -439,18 +441,18 @@ fn attach_plain(
 /// attach checks it, with nothing made.
 pub(crate) fn mount_destination(
     root: &DataFolder,
-    config: &VaultConfig,
+    settings: &VaultSettings,
 ) -> Result<UnlockedDestination> {
     if !DeviceSystem::current().mounts_folders() {
         return Ok(UnlockedDestination::Off);
     }
-    let (app, selected) = session_lists(root, config)?;
+    let (app, selected) = session_lists(root, settings)?;
     let vault = &selected;
     if !encrypted_folder_on(&app, vault) {
         return Ok(UnlockedDestination::Off);
     }
     let chain = unlocked::chain(&app, vault, this_device());
-    let display_name = config.vault.display_name.as_str();
+    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
         let (place, state) = reach_place(root, &chain, place, FOLDER_SWITCH_CHECK_LIMIT);
         if state.is_ok() {
@@ -770,11 +772,11 @@ pub(crate) fn row_leads_to(root: &DataFolder, container: &Path) -> bool {
     let device = this_device();
     load_app_settings_at(root.root())
         .is_ok_and(|loaded| leads(loaded.settings.unlocked_folders.devices.rows_here(device)))
-        || crate::config::known_vault_ids(root)
+        || crate::settings::known_vault_ids(root)
             .unwrap_or_default()
             .iter()
-            .filter_map(|id| root.vault_dir(id).and_then(load_vault_config).ok())
-            .any(|config| leads(config.unlocked_folder.devices.rows_here(device)))
+            .filter_map(|id| root.vault_dir(id).and_then(load_vault_settings).ok())
+            .any(|settings| leads(settings.unlocked_folder.devices.rows_here(device)))
 }
 
 /// Remove `container` when it holds nothing but its folder ID file and no
@@ -815,8 +817,8 @@ pub struct UnlockedFolderInfo {
 /// [`UnlockedFolderInfo`] of `vault_id`.
 pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<UnlockedFolderInfo> {
     let vault_dir = root.vault_dir(vault_id)?;
-    let config = load_vault_config(&vault_dir)?;
-    let (app, selected) = session_lists(root, &config)?;
+    let settings = load_vault_settings(&vault_dir)?;
+    let (app, selected) = session_lists(root, &settings)?;
     let device = this_device();
     let in_use = with_open_session(&vault_dir, |session| {
         let mount = session.mount.as_ref().map(MountedVault::mount_point);
@@ -829,7 +831,7 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
     let path = in_use.or_else(|| {
         let chain = unlocked::chain(&app, &selected, device);
         let first = chain.first()?;
-        Some(first.vault_folder(root.root(), &config.vault.display_name))
+        Some(first.vault_folder(root.root(), &settings.vault.display_name))
     });
     Ok(UnlockedFolderInfo {
         choice: unlocked::vault_choice_name(&selected, device),
@@ -840,14 +842,14 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
 
 pub(crate) fn session_lists(
     root: &DataFolder,
-    config: &VaultConfig,
+    settings: &VaultSettings,
 ) -> Result<(unlocked::AppUnlockedFolders, unlocked::VaultUnlockedFolder)> {
     let mut app = load_app_settings_at(root.root())?.settings.unlocked_folders;
-    let mut selected = config.unlocked_folder.clone();
+    let mut selected = settings.unlocked_folder.clone();
     crate::folder_list::session::prioritize(root.root(), None, &mut app.devices);
     crate::folder_list::session::prioritize(
         root.root(),
-        Some(&config.vault.id),
+        Some(&settings.vault.id),
         &mut selected.devices,
     );
     Ok((app, selected))
@@ -953,9 +955,9 @@ mod tests {
     /// An encrypted vault `notes`, whose folder appears beside the data
     /// folder.
     fn vault_beside(root: &DataFolder) -> PathBuf {
-        use crate::test_support::{quiet_config, FAST_KDF};
-        crate::create_vault(root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
-        crate::config::update_app_settings(root.root(), |settings| {
+        use crate::test_support::{quiet_settings, FAST_KDF};
+        crate::create_vault(root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
+        crate::settings::update_app_settings(root.root(), |settings| {
             settings.unlocked_folders.when_encrypted = true;
             settings.unlocked_folders.devices.use_always_here(
                 this_device(),
@@ -1039,7 +1041,7 @@ mod tests {
         make_place(&root, &place, LIMIT);
         let container = place.container(root.root());
         let list = |path: &Path, id: Option<String>| {
-            crate::config::app_settings::update_app_settings(root.root(), |settings| {
+            crate::settings::app_settings::update_app_settings(root.root(), |settings| {
                 let devices = &mut settings.unlocked_folders.devices;
                 devices.0.clear();
                 devices.use_always_here(this_device(), Choice::Row(1));

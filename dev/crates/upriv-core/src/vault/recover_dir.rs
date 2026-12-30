@@ -1,4 +1,4 @@
-//! A vault folder whose `config.toml` does not load comes back to the list
+//! A vault folder whose `vault_settings.toml` does not load comes back to the list
 //! when that is safe.
 //!
 //! - A folder renamed outside Upriv takes the id of its name (a name that is
@@ -7,13 +7,13 @@
 //!   last-opened pointer, `persistence.json`, `state.json` records, and its
 //!   backups beside `.upriv` (`upriv-backups/<id>/`, unless a folder of the
 //!   new id is already there) follow that id.
-//! - A missing `config.toml` is written with the defaults: `encrypted`,
+//! - A missing `vault_settings.toml` is written with the defaults: `encrypted`,
 //!   its unlocked folder off. One that cannot be salvaged is
-//!   quarantined as `config.toml.corrupt.<stamp>` first, and the defaults
+//!   quarantined as `vault_settings.toml.corrupt.<stamp>` first, and the defaults
 //!   written in its place keep the `[deleting]` or `[importing]` mark its text
 //!   still shows. Each says so once (a file notice).
 //!
-//! A folder stays out of the list, untouched, when its `config.toml` could not
+//! A folder stays out of the list, untouched, when its `vault_settings.toml` could not
 //! be read (it may be fine: a drive that did not answer, a permission), when a
 //! newer Upriv wrote it, when it is a copy (the folder of the id it was
 //! written under is still there, or another vault lists the same backups
@@ -25,13 +25,6 @@ use std::path::{Path, PathBuf};
 
 use crate::host_fs::HostFsQuery;
 
-use crate::config::file_notices::{note_missing, NoticeVault};
-use crate::config::tolerant::FileKind;
-use crate::config::vault_config::{
-    default_recovered_config, marks_in_text, normalize_and_validate_display_name,
-    read_vault_config_file, vault_config_path, ConfigFile, VaultConfig,
-};
-use crate::config::{remap_grouped_vault_id, save_vault_config, taken_vault_ids};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
@@ -41,24 +34,31 @@ use crate::session::{
     ensure_data_folder_idle, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_registry_lock,
 };
+use crate::settings::file_notices::{note_missing, NoticeVault};
+use crate::settings::tolerant::FileKind;
+use crate::settings::vault_settings::{
+    default_recovered_settings, marks_in_text, normalize_and_validate_display_name,
+    read_vault_settings_file, vault_settings_path, VaultSettings, VaultSettingsFile,
+};
+use crate::settings::{remap_grouped_vault_id, save_vault_settings, taken_vault_ids};
 
 use super::backup::MovedBackups;
 use super::persistence::{
     load_vault_persistence, save_vault_persistence, VaultPersistence, DEFAULT_PATH_REF,
 };
 
-/// Bring the folder `vault_dir` of `root`, whose `config.toml` did not load,
+/// Bring the folder `vault_dir` of `root`, whose `vault_settings.toml` did not load,
 /// back to the list. Returns where it is now (its name may have changed) and
-/// the config written for it; `None` leaves it as it is, out of this listing.
+/// the settings written for it; `None` leaves it as it is, out of this listing.
 pub(super) fn recover_vault_dir(
     root: &DataFolder,
     vault_dir: &Path,
-) -> Option<(PathBuf, VaultConfig)> {
+) -> Option<(PathBuf, VaultSettings)> {
     if !idle_store(vault_dir) {
         return None;
     }
-    let file = read_vault_config_file(vault_dir);
-    if matches!(file, ConfigFile::Unknown | ConfigFile::TooNew) {
+    let file = read_vault_settings_file(vault_dir);
+    if matches!(file, VaultSettingsFile::Unknown | VaultSettingsFile::TooNew) {
         return None;
     }
     let dir_name = vault_dir.file_name()?.to_str()?.to_string();
@@ -89,13 +89,13 @@ pub(super) fn recover_vault_dir(
     let recovered = with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let (dir, id) = settle_folder(root, vault_dir, &dir_name)?;
-        let config = with_vault_dir_lock(&dir, || {
-            write_config(&dir, &id, &dir_name, file, saved.as_ref())
+        let settings = with_vault_dir_lock(&dir, || {
+            write_vault_settings(&dir, &id, &dir_name, file, saved.as_ref())
         })?;
         if let Some(from) = written.as_deref().filter(|from| *from != id) {
             follow_id(root, &dir, from, &id);
         }
-        Ok((dir, config))
+        Ok((dir, settings))
     });
     recovered.ok()
 }
@@ -120,14 +120,14 @@ fn in_use(vault_dir: &Path) -> bool {
         || is_vault_preparing_at(vault_dir)
 }
 
-/// The id the vault was last written under: its `config.toml`'s, or else its
+/// The id the vault was last written under: its `vault_settings.toml`'s, or else its
 /// `persistence.json`'s. Only a valid vault id names a folder.
-fn written_id(file: &ConfigFile, saved: Option<&VaultPersistence>) -> Option<String> {
-    let from_config = match file {
-        ConfigFile::Parsed(config) => Some(config.vault.id.trim()),
+fn written_id(file: &VaultSettingsFile, saved: Option<&VaultPersistence>) -> Option<String> {
+    let from_settings = match file {
+        VaultSettingsFile::Parsed(settings) => Some(settings.vault.id.trim()),
         _ => None,
     };
-    from_config
+    from_settings
         .filter(|id| slug_id_is_valid(id))
         .or_else(|| {
             saved
@@ -212,65 +212,73 @@ fn settle_folder(root: &DataFolder, vault_dir: &Path, dir_name: &str) -> Result<
     }
 }
 
-/// Write the config of the vault folder `dir` under `id`: the one it holds
+/// Write the settings of the vault folder `dir` under `id`: the one it holds
 /// with its id and a usable name, or the defaults. A file that cannot be
 /// salvaged is quarantined first. If that fails the file stays untouched.
-fn write_config(
+fn write_vault_settings(
     dir: &Path,
     id: &str,
     dir_name: &str,
-    file: ConfigFile,
+    file: VaultSettingsFile,
     saved: Option<&VaultPersistence>,
-) -> Result<VaultConfig> {
+) -> Result<VaultSettings> {
     let name = recovered_display_name(saved, dir_name, id);
     let vault = NoticeVault {
         id,
         name: Some(&name),
     };
     match file {
-        ConfigFile::Parsed(config) => {
-            let mut config = *config;
-            config.vault.id = id.to_string();
-            config.vault.display_name =
-                normalize_and_validate_display_name(&config.vault.display_name)
+        VaultSettingsFile::Parsed(settings) => {
+            let mut settings = *settings;
+            settings.vault.id = id.to_string();
+            settings.vault.display_name =
+                normalize_and_validate_display_name(&settings.vault.display_name)
                     .unwrap_or_else(|_| name.clone());
-            save_vault_config(dir, &config)?;
-            log_event(LogLevel::Warn, "vault_config_id_repaired", &[("id", id)]);
-            Ok(config)
+            save_vault_settings(dir, &settings)?;
+            log_event(LogLevel::Warn, "vault_settings_id_repaired", &[("id", id)]);
+            Ok(settings)
         }
-        ConfigFile::Invalid(bytes) => {
+        VaultSettingsFile::Invalid(bytes) => {
             use crate::paths::Quarantine;
-            let path = vault_config_path(dir);
+            let path = vault_settings_path(dir);
             if matches!(
-                crate::paths::quarantine_corrupt_file(&path, FileKind::Config, Some(vault), &bytes),
+                crate::paths::quarantine_corrupt_file(
+                    &path,
+                    FileKind::VaultSettings,
+                    Some(vault),
+                    &bytes
+                ),
                 Quarantine::Changed | Quarantine::Stays
             ) {
-                return Err(UprivError::VaultConfigInvalid {
+                return Err(UprivError::VaultSettingsInvalid {
                     path,
-                    detail: "config.toml could not be moved aside".into(),
+                    detail: "vault_settings.toml could not be moved aside".into(),
                 });
             }
-            let mut config = default_recovered_config(id.to_string(), name.clone());
-            (config.deleting, config.importing) = marks_in_text(&String::from_utf8_lossy(&bytes));
-            save_vault_config(dir, &config)?;
-            note_missing(FileKind::Config, Some(vault));
-            Ok(config)
+            let mut settings = default_recovered_settings(id.to_string(), name.clone());
+            (settings.deleting, settings.importing) =
+                marks_in_text(&String::from_utf8_lossy(&bytes));
+            save_vault_settings(dir, &settings)?;
+            note_missing(FileKind::VaultSettings, Some(vault));
+            Ok(settings)
         }
-        ConfigFile::Absent => {
-            let config = default_recovered_config(id.to_string(), name.clone());
-            save_vault_config(dir, &config)?;
-            note_missing(FileKind::Config, Some(vault));
+        VaultSettingsFile::Absent => {
+            let settings = default_recovered_settings(id.to_string(), name.clone());
+            save_vault_settings(dir, &settings)?;
+            note_missing(FileKind::VaultSettings, Some(vault));
             log_event(
                 LogLevel::Warn,
                 "file_recreated",
-                &[("file", FileKind::Config.as_str()), ("id", id)],
+                &[("file", FileKind::VaultSettings.as_str()), ("id", id)],
             );
-            Ok(config)
+            Ok(settings)
         }
-        ConfigFile::TooNew | ConfigFile::Unknown => Err(UprivError::VaultConfigInvalid {
-            path: vault_config_path(dir),
-            detail: "config.toml did not read".into(),
-        }),
+        VaultSettingsFile::TooNew | VaultSettingsFile::Unknown => {
+            Err(UprivError::VaultSettingsInvalid {
+                path: vault_settings_path(dir),
+                detail: "vault_settings.toml did not read".into(),
+            })
+        }
     }
 }
 

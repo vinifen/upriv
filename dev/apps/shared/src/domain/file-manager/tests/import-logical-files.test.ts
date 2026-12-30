@@ -210,7 +210,7 @@ describe("importLogicalFiles", () => {
     const imported: string[] = [];
     const result = await importLogicalFiles(
       [
-        { name: "config.toml", relativePath: "Notes/.upriv-meta/config.toml" },
+        { name: "vault_settings.toml", relativePath: "Notes/.upriv-meta/vault_settings.toml" },
         { name: ".upriv-plain-id", relativePath: "Notes/.upriv-plain-id" },
         { name: "a.txt", relativePath: "Notes/a.txt" },
       ],
@@ -708,7 +708,7 @@ describe("importLogicalFiles folders", () => {
     const ensured: string[] = [];
     const result = await importLogicalFiles(
       [
-        { name: "config.toml", relativePath: ".upriv-meta/config.toml" },
+        { name: "vault_settings.toml", relativePath: ".upriv-meta/vault_settings.toml" },
         { name: ".upriv-plain-marker", relativePath: "sub/.upriv-plain-marker" },
         { name: "a.jpg", relativePath: "Photos/sub/a.jpg" },
       ],

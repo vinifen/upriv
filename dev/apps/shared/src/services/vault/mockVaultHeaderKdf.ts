@@ -1,6 +1,6 @@
 import { DEFAULT_KDF_COST, type KdfCost } from "../../domain/vault-settings/kdf";
 
-/** Mock `store/header/vault.header` unlock effort — not persisted in `config.toml`. */
+/** Mock `store/header/vault.header` unlock effort — not persisted in `vault_settings.toml`. */
 const RUNTIME_COSTS = new Map<string, KdfCost>();
 
 /** Seeded vaults off the default effort; every other one has the default. */

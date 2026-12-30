@@ -14,7 +14,7 @@ import {
 } from "../folder-lists";
 
 /**
- * Preference sections of vault settings, Backup before Auto-close and Clipboard
+ * The sections of General in vault settings, Backup before Auto-close and Clipboard
  * as the create window lists them, and Overwriting last. Lock is always close.
  * The storage value has its own screen (Storage), which takes the password.
  */
@@ -63,7 +63,7 @@ function clampClipboardMinutes(raw: unknown): number {
   );
 }
 
-export function normalizeVaultClipboardSection(raw: unknown): VaultSettingsConfig["clipboard"] {
+export function normalizeVaultClipboardSection(raw: unknown): VaultSettings["clipboard"] {
   const src =
     typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined;
   return {
@@ -78,32 +78,32 @@ export function normalizeVaultClipboardSection(raw: unknown): VaultSettingsConfi
  * file sizes is on unless off, and clipboard timed clearing defaults to on
  * after 2 min.
  */
-export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): VaultSettingsConfig {
-  const encrypted = config.unlocked_folder?.when_encrypted;
+export function normalizeVaultSettings(settings: VaultSettings): VaultSettings {
+  const encrypted = settings.unlocked_folder?.when_encrypted;
   return {
-    ...config,
+    ...settings,
     vault: {
-      ...config.vault,
-      display_name: normalizeStoredName(config.vault.display_name),
+      ...settings.vault,
+      display_name: normalizeStoredName(settings.vault.display_name),
     },
     security: {
-      ...config.security,
-      overwrite: parseDeleteMode(config.security?.overwrite),
-      hide_sizes: config.security?.hide_sizes !== false,
+      ...settings.security,
+      overwrite: parseDeleteMode(settings.security?.overwrite),
+      hide_sizes: settings.security?.hide_sizes !== false,
     },
     unlocked_folder: {
       when_encrypted: encrypted && ENCRYPTED_SWITCHES.has(encrypted) ? encrypted : "inherit",
-      confirm_changes: config.unlocked_folder?.confirm_changes !== false,
-      devices: parseDeviceGroups(config.unlocked_folder?.devices, VAULT_UNLOCKED_LIST),
+      confirm_changes: settings.unlocked_folder?.confirm_changes !== false,
+      devices: parseDeviceGroups(settings.unlocked_folder?.devices, VAULT_UNLOCKED_LIST),
     },
     backup: {
-      ...config.backup,
-      devices: parseDeviceGroups(config.backup?.devices, VAULT_BACKUP_LIST),
+      ...settings.backup,
+      devices: parseDeviceGroups(settings.backup?.devices, VAULT_BACKUP_LIST),
     },
-    clipboard: normalizeVaultClipboardSection(config.clipboard),
+    clipboard: normalizeVaultClipboardSection(settings.clipboard),
     seven_zip: {
-      ...config.seven_zip,
-      compression: parseCompressionPreset(config.seven_zip?.compression),
+      ...settings.seven_zip,
+      compression: parseCompressionPreset(settings.seven_zip?.compression),
     },
   };
 }
@@ -113,7 +113,7 @@ export type PlainFiles = "chosen" | "whole";
 
 /**
  * A vault's storage value (core `VaultStorage`). The vault's sealed index
- * holds it and decides; `config.toml` holds this copy for what runs before
+ * holds it and decides; `vault_settings.toml` holds this copy for what runs before
  * the password. Only the Storage screen changes it, with the password.
  */
 export interface VaultStorage {
@@ -133,15 +133,15 @@ export const AUTO_CLOSE_WHEN_BUSY = [
   "close",
 ] as const satisfies readonly AutoCloseWhenBusy[];
 
-export interface VaultSectionConfig {
+export interface VaultIdentitySettings {
   id: string;
   display_name: string;
   order: number;
   hidden: boolean;
 }
 
-export interface VaultSettingsConfig {
-  vault: VaultSectionConfig;
+export interface VaultSettings {
+  vault: VaultIdentitySettings;
   storage: VaultStorage;
   /** `[unlocked_folder]`: the encrypted switch, and the vault's list per device. */
   unlocked_folder: VaultUnlockedFolder;
@@ -207,20 +207,17 @@ export interface VaultSettingsConfig {
 }
 
 /** Export-time 7z defaults (create persists these so export can hydrate). */
-export const DEFAULT_SEVEN_ZIP: VaultSettingsConfig["seven_zip"] = {
+export const DEFAULT_SEVEN_ZIP: VaultSettings["seven_zip"] = {
   encrypt_file_names: true,
   compression: "none",
 };
 
-export function vaultSettingsEqual(a: VaultSettingsConfig, b: VaultSettingsConfig): boolean {
+export function vaultSettingsEqual(a: VaultSettings, b: VaultSettings): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** True when only `[vault].id` / `display_name` differ (rename path already persisted those). */
-export function vaultSettingsEqualIgnoringIdentity(
-  a: VaultSettingsConfig,
-  b: VaultSettingsConfig,
-): boolean {
+export function vaultSettingsEqualIgnoringIdentity(a: VaultSettings, b: VaultSettings): boolean {
   return vaultSettingsEqual(
     { ...a, vault: { ...a.vault, id: "", display_name: "" } },
     { ...b, vault: { ...b.vault, id: "", display_name: "" } },
@@ -228,7 +225,7 @@ export function vaultSettingsEqualIgnoringIdentity(
 }
 
 /**
- * List fields synced on save (`vault_config_save` / `vault_rename`): `[vault]`,
+ * List fields synced on save (`vault_settings_save` / `vault_rename`): `[vault]`,
  * and the Overwriting mode, which Delete vault starts on and the Backups
  * window names.
  */

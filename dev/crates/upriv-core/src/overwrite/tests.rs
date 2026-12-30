@@ -359,7 +359,11 @@ fn make_data_folder(root: &Path) {
     let store = root.join(".upriv/vaults/photos/store/header");
     fs::create_dir_all(&store).unwrap();
     fs::write(store.join("vault.header"), b"header").unwrap();
-    fs::write(root.join(".upriv/settings.toml"), b"format_version = 99").unwrap();
+    fs::write(
+        root.join(".upriv/app_settings.toml"),
+        b"format_version = 99",
+    )
+    .unwrap();
     let saves = root.join("upriv-backups/photos/saves");
     fs::create_dir_all(&saves).unwrap();
     fs::write(saves.join("backup.zip"), b"zip").unwrap();
@@ -406,7 +410,7 @@ fn the_data_folder_in_use_stays_and_the_rest_goes() {
     let active = dir.path().join("active");
     make_data_folder(&active);
     crate::vault::data_folder_entered(&active);
-    let settings = active.join(".upriv/settings.toml");
+    let settings = active.join(".upriv/app_settings.toml");
     let (preview, report) = erase("active", vec![active.clone(), settings.clone()]);
     let again = run("active-again", vec![active.clone()], None).unwrap();
     crate::vault::forget_data_folder_in_use();
@@ -427,7 +431,7 @@ fn a_data_folder_another_upriv_has_open_stays() {
     make_data_folder(&copy);
     let lock = copy.join(".upriv/runtime/photos.lock");
     let held = crate::lockfile::held_by_another_process(&lock);
-    let paths = vec![copy.clone(), copy.join(".upriv/settings.toml")];
+    let paths = vec![copy.clone(), copy.join(".upriv/app_settings.toml")];
     let preview = run("elsewhere", paths, None).unwrap();
     let in_use = Reason::InUseByUpriv;
     assert_eq!(stays(&preview), [(".upriv", in_use), ("", in_use)]);

@@ -68,10 +68,10 @@ const MEMORY: EffortSpec<KdfMemoryField> = {
   radios: KDF_MEMORY_RADIOS,
   meta: KDF_MEMORY_RADIO_META,
   blank: { ...fieldFromValue(KDF_MEMORY_OTHER_START, [], KDF_MEMORY_OTHER_START), unit: "auto" },
-  label: "modal.settings.field.kdf.memory",
-  otherTitle: "modal.settings.option.kdf.memory_other",
+  label: "modal.vault_settings.field.kdf.memory",
+  otherTitle: "modal.vault_settings.option.kdf.memory_other",
   otherDesc: (field) =>
-    field.unit === "auto" ? "modal.settings.option.kdf.memory_other_desc" : undefined,
+    field.unit === "auto" ? "modal.vault_settings.option.kdf.memory_other_desc" : undefined,
   inputMode: "decimal",
   type: typeMemory,
   leave: leaveMemoryField,
@@ -88,10 +88,10 @@ const PASSES: EffortSpec<KdfField> = {
   radios: KDF_PASSES_RADIOS,
   meta: KDF_PASSES_RADIO_META,
   blank: fieldFromValue(KDF_PASSES_OTHER_START, [], KDF_PASSES_OTHER_START),
-  label: "modal.settings.field.kdf.passes",
-  hint: "modal.settings.field.kdf.passes_intro",
-  otherTitle: "modal.settings.option.kdf_passes.other",
-  otherDesc: () => "modal.settings.option.kdf_passes.other_desc",
+  label: "modal.vault_settings.field.kdf.passes",
+  hint: "modal.vault_settings.field.kdf.passes_intro",
+  otherTitle: "modal.vault_settings.option.kdf_passes.other",
+  otherDesc: () => "modal.vault_settings.option.kdf_passes.other_desc",
   inputMode: "numeric",
   type: typePasses,
   leave: leavePassesField,
@@ -194,7 +194,7 @@ function EffortChoice<F extends KdfField>({
                   <Select<KdfMemoryUnitChoice>
                     size="sm"
                     disabled={disabled}
-                    aria-label={t("modal.settings.kdf.unit_select")}
+                    aria-label={t("modal.vault_settings.kdf.unit_select")}
                     value={unitSpec.chosen(shown)}
                     triggerLabel={t(KDF_MEMORY_UNIT_LABEL[unitSpec.shown(shown)])}
                     options={KDF_MEMORY_UNIT_CHOICES.map((unit) => ({
@@ -257,7 +257,7 @@ export function KdfCostFields({ value, disabled = false, onChange }: KdfCostFiel
 }
 
 interface VaultSettingsKdfSectionProps {
-  /** The effort the new store is sealed with: `vault.header`, not `config.toml`. */
+  /** The effort the new store is sealed with: `vault.header`, not `vault_settings.toml`. */
   value: KdfChoice;
   onChange: (next: KdfChoice) => void;
   /** False for a store `.zip` or a backup, whose header already holds the effort. */
@@ -284,12 +284,12 @@ export function VaultSettingsKdfSection({
           choosesEffort ? "" : "opacity-60",
         ].join(" ")}
       >
-        {t("modal.settings.section.kdf_intro")}
+        {t("modal.vault_settings.section.kdf_intro")}
       </p>
       <KdfCostFields value={shown} disabled={!choosesEffort} onChange={onChange} />
       {!choosesEffort ? (
         <p className="text-sm leading-relaxed text-on-surface-variant">
-          {t("modal.settings.field.kdf.import_package")}
+          {t("modal.vault_settings.field.kdf.import_package")}
         </p>
       ) : null}
     </SettingsFormGrid>

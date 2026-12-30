@@ -66,7 +66,11 @@ describe("contentTreeFromFolderPick", () => {
       folderName: "Notes",
       directories: ["Notes/.upriv-meta", "Notes/docs"],
       files: [
-        { relativePath: "Notes/.upriv-meta/config.toml", uri: "content://doc/config", size: 0 },
+        {
+          relativePath: "Notes/.upriv-meta/vault_settings.toml",
+          uri: "content://doc/config",
+          size: 0,
+        },
         {
           relativePath: "Notes/docs/.upriv-meta/README.md",
           uri: "content://doc/readme",

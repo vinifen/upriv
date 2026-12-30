@@ -1,7 +1,7 @@
 //! A vault's storage value: where its files appear while it is open.
 //!
 //! The sealed index holds it ([`super::VaultIndex::storage`]), and only that
-//! sealed value lets an open write plain text to disk. `config.toml` holds a
+//! sealed value lets an open write plain text to disk. `vault_settings.toml` holds a
 //! copy for what runs before the password: the list, the unlock window, and
 //! the attach of an encrypted vault's unlocked folder.
 //!
@@ -26,7 +26,7 @@ pub enum VaultStorageMode {
 }
 
 impl VaultStorageMode {
-    /// The name `config.toml`, the index, and the wire use.
+    /// The name `vault_settings.toml`, the index, and the wire use.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Encrypted => "encrypted",
@@ -48,7 +48,7 @@ pub enum VaultPlainFiles {
 }
 
 impl VaultPlainFiles {
-    /// The name `config.toml`, the index, and the wire use.
+    /// The name `vault_settings.toml`, the index, and the wire use.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Chosen => "chosen",
@@ -57,7 +57,7 @@ impl VaultPlainFiles {
     }
 }
 
-/// The storage value: `mode` and `plain_files` (TS `VaultSettingsConfig["storage"]`).
+/// The storage value: `mode` and `plain_files` (TS `VaultSettings["storage"]`).
 /// The default is encrypted, with only the chosen files for plain text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 pub struct VaultStorage {

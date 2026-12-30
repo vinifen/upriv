@@ -142,9 +142,9 @@ describe("buildVaultWelcomeFiles", () => {
         expect(readme).toContain(`## ${catalog[heading]}`);
       }
       expect(readme).toContain(
-        `**${catalog["modal.settings.field.unlocked_folder.when_encrypted"]}**`,
+        `**${catalog["modal.vault_settings.field.unlocked_folder.when_encrypted"]}**`,
       );
-      expect(readme).toContain(`**${catalog["modal.settings.field.backup.enabled"]}**`);
+      expect(readme).toContain(`**${catalog["modal.vault_settings.field.backup.enabled"]}**`);
       expect(readme).toContain(`**${catalog["action.backups"]}**`);
       expect(readme).not.toMatch(/\{[a-z_]+\}/);
       expect(readme).not.toContain("vault.welcome_readme.");

@@ -4,7 +4,7 @@ What a window does when its work ends, when the phone's keyboard and a file pick
 
 ## When a window closes
 
-1. **A window that does one thing closes when the thing is done**, and a list toast says what was done (New group, Group settings, Delete group, vault settings, System settings, a password, Unlock effort, or Storage change, Data folder's Apply, its Export panel, Export copy, Import into vault, Delete vault).
+1. **A window that does one thing closes when the thing is done**, and a list toast says what was done (New group, Group settings, Delete group, vault settings, App settings, a password, Unlock effort, or Storage change, Data folder's Apply, its Export panel, Export copy, Import into vault, Delete vault).
 2. **A failure keeps it open**, with the reason in the window and with what was typed. A refused password is marked on its field, which takes the cursor in a window long enough to scroll it out of view (Export copy). On a phone a list toast is hidden behind an open window, so the reason never goes only to a toast.
 3. **A Stop closes it too**, and the toast says it was stopped.
 4. **A question closes on its answer.**

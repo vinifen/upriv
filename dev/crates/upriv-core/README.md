@@ -13,7 +13,7 @@ See `dev/docs/ARCHITECTURE.md` and `dev/docs/sdd.md` §4.
 
 | Module | Role |
 |--------|------|
-| `config/` | App `.upriv/settings.toml`, per-vault `vaults/<id>/config.toml`, vault groups, edit policy, list saves |
+| `settings/` | App `.upriv/app_settings.toml`, per-vault `vaults/<id>/vault_settings.toml`, vault groups, edit policy, list saves |
 | `device` | This device's ID and system; it reads no name of the computer or phone |
 | `paths/stored` | Account-relative paths and owner-side expansion |
 | `folder_list/` | Per-device folder lists: model and order, path rules, the walk to the first folder that works, folder IDs and the look on other drives, the data folder list file, unlocked folder and backup layouts |
@@ -48,7 +48,7 @@ Order (see `paths/resolve.rs`):
    - **Default** holding a `.upriv` → `Found` (`source` `default`). None there → `ChoiceFailed` while this device has rows to try, else `NeedsSetup` (the first run).
    - **A row** that answers as a data folder → `Found` (`source` `row`). One that does not → `ChoiceFailed`.
    - On `ChoiceFailed` the UI runs `search_data_folder` while the person may pick; the first of the list that answers opens for this run, and the list stays as it is. The resolve after a data folder is lost while Upriv runs lands here too. Core keeps the data folder in use (`data_folder_entered`); the RPC resolve that finds it lost ends every vault still open there (`leave_lost_data_folder`), and the search waits for a close or an open still running there before it switches.
-3. A `.upriv` folder is a data folder whatever it holds (`settings.toml` missing or unparsable is written with its defaults by `resolve_data_folder` and an apply, the second renamed aside first; `chosen_data_folder`, which every request and log line uses, writes nothing). An entry named `.upriv` that is not a folder is no data folder and is never touched: its row reads `unrecognized`, and an apply there fails `DataFolderUnrecognized`. A list file that does not parse is renamed aside, and a new list starts with this device on Default.
+3. A `.upriv` folder is a data folder whatever it holds (`app_settings.toml` missing or unparsable is written with its defaults by `resolve_data_folder` and an apply, the second renamed aside first; `chosen_data_folder`, which every request and log line uses, writes nothing). An entry named `.upriv` that is not a folder is no data folder and is never touched: its row reads `unrecognized`, and an apply there fails `DataFolderUnrecognized`. A list file that does not parse is renamed aside, and a new list starts with this device on Default.
 
 **Default** (`paths/distribution.rs`, env `UPRIV_DISTRIBUTION`) is the app home:
 
@@ -70,14 +70,14 @@ Order (see `paths/resolve.rs`):
 
 ### `.upriv-data-folders.toml` (app home)
 
-The data folder list: one TOML table per device (`[devices.<id>]`: `system`, `order`, `next_number`, `rows`) and `[last_used]`, the choice each device opened last. It exists only while it holds a group, and holds no secrets. `data_folder_list` reads it, and `data_folder_apply` saves a change to it under its lock and opens a folder of it: the one the person asked for, or the first. It reads through the tolerant reader (`config/tolerant.rs`) like every settings file.
+The data folder list: one TOML table per device (`[devices.<id>]`: `system`, `order`, `next_number`, `rows`) and `[last_used]`, the choice each device opened last. It exists only while it holds a group, and holds no secrets. `data_folder_list` reads it, and `data_folder_apply` saves a change to it under its lock and opens a folder of it: the one the person asked for, or the first. It reads through the tolerant reader (`settings/tolerant.rs`) like every settings file.
 
 ## Logging
 
 Structured **app** logs via **`log_event` / `Logger`** under `.upriv/logs/` (React reads via `LogService` / RPC). Format/names: SDD §3.1 Logs. Mid-session integrity: `.agent/AGENT.md`.
 
 ```rust
-use upriv_core::logging::{ensure_logging_session, log_event, LogConfig, LogLevel, Logger};
+use upriv_core::logging::{ensure_logging_session, log_event, LoggerOptions, LogLevel, Logger};
 use upriv_core::app_version;
 
 // Product call sites (daemon / core):
@@ -87,9 +87,9 @@ log_event(
     &[("version", app_version())],
 );
 
-// Or direct writer (tests / bootstrap):
-let config = LogConfig::new("/path/to/.upriv/logs");
-let log = Logger::open(config)?;
+// Or direct writer (tests, before the first data folder):
+let options = LoggerOptions::new("/path/to/.upriv/logs");
+let log = Logger::open(options)?;
 log.info("app_started", &[("version", app_version())]);
 
 let _ = ensure_logging_session(); // daemon: open session from settings + data folder
@@ -97,5 +97,5 @@ let _ = ensure_logging_session(); // daemon: open session from settings + data f
 
 RPC: `log_list` (metadata), `log_get` (one file + content), `log_delete` (active `current-*` allowed).
 
-- Soft empty list only **true bootstrap** (no root yet this process). After `data_folder_ready`, a missing `.upriv`, or one that is not a folder → typed `DataFolderNotFound` (not `Ok([])`).
+- Soft empty list only **before the first data folder** of this process. After `data_folder_ready`, a missing `.upriv`, or one that is not a folder → typed `DataFolderNotFound` (not `Ok([])`).
 - Session clears on NeedsSetup / a missing root; `ensure_logs_dir` never recreates a missing `.upriv` (leaf `logs` only after validate). See `logging/session.rs` + `writer.rs`.

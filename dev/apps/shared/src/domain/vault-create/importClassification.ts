@@ -1,7 +1,4 @@
-import {
-  parseEmbeddedVaultSettings,
-  type EmbeddedVaultSettings,
-} from "./applyEmbeddedVaultSettings";
+import { parseCarriedVaultSettings, type CarriedVaultSettings } from "./carriedVaultSettings";
 import type { ImportLayout, ImportNote } from "./types";
 
 /**
@@ -20,8 +17,8 @@ export interface ImportClassification {
   /** A vault, which is copied as it is, or ordinary files. */
   layout: ImportLayout;
   /** The vault settings it carries. */
-  embedded: EmbeddedVaultSettings | null;
-  /** The settings it carries are a newer Upriv's, so `embedded` is `null`. */
+  carried: CarriedVaultSettings | null;
+  /** The settings it carries are a newer Upriv's, so `carried` is `null`. */
   settingsTooNew: boolean;
   /** Its files carry a file manager layout. A vault keeps its own. */
   carriesWorkspace: boolean;
@@ -45,7 +42,7 @@ export interface ImportClassification {
  */
 export const ORDINARY_FILES: ImportClassification = {
   layout: "files",
-  embedded: null,
+  carried: null,
   settingsTooNew: false,
   carriesWorkspace: false,
   vaultName: null,
@@ -71,7 +68,7 @@ export function importClassificationFromProbe(
   const { vaultName, note } = record;
   return {
     layout: record.kind === "store" ? "store" : "files",
-    embedded: parseEmbeddedVaultSettings(record),
+    carried: parseCarriedVaultSettings(record),
     settingsTooNew: record.settingsTooNew === true,
     carriesWorkspace: record.carriesWorkspace === true,
     vaultName: typeof vaultName === "string" && vaultName ? vaultName : null,

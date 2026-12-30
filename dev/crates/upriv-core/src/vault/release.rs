@@ -4,7 +4,7 @@
 //!
 //! The seal that drops a blob lists it as released ([`VaultIndex::released`]),
 //! with where its pieces were then. After a seal that flushed, each entry is
-//! taken out by the vault's Overwriting mode, read from `config.toml` then
+//! taken out by the vault's Overwriting mode, read from `vault_settings.toml` then
 //! ([`overwrite_mode`]):
 //!
 //! - Don't overwrite removes the blob;
@@ -44,11 +44,11 @@ use std::thread::JoinHandle;
 
 use uuid::Uuid;
 
-use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::renames::Renames;
 use crate::session::Job;
+use crate::settings::load_vault_settings;
 use crate::store::{
     blob_path, chunk_layout, layout_ranges, move_into_waiting, newest_record, read_record,
     recorded_ranges, remove_empty_unclaimed, unclaimed_blob_id, unclaimed_dir, BlobLayout, Keyring,
@@ -57,10 +57,12 @@ use crate::store::{
 
 use super::erase::{DeleteMode, Eraser, Then};
 
-/// The vault's Overwriting mode (`[security] overwrite`) as its `config.toml`
+/// The vault's Overwriting mode (`[security] overwrite`) as its `vault_settings.toml`
 /// says now, or the default when it does not read.
 pub(crate) fn overwrite_mode(vault_dir: &Path) -> DeleteMode {
-    load_vault_config(vault_dir).map_or(DeleteMode::default(), |config| config.security.overwrite)
+    load_vault_settings(vault_dir).map_or(DeleteMode::default(), |settings| {
+        settings.security.overwrite
+    })
 }
 
 /// Take out what `index` lists as released after a seal of it that flushed,
@@ -1192,7 +1194,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_config_reads_as_the_default_mode() {
+    fn unreadable_settings_read_as_the_default_mode() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(overwrite_mode(tmp.path()), DeleteMode::Keys);
     }
@@ -1246,12 +1248,12 @@ mod tests {
             blob_file_id, header_opens, index_opens, VaultHeader, INDEX_COPY_FILE_NAME,
             INDEX_DIR_NAME, INDEX_FILE_NAME,
         };
-        use crate::test_support::{data_folder_with, quiet_config};
+        use crate::test_support::{data_folder_with, quiet_settings};
         let (tmp, root) = data_folder_with(&[]);
-        let mut config = quiet_config("notes", "Notes");
-        config.backup.enabled = true;
-        config.backup.keep_last = 1;
-        crate::vault::create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.backup.enabled = true;
+        settings.backup.keep_last = 1;
+        crate::vault::create_vault(&root, settings, PW, FAST_KDF).unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         let scratch = tmp.path().join("scratch");
         let index_files = [

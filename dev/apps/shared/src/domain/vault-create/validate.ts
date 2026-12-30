@@ -63,7 +63,7 @@ export type CreateVaultValidationCode =
 export interface CreateVaultLists {
   /** This device; `null` while unknown. */
   here: HereDevice | null;
-  /** The app's unlocked folders: what As System settings gives the new vault on this device. */
+  /** The app's unlocked folders: what As App settings gives the new vault on this device. */
   appUnlocked: AppUnlockedFolders;
 }
 

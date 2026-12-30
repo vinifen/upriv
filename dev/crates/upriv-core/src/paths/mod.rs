@@ -5,7 +5,7 @@
 //!   this device's data folder list)
 //! - [`initialize_data_folder`] — create default `.upriv/` layout
 //!
-//! App settings TOML (`.upriv/settings.toml`) lives in [`crate::config`]. The
+//! App settings TOML (`.upriv/app_settings.toml`) lives in [`crate::settings`]. The
 //! data folder list (`.upriv-data-folders.toml` in the app home) lives in
 //! [`crate::folder_list::data_folder`].
 
@@ -29,22 +29,20 @@ pub use distribution::{
 pub use fs_env::env_default_data_folder_anchor;
 pub(crate) use init::{content_of, take_back_new_data_folder};
 pub use init::{
-    initialize_data_folder, initialize_data_folder_with_bootstrap, inspect_data_folder_at,
-    open_or_initialize_data_folder, validate_data_folder, DataFolderBootstrapPrefs,
-    DataFolderContent, OpenedDataFolder,
+    initialize_data_folder, initialize_data_folder_with, inspect_data_folder_at,
+    open_or_initialize_data_folder, validate_data_folder, DataFolderContent, InitialAppSettings,
+    OpenedDataFolder,
 };
 pub use landing::{folder_name, is_upriv_name, land, LandError, LandMode, Landing, UPRIV_FOLDER};
 pub(crate) use readme::{DATA_FOLDER_README, README_NAME, ROTATING_README};
 pub use reserved::is_content_uri;
 pub use reserved::{is_absolute_address, is_inside_upriv_of, path_is_under_reserved_upriv_tree};
 pub use resolve::{
-    app_home_dir, data_folder_lost, discover_data_folder_upward, explicit_data_folder,
-    resolve_data_folder, setup_default_data_folder_anchor, DataFolderSource, ResolveDataFolder,
-    ResolveDataFolderOptions,
+    app_home_dir, chosen_data_folder, data_folder_lost, discover_data_folder_upward,
+    explicit_data_folder, resolve_data_folder, setup_default_data_folder_anchor, DataFolderSource,
+    ResolveDataFolder, ResolveDataFolderOptions,
 };
-pub(crate) use resolve::{
-    choice_folder, chosen_data_folder, data_folder_of_row, default_data_folder,
-};
+pub(crate) use resolve::{choice_folder, data_folder_of_row, default_data_folder};
 pub use slug_alloc::display_name_to_vault_id;
 
 pub(crate) use resolve::resolve_user_data_app_home;
@@ -94,12 +92,11 @@ impl Drop for EnvGuard {
     }
 }
 
-/// The data folder's settings file, from the folder that holds `.upriv`.
-pub const DATA_FOLDER_SETTINGS_REL: &str = ".upriv/settings.toml";
+/// The app settings file, from the folder that holds `.upriv`.
+pub const APP_SETTINGS_REL: &str = ".upriv/app_settings.toml";
 
 /// The folder that makes the folder holding it a data folder.
 pub(crate) const UPRIV_DIR_NAME: &str = ".upriv";
-const SETTINGS_REL: &str = DATA_FOLDER_SETTINGS_REL;
 const VAULTS_DIR_REL: &str = ".upriv/vaults";
 const VAULTS_DIR_NAME: &str = "vaults";
 const STATE_FILE_REL: &str = ".upriv/state.json";
@@ -130,7 +127,7 @@ pub const POSITIONS_FILE_NAME: &str = "positions.json";
 /// After rename, fsync the parent directory on Unix and return that error.
 ///
 /// Creates missing parent directories. Prefer
-/// [`write_bytes_atomic_existing_parent`] for data folder `settings.toml` so a
+/// [`write_bytes_atomic_existing_parent`] for data folder `app_settings.toml` so a
 /// deleted `.upriv` is not silently recreated mid-session.
 pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     write_bytes_atomic_inner(path, bytes, true)
@@ -899,8 +896,8 @@ impl DataFolder {
         self.root.join(UPRIV_DIR_NAME)
     }
 
-    pub fn settings_path(&self) -> PathBuf {
-        self.root.join(SETTINGS_REL)
+    pub fn app_settings_path(&self) -> PathBuf {
+        self.root.join(APP_SETTINGS_REL)
     }
 
     pub fn state_path(&self) -> PathBuf {
@@ -919,8 +916,10 @@ impl DataFolder {
         Ok(self.vaults_dir().join(vault_id_component(vault_id)?))
     }
 
-    pub fn vault_config_path(&self, vault_id: &str) -> Result<PathBuf> {
-        Ok(self.vault_dir(vault_id)?.join("config.toml"))
+    pub fn vault_settings_path(&self, vault_id: &str) -> Result<PathBuf> {
+        Ok(self
+            .vault_dir(vault_id)?
+            .join(crate::settings::VAULT_SETTINGS_FILE_NAME))
     }
 
     /// Vault body at rest: `vaults/<id>/store/` (`header/` + index + chunks).
@@ -1155,8 +1154,8 @@ impl Quarantine {
 /// notice the UI shows. Check the failed bytes again before each rename.
 pub(crate) fn quarantine_corrupt_file(
     path: &Path,
-    file: crate::config::tolerant::FileKind,
-    vault: Option<crate::config::file_notices::NoticeVault<'_>>,
+    file: crate::settings::tolerant::FileKind,
+    vault: Option<crate::settings::file_notices::NoticeVault<'_>>,
     failed: &[u8],
 ) -> Quarantine {
     let renamed = rename_to_corrupt(path, &|| {
@@ -1177,7 +1176,7 @@ pub(crate) fn quarantine_corrupt_file(
         line.push(("id", vault.id));
     }
     crate::logging::log_event(crate::logging::LogLevel::Warn, "file_quarantined", &line);
-    crate::config::file_notices::note_quarantined(file, vault, name);
+    crate::settings::file_notices::note_quarantined(file, vault, name);
     Quarantine::Moved
 }
 
@@ -1254,7 +1253,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn a_write_on_fat_flushes_the_file_again_after_its_rename() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
+        let path = dir.path().join("app_settings.toml");
         write_bytes_atomic(&path, b"first").unwrap();
 
         fail_file_flushes(1);
@@ -1309,7 +1308,7 @@ mod tests {
     #[test]
     fn a_newer_edit_during_staging_survives_cleanup() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("settings.toml");
+        let path = tmp.path().join("app_settings.toml");
         std::fs::write(&path, "broken").unwrap();
         let edited = path.clone();
         observe_atomic_writes(Some(Box::new(move || {
@@ -1340,25 +1339,25 @@ mod tests {
 
     #[test]
     fn a_temp_file_is_named_after_the_whole_name_of_its_file() {
-        let tmp = temp_path(Path::new("/data/.upriv/settings.toml"));
+        let tmp = temp_path(Path::new("/data/.upriv/app_settings.toml"));
         let name = tmp.file_name().unwrap().to_string_lossy().into_owned();
-        let prefix = format!("settings.toml{TEMP_MARK}{}.", std::process::id());
+        let prefix = format!("app_settings.toml{TEMP_MARK}{}.", std::process::id());
         assert!(name.starts_with(&prefix), "{name}");
         assert_eq!(
             temp_name_parts(&name),
-            Some(("settings.toml", std::process::id()))
+            Some(("app_settings.toml", std::process::id()))
         );
         assert_eq!(
             temp_name_parts("root.idx.enc.copy.tmp.41.7"),
             Some(("root.idx.enc.copy", 41))
         );
         for not_temp in [
-            "settings.toml",
-            "settings.toml.tmp",
-            "settings.toml.tmp.41",
-            "settings.toml.tmp.41.",
-            "settings.toml.tmp.x.7",
-            "settings.toml.tmp.41.7x",
+            "app_settings.toml",
+            "app_settings.toml.tmp",
+            "app_settings.toml.tmp.41",
+            "app_settings.toml.tmp.41.",
+            "app_settings.toml.tmp.x.7",
+            "app_settings.toml.tmp.41.7x",
             ".tmp.41.7",
         ] {
             assert!(!is_temp_file_name(not_temp), "{not_temp}");
@@ -1370,13 +1369,15 @@ mod tests {
     #[test]
     fn the_first_write_of_a_file_removes_its_temp_files_another_process_left() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("settings.toml");
+        let file = dir.path().join("app_settings.toml");
         let other = std::process::id().wrapping_add(1);
-        let left = dir.path().join(format!("settings.toml.tmp.{other}.7"));
+        let left = dir.path().join(format!("app_settings.toml.tmp.{other}.7"));
         let own = dir
             .path()
-            .join(format!("settings.toml.tmp.{}.7", std::process::id()));
-        let twin = dir.path().join(format!("settings.toml.copy.tmp.{other}.7"));
+            .join(format!("app_settings.toml.tmp.{}.7", std::process::id()));
+        let twin = dir
+            .path()
+            .join(format!("app_settings.toml.copy.tmp.{other}.7"));
         for path in [&left, &own, &twin] {
             crate::host_fs::write(path, b"half").unwrap();
         }
@@ -1400,13 +1401,13 @@ mod tests {
             VaultSpec::plain_text("plain-folder-demo", "Plain Folder Demo", 3),
             VaultSpec::encrypted("my-encrypted-notes", "My Encrypted Notes", 4),
         ]);
-        assert!(root.settings_path().host_is_file());
+        assert!(root.app_settings_path().host_is_file());
         assert!(root
-            .vault_config_path("plain-folder-demo")
+            .vault_settings_path("plain-folder-demo")
             .unwrap()
             .host_is_file());
         assert!(root
-            .vault_config_path("my-encrypted-notes")
+            .vault_settings_path("my-encrypted-notes")
             .unwrap()
             .host_is_file());
         assert_eq!(

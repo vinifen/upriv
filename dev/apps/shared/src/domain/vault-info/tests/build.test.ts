@@ -95,7 +95,7 @@ function field(
 }
 
 describe("buildVaultInfoSections", () => {
-  it("emits identity, status, storage, unlocked folder, crypto, config, backups", () => {
+  it("emits identity, status, storage, unlocked folder, crypto, settings, backups", () => {
     const sections = buildVaultInfoSections(snapshot(), t);
     expect(sections.map((section) => section.id)).toEqual([
       "identity",
@@ -103,7 +103,7 @@ describe("buildVaultInfoSections", () => {
       "storage",
       "unlocked_folder",
       "crypto",
-      "config",
+      "settings",
       "backups",
     ]);
     expect(field(sections, "storage_mode")).toBe("modal.storage.option.encrypted");
@@ -114,7 +114,7 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "kdf_passes")).toBe("4");
     expect(field(sections, "kdf_lanes")).toBe("4");
     expect(field(sections, "file_manager")).toBe("modal.info.value.eligible");
-    expect(field(sections, "backup_when")).toBe("modal.settings.option.backup.changed");
+    expect(field(sections, "backup_when")).toBe("modal.vault_settings.option.backup.changed");
     expect(field(sections, "backup_keep_current")).toBe("modal.info.value.yes");
     expect(field(sections, "clipboard")).toBe('modal.info.value.clipboard_timed:{"minutes":"2"}');
 
@@ -313,7 +313,7 @@ describe("buildVaultInfoSections", () => {
       }),
       t,
     );
-    expect(field(sections, "config_unavailable")).toBe("—");
+    expect(field(sections, "settings_unavailable")).toBe("—");
     expect(field(sections, "kdf_memory")).toBe("—");
     expect(field(sections, "kdf_passes")).toBe("—");
     // Every vault has 4 lanes, read or not.
@@ -404,7 +404,7 @@ describe("buildVaultInfoSections", () => {
     expect(field(buildVaultInfoSections(snapshot(), t), "renamed_files")).toBe(
       "modal.info.value.renamed_files_none",
     );
-    const names = ["config.toml.corrupt.20261211120000", "persistence.json.corrupt.1"];
+    const names = ["vault_settings.toml.corrupt.20261211120000", "persistence.json.corrupt.1"];
     expect(
       field(buildVaultInfoSections(snapshot({ quarantinedFiles: names }), t), "renamed_files"),
     ).toBe(t("modal.info.value.renamed_files", { count: 2, names: names.join(", ") }));
@@ -428,7 +428,7 @@ describe("buildVaultInfoSections", () => {
           { file: "persistence", vaultId: "notes", formatVersion: 3, readsUpTo: 1 },
           header,
           header,
-          { file: "config", vaultId: "other", formatVersion: 2, readsUpTo: 1 },
+          { file: "vault_settings", vaultId: "other", formatVersion: 2, readsUpTo: 1 },
           { file: "state", formatVersion: 2, readsUpTo: 1 },
         ],
       }),

@@ -1,6 +1,6 @@
 import { Icon } from "@/components/icons";
 import { DropdownMenu, IconButton, rowMenuEvents } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import type { VaultGroup, VaultListViewMode } from "@upriv/shared";
 import { GROUP_COLLAPSE_MS, GROUP_EXPAND_MS } from "@upriv/shared";

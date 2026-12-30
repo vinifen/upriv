@@ -9,7 +9,7 @@ All **non-UI** project text must be in **English**:
 | In scope | Examples |
 |----------|----------|
 | Documentation | `README.md`, `prd.md`, `sdd.md`, `LOCALE.md`, package READMEs |
-| Config & data | TOML keys/comments, JSON field names, log messages, error codes |
+| Settings & data | TOML keys/comments, JSON field names, log messages, error codes |
 | Code | Identifiers, comments, commit messages, CLI help |
 | API / FFI | Command names, event names, structured errors |
 
@@ -51,7 +51,7 @@ A **plain-text** vault, folder, or export (adjective), **plain text** (noun). `t
 
 ### Runtime locale
 
-User preference in `.upriv/settings.toml`:
+The language is saved in `.upriv/app_settings.toml`:
 
 ```toml
 [ui]

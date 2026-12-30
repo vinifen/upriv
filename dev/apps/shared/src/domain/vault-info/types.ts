@@ -4,7 +4,7 @@ import type { UnlockedFolderInfo } from "../folder-lists";
 import type { TooNewFile } from "../too-new";
 import type { VaultKeyStatus } from "../vault/keyChanges";
 import type { VaultListItem } from "../vault-list";
-import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
+import type { KdfCost, VaultSettings } from "../vault-settings";
 import type { VaultErasingUsage } from "./diskUsage";
 
 /** What the vault takes on the disk. */
@@ -35,8 +35,8 @@ export interface VaultInfoPaths {
  */
 export interface VaultInfoSnapshot {
   vault: VaultListItem;
-  /** `config.toml`; `"reading"` while it is read, `null` when it could not be. */
-  settings: VaultSettingsConfig | null | "reading";
+  /** `vault_settings.toml`; `"reading"` while it is read, `null` when it could not be. */
+  settings: VaultSettings | null | "reading";
   /** The unlock effort the header states; `null` when it does not read. */
   kdf: KdfCost | null;
   groupName: string | null;

@@ -173,7 +173,7 @@ describe("importPlanFolders", () => {
         "Trip/b.jpg",
         "c.txt",
         "Bad:name/d.txt",
-        ".upriv-meta/config.toml",
+        ".upriv-meta/vault_settings.toml",
         "sub/.upriv-plain-marker",
       ]),
     ).toEqual(["/docs", "/docs/Trip", "/docs/Trip/day 1", "/docs/Bad_name"]);
@@ -184,7 +184,7 @@ describe("planPendingImport", () => {
   it("skips internal import paths", () => {
     const plan = planPendingImport(
       "/",
-      [".upriv-meta/config.toml", "sub/.upriv-plain-marker", "notes/a.txt"],
+      [".upriv-meta/vault_settings.toml", "sub/.upriv-plain-marker", "notes/a.txt"],
       1,
     );
     expect(plan.entries.map((entry) => entry.path)).toEqual(["/notes", "/notes/a.txt"]);

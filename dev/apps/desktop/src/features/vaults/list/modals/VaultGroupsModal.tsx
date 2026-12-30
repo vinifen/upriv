@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
-import { AppSettingsGroupsSection } from "@/features/system/settings/appSettingsForm";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { AppSettingsGroupsSection } from "@/features/app/settings/appSettingsForm";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import {
-  APP_SETTINGS_ERROR_I18N_KEYS,
-  isRpcError,
   validateDisplayName,
   normalizeStoredName,
   type VaultGroup,
@@ -54,13 +52,7 @@ export function VaultGroupsModal({
     onTimeout: onBusyTimeout,
     onDataFolderLost: (error) => void reportDataFolderIntegrityFailure(error),
     t,
-    errorKey: (error) =>
-      desktopErrorI18nKey(
-        error,
-        isRpcError(error) && error.code === "invalid_request"
-          ? APP_SETTINGS_ERROR_I18N_KEYS.INVALID_REQUEST
-          : APP_SETTINGS_ERROR_I18N_KEYS.SAVE_FAILED,
-      ),
+    errorKey: (error) => desktopErrorI18nKey(error, "error.settings_save_failed"),
   });
 
   const pendingGroupName = normalizeStoredName(newGroupName);
@@ -143,7 +135,7 @@ export function VaultGroupsModal({
     <div className="flex flex-col gap-3">
       <div className="text-sm" aria-live="polite">
         {discardConfirmOpen ? (
-          <p className="text-on-surface-variant">{t("modal.settings.discard_confirm")}</p>
+          <p className="text-on-surface-variant">{t("modal.vault_settings.discard_confirm")}</p>
         ) : saveConfirmOpen ? (
           <p className="text-on-surface-variant">{t("modal.groups.save_confirm")}</p>
         ) : save.failure ? (
@@ -156,10 +148,10 @@ export function VaultGroupsModal({
         {discardConfirmOpen ? (
           <>
             <Button variant="danger" size="md" onClick={onClose}>
-              {t("modal.settings.discard_confirm_action")}
+              {t("modal.vault_settings.discard_confirm_action")}
             </Button>
             <Button variant="ghost" size="md" onClick={dismissFooterConfirm}>
-              {t("modal.settings.discard_keep_editing")}
+              {t("modal.vault_settings.discard_keep_editing")}
             </Button>
           </>
         ) : (
@@ -170,11 +162,13 @@ export function VaultGroupsModal({
               disabled={!saveConfirmOpen && saveBlocked}
               onClick={saveConfirmOpen ? commitSave : handleSaveClick}
             >
-              {saveConfirmOpen ? t("modal.settings.save_confirm_action") : t("modal.settings.save")}
+              {saveConfirmOpen
+                ? t("modal.vault_settings.save_confirm_action")
+                : t("modal.vault_settings.save")}
             </Button>
             {saveConfirmOpen ? (
               <Button variant="ghost" size="md" onClick={dismissFooterConfirm}>
-                {t("modal.settings.save_cancel")}
+                {t("modal.vault_settings.save_cancel")}
               </Button>
             ) : null}
           </>

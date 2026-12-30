@@ -53,7 +53,7 @@ pub enum UprivError {
     /// this Upriv reads. Nothing more of it was read, and nothing touches it.
     #[error("{} needs a newer Upriv: format_version {format_version}", .file.as_str())]
     FileTooNew {
-        file: crate::config::tolerant::FileKind,
+        file: crate::settings::tolerant::FileKind,
         format_version: u64,
     },
 
@@ -71,13 +71,13 @@ pub enum UprivError {
     #[error("vault not found: {0}")]
     VaultNotFound(PathBuf),
 
-    /// `vaults/<id>/config.toml` missing or invalid.
-    #[error("vault config invalid at {path}: {detail}")]
-    VaultConfigInvalid { path: PathBuf, detail: String },
+    /// `vaults/<id>/vault_settings.toml` missing or invalid.
+    #[error("vault settings invalid at {path}: {detail}")]
+    VaultSettingsInvalid { path: PathBuf, detail: String },
 
-    /// Config save refused: quiet-gated field while session open / mid-close.
-    #[error("vault config busy: close vault before changing {target}")]
-    VaultConfigBusy { target: String },
+    /// Settings save refused: quiet-gated field while session open / mid-close.
+    #[error("vault settings busy: close vault before changing {target}")]
+    VaultSettingsBusy { target: String },
 
     /// `.upriv/vault_groups.toml` missing schema / unreadable (groups layer only — not Gate).
     #[error("vault groups invalid at {path}: {detail}")]
@@ -268,7 +268,7 @@ pub enum UprivError {
     VaultImportUnfinished,
 
     /// The discard of an import that has not finished (`vault_discard_import`)
-    /// named a vault no import is filling: its `config.toml` holds no
+    /// named a vault no import is filling: its `vault_settings.toml` holds no
     /// `[importing]`, and no create of it is recorded as unfinished. It is
     /// left as it is.
     #[error("no import is filling this vault")]
@@ -353,11 +353,11 @@ pub enum UprivError {
     PasswordUnchanged,
 
     /// An Unlock effort change was asked for the cost already in the header.
-    /// Not a broken `config.toml` and not a broken `vault.header`.
+    /// Not a broken `vault_settings.toml` and not a broken `vault.header`.
     #[error("the unlock effort is already this one")]
     KdfUnchanged,
 
-    /// A Storage change was asked for the storage value `config.toml`
+    /// A Storage change was asked for the storage value `vault_settings.toml`
     /// already shows. Refused before the password is checked.
     #[error("the storage is already this one")]
     StorageUnchanged,

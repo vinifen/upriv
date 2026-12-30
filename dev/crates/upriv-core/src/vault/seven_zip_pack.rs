@@ -27,9 +27,9 @@ use sevenz_rust2::encoder_options::{AesEncoderOptions, Lzma2Options};
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod, Password, SourceReader};
 use zeroize::Zeroizing;
 
-use crate::config::vault_config::VaultSevenZipSection;
 use crate::error::{Result, UprivError};
 use crate::session::Job;
+use crate::settings::vault_settings::VaultSevenZipSection;
 use crate::store::{read_file_chunks_keeping, VaultIndex, VaultNode, CHUNK_SIZE};
 use crate::sys_memory::mem_available_bytes;
 
@@ -612,7 +612,7 @@ fn push_blocks<W: Write + Seek>(
 
 /// `.upriv-meta/` as the archive's first block, with its own IV under a key.
 /// A password test reads it without decoding a vault file.
-fn push_config_block<W: Write + Seek>(
+fn push_meta_block<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     opts: &VaultSevenZipSection,
     key: Option<&PackKey>,
@@ -700,7 +700,7 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
         }
     }
     job.set_total(plan.bytes);
-    push_config_block(&mut writer, opts, key, layout)?;
+    push_meta_block(&mut writer, opts, key, layout)?;
     let unreadable = push_file_blocks(
         &mut writer,
         source,
@@ -725,8 +725,8 @@ mod tests {
     use super::*;
     use std::io::{Cursor, SeekFrom};
 
-    use crate::config::vault_config::SevenZipCompression;
     use crate::session::{job_status, stop_job};
+    use crate::settings::vault_settings::SevenZipCompression;
     use crate::store::{blob_path, is_reserved_logical, open_store};
     use crate::test_support::{data_folder_with, test_job_id, write_with_folders, FAST_KDF};
     use crate::vault::create::create_vault;
@@ -786,7 +786,7 @@ mod tests {
         layout_seven_zip_pack(index, opts, "Notes", is_reserved_logical, limits).1
     }
 
-    fn vault_config(id: &str) -> crate::config::VaultConfig {
+    fn vault_settings(id: &str) -> crate::settings::VaultSettings {
         toml::from_str(&format!(
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{id}\"\norder = 1\n[storage]\nmode = \"encrypted\"\n"
         ))
@@ -796,7 +796,7 @@ mod tests {
     /// A closed vault `notes` holding `files`.
     fn closed_vault(files: &[(&str, &[u8])]) -> (tempfile::TempDir, crate::paths::DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, vault_config("notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, vault_settings("notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         for (path, bytes) in files {
             write_with_folders(&root, "notes", path, bytes);
@@ -1060,7 +1060,7 @@ mod tests {
 
         let imported = import_logical_seven_zip(
             &root,
-            vault_config("copy"),
+            vault_settings("copy"),
             PASSWORD,
             FAST_KDF,
             &packed,
@@ -1207,7 +1207,7 @@ mod tests {
         assert!(packed.len() * 1000 < zeros.len(), "{} bytes", packed.len());
         let imported = import_logical_seven_zip(
             &root,
-            vault_config("zeros"),
+            vault_settings("zeros"),
             PASSWORD,
             FAST_KDF,
             &packed,
@@ -1269,7 +1269,7 @@ mod tests {
             assert!(packed.len() < text.len() * 3 / 4, "{} bytes", packed.len());
             let imported = import_logical_seven_zip(
                 &root,
-                vault_config(&format!("lzma-{cores}")),
+                vault_settings(&format!("lzma-{cores}")),
                 PASSWORD,
                 FAST_KDF,
                 &packed,
@@ -1329,7 +1329,7 @@ mod tests {
 
         let imported = import_logical_seven_zip(
             &root,
-            vault_config("kept"),
+            vault_settings("kept"),
             PASSWORD,
             FAST_KDF,
             &packed.into_inner(),

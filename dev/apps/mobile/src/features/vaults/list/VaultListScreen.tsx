@@ -20,7 +20,7 @@ import {
   draggingGroupedVaultSourceGroupId as resolveDraggingGroupedVaultSourceGroupId,
   groupedVaultDragKey,
   isGroupedVaultDragKey,
-  appConfigEditAllowed,
+  appEditAllowed,
   groupedVaultSortOf,
   hasOpenModal,
   hiddenUngroupedRootVaults,
@@ -67,11 +67,11 @@ import {
   touchMin,
   vaultRowBoxShadow,
 } from "@/theme/tokens";
-import { AppSettingsModal } from "@/features/system/settings/AppSettingsModal";
-import { DataFolderModal } from "@/features/system/settings/DataFolderModal";
-import { LogsModal } from "@/features/system/logs/LogsModal";
-import { HelpModal } from "@/features/system/help/HelpModal";
-import { SystemInfoModal } from "@/features/system/info/SystemInfoModal";
+import { AppSettingsModal } from "@/features/app/settings/AppSettingsModal";
+import { DataFolderModal } from "@/features/app/data-folder/DataFolderModal";
+import { LogsModal } from "@/features/app/logs/LogsModal";
+import { HelpModal } from "@/features/app/help/HelpModal";
+import { AppInfoModal } from "@/features/app/info/AppInfoModal";
 import { VaultInfoModal } from "@/features/vaults/info/VaultInfoModal";
 import { CreateVaultModal } from "@/features/vaults/create/CreateVaultModal";
 import { ExportVaultModal } from "@/features/vaults/list/ExportVaultModal";
@@ -234,8 +234,8 @@ export function VaultListScreen() {
     setLogsOpen,
     helpOpen,
     setHelpOpen,
-    systemInfoOpen,
-    setSystemInfoOpen,
+    appInfoOpen,
+    setAppInfoOpen,
     vaultInfoVaultId,
     setVaultInfoVaultId,
     canDeleteDataFolder,
@@ -1259,10 +1259,10 @@ export function VaultListScreen() {
                       onSelect: () => setHelpOpen(true),
                     },
                     {
-                      id: "system-info",
+                      id: "app-info",
                       icon: "info",
-                      label: t("app.menu.system_info"),
-                      onSelect: () => setSystemInfoOpen(true),
+                      label: t("app.menu.app_info"),
+                      onSelect: () => setAppInfoOpen(true),
                     },
                   ]}
                 />
@@ -1281,9 +1281,9 @@ export function VaultListScreen() {
                 }
                 items={[
                   {
-                    id: "system-settings",
+                    id: "app-settings",
                     icon: "settings",
-                    label: t("app.menu.system_settings"),
+                    label: t("app.menu.app_settings"),
                     onSelect: () => {
                       if (dataFolderDirty || groupsDirty) {
                         show(
@@ -1736,7 +1736,7 @@ export function VaultListScreen() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onDirtyChange={setSettingsDirty}
-        hasOpenVault={!appConfigEditAllowed("unlocked_folders", vaults, pipelineStatus)}
+        hasOpenVault={!appEditAllowed("unlocked_folders", vaults, pipelineStatus)}
         onNotice={show}
         vaultName={(vaultId) =>
           vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId
@@ -1758,7 +1758,7 @@ export function VaultListScreen() {
         open={dataFolderOpen}
         onClose={() => setDataFolderOpen(false)}
         onDirtyChange={setDataFolderDirty}
-        vaultActivityBlocksChange={!appConfigEditAllowed("data_folder", vaults, pipelineStatus)}
+        vaultActivityBlocksChange={!appEditAllowed("data_folder", vaults, pipelineStatus)}
         exportControls={dataFolderExportControls}
         onNotice={show}
         listToast={toast}
@@ -1767,9 +1767,9 @@ export function VaultListScreen() {
       <OverwriteModal state={overwrite} />
       <LogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
-      <SystemInfoModal
-        open={systemInfoOpen}
-        onClose={() => setSystemInfoOpen(false)}
+      <AppInfoModal
+        open={appInfoOpen}
+        onClose={() => setAppInfoOpen(false)}
         vaults={vaults}
         groups={groups}
       />

@@ -1,5 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
-import type { VaultSettingsConfig } from "../vault-settings/types";
+import type { VaultSettings } from "../vault-settings/types";
 import type { VaultPipelineListStatus, VaultRow } from "../vault/types";
 import { fileNameOfPath } from "../format/fileName";
 import { normalizeStoredName } from "../format/storedName";
@@ -31,7 +31,7 @@ export const VAULT_EXPORT_PROGRESS_COPY: JobProgressCopy = {
 export interface VaultExportInclude {
   /** The file manager layout (`.upriv-workspace.json`). */
   workspace: boolean;
-  /** The vault's settings (`config.toml`). */
+  /** The vault's settings (`vault_settings.toml`). */
   settings: boolean;
   /**
    * The backups a store zip carries, as they are, beside its vault folder.
@@ -89,7 +89,7 @@ export function vaultExportUnreadableNames(unreadable: readonly string[]): strin
 /** Format + options for `exportToFolder`. A store zip uses only `include.backups`. */
 export interface VaultExportRequest {
   format: VaultExportFormat;
-  sevenZip?: VaultSettingsConfig["seven_zip"];
+  sevenZip?: VaultSettings["seven_zip"];
   /** Unlocks `store/` so logical files can be decrypted. */
   password?: string;
   /** Encrypts the exported `.7z` file under 7-Zip AES (`sevenZipProtection`). */

@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useOsFolderReady, useToast } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { DropdownMenu, IconButton, Toast } from "@/components/ui";
-import { useAppSettingsContext } from "@/features/system/settings";
+import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { isElectronRenderer } from "@/lib/invoke";
 import { revealFailureKey } from "@/lib/revealInOs";

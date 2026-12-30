@@ -1,16 +1,16 @@
 import { View } from "react-native";
-import type { VaultSettingsConfig } from "@upriv/shared";
+import type { VaultSettings } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { spacing } from "@/theme/tokens";
 import { DeleteModeOptions } from "./DeleteModeChoice";
 import { FieldHint, SwitchRow } from "./settingsFields";
 
 /** The two `[security]` fields the section edits, in vault settings and in the create wizard. */
-type OverwritingConfig = Pick<VaultSettingsConfig["security"], "overwrite" | "hide_sizes">;
+type OverwritingSettings = Pick<VaultSettings["security"], "overwrite" | "hide_sizes">;
 
 interface VaultSettingsOverwritingSectionProps {
-  config: OverwritingConfig;
-  onChange: (patch: Partial<OverwritingConfig>) => void;
+  settings: OverwritingSettings;
+  onChange: (patch: Partial<OverwritingSettings>) => void;
   /** The vault stores plain text: the wipe of its folder at close gets its own line. */
   plaintext: boolean;
 }
@@ -21,26 +21,28 @@ interface VaultSettingsOverwritingSectionProps {
  * from the next delete, edit, or close, and Hide file sizes from the next open.
  */
 export function VaultSettingsOverwritingSection({
-  config,
+  settings,
   onChange,
   plaintext,
 }: VaultSettingsOverwritingSectionProps) {
   const { t } = useTranslation();
   return (
     <View style={{ gap: spacing.sm }}>
-      <FieldHint>{t("modal.settings.field.overwrite.intro")}</FieldHint>
+      <FieldHint>{t("modal.vault_settings.field.overwrite.intro")}</FieldHint>
       <DeleteModeOptions
-        value={config.overwrite}
+        value={settings.overwrite}
         onChange={(overwrite) => onChange({ overwrite })}
         describes="setting"
-        label={t("modal.settings.section.overwriting")}
+        label={t("modal.vault_settings.section.overwriting")}
       />
-      {plaintext ? <FieldHint>{t("modal.settings.field.overwrite.plain_note")}</FieldHint> : null}
-      <FieldHint>{t("modal.settings.field.overwrite.note")}</FieldHint>
+      {plaintext ? (
+        <FieldHint>{t("modal.vault_settings.field.overwrite.plain_note")}</FieldHint>
+      ) : null}
+      <FieldHint>{t("modal.vault_settings.field.overwrite.note")}</FieldHint>
       <SwitchRow
-        label={t("modal.settings.field.hide_sizes.title")}
-        hint={t("modal.settings.field.hide_sizes.description")}
-        value={config.hide_sizes}
+        label={t("modal.vault_settings.field.hide_sizes.title")}
+        hint={t("modal.vault_settings.field.hide_sizes.description")}
+        value={settings.hide_sizes}
         onValueChange={(hide_sizes) => onChange({ hide_sizes })}
       />
     </View>

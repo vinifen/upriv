@@ -70,7 +70,7 @@ function roleCopy(
  * the same place, Cancel while a delete of the vault waits,
  * Continue on a delete that did not finish, and Needs a newer Upriv, inert,
  * on a row a newer Upriv's file holds. A tap goes through the row's
- * arming, so it may wait for a second tap (System settings); armed, it turns
+ * arming, so it may wait for a second tap (App settings); armed, it turns
  * red and pulses.
  */
 export function VaultLockButton({

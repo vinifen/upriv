@@ -8,8 +8,8 @@ const KINDS = new Set<FileNoticeKind>([
   "changes_lost",
 ]);
 const FILES = new Set<NoticeFile>([
-  "settings",
-  "config",
+  "app_settings",
+  "vault_settings",
   "groups",
   "data_folder_list",
   "state",

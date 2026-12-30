@@ -89,7 +89,7 @@ describe("listUse", () => {
     });
   });
 
-  it("follows the app's list behind As System settings", () => {
+  it("follows the app's list behind As App settings", () => {
     const order = ["inherit", "default_path"] as const;
     expect(listUse(order, [], works({}), { state: "found", choice: 1 })).toEqual({
       state: "found",

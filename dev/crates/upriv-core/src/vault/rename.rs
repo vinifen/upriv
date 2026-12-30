@@ -3,11 +3,6 @@
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
-use crate::config::vault_config::normalize_and_validate_display_name;
-use crate::config::{
-    load_app_settings_at, load_vault_config, remap_grouped_vault_id, save_vault_config,
-    taken_vault_ids, update_app_settings, VaultConfig,
-};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, DataFolder};
@@ -16,6 +11,11 @@ use crate::runtime_state::{hold_vault, move_vault_records, MovedRecords};
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_dir_locks, with_vault_registry_lock,
+};
+use crate::settings::vault_settings::normalize_and_validate_display_name;
+use crate::settings::{
+    load_app_settings_at, load_vault_settings, remap_grouped_vault_id, save_vault_settings,
+    taken_vault_ids, update_app_settings, VaultSettings,
 };
 
 use super::backup::MovedBackups;
@@ -77,7 +77,7 @@ fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
         || is_vault_preparing_at(vault_dir)
         || is_vault_backup_read_at(vault_dir)
     {
-        return Err(UprivError::VaultConfigBusy {
+        return Err(UprivError::VaultSettingsBusy {
             target: "vault.display_name".into(),
         });
     }
@@ -115,11 +115,11 @@ pub(super) fn patch_last_opened(root: &DataFolder, old_id: &str, new_id: &str) -
         Err(UprivError::DataFolderNotFound(_)) => return Ok(false),
         Err(error) => return Err(error),
     };
-    if loaded.settings.app.last_opened_vault.trim() != old_id {
+    if loaded.settings.ui.last_opened_vault.trim() != old_id {
         return Ok(false);
     }
     update_app_settings(root.root(), |settings| {
-        settings.app.last_opened_vault = new_id.to_string();
+        settings.ui.last_opened_vault = new_id.to_string();
     })?;
     Ok(true)
 }
@@ -137,7 +137,7 @@ struct RenameRollback<'a> {
     new_id: &'a str,
     old_dir: &'a Path,
     new_dir: &'a Path,
-    prior_config: &'a VaultConfig,
+    prior_settings: &'a VaultSettings,
     prior_persistence: &'a Option<VaultPersistence>,
     /// The backups that went from `upriv-backups/<old>` to
     /// `upriv-backups/<new>`.
@@ -156,7 +156,7 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
         new_id,
         old_dir,
         new_dir,
-        prior_config,
+        prior_settings,
         prior_persistence,
         backups,
         records,
@@ -181,8 +181,8 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
         errors.push(format!("backups: {error}"));
     }
     if new_dir.host_is_dir() {
-        if let Err(error) = save_vault_config(new_dir, prior_config) {
-            errors.push(format!("config: {error}"));
+        if let Err(error) = save_vault_settings(new_dir, prior_settings) {
+            errors.push(format!("settings: {error}"));
         }
         if let Some(persistence) = prior_persistence {
             if let Err(error) = save_vault_persistence(new_dir, persistence) {
@@ -247,23 +247,23 @@ pub fn rename_vault(
             refuse_if_busy(&old_dir)?;
             // Another Upriv opens the vault under neither id meanwhile.
             let _held = (hold_vault(root, old_id)?, hold_vault(root, &new_id)?);
-            let prior_config = load_vault_config(&old_dir)?;
-            if prior_config.vault.id.trim() != old_id {
-                return Err(UprivError::VaultConfigInvalid {
-                    path: crate::config::vault_config_path(&old_dir),
+            let prior_settings = load_vault_settings(&old_dir)?;
+            if prior_settings.vault.id.trim() != old_id {
+                return Err(UprivError::VaultSettingsInvalid {
+                    path: crate::settings::vault_settings_path(&old_dir),
                     detail: format!(
                         "[vault].id ({}) must match directory name ({old_id})",
-                        prior_config.vault.id
+                        prior_settings.vault.id
                     ),
                 });
             }
             let prior_persistence = load_vault_persistence(&old_dir)?;
-            let prior_display = prior_config.vault.display_name.clone();
+            let prior_display = prior_settings.vault.display_name.clone();
             super::plain::ensure_no_leftover(root, old_id)?;
 
-            let mut next_config = prior_config.clone();
-            next_config.vault.id = new_id.clone();
-            next_config.vault.display_name = display_name.clone();
+            let mut next_settings = prior_settings.clone();
+            next_settings.vault.id = new_id.clone();
+            next_settings.vault.display_name = display_name.clone();
             let folder_id = prior_persistence
                 .as_ref()
                 .and_then(|saved| saved.backup_folder_id.clone())
@@ -272,7 +272,7 @@ pub fn rename_vault(
                 .as_ref()
                 .is_some_and(|saved| !saved.backup_folders.is_empty());
             if !outside {
-                next_config.backup.devices.forget_row_ids();
+                next_settings.backup.devices.forget_row_ids();
             }
 
             let renamed = match rename_durable(&old_dir, &new_dir) {
@@ -311,9 +311,9 @@ pub fn rename_vault(
                 groups_remapped = true;
                 maybe_fail("after_groups")?;
                 last_opened_patched = patch_last_opened(root, old_id, &new_id)?;
-                // Last: until the config has the new id, the next listing after
+                // Last: until the settings hold the new id, the next listing after
                 // a crash finishes the rename.
-                save_vault_config(&new_dir, &next_config)
+                save_vault_settings(&new_dir, &next_settings)
             })();
 
             if let Err(error) = migrated {
@@ -323,7 +323,7 @@ pub fn rename_vault(
                     new_id: &new_id,
                     old_dir: &old_dir,
                     new_dir: &new_dir,
-                    prior_config: &prior_config,
+                    prior_settings: &prior_settings,
                     prior_persistence: &prior_persistence,
                     backups,
                     records,
@@ -337,7 +337,7 @@ pub fn rename_vault(
             super::persistence::move_skipped_hash(&old_dir, &new_dir);
             crate::folder_list::session::vault_renamed(root.root(), old_id, &new_id);
             log_vault_renamed(old_id, &new_id, &prior_display, &display_name);
-            Ok((!outside).then_some((prior_config.backup.devices, folder_id)))
+            Ok((!outside).then_some((prior_settings.backup.devices, folder_id)))
         })?;
         if let Some((rows, folder_id)) = idle {
             remove_idle_containers(&rows, &folder_id);
@@ -362,17 +362,17 @@ fn rename_display_name_only(
     with_vault_dir_lock(old_dir, || {
         refuse_if_busy(old_dir)?;
         let _held = hold_vault(root, old_id)?;
-        let mut config = load_vault_config(old_dir)?;
-        if config.vault.id.trim() != old_id {
-            return Err(UprivError::VaultConfigInvalid {
-                path: crate::config::vault_config_path(old_dir),
+        let mut settings = load_vault_settings(old_dir)?;
+        if settings.vault.id.trim() != old_id {
+            return Err(UprivError::VaultSettingsInvalid {
+                path: crate::settings::vault_settings_path(old_dir),
                 detail: format!(
                     "[vault].id ({}) must match directory name ({old_id})",
-                    config.vault.id
+                    settings.vault.id
                 ),
             });
         }
-        if config.vault.display_name == display_name {
+        if settings.vault.display_name == display_name {
             return Ok(VaultRenameResult {
                 previous_id: old_id.to_string(),
                 id: new_id.clone(),
@@ -380,10 +380,10 @@ fn rename_display_name_only(
                 id_changed: false,
             });
         }
-        let prior_display = config.vault.display_name.clone();
+        let prior_display = settings.vault.display_name.clone();
         super::plain::ensure_no_leftover(root, old_id)?;
-        config.vault.display_name = display_name.to_string();
-        save_vault_config(old_dir, &config)?;
+        settings.vault.display_name = display_name.to_string();
+        save_vault_settings(old_dir, &settings)?;
         if let Some(mut persistence) = load_vault_persistence(old_dir)? {
             persistence.display_name = display_name.to_string();
             save_vault_persistence(old_dir, &persistence)?;
@@ -401,14 +401,14 @@ fn rename_display_name_only(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{create_vault_group_with_sort, load_vault_groups};
     use crate::host_fs::HostFsQuery;
     use crate::runtime_state::{load_runtime_state, PlainRecord, RecordedSession};
     use crate::session::PreparingGuard;
+    use crate::settings::{create_vault_group_with_sort, load_vault_groups};
     use crate::test_support::{data_folder_with, VaultSpec, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
 
-    fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> crate::settings::VaultSettings {
         toml::from_str(&format!(
             r#"
 [vault]
@@ -419,7 +419,7 @@ order = 1
 mode = "encrypted"
 "#
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     #[test]
@@ -429,9 +429,9 @@ mode = "encrypted"
         assert!(!result.id_changed);
         assert_eq!(result.id, "notes");
         assert_eq!(result.display_name, "NOTES");
-        let cfg = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        assert_eq!(cfg.vault.display_name, "NOTES");
-        assert_eq!(cfg.vault.id, "notes");
+        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        assert_eq!(settings.vault.display_name, "NOTES");
+        assert_eq!(settings.vault.id, "notes");
     }
 
     #[test]
@@ -486,11 +486,11 @@ mode = "encrypted"
         assert_eq!(result.id, "work-docs");
         assert!(!root.vault_dir("notes").unwrap().host_exists());
         assert!(root.vault_dir("work-docs").unwrap().host_is_dir());
-        let cfg = load_vault_config(root.vault_dir("work-docs").unwrap()).unwrap();
-        assert_eq!(cfg.vault.id, "work-docs");
-        assert_eq!(cfg.vault.display_name, "Work Docs");
+        let settings = load_vault_settings(root.vault_dir("work-docs").unwrap()).unwrap();
+        assert_eq!(settings.vault.id, "work-docs");
+        assert_eq!(settings.vault.display_name, "Work Docs");
 
-        let known = crate::config::known_vault_ids(&root).unwrap();
+        let known = crate::settings::known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
         let work = groups.iter().find(|g| g.id == "work").unwrap();
         assert_eq!(work.vaults, vec!["work-docs", "other"]);
@@ -525,7 +525,7 @@ mode = "encrypted"
         let close_notes = |root: &DataFolder| {
             create_vault(
                 root,
-                sample_config("notes", "Notes"),
+                sample_settings("notes", "Notes"),
                 b"pass-word-ok",
                 FAST_KDF,
             )
@@ -573,10 +573,10 @@ mode = "encrypted"
     fn a_row_folder_keeps_its_name_only_while_it_holds_backups() {
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = data_folder_with(&[]);
-        let mut config = sample_config("notes", "Notes");
-        crate::test_support::backup_rows(&mut config, &[drive.path()]);
-        config.backup.skip_unchanged = false;
-        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let mut settings = sample_settings("notes", "Notes");
+        crate::test_support::backup_rows(&mut settings, &[drive.path()]);
+        settings.backup.skip_unchanged = false;
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let close = |id: &str| {
             open_vault(&root, id, b"pass-word-ok").unwrap();
             let closed = close_vault(&root, id).unwrap();
@@ -616,20 +616,20 @@ mode = "encrypted"
     /// takes the id of a renamed or deleted one starts with none.
     #[test]
     fn the_folder_picked_for_this_run_follows_the_vault() {
-        use crate::folder_list::session::{preference, Member, Preference};
+        use crate::folder_list::session::{list_pick, Member, Pick};
         use crate::folder_list::ListKind::Backup;
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let order = ["inherit", "default_path"].map(|choice| Member::Fixed(choice.into()));
-        let pick = Preference {
+        let pick = Pick {
             choice: order[1].clone(),
             order: order.to_vec(),
             path: None,
         };
-        let picked = |id: &str| preference(root.root(), Backup, Some(id), None);
-        preference(root.root(), Backup, Some("notes"), Some(pick.clone()));
+        let picked = |id: &str| list_pick(root.root(), Backup, Some(id), None);
+        list_pick(root.root(), Backup, Some("notes"), Some(pick.clone()));
         rename_vault(&root, "notes", "Diary").unwrap();
         assert_eq!((picked("notes"), picked("diary")), (None, Some(pick)));
-        let choice = crate::config::vault_config::VaultDeletingSection {
+        let choice = crate::settings::vault_settings::VaultDeletingSection {
             overwrite: crate::DeleteMode::None,
             outside_backups: false,
             identity: None,
@@ -645,8 +645,8 @@ mode = "encrypted"
         let result = rename_vault(&root, "notes", "Work    Docs").expect("rename");
         assert_eq!(result.display_name, "Work Docs");
         assert_eq!(result.id, "work-docs");
-        let cfg = load_vault_config(root.vault_dir("work-docs").unwrap()).unwrap();
-        assert_eq!(cfg.vault.display_name, "Work Docs");
+        let settings = load_vault_settings(root.vault_dir("work-docs").unwrap()).unwrap();
+        assert_eq!(settings.vault.display_name, "Work Docs");
     }
 
     #[test]
@@ -664,14 +664,14 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
         .expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         let err = rename_vault(&root, "notes", "Renamed").unwrap_err();
-        assert!(matches!(err, UprivError::VaultConfigBusy { .. }));
+        assert!(matches!(err, UprivError::VaultSettingsBusy { .. }));
         close_vault(&root, "notes").expect("close");
     }
 
@@ -681,7 +681,7 @@ mode = "encrypted"
         let dir = root.vault_dir("notes").unwrap();
         let _preparing = PreparingGuard::enter(&dir);
         let err = rename_vault(&root, "notes", "Renamed").unwrap_err();
-        assert!(matches!(err, UprivError::VaultConfigBusy { .. }));
+        assert!(matches!(err, UprivError::VaultSettingsBusy { .. }));
     }
 
     #[test]
@@ -689,7 +689,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_config("notes", "Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -697,7 +697,7 @@ mode = "encrypted"
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         // Same slug path ("Notes" → "NOTES") must also refuse while open.
         let err = rename_vault(&root, "notes", "NOTES").unwrap_err();
-        assert!(matches!(err, UprivError::VaultConfigBusy { .. }));
+        assert!(matches!(err, UprivError::VaultSettingsBusy { .. }));
         close_vault(&root, "notes").expect("close");
     }
 
@@ -705,7 +705,7 @@ mode = "encrypted"
     fn rename_refuses_windows_reserved_display_name() {
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let err = rename_vault(&root, "notes", "CON").unwrap_err();
-        assert!(matches!(err, UprivError::VaultConfigInvalid { .. }));
+        assert!(matches!(err, UprivError::VaultSettingsInvalid { .. }));
         assert!(root.vault_dir("notes").unwrap().host_is_dir());
     }
 
@@ -723,8 +723,8 @@ mode = "encrypted"
             assert!(root.vault_dir("notes").unwrap().host_is_dir());
             assert!(!root.vault_dir("work-docs").unwrap().host_exists());
             assert!(backups.join("saves/kept.zip").host_is_file());
-            let config = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-            assert_eq!(config.vault.display_name, "Notes");
+            let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+            assert_eq!(settings.vault.display_name, "Notes");
         }
     }
 
@@ -848,26 +848,26 @@ mode = "encrypted"
         assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
         assert!(root.vault_dir("notes").unwrap().host_is_dir());
         assert!(!root.vault_dir("work-docs").unwrap().host_exists());
-        let cfg = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        assert_eq!(cfg.vault.id, "notes");
-        assert_eq!(cfg.vault.display_name, "Notes");
-        let known = crate::config::known_vault_ids(&root).unwrap();
+        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        assert_eq!(settings.vault.id, "notes");
+        assert_eq!(settings.vault.display_name, "Notes");
+        let known = crate::settings::known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
         let work = groups.iter().find(|g| g.id == "work").unwrap();
         assert_eq!(work.vaults, vec!["notes", "other"]);
     }
 
     #[test]
-    fn rollback_restores_config_id_match_after_groups_failure_simulation() {
+    fn rollback_restores_the_settings_id_after_groups_failure_simulation() {
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let old_dir = root.vault_dir("notes").unwrap();
         let new_dir = root.vault_dir("work-docs").unwrap();
-        let prior = load_vault_config(&old_dir).unwrap();
+        let prior = load_vault_settings(&old_dir).unwrap();
         crate::host_fs::replace_unflushed(&old_dir, &new_dir).unwrap();
         let mut broken = prior.clone();
         broken.vault.id = "work-docs".into();
         broken.vault.display_name = "Work Docs".into();
-        save_vault_config(&new_dir, &broken).unwrap();
+        save_vault_settings(&new_dir, &broken).unwrap();
 
         rollback_migration(RenameRollback {
             root: &root,
@@ -875,7 +875,7 @@ mode = "encrypted"
             new_id: "work-docs",
             old_dir: &old_dir,
             new_dir: &new_dir,
-            prior_config: &prior,
+            prior_settings: &prior,
             prior_persistence: &None,
             backups: None,
             records: None,
@@ -886,7 +886,7 @@ mode = "encrypted"
 
         assert!(old_dir.host_is_dir());
         assert!(!new_dir.host_exists());
-        let restored = load_vault_config(&old_dir).unwrap();
+        let restored = load_vault_settings(&old_dir).unwrap();
         assert_eq!(restored.vault.id, "notes");
         assert_eq!(restored.vault.display_name, "Notes");
     }

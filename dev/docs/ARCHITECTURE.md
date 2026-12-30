@@ -41,7 +41,7 @@ The UI **does**:
 - Collect user input (password, vault name, order)
 - Call Rust (`invoke` on desktop, native module on mobile)
 - Display errors, progress, and i18n strings
-- Hold the password in JS memory **only while the unlock dialog is open**; pass to Rust immediately; never store in `localStorage`, files, or app config
+- Hold the password in JS memory **only while the unlock dialog is open**; pass to Rust immediately; never store in `localStorage`, files, or app settings
 
 ### 2.2 `upriv-core` (Rust) — all sensitive and I/O logic
 
@@ -123,12 +123,10 @@ Errors are **not** centralized. Each origin owns its map:
 | Desktop bridge | `desktop/lib/errors.ts` | `desktop/lib/errorMessages.ts` |
 | Form validation | `vault-create/validate.ts` | `vault-create/errorMessages.ts` |
 | Lifecycle pipeline (client) | `vault-lifecycle/errors/codes.ts` | `vault-lifecycle/errors/messages.ts` |
-
-**Timeouts:** `CORE_RPC_TIMEOUT_MS` (`@upriv/shared`) holds the limit of every core method, `OPERATION_LIMIT_MS` (10 min) unless it names another; desktop `METHOD_TIMEOUT_MS` adds the shell-only ones. Work the person can stop and every close have none (`NO_DEADLINE_MS`): a job ends by itself or by Stop. See SDD §8.2.2.
-
-| App settings (client) | — | `app-settings/errorMessages.ts` |
 | File rename (client) | `file-tree/fileNameValidation.ts` | `file-tree/errorMessages.ts` |
 | RPC protocol (`unknown_method`, …) | `core-rpc/errors.ts` | none — log English only |
+
+**Timeouts:** `CORE_RPC_TIMEOUT_MS` (`@upriv/shared`) holds the limit of every core method, `OPERATION_LIMIT_MS` (10 min) unless it names another; desktop `METHOD_TIMEOUT_MS` adds the shell-only ones. Work the person can stop and every close have none (`NO_DEADLINE_MS`): a job ends by itself or by Stop. See SDD §8.2.2.
 
 **When adding a user-visible Rust error:** `upriv-core` + `VAULT_ERROR_CODES` + `VAULT_ERROR_I18N_KEYS` + `locales/*.json`.
 
@@ -150,7 +148,7 @@ One **native executable** per OS/architecture. Bundled inside or beside it:
 - Compiled frontend assets (`renderer-out/` → bundled as `renderer/`)
 - `upriv-daemon` sidecar + `upriv-core`
 - Portable `.7z` via `sevenz-rust2` inside `upriv-core` (no bundled `7zz`). Close flushes `store/`
-- Third-party notices (`THIRD-PARTY-NOTICES.txt` in `resources/`): the license, source, and notices of each component of other authors the package carries, written by `scripts/third-party-notices.mjs desktop` from what the build includes. System Info opens it
+- Third-party notices (`THIRD-PARTY-NOTICES.txt` in `resources/`): the license, source, and notices of each component of other authors the package carries, written by `scripts/third-party-notices.mjs desktop` from what the build includes. App Info opens it
 
 **Packages** (`dev/target/release/bundle/electron/`):
 
@@ -169,7 +167,7 @@ Build commands: see `dev/README.md` and `dev/apps/desktop/README.md`.
 - Bridge (Expo module + UniFFI)
 - `libupriv_ffi.so` (arm64-v8a / armeabi-v7a / x86_64) — links `upriv-rpc` + `upriv-core` as rlibs
 - Portable `.7z` via `sevenz-rust2` inside `libupriv_ffi.so` (no bundled `7zz`)
-- Third-party notices (`third-party-notices.txt` in the `upriv-core` module's assets), written by `scripts/third-party-notices.mjs android`. System Info opens it
+- Third-party notices (`third-party-notices.txt` in the `upriv-core` module's assets), written by `scripts/third-party-notices.mjs android`. App Info opens it
 
 There is **no standalone `.exe` on Android** — the user installs one app icon; Rust is a native library inside the APK.
 

@@ -905,8 +905,8 @@ fn zip_time(meta: &Metadata) -> Option<DateTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::VaultConfig;
     use crate::session::{ensure_data_folder_idle, job_status, stop_job};
+    use crate::settings::VaultSettings;
     use crate::test_support::{data_folder_with, test_job_id, FAST_KDF};
     use crate::vault::backup_delete::delete_backups;
     use crate::vault::create::create_vault;
@@ -929,17 +929,17 @@ mod tests {
         }
     }
 
-    fn sample_config(id: &str, name: &str) -> VaultConfig {
+    fn sample_settings(id: &str, name: &str) -> VaultSettings {
         toml::from_str(&format!(
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n[storage]\nmode = \"encrypted\"\n"
         ))
-        .expect("config")
+        .expect("settings")
     }
 
     /// A data folder with one closed vault that holds `/secret.txt`.
     fn notes_root() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, sample_settings("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         fs_write_file(&root, "notes", "/secret.txt", b"kept-secret").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -979,7 +979,7 @@ mod tests {
 
         let mut archive = ZipArchive::new(File::open(&export.path).unwrap()).unwrap();
         let settings = archive
-            .by_name(&format!("{top}/.upriv/settings.toml"))
+            .by_name(&format!("{top}/.upriv/app_settings.toml"))
             .unwrap()
             .last_modified();
         assert!(settings.year() > 1980);
@@ -1034,7 +1034,7 @@ mod tests {
             let path = tmp.path().join(folder);
             crate::host_fs::create_dir_all(path.join(".upriv/vaults")).unwrap();
             crate::host_fs::write(
-                path.join(".upriv/settings.toml"),
+                path.join(".upriv/app_settings.toml"),
                 "[package]\nversion = 1\n",
             )
             .unwrap();
@@ -1058,7 +1058,7 @@ mod tests {
                 format!("{NAME}/"),
                 format!("{NAME}/Upriv/"),
                 format!("{NAME}/Upriv/README.md"),
-                format!("{NAME}/Upriv/.upriv/settings.toml"),
+                format!("{NAME}/Upriv/.upriv/app_settings.toml"),
             ] {
                 assert!(names.contains(&want), "{want} missing from {names:?}");
             }
@@ -1073,7 +1073,7 @@ mod tests {
         }
     }
 
-    /// A data folder whose `settings.toml` is missing is still one: its copy
+    /// A data folder whose `app_settings.toml` is missing is still one: its copy
     /// holds the README and what `.upriv` holds.
     #[test]
     fn a_data_folder_with_no_settings_file_is_copied_with_its_readme() {
@@ -1187,7 +1187,7 @@ mod tests {
             (upriv.join("logs/session.log"), "private"),
             (upriv.join("state.json"), "{\"format_version\":1}"),
             (upriv.join(IdFile::DataFolder.name()), "its own ID"),
-            (upriv.join("settings.toml.tmp.41.7"), "half"),
+            (upriv.join("app_settings.toml.tmp.41.7"), "half"),
             (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
             (upriv.join("other/kept.txt"), "kept"),
             (rotating.join("20260101000000-notes.zip.partial"), "half"),
@@ -1356,7 +1356,7 @@ mod tests {
         let top = format!("{NAME}/Upriv");
         let names = zip_names(&export.path);
         for kept in [
-            format!("{top}/.upriv/vaults/notes/config.toml"),
+            format!("{top}/.upriv/vaults/notes/vault_settings.toml"),
             format!("{top}/.upriv/other/{ERASING_DIR_NAME}/kept.txt"),
         ] {
             assert!(names.contains(&kept), "{kept} missing from {names:?}");
@@ -1494,7 +1494,7 @@ mod tests {
             Err(UprivError::VaultBusy)
         ));
         assert!(matches!(
-            create_vault(&root, sample_config("more", "More"), PASSWORD, FAST_KDF),
+            create_vault(&root, sample_settings("more", "More"), PASSWORD, FAST_KDF),
             Err(UprivError::DataFolderExporting)
         ));
         assert!(!root.vault_dir("more").unwrap().host_exists());
@@ -1791,7 +1791,7 @@ mod tests {
     #[test]
     fn unfinished_writes_are_recognized_by_name() {
         for name in [
-            "settings.toml.tmp.41.7",
+            "app_settings.toml.tmp.41.7",
             "root.idx.enc.copy.tmp.9.1765400000000000000",
             "vault.header.old.41.7",
             "20260101000000-notes.zip.partial",
@@ -1800,10 +1800,10 @@ mod tests {
             assert!(is_transient_file(name), "{name}");
         }
         for name in [
-            "settings.toml",
-            "settings.toml.tmp",
-            "settings.toml.tmp.41",
-            "settings.toml.tmp.x.7",
+            "app_settings.toml",
+            "app_settings.toml.tmp",
+            "app_settings.toml.tmp.41",
+            "app_settings.toml.tmp.x.7",
             "notas.old.zip",
             "notas.old.41.zip",
             ".tmp.41.7",

@@ -1,25 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { normalizeVaultSettingsConfig, VAULT_SETTINGS_SECTIONS } from "..";
+import { normalizeVaultSettings, VAULT_SETTINGS_SECTIONS } from "..";
 import { vaultSettingsFixture } from "./fixtures";
 
-describe("normalizeVaultSettingsConfig", () => {
+describe("normalizeVaultSettings", () => {
   it("reads an unknown .7z compression as none and keeps a known one", () => {
     const unknown = vaultSettingsFixture({
       storageMode: "plain_text",
       sevenZip: { compression: "ultra" as "high" },
     });
-    const normalized = normalizeVaultSettingsConfig(unknown);
+    const normalized = normalizeVaultSettings(unknown);
     expect(normalized.seven_zip.compression).toBe("none");
     expect(normalized.backup.enabled).toBe(true);
     expect(normalized.backup.skip_unchanged).toBe(true);
     const high = vaultSettingsFixture({ sevenZip: { compression: "high" } });
-    expect(normalizeVaultSettingsConfig(high).seven_zip.compression).toBe("high");
+    expect(normalizeVaultSettings(high).seven_zip.compression).toBe("high");
   });
 
   it("collapses extra spaces in the vault display name", () => {
     const raw = vaultSettingsFixture();
     raw.vault.display_name = "Demo    Vault";
-    const normalized = normalizeVaultSettingsConfig(raw);
+    const normalized = normalizeVaultSettings(raw);
     expect(normalized.vault.display_name).toBe("Demo Vault");
   });
 
@@ -29,7 +29,7 @@ describe("normalizeVaultSettingsConfig", () => {
       ...raw,
       security: {},
     } as unknown as typeof raw;
-    expect(normalizeVaultSettingsConfig(bare).security).toMatchObject({
+    expect(normalizeVaultSettings(bare).security).toMatchObject({
       overwrite: "keys",
       hide_sizes: true,
     });
@@ -37,9 +37,9 @@ describe("normalizeVaultSettingsConfig", () => {
       ...raw,
       security: { ...raw.security, overwrite: "shred" },
     } as unknown as typeof raw;
-    expect(normalizeVaultSettingsConfig(unknown).security.overwrite).toBe("keys");
+    expect(normalizeVaultSettings(unknown).security.overwrite).toBe("keys");
     const chosen = { ...raw, security: { ...raw.security, overwrite: "none", hide_sizes: false } };
-    expect(normalizeVaultSettingsConfig(chosen as typeof raw).security).toMatchObject({
+    expect(normalizeVaultSettings(chosen as typeof raw).security).toMatchObject({
       overwrite: "none",
       hide_sizes: false,
     });
@@ -48,12 +48,12 @@ describe("normalizeVaultSettingsConfig", () => {
   it("normalizes missing or out-of-range clipboard clear settings", () => {
     const raw = vaultSettingsFixture();
     const missing = { ...raw, clipboard: undefined } as unknown as typeof raw;
-    expect(normalizeVaultSettingsConfig(missing).clipboard).toEqual({
+    expect(normalizeVaultSettings(missing).clipboard).toEqual({
       enabled: true,
       clear_minutes: 2,
     });
     const clamped = vaultSettingsFixture({ clipboard: { enabled: false, clear_minutes: 9999 } });
-    expect(normalizeVaultSettingsConfig(clamped).clipboard).toEqual({
+    expect(normalizeVaultSettings(clamped).clipboard).toEqual({
       enabled: false,
       clear_minutes: 1440,
     });
@@ -61,7 +61,7 @@ describe("normalizeVaultSettingsConfig", () => {
 });
 
 describe("VAULT_SETTINGS_SECTIONS", () => {
-  it("lists the preference sections, Overwriting last, with the storage value on a screen of its own", () => {
+  it("lists the sections, Overwriting last, with the storage value on a screen of its own", () => {
     expect(VAULT_SETTINGS_SECTIONS).toEqual([
       "vault",
       "unlocked_folder",
