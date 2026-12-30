@@ -257,3 +257,4 @@ export {
   type FolderPosition,
 } from "./useFolderDrag";
 export { useOverwrite, type OverwriteWindow } from "./useOverwrite";
+export { useThemeChoice } from "./useThemeChoice";

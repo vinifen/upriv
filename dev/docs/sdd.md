@@ -665,7 +665,7 @@ The file carries its warning and the comment above each folder list; the notes b
 | Wire key | TOML (on disk) | Edited in System settings modal? | When persisted |
 |-----|----------------|----------------------------------|----------------|
 | `locale` | `[ui].locale` | Yes (Language) | Explicit **Save** in System settings |
-| `theme` | `[ui].theme` | Yes (General) | Explicit **Save** in System settings |
+| `theme` | `[ui].theme` | Yes (Themes) | Explicit **Save** in System settings |
 | `vault_list_show_header_more_button` | `[ui].vault_list_show_header_more_button` | Yes (General) | Explicit **Save** in System settings. Default `true`. Shows the header overflow (⋮) menu. |
 | `lifecycle_open_file_manager_on_open` | `[ui].lifecycle_open_file_manager_on_open` | Yes (General) | Explicit **Save** in System settings. Default `false`. When `true`, after unlock succeeds open the in-app file manager if no other modal is open. |
 | `lifecycle_confirm_close_now` | `[ui].lifecycle_confirm_close_now` | Yes (General) | Explicit **Save** in System settings, or at once from Don't ask again in the Close now window. Default `true`. Unsaved editor changes always ask. |

@@ -37,7 +37,17 @@ const LOCALE_KEYS = {
 
 const THEME_KEYS = {
   dark: "modal.app_settings.option.theme.dark",
+  black: "modal.app_settings.option.theme.black",
+  graphite: "modal.app_settings.option.theme.graphite",
+  wine: "modal.app_settings.option.theme.wine",
   neutral: "modal.app_settings.option.theme.neutral",
+  amethyst: "modal.app_settings.option.theme.amethyst",
+  coffee: "modal.app_settings.option.theme.coffee",
+  petrol: "modal.app_settings.option.theme.petrol",
+  sand: "modal.app_settings.option.theme.sand",
+  slate: "modal.app_settings.option.theme.slate",
+  amber: "modal.app_settings.option.theme.amber",
+  ice: "modal.app_settings.option.theme.ice",
   light: "modal.app_settings.option.theme.light",
 } as const;
 

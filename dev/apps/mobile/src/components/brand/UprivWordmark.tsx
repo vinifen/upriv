@@ -1,3 +1,4 @@
+import { isLightTheme } from "@upriv/shared";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import Svg, { Circle, G, Path } from "react-native-svg";
 import { useTranslation } from "@/i18n";
@@ -15,13 +16,13 @@ const VB_H = 72;
 
 /**
  * Upriv wordmark (same paths as desktop `Upriv-wordmark-*.svg`).
- * White on dark/neutral; navy on light.
+ * Use navy on light backgrounds and white on dark backgrounds.
  */
 export function UprivWordmark({ height = 20, style }: UprivWordmarkProps) {
   const { t } = useTranslation();
   const { theme } = useTheme();
   const width = (VB_W / VB_H) * height;
-  const ink = theme === "light" ? "#0B0E1E" : "#ffffff";
+  const ink = isLightTheme(theme) ? "#0B0E1E" : "#ffffff";
 
   return (
     <View

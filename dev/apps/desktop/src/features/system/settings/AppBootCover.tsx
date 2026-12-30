@@ -4,12 +4,13 @@ import {
   BOOT_COVER_MIN_MS,
   DEFAULT_UI_THEME,
   cssCustomProperties,
+  isLightTheme,
 } from "@upriv/shared";
 import { UprivAppIcon } from "@/components/brand/UprivAppIcon";
 
 const BOOT_THEME_STYLE = {
   ...cssCustomProperties(DEFAULT_UI_THEME),
-  colorScheme: DEFAULT_UI_THEME === "light" ? "light" : "dark",
+  colorScheme: isLightTheme(DEFAULT_UI_THEME) ? "light" : "dark",
   transitionDuration: `${BOOT_COVER_FADE_MS}ms`,
 } as CSSProperties;
 

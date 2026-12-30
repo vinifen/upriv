@@ -1,5 +1,5 @@
 export type { ThemePalette } from "./palettes";
-export { THEME_PALETTES, colorsForTheme } from "./palettes";
+export { THEME_PALETTES, colorsForTheme, isLightTheme, themeSwatches } from "./palettes";
 export { hexWithAlpha, mixHex } from "./hex";
 export {
   RADII,

@@ -4,10 +4,6 @@
   color-scheme: dark;
 }
 
-[data-theme="light"] {
-  color-scheme: light;
-}
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

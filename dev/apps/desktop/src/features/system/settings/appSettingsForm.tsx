@@ -24,6 +24,8 @@ import {
   LOG_KEEP_LAST_ENTRY_OPTIONS,
   LOG_KEEP_LAST_UNLIMITED,
   LOG_LEVEL_PRESETS,
+  MAIN_THEMES,
+  OTHER_THEMES,
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
@@ -37,20 +39,20 @@ import {
   liveDisplayNameError,
   isPhoneSystem,
   logFileCountForKeepLast,
+  themeSwatches,
   type AppSettingsConfig,
   type HereDevice,
   type UiTheme,
   type VaultGroup,
   type VaultListItem,
 } from "@upriv/shared";
+import { useThemeChoice } from "@upriv/shared/react";
 import { GroupedVaultPicker } from "@/features/vaults/list/modals/GroupedVaultPicker";
 
 interface SectionPatchProps<S extends keyof AppSettingsConfig> {
   config: AppSettingsConfig[S];
   onChange: (patch: Partial<AppSettingsConfig[S]>) => void;
 }
-
-const THEMES: UiTheme[] = ["dark", "neutral", "light"];
 
 export function AppSettingsLanguageSection({ config, onChange }: SectionPatchProps<"ui">) {
   const { t } = useTranslation();
@@ -84,9 +86,77 @@ export function AppSettingsLanguageSection({ config, onChange }: SectionPatchPro
   );
 }
 
-export function AppSettingsGeneralSection({ config, onChange }: SectionPatchProps<"ui">) {
+function ThemePreview({ theme }: { theme: UiTheme }) {
+  return (
+    <span
+      aria-hidden
+      className="inline-flex overflow-hidden rounded-full ring-1 ring-on-surface/25"
+    >
+      {themeSwatches(theme).map((color) => (
+        <span key={color} className="h-4 w-4" style={{ backgroundColor: color }} />
+      ))}
+    </span>
+  );
+}
+
+export function AppSettingsThemesSection({ config, onChange }: SectionPatchProps<"ui">) {
   const { t } = useTranslation();
   const themeGroup = useId();
+  const { other, otherChecked, choose } = useThemeChoice(config.theme, onChange);
+  const otherLabel = t("modal.app_settings.option.theme.other");
+  const options = OTHER_THEMES.map((theme) => ({
+    value: theme,
+    label: t(`modal.app_settings.option.theme.${theme}`),
+    icon: <ThemePreview theme={theme} />,
+  }));
+  return (
+    <SettingsFormGrid>
+      <SettingsField
+        label={t("modal.app_settings.field.theme")}
+        hint={t("modal.app_settings.field.theme_help")}
+      >
+        <div
+          role="radiogroup"
+          aria-label={t("modal.app_settings.field.theme")}
+          className="grid gap-2"
+        >
+          {MAIN_THEMES.map((theme) => (
+            <PolicyRadioOption
+              key={theme}
+              groupName={themeGroup}
+              value={theme}
+              checked={config.theme === theme}
+              icon={<ThemePreview theme={theme} />}
+              title={t(`modal.app_settings.option.theme.${theme}`)}
+              description={t(`modal.app_settings.option.theme.${theme}_desc`)}
+              badge={theme === "dark" ? "default" : undefined}
+              onSelect={() => choose(theme)}
+            />
+          ))}
+          <PolicyRadioOption
+            groupName={themeGroup}
+            value="other"
+            checked={otherChecked}
+            title={otherLabel}
+            onSelect={() => choose(other)}
+            footer={
+              <Select
+                aria-label={otherLabel}
+                value={other}
+                options={options}
+                onChange={choose}
+                disabled={!otherChecked}
+              />
+            }
+          />
+        </div>
+      </SettingsField>
+    </SettingsFormGrid>
+  );
+}
+
+export function AppSettingsGeneralSection({ config, onChange }: SectionPatchProps<"ui">) {
+  const { t } = useTranslation();
   const showHeaderMoreId = useId();
   const openFileManagerOnOpenId = useId();
   const keepOpenOnWakeId = useId();
@@ -100,30 +170,6 @@ export function AppSettingsGeneralSection({ config, onChange }: SectionPatchProp
       <p className="text-xs leading-relaxed text-on-surface-variant">
         {t("modal.app_settings.section.general_intro")}
       </p>
-
-      <SettingsField
-        label={t("modal.app_settings.field.theme")}
-        hint={t("modal.app_settings.field.theme_help")}
-      >
-        <div
-          role="radiogroup"
-          aria-label={t("modal.app_settings.field.theme")}
-          className="grid gap-2"
-        >
-          {THEMES.map((theme) => (
-            <PolicyRadioOption
-              key={theme}
-              groupName={themeGroup}
-              value={theme}
-              checked={config.theme === theme}
-              title={t(`modal.app_settings.option.theme.${theme}`)}
-              description={t(`modal.app_settings.option.theme.${theme}_desc`)}
-              badge={theme === "dark" ? "default" : undefined}
-              onSelect={() => onChange({ theme })}
-            />
-          ))}
-        </div>
-      </SettingsField>
 
       <SwitchRow
         id={showHeaderMoreId}

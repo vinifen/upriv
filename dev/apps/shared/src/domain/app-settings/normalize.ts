@@ -6,7 +6,7 @@ import {
   normalizeLogLevel,
 } from "./logging";
 import { DEFAULT_PASSWORD_SETTINGS, normalizePasswordSettings } from "./passwords";
-import { DEFAULT_UI_THEME, type AppSettingsConfig } from "./types";
+import { DEFAULT_UI_THEME, UI_THEMES, type AppSettingsConfig } from "./types";
 
 /** Max characters for `[ui].vault_list_search`: twice a vault name's cap. */
 export const VAULT_LIST_SEARCH_MAX_LENGTH = 128;
@@ -86,6 +86,7 @@ export function normalizeAppSettings(config: AppSettingsConfig): AppSettingsConf
     ...config,
     ui: {
       ...config.ui,
+      theme: UI_THEMES.includes(config.ui.theme) ? config.ui.theme : DEFAULT_UI_THEME,
       vault_list_search:
         config.ui.vault_list_keep_search === false
           ? ""

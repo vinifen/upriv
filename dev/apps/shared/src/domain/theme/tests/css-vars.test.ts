@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { UiTheme } from "../../app-settings/types";
-import { THEME_PALETTES, colorsForTheme } from "../palettes";
+import { UI_THEMES } from "../../app-settings/types";
+import { THEME_PALETTES, colorsForTheme, themeSwatches } from "../palettes";
 import {
   RADII,
   CONTROL_HEIGHT_MD,
@@ -10,10 +10,8 @@ import {
 } from "../tokens";
 import { THEME_CSS_VAR_NAMES, cssCustomProperties } from "../cssVars";
 
-const THEMES: UiTheme[] = ["dark", "neutral", "light"];
-
 describe("cssCustomProperties", () => {
-  it.each(THEMES)("%s maps every palette field and radii", (theme) => {
+  it.each(UI_THEMES)("%s maps every palette field and radii", (theme) => {
     const vars = cssCustomProperties(theme);
     const palette = colorsForTheme(theme);
 
@@ -32,14 +30,24 @@ describe("cssCustomProperties", () => {
     }
   });
 
-  it("keeps the three palettes distinct", () => {
+  it("keeps the palettes distinct", () => {
     expect(THEME_PALETTES.dark.background).toBe("#081425");
+    expect(THEME_PALETTES.black.background).toBe("#000000");
+    expect(THEME_PALETTES.graphite.background).toBe("#1c1c1c");
+    expect(THEME_PALETTES.wine.background).toBe("#1d1016");
     expect(THEME_PALETTES.neutral.background).toBe("#282f3e");
+    expect(THEME_PALETTES.amethyst.background).toBe("#191322");
+    expect(THEME_PALETTES.coffee.background).toBe("#201713");
+    expect(THEME_PALETTES.petrol.background).toBe("#0d1c21");
+    expect(THEME_PALETTES.sand.background).toBe("#f2ebdf");
+    expect(THEME_PALETTES.slate.background).toBe("#20252b");
+    expect(THEME_PALETTES.amber.background).toBe("#1c180f");
+    expect(themeSwatches("ice")).toEqual(["#d6f6ff", "#ffffff", "#005c91"]);
     expect(THEME_PALETTES.light.background).toBe("#d6dde8");
   });
 
   it("stores translucent colors as 8-digit hex, not rgba()", () => {
-    for (const theme of THEMES) {
+    for (const theme of UI_THEMES) {
       for (const value of Object.values(THEME_PALETTES[theme])) {
         expect(value).not.toMatch(/rgba?\(/i);
       }

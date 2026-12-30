@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  OTHER_THEMES,
   catalogTranslator,
   createDefaultAppSettings,
   loadLocale,
@@ -85,6 +86,39 @@ beforeEach(() => replaceSettings.mockReset());
 afterEach(cleanup);
 
 describe("AppSettingsModal", () => {
+  it("remembers the dropdown theme when switching between the five radios", async () => {
+    render(createElement(AppSettingsModal, { open: true, onClose: vi.fn(), onNotice: vi.fn() }));
+    await act(async () => undefined);
+    press("modal.app_settings.section.themes");
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    const other = screen.getByRole("radio", { name: /option.theme.other/ });
+    const picker = screen.getByRole<HTMLButtonElement>("combobox", { name: /option.theme.other/ });
+    expect(picker.disabled).toBe(true);
+    fireEvent.click(other);
+    expect(picker.disabled).toBe(false);
+    // Give the dropdown a visible anchor in jsdom.
+    picker.getBoundingClientRect = () => new DOMRect(100, 100, 260, 40);
+    fireEvent.click(picker);
+    expect(await screen.findAllByRole("option")).toHaveLength(OTHER_THEMES.length);
+    fireEvent.click(screen.getByRole("option", { name: /option.theme.sand/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /option.theme.black/ }));
+    expect(picker.disabled).toBe(true);
+    fireEvent.click(other);
+    expect(picker.textContent).toContain("option.theme.sand");
+  });
+
+  it("offers Graphite in Themes and keeps theme choices out of General", async () => {
+    render(createElement(AppSettingsModal, { open: true, onClose: vi.fn(), onNotice: vi.fn() }));
+    await act(async () => undefined);
+    press("modal.app_settings.section.general");
+    const group = { name: "modal.app_settings.field.theme" };
+    expect(screen.queryByRole("radiogroup", group)).toBeNull();
+    press("modal.app_settings.section.themes");
+    const graphite = screen.getByRole<HTMLInputElement>("radio", { name: /option.theme.graphite/ });
+    fireEvent.click(graphite);
+    expect(graphite.checked).toBe(true);
+  });
+
   it("moves the second backup path up while keeping the active path for this session", async () => {
     const id = "a".repeat(32);
     settings.backups.devices[id] = {

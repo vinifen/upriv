@@ -1,4 +1,4 @@
-import { FolderSessionDraft, useFolderSessionDraft } from "@upriv/shared/react";
+import { FolderSessionDraft, useFolderSessionDraft, useThemeChoice } from "@upriv/shared/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import {
@@ -12,6 +12,8 @@ import {
   LOG_KEEP_LAST_ENTRY_OPTIONS,
   LOG_KEEP_LAST_UNLIMITED,
   LOG_LEVEL_PRESETS,
+  MAIN_THEMES,
+  OTHER_THEMES,
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
@@ -27,6 +29,7 @@ import {
   logFileCountForKeepLast,
   normalizeAppSettings,
   dataFolderGoneRpcError,
+  themeSwatches,
   type AppSettingsConfig,
   type LocaleId,
   type UiTheme,
@@ -56,8 +59,6 @@ import {
   useDataFolderIntegrityClose,
 } from "@upriv/shared/react";
 import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
-
-const THEMES: UiTheme[] = ["dark", "neutral", "light"];
 
 interface AppSettingsModalProps {
   open: boolean;
@@ -466,6 +467,9 @@ export function AppSettingsModal({
                 onChange={(patch) => patchDraft("ui", patch)}
               />
             ) : null}
+            {sectionId === "themes" ? (
+              <ThemesFields config={formConfig.ui} onChange={(patch) => patchDraft("ui", patch)} />
+            ) : null}
             {sectionId === "general" ? (
               <GeneralFields config={formConfig.ui} onChange={(patch) => patchDraft("ui", patch)} />
             ) : null}
@@ -564,6 +568,84 @@ function LanguageFields({
   );
 }
 
+function ThemePreview({ theme }: { theme: UiTheme }) {
+  const { colors } = useTheme();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        borderRadius: 9,
+        overflow: "hidden",
+        borderWidth: 1,
+        borderColor: colors.outlineVariant,
+      }}
+    >
+      {themeSwatches(theme).map((backgroundColor) => (
+        <View key={backgroundColor} style={{ width: 16, height: 16, backgroundColor }} />
+      ))}
+    </View>
+  );
+}
+
+function ThemesFields({
+  config,
+  onChange,
+}: {
+  config: AppSettingsConfig["ui"];
+  onChange: (patch: Partial<AppSettingsConfig["ui"]>) => void;
+}) {
+  const { t } = useTranslation();
+  const { other, otherChecked, choose } = useThemeChoice(config.theme, onChange);
+  const otherLabel = t("modal.app_settings.option.theme.other");
+  const options = OTHER_THEMES.map((theme) => ({
+    value: theme,
+    label: t(`modal.app_settings.option.theme.${theme}`),
+    icon: <ThemePreview theme={theme} />,
+  }));
+  return (
+    <View style={styles.fields}>
+      <FieldGroup
+        label={t("modal.app_settings.field.theme")}
+        hint={t("modal.app_settings.field.theme_help")}
+      >
+        <View
+          style={styles.optionsCol}
+          accessibilityRole="radiogroup"
+          accessibilityLabel={t("modal.app_settings.field.theme")}
+        >
+          {MAIN_THEMES.map((theme) => (
+            <PolicyRadioOption
+              key={theme}
+              value={theme}
+              checked={config.theme === theme}
+              icon={<ThemePreview theme={theme} />}
+              title={t(`modal.app_settings.option.theme.${theme}`)}
+              description={t(`modal.app_settings.option.theme.${theme}_desc` as I18nKey)}
+              badge={theme === "dark" ? "default" : undefined}
+              onSelect={() => choose(theme)}
+            />
+          ))}
+          <PolicyRadioOption
+            value="other"
+            checked={otherChecked}
+            title={otherLabel}
+            onSelect={() => choose(other)}
+            footer={
+              <Select
+                accessibilityLabel={otherLabel}
+                value={other}
+                options={options}
+                onChange={choose}
+                disabled={!otherChecked}
+              />
+            }
+          />
+        </View>
+      </FieldGroup>
+    </View>
+  );
+}
+
 function GeneralFields({
   config,
   onChange,
@@ -575,29 +657,6 @@ function GeneralFields({
   return (
     <View style={styles.fields}>
       <FieldHint>{t("modal.app_settings.section.general_intro")}</FieldHint>
-
-      <FieldGroup
-        label={t("modal.app_settings.field.theme")}
-        hint={t("modal.app_settings.field.theme_help")}
-      >
-        <View
-          style={styles.optionsCol}
-          accessibilityRole="radiogroup"
-          accessibilityLabel={t("modal.app_settings.field.theme")}
-        >
-          {THEMES.map((theme) => (
-            <PolicyRadioOption
-              key={theme}
-              value={theme}
-              checked={config.theme === theme}
-              title={t(`modal.app_settings.option.theme.${theme}`)}
-              description={t(`modal.app_settings.option.theme.${theme}_desc` as I18nKey)}
-              badge={theme === "dark" ? "default" : undefined}
-              onSelect={() => onChange({ theme })}
-            />
-          ))}
-        </View>
-      </FieldGroup>
 
       <SwitchRow
         label={t("modal.app_settings.field.vault_list_show_header_more_button")}

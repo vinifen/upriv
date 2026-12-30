@@ -1,5 +1,5 @@
 import type { UiTheme } from "../app-settings/types";
-import { hexWithAlpha } from "./hex";
+import { hexWithAlpha, mixHex } from "./hex";
 
 /**
  * Full visual palette (desktop CSS custom properties + mobile `ThemeColors`).
@@ -115,6 +115,28 @@ const DARK: ThemePalette = {
   logViewerBg: "#0d1117",
 };
 
+const BLACK: ThemePalette = {
+  ...DARK,
+  background: "#000000",
+  surfaceContainerLow: "#0c0c0c",
+  surfaceContainer: "#161616",
+  surfaceContainerHigh: "#222222",
+  surfaceRowHover: "#292929",
+  surfaceContainerHighest: "#333333",
+  onSurface: "#f2f2f2",
+  onSurfaceVariant: "#bdbdbd",
+  outlineVariant: hexWithAlpha("#666666", 0.6),
+  splitDivider: hexWithAlpha("#aaaaaa", 0.38),
+  splitDividerOnPrimary: hexWithAlpha("#202020", 0.32),
+  scrollbarThumb: "#484848",
+  scrollbarThumbHover: "#686868",
+  primary: "#dedede",
+  onPrimary: "#202020",
+  accentForeground: "#000000",
+  modalScrim: hexWithAlpha("#000000", 0.8),
+  logViewerBg: "#080808",
+};
+
 const NEUTRAL: ThemePalette = {
   background: "#282f3e",
   surfaceContainer: "#353d4e",
@@ -166,6 +188,56 @@ const NEUTRAL: ThemePalette = {
   dockChipShadow: `0 0 6px ${hexWithAlpha("#000000", 0.24)}, 0 5px 12px -4px ${hexWithAlpha("#000000", 0.42)}`,
   settingsSectionShadow: `0 6px 12px -8px ${hexWithAlpha("#000000", 0.18)}`,
   logViewerBg: "#2e3542",
+};
+
+const GRAPHITE: ThemePalette = {
+  ...NEUTRAL,
+  background: "#1c1c1c",
+  surfaceContainerLow: "#232321",
+  surfaceContainer: "#2b2b29",
+  surfaceContainerHigh: "#363633",
+  surfaceRowHover: "#3b3b38",
+  surfaceContainerHighest: "#464642",
+  onSurface: "#f3f2ed",
+  onSurfaceVariant: "#c6c5bf",
+  outlineVariant: hexWithAlpha("#797873", 0.6),
+  splitDivider: hexWithAlpha("#b5b4af", 0.4),
+  splitDividerOnPrimary: hexWithAlpha("#282826", 0.32),
+  scrollbarThumb: "#595954",
+  scrollbarThumbHover: "#797973",
+  primary: "#e3e2de",
+  onPrimary: "#282826",
+  accent: "#c5c8cc",
+  accentForeground: "#1c1c1c",
+  vaultStatusClosed: "#c5c8cc",
+  editorGutterMuted: "#a6a59f",
+  modalScrim: hexWithAlpha("#10100f", 0.78),
+  logViewerBg: "#171715",
+};
+
+const WINE: ThemePalette = {
+  ...NEUTRAL,
+  background: "#1d1016",
+  surfaceContainerLow: "#27151e",
+  surfaceContainer: "#321c27",
+  surfaceContainerHigh: "#422534",
+  surfaceRowHover: "#4a2939",
+  surfaceContainerHighest: "#553143",
+  onSurface: "#fce8ef",
+  onSurfaceVariant: "#dcbfc9",
+  outlineVariant: hexWithAlpha("#995e76", 0.62),
+  splitDivider: hexWithAlpha("#d99ab2", 0.4),
+  splitDividerOnPrimary: hexWithAlpha("#421729", 0.32),
+  scrollbarThumb: "#714057",
+  scrollbarThumbHover: "#99607a",
+  primary: "#f7c3d5",
+  onPrimary: "#421729",
+  accent: "#ff85a4",
+  accentForeground: "#300d1b",
+  vaultStatusClosed: "#ff85a4",
+  editorGutterMuted: "#b58d9d",
+  modalScrim: hexWithAlpha("#140910", 0.8),
+  logViewerBg: "#170c12",
 };
 
 const LIGHT: ThemePalette = {
@@ -221,9 +293,94 @@ const LIGHT: ThemePalette = {
   logViewerBg: "#d0d8e4",
 };
 
+function tintedDark(background: string, tint: string, accent: string): ThemePalette {
+  const shade = (ratio: number) => mixHex(background, tint, ratio);
+  return {
+    ...NEUTRAL,
+    background,
+    surfaceContainerLow: shade(0.04),
+    surfaceContainer: shade(0.085),
+    surfaceContainerHigh: shade(0.14),
+    surfaceRowHover: shade(0.17),
+    surfaceContainerHighest: shade(0.22),
+    onSurface: mixHex("#ffffff", tint, 0.25),
+    onSurfaceVariant: shade(0.84),
+    outlineVariant: hexWithAlpha(shade(0.48), 0.65),
+    splitDivider: hexWithAlpha(tint, 0.36),
+    splitDividerOnPrimary: hexWithAlpha(background, 0.36),
+    scrollbarThumb: shade(0.32),
+    scrollbarThumbHover: shade(0.46),
+    primary: tint,
+    onPrimary: background,
+    accent,
+    accentForeground: background,
+    vaultStatusClosed: accent,
+    editorGutterMuted: shade(0.69),
+    modalScrim: hexWithAlpha(background, 0.8),
+    logViewerBg: mixHex(background, "#000000", 0.24),
+  };
+}
+
+function tintedLight(background: string, ink: string, accent: string): ThemePalette {
+  const shade = (ratio: number) => mixHex(background, ink, ratio);
+  return {
+    ...LIGHT,
+    background,
+    surfaceContainerLow: mixHex(background, "#ffffff", 0.25),
+    surfaceContainer: mixHex(background, "#ffffff", 0.6),
+    surfaceContainerHigh: mixHex(background, "#ffffff", 0.35),
+    surfaceRowHover: shade(0.04),
+    surfaceContainerHighest: shade(0.1),
+    onSurface: ink,
+    onSurfaceVariant: shade(0.75),
+    outlineVariant: hexWithAlpha(shade(0.35), 0.6),
+    splitDivider: hexWithAlpha(ink, 0.25),
+    scrollbarThumb: shade(0.25),
+    scrollbarThumbHover: shade(0.4),
+    primary: ink,
+    onPrimary: "#ffffff",
+    accent,
+    vaultStatusClosed: accent,
+    editorGutterMuted: shade(0.63),
+    modalScrim: hexWithAlpha(ink, 0.32),
+    logViewerBg: shade(0.06),
+  };
+}
+
+export function isLightTheme(theme: UiTheme): boolean {
+  return theme === "light" || theme === "sand" || theme === "ice";
+}
+
+export function themeSwatches(theme: UiTheme): string[] {
+  const colors = colorsForTheme(theme);
+  return [colors.background, colors.surfaceContainer, colors.accent];
+}
+
 export const THEME_PALETTES: Record<UiTheme, ThemePalette> = {
   dark: DARK,
+  black: BLACK,
+  graphite: GRAPHITE,
+  wine: WINE,
   neutral: NEUTRAL,
+  amethyst: tintedDark("#191322", "#dbc6ff", "#bd98ff"),
+  coffee: tintedDark("#201713", "#f5d1b6", "#eba969"),
+  petrol: tintedDark("#0d1c21", "#b3e2e8", "#53d6ce"),
+  sand: tintedLight("#f2ebdf", "#3c3025", "#85512c"),
+  slate: tintedDark("#20252b", "#c7d7e6", "#95bce3"),
+  amber: tintedDark("#1c180f", "#f5dfae", "#f6bd48"),
+  ice: {
+    ...tintedLight("#d6f6ff", "#08334c", "#005c91"),
+    surfaceContainerLow: "#e9faff",
+    surfaceContainer: "#ffffff",
+    surfaceContainerHigh: "#f4fcff",
+    surfaceRowHover: "#def6ff",
+    surfaceContainerHighest: "#bfeafa",
+    outlineVariant: hexWithAlpha("#529cb9", 0.6),
+    scrollbarThumb: "#78bdd6",
+    scrollbarThumbHover: "#4292b3",
+    primary: "#06466e",
+    logViewerBg: "#e4f8ff",
+  },
   light: LIGHT,
 };
 

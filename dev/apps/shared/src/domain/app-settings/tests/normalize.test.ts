@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_UI_THEME,
+  UI_THEMES,
   VAULT_LIST_SEARCH_MAX_LENGTH,
   createDefaultAppSettings,
   normalizeAppSettings,
@@ -16,6 +18,18 @@ describe("normalizeVaultListSearch", () => {
 });
 
 describe("normalizeAppSettings", () => {
+  it.each(UI_THEMES)("preserves the %s theme", (theme) => {
+    const settings = createDefaultAppSettings();
+    settings.ui.theme = theme;
+    expect(normalizeAppSettings(settings).ui.theme).toBe(theme);
+  });
+
+  it("uses the default for an unknown theme", () => {
+    const settings = createDefaultAppSettings();
+    Object.assign(settings.ui, { theme: "unknown" });
+    expect(normalizeAppSettings(settings).ui.theme).toBe(DEFAULT_UI_THEME);
+  });
+
   it("reads the lists of every device and fills what the wire leaves out", () => {
     const id = "a".repeat(32);
     const wire = {

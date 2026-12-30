@@ -9,13 +9,27 @@ import {
 } from "../folder-lists";
 
 export type LocaleId = "en" | "pt-BR" | "es";
-export type UiTheme = "dark" | "neutral" | "light";
+export const MAIN_THEMES = ["dark", "black", "graphite", "light"] as const;
+export const OTHER_THEMES = [
+  "neutral",
+  "wine",
+  "amethyst",
+  "coffee",
+  "petrol",
+  "sand",
+  "slate",
+  "amber",
+  "ice",
+] as const;
+export const UI_THEMES = [...MAIN_THEMES, ...OTHER_THEMES] as const;
+export type UiTheme = (typeof UI_THEMES)[number];
 export const DEFAULT_UI_THEME: UiTheme = "dark";
 /** Same four values as `LOG_LEVEL_PRESETS` / Rust `LogLevel` filter. */
 export type LogLevel = "error" | "warn" | "info" | "debug";
 
 export const APP_SETTINGS_SECTIONS = [
   "language",
+  "themes",
   "general",
   "passwords",
   "unlocked_folders",

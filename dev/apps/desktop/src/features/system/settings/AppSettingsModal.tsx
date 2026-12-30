@@ -38,6 +38,7 @@ import {
 import {
   AppSettingsBackupsSection,
   AppSettingsGeneralSection,
+  AppSettingsThemesSection,
   AppSettingsGroupsPrefsSection,
   AppSettingsHiddenVaultsSection,
   AppSettingsLanguageSection,
@@ -528,6 +529,10 @@ function renderAppSettingsSection(
           config={draft.ui}
           onChange={(patch) => patchDraft("ui", patch)}
         />
+      );
+    case "themes":
+      return (
+        <AppSettingsThemesSection config={draft.ui} onChange={(patch) => patchDraft("ui", patch)} />
       );
     case "general":
       return (

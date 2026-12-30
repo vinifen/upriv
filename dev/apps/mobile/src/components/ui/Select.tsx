@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   InteractionManager,
   Pressable,
@@ -24,6 +33,7 @@ export type SelectOptionTone = "default" | "muted" | "danger";
 export interface SelectOption<T extends string | number> {
   value: T;
   label: string;
+  icon?: ReactNode;
   tone?: SelectOptionTone;
 }
 
@@ -106,10 +116,11 @@ export function Select<T extends string | number>({
   const optionWidths = useRef(new Map<string, number>());
   openRef.current = open;
 
-  const selected = useMemo(
-    () => options.find((option) => option.value === value)?.label ?? String(value),
+  const selectedOption = useMemo(
+    () => options.find((option) => option.value === value),
     [options, value],
   );
+  const selected = selectedOption?.label ?? String(value);
   const compact = size === "sm";
   const hover = hexWithAlpha(colors.onSurface, 0.08);
   const name = accessibilityLabel ?? title ?? label ?? selected;
@@ -463,6 +474,7 @@ export function Select<T extends string | number>({
             },
           ]}
         >
+          {selectedOption?.icon}
           <Text
             style={[
               compact ? typography.caption : typography.body,
@@ -503,6 +515,7 @@ function SelectOptionRow<T extends string | number>({
       onPress={onPress}
       style={({ pressed }) => [styles.option, { backgroundColor: pressed ? hover : fill }]}
     >
+      {option.icon}
       <Text
         style={[
           typography.body,

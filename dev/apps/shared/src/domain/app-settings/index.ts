@@ -7,7 +7,14 @@ export type {
   PasswordSettingsConfig,
   UiTheme,
 } from "./types";
-export { APP_SETTINGS_SECTIONS, DEFAULT_UI_THEME, appSettingsEqual } from "./types";
+export {
+  APP_SETTINGS_SECTIONS,
+  DEFAULT_UI_THEME,
+  MAIN_THEMES,
+  OTHER_THEMES,
+  UI_THEMES,
+  appSettingsEqual,
+} from "./types";
 export { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 export {
   DEFAULT_PASSWORD_CLIPBOARD_CLEAR_SECONDS,

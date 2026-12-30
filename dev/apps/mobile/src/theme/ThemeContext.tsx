@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { DEFAULT_UI_THEME, type UiTheme } from "@upriv/shared";
+import { DEFAULT_UI_THEME, isLightTheme, type UiTheme } from "@upriv/shared";
 import { useAppSettingsContext } from "@/features/system/settings/AppSettingsContext";
 import { colorsForTheme, typographyForColors, type ThemeColors } from "./tokens";
 
@@ -19,7 +19,7 @@ function themeContextValue(theme: UiTheme): ThemeContextValue {
     theme,
     colors,
     typography: typographyForColors(colors),
-    statusBarStyle: theme === "light" ? "dark-content" : "light-content",
+    statusBarStyle: isLightTheme(theme) ? "dark-content" : "light-content",
   };
 }
 

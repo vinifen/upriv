@@ -11,6 +11,7 @@ import {
   hexWithAlpha,
   mixHex,
   colorsForTheme,
+  isLightTheme,
   type ThemePalette,
   type UiTheme,
 } from "@upriv/shared";
@@ -114,7 +115,7 @@ function cssBoxShadowToRn(css: string) {
  * opacity is bumped vs shared `settingsSectionShadow` so cards read clearer on phone.
  */
 export function settingsSectionBoxShadow(theme: UiTheme): string {
-  if (theme === "light") {
+  if (isLightTheme(theme)) {
     return `0 6px 12px -8px ${hexWithAlpha("#243048", 0.18)}`;
   }
   if (theme === "neutral") {
