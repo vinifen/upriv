@@ -56,7 +56,7 @@ interface DataFolderModalProps {
 }
 
 /**
- * The data folder list on a phone (⋯ menu → Data folder): this device's
+ * The data folder list on a phone (gear menu → Data folder): this device's
  * picked folders and Default (Documents/Upriv) in their order, with the one
  * in use. Apply saves the list and opens the one that wears the accent
  * border, in one apply. The ⋯ menu of each choice that holds a data

@@ -25,7 +25,7 @@ interface VaultGroupsModalProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-/** Create groups — opened from the list header ⋯ menu. */
+/** Create groups — opened from the list header's gear menu. */
 export function VaultGroupsModal({
   open,
   onClose,

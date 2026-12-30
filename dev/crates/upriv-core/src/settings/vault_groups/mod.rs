@@ -820,18 +820,20 @@ mod tests {
         let before = std::fs::read(&clean).unwrap();
         let notes = root.vault_settings_path("notes").unwrap();
         let groups = vault_groups_path(&root);
-        let settings = root.root().join(".upriv/app_settings.toml");
+        let app_settings = root.root().join(".upriv/app_settings.toml");
         let edited = "format_version = 1\njunk\n[ui]\ntheme = 'dark'\n[devices]\njunk";
-        std::fs::write(&settings, edited).unwrap();
+        std::fs::write(&app_settings, edited).unwrap();
         std::fs::write(&notes, "[vault]\nid = 'notes'\n[deleting]x\njunk").unwrap();
         std::fs::write(&groups, "format_version = 0\ngroups = []\njunk").unwrap();
         crate::settings::clean_folder_settings(&root);
-        for path in [&notes, &settings, &groups] {
+        for path in [&notes, &app_settings, &groups] {
             let text = std::fs::read_to_string(path).unwrap();
             assert!(!text.contains("junk"));
             assert!(text.contains("format_version = 1"));
         }
-        assert!(std::fs::read_to_string(settings).unwrap().contains("dark"));
+        assert!(std::fs::read_to_string(app_settings)
+            .unwrap()
+            .contains("dark"));
         assert!(std::fs::read_to_string(notes)
             .unwrap()
             .contains("[deleting]"));

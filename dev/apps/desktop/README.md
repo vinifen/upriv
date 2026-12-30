@@ -112,19 +112,21 @@ Each feature folder under `features/vaults/*` and `features/app/*` has **one** `
 
 **Current public APIs** (maintain this table when adding exports)
 
-| Module                    | Import path                         | Exports                                                                                                                      |
-| ------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `vaults/list/`            | `@/features/vaults/list`            | `VaultListPage`, `VaultListLifecycleModals`                                                                                  |
-| `vaults/lifecycle/`       | `@/features/vaults/lifecycle`       | `VaultLifecycleLayer`, `useVaultLifecycleActions`, `VaultLifecycleRequest`                                                   |
-| `vaults/settings/`        | `@/features/vaults/settings`        | `VaultSettingsModal`                                                                                                         |
-| `vaults/create/`          | `@/features/vaults/create`          | `CreateVaultModal`                                                                                                           |
-| `vaults/backups/`         | `@/features/vaults/backups`         | `VaultBackupsModal`                                                                                                          |
-| `vaults/file-manager/`    | `@/features/vaults/file-manager`    | `FileManagerProvider`, `useFileManager`, `FileManagerLayer`                                                                  |
-| `app/settings/`           | `@/features/app/settings`           | `AppSettingsModal`, `AppSettingsProvider`, `useAppSettingsContext`, `DataFolderGate`, `DataFolderModal`, bulk-export helpers |
-| `app/data-folder-export/` | `@/features/app/data-folder-export` | `DataFolderExportPanel`, `useDataFolderExportDestination`, `DataFolderExportControls`, `DataFolderExportDestination`         |
-| `app/refresh/`            | `@/features/app/refresh`            | `useAppRefresh`                                                                                                              |
-| `app/logs/`               | `@/features/app/logs`               | `LogsModal`                                                                                                                  |
-| `app/help/`               | `@/features/app/help`               | `HelpModal`                                                                                                                  |
+| Module                    | Import path                         | Exports                                                                                                              |
+| ------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `vaults/list/`            | `@/features/vaults/list`            | `VaultListPage`, `VaultListLifecycleModals`                                                                          |
+| `vaults/lifecycle/`       | `@/features/vaults/lifecycle`       | `VaultLifecycleLayer`, `useVaultLifecycleActions`, `VaultLifecycleRequest`                                           |
+| `vaults/settings/`        | `@/features/vaults/settings`        | `VaultSettingsModal`                                                                                                 |
+| `vaults/create/`          | `@/features/vaults/create`          | `CreateVaultModal`                                                                                                   |
+| `vaults/backups/`         | `@/features/vaults/backups`         | `VaultBackupsModal`                                                                                                  |
+| `vaults/file-manager/`    | `@/features/vaults/file-manager`    | `FileManagerProvider`, `useFileManager`, `FileManagerLayer`                                                          |
+| `app/settings/`           | `@/features/app/settings`           | `AppSettingsModal`, `AppSettingsProvider`, `useAppSettingsContext`, `useOptionalPasswordSettings`                    |
+| `app/data-folder/`        | `@/features/app/data-folder`        | `DataFolderGate`, `DataFolderModal`, `DesktopDataFolderDeleteProvider`                                               |
+| `app/data-folder-export/` | `@/features/app/data-folder-export` | `DataFolderExportPanel`, `useDataFolderExportDestination`, `DataFolderExportControls`, `DataFolderExportDestination` |
+| `app/refresh/`            | `@/features/app/refresh`            | `useAppRefresh`                                                                                                      |
+| `app/logs/`               | `@/features/app/logs`               | `LogsModal`                                                                                                          |
+| `app/help/`               | `@/features/app/help`               | `HelpModal`                                                                                                          |
+| `app/info/`               | `@/features/app/info`               | `AppInfoModal`, `InfoFieldList`                                                                                      |
 
 **When adding code**
 

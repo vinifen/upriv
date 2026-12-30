@@ -95,7 +95,8 @@ pub(super) fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
 }
 
 /// Write the defaults of a missing or quarantined `app_settings.toml`,
-/// seeded from `initial`, with the notice that says so. A file that reads stays as it is, and so does one a newer Upriv wrote.
+/// seeded from `initial`, with the notice that says so. A file that reads stays
+/// as it is, and so does one a newer Upriv wrote.
 pub(crate) fn write_missing_app_settings(
     root: &Path,
     initial: Option<&crate::paths::InitialAppSettings>,
@@ -195,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_settings_toml() {
+    fn roundtrip_app_settings_toml() {
         let dir = tempfile::tempdir().unwrap();
         initialize_data_folder(dir.path()).unwrap();
         let mut settings = AppSettings::default();

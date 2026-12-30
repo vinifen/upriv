@@ -90,7 +90,7 @@ export interface AppSettings {
     vault_list_allow_drag_into_group: boolean;
     /**
      * Minimized file-manager dock expanded (chip tower vs count button).
-     * Toggled from the dock itself — not a App settings checkbox.
+     * Toggled from the dock itself — not an App settings checkbox.
      */
     file_manager_dock_expanded: boolean;
     /**

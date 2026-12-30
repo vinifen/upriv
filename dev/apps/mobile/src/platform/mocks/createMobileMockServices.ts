@@ -214,7 +214,7 @@ const MOCK_LOG_CURRENT = [
 
 const MOCK_LOG_ROTATED = [
   "0001 2026-06-01T09:00:00.000Z INFO  app_started        version=0.1.0-beta",
-  "0002 2026-06-01T09:00:04.000Z INFO  settings_saved     wrote=true",
+  "0002 2026-06-01T09:00:04.000Z INFO  app_settings_saved wrote=true",
 ].join("\n");
 
 const MOCK_LOGS: AppLogFile[] = [

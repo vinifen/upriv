@@ -1629,8 +1629,8 @@ fn log_rotation_failed(vault_id: &str, error: &UprivError) {
     );
 }
 
-/// [`backup_on_close`] with the vault settings as it is now, leaving nothing
-/// out: the backup of a close whose take-out left no blob in `data/`.
+/// [`backup_on_close`] with the vault settings as they are now, leaving
+/// nothing out: the backup of a close whose take-out left no blob in `data/`.
 #[cfg(test)]
 pub(crate) fn close_backup_zip(
     root: &DataFolder,

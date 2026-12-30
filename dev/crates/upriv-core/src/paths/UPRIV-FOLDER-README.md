@@ -14,6 +14,6 @@ This folder contains your vaults, Upriv settings, and local backups.
 
 1. Lock your vaults and quit Upriv.
 2. Move or copy this entire folder, including the hidden `.upriv/` folder.
-3. Open Upriv and choose the new location under **⋯ → Data folder**.
+3. Open Upriv and choose the new location under the **gear menu → Data folder**.
 
 Backups stored elsewhere stay in their original locations.

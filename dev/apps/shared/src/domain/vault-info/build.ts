@@ -368,7 +368,7 @@ export function buildVaultInfoSections(
         : []),
   ];
 
-  /** `read.toml`'s rows, each with its value once the file is read. */
+  /** `vault_settings.toml`'s rows, each with its value once the file is read. */
   const settingsRows: { id: string; label: string; value: (settings: VaultSettings) => string }[] =
     [
       ...(vault.storageMode === "plain_text"

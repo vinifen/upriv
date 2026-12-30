@@ -1052,7 +1052,7 @@
   "modal.app_settings.too_new": "A newer version of Upriv wrote these settings. Upriv uses its defaults and cannot change them until it is updated.",
   "modal.data_folder.title": "Data folder",
   "modal.data_folder.list_too_new": "A newer version of Upriv wrote the list of data folders. Update Upriv to see and change it.",
-  "modal.data_folder.body": "Where Upriv keeps its data folder: .upriv/, with your vaults and app settings, and upriv-backups/ beside it. At each start Upriv opens the first folder of the list that answers. It uses the data folder it finds there or in its Upriv folder, and makes one in an Upriv folder when there is none. Each device keeps its own list, and each data folder its own vaults and preferences.",
+  "modal.data_folder.body": "Where Upriv keeps its data folder: .upriv/, with your vaults and app settings, and upriv-backups/ beside it. At each start Upriv opens the first folder of the list that answers. It uses the data folder it finds there or in its Upriv folder, and makes one in an Upriv folder when there is none. Each device keeps its own list, and each data folder its own vaults and settings.",
   "modal.data_folder.blocked_vault_activity": "Lock every vault that is unlocked, unlocking, locking, or creating, and wait for any export, backup, password change, or unlock effort change, before changing or exporting the data folder. Vaults in recovery can stay as they are.",
   "modal.app_settings.save_confirm": "Save app settings?",
   "modal.app_settings.saved_closed": "App settings saved.",

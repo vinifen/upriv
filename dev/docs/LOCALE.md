@@ -39,6 +39,10 @@ Upriv is a name: no locale translates it, and every text writes it Upriv (capita
 
 **Delete** erases data (`Excluir` or `Apagar`; `Eliminar` or `Borrar`). **Remove** takes something off a list or out of a place, and its files stay (`Remover` or `Tirar`; `Quitar`). No text uses one for the other.
 
+### Settings
+
+**Settings** are `Configurações` and `Configuración`, never `Preferências` or `Ajustes` (a phone's own settings keep the name the phone gives them). Names in every layer: [`naming.md`](../../.agent/rules/naming.md).
+
 ### Plain text
 
 A **plain-text** vault, folder, or export (adjective), **plain text** (noun). `texto puro` in Portuguese and `texto plano` in Spanish, never another word for it.

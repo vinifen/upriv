@@ -138,7 +138,8 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (cancelled || ticket !== generation.current) return;
-        // Hard RPC/I/O: keep in-memory defaults; do not mark ready as initialSettings.
+        // Hard RPC/I/O: keep the defaults in memory, and do not go on as if there were no
+        // data folder yet.
         setSettingsOnDisk(false);
         setSettingsLoadFailed(true);
       });
@@ -299,7 +300,12 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const replaceSettings = useCallback(
     (next: AppSettings, options?: PersistOptions) =>
-      enqueuePersist(() => persistUnlocked(next, options)),
+      enqueuePersist(() => {
+        // The vault list writes `last_opened_vault` (`patchSettings`), maybe in a save queued
+        // before this one: `next` never carries an older one over it.
+        const { last_opened_vault } = settingsRef.current.ui;
+        return persistUnlocked({ ...next, ui: { ...next.ui, last_opened_vault } }, options);
+      }),
     [enqueuePersist, persistUnlocked],
   );
 

@@ -139,7 +139,7 @@ pub fn session_logger() -> Option<Arc<Logger>> {
 /// Strict logs dir for list/get/delete.
 ///
 /// - Valid root → `Ok(Some(logs_dir))`
-/// - True bootstrap (never ready this process, no root) → `Ok(None)` (empty list)
+/// - No data folder yet (never ready this process, no root) → `Ok(None)` (empty list)
 /// - Mid-session missing, or a `.upriv` that is no folder → typed `Err` (fail loud)
 fn require_session_logs_dir() -> CoreResult<Option<PathBuf>> {
     match chosen_data_folder() {
@@ -252,7 +252,7 @@ pub fn log_data_folder_entered(source: &str) {
 
 /// List log files for the active data folder.
 ///
-/// Empty only when the root is valid but has no files, or true pre-ready bootstrap.
+/// Empty only when the root is valid but has no files, or no data folder was ready yet.
 /// Mid-session missing/corrupt root → [`crate::error::UprivError`] A/B (not `Ok([])`).
 ///
 /// Read-only: does **not** open/create a writer or emit `app_started`.
@@ -301,7 +301,7 @@ mod tests {
     use crate::paths::{initialize_data_folder, ENV_LOCK};
 
     #[test]
-    fn list_bootstrap_without_ready_is_empty() {
+    fn list_before_a_data_folder_is_ready_is_empty() {
         let _guard = ENV_LOCK.lock().unwrap();
         reset_data_folder_ready();
         clear_logging_session();

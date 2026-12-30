@@ -121,7 +121,7 @@ Where vault data lives (`UPRIV_DISTRIBUTION`) — **portable is only a desktop p
 | **macOS**   | DMG → Application Support (`installed` always; never portable-beside-`.app`) | **No**                                           | Mac only (experimental / unsigned scaffold) |
 | **Android** | Storage-access grant, Documents/Upriv by default                             | **No** — no “USB beside APK” model; not Electron | Android SDK + NDK (`npm run build:ffi` in `apps/mobile`) |
 
-Adding folders to the data folder list (⋯ → Data folder) works with either packaging; it is not the same as portable packaging. The list is per device, so a portable copy on a USB drive opens the folder beside it on a machine it has not seen.
+Adding folders to the data folder list (gear menu → Data folder) works with either packaging; it is not the same as portable packaging. The list is per device, so a portable copy on a USB drive opens the folder beside it on a machine it has not seen.
 
 ## Linux packaging
 

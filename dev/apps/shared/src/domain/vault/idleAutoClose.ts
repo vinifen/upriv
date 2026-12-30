@@ -90,7 +90,7 @@ export function idleWarningText(
     .join(" ");
 }
 
-/** Idle outside 1..=1440 minutes is clamped so a bad settings cannot lock immediately. */
+/** Idle outside 1..=1440 minutes is clamped so a bad value cannot lock immediately. */
 export function idleLimitMs(idleMinutes: number): number | null {
   if (!finite(idleMinutes)) return null;
   const minutes = Math.min(

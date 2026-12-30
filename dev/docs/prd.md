@@ -518,7 +518,7 @@ Opened by **`action.settings`** on vault row.
 | RF-UI-13 | **Reorder vault list:** drag-and-drop rows (press/hold + drag); persist new positions to `[vault] order` in each affected `vault_settings.toml` | P1 |
 | RF-UI-14 | Vault settings modal exposes **`order`** field under `[vault]` (alternative to drag-and-drop) | P1 |
 | RF-UI-15 | Vault settings: **Save** only when dirty (with confirm); close/backdrop/Esc with unsaved edits → confirm **discard all and close**; field visibility per SDD §3.2.3a | P1 |
-| RF-UI-16 | Minimized file-manager dock: expand/collapse toggle persists `[ui] file_manager_dock_expanded` on each open/close of the dock list; **not** a App settings field (SDD §3.1) | P1 |
+| RF-UI-16 | Minimized file-manager dock: expand/collapse toggle persists `[ui] file_manager_dock_expanded` on each open/close of the dock list; **not** an App settings field (SDD §3.1) | P1 |
 | RF-UI-17 | **Storage mode warnings:** `warning.encrypted_ram` / `warning.plain_text` | P0 |
 | RF-UI-18 | **File manager — Save in the menus:** Save on a file with unsaved changes (explorer menu, tab menu, the phone's row menu); Save all ({count}) on a folder, a group, and the tab menu while 2 or more tabs are unsaved; each runs the same save as Ctrl+S | P1 |
 | RF-UI-19 | **File manager — group selection:** several explorer rows selected at once, as in VS Code on desktop (Ctrl/⌘, Shift, arrows, Ctrl/⌘+A, Esc, Delete) and through a selection mode with checkboxes on the phone; a group's menu (Save all, Send to folder / Remove from folder, Copy paths, Delete) and a group's drag act on its top-most items in one call and one seal; the group lives in RAM only (SDD §9.5) | P1 |

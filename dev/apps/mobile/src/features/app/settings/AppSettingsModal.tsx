@@ -86,7 +86,7 @@ type PendingAppSave = {
 
 /**
  * App settings — draft + Save parity with desktop `AppSettingsModal`.
- * Creating groups lives in `VaultGroupsModal` (⋯ menu). Data folder stays in its own modal.
+ * Creating groups lives in `VaultGroupsModal` (gear menu). Data folder stays in its own modal.
  */
 export function AppSettingsModal({
   open,
@@ -330,10 +330,7 @@ export function AppSettingsModal({
     if (commitSaveLock.current) return;
     const generation = ++saveBusyGen.current;
     commitSaveLock.current = true;
-    const next = draft ?? settings;
-    // The vault list writes `last_opened_vault`: the save keeps the live value.
-    const { last_opened_vault } = settings.ui;
-    const normalized = normalizeAppSettings({ ...next, ui: { ...next.ui, last_opened_vault } });
+    const normalized = normalizeAppSettings(draft ?? settings);
     // This device's unlocked folders keep their rows while a vault is open (`no_open_session`).
     const lists = appListChanges(listBase, normalized, hereId, { unlockedHere: hasOpenVault });
     const showHidden = draftShowHiddenVaultsSession;
