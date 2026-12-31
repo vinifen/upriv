@@ -4,7 +4,7 @@
 **Repo:** monorepo; the implementation lives in `dev/`.  
 **Status:** 0.1.0 beta (the exact number is in [`VERSION`](../VERSION)) — Electron desktop + Expo mobile; data folder / settings / **vault list + create + open/close**, **in-app file manager**, **per-device folder lists** (data folder, unlocked folders, backup folders), **Linux FUSE**, **Windows WinFsp** (Windows packages carry the official installer and ask when encrypted vaults' unlocked folders are turned on, or when an encrypted vault's attach finds the driver missing; declining leaves the switch unchanged, or the vault in the in-app file manager. Both Linux packages offer **Install FUSE** at those same moments. Only the button requests the distro `fuse3` package, which the `.deb` neither requires nor recommends. A missing driver leaves the shared On switch unchanged. `upriv-daemon` does not link `libfuse`; the AppImage starts without system `libfuse2`), **zip/7z export**, **import**, and **backups** talk to `upriv-core` (`store/` wrap + index + chunks, `format_version` 1 only). A missing WinFsp DLL or a missing `fuse3` fails only the unlocked folder; the in-app file manager still works. The storage mode is sealed in the vault's index and changes only on the Storage screen with the password (`vault_change_storage`); `vault_settings.toml` holds a copy, and a copy that differs opens the vault encrypted. Password change and Unlock effort change are jobs on a closed vault (`vault_change_password`, `vault_change_kdf`): a password change makes a new key and rewrites every file with it, batch by batch, behind an optional start backup (**Back up first**), with Finish for one a crash left unfinished (`vault_change_password_finish`); an Unlock effort change keeps the keys and updates every blob's key copy. Every blob carries a key copy of its header block, so the rebuild brings back a lost header as well as a lost index. Delete vault and the delete of backups are jobs in one delete queue, each in one of three modes (Overwrite the keys, the default; Don't overwrite; Overwrite everything), with Delete now while one overwrites. Portable `.7z` export/import pack and unpack logical files **in RAM** (both fail closed if RAM is insufficient; an import decodes its blocks on as many workers as RAM holds, down to one); zip of `store/` is always available.
 
-**Greenfield.** `dev/` is the first product, not a successor. Nothing older shipped. One store format (`format_version` 1). One backup file (`<stamp>-<id>.zip`, or `<name>.zip` once named, holding `<id>/` and `.upriv-meta/upriv-backup.json`). Do not add a reader, migrator, or second path for any other layout — implement the current path only, with no compatibility shim beside it. [SECURITY-CRYPTO.md](SECURITY-CRYPTO.md) states that rule and **wins** over PRD/SDD for rest layout, backups, and storage modes. Code, comments, tests, and docs describe only the current behavior, and a change deletes what it leaves unused: [`rules/greenfield.md`](rules/greenfield.md). One word for each thing, in every layer: [`rules/naming.md`](rules/naming.md).
+**Greenfield.** `dev/` is the first product, not a successor. Nothing older shipped. One store format (`format_version` 1). One backup file (`<stamp>-<id>.zip`, or `<name>.zip` once named, holding `<id>/` and `.upriv-meta/upriv-backup.json`). Do not add a reader, migrator, or second path for any other layout — implement the current path only, with no compatibility shim beside it. [SECURITY-CRYPTO.md](SECURITY-CRYPTO.md) states that rule and **wins** over PRD/SDD for rest layout, backups, and storage modes. Code, comments, tests, and docs describe only the current behavior, and a change deletes what it leaves unused: [`AGENTS.md`](../AGENTS.md#greenfield--the-code-only-knows-the-current-behavior). One word for each thing, in every layer: [`rules/naming.md`](rules/naming.md).
 
 ---
 
@@ -107,7 +107,7 @@ Rule: *I/O that assumed X valid → if X is gone/corrupt, typed Err of X’s lay
 
 ## Local scratch workspace: `temp/` (gitignored, never pushed)
 
-`temp/` (listed in `.gitignore` at repo root and `dev/.gitignore`) is the **local-only scratch area** — it is **never committed or pushed to GitHub** and is **not** part of any build, test, or CI pipeline. Full always-on rule: [`rules/temp-workspace.md`](rules/temp-workspace.md).
+`temp/` (listed in `.gitignore` at repo root and `dev/.gitignore`) is the **local-only scratch area** — it is **never committed or pushed to GitHub** and is **not** part of any build, test, or CI pipeline. Full always-on rule: [`AGENTS.md`](../AGENTS.md#local-temp-workspace--never-link-into-tracked-code).
 
 **What belongs in `temp/`:**
 - Security audits, code reviews, findings lists, and triage notes.
@@ -218,8 +218,8 @@ When temp and canonical docs conflict, **`dev/docs/` wins**. When porting an ide
 
 ```text
 upriv/
-├── AGENTS.md               # Root agent entry point (Antigravity / generic) → points to .agent/
-├── .agent/                 # This file — AI project context (single source of truth)
+├── AGENTS.md               # The rules for every task, read by every agent
+├── .agent/                 # This file, the rules by area, Git, and security — everything else agents read
 ├── docs/gitflow/           # GitFlow spec — see also CONTRIBUTING.md / SECURITY.md at repo root
 ├── temp/                   # Local scratch workspace (gitignored, never pushed) — reviews, scripts, snapshots
 ├── VERSION                 # Product SemVer (sync into dev/ manifests)

@@ -1,6 +1,0 @@
----
-description: Ship-blocking invariant — an encrypted vault must never spill decrypted vault files to disk; do not port temp/ tempfile staging.
-alwaysApply: true
----
-
-Canonical rule: @.agent/rules/no-plaintext-on-disk.md — edit there, not here.

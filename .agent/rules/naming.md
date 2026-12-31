@@ -35,7 +35,7 @@ A screen about the app lives in `features/app/`, one about a vault in `features/
 
 1. **Settings is the only word for settings.** No "config", "prefs", or "preferences" in a name, a text, or a comment.
 2. **A tool keeps its own words:** `tsconfig.json`, `vite.config.mjs`, `.cargo/config.toml`, `git config`, Electron's `webPreferences`, Gradle's `signingConfigs`, UniFFI's `Config`.
-3. **A name goes everywhere at once:** the file, the module, the type, the RPC, the error, the i18n key, and the docs ([`greenfield.md`](greenfield.md) rule 4).
+3. **A name goes everywhere at once:** the file, the module, the type, the RPC, the error, the i18n key, and the docs ([Greenfield](../../AGENTS.md#greenfield--the-code-only-knows-the-current-behavior) rule 4).
 4. **Files.** What Upriv keeps inside `.upriv/` is written with underscores (`vault_groups.toml`). What it leaves outside starts with `.upriv-` and takes hyphens (`.upriv-data-folders.toml`).
 5. **A new setting** goes under the section of what it changes, and what the vault list keeps goes under `[ui]`.
 

@@ -1,6 +1,0 @@
----
-description: Git authorship and when to commit/PR. Details in .agent/GIT.md.
-alwaysApply: true
----
-
-Canonical rule: @.agent/rules/git-workflow.md — edit there, not here.
