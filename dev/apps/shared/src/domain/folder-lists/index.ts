@@ -132,6 +132,7 @@ export {
 export type { ListTranslate } from "./labels";
 export { FOLDER_PATH_CHECK_DELAY_MS } from "./types";
 export {
+  awayHintKey,
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   folderStatusLine,

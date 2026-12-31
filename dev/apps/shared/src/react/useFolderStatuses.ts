@@ -12,14 +12,14 @@ const FAILED = Symbol("failed");
  * (`FOLDER_PATH_CHECK_DELAY_MS`), and reads `null` (checking) from the first
  * key until its answer. A path that leaves the list forgets its answer, so
  * typed again it is checked again. A path whose check could not run is left
- * out of the map: it has no status until `retry`, which checks every path
- * again.
+ * out of the map: it has no status until `checkAgain`, which checks one path
+ * again, or every path when it takes none.
  */
 export function useFolderStatuses<S>(
   paths: readonly string[],
   check: (path: string) => Promise<S>,
   enabled = true,
-): { statuses: ReadonlyMap<string, S | null>; retry: () => void } {
+): { statuses: ReadonlyMap<string, S | null>; checkAgain: (path?: string) => void } {
   const [answers, setAnswers] = useState<ReadonlyMap<string, S | typeof FAILED>>(new Map());
   const [round, setRound] = useState(0);
   const checkRef = useRef(check);
@@ -60,9 +60,15 @@ export function useFolderStatuses<S>(
     }, FOLDER_PATH_CHECK_DELAY_MS);
   }, [enabled, wanted, round]);
 
-  const retry = useCallback(() => {
-    asks.current.clear();
-    setAnswers(new Map());
+  const checkAgain = useCallback((path?: string) => {
+    const one = path?.trim();
+    if (one === undefined) asks.current.clear();
+    else asks.current.delete(one);
+    setAnswers((previous) => {
+      const kept = new Map(one === undefined ? [] : previous);
+      if (one !== undefined) kept.delete(one);
+      return kept;
+    });
     setRound((value) => value + 1);
   }, []);
 
@@ -75,5 +81,5 @@ export function useFolderStatuses<S>(
     return shown;
   }, [answers, wanted]);
 
-  return { statuses, retry };
+  return { statuses, checkAgain };
 }

@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from "react";
 import {
   addOptional,
   addRow,
+  awayHintKey,
   displayChoices,
   groupHere,
   hasOtherDevices,
@@ -20,10 +21,12 @@ import {
   type DeviceGroups,
   type FolderListPolicy,
   type FolderRow,
+  type FolderState,
   type HereDevice,
   type LandsAt,
   type RowProblem,
 } from "../domain";
+import type { I18nKey } from "../i18n/catalog";
 
 export interface UseFolderListEditorOptions<F extends string> {
   policy: FolderListPolicy<F>;
@@ -39,6 +42,10 @@ export interface UseFolderListEditorOptions<F extends string> {
   landsAt?: LandsAt;
   /** Nothing in this device's group changes now. */
   locked: boolean;
+  /** No row can leave the list: a newer Upriv wrote it. */
+  readOnly: boolean;
+  /** What a row's folder can do now; `null` while that is not known, or not to be said. */
+  rowState?: (row: FolderRow) => FolderState | null;
   /** An open vault keeps the row in the list, with its path, until it closes. */
   rowInUse?: (row: FolderRow) => boolean;
   /** Why a row cannot be edited, moved, or removed now; `null` when it can. */
@@ -80,6 +87,12 @@ export interface FolderListCard<F extends string> {
   newFolder: boolean;
   held: boolean;
   blocked: string | null;
+  /**
+   * A saved row whose folder does not answer: its card offers to check it
+   * again, with what else the person can do. `hint` is `null` for a row that
+   * cannot leave the list. `null` for every other choice.
+   */
+  away: { hint: I18nKey | null } | null;
   /** Use always may put it first. */
   canLead: boolean;
   canSelect: boolean;
@@ -104,6 +117,8 @@ export function useFolderListEditor<F extends string>({
   fixedFolders = [],
   landsAt,
   locked,
+  readOnly,
+  rowState,
   rowInUse,
   rowEditBlocked,
   choiceDisabled,
@@ -140,6 +155,14 @@ export function useFolderListEditor<F extends string>({
       const place = removed ? null : order.indexOf(choice) + 1;
       const edited = row !== null && rowUnsaved(savedHere, row);
       const blocked = row ? (rowEditBlocked?.(row) ?? null) : null;
+      const problem = row && !removed ? (problems.get(row.number) ?? null) : null;
+      const newFolder =
+        row !== null &&
+        row.path.trim() !== savedHere?.rows.find((old) => old.number === row.number)?.path.trim();
+      const held = row !== null && (rowInUse?.(row) ?? false);
+      const settled = row !== null && !removed && !newFolder && !problem && blocked === null;
+      const state = settled ? (rowState?.(row) ?? null) : null;
+      const hint = state && awayHintKey(state);
       return {
         choice,
         row,
@@ -147,13 +170,12 @@ export function useFolderListEditor<F extends string>({
         place,
         first: place === 1,
         last: place === order.length,
-        problem: row && !removed ? (problems.get(row.number) ?? null) : null,
+        problem,
         unsaved: place !== null && (edited || savedOrder[place - 1] !== choice),
-        newFolder:
-          row !== null &&
-          row.path.trim() !== savedHere?.rows.find((old) => old.number === row.number)?.path.trim(),
-        held: row !== null && (rowInUse?.(row) ?? false),
+        newFolder,
+        held,
         blocked,
+        away: hint && { hint: held || readOnly ? null : hint },
         canSelect: sameChoices && !removed && !edited,
         canLead: !locked && blocked === null && !(choiceDisabled?.(choice) ?? false),
       };

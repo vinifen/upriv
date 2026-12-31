@@ -487,12 +487,13 @@ export function DataFolderListSection({
       />
     ) : null;
   // What the first folder still needs, inside its card under the status that
-  // names the problem (desktop parity): Retry for a folder whose check
+  // names the problem (desktop parity): Check again for a folder whose check
   // failed. A path the rules refuse says why on its row, and checking it
   // again changes nothing. Setup deletes before it opens one, so only Apply
   // waits for a folder marked for deletion.
   const opensStaged = primaryAction === "apply" && opensStagedDelete(list, stagedDeletes);
-  const retryable = gate.problem !== undefined && gate.problem !== "folder_list.status.refused";
+  const firstCheckAgain =
+    !opensStaged && gate.problem !== undefined && gate.problem !== "folder_list.status.refused";
   const firstFooter = opensStaged ? (
     <Text
       accessibilityRole="alert"
@@ -500,15 +501,6 @@ export function DataFolderListSection({
     >
       {t("modal.data_folder.staged_first")}
     </Text>
-  ) : retryable ? (
-    <Button
-      label={t("action.retry")}
-      variant="secondary"
-      size="sm"
-      disabled={disabled}
-      onPress={list.retryStatuses}
-      style={styles.retry}
-    />
   ) : null;
 
   return (
@@ -545,11 +537,12 @@ export function DataFolderListSection({
         renderChoicePanel={renderChoicePanel}
         onRowPanelOpen={() => setOpenPanel(null)}
         renderStatus={(path, row) =>
-          isDeletingChoice(row.number) || queuedFor(row.number) !== null ? null : (
-            <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
-          )
+          rowInUse(row) ? null : <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
         }
+        rowState={(row) => (rowInUse(row) ? null : (list.rowStatus(row.path)?.state ?? null))}
+        onCheckAgain={list.checkAgain}
         firstAttention={gate.attention || opensStaged}
+        firstCheckAgain={firstCheckAgain}
         firstFooter={firstFooter}
         canSelectSession={canSelectSession}
         onSession={
@@ -599,7 +592,6 @@ export function DataFolderListSection({
 const styles = StyleSheet.create({
   wrap: { gap: spacing.md },
   problem: { gap: spacing.sm },
-  retry: { alignSelf: "flex-start" },
   footerBlock: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: spacing.md,

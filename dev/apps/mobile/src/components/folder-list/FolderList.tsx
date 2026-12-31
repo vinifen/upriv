@@ -7,6 +7,7 @@ import {
   type DeviceGroups,
   type FolderListPolicy,
   type FolderRow,
+  type FolderState,
   type HereDevice,
 } from "@upriv/shared";
 import {
@@ -18,11 +19,11 @@ import {
 } from "@upriv/shared/react";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import { ConfirmFolder } from "./ConfirmFolder";
+import { ConfirmFolder, useGrantMissing } from "./ConfirmFolder";
 import { DeviceHeading } from "./DeviceName";
 import { FolderGrip, GRIP_ROOM, GripRoom, useRowDrag } from "./FolderGrip";
 import { OtherDevices } from "./OtherDevices";
@@ -69,11 +70,17 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** A row's status line, by its path and row. */
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
+  /** What a row's folder can do now; `null` while that is not known, or not to be said. */
+  rowState?: (row: FolderRow) => FolderState | null;
+  /** Check a row's folder again, or every folder when it takes none. */
+  onCheckAgain?: (path?: string) => void;
   /** The first choice misses a step the caller checks (a data folder that does not answer). */
   firstAttention?: boolean;
+  /** The first choice's problem may be gone by now, so its card offers Check again too. */
+  firstCheckAgain?: boolean;
   /**
-   * The step the first choice still needs, inside its card under its status
-   * (a Retry), so the card that wears attention holds what clears it.
+   * The step the first choice still needs, inside its card under its status,
+   * so the card that wears attention holds what clears it.
    */
   firstFooter?: ReactNode;
   /** The saved choice Upriv uses now: it wears a badge. */
@@ -172,6 +179,8 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     saved,
     here,
     locked,
+    readOnly: lockedHint !== null,
+    rowState: props.rowState,
     rowInUse: props.rowInUse,
     rowEditBlocked: props.rowEditBlocked,
     choiceDisabled: props.choiceDisabled,
@@ -437,6 +446,8 @@ function ChoiceCard<F extends string>({
   const position = drag.position(card.place, editor.count, (by) => editor.move(choice, by));
   const inset = { paddingLeft: MARK_ROOM + (editor.count > 1 ? GRIP_ROOM : 0) };
   const { firstFooter, renderChoicePanel, usedBadge = "in_use" } = list;
+  const confirmable = row !== null && !locked && !card.held && card.blocked === null;
+  const [unconfirmed, setConfirmed] = useGrantMissing(confirmable ? row.path : null);
   const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
   const shown = row ? shownPath(row.path) : null;
   const used = list.used === choice && !card.newFolder;
@@ -546,16 +557,28 @@ function ChoiceCard<F extends string>({
         </Pressable>
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </View>
+      {!unconfirmed && (card.away || (card.first && list.firstCheckAgain && !problem)) ? (
+        <CheckAgain
+          inset={inset}
+          hint={card.away?.hint ?? null}
+          disabled={list.disabled === true}
+          onCheck={() => list.onCheckAgain?.(row?.path)}
+        />
+      ) : null}
       {card.first && firstFooter && !problem ? (
-        <View style={[inset, styles.firstFooter]}>{firstFooter}</View>
+        <View style={[inset, styles.under]}>{firstFooter}</View>
       ) : null}
       {footer ? <View style={styles.choiceFooter}>{footer}</View> : null}
-      {row && !locked && !card.held && card.blocked === null ? (
+      {row && unconfirmed ? (
         <ConfirmFolder
           key={row.path}
           path={row.path}
           pick={pick}
-          accept={(path) => editor.setPath(row, path)}
+          accept={(path) => {
+            setConfirmed();
+            if (path === row.path) list.onCheckAgain?.(path);
+            else editor.setPath(row, path);
+          }}
         />
       ) : null}
       {row ? (
@@ -575,6 +598,37 @@ function ChoiceCard<F extends string>({
       {renderChoicePanel ? (
         <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
       ) : null}
+    </View>
+  );
+}
+
+/** A folder that cannot be used now: what the person can do, and a look at it again. */
+function CheckAgain({
+  inset,
+  hint,
+  disabled,
+  onCheck,
+}: {
+  inset: { paddingLeft: number };
+  hint: I18nKey | null;
+  disabled: boolean;
+  onCheck: () => void;
+}) {
+  const { t } = useTranslation();
+  const { colors, typography } = useTheme();
+  return (
+    <View style={[inset, styles.under]}>
+      {hint ? (
+        <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>{t(hint)}</Text>
+      ) : null}
+      <Button
+        label={t("folder_list.action.check_again")}
+        size="sm"
+        variant="secondary"
+        disabled={disabled}
+        onPress={onCheck}
+        style={styles.end}
+      />
     </View>
   );
 }
@@ -631,7 +685,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   dimmed: { opacity: 0.6 },
   unlisted: { gap: spacing.sm },
-  firstFooter: { paddingTop: CARD_PADDING, gap: spacing.sm },
+  under: { paddingTop: CARD_PADDING, gap: spacing.sm },
   choiceFooter: { paddingTop: CARD_PADDING },
   end: { alignSelf: "flex-end" },
 });

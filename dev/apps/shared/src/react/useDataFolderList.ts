@@ -76,8 +76,8 @@ export interface DataFolderListDraft {
   rowStatus: (path: string) => DataFolderStatus | null;
   /** Default's status; `null` while its check runs. */
   defaultStatus: DataFolderStatus | null;
-  /** Check every folder again. */
-  retryStatuses: () => void;
+  /** Check a row's folder again, or every folder when it takes none. */
+  checkAgain: (path?: string) => void;
   /**
    * Reload `view` and remove `rowNumber` from `draft` after another data folder
    * finishes deleting, keeping any other unsaved draft edits intact. Pass `null`
@@ -174,7 +174,7 @@ export function useDataFolderList({
   // `useFolderStatuses` follows the paths themselves, not this array.
   const keys = view ? [DEFAULT_KEY, ...rows.map((row) => row.path)] : [];
   // A check that could not run is a folder that cannot be used now: the gate
-  // holds the action and offers Retry.
+  // holds the action and offers Check again.
   const check = useCallback(
     (key: string) =>
       service
@@ -182,7 +182,7 @@ export function useDataFolderList({
         .catch((): DataFolderStatus => ({ state: "other", content: null, details: null })),
     [service],
   );
-  const { statuses, retry } = useFolderStatuses(keys, check, active && view !== null);
+  const { statuses, checkAgain } = useFolderStatuses(keys, check, active && view !== null);
 
   const inUse = view?.inUse ?? null;
   /** The list holds `choice` as saved: the same row with the same path, or Default. */
@@ -242,7 +242,7 @@ export function useDataFolderList({
       setMoveOnly(false);
       setPicked(null);
       if (rowNumber === null) {
-        retry();
+        checkAgain();
         return;
       }
       const ticket = ++loadTicketRef.current;
@@ -253,14 +253,14 @@ export function useDataFolderList({
           if (hereId) {
             setDraft((current) => removeRow(current, hereId, rowNumber, DATA_FOLDER_LIST));
           }
-          retry();
+          checkAgain();
         },
         () => {
-          if (activeRef.current && loadTicketRef.current === ticket) retry();
+          if (activeRef.current && loadTicketRef.current === ticket) checkAgain();
         },
       );
     },
-    [hereId, retry, service],
+    [checkAgain, hereId, service],
   );
 
   return {
@@ -290,7 +290,7 @@ export function useDataFolderList({
     landsAt,
     rowStatus: (path) => statuses.get(path.trim()) ?? null,
     defaultStatus: statuses.get(DEFAULT_KEY) ?? null,
-    retryStatuses: retry,
+    checkAgain,
     syncAfterRowDeleted,
     gate,
     switching,

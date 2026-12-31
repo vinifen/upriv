@@ -581,6 +581,8 @@ export function VaultSettingsUnlockedFolderSection({
           missing={unchosen ? t("modal.vault_settings.field.unlocked_folder.unchosen") : null}
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
+          rowState={list.rowState}
+          onCheckAgain={list.checkAgain}
           // A vault whose folder is off uses none of them.
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
@@ -882,6 +884,8 @@ export function VaultSettingsBackupSection({
             },
           ]}
           renderStatus={list.renderStatus}
+          rowState={list.rowState}
+          onCheckAgain={list.checkAgain}
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
           sessionFailed={list.sessionFailed}

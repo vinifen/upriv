@@ -8,6 +8,7 @@ import {
   type AppBackupChoice,
   type AppUnlockedChoice,
   type DeviceGroups,
+  type FolderState,
   type HereDevice,
 } from "@upriv/shared";
 import { DeviceNamesProvider } from "@upriv/shared/react";
@@ -64,6 +65,10 @@ const WITH_OTHERS: DeviceGroups<AppBackupChoice> = {
     ],
   },
 };
+
+const CHECK_AGAIN = "folder_list.action.check_again";
+const NO_CHECK = { hint: null, check: null };
+const MISSING = (): FolderState => "missing";
 
 /** The list as a window holds it: every change is the next draft. */
 function Harness({
@@ -570,18 +575,89 @@ describe("FolderList", () => {
     expect(add.compareDocumentPosition(added) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("says what to do about a saved folder that does not answer, with a check of it alone", () => {
+    const states: Record<string, FolderState> = {
+      "/media/first": "missing",
+      "/media/second": "upriv_folder_gone",
+    };
+    const onCheckAgain = vi.fn();
+    const shown = (props: Partial<FolderListProps<AppBackupChoice>> = {}) => {
+      cleanup();
+      render(
+        createElement(Harness, {
+          initial: HERE_ONLY,
+          rowState: (row) => states[row.path] ?? null,
+          onCheckAgain,
+          ...props,
+        }),
+      );
+      return ["First", "Second"].map((name) => ({
+        hint: within(card(name)).queryByText(/^folder_list\.row\./)?.textContent ?? null,
+        check: within(card(name)).queryByRole("button", { name: CHECK_AGAIN }),
+      }));
+    };
+
+    const [first, second] = shown();
+    expect(first?.hint).toBe("folder_list.row.away");
+    expect(second?.hint).toBe("folder_list.row.upriv_folder_gone");
+    if (second?.check) fireEvent.click(second.check);
+    expect(onCheckAgain.mock.calls).toEqual([["/media/second"]]);
+
+    // Rows that cannot leave the list say only that they can be checked.
+    for (const props of [{ lockedHint: "newer" }, { rowInUse: () => true }]) {
+      for (const row of shown(props)) {
+        expect(row.hint).toBeNull();
+        expect(row.check).not.toBeNull();
+      }
+    }
+    // The window's own work holds the check, and one marked for deletion offers none.
+    expect(shown({ disabled: true })[0]?.check).toHaveProperty("disabled", true);
+    expect(shown({ rowEditBlocked: () => "marked" })).toEqual([NO_CHECK, NO_CHECK]);
+
+    states["/media/first"] = "not_responding";
+    for (const state of ["ok", "no_permission", "no_room", "refused"] as const) {
+      states["/media/second"] = state;
+      const [stuck, other] = shown();
+      expect(stuck?.hint).toBe("folder_list.row.away");
+      expect(other).toEqual(NO_CHECK);
+    }
+  });
+
+  it("says nothing of a folder added, changed, or taken off in the draft", () => {
+    render(createElement(Harness, { initial: HERE_ONLY, rowState: MISSING }));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+    const added = card("folder_list.row.unnamed 3");
+    fireEvent.change(within(added).getByLabelText("folder_list.field.path"), {
+      target: { value: "/media/new" },
+    });
+    chooseMore("Second", "folder_list.action.remove");
+    expect(screen.getAllByRole("button", { name: CHECK_AGAIN })).toHaveLength(1);
+    expect(within(card("First")).getByText("folder_list.row.away")).toBeDefined();
+  });
+
+  it("offers one check on the first card, also of a fixed choice", () => {
+    const onCheckAgain = vi.fn();
+    const props = { firstCheckAgain: true, onCheckAgain };
+    render(createElement(Harness, { initial: HERE_ONLY, rowState: MISSING, ...props }));
+    expect(within(card("First")).getAllByRole("button", { name: CHECK_AGAIN })).toHaveLength(1);
+    cleanup();
+    render(createElement(Harness, { initial: {}, ...props }));
+    fireEvent.click(screen.getByRole("button", { name: CHECK_AGAIN }));
+    expect(onCheckAgain.mock.calls).toEqual([[undefined]]);
+  });
+
   it("marks the first card alone while it misses a step, with what clears it inside", () => {
     render(
       createElement(Harness, {
         initial: HERE_ONLY,
         firstAttention: true,
-        firstFooter: createElement("button", { type: "button" }, "Retry"),
+        firstFooter: createElement("p", null, "Marked"),
       }),
     );
     expect(card("First").className).toContain("vault-status-recovery");
     expect(card("Second").className).not.toContain("vault-status-recovery");
-    expect(within(card("First")).getByText("Retry")).toBeDefined();
-    expect(screen.getAllByText("Retry")).toHaveLength(1);
+    expect(within(card("First")).getByText("Marked")).toBeDefined();
+    expect(screen.getAllByText("Marked")).toHaveLength(1);
   });
 
   it("offers a choice the list does not hold, and says why while the window needs a folder", () => {

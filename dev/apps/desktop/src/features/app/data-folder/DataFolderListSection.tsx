@@ -541,27 +541,18 @@ export function DataFolderListSection({
             return row ? rowLabel(row, t) : undefined;
           })();
   // What the first folder still needs, inside its card under the status that
-  // names the problem: Retry for a folder whose check failed or that holds a
-  // `.upriv` Upriv does not recognize. A path the rules refuse says why on its
-  // row, and checking it again changes nothing. Setup deletes before it opens
-  // one, so only Apply waits for a folder marked for deletion.
+  // names the problem: Check again for a folder whose check failed or that
+  // holds a `.upriv` Upriv does not recognize. A path the rules refuse says why
+  // on its row, and checking it again changes nothing. Setup deletes before it
+  // opens one, so only Apply waits for a folder marked for deletion.
   const opensStaged = primaryAction === "apply" && opensStagedDelete(list, stagedDeletes);
-  const retryable = gate.problem !== undefined && gate.problem !== "folder_list.status.refused";
+  const firstCheckAgain =
+    !opensStaged && gate.problem !== undefined && gate.problem !== "folder_list.status.refused";
   const firstFooter = opensStaged ? (
     <p className="text-xs leading-relaxed text-on-error-container" role="alert">
       {t("modal.data_folder.staged_first")}
     </p>
-  ) : !retryable ? null : (
-    <Button
-      type="button"
-      variant="secondary"
-      size="sm"
-      disabled={disabled}
-      onClick={list.retryStatuses}
-    >
-      {t("action.retry")}
-    </Button>
-  );
+  ) : null;
 
   return (
     <div className="space-y-3">
@@ -596,11 +587,12 @@ export function DataFolderListSection({
         lockedHint={listTooNew ? tooNewLine : null}
         disabled={disabled}
         renderStatus={(path, row) =>
-          isDeletingChoice(row.number) || queuedFor(row.number) !== null ? null : (
-            <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
-          )
+          rowInUse(row) ? null : <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
         }
+        rowState={(row) => (rowInUse(row) ? null : (list.rowStatus(row.path)?.state ?? null))}
+        onCheckAgain={list.checkAgain}
         firstAttention={gate.attention || opensStaged}
+        firstCheckAgain={firstCheckAgain}
         firstFooter={firstFooter}
         canSelectSession={canSelectSession}
         onSession={

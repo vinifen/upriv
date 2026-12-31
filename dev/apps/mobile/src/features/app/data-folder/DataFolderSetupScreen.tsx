@@ -109,14 +109,14 @@ export function DataFolderSetupScreen({
     primaryAction: "continue",
   });
 
-  const { retryStatuses, syncAfterRowDeleted } = list;
+  const { checkAgain, syncAfterRowDeleted } = list;
   useEffect(() => {
     if (!open) return;
     return subscribeFinished((event) => {
       if (event.kind === "done") syncAfterRowDeleted(event.target.row);
-      else if (event.kind === "failed") retryStatuses();
+      else if (event.kind === "failed") checkAgain();
     });
-  }, [open, subscribeFinished, retryStatuses, syncAfterRowDeleted]);
+  }, [open, subscribeFinished, checkAgain, syncAfterRowDeleted]);
   const failedReason = screen?.kind === "choice_failed" ? screen.reason : null;
   const stopSearch = useCallback(() => {
     const current = searchRef.current;
@@ -232,7 +232,7 @@ export function DataFolderSetupScreen({
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
         setConfirmOpen(false);
-        list.retryStatuses();
+        list.checkAgain();
         // Documents was not confirmed: the screen stays as it was.
         if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.STOPPED) return;
         setError(t(mobileErrorI18nKey(caught, "modal.data_folder_setup.error_init")));

@@ -3,7 +3,7 @@ import { formatBytes } from "../format/bytes";
 import type { AttachAnswer } from "./attach";
 import { choiceNameLabel, type ListTranslate } from "./labels";
 import type { DataFolderStatus, FolderStatus } from "./status";
-import type { FolderSwitch } from "./switches";
+import { isAway, type FolderState, type FolderSwitch } from "./switches";
 
 /** A row's status line: what to say, and whether it is a problem. */
 export interface StatusLine {
@@ -64,6 +64,17 @@ export function folderStatusLine(
     if (details.cloud) parts.push(t("folder_list.details.cloud"));
   }
   return okLine(parts, t);
+}
+
+/**
+ * What a person can do about a saved row whose folder does not answer: `null`
+ * for any other state, which connecting its drive does not solve.
+ */
+export function awayHintKey(state: FolderState): I18nKey | null {
+  if (!isAway(state)) return null;
+  return state === "upriv_folder_gone"
+    ? "folder_list.row.upriv_folder_gone"
+    : "folder_list.row.away";
 }
 
 /** Where the folder is, when it is not at the row's path. */

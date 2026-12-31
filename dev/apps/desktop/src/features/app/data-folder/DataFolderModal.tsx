@@ -91,7 +91,7 @@ export function DataFolderModal({
     opening: false,
     primaryAction: "apply",
   });
-  const { reset: resetList, syncAfterRowDeleted, retryStatuses } = list;
+  const { reset: resetList, syncAfterRowDeleted, checkAgain } = list;
 
   useEffect(() => {
     if (!open) return;
@@ -100,10 +100,10 @@ export function DataFolderModal({
       if (event.kind === "done") {
         syncAfterRowDeleted(event.target.row);
       } else if (event.kind === "failed") {
-        retryStatuses();
+        checkAgain();
       }
     });
-  }, [open, retryStatuses, subscribeDeleteFinished, syncAfterRowDeleted]);
+  }, [open, checkAgain, subscribeDeleteFinished, syncAfterRowDeleted]);
   const submitLock = useRef(false);
   /** Bumped only when Apply runs past `OPERATION_LIMIT_MS`; closing never drops a result. */
   const busyGen = useRef(0);
@@ -250,7 +250,7 @@ export function DataFolderModal({
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
         // The folder may have changed since its check: check again.
-        list.retryStatuses();
+        list.checkAgain();
         const message = t(desktopErrorI18nKey(caught, "modal.data_folder_setup.error_init"));
         if (openRef.current) {
           setConfirmOpen(false);

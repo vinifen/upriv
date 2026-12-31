@@ -176,6 +176,8 @@ export function AppUnlockedFoldersSection({
             },
           ]}
           renderStatus={list.renderStatus}
+          rowState={list.rowState}
+          onCheckAgain={list.checkAgain}
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
           sessionFailed={list.sessionFailed}
@@ -233,6 +235,8 @@ export function AppBackupsSection({
           },
         ]}
         renderStatus={list.renderStatus}
+        rowState={list.rowState}
+        onCheckAgain={list.checkAgain}
         sessionOnly={list.sessionOnly}
         pendingSession={list.pendingSession}
         sessionFailed={list.sessionFailed}
@@ -354,6 +358,8 @@ export function VaultUnlockedFolderSection({
           lockedHint={lockedHint}
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
+          rowState={list.rowState}
+          onCheckAgain={list.checkAgain}
           // A phone mounts no encrypted vault's folder, so only a plain-text vault uses one.
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
@@ -440,6 +446,8 @@ export function VaultBackupFolderField({
           },
         ]}
         renderStatus={list.renderStatus}
+        rowState={list.rowState}
+        onCheckAgain={list.checkAgain}
         sessionOnly={list.sessionOnly}
         pendingSession={list.pendingSession}
         sessionFailed={list.sessionFailed}

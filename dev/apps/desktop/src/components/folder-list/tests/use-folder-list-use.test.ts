@@ -71,6 +71,35 @@ describe("useFolderListUse", () => {
     expect(result.current).toMatchObject({ used: "default", leads: 1 });
   });
 
+  it("checks one row's folder again and says how it is now", async () => {
+    const answers = { "/media/a": "missing", "/media/b": "missing" } as Record<string, string>;
+    const status = vi.fn(async (_list: string, path: string) => ({ state: answers[path] }));
+    const saved = list("/media/a", "/media/b");
+    const { result } = renderHook(() =>
+      useFolderListUse({
+        service: { status } as unknown as FolderListService,
+        list: "backup_folder",
+        here: HERE,
+        vaultId: null,
+        groups: saved,
+        saved,
+        policy: APP_BACKUP_LIST,
+      }),
+    );
+    const states = () => saved[HERE.id]?.rows.map((row) => result.current.rowState(row));
+    expect(states()).toEqual([null, null]);
+    await settle();
+    expect(states()).toEqual(["missing", "missing"]);
+    expect(result.current.used).toBe("default");
+
+    answers["/media/a"] = answers["/media/b"] = "ok";
+    act(() => result.current.checkAgain("/media/a"));
+    expect(states()).toEqual([null, "missing"]);
+    await settle();
+    expect(states()).toEqual(["ok", "missing"]);
+    expect(result.current.used).toBe(1);
+  });
+
   it("has no folder in use for a vault being created", async () => {
     const groups: DeviceGroups<VaultBackupChoice> = {};
     const { result } = renderHook(() =>

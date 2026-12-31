@@ -22,7 +22,7 @@ export interface DataFolderChoiceGate {
   blocksPrimary: boolean;
   /** The first choice wears attention: it misses a step the person can take. */
   attention: boolean;
-  /** Why its folder cannot be used, when it cannot. It brings Retry. */
+  /** Why its folder cannot be used, when it cannot. It brings Check again. */
   problem?: I18nKey;
   /** Notes listed under the confirm step while this choice applies. */
   confirmNotes?: readonly DataFolderConfirmNote[];

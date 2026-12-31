@@ -42,6 +42,7 @@ function view(first: 1 | "default"): DataFolderListView {
 let listed = view("default");
 let tooNew: TooNewFile[] = [];
 const VALID: DataFolderStatus = { state: "ok", content: "valid", details: null };
+const status = vi.fn(async (_path: string | null): Promise<DataFolderStatus> => VALID);
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/lib/appVersion", () => ({
@@ -56,7 +57,7 @@ vi.mock("@/platform/services", () => {
   const service = {
     pickFolder: (initial: string | null, title: string) => pickFolder(initial, title),
     list: async () => listed,
-    status: async () => VALID,
+    status: (path: string | null) => status(path),
     apply: (request: DataFolderApplyRequest) => apply(request),
     deleteProbe: async () => ({
       name: "Upriv",
@@ -566,6 +567,27 @@ describe("DataFolderModal apply", () => {
     await act(async () => finish());
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith("toast.data_folder_applied"));
     expect(adoptDataFolder).toHaveBeenCalled();
+  });
+
+  it("checks a saved folder that does not answer from its own card, once it is back", async () => {
+    listed = { ...view(1), inUse: "default" };
+    status.mockImplementation(async (path) =>
+      path === "/data/other" ? { state: "missing", content: null, details: null } : VALID,
+    );
+    show(controls());
+    await screen.findByText("folder_list.row.away");
+    // The first card has one check, whatever asks for it.
+    const check = screen.getByRole("button", { name: "folder_list.action.check_again" });
+
+    status.mockClear();
+    status.mockResolvedValue(VALID);
+    fireEvent.click(check);
+    await waitFor(() => expect(status.mock.calls).toEqual([["/data/other"]]));
+    await waitFor(() =>
+      expect(screen.getAllByText(/^folder_list\.data_folder\.valid/)).toHaveLength(2),
+    );
+    expect(screen.queryByText("folder_list.row.away")).toBeNull();
+    expect(screen.queryByRole("button", { name: "folder_list.action.check_again" })).toBeNull();
   });
 
   it("says why the first folder is not open yet, once the list is saved", async () => {

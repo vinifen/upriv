@@ -112,15 +112,15 @@ export function DataFolderSetupModal({
     primaryAction: "continue",
   });
 
-  const { retryStatuses, syncAfterRowDeleted } = list;
+  const { checkAgain, syncAfterRowDeleted } = list;
 
   useEffect(() => {
     if (!open) return;
     return subscribeDeleteFinished((event) => {
       if (event.kind === "done") syncAfterRowDeleted(event.target.row);
-      else if (event.kind === "failed") retryStatuses();
+      else if (event.kind === "failed") checkAgain();
     });
-  }, [open, retryStatuses, subscribeDeleteFinished, syncAfterRowDeleted]);
+  }, [open, checkAgain, subscribeDeleteFinished, syncAfterRowDeleted]);
 
   const stopSearch = useCallback(() => {
     const current = searchRef.current;
@@ -237,7 +237,7 @@ export function DataFolderSetupModal({
         if (gen !== busyGen.current) return;
         setConfirmOpen(false);
         // The folder may have changed since its check: check again.
-        list.retryStatuses();
+        list.checkAgain();
         setError(t(desktopErrorI18nKey(caught, "modal.data_folder_setup.error_init")));
       })
       .finally(() => {

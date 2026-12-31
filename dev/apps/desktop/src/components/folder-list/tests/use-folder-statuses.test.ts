@@ -68,7 +68,7 @@ describe("useFolderStatuses", () => {
     expect(result.current.statuses.get("/media/a")).toBe("ok /media/a");
   });
 
-  it("leaves out a path whose check cannot run, until retry asks again", async () => {
+  it("leaves out a path whose check cannot run, until it is checked again", async () => {
     let fail = true;
     const check = vi.fn(async (path: string) => {
       if (fail) throw new Error("no answer");
@@ -79,9 +79,30 @@ describe("useFolderStatuses", () => {
     expect(result.current.statuses.has("/media/a")).toBe(false);
 
     fail = false;
-    act(() => result.current.retry());
+    act(() => result.current.checkAgain());
     expect(result.current.statuses.get("/media/a")).toBeNull();
     await settle();
     expect(result.current.statuses.get("/media/a")).toBe("ok /media/a");
+  });
+
+  it("checks one path again and drops the answer of the check before it", async () => {
+    const answers: ((status: string) => void)[] = [];
+    const check = vi.fn((path: string) =>
+      path === "/media/a"
+        ? new Promise<string>((resolve) => answers.push(resolve))
+        : Promise.resolve(`ok ${path}`),
+    );
+    const { result } = renderHook(() => useFolderStatuses(["/media/a", "/media/b"], check));
+    await settle();
+
+    act(() => result.current.checkAgain(" /media/a "));
+    expect(result.current.statuses.get("/media/b")).toBe("ok /media/b");
+    await settle();
+    expect(check.mock.calls.map(([path]) => path)).toEqual(["/media/a", "/media/b", "/media/a"]);
+
+    await act(async () => answers[0]?.("missing"));
+    expect(result.current.statuses.get("/media/a")).toBeNull();
+    await act(async () => answers[1]?.("back"));
+    expect(result.current.statuses.get("/media/a")).toBe("back");
   });
 });

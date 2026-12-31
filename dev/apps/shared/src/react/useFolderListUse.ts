@@ -8,6 +8,8 @@ import {
   type Choice,
   type DeviceGroups,
   type FolderListPolicy,
+  type FolderRow,
+  type FolderState,
   type FolderStatus,
   type FolderUser,
   type HereDevice,
@@ -41,6 +43,10 @@ export interface UseFolderListUseOptions<
 export interface FolderListUse<F extends string, A extends string> {
   /** A row's status; `null` while its check runs, and nothing when it could not run. */
   statusOf: (path: string) => FolderStatus | null | undefined;
+  /** What a row's folder can do now; `null` while its check runs, and when it could not run. */
+  rowState: (row: FolderRow) => FolderState | null;
+  /** Check a row's folder again. */
+  checkAgain: (path?: string) => void;
   /** The vaults open in a row's folder now: they keep that row in the list. */
   openIn: (path: string) => readonly string[];
   /**
@@ -82,8 +88,13 @@ export function useFolderListUse<F extends string, A extends string = never>({
   /** A vault being created uses no folder yet, and has no session. */
   const exists = app.policy === NO_CHOICES || vaultId !== null;
   const savedRows = exists ? rowsHere(saved, hereId) : [];
-  const own = useRowStatuses(service, list, [...rowsHere(groups, hereId), ...savedRows], vaultId);
-  const behind = useRowStatuses(service, list, rowsHere(app.groups, hereId), null);
+  const { statuses: own, checkAgain } = useRowStatuses(
+    service,
+    list,
+    [...rowsHere(groups, hereId), ...savedRows],
+    vaultId,
+  );
+  const { statuses: behind } = useRowStatuses(service, list, rowsHere(app.groups, hereId), null);
   const appPick = useSessionPick(service, list, null, app.policy !== NO_CHOICES);
   const ownPick = useSessionPick(service, list, vaultId, exists);
   const inherited = sessionOrder(appPick.pick, app, hereId);
@@ -102,6 +113,8 @@ export function useFolderListUse<F extends string, A extends string = never>({
   const editable = draft && session && exists;
   return {
     statusOf: (path) => own.get(path.trim()),
+    rowState: (row) => own.get(row.path.trim())?.state ?? null,
+    checkAgain,
     openIn: (path) => own.get(path.trim())?.details?.openVaults ?? [],
     sessionOnly: kept !== undefined || (leads !== null && leads === current.preferred),
     sessionFailed: ownPick.failed || appPick.failed,
@@ -162,7 +175,7 @@ function useRowStatuses(
   return useFolderStatuses(
     rows.map((row) => row.path),
     check,
-  ).statuses;
+  );
 }
 
 /** The folder picked for this session in one list, as core keeps it. */

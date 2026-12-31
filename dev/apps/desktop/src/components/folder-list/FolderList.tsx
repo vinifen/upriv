@@ -7,6 +7,7 @@ import {
   type DeviceGroups,
   type FolderListPolicy,
   type FolderRow,
+  type FolderState,
   type HereDevice,
   type LandsAt,
   type RowProblem,
@@ -70,11 +71,17 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** A row's status line, by its path and row. */
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
+  /** What a row's folder can do now; `null` while that is not known, or not to be said. */
+  rowState?: (row: FolderRow) => FolderState | null;
+  /** Check a row's folder again, or every folder when it takes none. */
+  onCheckAgain?: (path?: string) => void;
   /** The first choice misses a step the caller checks (a data folder that does not answer). */
   firstAttention?: boolean;
+  /** The first choice's problem may be gone by now, so its card offers Check again too. */
+  firstCheckAgain?: boolean;
   /**
-   * The step the first choice still needs, inside its card under its status
-   * (a Retry), so the card that wears attention holds what clears it.
+   * The step the first choice still needs, inside its card under its status,
+   * so the card that wears attention holds what clears it.
    */
   firstFooter?: ReactNode;
   /**
@@ -185,6 +192,8 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     fixedFolders: props.fixedFolders,
     landsAt: props.landsAt,
     locked,
+    readOnly: lockedHint !== null,
+    rowState: props.rowState,
     rowInUse: props.rowInUse,
     rowEditBlocked: props.rowEditBlocked,
     choiceDisabled: props.choiceDisabled,
@@ -537,6 +546,14 @@ function ChoiceCard<F extends string>({
         </button>
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </div>
+      {card.away || (card.first && list.firstCheckAgain && !problem) ? (
+        <CheckAgain
+          inset={inset}
+          hint={card.away?.hint ?? null}
+          disabled={list.disabled === true}
+          onCheck={() => list.onCheckAgain?.(row?.path)}
+        />
+      ) : null}
       {card.first && firstFooter && !problem ? (
         <div className={[inset, "pt-2.5"].join(" ")}>{firstFooter}</div>
       ) : null}
@@ -561,6 +578,36 @@ function ChoiceCard<F extends string>({
         <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
       ) : null}
     </li>
+  );
+}
+
+/** A folder that cannot be used now: what the person can do, and a look at it again. */
+function CheckAgain({
+  inset,
+  hint,
+  disabled,
+  onCheck,
+}: {
+  inset: string;
+  hint: I18nKey | null;
+  disabled: boolean;
+  onCheck: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className={[inset, "flex flex-wrap items-center justify-end gap-2 pt-2"].join(" ")}>
+      {hint ? (
+        <p
+          className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-on-surface-variant"
+          role="status"
+        >
+          {t(hint)}
+        </p>
+      ) : null}
+      <Button variant="secondary" size="sm" disabled={disabled} onClick={onCheck}>
+        {t("folder_list.action.check_again")}
+      </Button>
+    </div>
   );
 }
 
