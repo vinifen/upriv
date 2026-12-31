@@ -3,7 +3,10 @@ import { formatBytes } from "../format/bytes";
 import type { AttachAnswer } from "./attach";
 import { choiceNameLabel, type ListTranslate } from "./labels";
 import type { DataFolderStatus, FolderStatus } from "./status";
+import { uprivFolderName } from "./paths";
 import { isAway, type FolderState, type FolderSwitch } from "./switches";
+import type { FolderListKind } from "./types";
+import type { RowProblem } from "./changes";
 
 /** A row's status line: what to say, and whether it is a problem. */
 export interface StatusLine {
@@ -15,6 +18,16 @@ const CHECKING = (t: ListTranslate): StatusLine => ({
   tone: "checking",
   text: t("folder_list.status.checking"),
 });
+
+/** What is wrong with the path of a row of a `list` list, for the line under it. */
+export function rowProblemText(
+  problem: RowProblem,
+  list: FolderListKind,
+  t: ListTranslate,
+): string {
+  const name = problem === "inside_upriv_folder" ? uprivFolderName(list) : null;
+  return t(`folder_list.problem.${problem}`, name ? { name } : undefined);
+}
 
 /** The status line of an unlocked folder or backup row. `null` while its check runs. */
 export function folderStatusLine(

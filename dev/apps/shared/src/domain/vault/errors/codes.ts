@@ -184,6 +184,8 @@ export const VAULT_ERROR_CODES = {
   FOLDER_PATH_DUPLICATE: "folder_path_duplicate",
   /** A row inside a folder Upriv makes for another list (`details.path`). */
   FOLDER_OVERLAP: "folder_overlap",
+  /** A row inside a folder Upriv makes for this same list (`details.path`). */
+  FOLDER_INSIDE_UPRIV_FOLDER: "folder_inside_upriv_folder",
   /** An unlocked folder row a vault is open in cannot be deleted (`details.path`). */
   FOLDER_IN_USE: "folder_in_use",
   /**

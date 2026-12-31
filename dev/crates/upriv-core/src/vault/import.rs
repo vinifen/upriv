@@ -328,7 +328,7 @@ fn make_vault<S: VaultSource>(
             record.note_changed_blobs(damaged.changed);
             let brought = waiting.as_ref().filter(|_| staged > 0);
             if let Some((place, _)) = brought {
-                place.record_saves(&mut record, &id)?;
+                place.record_saves(&mut record)?;
             }
             save_vault_persistence(&dest, &record)?;
             if let Some((place, token)) = brought {
@@ -513,11 +513,10 @@ impl BackupPlace {
 
     /// Name each staged save in `record`, the new vault `id`'s, when the
     /// folder is outside the data folder: only the record leads to it there.
-    fn record_saves(&self, record: &mut VaultPersistence, id: &str) -> Result<()> {
+    fn record_saves(&self, record: &mut VaultPersistence) -> Result<()> {
         if !self.external {
             return Ok(());
         }
-        record.backup_folder_id = Some(id.to_string());
         let folder = record.folder_ref_for(&self.backups, self.folder_id.as_deref());
         for name in prepare_external_saves(&self.staging, &self.backups)? {
             let staged = zips_dir(&self.staging, true).join(&name);

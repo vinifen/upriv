@@ -24,20 +24,24 @@ export function folderPathIssue(
   const parts = pathParts(system, trimmed);
   if (!parts) return "not_absolute";
   if (isUnderReservedUprivTree(trimmed)) return "reserved";
-  const last = parts.segments.length - 1;
-  const insideOther = parts.segments.some((segment, index) => {
-    switch (list) {
-      case "unlocked_folder":
-        // A row may itself be an `upriv-unlocked` folder, never a folder
-        // inside one: a plain-text close wipes what is in there.
-        return isBackupsFolderName(segment) || (segment === UNLOCKED_FOLDER_NAME && index !== last);
-      case "backup_folder":
-        return segment === UNLOCKED_FOLDER_NAME;
-      case "data_folder":
-        return segment === UNLOCKED_FOLDER_NAME || isBackupsFolderName(segment);
-    }
-  });
-  return insideOther ? "overlap" : null;
+  const own = uprivFolderName(list);
+  const others = [UNLOCKED_FOLDER_NAME, BACKUPS_FOLDER_NAME].filter((name) => name !== own);
+  if (parts.segments.some((segment) => others.includes(segment))) return "overlap";
+  return parts.segments.slice(0, -1).some((segment) => segment === own)
+    ? "inside_upriv_folder"
+    : null;
+}
+
+/** The folder Upriv makes in a row of a `list` list. A data folder's row has none to name. */
+export function uprivFolderName(list: FolderListKind): string | null {
+  switch (list) {
+    case "unlocked_folder":
+      return UNLOCKED_FOLDER_NAME;
+    case "backup_folder":
+      return BACKUPS_FOLDER_NAME;
+    case "data_folder":
+      return null;
+  }
 }
 
 /** True when `a` and `b` name the same folder on a `system` device. */
@@ -130,13 +134,6 @@ function contentFolder(uri: string): { authority: string; id: string } | null {
   const raw = documentAt < 0 ? tree : tree.slice(documentAt + "/document/".length);
   if (!raw) return null;
   return { authority: percentDecoded(rest.slice(0, treeAt)), id: percentDecoded(raw) };
-}
-
-/** `upriv-backups`, or a vault's own `upriv-<folder id>-backups`. */
-function isBackupsFolderName(segment: string): boolean {
-  if (segment === BACKUPS_FOLDER_NAME) return true;
-  const match = /^upriv-(.+)-backups$/.exec(segment);
-  return !!match && match[1].length > 0;
 }
 
 /** Whether `path` has a `.upriv` segment, a storage-access tree checked decoded. */

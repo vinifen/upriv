@@ -13,10 +13,22 @@ import {
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   folderStatusLine,
+  rowProblemText,
   switchMessage,
   switchesMessage,
 } from "../statusText";
 import { isAway, parseSwitch, type FolderSwitch } from "../switches";
+
+describe("rowProblemText", () => {
+  it("names the folder Upriv makes for the list a row is inside of", () => {
+    const t = (key: string, params?: Record<string, unknown>) => `${key}|${String(params?.name)}`;
+    const key = "folder_list.problem.inside_upriv_folder";
+    expect(rowProblemText("inside_upriv_folder", "backup_folder", t)).toBe(`${key}|upriv-backups`);
+    expect(rowProblemText("inside_upriv_folder", "unlocked_folder", t)).toBe(
+      `${key}|upriv-unlocked`,
+    );
+  });
+});
 
 describe("dataFolderStatus volume classification", () => {
   it("parses known folder volume classes and drops unknown values", () => {

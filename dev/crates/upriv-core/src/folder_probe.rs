@@ -55,7 +55,8 @@ pub enum FolderState {
     /// This file system cannot hold what Upriv puts there (an encrypted
     /// vault's unlocked folder on exFAT or FAT under Windows).
     Unsupported,
-    /// Names of the vault's files this file system cannot hold.
+    /// Names this file system cannot hold: the vault's folder's, or some of
+    /// its files'.
     NamesUnsupported,
     /// A path the list's rules refuse.
     Refused,
@@ -123,6 +124,8 @@ impl FolderState {
             Self::NoPermission
         } else if error.kind() == ErrorKind::NotFound || crate::host_fs::is_unreachable(error) {
             Self::Missing
+        } else if error.kind() == ErrorKind::InvalidFilename {
+            Self::NamesUnsupported
         } else if error.raw_os_error().is_some_and(is_file_too_large_code) {
             Self::FileTooLarge
         } else {
@@ -251,6 +254,15 @@ pub fn wait_for_active_probes(limit: Duration) {
             break;
         }
     }
+}
+
+/// Whether the file system of the folder `dir` can hold a folder called
+/// `name`. One mounted without some letters gives it back under another name,
+/// and one with shorter names refuses to look for it.
+pub(crate) fn can_hold_name(dir: &Path, name: &str) -> bool {
+    let too_long = crate::host_fs::symlink_metadata(dir.join(name))
+        .is_err_and(|error| error.kind() == ErrorKind::InvalidFilename);
+    !too_long && (name.is_ascii() || !crate::volumes::loses_letters(dir))
 }
 
 fn write_probe_file(dir: &Path) -> std::io::Result<()> {
@@ -680,6 +692,16 @@ mod tests {
         let written = std::fs::File::create(&path).unwrap();
         written.set_modified(SystemTime::now() - age).unwrap();
         path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_longer_than_the_drive_takes_is_one_it_cannot_hold() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(can_hold_name(tmp.path(), &"n".repeat(255)));
+        assert!(!can_hold_name(tmp.path(), &"n".repeat(256)));
+        let error = std::fs::create_dir(tmp.path().join("n".repeat(256))).unwrap_err();
+        assert_eq!(FolderState::of_io(&error), FolderState::NamesUnsupported);
     }
 
     #[test]

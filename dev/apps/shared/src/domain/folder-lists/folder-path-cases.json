@@ -54,8 +54,8 @@
     {
       "system": "linux",
       "list": "unlocked_folder",
-      "path": "/mnt/ssd/upriv-unlocked/Notes",
-      "issue": "overlap"
+      "path": "/mnt/ssd/upriv-unlocked/notes",
+      "issue": "inside_upriv_folder"
     },
     {
       "system": "linux",
@@ -67,12 +67,6 @@
       "system": "linux",
       "list": "unlocked_folder",
       "path": "/mnt/ssd/upriv-notes-backups",
-      "issue": "overlap"
-    },
-    {
-      "system": "linux",
-      "list": "unlocked_folder",
-      "path": "/mnt/ssd/upriv--backups",
       "issue": null
     },
     { "system": "linux", "list": "backup_folder", "path": "/mnt/ssd", "issue": null },
@@ -80,8 +74,14 @@
     {
       "system": "linux",
       "list": "backup_folder",
-      "path": "/mnt/ssd/upriv-notes-backups",
-      "issue": null
+      "path": "/mnt/ssd/upriv-backups/notes",
+      "issue": "inside_upriv_folder"
+    },
+    {
+      "system": "linux",
+      "list": "backup_folder",
+      "path": "/mnt/ssd/upriv-backups/notes/saves",
+      "issue": "inside_upriv_folder"
     },
     {
       "system": "linux",
@@ -92,7 +92,13 @@
     {
       "system": "linux",
       "list": "backup_folder",
-      "path": "/mnt/ssd/upriv-unlocked/Notes",
+      "path": "/mnt/ssd/upriv-unlocked/notes",
+      "issue": "overlap"
+    },
+    {
+      "system": "linux",
+      "list": "backup_folder",
+      "path": "/mnt/ssd/upriv-backups/upriv-unlocked",
       "issue": "overlap"
     },
     { "system": "linux", "list": "data_folder", "path": "/media/usb", "issue": null },
@@ -108,12 +114,37 @@
       "path": "/media/usb/upriv-backups",
       "issue": "overlap"
     },
+    {
+      "system": "linux",
+      "list": "data_folder",
+      "path": "/media/usb/upriv-unlocked/notes",
+      "issue": "overlap"
+    },
     { "system": "macos", "list": "unlocked_folder", "path": "/Volumes/SSD", "issue": null },
     {
       "system": "macos",
       "list": "backup_folder",
       "path": "/Volumes/SSD/Upriv-Unlocked",
       "issue": "overlap"
+    },
+    { "system": "macos", "list": "backup_folder", "path": "/Volumes/SSD", "issue": null },
+    {
+      "system": "macos",
+      "list": "backup_folder",
+      "path": "/Volumes/SSD/Upriv-Backups",
+      "issue": null
+    },
+    {
+      "system": "macos",
+      "list": "backup_folder",
+      "path": "/Volumes/SSD/Upriv-Backups/notes",
+      "issue": "inside_upriv_folder"
+    },
+    {
+      "system": "macos",
+      "list": "backup_folder",
+      "path": "/Volumes/SSD/upriv-backups/notes/saves",
+      "issue": "inside_upriv_folder"
     },
     { "system": "windows", "list": "unlocked_folder", "path": "D:\\Backups", "issue": null },
     { "system": "windows", "list": "unlocked_folder", "path": "D:/Backups", "issue": null },
@@ -136,6 +167,26 @@
       "list": "backup_folder",
       "path": "D:\\UPRIV-UNLOCKED\\x",
       "issue": "overlap"
+    },
+    { "system": "windows", "list": "backup_folder", "path": "D:\\Copies", "issue": null },
+    { "system": "windows", "list": "backup_folder", "path": "D:\\Upriv-Backups", "issue": null },
+    {
+      "system": "windows",
+      "list": "backup_folder",
+      "path": "D:\\Upriv-Backups\\notes",
+      "issue": "inside_upriv_folder"
+    },
+    {
+      "system": "windows",
+      "list": "backup_folder",
+      "path": "D:/upriv-backups/notes/saves",
+      "issue": "inside_upriv_folder"
+    },
+    {
+      "system": "windows",
+      "list": "unlocked_folder",
+      "path": "D:\\Upriv-Unlocked\\notes",
+      "issue": "inside_upriv_folder"
     },
     {
       "system": "windows",
@@ -172,6 +223,24 @@
       "list": "backup_folder",
       "path": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2Fupriv-unlocked",
       "issue": "overlap"
+    },
+    {
+      "system": "android",
+      "list": "backup_folder",
+      "path": "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ABackups%2Fupriv-backups",
+      "issue": null
+    },
+    {
+      "system": "android",
+      "list": "backup_folder",
+      "path": "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3Aupriv-backups%2Fnotes",
+      "issue": "inside_upriv_folder"
+    },
+    {
+      "system": "android",
+      "list": "backup_folder",
+      "path": "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3Aupriv-backups%2Fnotes%2Fsaves",
+      "issue": "inside_upriv_folder"
     },
     {
       "system": "android",

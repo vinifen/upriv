@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button, Modal, Toast } from "@/components/ui";
 import { PathField } from "@/components/PathField";
-import { StatusLine, problemKey } from "@/components/folder-list";
+import { StatusLine } from "@/components/folder-list";
 import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
 import { useErrorToast } from "@/hooks/useErrorToast";
@@ -30,6 +30,7 @@ import {
   type RowProblem,
   type StatusLine as StatusLineValue,
   type VaultUnlockedChoice,
+  rowProblemText,
 } from "@upriv/shared";
 
 interface PlainPlaceModalProps {
@@ -155,7 +156,12 @@ export function PlainPlaceModal({
 
   const folderCheck = (rule: RowProblem | null | undefined, path: string): PlaceFolderCheck => {
     if (rule === "empty") return { holds: true, attention: true, line: null };
-    if (rule) return { holds: true, attention: true, line: problemLine(t(problemKey(rule))) };
+    if (rule)
+      return {
+        holds: true,
+        attention: true,
+        line: problemLine(rowProblemText(rule, "unlocked_folder", t)),
+      };
     // A check that could not run says nothing; Continue lets core decide.
     if (rule === null && !statuses.has(path.trim())) {
       return { holds: false, attention: false, line: null };

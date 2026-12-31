@@ -126,7 +126,7 @@ mod tests {
         create_vault(&root, settings, PW, FAST_KDF).unwrap();
         let folder = places
             .join(crate::folder_list::UNLOCKED_FOLDER_NAME)
-            .join("Notes");
+            .join("notes");
         (tmp, root, folder)
     }
 

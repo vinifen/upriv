@@ -20,7 +20,7 @@ const WIRE_ENTRY = {
   createdAt: "2026-05-28T12:00:00.000Z",
   sizeBytes: 10,
   saved: true,
-  path: "/mnt/usb/upriv-notes-backups/saves/Trip.zip",
+  path: "/mnt/usb/upriv-backups/notes/saves/Trip.zip",
   weakerUnlock: true,
   strongerUnlock: false,
   differentPassword: true,
@@ -34,7 +34,7 @@ describe("parseBackupListing", () => {
         {
           folder: "f1",
           kind: "in_use",
-          path: "/mnt/usb/upriv-notes-backups",
+          path: "/mnt/usb/upriv-backups/notes",
           device: { id: DESK, system: "linux" },
           status: "ok",
           entries: [WIRE_ENTRY],
@@ -54,7 +54,7 @@ describe("parseBackupListing", () => {
     expect(listing.sections[0]).toEqual({
       folder: "f1",
       kind: "in_use",
-      path: "/mnt/usb/upriv-notes-backups",
+      path: "/mnt/usb/upriv-backups/notes",
       device: { id: DESK, system: "linux" },
       status: "ok",
       entries: [WIRE_ENTRY],
@@ -125,7 +125,7 @@ describe("parseBackupListing", () => {
 
 describe("parseBackupDestinations", () => {
   const ROW = {
-    path: "/mnt/usb/upriv-notes-backups",
+    path: "/mnt/usb/upriv-backups/notes",
     choice: { kind: "row", number: 2, name: "USB" },
     folder: "/mnt/usb",
   };

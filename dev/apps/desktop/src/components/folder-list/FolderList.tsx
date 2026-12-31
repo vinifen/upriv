@@ -11,7 +11,7 @@ import {
   type HereDevice,
   type LandsAt,
   type NameOf,
-  type RowProblem,
+  rowProblemText,
 } from "@upriv/shared";
 import {
   useDeviceRegistry,
@@ -140,18 +140,6 @@ export interface FolderListProps<F extends string> {
   pickFolder: (start: string | null) => Promise<string | null>;
   /** `edit` names an edit that leaves the folder of this session as it is. */
   onChange: (groups: DeviceGroups<F>, edit?: NeutralEdit) => void;
-}
-
-const PROBLEM_KEYS: Record<RowProblem, I18nKey> = {
-  empty: "folder_list.problem.empty",
-  not_absolute: "folder_list.problem.not_absolute",
-  reserved: "folder_list.problem.reserved",
-  overlap: "folder_list.problem.overlap",
-  duplicate: "folder_list.problem.duplicate",
-};
-
-export function problemKey(problem: RowProblem): I18nKey {
-  return PROBLEM_KEYS[problem];
 }
 
 /**
@@ -529,7 +517,7 @@ function ChoiceCard<F extends string>({
           >
             {problem ? (
               <span className="mt-1 block text-xs text-on-error-container" role="alert">
-                {t(problemKey(problem))}
+                {rowProblemText(problem, list.policy.kind, t)}
               </span>
             ) : row ? (
               shown ? (

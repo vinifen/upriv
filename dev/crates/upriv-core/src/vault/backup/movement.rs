@@ -273,7 +273,7 @@ fn rename_there(
     let mut reference = String::new();
     let followed = update_vault_persistence(vault, id, |saved| {
         let recorded = find_record(saved, vault, key, source_dir, written_at);
-        let folder = place.reference(saved, vault, id);
+        let folder = place.reference(saved, vault);
         reference.clone_from(&folder);
         let name = name.clone();
         match recorded {

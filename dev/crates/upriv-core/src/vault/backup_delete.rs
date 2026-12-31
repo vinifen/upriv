@@ -952,7 +952,7 @@ mod tests {
         crate::host_fs::create_dir_all(&drive).unwrap();
         let (_keep, root) = notes(&[&drive]);
         let written = backup(&root);
-        let dir = drive.join("upriv-notes-backups");
+        let dir = drive.join("upriv-backups/notes");
         assert_eq!(written.path.parent(), Some(zips_dir(&dir, false).as_path()));
         cut_short(&root, &[key(&written)], std::slice::from_ref(&written.path));
         crate::host_fs::replace_unflushed(&drive, tmp.path().join("away")).unwrap();
@@ -968,7 +968,7 @@ mod tests {
         forget_backup_folder(&root, "notes", &written.folder).unwrap();
         assert!(records(&root).is_empty());
         assert!(deleting_rows(&root).is_empty());
-        let away = tmp.path().join("away/upriv-notes-backups/rotating");
+        let away = tmp.path().join("away/upriv-backups/notes/rotating");
         let name = written.path.file_name().unwrap().to_str().unwrap();
         assert!(away.join(set_aside_name(name)).host_is_file());
     }
@@ -982,7 +982,7 @@ mod tests {
         // A zip of this vault there that no record names yet: one another
         // copy of the data folder wrote.
         let written = save_in_data_folder(&root);
-        let dir = drive.join("upriv-notes-backups");
+        let dir = drive.join("upriv-backups/notes");
         let rotating = zips_dir(&dir, false);
         crate::host_fs::create_dir_all(&rotating).unwrap();
         let there = rotating.join(file_name(&written));

@@ -15,8 +15,6 @@ use crate::paths::DataFolder;
 use crate::settings::app_settings::read_app_settings_at;
 use crate::settings::{known_vault_ids, load_vault_settings, VaultSettings};
 
-use super::backup_folder::backup_folder_id;
-
 /// The folder Upriv makes in a row, with the ID the row keeps of it.
 type Named = (PathBuf, Option<String>);
 
@@ -36,7 +34,7 @@ impl NamedFolders {
         let read = || -> Result<Vec<Named>> {
             let app = read_app_settings_at(root.root())?;
             let mut rows = app.unlocked_folders.devices.rows_here(device).to_vec();
-            for (_, settings) in vaults_but(root, None)? {
+            for settings in vaults_but(root, None)? {
                 rows.extend_from_slice(settings.unlocked_folder.devices.rows_here(device));
             }
             let named = rows.into_iter().map(|row| {
@@ -57,20 +55,13 @@ impl NamedFolders {
         let device = this_device();
         let read = || -> Result<Vec<Named>> {
             let app = read_app_settings_at(root.root())?;
-            let rows = app.backup_folders.devices.rows_here(device).iter();
-            // An app row's folder is the same for every vault.
-            let mut places: Vec<_> = rows
-                .map(|row| (BackupPlace::AppRow(row.clone()), String::new()))
-                .collect();
-            for (vault_dir, settings) in vaults_but(root, Some(leaving))? {
-                let folder_id = backup_folder_id(&vault_dir, &settings.vault.id);
-                let rows = settings.backup.devices.rows_here(device).iter();
-                places.extend(
-                    rows.map(|row| (BackupPlace::VaultRow(row.clone()), folder_id.clone())),
-                );
+            let mut rows = app.backup_folders.devices.rows_here(device).to_vec();
+            for settings in vaults_but(root, Some(leaving))? {
+                rows.extend_from_slice(settings.backup.devices.rows_here(device));
             }
-            let named = places.iter().filter_map(|(place, folder_id)| {
-                Some((place.upriv_folder(folder_id)?, place.row()?.id.clone()))
+            let named = rows.into_iter().filter_map(|row| {
+                let id = row.id.clone();
+                Some((BackupPlace::AppRow(row).upriv_folder()?, id))
             });
             Ok(named.collect())
         };
@@ -98,15 +89,11 @@ impl NamedFolders {
     }
 }
 
-/// The folder and the settings of every vault but `leaving`.
-fn vaults_but(root: &DataFolder, leaving: Option<&str>) -> Result<Vec<(PathBuf, VaultSettings)>> {
+/// The settings of every vault but `leaving`.
+fn vaults_but(root: &DataFolder, leaving: Option<&str>) -> Result<Vec<VaultSettings>> {
     known_vault_ids(root)?
         .iter()
         .filter(|id| leaving != Some(id.as_str()))
-        .map(|id| {
-            let vault_dir = root.vault_dir(id)?;
-            let settings = load_vault_settings(&vault_dir)?;
-            Ok((vault_dir, settings))
-        })
+        .map(|id| load_vault_settings(root.vault_dir(id)?))
         .collect()
 }

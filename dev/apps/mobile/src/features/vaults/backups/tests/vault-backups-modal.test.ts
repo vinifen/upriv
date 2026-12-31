@@ -6,7 +6,7 @@ import type { ToastState } from "@upriv/shared/react";
 import type { DropdownMenuItem } from "@/components/ui";
 import { VaultBackupsModal } from "../VaultBackupsModal";
 
-const DRIVE = "/upriv-saf-tree/k1/upriv-notes-backups";
+const DRIVE = "/upriv-saf-tree/k1/upriv-backups/notes";
 const DATA = "/upriv-saf-root/upriv-backups/notes";
 
 const services = vi.hoisted(() => ({

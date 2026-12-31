@@ -30,7 +30,7 @@ import {
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
-  appBackupFixedFolders,
+  fixedBackupFolders,
   appUnlockedFixedFolders,
   besideFolder,
   dataFolderBackupsFolder,
@@ -691,7 +691,7 @@ export function AppSettingsBackupsSection({
             folder: dataFolderBackups,
           },
         ]}
-        fixedFolders={here ? appBackupFixedFolders(here.system, dataFolderPath) : []}
+        fixedFolders={here ? fixedBackupFolders(here.system, dataFolderPath) : []}
         renderStatus={list.renderStatus}
         rowState={list.rowState}
         nameOf={list.nameOf}

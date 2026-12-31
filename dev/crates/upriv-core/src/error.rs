@@ -569,10 +569,8 @@ impl DataFolderDeleteRefusal {
 pub enum PlainDestinationReason {
     /// Inside `.upriv`, or the folder would contain the data folder.
     Reserved,
-    /// A drive root or the home folder itself.
-    SystemFolder,
-    /// Inside, around, or the same as another vault's folder.
-    Overlap,
+    /// Another vault's: one of the same name, in another data folder.
+    AnotherVault,
     /// The folder already holds files that are not this vault's.
     Occupied,
     /// The path is a file, a link, or not a real folder.
@@ -664,8 +662,7 @@ impl PlainDestinationReason {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Reserved => "reserved",
-            Self::SystemFolder => "system_folder",
-            Self::Overlap => "overlap",
+            Self::AnotherVault => "another_vault",
             Self::Occupied => "occupied",
             Self::NotAFolder => "not_a_folder",
             Self::PrivateStorage => "private_storage",

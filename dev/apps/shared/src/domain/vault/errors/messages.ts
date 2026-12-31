@@ -74,6 +74,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   folder_path_reserved: "error.folder_path_reserved",
   folder_path_duplicate: "error.folder_path_duplicate",
   folder_overlap: "error.folder_overlap",
+  folder_inside_upriv_folder: "error.folder_inside_upriv_folder",
   folder_in_use: "error.folder_in_use",
   plain_folder_unreachable: "error.plain_folder_unreachable",
   plain_record_unreadable: "error.plain_record_unreadable",

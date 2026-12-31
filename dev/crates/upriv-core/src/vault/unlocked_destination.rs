@@ -123,7 +123,7 @@ mod tests {
         let (_tmp, root, places) = notes(|_| {});
         let path =
             folder_of(unlocked_destination(&root, "notes", VaultStorageMode::PlainText).unwrap());
-        let folder = places.join(UNLOCKED_FOLDER_NAME).join("Notes");
+        let folder = places.join(UNLOCKED_FOLDER_NAME).join("notes");
         assert_eq!(path, folder.display().to_string());
         assert!(!places.join(UNLOCKED_FOLDER_NAME).exists());
     }
@@ -147,7 +147,7 @@ mod tests {
         });
         let path =
             folder_of(unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap());
-        let mount_point = places.join(UNLOCKED_FOLDER_NAME).join("Notes");
+        let mount_point = places.join(UNLOCKED_FOLDER_NAME).join("notes");
         assert_eq!(path, mount_point.display().to_string());
         assert!(!places.join(UNLOCKED_FOLDER_NAME).exists());
     }

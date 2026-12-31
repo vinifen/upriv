@@ -12,6 +12,7 @@ import {
   type PlainPlaceChoice,
   type RowProblem,
   type VaultUnlockedChoice,
+  rowProblemText,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -22,7 +23,7 @@ import {
 import { Button, Checkbox, Modal, ModalFooterActions } from "@/components/ui";
 import { PathField } from "@/components/PathField";
 import { PolicyRadioOption } from "@/components/settings";
-import { problemKey, shownPath } from "@/components/folder-list";
+import { shownPath } from "@/components/folder-list";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
@@ -123,7 +124,7 @@ export function PlainPlaceModal({
     (appChoices && choice === "app_folder" && appRule === null) ||
     (choice === "vault_folder" && vaultRule === null);
   const ruleLine = (rule: RowProblem | null | undefined) =>
-    rule && rule !== "empty" ? t(problemKey(rule)) : null;
+    rule && rule !== "empty" ? rowProblemText(rule, "unlocked_folder", t) : null;
 
   const pickInto = (apply: (path: string) => void) => {
     void (async () => {

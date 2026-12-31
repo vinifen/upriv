@@ -990,22 +990,6 @@ pub(crate) fn normalize_stored_name(raw: &str) -> String {
     composed.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A vault's folder inside `upriv-unlocked`: its display name, or `_` when a
-/// system cannot hold that name as a folder.
-pub(crate) fn sanitize_display_leaf(name: &str) -> String {
-    let normalized = normalize_stored_name(name);
-    if normalized.is_empty()
-        || normalized == "."
-        || normalized == ".."
-        || normalized.contains(is_refused_in_a_name)
-        || is_windows_reserved_device_name(&normalized)
-    {
-        "_".to_string()
-    } else {
-        normalized
-    }
-}
-
 /// The vault's folder inside an archive package, and the start of its export
 /// file name: the display name kept recognizable (`vaultFolderName` in
 /// `@upriv/shared`).
@@ -1426,8 +1410,6 @@ mod tests {
         assert!(vault_id_component("a:b").is_err());
         assert!(vault_id_component("a*b").is_err());
         assert_eq!(vault_id_component("ok-name").unwrap(), "ok-name");
-        assert_eq!(sanitize_display_leaf("CON"), "_");
-        assert_eq!(sanitize_display_leaf("A    B"), "A B");
         assert_eq!(
             normalize_stored_name("  TEST    ASDF   ASD  "),
             "TEST ASDF ASD"

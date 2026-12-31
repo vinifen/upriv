@@ -72,7 +72,9 @@ use crate::session::{record_unlock_success, with_vault_dir_lock, DataFolderJob, 
 use crate::settings::app_settings::{read_app_settings_readonly, DeviceRegistry};
 use crate::settings::tolerant::read_toml_readonly;
 use crate::settings::vault_settings::load_vault_settings_readonly;
-use crate::settings::{vault_groups_path, vault_settings_path, AppSettings, VaultGroupsFile};
+use crate::settings::{
+    vault_groups_path, vault_settings_path, AppSettings, VaultGroupsFile, VaultSettings,
+};
 
 use super::backup::{
     data_folder_zips, has_written_outside_backups, outside_zips_for_data_folder_delete,
@@ -285,9 +287,9 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
             }
             Err(_) => None,
         };
-        if vault_store_or_backups_too_new(vault_dir) {
-            too_new = true;
-        }
+        // The store of a newer Upriv names no identity this one reads.
+        let newer_store = vault_store_or_backups_too_new(vault_dir);
+        too_new |= newer_store;
         if has_written_outside_backups(vault_dir) {
             has_outside_backups = true;
         }
@@ -296,10 +298,17 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
             .map(|c| c.vault.display_name.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| folder_name.clone());
+        let mark = recorded_mark.as_ref();
+        let identity = if newer_store {
+            None
+        } else {
+            vault_identity_of(folder_name, vault_dir, settings.as_ref(), mark)
+        };
         plain_vaults.push(PlainVaultInfo {
             id: folder_name.clone(),
             display_name,
             settings,
+            identity,
         });
     }
 
@@ -466,14 +475,12 @@ fn delete_as(
         let vault_deleting = settings.as_ref().and_then(|c| c.deleting);
         let vault_deleting_outside =
             vault_deleting.is_some_and(|deleting| deleting.outside_backups);
-        // The identity the data folder's mark recorded, else the one the
-        // vault's own delete recorded, else what its store says now.
-        let identity = effective_mark
-            .identities
-            .get(&folder_name)
-            .copied()
-            .or_else(|| vault_deleting.and_then(|deleting| deleting.identity))
-            .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
+        let identity = vault_identity_of(
+            &folder_name,
+            &vault_dir,
+            settings.as_ref(),
+            Some(&effective_mark),
+        );
         if let Some(identity) = identity {
             effective_mark
                 .identities
@@ -489,6 +496,7 @@ fn delete_as(
             id: folder_name.clone(),
             display_name: display_name.clone(),
             settings,
+            identity,
         });
         vault_plans.push(VaultDeletePlan {
             id: folder_name,
@@ -869,6 +877,19 @@ fn forget_in_list(target: &DataFolderTarget) {
     }
 }
 
+/// The identity `mark` recorded for a vault, else the one the vault's own
+/// delete recorded, else what its store says now.
+fn vault_identity_of(
+    id: &str,
+    vault_dir: &Path,
+    settings: Option<&VaultSettings>,
+    mark: Option<&DataFolderDeleteMark>,
+) -> Option<uuid::Uuid> {
+    mark.and_then(|mark| mark.identities.get(id).copied())
+        .or_else(|| settings?.deleting?.identity)
+        .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)))
+}
+
 /// The `upriv-unlocked` folders of this device's rows, the app's and each
 /// vault's.
 fn row_unlocked_upriv_folders(
@@ -1117,8 +1138,9 @@ mod tests {
         assert!(crate::settings::too_new::too_new_files(Some(root.root()), None).is_empty());
     }
 
-    #[test]
-    fn continue_rediscovers_plain_folders_known_only_in_memory() {
+    /// Whether Continue leaves a plain-text folder no record names, whose
+    /// marker holds the identity `marked`, for a vault of the identity `named`.
+    fn folder_stays_on_continue(marked: uuid::Uuid, named: uuid::Uuid) -> bool {
         let home = TestHome::new();
         let root = initialize_data_folder(home.path()).unwrap();
         make_vault(&root, "notes", "Notes", false);
@@ -1129,15 +1151,30 @@ mod tests {
         crate::settings::save_vault_settings(&dir, &settings).unwrap();
         let upriv_folder = outside.path().join(UNLOCKED_FOLDER_NAME);
         crate::test_support::made_upriv_unlocked(&upriv_folder);
-        let folder = upriv_folder.join("Notes");
+        let folder = upriv_folder.join("notes");
         std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join(".upriv-plain"), br#"{"format_version":1,"vault_id":"notes","token":"t9","helper_files":[],"made_folder":true}"#).unwrap();
+        let marker = format!(
+            r#"{{"vault_id":"notes","identity":"{marked}","token":"t9","helper_files":[],"made_folder":true}}"#
+        );
+        std::fs::write(folder.join(".upriv-plain"), marker).unwrap();
         std::fs::write(folder.join("sample"), b"fixture").unwrap();
-        write_mark(&root.upriv_dir(), &DataFolderDeleteMark::default()).unwrap();
+        let mark = DataFolderDeleteMark {
+            identities: [("notes".to_string(), named)].into(),
+            ..Default::default()
+        };
+        write_mark(&root.upriv_dir(), &mark).unwrap();
         let result =
             delete_confirmed(None, DeleteMode::None, false, false, &test_job_id()).unwrap();
         assert_eq!(result.plain_kept, 0);
-        assert!(!folder.exists());
+        folder.exists()
+    }
+
+    #[test]
+    fn continue_rediscovers_plain_folders_known_only_in_memory() {
+        let identity = uuid::Uuid::new_v4();
+        assert!(!folder_stays_on_continue(identity, identity));
+        // A vault of the same name, of another data folder.
+        assert!(folder_stays_on_continue(identity, uuid::Uuid::new_v4()));
     }
 
     #[cfg(unix)]

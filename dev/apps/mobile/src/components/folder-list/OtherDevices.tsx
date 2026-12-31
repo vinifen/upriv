@@ -32,6 +32,7 @@ import {
   type FolderListPolicy,
   type FolderRow,
   type HereDevice,
+  rowProblemText,
 } from "@upriv/shared";
 import { useDeviceEditor, useDeviceRegistry, useToast } from "@upriv/shared/react";
 import { Button, Collapse, DisclosureChevron, Toast, type DropdownMenuItem } from "@/components/ui";
@@ -42,7 +43,6 @@ import { radii, spacing } from "@/theme/tokens";
 import { DeviceNameInput } from "./DeviceName";
 import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
 import { CARD_PADDING, ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
-import { problemKey } from "./problems";
 import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
@@ -438,7 +438,7 @@ function OtherDevice<F extends string>({
                             accessibilityRole="alert"
                             style={[typography.caption, { color: colors.onErrorContainer }]}
                           >
-                            {t(problemKey(problem))}
+                            {rowProblemText(problem, policy.kind, t)}
                           </Text>
                         ) : null}
                       </RowText>

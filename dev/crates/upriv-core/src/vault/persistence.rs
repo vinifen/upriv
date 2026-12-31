@@ -244,11 +244,6 @@ pub struct VaultPersistence {
     /// tree empties its rewritten list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spans_overwritten_save: Option<u64>,
-    /// The vault id at its first backup outside the data folder, which names
-    /// this vault's folder there. A rename keeps it while a backup is
-    /// recorded outside the data folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup_folder_id: Option<String>,
     /// The folders outside the data folder that hold zips Upriv wrote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backup_folders: Vec<BackupFolderRef>,
@@ -288,7 +283,6 @@ impl VaultPersistence {
             index_hash: None,
             files_bytes: None,
             spans_overwritten_save: None,
-            backup_folder_id: None,
             backup_folders: Vec::new(),
             backups_written: Vec::new(),
             backups_deleting: Vec::new(),
@@ -1104,7 +1098,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_FOLDER_REF)];
-        saved.backup_folder_id = Some("notes".into());
         save_vault_persistence(dir.path(), &saved).unwrap();
 
         update_vault_persistence(dir.path(), "notes", |persistence| {
@@ -1115,7 +1108,6 @@ mod tests {
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
         assert_eq!(loaded.content_hash.as_deref(), Some("hash"));
         assert_eq!(loaded.backups_written, saved.backups_written);
-        assert_eq!(loaded.backup_folder_id, saved.backup_folder_id);
     }
 
     /// A vault whose one zip holds `tree`, as two devices last backed it up.
@@ -1196,7 +1188,7 @@ mod tests {
     #[test]
     fn a_folder_gets_one_reference_per_device_and_goes_with_its_last_zip() {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let (b, c) = ("/mnt/b/upriv-backups/notes", "/mnt/c/upriv-notes-backups");
+        let (b, c) = ("/mnt/b/upriv-backups/notes", "/mnt/c/upriv-backups/notes");
         let mut reference = |dir: &str, id| saved.folder_ref_for(Path::new(dir), id);
         assert_eq!(reference(b, None), "f1");
         assert_eq!(reference(b, None), "f1");
@@ -1214,7 +1206,7 @@ mod tests {
     #[test]
     fn a_zip_whose_delete_did_not_finish_keeps_its_folder_and_shows_no_outside_backup() {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let reference = saved.folder_ref_for(Path::new("/mnt/b/upriv-notes-backups"), None);
+        let reference = saved.folder_ref_for(Path::new("/mnt/b/upriv-backups/notes"), None);
         saved.backups_deleting = vec![DeletingZip {
             written_at: None,
             name: "20260101000000-notes.zip".into(),
@@ -1303,7 +1295,7 @@ mod tests {
         };
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backup_folders = vec![
-            folder("f1", "/mnt/b/upriv-notes-backups"),
+            folder("f1", "/mnt/b/upriv-backups/notes"),
             folder("f2", "/home/alice"),
         ];
         saved.backups_written = vec![
@@ -1333,7 +1325,7 @@ mod tests {
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
         assert_eq!(
             loaded.backup_folders,
-            vec![folder("f1", "/mnt/b/upriv-notes-backups")]
+            vec![folder("f1", "/mnt/b/upriv-backups/notes")]
         );
         assert_eq!(
             loaded.backups_written,

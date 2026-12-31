@@ -11,7 +11,7 @@ use crate::paths::reserved::{is_content_uri, path_is_under_reserved_upriv_tree, 
 
 /// The folder Upriv makes for unlocked folders inside a row.
 pub const UNLOCKED_FOLDER_NAME: &str = "upriv-unlocked";
-/// The folder Upriv makes for the app's backups inside a row.
+/// The folder Upriv makes for backups inside a row.
 pub const BACKUPS_FOLDER_NAME: &str = "upriv-backups";
 
 /// Which list a row belongs to: each keeps out of the folders Upriv makes
@@ -45,6 +45,9 @@ pub enum PathIssue {
     /// Inside a folder Upriv makes for another list: a backup folder inside
     /// an unlocked folder, or the other way round.
     Overlap,
+    /// Inside the folder Upriv makes for this list: a vault's own folder, or
+    /// one Upriv does not know. The Upriv folder itself is a row.
+    InsideUprivFolder,
 }
 
 impl PathIssue {
@@ -54,6 +57,7 @@ impl PathIssue {
             Self::NotAbsolute => "not_absolute",
             Self::Reserved => "reserved",
             Self::Overlap => "overlap",
+            Self::InsideUprivFolder => "inside_upriv_folder",
         }
     }
 }
@@ -70,34 +74,21 @@ pub fn path_issue(system: DeviceSystem, kind: ListKind, path: &str) -> Option<Pa
     if path_is_under_reserved_upriv_tree(std::path::Path::new(path)) {
         return Some(PathIssue::Reserved);
     }
-    // An unlocked row may itself be an `upriv-unlocked` folder, never a
-    // folder inside one: a plain-text close wipes what is in there.
-    let last = parts.segments.len().saturating_sub(1);
-    let inside_other = parts
-        .segments
-        .iter()
-        .enumerate()
-        .any(|(index, segment)| match kind {
-            ListKind::UnlockedFolder => {
-                is_backups_folder_name(segment)
-                    || (segment == UNLOCKED_FOLDER_NAME && index != last)
-            }
-            ListKind::BackupFolder => segment == UNLOCKED_FOLDER_NAME,
-            ListKind::DataFolder => {
-                segment == UNLOCKED_FOLDER_NAME || is_backups_folder_name(segment)
-            }
-        });
-    inside_other.then_some(PathIssue::Overlap)
-}
-
-/// `upriv-backups`, or a vault's own `upriv-<folder id>-backups`, compared
-/// after the case fold of systems that ignore case.
-fn is_backups_folder_name(segment: &str) -> bool {
-    segment == BACKUPS_FOLDER_NAME
-        || segment
-            .strip_prefix("upriv-")
-            .and_then(|rest| rest.strip_suffix("-backups"))
-            .is_some_and(|id| !id.is_empty())
+    // The folder Upriv makes for each kind of row, and those of the others.
+    let (own, others): (Option<&str>, &[&str]) = match kind {
+        ListKind::UnlockedFolder => (Some(UNLOCKED_FOLDER_NAME), &[BACKUPS_FOLDER_NAME]),
+        ListKind::BackupFolder => (Some(BACKUPS_FOLDER_NAME), &[UNLOCKED_FOLDER_NAME]),
+        ListKind::DataFolder => (None, &[UNLOCKED_FOLDER_NAME, BACKUPS_FOLDER_NAME]),
+    };
+    let segments = &parts.segments;
+    let held = &segments[..segments.len().saturating_sub(1)];
+    if segments.iter().any(|name| others.contains(&name.as_str())) {
+        Some(PathIssue::Overlap)
+    } else if held.iter().any(|name| Some(name.as_str()) == own) {
+        Some(PathIssue::InsideUprivFolder)
+    } else {
+        None
+    }
 }
 
 /// True when `a` and `b` name the same folder on a `system` device.

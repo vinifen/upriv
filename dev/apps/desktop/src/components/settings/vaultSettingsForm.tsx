@@ -19,6 +19,7 @@ import {
   dataFolderBackupsFolder,
   encryptedFolderOn,
   encryptedFolderUnchosen,
+  fixedBackupFolders,
   folderStatusLine,
   inheritedUse,
   isPhoneSystem,
@@ -431,14 +432,16 @@ export function usePickFolder() {
 /**
  * The folders the fixed choices stand for on this device: Beside the data
  * folder, and where the Data folder choice keeps `vaultId`'s backups (every
- * vault's, for `null`). `null` until the data folder in use answers.
+ * vault's, for `null`), with the folders no backup row may repeat. `null`
+ * until the data folder in use answers.
  */
 function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
   const dataFolderPath = useDataFolderPath(useDataFolderService(), useTranslation().locale);
-  if (!here || !dataFolderPath) return { beside: null, dataFolderBackups: null };
+  if (!here || !dataFolderPath) return { beside: null, dataFolderBackups: null, noBackupRow: [] };
   return {
     beside: besideFolder(here.system, dataFolderPath),
     dataFolderBackups: dataFolderBackupsFolder(here.system, dataFolderPath, vaultId),
+    noBackupRow: fixedBackupFolders(here.system, dataFolderPath),
   };
 }
 
@@ -884,6 +887,7 @@ export function VaultSettingsBackupSection({
               folder: folders.dataFolderBackups,
             },
           ]}
+          fixedFolders={folders.noBackupRow}
           renderStatus={list.renderStatus}
           rowState={list.rowState}
           nameOf={list.nameOf}

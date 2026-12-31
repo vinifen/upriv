@@ -2,8 +2,8 @@
 //! hold them.
 //!
 //! The folder is the vault's unlocked folder on this device:
-//! `{row}/upriv-unlocked/{vault name}` for a row of its chain, or
-//! `{data folder}/upriv-unlocked/{vault name}` beside the data folder. The
+//! `{row}/upriv-unlocked/{vault id}` for a row of its chain, or
+//! `{data folder}/upriv-unlocked/{vault id}` beside the data folder. The
 //! settings name it; nothing sealed in the vault confirms it, so the unlock
 //! window shows it before the password ([`plain_destination`]).
 
@@ -17,8 +17,11 @@ use crate::error::{PlainDestinationReason, Result, UprivError};
 use crate::folder_list::unlocked::{self, UnlockedPlace};
 use crate::folder_list::{first_that_works, Try, Walk};
 use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
-use crate::paths::{is_inside_upriv_of, path_is_under_reserved_upriv_tree, DataFolder};
+use crate::paths::{
+    is_inside_upriv_of, path_is_under_reserved_upriv_tree, DataFolder, STORE_DIR_NAME,
+};
 use crate::settings::VaultSettings;
+use crate::store::vault_identity;
 use crate::vault::unlocked_destination::UnlockedDestination;
 use crate::vault::unlocked_folder::reach_place;
 
@@ -30,8 +33,8 @@ pub(super) struct Destination {
 }
 
 impl Destination {
-    pub(super) fn new(root: &DataFolder, place: UnlockedPlace, display_name: &str) -> Self {
-        let folder = place.vault_folder(root.root(), display_name);
+    pub(super) fn new(root: &DataFolder, place: UnlockedPlace, vault_id: &str) -> Self {
+        let folder = place.vault_folder(root.root(), vault_id);
         Self { place, folder }
     }
 
@@ -77,9 +80,8 @@ pub(crate) fn plain_destination(
         Err(UprivError::UnlockedFolderUnset) => return Ok(UnlockedDestination::Unset),
         Err(error) => return Err(error),
     };
-    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
-        match try_place(root, vault_id, &chain, place, display_name) {
+        match try_place(root, vault_id, &chain, place) {
             Try::Works(dest) => Try::Works(dest.folder),
             Try::Fails(state) => Try::Fails(state),
             Try::Stop(error) => Try::Stop(error),
@@ -97,10 +99,7 @@ pub(crate) fn preview_place(
 ) -> Result<(UnlockedPlace, PathBuf, volume::PlainFolderClass)> {
     super::require_known_device()?;
     let chain = places(root, settings)?;
-    let display_name = settings.vault.display_name.as_str();
-    match first_that_works(&chain, |place| {
-        try_place(root, vault_id, &chain, place, display_name)
-    }) {
+    match first_that_works(&chain, |place| try_place(root, vault_id, &chain, place)) {
         Walk::Works { value: dest, .. } => {
             let class = volume::inspect(&dest.folder).class;
             Ok((dest.place, dest.folder, class))
@@ -111,25 +110,31 @@ pub(crate) fn preview_place(
 }
 
 /// Whether `place`, one of `chain`, can take the vault's folder before
-/// anything is written: its folder answers and takes a write, the vault's folder is not around
-/// the data folder, and it is missing or empty. A failure of the folder
-/// itself moves the walk on; a leftover or an occupied folder stops it.
+/// anything is written: its folder answers and takes a write, the vault's
+/// folder is not around the data folder, and it is missing or empty. A
+/// failure of the folder itself moves the walk on; a leftover or an occupied
+/// folder stops it.
 pub(super) fn try_place(
     root: &DataFolder,
     vault_id: &str,
     chain: &[UnlockedPlace],
     place: &UnlockedPlace,
-    display_name: &str,
 ) -> Try<Destination, UprivError> {
-    let (place, state) = reach_place(root, chain, place, FOLDER_SWITCH_CHECK_LIMIT);
+    let (place, state) = reach_place(
+        root,
+        chain,
+        place,
+        Some(vault_id),
+        FOLDER_SWITCH_CHECK_LIMIT,
+    );
     if !state.is_ok() {
         return Try::Fails(state);
     }
-    let dest = Destination::new(root, place, display_name);
+    let dest = Destination::new(root, place, vault_id);
     if let Err(error) = check(root, &dest) {
         return Try::Stop(error);
     }
-    match inspect_leaf(&dest.folder, vault_id) {
+    match inspect_leaf(root, &dest.folder, vault_id) {
         Ok(_) => Try::Works(dest),
         Err(UprivError::Io(error)) => Try::Fails(FolderState::of_io(&error)),
         Err(error) => Try::Stop(error),
@@ -170,11 +175,13 @@ pub(super) enum Leaf {
     Empty,
 }
 
-/// The folder may be missing or empty ([`Leaf::Empty`]). A folder with this vault's marker is a
-/// crash leftover; one with another vault's marker belongs to that vault.
-pub(super) fn inspect_leaf(folder: &Path, vault_id: &str) -> Result<Leaf> {
+/// The folder may be missing or empty ([`Leaf::Empty`]). A folder with this
+/// vault's marker is a crash leftover; one with another vault's marker, or
+/// where an encrypted one shows its files, belongs to that vault.
+pub(super) fn inspect_leaf(root: &DataFolder, folder: &Path, vault_id: &str) -> Result<Leaf> {
     let not_a_folder = || refused(folder, PlainDestinationReason::NotAFolder);
     let occupied = || refused(folder, PlainDestinationReason::Occupied);
+    let another_vault = || refused(folder, PlainDestinationReason::AnotherVault);
     match crate::host_fs::entry_kind(folder) {
         Ok(crate::host_fs::EntryKind::Dir) => {}
         Ok(_) => return Err(not_a_folder()),
@@ -184,10 +191,16 @@ pub(super) fn inspect_leaf(folder: &Path, vault_id: &str) -> Result<Leaf> {
     if !owned_by_current_user(folder) {
         return Err(not_a_folder());
     }
-    match marker::read(folder).map_err(|_| occupied())? {
-        None => {}
-        Some(found) if found.vault_id == vault_id => return Err(UprivError::PlainLeftover),
-        Some(_) => return Err(occupied()),
+    if crate::mount::is_served(folder) {
+        return Err(another_vault());
+    }
+    if let Some(marker) = marker::read(folder).map_err(|_| occupied())? {
+        let store = root.vault_dir(vault_id)?.join(STORE_DIR_NAME);
+        return Err(if marker.names(vault_id, vault_identity(&store)) {
+            UprivError::PlainLeftover
+        } else {
+            another_vault()
+        });
     }
     if !super::disk::holds_only_temps(folder)? {
         return Err(occupied());
@@ -266,15 +279,15 @@ mod tests {
     use super::*;
     use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Row;
-    use crate::test_support::{data_folder_with, exact_tempdir};
+    use crate::test_support::{data_folder_with, exact_tempdir, quiet_settings, FAST_KDF};
 
     #[test]
     fn a_folder_inside_upriv_or_around_the_data_folder_is_reserved() {
         let (_tmp, root) = data_folder_with(&[]);
-        let beside = Destination::new(&root, UnlockedPlace::Beside, "Notes");
+        let beside = Destination::new(&root, UnlockedPlace::Beside, "notes");
         check(&root, &beside).unwrap();
         for folder in [
-            root.root().join(".upriv").join("Notes"),
+            root.root().join(".upriv").join("notes"),
             root.root().to_path_buf(),
             root.root().parent().unwrap().to_path_buf(),
         ] {
@@ -298,39 +311,53 @@ mod tests {
 
     #[test]
     fn the_leaf_must_be_missing_or_empty() {
-        let tmp = tempfile::tempdir().unwrap();
-        let folder = tmp.path().join("Notes");
-        assert_eq!(inspect_leaf(&folder, "notes").unwrap(), Leaf::Missing);
+        let (tmp, root) = data_folder_with(&[]);
+        let settings = quiet_settings("notes", "Notes");
+        crate::create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
+        let folder = tmp.path().join("notes");
+        let inspect = |folder: &Path| inspect_leaf(&root, folder, "notes");
+        assert_eq!(inspect(&folder).unwrap(), Leaf::Missing);
 
         std::fs::create_dir(&folder).unwrap();
-        assert_eq!(inspect_leaf(&folder, "notes").unwrap(), Leaf::Empty);
+        assert_eq!(inspect(&folder).unwrap(), Leaf::Empty);
 
-        let open = marker::Marker::open("notes", "t", &[], true);
-        marker::write(&folder, &open).unwrap();
-        assert!(matches!(
-            inspect_leaf(&folder, "notes"),
-            Err(UprivError::PlainLeftover)
-        ));
-        assert!(matches!(
-            inspect_leaf(&folder, "other"),
-            Err(UprivError::PlainDestinationInvalid {
-                reason: PlainDestinationReason::Occupied,
-                ..
-            })
-        ));
+        // Its own marker, one of a vault of the same name in another data
+        // folder, and one of another name.
+        let store = root.vault_dir("notes").unwrap().join(STORE_DIR_NAME);
+        let own = vault_identity(&store).unwrap();
+        for (id, identity, is_own) in [
+            ("notes", own, true),
+            ("notes", uuid::Uuid::new_v4(), false),
+            ("other", own, false),
+        ] {
+            let open = marker::Marker::open(id, identity, "t", &[], true);
+            marker::write(&folder, &open).unwrap();
+            let refused = inspect(&folder).unwrap_err();
+            if is_own {
+                assert!(matches!(refused, UprivError::PlainLeftover));
+            } else {
+                assert!(matches!(
+                    refused,
+                    UprivError::PlainDestinationInvalid {
+                        reason: PlainDestinationReason::AnotherVault,
+                        ..
+                    }
+                ));
+            }
+        }
 
         marker::remove(&folder).unwrap();
         // What an open cut off before its marker was in leaves.
         let (temp, _) = super::super::disk::create_temp(&folder).unwrap();
-        assert_eq!(inspect_leaf(&folder, "notes").unwrap(), Leaf::Empty);
+        assert_eq!(inspect(&folder).unwrap(), Leaf::Empty);
         std::fs::remove_file(&temp).unwrap();
         std::fs::create_dir(&temp).unwrap();
-        assert!(inspect_leaf(&folder, "notes").is_err());
+        assert!(inspect(&folder).is_err());
         std::fs::remove_dir(&temp).unwrap();
 
         std::fs::write(folder.join("someone-else.txt"), b"x").unwrap();
         assert!(matches!(
-            inspect_leaf(&folder, "notes"),
+            inspect(&folder),
             Err(UprivError::PlainDestinationInvalid {
                 reason: PlainDestinationReason::Occupied,
                 ..
@@ -340,7 +367,7 @@ mod tests {
         let file = tmp.path().join("file");
         std::fs::write(&file, b"x").unwrap();
         assert!(matches!(
-            inspect_leaf(&file, "notes"),
+            inspect(&file),
             Err(UprivError::PlainDestinationInvalid {
                 reason: PlainDestinationReason::NotAFolder,
                 ..
@@ -351,13 +378,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_leaf_that_is_a_link_is_not_a_folder() {
-        let tmp = tempfile::tempdir().unwrap();
+        let (tmp, root) = data_folder_with(&[]);
         let real = tmp.path().join("real");
         std::fs::create_dir(&real).unwrap();
-        let link = tmp.path().join("Notes");
+        let link = tmp.path().join("notes");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         assert!(matches!(
-            inspect_leaf(&link, "notes"),
+            inspect_leaf(&root, &link, "notes"),
             Err(UprivError::PlainDestinationInvalid {
                 reason: PlainDestinationReason::NotAFolder,
                 ..
@@ -383,12 +410,12 @@ mod tests {
         };
         let chain = [place(&gone), place(&drive)];
         assert!(matches!(
-            try_place(&root, "notes", &chain, &chain[0], "Notes"),
+            try_place(&root, "notes", &chain, &chain[0]),
             Try::Fails(FolderState::Missing)
         ));
-        match try_place(&root, "notes", &chain, &chain[1], "Notes") {
+        match try_place(&root, "notes", &chain, &chain[1]) {
             Try::Works(dest) => {
-                assert_eq!(dest.folder, drive.join("upriv-unlocked").join("Notes"));
+                assert_eq!(dest.folder, drive.join("upriv-unlocked").join("notes"));
             }
             _ => panic!("a drive that answers takes the vault"),
         }

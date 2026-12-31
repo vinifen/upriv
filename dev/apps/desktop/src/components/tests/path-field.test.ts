@@ -10,7 +10,7 @@ vi.mock("@/components/RevealPathButton", () => ({ RevealPathButton: () => null }
 /** How far a field can scroll: jsdom lays nothing out, so each path says it by its length. */
 const scrollEnd = (path: string) => path.length * 10;
 
-const LONG = "/media/usb/backups/upriv-notes-backups";
+const LONG = "/media/usb/backups/upriv-backups/notes";
 const LONGER = `${LONG}/saves/of/the/summer`;
 
 function field(value: string, ref = createRef<HTMLInputElement>()) {

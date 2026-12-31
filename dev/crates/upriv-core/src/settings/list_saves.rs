@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::{this_device, DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
-use crate::folder_list::backup::{app_fixed_backup_folders, AppBackupChoice, VaultBackupChoice};
+use crate::folder_list::backup::{fixed_backup_folders, AppBackupChoice, VaultBackupChoice};
 use crate::folder_list::folder_file::FolderFile;
 use crate::folder_list::unlocked::{
     app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedRow, VaultUnlockedChoice,
@@ -144,7 +144,7 @@ pub(crate) fn apply_app_lists(
         &mut settings.backup_folders.devices,
         &changes.backup_folders,
         device,
-        &app_fixed_backup_folders(root.root()),
+        &fixed_backup_folders(root.root()),
     )
 }
 
@@ -172,7 +172,12 @@ pub(crate) fn apply_vault_lists(
         device,
         &[],
     )?;
-    apply_changes(&mut after.backup.devices, &changes.backup, device, &[])
+    apply_changes(
+        &mut after.backup.devices,
+        &changes.backup,
+        device,
+        &fixed_backup_folders(root.root()),
+    )
 }
 
 /// The other devices whose groups a save removes, carried to every vault.

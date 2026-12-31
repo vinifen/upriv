@@ -54,6 +54,17 @@ describe("errorDisplayI18nKey", () => {
     expect(errorDisplayI18nKey(new RpcError("vault_busy", "held"))).toBe("error.vault_busy");
   });
 
+  it("gives a refusal the text of its reason, when the reason has one", () => {
+    const key = (code: string, reason?: string) =>
+      errorDisplayI18nKey(new RpcError(code, "refused", { path: "/mnt/usb", reason }));
+    expect(key("plain_destination_invalid", "another_vault")).toBe(
+      "error.plain_destination_another_vault",
+    );
+    expect(key("plain_destination_invalid", "not_empty")).toBe("error.plain_destination_invalid");
+    expect(key("plain_destination_invalid")).toBe("error.plain_destination_invalid");
+    expect(key("plain_folder_unreachable", "too_new")).toBe("error.plain_folder_too_new");
+  });
+
   it("maps insufficient_ram to the free memory key", () => {
     expect(errorDisplayI18nKey(new RpcError("insufficient_ram", "oom"))).toBe(
       "error.insufficient_ram",

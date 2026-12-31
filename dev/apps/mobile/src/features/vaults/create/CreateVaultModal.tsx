@@ -83,7 +83,7 @@ export function CreateVaultModal({
     [appSettings, here],
   );
   const wizardLists = useMemo<CreateVaultLists>(
-    () => ({ here, appUnlocked: appSettings.unlocked_folders }),
+    () => ({ here, appUnlocked: appSettings.unlocked_folders, dataFolder: null }),
     [here, appSettings.unlocked_folders],
   );
 

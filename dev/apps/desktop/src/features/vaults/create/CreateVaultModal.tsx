@@ -4,7 +4,12 @@ import { Button, FooterNotice, Modal } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
-import { useCreateVaultService, useDeviceService, useJobService } from "@/platform/services";
+import {
+  useCreateVaultService,
+  useDataFolderService,
+  useDeviceService,
+  useJobService,
+} from "@/platform/services";
 import {
   NO_VAULT_GROUPS,
   encryptedFolderOn,
@@ -20,6 +25,7 @@ import {
 import {
   hereDevice,
   useCreateVaultWizard,
+  useDataFolderPath,
   useDeviceInfo,
   useOnRefusedCreate,
 } from "@upriv/shared/react";
@@ -51,7 +57,7 @@ export function CreateVaultModal({
   onClose,
   onCreate,
 }: CreateVaultModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const createVaultService = useCreateVaultService();
   const jobService = useJobService();
   const {
@@ -63,9 +69,10 @@ export function CreateVaultModal({
   const here = useMemo(() => hereDevice(deviceInfo), [deviceInfo]);
   const driver = useUnlockedFolderDriver(open, deviceInfo);
   const [folderSwitchEdited, setFolderSwitchEdited] = useState(false);
+  const dataFolder = useDataFolderPath(useDataFolderService(), locale, open);
   const lists = useMemo<CreateVaultLists>(
-    () => ({ here, appUnlocked: appSettings.unlocked_folders }),
-    [here, appSettings.unlocked_folders],
+    () => ({ here, appUnlocked: appSettings.unlocked_folders, dataFolder }),
+    [here, appSettings.unlocked_folders, dataFolder],
   );
   const [createError, setCreateError] = useState<string | null>(null);
 

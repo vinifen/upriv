@@ -8,6 +8,7 @@ import {
   VAULT_BACKUP_LIST,
   VAULT_UNLOCKED_LIST,
   encryptedFolderUnchosen,
+  fixedBackupFolders,
   isAbsoluteOsFilesystemPath,
   isContentUri,
   rowProblems,
@@ -65,24 +66,37 @@ export interface CreateVaultLists {
   here: HereDevice | null;
   /** The app's unlocked folders: what As App settings gives the new vault on this device. */
   appUnlocked: AppUnlockedFolders;
+  /**
+   * The data folder in use, which no backup row here may repeat. `null` while
+   * it is not known, and on a phone, which reaches it as a mount and not by
+   * the address a row holds.
+   */
+  dataFolder: string | null;
 }
 
 /** No device known yet: no folder is missing. */
 export const NO_CREATE_VAULT_LISTS: CreateVaultLists = {
   here: null,
   appUnlocked: { when_encrypted: false, devices: {} },
+  dataFolder: null,
 };
 
 /**
  * True when a row of any device's group has a path the rules refuse. Core
  * writes a new vault's lists as they are, so every row is checked here, the
- * ones a carried settings file brought too.
+ * ones a carried settings file brought too. A row of `here` may not repeat
+ * its `fixedHere` folders.
  */
 function rowsInvalid<F extends string>(
   groups: DeviceGroups<F>,
   policy: FolderListPolicy<F>,
+  here: HereDevice | null,
+  fixedHere: readonly string[] = [],
 ): boolean {
-  return Object.values(groups).some((group) => rowProblems(undefined, group, policy).size > 0);
+  return Object.entries(groups).some(([id, group]) => {
+    const fixed = id === here?.id ? fixedHere : [];
+    return rowProblems(undefined, group, policy, fixed).size > 0;
+  });
 }
 
 /**
@@ -193,10 +207,12 @@ export function validateCreateVaultStep(
         else if (nameError === "too_long") errors.push("group_name_too_long");
         else if (nameError) errors.push("group_name_invalid");
       }
-      if (rowsInvalid(draft.backup.devices, VAULT_BACKUP_LIST)) {
+      const { here, dataFolder } = lists;
+      const fixedBackups = here ? fixedBackupFolders(here.system, dataFolder) : [];
+      if (rowsInvalid(draft.backup.devices, VAULT_BACKUP_LIST, here, fixedBackups)) {
         errors.push("backup_folder_row_invalid");
       }
-      if (rowsInvalid(draft.unlocked_folder.devices, VAULT_UNLOCKED_LIST)) {
+      if (rowsInvalid(draft.unlocked_folder.devices, VAULT_UNLOCKED_LIST, here)) {
         errors.push("unlocked_folder_row_invalid");
       }
       if (unlockedFolderUnchosen(draft, lists)) errors.push("unlocked_folder_unchosen");

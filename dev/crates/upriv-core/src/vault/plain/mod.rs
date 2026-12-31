@@ -379,12 +379,11 @@ pub(crate) fn activate(
         bytes,
         helpers,
     };
-    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
         if job.is_stopped() {
             return Try::Stop(UprivError::JobStopped);
         }
-        let dest = match dest::try_place(root, vault_id, &chain, place, display_name) {
+        let dest = match dest::try_place(root, vault_id, &chain, place) {
             Try::Works(dest) => dest,
             Try::Fails(state) => return Try::Fails(state),
             Try::Stop(error) => return Try::Stop(error),
@@ -401,7 +400,7 @@ pub(crate) fn activate(
         if !trusted {
             return Try::Fails(FolderState::Refused);
         }
-        let state = make_place(root, &dest.place, FOLDER_SWITCH_CHECK_LIMIT);
+        let state = make_place(root, &dest.place, vault_id, FOLDER_SWITCH_CHECK_LIMIT);
         if !state.is_ok() {
             return Try::Fails(state);
         }
@@ -451,7 +450,7 @@ fn fill_place(
             return Try::Fails(FolderState::NoRoom);
         }
     }
-    let leaf = match dest::inspect_leaf(&dest.folder, vault_id) {
+    let leaf = match dest::inspect_leaf(root, &dest.folder, vault_id) {
         Ok(leaf) => leaf,
         Err(UprivError::Io(error)) => return Try::Fails(FolderState::of_io(&error)),
         Err(error) => return Try::Stop(error),
@@ -472,20 +471,31 @@ fn fill_place(
     }
     let plain = PlainSession::new(
         dest.folder.clone(),
-        token,
+        token.clone(),
         plan.helpers.clone(),
         leaf == dest::Leaf::Missing,
         rules,
         plan.whole,
     );
-    let marker = Marker::open(vault_id, &plain.token, &plain.helpers, plain.made_folder);
-    if let Err(error) = with_open_session(vault_dir, |session| {
+    let marked = with_open_session(vault_dir, |session| {
+        let identity = session.keys.identity();
+        let marker = Marker::open(
+            vault_id,
+            identity,
+            &plain.token,
+            &plain.helpers,
+            plain.made_folder,
+        );
         session.plain = Some(plain);
-        Ok(())
-    }) {
-        let _ = runtime_state::remove_plain_record(root, vault_id, &marker.token);
-        return Try::Stop(error);
-    }
+        Ok(marker)
+    });
+    let marker = match marked {
+        Ok(marker) => marker,
+        Err(error) => {
+            let _ = runtime_state::remove_plain_record(root, vault_id, &token);
+            return Try::Stop(error);
+        }
+    };
     let worker = worker::register(vault_id, vault_dir, job.stop_flag());
     match fill(vault_dir, dest, leaf, &marker, &worker) {
         Ok(Filled::Done(files)) => {
@@ -1115,7 +1125,7 @@ mod tests {
                 fs_write_file(&root, "notes", &format!("/{name}"), &body(name)).unwrap();
             }
             let open = Self {
-                folder: place.join("upriv-unlocked/Notes"),
+                folder: place.join("upriv-unlocked/notes"),
                 _tmp: tmp,
                 root,
                 names,

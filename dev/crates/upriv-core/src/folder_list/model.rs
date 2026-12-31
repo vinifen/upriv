@@ -371,12 +371,6 @@ impl<F: FixedChoice> DeviceGroups<F> {
         group.rows.iter_mut().find(|row| row.number == number)
     }
 
-    /// Forget the ID of every row's folder: the next use of each makes one.
-    pub(crate) fn forget_row_ids(&mut self) {
-        let rows = self.0.values_mut().flat_map(|group| &mut group.rows);
-        rows.for_each(|row| row.id = None);
-    }
-
     /// The groups of the other devices.
     pub fn others<'a>(
         &'a self,

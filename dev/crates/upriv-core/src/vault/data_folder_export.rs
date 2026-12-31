@@ -1250,8 +1250,8 @@ mod tests {
         };
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backup_folders = vec![
-            folder("f1", "/mnt/b/upriv-notes-backups"),
-            folder("f2", "/mnt/c/upriv-notes-backups"),
+            folder("f1", "/mnt/b/upriv-backups/notes"),
+            folder("f2", "/mnt/c/upriv-backups/notes"),
         ];
         saved.backups_written = vec![
             written("20260101000000-notes.zip", DEFAULT_FOLDER_REF),

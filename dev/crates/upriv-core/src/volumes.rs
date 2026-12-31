@@ -59,9 +59,7 @@ impl LinuxMount {
 /// ASCII: a folder made there with one comes back under another name.
 pub(crate) fn loses_letters(path: &Path) -> bool {
     #[cfg(test)]
-    if tests::LOSES_LETTERS
-        .with_borrow(|drive| drive.as_deref().is_some_and(|at| path.starts_with(at)))
-    {
+    if tests::loses_letters_here(path) {
         return true;
     }
     #[cfg(target_os = "linux")]
@@ -231,17 +229,19 @@ fn windows_volumes() -> Vec<MountedVolume> {
 pub(crate) mod tests {
     use super::*;
 
-    thread_local! {
-        pub(super) static LOSES_LETTERS: std::cell::RefCell<Option<PathBuf>> =
-            const { std::cell::RefCell::new(None) };
+    static LOSES_LETTERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn loses_letters_here(path: &Path) -> bool {
+        let drives = crate::session::lock_table(&LOSES_LETTERS);
+        drives.iter().any(|drive| path.starts_with(drive))
     }
 
-    /// Treat `drive` as mounted without the letters outside ASCII while `run`
-    /// runs on this thread.
+    /// Treat `drive`, a temporary folder of one test, as mounted without the
+    /// letters outside ASCII while `run` runs.
     pub(crate) fn on_a_drive_that_loses_letters<T>(drive: &Path, run: impl FnOnce() -> T) -> T {
-        LOSES_LETTERS.set(Some(drive.to_path_buf()));
+        crate::session::lock_table(&LOSES_LETTERS).push(drive.to_path_buf());
         let result = run();
-        LOSES_LETTERS.set(None);
+        crate::session::lock_table(&LOSES_LETTERS).retain(|at| at != drive);
         result
     }
 

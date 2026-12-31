@@ -15,11 +15,17 @@ export type DeviceId = string;
 export type FolderListKind = "data_folder" | "unlocked_folder" | "backup_folder";
 
 /** Why a row's path is refused (core `PathIssue`). */
-export type FolderPathIssue = "empty" | "not_absolute" | "reserved" | "overlap";
+export type FolderPathIssue =
+  | "empty"
+  | "not_absolute"
+  | "reserved"
+  | "overlap"
+  /** Inside the folder Upriv makes for this same list. */
+  | "inside_upriv_folder";
 
 /** The folder Upriv makes for unlocked folders inside a row. */
 export const UNLOCKED_FOLDER_NAME = "upriv-unlocked";
-/** The folder Upriv makes for the app's backups inside a row. */
+/** The folder Upriv makes for backups inside a row, of the app's list and of a vault's. */
 export const BACKUPS_FOLDER_NAME = "upriv-backups";
 /** Longest row name, in characters. */
 export const ROW_NAME_MAX_CHARS = 80;

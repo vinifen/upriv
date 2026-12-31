@@ -17,6 +17,9 @@ const jobService = {};
 const deviceService = {
   info: async () => ({ id: "a".repeat(32), system: "linux" }),
 };
+const dataFolderService = {
+  resolve: async () => ({ status: "found", rootPath: "/data/Upriv" }),
+};
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/features/app/settings", () => ({
@@ -30,6 +33,7 @@ vi.mock("@/platform/services", () => ({
   useCreateVaultService: () => createVaultService,
   useJobService: () => jobService,
   useDeviceService: () => deviceService,
+  useDataFolderService: () => dataFolderService,
 }));
 vi.mock("../createVaultSteps", () => ({
   renderCreateVaultStep: (_step: string, { problemRef }: { problemRef: Ref<HTMLDivElement> }) =>

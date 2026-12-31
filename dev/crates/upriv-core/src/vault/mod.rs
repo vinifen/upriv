@@ -1771,12 +1771,11 @@ mode = "encrypted"
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         persistence::update_vault_persistence(&vault_dir, "notes", |saved| {
-            saved.backup_folder_id = Some("notes".into());
             saved.backup_folders.push(persistence::BackupFolderRef {
                 reference: "row".into(),
                 device: "desk".into(),
                 system: crate::device::DeviceSystem::Linux,
-                path: "/backups/upriv-notes-backups".into(),
+                path: "/backups/upriv-backups/notes".into(),
                 id: None,
             });
             saved.backups_written.push(persistence::WrittenZip {

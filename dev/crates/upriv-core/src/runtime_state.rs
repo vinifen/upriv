@@ -767,8 +767,9 @@ fn mounted_on_this_device(entry: &RuntimeVaultEntry) -> bool {
 }
 
 /// Return `entry.mount_point` only when it belongs to this device and sits
-/// directly inside an `upriv-unlocked` that carries a valid folder ID file, so a synced or tampered `state.json` cannot point
-/// `force_unmount` / `remove_dir` at an arbitrary directory.
+/// directly inside an `upriv-unlocked` that carries a valid folder ID file, so
+/// a synced or tampered `state.json` cannot point `force_unmount` /
+/// `remove_dir` at an arbitrary directory.
 ///
 /// Never calls `stat` on the leaf path itself: a dead FUSE mount returns
 /// `ENOTCONN` from `stat`.
@@ -820,14 +821,18 @@ fn release_mount(root: &DataFolder, id: &str, record: &RuntimeVaultEntry) -> Res
     let Some(path) = mount_leaf_on_this_device(record) else {
         return Ok(false);
     };
-    if crate::mount::force_unmount(&path).is_err() {
-        return Ok(false);
-    }
-    crate::mount::purge_folder_thumbnails(&path);
-    crate::vault::purge_recent_async(&path);
-    if let Err(e) = crate::host_fs::remove_dir(&path) {
-        if e.kind() != std::io::ErrorKind::NotFound {
+    // While another Upriv shows a vault there, this one's mount is gone, and
+    // the folder is that vault's.
+    if !crate::mount::is_served(&path) {
+        if crate::mount::force_unmount(&path).is_err() {
             return Ok(false);
+        }
+        crate::mount::purge_folder_thumbnails(&path);
+        crate::vault::purge_recent_async(&path);
+        if let Err(e) = crate::host_fs::remove_dir(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Ok(false);
+            }
         }
     }
     with_state_lock(|| {
@@ -1591,7 +1596,7 @@ mode = "encrypted"
             let upriv_folder = tmp.path().join(upriv_folder).join("upriv-unlocked");
             crate::host_fs::create_dir_all(upriv_folder.parent().unwrap()).unwrap();
             crate::test_support::made_upriv_unlocked(&upriv_folder);
-            upriv_folder.join("Notes")
+            upriv_folder.join("notes")
         };
         let gone = point("gone").display().to_string();
         mark_session_open(&root, "notes", Some(gone)).unwrap();

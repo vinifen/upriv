@@ -83,12 +83,12 @@ export { encryptedFolderOn, encryptedFolderUnchosen } from "./unlocked";
 export { folderWorks, inheritedUse, listUse } from "./use";
 export type { FolderUser, InheritedUse } from "./use";
 export {
-  appBackupFixedFolders,
   appUnlockedFixedFolders,
   besideFolder,
   choiceFolder,
   dataFolderBackupsFolder,
   dataFolderFixedFolders,
+  fixedBackupFolders,
 } from "./fixed";
 export type { LandsAt, RowProblem } from "./changes";
 export {
@@ -151,6 +151,7 @@ export {
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   folderStatusLine,
+  rowProblemText,
   attachMessage,
   switchMessage,
   switchesMessage,

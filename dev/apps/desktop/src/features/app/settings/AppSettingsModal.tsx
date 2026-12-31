@@ -26,7 +26,7 @@ import {
   APP_SETTINGS_SECTIONS,
   APP_UNLOCKED_LIST,
   appListChanges,
-  appBackupFixedFolders,
+  fixedBackupFolders,
   appSettingsEqual,
   appUnlockedFixedFolders,
   catalogTranslator,
@@ -334,7 +334,7 @@ export function AppSettingsModal({
       formSettings.backup_folders.devices,
       APP_BACKUP_LIST,
       hereId,
-      here ? appBackupFixedFolders(here.system, resolvedRootPath) : [],
+      here ? fixedBackupFolders(here.system, resolvedRootPath) : [],
     );
 
   const handleSaveClick = () => {

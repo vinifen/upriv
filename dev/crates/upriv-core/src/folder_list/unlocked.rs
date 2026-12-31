@@ -3,8 +3,8 @@
 //! `vault_settings.toml`), the folder each vault gets on this device, and the
 //! `upriv-unlocked` folder Upriv makes inside a row.
 //!
-//! A vault's unlocked folder is `{row}/upriv-unlocked/{vault name}`, or
-//! `{data folder}/upriv-unlocked/{vault name}` for Beside the data folder.
+//! A vault's unlocked folder is `{row}/upriv-unlocked/{vault id}`, or
+//! `{data folder}/upriv-unlocked/{vault id}` for Beside the data folder.
 //! Each `upriv-unlocked` holds its `.upriv-folder.toml`
 //! ([`super::folder_file`]) from the first time Upriv uses it.
 
@@ -149,12 +149,7 @@ impl UnlockedRow {
     /// `upriv-unlocked` in the row's folder, or the row itself when it
     /// already is one.
     fn saved_upriv_folder(&self) -> PathBuf {
-        let base = super::row_folder(&self.row.path);
-        if super::names_folder(&base, UNLOCKED_FOLDER_NAME) {
-            base
-        } else {
-            base.join(UNLOCKED_FOLDER_NAME)
-        }
+        super::upriv_folder_in(&self.row.path, UNLOCKED_FOLDER_NAME)
     }
 }
 
@@ -223,10 +218,9 @@ impl UnlockedPlace {
             .map_or_else(|| upriv_folder.clone(), Path::to_path_buf)
     }
 
-    /// `{upriv folder}/{vault name}`.
-    pub fn vault_folder(&self, data_folder: &Path, display_name: &str) -> PathBuf {
-        self.upriv_folder(data_folder)
-            .join(crate::paths::sanitize_display_leaf(display_name))
+    /// `{upriv folder}/{vault id}`.
+    pub fn vault_folder(&self, data_folder: &Path, vault_id: &str) -> PathBuf {
+        self.upriv_folder(data_folder).join(vault_id)
     }
 
     pub fn in_data_folder(&self) -> bool {

@@ -11,7 +11,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::device::{this_device, DeviceSystem};
-use crate::folder_list::backup::{AppBackupFolders, BackupPlace};
+use crate::folder_list::backup::BackupPlace;
 use crate::folder_list::backup_dirs::zips_dirs;
 use crate::folder_list::unlocked::{
     self, AppUnlockedFolders, UnlockedPlace, UnlockedRow, VaultUnlockedFolder,
@@ -29,7 +29,7 @@ use crate::settings::{
     VaultSettings,
 };
 
-use super::backup_folder::{backup_folder_id, reach, targets_of, zip_bytes_of, BackupTarget};
+use super::backup_folder::{reach, zip_bytes_of, BackupTarget};
 use super::folder_names::{name_folders, FolderNameStatus, NamedFolder, UnchangedName};
 use super::plain::{classify_folder, PlainFolderClass};
 use super::unlocked_folder::reach_place;
@@ -145,7 +145,7 @@ fn unlocked_row(
         .find(|place| place.row().is_some_and(|row| row.path == path))
         .cloned()
         .unwrap_or_else(|| UnlockedPlace::AppRow(UnlockedRow::new(new_row(path), None)));
-    reach_place(root, &chain, &place, FOLDER_STATUS_CHECK_LIMIT)
+    reach_place(root, &chain, &place, vault_id, FOLDER_STATUS_CHECK_LIMIT)
 }
 
 /// The row at `path` of the backup list the window shows, where its folder is
@@ -155,32 +155,32 @@ fn backup_row(
     path: &str,
     vault_id: Option<&str>,
 ) -> Option<(BackupTarget, FolderState)> {
-    let app = AppBackupFolders::default();
-    let is_row = |target: &BackupTarget| target.place.row().is_some_and(|row| row.path == path);
-    let mut chain = match vault_id {
-        Some(id) => {
-            let vault_dir = root.vault_dir(id).ok()?;
-            let vault = vault_settings(root, id).map(|settings| settings.backup.devices);
-            let mut chain = targets_of(&app, &vault.unwrap_or_default(), id, &vault_dir);
-            if !chain.iter().any(is_row) {
-                let place = BackupPlace::VaultRow(new_row(path));
-                let folder_id = backup_folder_id(&vault_dir, id);
-                chain.push(BackupTarget::of(place, &vault_dir, &folder_id));
-            }
-            chain
-        }
-        None => {
-            let app = load_app_settings_at(root.root());
-            let app = app.map(|loaded| loaded.settings.backup_folders);
-            let rows = app.unwrap_or_default().devices;
-            let rows = rows.rows_here(this_device()).iter().cloned();
-            rows.map(BackupTarget::of_every_vault).collect()
-        }
-    };
-    if !chain.iter().any(is_row) {
-        chain.push(BackupTarget::of_every_vault(new_row(path)));
+    let device = this_device();
+    let vault_dir = vault_id.map(|id| root.vault_dir(id)).transpose().ok()?;
+    let mut rows = match vault_id {
+        Some(id) => vault_settings(root, id)
+            .map(|settings| settings.backup.devices.rows_here(device).to_vec()),
+        None => load_app_settings_at(root.root()).ok().map(|app| {
+            app.settings
+                .backup_folders
+                .devices
+                .rows_here(device)
+                .to_vec()
+        }),
     }
-    let at = chain.iter().position(is_row)?;
+    .unwrap_or_default();
+    let saved = rows.iter().position(|row| row.path == path);
+    let at = saved.unwrap_or(rows.len());
+    if saved.is_none() {
+        rows.push(new_row(path));
+    }
+    let chain: Vec<BackupTarget> = rows
+        .into_iter()
+        .map(|row| match vault_id.zip(vault_dir.as_deref()) {
+            Some((id, dir)) => BackupTarget::of(BackupPlace::VaultRow(row), dir, id),
+            None => BackupTarget::of_every_vault(row),
+        })
+        .collect();
     Some(reach(&chain, at, None, FOLDER_STATUS_CHECK_LIMIT, &|| {
         false
     }))
@@ -466,8 +466,8 @@ mod tests {
     fn a_saved_row_says_where_its_folder_is_and_when_it_is_gone() {
         let (tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
-        let upriv_folder = old.join("upriv-notes-backups");
-        std::fs::create_dir_all(&upriv_folder).unwrap();
+        let upriv_folder = old.join("upriv-backups");
+        std::fs::create_dir_all(upriv_folder.join("notes")).unwrap();
         let file =
             folder_file::ensure(&upriv_folder, ListKind::BackupFolder, Kept::default()).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();

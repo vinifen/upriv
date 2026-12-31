@@ -10,6 +10,7 @@ import {
   type FolderState,
   type HereDevice,
   type NameOf,
+  rowProblemText,
 } from "@upriv/shared";
 import {
   useDeviceRegistry,
@@ -39,7 +40,6 @@ import {
   looseCardStyle,
   rowCardStyle,
 } from "./parts";
-import { problemKey } from "./problems";
 import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
@@ -538,7 +538,7 @@ function ChoiceCard<F extends string>({
                 accessibilityRole="alert"
                 style={[typography.caption, { color: colors.onErrorContainer }]}
               >
-                {t(problemKey(problem))}
+                {rowProblemText(problem, list.policy.kind, t)}
               </Text>
             ) : row ? (
               shown ? (

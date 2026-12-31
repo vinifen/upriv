@@ -32,6 +32,7 @@ import {
   type FolderListPolicy,
   type FolderRow,
   type HereDevice,
+  rowProblemText,
 } from "@upriv/shared";
 import { useDeviceEditor, useDeviceRegistry } from "@upriv/shared/react";
 import { useCopyPath } from "@/components/CopyPathButton";
@@ -46,7 +47,6 @@ import {
 import { useTranslation } from "@/i18n";
 import { DeviceNameInput } from "./DeviceName";
 import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
-import { problemKey } from "./FolderList";
 import { ListBadge, PlaceMark, RowMenu, RowText } from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 
@@ -399,7 +399,7 @@ function OtherDevice<F extends string>({
                       ) : null}
                       {problem ? (
                         <span className="mt-1 block text-xs text-on-error-container" role="alert">
-                          {t(problemKey(problem))}
+                          {rowProblemText(problem, policy.kind, t)}
                         </span>
                       ) : null}
                     </RowText>

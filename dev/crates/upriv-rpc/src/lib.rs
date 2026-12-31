@@ -1836,6 +1836,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             match issue {
                 upriv_core::folder_list::PathIssue::Reserved => "folder_path_reserved",
                 upriv_core::folder_list::PathIssue::Overlap => "folder_overlap",
+                upriv_core::folder_list::PathIssue::InsideUprivFolder => {
+                    "folder_inside_upriv_folder"
+                }
                 upriv_core::folder_list::PathIssue::Empty
                 | upriv_core::folder_list::PathIssue::NotAbsolute => "folder_path_invalid",
             },
@@ -2123,6 +2126,22 @@ mod error_mapping_tests {
             assert_eq!(error.code, wire, "os error {os_code}");
             assert_eq!(error.details, None);
         }
+    }
+
+    #[test]
+    fn a_folder_inside_upriv_backups_has_its_own_code_and_names_the_path() {
+        use upriv_core::folder_list::PathIssue;
+        let path = "/mnt/usb/upriv-backups/notes";
+        let refused = |issue| {
+            let path = path.into();
+            let error = upriv_core::UprivError::FolderPathRefused { path, issue };
+            super::map_core_err_response(error, false).error.unwrap()
+        };
+        let own = refused(PathIssue::InsideUprivFolder);
+        assert_eq!(own.code, "folder_inside_upriv_folder");
+        let details = serde_json::json!({ "path": path, "issue": "inside_upriv_folder" });
+        assert_eq!(own.details, Some(details));
+        assert_eq!(refused(PathIssue::Overlap).code, "folder_overlap");
     }
 
     #[test]

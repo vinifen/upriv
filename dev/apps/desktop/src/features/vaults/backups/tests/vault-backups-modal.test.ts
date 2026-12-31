@@ -42,7 +42,7 @@ function folderSection(
   return {
     folder: "f2",
     kind,
-    path: "/mnt/drive/upriv-notes-backups",
+    path: "/mnt/drive/upriv-backups/notes",
     device: { id: "b".repeat(32), system: "linux" },
     status: "ok",
     entries,
@@ -62,13 +62,13 @@ function dataSection(entries: VaultBackupEntry[]): VaultBackupSection {
 const ON_DRIVE = backupEntry("20260103000000", {
   key: "f2/rotating/20260103000000-notes.zip",
   sizeBytes: 4096,
-  path: "/mnt/drive/upriv-notes-backups/rotating/20260103000000-notes.zip",
+  path: "/mnt/drive/upriv-backups/notes/rotating/20260103000000-notes.zip",
 });
 
 /** The folders of this device's lists Move offers: `f2`, then the default folder. */
 const DESTINATIONS: BackupDestination[] = [
   {
-    path: "/mnt/drive/upriv-notes-backups",
+    path: "/mnt/drive/upriv-backups/notes",
     choice: { kind: "row", number: 1, name: "Travel drive" },
     folder: "/mnt/drive",
   },
@@ -347,7 +347,7 @@ describe("Move backups", () => {
     fireEvent.click(rowAction(PLAIN, "modal.backup.move"));
     await within(row(PLAIN)).findByText("Travel drive");
     fireEvent.click(rowButton(PLAIN, "modal.backup.move"));
-    expect(onMove).toHaveBeenCalledWith([PLAIN_KEY], "/mnt/drive/upriv-notes-backups");
+    expect(onMove).toHaveBeenCalledWith([PLAIN_KEY], "/mnt/drive/upriv-backups/notes");
     expect(screen.queryByText("modal.backup.move_to")).toBeNull();
   });
 
@@ -415,7 +415,7 @@ describe("Move backups", () => {
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move_selected" }));
     await screen.findByText("modal.backup.move_to");
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move" }));
-    expect(onMove).toHaveBeenCalledWith([PIN_KEY, PLAIN_KEY], "/mnt/drive/upriv-notes-backups");
+    expect(onMove).toHaveBeenCalledWith([PIN_KEY, PLAIN_KEY], "/mnt/drive/upriv-backups/notes");
   });
 
   /** Move of what is selected, in the bar under the list. */
@@ -1021,7 +1021,7 @@ describe("VaultBackupsModal places", () => {
     );
     expect(screen.getAllByText("folder_list.badge.in_use")).toHaveLength(1);
     expect(screen.getByText("modal.backup.group.default")).toBeTruthy();
-    const folder = screen.getByText("/mnt/drive/upriv-notes-backups");
+    const folder = screen.getByText("/mnt/drive/upriv-backups/notes");
     expect(follows(folder, row(ON_DRIVE))).toBe(true);
     expect(within(row(ON_DRIVE)).queryByText(ON_DRIVE.path)).toBeNull();
     expect(screen.getByText("modal.backup.folder.written_by")).toBeTruthy();
@@ -1049,12 +1049,12 @@ describe("VaultBackupsModal places", () => {
     services.backups.forgetFolder = forgetFolder;
     listing(
       dataSection([PLAIN]),
-      folderSection("other", [], { path: "/mnt/gone/upriv-notes-backups", status: "missing" }),
+      folderSection("other", [], { path: "/mnt/gone/upriv-backups/notes", status: "missing" }),
     );
     await show();
 
     expect(screen.getByText("folder_list.status.missing")).toBeTruthy();
-    expect(screen.getByText("/mnt/gone/upriv-notes-backups")).toBeTruthy();
+    expect(screen.getByText("/mnt/gone/upriv-backups/notes")).toBeTruthy();
     expect(screen.getByRole("button", { name: "action.retry" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.folder.forget" }));
     await waitFor(() => expect(forgetFolder).toHaveBeenCalledWith("notes", "f2"));

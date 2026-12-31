@@ -1959,7 +1959,7 @@ mode = "encrypted"
         create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         update_vault_persistence(&vault_dir, "notes", |persistence| {
-            persistence.backup_folder_id = Some("earlier-name".into());
+            persistence.note_changed_blobs(["0badcafe".to_string()]);
         })
         .unwrap();
 
@@ -1969,7 +1969,7 @@ mode = "encrypted"
         close_vault(&root, "notes").unwrap();
 
         let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
-        assert_eq!(saved.backup_folder_id.as_deref(), Some("earlier-name"));
+        assert_eq!(saved.changed_blobs, ["0badcafe"]);
         assert_eq!(saved.backups_written.len(), 2);
     }
 
@@ -2534,7 +2534,7 @@ mode = "encrypted"
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
         std::fs::create_dir_all(&upriv_folder).unwrap();
-        let point = upriv_folder.join("Notes");
+        let point = upriv_folder.join("notes");
         let mounted =
             crate::mount::mount_encrypted(root.clone(), "notes".into(), point.clone()).unwrap();
         std::fs::write(point.join("a.txt"), b"alpha").unwrap();
@@ -3653,7 +3653,7 @@ mod storage_tests {
         settings.storage = sealed;
         unlocked_rows(&mut settings, &[&places]);
         create_vault(&root, settings, PW, FAST_KDF).unwrap();
-        let folder = places.join(UNLOCKED_FOLDER_NAME).join("Notes");
+        let folder = places.join(UNLOCKED_FOLDER_NAME).join("notes");
         (tmp, root, folder)
     }
 

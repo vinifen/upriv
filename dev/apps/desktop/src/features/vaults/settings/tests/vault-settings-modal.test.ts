@@ -50,7 +50,7 @@ vi.mock("@/platform/services", () => {
     rename: (id: string, name: string) => rename(id, name),
   };
   const device = { info: async () => ({ id: "a".repeat(32), system: "linux" }) };
-  const none = { resolve: async () => ({ status: "found", rootPath: "/data/Upriv/.upriv" }) };
+  const none = { resolve: async () => ({ status: "found", rootPath: "/data/Upriv" }) };
   const folders = {
     session: async () => null,
     status: async () => ({ state: "ok", details: null }),
@@ -353,6 +353,39 @@ describe("VaultSettingsModal", () => {
       passes: 8,
     });
     now.mockRestore();
+  });
+
+  it("holds Save for a backup folder that is the data folder, or inside its upriv-backups", async () => {
+    render(
+      createElement(VaultSettingsModal, {
+        vault: NOTES,
+        takenNames: [],
+        area: "general",
+        open: true,
+        onClose: vi.fn(),
+        onNotice: vi.fn(),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "modal.vault_settings.section.backup" }),
+    );
+    press("folder_list.action.add");
+    const path = screen.getByLabelText("folder_list.field.path");
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "modal.vault_settings.save",
+    });
+    const refused = [
+      ["/data/Upriv", "duplicate"],
+      ["/data/Upriv/upriv-backups", "duplicate"],
+      ["/data/Upriv/upriv-backups/notes", "inside_upriv_folder:upriv-backups"],
+    ];
+    for (const [typed, problem] of refused) {
+      fireEvent.change(path, { target: { value: typed } });
+      expect(await screen.findByText(`folder_list.problem.${problem}`), typed).toBeDefined();
+      expect(save.disabled, typed).toBe(true);
+    }
+    fireEvent.change(path, { target: { value: "/mnt/usb" } });
+    expect(save.disabled).toBe(false);
   });
 
   it("goes from field to field with Enter, then to the change", async () => {

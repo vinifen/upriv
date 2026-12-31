@@ -20,7 +20,7 @@ vi.mock("@/components/ui", () => ({
 }));
 vi.mock("@/components/PathField", () => ({ PathField: "path" }));
 vi.mock("@/components/settings", () => ({ PolicyRadioOption: "option" }));
-vi.mock("@/components/folder-list", () => ({ problemKey: vi.fn(), shownPath: vi.fn() }));
+vi.mock("@/components/folder-list", () => ({ shownPath: vi.fn() }));
 vi.mock("@/platform/services", () => ({}));
 vi.mock("@/theme", () => ({ useTheme: () => ({ colors: {}, typography: {} }) }));
 vi.mock("@/i18n", () => ({

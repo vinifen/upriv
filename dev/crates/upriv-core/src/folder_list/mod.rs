@@ -39,6 +39,22 @@ pub fn row_folder(path: &str) -> PathBuf {
     }
 }
 
+/// The folder `name` Upriv makes in the row at `path`, or the row itself when
+/// it already is one. A phone's address tells the name of the folder picked,
+/// which its root here does not.
+fn upriv_folder_in(path: &str, name: &str) -> PathBuf {
+    let base = row_folder(path);
+    let is_one = match path_rules::address_folder_name(path) {
+        Some(picked) => picked == name,
+        None => names_folder(&base, name),
+    };
+    if is_one {
+        base
+    } else {
+        base.join(name)
+    }
+}
+
 /// Whether a folder's name is `name`, the way the current system compares
 /// names: Windows and macOS ignore case.
 pub(crate) fn names_folder(folder: &std::path::Path, name: &str) -> bool {

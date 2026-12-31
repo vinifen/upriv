@@ -45,12 +45,12 @@ export function appUnlockedFixedFolders(system: DeviceSystem, dataFolder: string
 }
 
 /**
- * The folders the app backup list's fixed choice names here (core
- * `app_fixed_backup_folders`): the data folder in use, whose
- * `upriv-backups` holds each vault's zips, and that folder, where a row
- * would write beside them. None while the data folder is not known.
+ * The folders Default folder names here, in the app's backup list and in a
+ * vault's (core `fixed_backup_folders`), which no row may repeat: the data
+ * folder in use, and the `upriv-backups` in it that holds each vault's zips.
+ * None while the data folder is not known.
  */
-export function appBackupFixedFolders(system: DeviceSystem, dataFolder: string | null): string[] {
+export function fixedBackupFolders(system: DeviceSystem, dataFolder: string | null): string[] {
   return dataFolder ? [dataFolder, dataFolderBackupsFolder(system, dataFolder, null)] : [];
 }
 

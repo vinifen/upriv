@@ -486,7 +486,7 @@ mode = "encrypted"
         )
         .unwrap();
         assert!(matches!(attached, AttachAnswer::Mounted { .. }));
-        assert!(evil.join("upriv-unlocked").join("Notes").host_is_dir());
+        assert!(evil.join("upriv-unlocked/notes").host_is_dir());
         close_vault(&root, "notes").unwrap();
 
         // Next open trusts the approved path automatically without prompting.
@@ -652,7 +652,7 @@ mode = "encrypted"
         std::fs::rename(&old, &new).unwrap();
         pretend_drive(&new);
         let path = open().expect("another path asks");
-        let folder = new.join("Open/upriv-unlocked/Notes");
+        let folder = new.join("Open/upriv-unlocked/notes");
         assert_eq!(path, folder.display().to_string());
         let decision = Some(AttachDecision::Approve { path });
         attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), decision).unwrap();
@@ -663,7 +663,7 @@ mode = "encrypted"
 
         std::fs::rename(&new, &old).unwrap();
         assert_eq!(open(), None);
-        assert!(old.join("Open/upriv-unlocked/Notes").host_is_dir());
+        assert!(old.join("Open/upriv-unlocked/notes").host_is_dir());
         close_vault(&root, "notes").unwrap();
     }
 

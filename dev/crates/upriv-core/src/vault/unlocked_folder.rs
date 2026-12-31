@@ -28,7 +28,8 @@ use crate::folder_list::unlocked::{
 };
 use crate::folder_list::{first_that_works, ListKind, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
-    probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
+    can_hold_name, probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
+    FOLDER_SWITCH_CHECK_LIMIT,
 };
 use crate::logging::{log_event, LogLevel};
 use crate::mount::MountedVault;
@@ -238,13 +239,18 @@ fn attach(
         return Ok(AttachAnswer::Off);
     }
     let chain = unlocked::chain(&app, vault, this_device());
-    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
             return Try::Stop(Stop::Cancelled);
         }
         // Check reachability without creating `upriv-unlocked` before trust is confirmed.
-        let (place, state) = reach_place(root, &chain, place, FOLDER_SWITCH_CHECK_LIMIT);
+        let (place, state) = reach_place(
+            root,
+            &chain,
+            place,
+            Some(vault_id),
+            FOLDER_SWITCH_CHECK_LIMIT,
+        );
         if !state.is_ok() {
             return Try::Fails(state);
         }
@@ -258,7 +264,7 @@ fn attach(
         })
         .unwrap_or(false);
         if !trusted {
-            let folder = place.vault_folder(root.root(), display_name);
+            let folder = place.vault_folder(root.root(), vault_id);
             let approval = decision.as_ref().filter(|it| it.approves(&folder));
             let Some(approval) = approval else {
                 let class = super::plain::classify_folder(&folder);
@@ -298,7 +304,7 @@ fn attach(
                 &[("id", vault_id)],
             );
         }
-        try_mount(root, vault_id, vault_dir, place, display_name, job)
+        try_mount(root, vault_id, vault_dir, place, job)
     });
     match walk {
         Walk::Works {
@@ -450,16 +456,15 @@ pub(crate) fn mount_destination(
         return Ok(UnlockedDestination::Off);
     }
     let (app, selected) = session_lists(root, settings)?;
-    let vault = &selected;
+    let (id, vault) = (settings.vault.id.as_str(), &selected);
     if !encrypted_folder_on(&app, vault) {
         return Ok(UnlockedDestination::Off);
     }
     let chain = unlocked::chain(&app, vault, this_device());
-    let display_name = settings.vault.display_name.as_str();
     let walk = first_that_works(&chain, |place| {
-        let (place, state) = reach_place(root, &chain, place, FOLDER_SWITCH_CHECK_LIMIT);
+        let (place, state) = reach_place(root, &chain, place, Some(id), FOLDER_SWITCH_CHECK_LIMIT);
         if state.is_ok() {
-            Try::<PathBuf, UprivError>::Works(place.vault_folder(root.root(), display_name))
+            Try::<PathBuf, UprivError>::Works(place.vault_folder(root.root(), id))
         } else {
             Try::Fails(state)
         }
@@ -475,10 +480,17 @@ struct PlaceLook {
     made: bool,
 }
 
-/// Look at `place` where it is: whether its folder answers and takes a
-/// write. With `make`, `upriv-unlocked` is made there with its folder file.
-/// Within `limit`; the folder of the row is never made.
-fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool) -> PlaceLook {
+/// Look at `place` where it is: whether its folder answers, takes a write,
+/// and can hold a folder of `vault_id`. With `make`, `upriv-unlocked` is made
+/// there with its folder file. Within `limit`; the folder of the row is never
+/// made.
+fn look_at(
+    root: &DataFolder,
+    place: &UnlockedPlace,
+    vault_id: Option<&str>,
+    limit: Duration,
+    make: bool,
+) -> PlaceLook {
     let row = place.row();
     if row.is_some_and(|row| !row.usable(this_device(), ListKind::UnlockedFolder)) {
         return PlaceLook {
@@ -490,14 +502,19 @@ fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool
     let upriv_folder = place.upriv_folder(root.root());
     let base = place.base(root.root());
     let key = base.clone();
-    let kind = if make {
+    let name = vault_id.map(str::to_owned);
+    let what = if make {
         "unlocked_place_make"
     } else {
         "unlocked_place"
     };
+    let kind = CheckKind::of(what, vault_id.unwrap_or_default());
     within_limit(&key, kind, limit, move || {
         let made = upriv_folder.host_is_dir();
-        let state = probe_writable(if made { &upriv_folder } else { &base });
+        let mut state = probe_writable(if made { &upriv_folder } else { &base });
+        if state.is_ok() && name.is_some_and(|name| !can_hold_name(&base, &name)) {
+            state = FolderState::NamesUnsupported;
+        }
         if !state.is_ok() || !make {
             return PlaceLook { state, made };
         }
@@ -516,23 +533,30 @@ fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool
     })
 }
 
-/// Whether `place`, where [`reach_place`] found it, can hold an unlocked
-/// folder now, with its `upriv-unlocked` made there.
-pub(crate) fn make_place(root: &DataFolder, place: &UnlockedPlace, limit: Duration) -> FolderState {
-    look_at(root, place, limit, true).state
+/// Whether `place`, where [`reach_place`] found it, can hold the unlocked
+/// folder of `vault_id` now, with its `upriv-unlocked` made there.
+pub(crate) fn make_place(
+    root: &DataFolder,
+    place: &UnlockedPlace,
+    vault_id: &str,
+    limit: Duration,
+) -> FolderState {
+    look_at(root, place, Some(vault_id), limit, true).state
 }
 
 /// `place`, one of `chain`, where its `upriv-unlocked` is now, and whether
-/// it can hold an unlocked folder. Nothing is made. The saved path comes
-/// first, whatever its folder holds; once nothing of Upriv's is there, the ID
-/// its row kept finds the folder on another drive letter or mount point.
+/// it can hold the unlocked folder of `vault_id`, or of any vault. Nothing is
+/// made. The saved path comes first, whatever its folder holds; once nothing
+/// of Upriv's is there, the ID its row kept finds the folder on another drive
+/// letter or mount point.
 pub(crate) fn reach_place(
     root: &DataFolder,
     chain: &[UnlockedPlace],
     place: &UnlockedPlace,
+    vault_id: Option<&str>,
     limit: Duration,
 ) -> (UnlockedPlace, FolderState) {
-    let look = look_at(root, place, limit, false);
+    let look = look_at(root, place, vault_id, limit, false);
     let may_be_elsewhere = match look.state {
         FolderState::Missing => true,
         FolderState::Ok => !look.made,
@@ -540,7 +564,7 @@ pub(crate) fn reach_place(
     };
     if may_be_elsewhere {
         if let Some(found) = found_elsewhere(root, chain, place) {
-            let state = look_at(root, &found, limit, false).state;
+            let state = look_at(root, &found, vault_id, limit, false).state;
             if state.is_ok() || !look.state.is_ok() {
                 return (found, state);
             }
@@ -559,9 +583,10 @@ fn found_elsewhere(
     if crate::host_fs::is_bridge_path(&upriv_folder) {
         return None;
     }
+    // A row that kept the same ID names this same folder, in the other list.
     let taken: Vec<PathBuf> = chain
         .iter()
-        .filter(|other| other.key() != place.key())
+        .filter(|other| other.row().and_then(|row| row.id.as_deref()) != Some(id))
         .map(|other| other.upriv_folder(root.root()))
         .collect();
     let sought = Sought {
@@ -615,17 +640,16 @@ fn try_mount(
     vault_id: &str,
     vault_dir: &Path,
     place: &UnlockedPlace,
-    display_name: &str,
     job: &Job,
 ) -> Try<(UnlockedPlace, MountedVault), Stop> {
     if job.is_stopped() || is_vault_closing_at(vault_dir) {
         return Try::Stop(Stop::Cancelled);
     }
-    let state = make_place(root, place, FOLDER_SWITCH_CHECK_LIMIT);
+    let state = make_place(root, place, vault_id, FOLDER_SWITCH_CHECK_LIMIT);
     if !state.is_ok() {
         return Try::Fails(state);
     }
-    let mount_point = place.vault_folder(root.root(), display_name);
+    let mount_point = place.vault_folder(root.root(), vault_id);
     if mount_point.to_str().is_none() {
         return Try::Fails(FolderState::Refused);
     }
@@ -820,7 +844,7 @@ pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<Unlocke
     let path = in_use.or_else(|| {
         let chain = unlocked::chain(&app, &selected, device);
         let first = chain.first()?;
-        Some(first.vault_folder(root.root(), &settings.vault.display_name))
+        Some(first.vault_folder(root.root(), vault_id))
     });
     Ok(UnlockedFolderInfo {
         choice: unlocked::vault_choice_name(&selected, device),
@@ -877,31 +901,31 @@ mod tests {
 
         let place = row(&old.join("Vaults"), Some(&id));
         let chain = [place.clone()];
-        let (found, state) = reach_place(&root, &chain, &place, LIMIT);
+        let (found, state) = reach_place(&root, &chain, &place, None, LIMIT);
         assert_eq!(state, FolderState::Ok);
         assert_eq!(found.upriv_folder(root.root()), upriv_folder);
         assert_eq!(
-            reach_place(&root, &chain, &row(&old, None), LIMIT).1,
+            reach_place(&root, &chain, &row(&old, None), None, LIMIT).1,
             FolderState::Missing,
             "a row with no ID"
         );
 
         // The empty folder a drive leaves behind is not the drive.
         std::fs::create_dir_all(old.join("Vaults")).unwrap();
-        let (found, _) = reach_place(&root, &chain, &place, LIMIT);
+        let (found, _) = reach_place(&root, &chain, &place, None, LIMIT);
         assert_eq!(found.upriv_folder(root.root()), upriv_folder);
 
         // What is at the path the person chose is used, whatever its ID.
         made_upriv_unlocked(&old.join("Vaults/upriv-unlocked"));
         assert_eq!(
-            reach_place(&root, &chain, &place, LIMIT),
+            reach_place(&root, &chain, &place, None, LIMIT),
             (place.clone(), FolderState::Ok)
         );
         std::fs::remove_dir_all(&old).unwrap();
         std::fs::remove_dir_all(&new).unwrap();
         std::fs::create_dir_all(old.join("Vaults")).unwrap();
         assert_eq!(
-            reach_place(&root, &chain, &place, LIMIT),
+            reach_place(&root, &chain, &place, None, LIMIT),
             (place, FolderState::Ok),
             "a folder that is nowhere is made again"
         );
@@ -913,7 +937,7 @@ mod tests {
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         assert_eq!(
-            make_place(&root, &row(&drive, None), LIMIT),
+            make_place(&root, &row(&drive, None), "notes", LIMIT),
             FolderState::Ok
         );
         assert!(drive
@@ -927,10 +951,34 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("unplugged");
         assert_eq!(
-            make_place(&root, &row(&drive, None), LIMIT),
+            make_place(&root, &row(&drive, None), "notes", LIMIT),
             FolderState::Missing
         );
         assert!(!drive.exists());
+    }
+
+    #[test]
+    fn a_drive_without_the_letters_of_the_vaults_name_is_passed_over() {
+        let (tmp, root) = data_folder_with(&[]);
+        let drive = tmp.path().join("drive");
+        std::fs::create_dir(&drive).unwrap();
+        let place = row(&drive, None);
+        let chain = [place.clone()];
+        crate::volumes::tests::on_a_drive_that_loses_letters(&drive, || {
+            for (vault, state) in [
+                (Some("写真"), FolderState::NamesUnsupported),
+                (Some("fotos"), FolderState::Ok),
+                (None, FolderState::Ok),
+            ] {
+                assert_eq!(reach_place(&root, &chain, &place, vault, LIMIT).1, state);
+            }
+            assert_eq!(
+                make_place(&root, &place, "写真", LIMIT),
+                FolderState::NamesUnsupported
+            );
+        });
+        assert!(crate::host_fs::read_dir(&drive).unwrap().next().is_none());
+        assert_eq!(make_place(&root, &place, "写真", LIMIT), FolderState::Ok);
     }
 
     #[test]
@@ -938,7 +986,7 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let inside = tmp.path().join("x").join("upriv-backups").join("notes");
         assert_eq!(
-            make_place(&root, &row(&inside, None), LIMIT),
+            make_place(&root, &row(&inside, None), "notes", LIMIT),
             FolderState::Refused
         );
     }
@@ -956,7 +1004,7 @@ mod tests {
             );
         })
         .unwrap();
-        UnlockedPlace::Beside.vault_folder(root.root(), "Notes")
+        UnlockedPlace::Beside.vault_folder(root.root(), "notes")
     }
 
     const PW: &[u8] = b"pass-word-ok";
@@ -970,7 +1018,7 @@ mod tests {
         let dir = root.vault_dir("notes").unwrap();
         for _ in 0..2 {
             crate::open_vault(&root, "notes", PW).unwrap();
-            let state = make_place(&root, &UnlockedPlace::Beside, LIMIT);
+            let state = make_place(&root, &UnlockedPlace::Beside, "notes", LIMIT);
             assert_eq!(state, FolderState::Ok);
             crate::host_fs::create_dir(&point).unwrap();
             mark_session_open(&root, "notes", Some(point.display().to_string())).unwrap();
@@ -1023,6 +1071,69 @@ mod tests {
         }
     }
 
+    /// Two data folders with a vault of one name, both with their unlocked
+    /// folder in the same place: while the first shows its files there, the
+    /// second gets no folder and leaves the first one's as it is, and takes
+    /// the place once the first locks.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn a_vault_of_the_same_name_elsewhere_keeps_its_mount_on_linux_fuse() {
+        use crate::folder_list::UNLOCKED_FOLDER_NAME;
+        use crate::store::VaultStorageMode;
+        use crate::test_support::{quiet_settings, test_job_id, unlocked_rows, FAST_KDF};
+        let drive = crate::test_support::exact_tempdir();
+        let point = drive.path().join(UNLOCKED_FOLDER_NAME).join("notes");
+        let with_vault = |plain: bool| {
+            let (tmp, root) = data_folder_with(&[]);
+            let mut settings = quiet_settings("notes", "Notes");
+            settings.unlocked_folder.when_encrypted = EncryptedSwitch::On;
+            if plain {
+                settings.storage.mode = VaultStorageMode::PlainText;
+            }
+            unlocked_rows(&mut settings, &[drive.path()]);
+            crate::create_vault(&root, settings, PW, FAST_KDF).unwrap();
+            (tmp, root)
+        };
+        let attach = |root: &DataFolder| {
+            let path = point.display().to_string();
+            let approve = Some(AttachDecision::ApproveAlways { path });
+            attach_unlocked_folder_with_decision(root, "notes", &test_job_id(), approve).unwrap()
+        };
+        let (_a, first) = with_vault(false);
+        let (_b, second) = with_vault(false);
+        let (_c, plain) = with_vault(true);
+        crate::open_vault(&first, "notes", PW).unwrap();
+        assert!(matches!(attach(&first), AttachAnswer::Mounted { .. }));
+        std::fs::write(point.join("mine.txt"), b"the first one's").unwrap();
+
+        crate::open_vault(&second, "notes", PW).unwrap();
+        assert_eq!(attach(&second), AttachAnswer::Failed);
+        assert!(matches!(
+            crate::open_vault(&plain, "notes", PW).unwrap_err(),
+            UprivError::PlainDestinationInvalid {
+                reason: crate::error::PlainDestinationReason::AnotherVault,
+                ..
+            }
+        ));
+        // The record a crash of the second one left names the same folder.
+        crate::close_vault(&second, "notes").unwrap();
+        mark_session_open(&second, "notes", Some(point.display().to_string())).unwrap();
+        let swept = crate::runtime_state::sweep_stale_mount_leaves(&second).unwrap();
+        assert_eq!(swept, ["notes"]);
+        assert_eq!(
+            std::fs::read(point.join("mine.txt")).unwrap(),
+            b"the first one's"
+        );
+
+        crate::close_vault(&first, "notes").unwrap();
+        assert!(!point.host_exists());
+        crate::open_vault(&second, "notes", PW).unwrap();
+        assert!(matches!(attach(&second), AttachAnswer::Mounted { .. }));
+        assert!(!point.join("mine.txt").exists());
+        crate::close_vault(&second, "notes").unwrap();
+    }
+
     /// Taking a row off its list changes the list alone: an empty
     /// `upriv-unlocked` stays, with its ID.
     #[test]
@@ -1040,7 +1151,7 @@ mod tests {
             crate::test_support::FAST_KDF,
         )
         .unwrap();
-        make_place(&root, &row(drive.path(), None), LIMIT);
+        make_place(&root, &row(drive.path(), None), "notes", LIMIT);
         let before = crate::test_support::dir_bytes(drive.path());
         assert_eq!(before.len(), 1, "its folder file");
 
@@ -1064,7 +1175,7 @@ mod tests {
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         let place = row(&drive, None);
-        make_place(&root, &place, LIMIT);
+        make_place(&root, &place, "notes", LIMIT);
         let upriv_folder = place.upriv_folder(root.root());
         let list = |path: &Path, id: Option<String>| {
             crate::settings::app_settings::update_app_settings(root.root(), |settings| {

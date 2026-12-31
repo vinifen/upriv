@@ -22,7 +22,7 @@ function lists(
   appUnlocked: AppUnlockedFolders = APP_UNLOCKED_OFF,
   here: HereDevice = DESK,
 ): CreateVaultLists {
-  return { here, appUnlocked };
+  return { here, appUnlocked, dataFolder: "/data/Upriv" };
 }
 
 /** This device's group with one row at `path`, first in its order. */
@@ -455,7 +455,17 @@ describe("validateCreateVaultStep", () => {
         backup: { ...draft.backup, devices: rowsHere<"inherit" | "default">(path) },
       };
     };
-    for (const path of ["", "usb", "/data/.upriv/x", "/mnt/upriv-unlocked/x"]) {
+    const refused = [
+      "",
+      "usb",
+      "/data/.upriv/x",
+      "/mnt/upriv-unlocked/x",
+      "/mnt/upriv-backups/notes",
+      // Default folder already names these.
+      "/data/Upriv",
+      "/data/Upriv/upriv-backups",
+    ];
+    for (const path of refused) {
       expect(
         validateCreateVaultStep("settings", withFolder(path), [], [], lists()),
         path,
@@ -467,6 +477,9 @@ describe("validateCreateVaultStep", () => {
     // Core writes a new vault's lists as they are: another device's rows are
     // checked too, against that device's system.
     const laptop = lists(APP_UNLOCKED_OFF, { ...DESK, id: "b".repeat(32) });
+    expect(validateCreateVaultStep("settings", withFolder("/data/Upriv"), [], [], laptop)).toEqual(
+      [],
+    );
     expect(validateCreateVaultStep("settings", withFolder("usb"), [], [], laptop)).toEqual([
       "backup_folder_row_invalid",
     ]);

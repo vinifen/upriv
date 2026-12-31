@@ -204,10 +204,9 @@ fn combine_migrate_and_rollback(
 
 /// Rename a closed vault: its name, and its folder and id when the name gives
 /// another one. A name something else holds is refused ([`refuse_taken`]).
-///
-/// Its folder in a backup row keeps the id it was made with while the vault
-/// has a backup recorded outside the data folder. With none there, the
-/// next backup makes one under the new id.
+/// Its backups beside the data folder go along. Outside it, the next backup
+/// makes a folder of the new id, and the zips in the one of the old id stay
+/// listed.
 pub fn rename_vault(
     root: &DataFolder,
     old_id: &str,
@@ -257,12 +256,6 @@ pub fn rename_vault(
             let mut next_settings = prior_settings.clone();
             next_settings.vault.id = new_id.clone();
             next_settings.vault.display_name = display_name.clone();
-            let outside = prior_persistence
-                .as_ref()
-                .is_some_and(|saved| !saved.backup_folders.is_empty());
-            if !outside {
-                next_settings.backup.devices.forget_row_ids();
-            }
 
             let renamed = match rename_durable(&old_dir, &new_dir) {
                 Ok(()) => Ok(()),
@@ -287,9 +280,6 @@ pub fn rename_vault(
                 if let Some(mut persistence) = prior_persistence.clone() {
                     persistence.vault_id = new_id.clone();
                     persistence.display_name = display_name.clone();
-                    if !outside {
-                        persistence.backup_folder_id = None;
-                    }
                     save_vault_persistence(&new_dir, &persistence)?;
                 } else if let Some(mut persistence) = load_vault_persistence(&new_dir)? {
                     persistence.vault_id = new_id.clone();
@@ -555,11 +545,10 @@ mode = "encrypted"
         assert_eq!(crate::vault::list_backups(&root, "work").unwrap().len(), 2);
     }
 
-    /// A vault keeps the folder of its own row through a rename while its
-    /// backups are there. With none, the next backup makes one under the new
-    /// id, and the empty folder stays as it is.
+    /// The next backup of a renamed vault makes a folder of its new id in the
+    /// row. The backups in the one of the old id stay listed.
     #[test]
-    fn a_row_folder_keeps_its_name_only_while_it_holds_backups() {
+    fn a_renamed_vault_backs_up_into_a_folder_of_its_new_name() {
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = data_folder_with(&[]);
         let mut settings = sample_settings("notes", "Notes");
@@ -572,19 +561,15 @@ mode = "encrypted"
             assert_eq!(closed.backup_switched, None);
             closed.backup_folder.unwrap()
         };
-        let first = drive.path().join("upriv-notes-backups");
-        assert_eq!(close("notes"), first.display().to_string());
+        let folder = |id: &str| {
+            let upriv_folder = drive.path().join("upriv-backups");
+            upriv_folder.join(id).display().to_string()
+        };
+        assert_eq!(close("notes"), folder("notes"));
         rename_vault(&root, "notes", "Work").unwrap();
-        assert_eq!(close("work"), first.display().to_string());
-
+        assert_eq!(close("work"), folder("work"));
         let listed = crate::vault::list_backups(&root, "work").unwrap();
-        let keys: Vec<String> = listed.into_iter().map(|entry| entry.key).collect();
-        let job = crate::test_support::test_job_id();
-        crate::vault::delete_backups(&root, "work", &keys, false, &job).unwrap();
-        rename_vault(&root, "work", "Travel").unwrap();
-        assert!(first.host_is_dir());
-        let next = drive.path().join("upriv-travel-backups");
-        assert_eq!(close("travel"), next.display().to_string());
+        assert_eq!(listed.len(), 2);
     }
 
     /// The folder picked for this run belongs to the vault: a new vault that
@@ -712,7 +697,7 @@ mode = "encrypted"
         let record = PlainRecord {
             device: laptop.as_str().to_string(),
             ..PlainRecord::written_here(
-                "/media/usb/upriv-unlocked/Notes".into(),
+                "/media/usb/upriv-unlocked/notes".into(),
                 false,
                 format!("token of {id}"),
                 "0123456789abcdef0123456789abcdef".into(),

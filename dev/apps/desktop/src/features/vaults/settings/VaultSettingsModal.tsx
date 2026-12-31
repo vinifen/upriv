@@ -21,8 +21,8 @@ import {
   type StorageChangeJob,
   type StorageChangeOutcome,
 } from "@upriv/shared/react";
-import { hereDevice, useDeviceInfo } from "@upriv/shared/react";
-import { useDeviceService, useVaultService } from "@/platform/services";
+import { hereDevice, useDataFolderPath, useDeviceInfo } from "@upriv/shared/react";
+import { useDataFolderService, useDeviceService, useVaultService } from "@/platform/services";
 import {
   SettingsField,
   VaultChangeKdfFields,
@@ -61,6 +61,7 @@ import type {
 } from "@upriv/shared";
 import {
   PASSWORD_WEAKNESS_I18N_KEYS,
+  fixedBackupFolders,
   ROW_ARM_CONFIRM_AFTER_MS,
   VAULT_BACKUP_LIST,
   VAULT_UNLOCKED_LIST,
@@ -176,7 +177,7 @@ export function VaultSettingsModal({
   onChangeStorage,
   onStopStorageChange,
 }: VaultSettingsModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const {
     settings: appSettings,
     showHiddenVaultsSession,
@@ -188,6 +189,7 @@ export function VaultSettingsModal({
   const driver = useUnlockedFolderDriver(open, deviceInfo);
   const hereIdRef = useRef(here?.id ?? null);
   hereIdRef.current = here?.id ?? null;
+  const dataFolderPath = useDataFolderPath(useDataFolderService(), locale, open);
   const vaultId = vault?.id ?? null;
   const activeArea = open ? area : null;
   const { settings, loading, loadError, replaceSettings, invalidateLoad, retryLoad } =
@@ -726,7 +728,14 @@ export function VaultSettingsModal({
         VAULT_UNLOCKED_LIST,
         hereId,
       ) ||
-      listDraftBlocks(baseline.backup.devices, draft.backup.devices, VAULT_BACKUP_LIST, hereId)),
+      // A row may not repeat the data folder nor its upriv-backups.
+      listDraftBlocks(
+        baseline.backup.devices,
+        draft.backup.devices,
+        VAULT_BACKUP_LIST,
+        hereId,
+        here ? fixedBackupFolders(here.system, dataFolderPath) : [],
+      )),
   );
 
   const handleSaveClick = () => {

@@ -6,6 +6,7 @@ use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
+use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
 
 #[cfg_attr(not(windows), allow(dead_code))]
 mod access;
@@ -128,6 +129,38 @@ pub(crate) fn is_mounted(path: &Path) -> bool {
     }
 }
 
+/// True while a running Upriv shows a vault at `path`: the mount of one that
+/// ended does not answer. Another Upriv can have a vault of the same name,
+/// from another data folder, in the same place. One slow to answer counts as
+/// running.
+pub(crate) fn is_served(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    let mounted = upriv_mount_kind(path) == MountKind::Upriv;
+    // WinFsp mounts a folder as a junction to its volume.
+    #[cfg(windows)]
+    let mounted =
+        crate::host_fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let mounted = false;
+    let folder = path.to_path_buf();
+    mounted
+        && within_limit(
+            path,
+            "mount_answers",
+            FOLDER_STATUS_CHECK_LIMIT,
+            move || crate::host_fs::read_dir(folder).is_ok(),
+        )
+        .unwrap_or(true)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn mount_point_busy(mount_point: &Path) -> UprivError {
+    UprivError::VaultMountFailed(format!(
+        "mount point busy: {}",
+        crate::host_fs::path_text(mount_point)
+    ))
+}
+
 /// Mount `encrypted` at `mount_point` backed by the open session.
 pub fn mount_encrypted(
     root: crate::paths::DataFolder,
@@ -165,6 +198,9 @@ fn prepare_mount_directory(mount_point: &Path) -> Result<()> {
             "mount path must be an absolute folder outside .upriv".into(),
         ));
     }
+    if is_served(mount_point) {
+        return Err(mount_point_busy(mount_point));
+    }
     if !mount_point
         .parent()
         .is_some_and(|parent| parent.host_is_dir())
@@ -196,10 +232,7 @@ fn prepare_linux_mount_leaf(mount_point: &Path) -> Result<()> {
                 let _ = crate::host_fs::remove_dir(mount_point);
             }
             if crate::host_fs::create_dir_private(mount_point).is_err() {
-                return Err(UprivError::VaultMountFailed(format!(
-                    "mount point busy: {}",
-                    crate::host_fs::path_text(mount_point)
-                )));
+                return Err(mount_point_busy(mount_point));
             }
             Ok(())
         }
@@ -215,10 +248,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
         Ok(meta) if !meta.is_dir() => {
-            return Err(UprivError::VaultMountFailed(format!(
-                "mount point busy: {}",
-                crate::host_fs::path_text(mount_point)
-            )));
+            return Err(mount_point_busy(mount_point));
         }
         Ok(_) => {}
     }
@@ -230,10 +260,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
     if empty && crate::host_fs::remove_dir(mount_point).is_ok() {
         return Ok(());
     }
-    Err(UprivError::VaultMountFailed(format!(
-        "mount point busy: {}",
-        crate::host_fs::path_text(mount_point)
-    )))
+    Err(mount_point_busy(mount_point))
 }
 
 #[cfg(target_os = "linux")]
