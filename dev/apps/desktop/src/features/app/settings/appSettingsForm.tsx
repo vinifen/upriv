@@ -693,7 +693,6 @@ export function AppSettingsBackupsSection({
         ]}
         fixedFolders={here ? appBackupFixedFolders(here.system, dataFolderPath) : []}
         renderStatus={list.renderStatus}
-        folderGone={list.folderGone}
         sessionOnly={list.sessionOnly}
         pendingSession={list.pendingSession}
         sessionFailed={list.sessionFailed}
@@ -807,7 +806,6 @@ export function AppSettingsUnlockedFoldersSection({
           ]}
           fixedFolders={here ? appUnlockedFixedFolders(here.system, dataFolderPath) : []}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
           sessionFailed={list.sessionFailed}

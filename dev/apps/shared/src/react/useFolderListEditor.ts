@@ -14,7 +14,6 @@ import {
   restoreRow,
   rowProblems,
   rowUnsaved,
-  startOver,
   unlistedChoice,
   updateRow,
   type Choice,
@@ -81,8 +80,6 @@ export interface FolderListCard<F extends string> {
   newFolder: boolean;
   held: boolean;
   blocked: string | null;
-  /** Save lets Upriv make a new folder in the row's. */
-  startsOver: boolean;
   /** Use always may put it first. */
   canLead: boolean;
   canSelect: boolean;
@@ -157,7 +154,6 @@ export function useFolderListEditor<F extends string>({
           row.path.trim() !== savedHere?.rows.find((old) => old.number === row.number)?.path.trim(),
         held: row !== null && (rowInUse?.(row) ?? false),
         blocked,
-        startsOver: row !== null && (group?.start_over?.includes(row.number) ?? false),
         canSelect: sameChoices && !removed && !edited,
         canLead: !locked && blocked === null && !(choiceDisabled?.(choice) ?? false),
       };
@@ -231,9 +227,6 @@ export function useFolderListEditor<F extends string>({
     },
     setPath: (row: FolderRow, path: string) => {
       if (hereId) onChange(updateRow(groups, hereId, row.number, { path }, policy));
-    },
-    setStartOver: (row: FolderRow, marked: boolean) => {
-      if (hereId) onChange(startOver(groups, hereId, row.number, marked, policy));
     },
     list: () => {
       if (here && !locked) onChange(addOptional(groups, here, policy));

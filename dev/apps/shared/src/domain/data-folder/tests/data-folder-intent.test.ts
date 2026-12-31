@@ -57,17 +57,11 @@ describe("dataFolderGate", () => {
     }
   });
 
-  it("makes a data folder where the person says the last one is gone for good", () => {
+  it("holds a folder that answers without the data folder Upriv made there", () => {
     const status = { state: "upriv_folder_gone" as const, content: null, details: null };
-    const folder = "/mnt/usb/Upriv";
-    expect(dataFolderGate({ switching: true, status, folder }).problem).toBe(
-      "folder_list.status.upriv_folder_gone",
-    );
-    expect(dataFolderGate({ switching: true, status, folder, startsOver: true })).toMatchObject({
-      blocksPrimary: false,
-      confirmNotes: [
-        { key: "modal.data_folder_gate.continue_confirm_note.create", params: { folder } },
-      ],
+    expect(dataFolderGate({ switching: true, status, folder: "/mnt/usb/Upriv" })).toMatchObject({
+      blocksPrimary: true,
+      problem: "folder_list.status.upriv_folder_gone",
     });
   });
 

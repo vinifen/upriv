@@ -1582,9 +1582,9 @@ fn vault_settings_save(params: Value) -> RpcResponse {
         return map_core_err(upriv_core::UprivError::VaultNotFound(dir));
     }
     match upriv_core::save_vault_settings_checked(&root, id, &parsed.settings, &parsed.lists) {
-        Ok(saved) => ok(
-            json!({ "id": id, "deviceRegistryPending": saved.device_registry_pending, "keptFolders": saved.kept_folders }),
-        ),
+        Ok(saved) => {
+            ok(json!({ "id": id, "deviceRegistryPending": saved.device_registry_pending }))
+        }
         Err(error) => map_core_err(error),
     }
 }
@@ -1660,7 +1660,6 @@ fn app_settings_save(params: Value) -> RpcResponse {
                 "wrote": wrote,
                 "deviceRegistryPending": saved.device_registry_pending,
                 "unchangedVaults": saved.unchanged_vaults,
-                "keptFolders": saved.kept_folders,
             }))
         }
         Err(error) => {

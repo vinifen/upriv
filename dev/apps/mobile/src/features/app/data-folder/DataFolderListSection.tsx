@@ -549,7 +549,6 @@ export function DataFolderListSection({
             <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
           )
         }
-        folderGone={(path) => list.rowStatus(path)?.state === "upriv_folder_gone"}
         firstAttention={gate.attention || opensStaged}
         firstFooter={firstFooter}
         canSelectSession={canSelectSession}

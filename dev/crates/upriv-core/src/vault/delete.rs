@@ -47,7 +47,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::device::this_device;
 use crate::error::{Result, UprivError};
+use crate::folder_list::backup::BackupPlace;
+use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
+use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
     default_backup_folder, DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME,
@@ -57,7 +61,6 @@ use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     record_unlock_success, with_vault_dir_lock, ClosingGuard, Job, JobKind,
 };
-use crate::settings::list_saves::{release_rows, LeavingRows};
 use crate::settings::vault_settings::VaultDeletingSection;
 use crate::settings::{
     load_app_settings_at, load_vault_settings, remove_vault_from_groups, save_vault_settings,
@@ -70,7 +73,9 @@ use super::backup::{
     backup_file_reach, data_folder_zips, outside_zips, refuse_newer_data_folder_backups,
     DataFolderZips, OutsideZips,
 };
+use super::backup_folder::{backup_folder_id, remove_if_empty};
 use super::erase::{DeleteMode, Eraser, Reach};
+use super::named_folders::NamedFolders;
 use super::persistence::persistence_path;
 use super::positions::PositionsList;
 use super::wipe::{CopyPart, PreviousCopies};
@@ -231,8 +236,7 @@ fn delete_as(
             .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
         refuse_newer_data_folder_backups(&vault_dir)?;
         let mut outside = outside_zips(root, &vault_dir, choice.outside_backups)?;
-        let rows = LeavingRows::of_vault(&settings);
-        let folder_id = super::backup_folder::backup_folder_id(&vault_dir, vault_id);
+        let row_folders = RowFolders::of(root, &vault_dir, &settings);
         mark_deleting(&vault_dir, settings, choice)?;
         super::plain::clear_for_delete(root, vault_id)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
@@ -250,7 +254,7 @@ fn delete_as(
         let _ = remove_vault_from_groups(root, vault_id);
         let _ = clear_last_opened(root, vault_id);
         crate::folder_list::session::vault_gone(root.root(), vault_id);
-        release_rows(root, &rows, &folder_id);
+        row_folders.release(root, vault_id);
         log_event(
             LogLevel::Info,
             "vault_deleted",
@@ -263,6 +267,55 @@ fn delete_as(
         crate::settings::app_settings::reconcile_devices(root);
         Ok(outcome)
     })
+}
+
+/// The folders Upriv made in this device's rows of the vault's own lists,
+/// read before the delete takes the lists away.
+struct RowFolders {
+    unlocked: Vec<PathBuf>,
+    backups: Vec<PathBuf>,
+}
+
+impl RowFolders {
+    fn of(root: &DataFolder, vault_dir: &Path, settings: &VaultSettings) -> Self {
+        let device = this_device();
+        let folder_id = backup_folder_id(vault_dir, &settings.vault.id);
+        let unlocked = settings.unlocked_folder.devices.rows_here(device).iter();
+        let backups = settings.backup.devices.rows_here(device).iter();
+        Self {
+            unlocked: unlocked
+                .map(|row| {
+                    let row = UnlockedRow::new(row.clone(), None);
+                    UnlockedPlace::VaultRow(row).upriv_folder(root.root())
+                })
+                .collect(),
+            backups: backups
+                .filter_map(|row| {
+                    let place = BackupPlace::VaultRow(row.clone());
+                    Some(place.dir_in(place.upriv_folder(&folder_id)?, &folder_id))
+                })
+                .collect(),
+        }
+    }
+
+    /// Once the vault is gone, remove each folder that holds nothing of the
+    /// person's and that no row of another list names. A folder that does not
+    /// answer stays.
+    fn release(self, root: &DataFolder, vault_id: &str) {
+        for upriv_folder in self.unlocked {
+            super::release_unlocked_upriv_folder(root, &upriv_folder);
+        }
+        let named = NamedFolders::backups(root, vault_id);
+        for dir in self.backups {
+            let named = named.clone();
+            within_limit(
+                &dir.clone(),
+                "release",
+                FOLDER_STATUS_CHECK_LIMIT,
+                move || remove_if_empty(&dir, &named),
+            );
+        }
+    }
 }
 
 /// Record the delete in `vault_settings.toml` and flush it, unless a delete that did
@@ -553,6 +606,7 @@ fn outside_outcome(
 mod tests {
     use super::super::erase::cut_in_the_second_pass;
     use super::*;
+    use crate::folder_list::folder_id::IdFile;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
     use crate::test_support::{data_folder_with, exact_tempdir, quiet_settings, test_job_id};
@@ -1260,26 +1314,40 @@ mod tests {
     }
 
     /// The folder Upriv made in a row of the vault's own goes with it, once
-    /// nothing but its ID is in it and no other row leads there.
+    /// nothing but its ID is in it and no other row leads there. While the
+    /// settings of another vault do not read, a row of theirs may.
     #[test]
     fn the_empty_folders_of_the_vaults_own_rows_go_with_it() {
-        let (tmp, root) = notes();
-        let (own, shared) = (tmp.path().join("own"), tmp.path().join("shared"));
-        let vault_dir = root.vault_dir("notes").unwrap();
-        let mut settings = load_vault_settings(&vault_dir).unwrap();
-        crate::test_support::unlocked_rows(&mut settings, &[&own, &shared]);
-        save_vault_settings(&vault_dir, &settings).unwrap();
-        let upriv_folder = |row: &Path| row.join(crate::folder_list::UNLOCKED_FOLDER_NAME);
-        for row in [&own, &shared] {
-            std::fs::create_dir(row).unwrap();
-            crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder(row)).unwrap();
+        use crate::folder_list::folder_id::ensure_folder_id;
+        for other_reads in [true, false] {
+            let (tmp, root) = notes();
+            let (own, shared) = (tmp.path().join("own"), tmp.path().join("shared"));
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let mut settings = load_vault_settings(&vault_dir).unwrap();
+            crate::test_support::unlocked_rows(&mut settings, &[&own, &shared]);
+            crate::test_support::backup_rows(&mut settings, &[&own]);
+            save_vault_settings(&vault_dir, &settings).unwrap();
+            let unlocked = |row: &Path| row.join(crate::folder_list::UNLOCKED_FOLDER_NAME);
+            for row in [&own, &shared] {
+                std::fs::create_dir(row).unwrap();
+                crate::folder_list::unlocked::ensure_upriv_folder(&unlocked(row)).unwrap();
+            }
+            let backups = own.join("upriv-notes-backups");
+            crate::folder_list::backup_dirs::make_zips_dir(&backups, false).unwrap();
+            ensure_folder_id(&backups, IdFile::Backups).unwrap();
+            let mut other = crate::test_support::quiet_settings("other", "Other");
+            crate::test_support::unlocked_rows(&mut other, &[&shared]);
+            create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
+            if !other_reads {
+                let settings = vault_settings_path(root.vault_dir("other").unwrap());
+                crate::host_fs::write(settings, b"format_version = 9\n").unwrap();
+            }
+
+            delete(&root, DeleteMode::Keys, false).unwrap();
+            assert_eq!(unlocked(&own).exists(), !other_reads);
+            assert_eq!(backups.exists(), !other_reads);
+            assert!(unlocked(&shared).is_dir());
         }
-        let mut other = crate::test_support::quiet_settings("other", "Other");
-        crate::test_support::unlocked_rows(&mut other, &[&shared]);
-        create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
-        delete(&root, DeleteMode::Keys, false).unwrap();
-        assert!(own.is_dir() && !upriv_folder(&own).exists());
-        assert!(upriv_folder(&shared).is_dir());
     }
 
     /// The mark records the vault's identity, read before anything is

@@ -65,7 +65,6 @@ function noted(key: I18nKey, folder: string | null): DataFolderChoiceGate {
  * - `status`: the first folder's status; `null` while its check runs.
  * - `folder`: the folder the choice opens, as its card shows it
  *   (`landedFolderShown`), which the notes name.
- * - `startsOver`: the person said the data folder there is gone for good.
  * - `mayWait`: a data folder is in use and stays if this one is away, since
  *   its row is as saved: a launch opens it once it is back.
  * - `phoneDefault`: the choice is a phone's Default. It reads as empty until
@@ -75,7 +74,6 @@ export function dataFolderGate(args: {
   switching: boolean;
   status: DataFolderStatus | null;
   folder: string | null;
-  startsOver?: boolean;
   mayWait?: boolean;
   phoneDefault?: boolean;
   primaryAction?: DataFolderConfirmAction;
@@ -85,7 +83,6 @@ export function dataFolderGate(args: {
   // A check still running: no attention yet, and the action waits.
   if (!status) return { blocksPrimary: true, attention: false };
   const notes = CREATE_NOTES[primaryAction];
-  if (status.state === "upriv_folder_gone" && args.startsOver) return noted(notes.inFolder, folder);
   if (isAway(status.state) && args.mayWait) {
     return noted("modal.data_folder.apply_confirm_note.away", folder);
   }

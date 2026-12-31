@@ -23,7 +23,7 @@ describe("createLiveVaultService", () => {
   });
 
   it("enables persist when saveSettings is wired", async () => {
-    const saveSettings = vi.fn(async () => ({ unchangedVaults: [], keptFolders: [] }));
+    const saveSettings = vi.fn(async () => ({ unchangedVaults: [] }));
     const service = createLiveVaultService({
       listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
@@ -162,7 +162,7 @@ describe("createLiveVaultService", () => {
   it("keeps the last read so vault settings open without waiting", async () => {
     forgetVaultSettings("notes");
     const settings = { vault: { id: "notes", display_name: "Notes" } } as never;
-    const saveSettings = vi.fn(async () => ({ unchangedVaults: [], keptFolders: [] }));
+    const saveSettings = vi.fn(async () => ({ unchangedVaults: [] }));
     const deleteVault = vi.fn(async () => ({ outside: "none" as const, folder: null }));
     const service = createLiveVaultService({
       listVaults: vi.fn(async () => NO_VAULTS),

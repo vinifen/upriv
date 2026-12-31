@@ -570,21 +570,6 @@ describe("FolderList", () => {
     expect(add.compareDocumentPosition(added) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("starts over in a folder whose Upriv folder is gone, once Save says so", () => {
-    render(
-      createElement(Harness, {
-        initial: HERE_ONLY,
-        folderGone: (path) => path === "/media/second",
-      }),
-    );
-    expect(within(card("First")).queryByText("folder_list.row.start_over")).toBeNull();
-    expect(within(card("Second")).getByText("folder_list.row.start_over")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.start_over" }));
-    expect(within(card("Second")).getByText("folder_list.row.start_over_marked")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
-    expect(within(card("Second")).getByText("folder_list.row.start_over")).toBeDefined();
-  });
-
   it("marks the first card alone while it misses a step, with what clears it inside", () => {
     render(
       createElement(Harness, {

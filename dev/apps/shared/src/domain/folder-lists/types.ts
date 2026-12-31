@@ -45,11 +45,6 @@ export interface DeviceGroup<F extends string> {
   next_number: number;
   /** The rows, in the order's own order. */
   rows: FolderRow[];
-  /**
-   * Of a draft alone: rows whose folder the person said is gone for good, so
-   * Upriv may make a new one there.
-   */
-  start_over?: number[];
 }
 
 /** One list's device groups, keyed by device ID. */
@@ -127,8 +122,6 @@ export interface GroupChange<F extends string> {
   next_number?: number;
   /** Every choice of the group, first to last. */
   order?: Choice<F>[];
-  /** Rows that start over (`DeviceGroup.start_over`). */
-  start_over?: number[];
 }
 
 /** What a save changes in one list, per device group. */

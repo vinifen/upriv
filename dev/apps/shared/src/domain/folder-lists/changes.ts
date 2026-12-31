@@ -49,7 +49,6 @@ function groupChange<F extends string>(
   if (!before || !sameRows(before.rows, after.rows)) change.rows = after.rows;
   if (!before || before.next_number !== after.next_number) change.next_number = after.next_number;
   if (!before || !sameOrder(before.order, after.order)) change.order = after.order;
-  if (after.start_over) change.start_over = after.start_over;
   return Object.keys(change).length > 0 ? change : null;
 }
 

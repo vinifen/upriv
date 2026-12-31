@@ -26,6 +26,7 @@ use crate::host_fs::HostFsQuery;
 use crate::paths::DataFolder;
 use crate::settings::{load_app_settings_at, load_vault_settings};
 
+use super::named_folders::NamedFolders;
 use super::persistence::{load_vault_persistence, update_vault_persistence, VaultPersistence};
 
 /// The lists that decide where a vault's backups go. A file that cannot be
@@ -49,7 +50,7 @@ fn backup_lists(root: &DataFolder, vault_dir: &Path) -> BackupLists {
 /// The id that names this vault's folder in a row: the vault id at its first
 /// backup outside the data folder. A rename keeps it while a backup is
 /// recorded outside the data folder.
-pub(crate) fn backup_folder_id(vault_dir: &Path, vault_id: &str) -> String {
+pub(super) fn backup_folder_id(vault_dir: &Path, vault_id: &str) -> String {
     load_vault_persistence(vault_dir)
         .ok()
         .flatten()
@@ -412,9 +413,9 @@ pub(super) fn load_persistence_following(vault_dir: &Path) -> Result<Option<Vaul
 
 /// Remove what is empty of `dir`, a vault's backup folder in a row: its
 /// `rotating/` and `saves/`, itself, then the folder Upriv made in the row,
-/// unless a row of this device still names it. A folder that holds anything
-/// of the person's stays, and so does a link.
-pub(super) fn remove_if_empty(dir: &Path, named: &[PathBuf]) {
+/// unless one of the `named` folders. A folder that holds anything of the
+/// person's stays, and so does a link.
+pub(super) fn remove_if_empty(dir: &Path, named: &NamedFolders) {
     let is_folder = |path: &Path| {
         crate::host_fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().host_is_dir())
     };
@@ -425,39 +426,9 @@ pub(super) fn remove_if_empty(dir: &Path, named: &[PathBuf]) {
             let _ = crate::host_fs::remove_dir(dir);
         }
     }
-    if is_folder(upriv_folder) && !named.iter().any(|named| named == upriv_folder) {
+    if is_folder(upriv_folder) && !named.hold(upriv_folder) {
         remove_if_only_id(upriv_folder, IdFile::Backups);
     }
-}
-
-/// Remove the folder Upriv made in each of this device's `rows` for a vault
-/// with the folder id `folder_id`, when it holds no zip and nothing of the
-/// person's: under its new id the vault leads to another one.
-pub(super) fn remove_idle_upriv_folders(rows: &DeviceGroups<VaultBackupChoice>, folder_id: &str) {
-    for row in rows.rows_here(this_device()) {
-        let place = BackupPlace::VaultRow(row.clone());
-        let Some(upriv_folder) = place.upriv_folder(folder_id).filter(|_| row.id.is_some()) else {
-            continue;
-        };
-        let at = upriv_folder.clone();
-        within_limit(
-            &upriv_folder,
-            "idle_upriv_folder",
-            FOLDER_STATUS_CHECK_LIMIT,
-            move || place.remove_idle_upriv_folder(&at),
-        );
-    }
-}
-
-/// The folders Upriv made, or makes, in the app's backup rows of this device.
-pub(crate) fn app_upriv_folders(root: &DataFolder) -> Vec<PathBuf> {
-    let app = load_app_settings_at(root.root())
-        .map(|loaded| loaded.settings.backup_folders)
-        .unwrap_or_default();
-    let rows = app.devices.rows_here(this_device()).iter().cloned();
-    // An app row's folder is the same for every vault.
-    rows.filter_map(|row| BackupPlace::AppRow(row).upriv_folder(""))
-        .collect()
 }
 
 /// Whether the zips in `dir` can be read now: a listing of a folder that is
@@ -569,25 +540,32 @@ mod tests {
 
     #[test]
     fn the_cleanup_removes_only_an_empty_folder_and_never_one_a_row_names() {
-        let tmp = tempfile::tempdir().unwrap();
-        let upriv_folder = tmp.path().join("upriv-backups");
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        let drive = tempfile::tempdir().unwrap();
+        let upriv_folder = drive.path().join("upriv-backups");
         let dir = upriv_folder.join("notes");
         for saved in [false, true] {
             crate::folder_list::backup_dirs::make_zips_dir(&dir, saved).unwrap();
         }
         claim_folder_id(&upriv_folder, IdFile::Backups, None, &[]).unwrap();
         crate::host_fs::write(dir.join("other.txt"), b"not ours").unwrap();
-        remove_if_empty(&dir, &[]);
+        let named = NamedFolders::no_backups();
+        remove_if_empty(&dir, &named);
         assert!(dir.host_exists(), "a folder that holds anything stays");
         crate::host_fs::remove_file(dir.join("other.txt")).unwrap();
 
-        remove_if_empty(&dir, std::slice::from_ref(&upriv_folder));
+        crate::settings::app_settings::update_app_settings(root.root(), |settings| {
+            let rows = crate::folder_list::DeviceGroup::with_rows(&[drive.path()]);
+            settings.backup_folders.devices.set_here(rows);
+        })
+        .unwrap();
+        remove_if_empty(&dir, &NamedFolders::backups(&root, "other"));
         assert!(!dir.host_exists());
         assert!(upriv_folder.host_exists(), "a row still leads to it");
 
-        remove_if_empty(&dir, &[]);
+        remove_if_empty(&dir, &named);
         assert!(!upriv_folder.host_exists());
-        assert!(tmp.path().host_exists());
+        assert!(drive.path().host_exists());
     }
 
     #[test]

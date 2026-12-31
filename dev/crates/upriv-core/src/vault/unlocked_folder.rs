@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::named_folders::NamedFolders;
 use super::persistence::{note_folder_in_use, VaultList};
 use super::plain::PlainFolderClass;
 use super::unlocked_destination::UnlockedDestination;
@@ -21,9 +22,9 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, holds_only_id, remove_if_only_id, IdFile};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::unlocked::{
-    self, encrypted_folder_on, ensure_upriv_folder, EncryptedSwitch, UnlockedPlace, UnlockedRow,
+    self, encrypted_folder_on, ensure_upriv_folder, EncryptedSwitch, UnlockedPlace,
 };
-use crate::folder_list::{first_that_works, ListKind, Row, Skipped, Switch, Try, Walk};
+use crate::folder_list::{first_that_works, ListKind, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
     probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
 };
@@ -762,31 +763,12 @@ pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]
     Ok(())
 }
 
-/// Whether a row of this device's unlocked folder lists, the app's or a
-/// vault's, leads to `upriv_folder`: by its path, or by the ID in it.
-pub(crate) fn row_leads_to(root: &DataFolder, upriv_folder: &Path) -> bool {
-    let id = folder_id(upriv_folder, IdFile::Unlocked).ok().flatten();
-    let leads = |rows: &[Row]| {
-        rows.iter().any(|row| {
-            let place = UnlockedPlace::AppRow(UnlockedRow::new(row.clone(), None));
-            (id.is_some() && row.id == id) || place.upriv_folder(root.root()) == upriv_folder
-        })
-    };
-    let device = this_device();
-    load_app_settings_at(root.root())
-        .is_ok_and(|loaded| leads(loaded.settings.unlocked_folders.devices.rows_here(device)))
-        || crate::settings::known_vault_ids(root)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|id| root.vault_dir(id).and_then(load_vault_settings).ok())
-            .any(|settings| leads(settings.unlocked_folder.devices.rows_here(device)))
-}
-
 /// Remove `upriv_folder` when it holds nothing but its folder ID file and no
-/// row leads to it. A row keeps its folder: the ID in it finds it again on
-/// another drive letter or mount point. True when it is gone.
+/// row leads to it ([`NamedFolders`]). True when it is gone.
 pub(crate) fn remove_unused_upriv_folder(root: &DataFolder, upriv_folder: &Path) -> bool {
-    if holds_only_id(upriv_folder, IdFile::Unlocked) && row_leads_to(root, upriv_folder) {
+    if holds_only_id(upriv_folder, IdFile::Unlocked)
+        && NamedFolders::unlocked(root).hold(upriv_folder)
+    {
         return false;
     }
     remove_if_only_id(upriv_folder, IdFile::Unlocked)
@@ -867,7 +849,9 @@ pub(crate) fn session_lists(
 mod tests {
     use super::*;
     use crate::folder_list::moved::tests::pretend_drive;
+    use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Choice;
+    use crate::folder_list::Row;
     use crate::test_support::{data_folder_with, exact_tempdir};
 
     const LIMIT: Duration = FOLDER_STATUS_CHECK_LIMIT;
@@ -1038,6 +1022,43 @@ mod tests {
             crate::close_vault(&root, "notes").unwrap();
             assert!(!point.host_exists());
         }
+    }
+
+    /// Taking a row off its list changes the list alone: an empty
+    /// `upriv-unlocked` stays, with its ID.
+    #[test]
+    fn a_row_taken_off_its_list_leaves_its_folder_as_it_is() {
+        use crate::folder_list::{GroupChange, ListChanges};
+        use crate::settings::{save_vault_settings_checked, VaultListChanges};
+        let (_tmp, root) = data_folder_with(&[]);
+        let drive = crate::test_support::exact_tempdir();
+        let mut settings = crate::test_support::quiet_settings("notes", "Notes");
+        crate::test_support::unlocked_rows(&mut settings, &[drive.path()]);
+        crate::create_vault(
+            &root,
+            settings,
+            b"pass-word-ok",
+            crate::test_support::FAST_KDF,
+        )
+        .unwrap();
+        crate::close_vault(&root, "notes").unwrap();
+        make_place(&root, &row(drive.path(), None), LIMIT);
+        let before = crate::test_support::dir_bytes(drive.path());
+        assert_eq!(before.len(), 1, "the ID file");
+
+        let no_rows = GroupChange {
+            rows: Some(Vec::new()),
+            ..Default::default()
+        };
+        let lists = VaultListChanges {
+            unlocked_folder: ListChanges {
+                groups: [(this_device().id.clone().unwrap(), no_rows)].into(),
+            },
+            ..Default::default()
+        };
+        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
+        save_vault_settings_checked(&root, "notes", &settings, &lists).unwrap();
+        assert_eq!(crate::test_support::dir_bytes(drive.path()), before);
     }
 
     #[test]

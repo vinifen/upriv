@@ -40,7 +40,7 @@ import { spacing } from "@/theme/tokens";
 /**
  * An unlocked folder or backup list as this phone sees it now
  * (`useFolderListUse`), with what its `FolderList` shows of it: each row's
- * status line, and the rows whose Upriv folder is gone.
+ * status line.
  */
 function useListOnScreen<F extends string, A extends string = never>(
   options: Omit<UseFolderListUseOptions<F, A>, "service">,
@@ -57,7 +57,6 @@ function useListOnScreen<F extends string, A extends string = never>(
         <StatusLine line={folderStatusLine(status, options.list, t)} />
       );
     },
-    folderGone: (path: string) => use.statusOf(path)?.state === "upriv_folder_gone",
   };
 }
 
@@ -177,7 +176,6 @@ export function AppUnlockedFoldersSection({
             },
           ]}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
           sessionFailed={list.sessionFailed}
@@ -235,7 +233,6 @@ export function AppBackupsSection({
           },
         ]}
         renderStatus={list.renderStatus}
-        folderGone={list.folderGone}
         sessionOnly={list.sessionOnly}
         pendingSession={list.pendingSession}
         sessionFailed={list.sessionFailed}
@@ -357,7 +354,6 @@ export function VaultUnlockedFolderSection({
           lockedHint={lockedHint}
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
           // A phone mounts no encrypted vault's folder, so only a plain-text vault uses one.
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
@@ -444,7 +440,6 @@ export function VaultBackupFolderField({
           },
         ]}
         renderStatus={list.renderStatus}
-        folderGone={list.folderGone}
         sessionOnly={list.sessionOnly}
         pendingSession={list.pendingSession}
         sessionFailed={list.sessionFailed}

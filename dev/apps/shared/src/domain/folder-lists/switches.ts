@@ -11,7 +11,7 @@ export type FolderState =
   /**
    * The row's folder answers, and the folder Upriv made in it is gone: its
    * drive is away, or somebody deleted the folder. Upriv makes none in its
-   * place until the person starts over there.
+   * place until the person takes the row off and adds the folder again.
    */
   | "upriv_folder_gone"
   | "not_responding"

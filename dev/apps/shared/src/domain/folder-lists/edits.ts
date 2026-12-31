@@ -182,10 +182,7 @@ export function appendRow<F extends string>(
   };
 }
 
-/**
- * Rename a row, or change its path. Never changes the order. Another path is
- * another folder, so a mark to start over goes with the old one.
- */
+/** Rename a row, or change its path. Never changes the order. */
 export function updateRow<F extends string>(
   groups: DeviceGroups<F>,
   id: DeviceId,
@@ -193,8 +190,7 @@ export function updateRow<F extends string>(
   patch: { name?: string; path?: string },
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  const edited = patch.path === undefined ? groups : startOver(groups, id, number, false, policy);
-  return editGroup(edited, id, policy, (group) => ({
+  return editGroup(groups, id, policy, (group) => ({
     ...group,
     rows: group.rows.map((row) =>
       row.number === number
@@ -272,24 +268,6 @@ export function removeOptional<F extends string>(
   }));
 }
 
-/**
- * Mark a row to start over once saved: the person says the folder Upriv made
- * there is gone for good. `false` takes the mark back.
- */
-export function startOver<F extends string>(
-  groups: DeviceGroups<F>,
-  id: DeviceId,
-  number: number,
-  marked: boolean,
-  policy: FolderListPolicy<F>,
-): DeviceGroups<F> {
-  return editGroup(groups, id, policy, ({ start_over = [], ...group }) => {
-    const others = start_over.filter((other) => other !== number);
-    const next = marked ? [...others, number] : others;
-    return next.length > 0 ? { ...group, start_over: next } : group;
-  });
-}
-
 /** Take a row off the list; its folder stays. */
 export function removeRow<F extends string>(
   groups: DeviceGroups<F>,
@@ -297,8 +275,7 @@ export function removeRow<F extends string>(
   number: number,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  const without = startOver(groups, id, number, false, policy);
-  return editGroup(without, id, policy, (group) => ({
+  return editGroup(groups, id, policy, (group) => ({
     ...group,
     rows: group.rows.filter((row) => row.number !== number),
   }));

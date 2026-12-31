@@ -384,7 +384,7 @@ export function VaultSettingsStorageSection({
 /**
  * An unlocked folder or backup list as this device sees it now
  * (`useFolderListUse`), with what its `FolderList` shows of it: each row's
- * status line, and the rows whose Upriv folder is gone.
+ * status line.
  */
 export function useListOnScreen<F extends string, A extends string = never>(
   options: Omit<UseFolderListUseOptions<F, A>, "service">,
@@ -401,7 +401,6 @@ export function useListOnScreen<F extends string, A extends string = never>(
         <StatusLine line={folderStatusLine(status, options.list, t)} />
       );
     },
-    folderGone: (path: string) => use.statusOf(path)?.state === "upriv_folder_gone",
   };
 }
 
@@ -582,7 +581,6 @@ export function VaultSettingsUnlockedFolderSection({
           missing={unchosen ? t("modal.vault_settings.field.unlocked_folder.unchosen") : null}
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
           // A vault whose folder is off uses none of them.
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
@@ -884,7 +882,6 @@ export function VaultSettingsBackupSection({
             },
           ]}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
           sessionFailed={list.sessionFailed}

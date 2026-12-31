@@ -8,9 +8,7 @@ use crate::paths::{chosen_data_folder, DataFolder, APP_SETTINGS_REL};
 
 use super::toml::{read_app_settings_or_quarantine, write_app_settings_toml};
 use super::types::{AppSettings, LoadedAppSettings, PasswordSettings};
-use crate::settings::list_saves::{
-    apply_app_lists, release_rows, AppListChanges, DeviceRemovals, ListsSaved,
-};
+use crate::settings::list_saves::{apply_app_lists, AppListChanges, DeviceRemovals, ListsSaved};
 use crate::settings::tolerant::FileKind;
 
 /// Serializes load-modify-save of `app_settings.toml` (UniFFI may dispatch RPCs concurrently).
@@ -89,7 +87,7 @@ pub fn load_app_settings_at(root: &Path) -> Result<LoadedAppSettings> {
 
 /// The settings of `app_settings.toml` at `root`, as a writer reads them before
 /// it writes: [`UprivError::FileTooNew`] for a file a newer Upriv wrote.
-pub(super) fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
+pub(crate) fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
     crate::paths::validate_data_folder(root)?;
     Ok(read_app_settings_or_quarantine(&root.join(APP_SETTINGS_REL))?.unwrap_or_default())
 }
@@ -141,16 +139,15 @@ pub fn save_app_settings_at(
 ) -> Result<ListsSaved> {
     let data_folder = DataFolder::new(root);
     let removals = DeviceRemovals::prepare(&data_folder, lists)?;
-    let leaving = {
+    {
         let _guard = lock_app_settings_write();
         let saved = read_app_settings_at(root)?;
         let mut after = settings.clone();
         after.passwords = after.passwords.clamped();
         after.devices = saved.devices.clone();
-        let leaving = apply_app_lists(&data_folder, &saved, &mut after, lists)?;
+        apply_app_lists(&data_folder, &saved, &mut after, lists)?;
         write_app_settings_toml(root, &after)?;
-        leaving
-    };
+    }
     let unchanged_vaults = removals.carry();
     let device_registry_pending = (!lists.backup_folders.is_empty()
         || !lists.unlocked_folders.is_empty())
@@ -158,8 +155,6 @@ pub fn save_app_settings_at(
     Ok(ListsSaved {
         device_registry_pending,
         unchanged_vaults,
-        // An app row's folder is the same for every vault.
-        kept_folders: release_rows(&data_folder, &leaving, ""),
     })
 }
 

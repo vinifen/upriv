@@ -19,7 +19,6 @@ use crate::settings::{
 };
 
 use super::backup::MovedBackups;
-use super::backup_folder::remove_idle_upriv_folders;
 use super::persistence::{load_vault_persistence, save_vault_persistence, VaultPersistence};
 use super::taken_names::refuse_taken;
 
@@ -237,7 +236,7 @@ pub fn rename_vault(
             return Err(UprivError::VaultAlreadyExists(new_dir));
         }
 
-        let idle = with_vault_dir_locks(&old_dir, &new_dir, || {
+        with_vault_dir_locks(&old_dir, &new_dir, || {
             refuse_if_busy(&old_dir)?;
             // Another Upriv opens the vault under neither id meanwhile.
             let _held = (hold_vault(root, old_id)?, hold_vault(root, &new_id)?);
@@ -258,10 +257,6 @@ pub fn rename_vault(
             let mut next_settings = prior_settings.clone();
             next_settings.vault.id = new_id.clone();
             next_settings.vault.display_name = display_name.clone();
-            let folder_id = prior_persistence
-                .as_ref()
-                .and_then(|saved| saved.backup_folder_id.clone())
-                .unwrap_or_else(|| old_id.to_string());
             let outside = prior_persistence
                 .as_ref()
                 .is_some_and(|saved| !saved.backup_folders.is_empty());
@@ -331,11 +326,8 @@ pub fn rename_vault(
             super::persistence::move_skipped_hash(&old_dir, &new_dir);
             crate::folder_list::session::vault_renamed(root.root(), old_id, &new_id);
             log_vault_renamed(old_id, &new_id, &prior_display, &display_name);
-            Ok((!outside).then_some((prior_settings.backup.devices, folder_id)))
+            Ok(())
         })?;
-        if let Some((rows, folder_id)) = idle {
-            remove_idle_upriv_folders(&rows, &folder_id);
-        }
 
         Ok(VaultRenameResult {
             previous_id: old_id.to_string(),
@@ -564,8 +556,8 @@ mode = "encrypted"
     }
 
     /// A vault keeps the folder of its own row through a rename while its
-    /// backups are there. With none, the empty folder goes and the next
-    /// backup makes one under the new id.
+    /// backups are there. With none, the next backup makes one under the new
+    /// id, and the empty folder stays as it is.
     #[test]
     fn a_row_folder_keeps_its_name_only_while_it_holds_backups() {
         let drive = tempfile::tempdir().unwrap();
@@ -590,7 +582,7 @@ mode = "encrypted"
         let job = crate::test_support::test_job_id();
         crate::vault::delete_backups(&root, "work", &keys, false, &job).unwrap();
         rename_vault(&root, "work", "Travel").unwrap();
-        assert!(!first.host_exists());
+        assert!(first.host_is_dir());
         let next = drive.path().join("upriv-travel-backups");
         assert_eq!(close("travel"), next.display().to_string());
     }

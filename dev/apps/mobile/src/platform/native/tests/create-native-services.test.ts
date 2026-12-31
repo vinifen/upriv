@@ -149,7 +149,7 @@ beforeEach(() => {
     onDisk: true,
     deviceRegistry: {},
   });
-  rpc.rpcAppSettingsSave.mockResolvedValue({ wrote: true, unchangedVaults: [], keptFolders: [] });
+  rpc.rpcAppSettingsSave.mockResolvedValue({ wrote: true, unchangedVaults: [] });
   rpc.rpcDataFolderStatus.mockResolvedValue({ state: "ok", content: "valid", details: null });
   rpc.rpcDataFolderSearch.mockResolvedValue({ found: null, switch: null, ended: [] });
 });

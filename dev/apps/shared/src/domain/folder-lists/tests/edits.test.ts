@@ -15,7 +15,6 @@ import {
   removedGroups,
   restoreGroup,
   restoreRow,
-  startOver,
   updateRow,
   type HereDevice,
 } from "../edits";
@@ -137,18 +136,6 @@ describe("folder list edits", () => {
     ]);
   });
 
-  it("starts over in a row until its path changes or it goes", () => {
-    const groups = withRows(["/mnt/a", "/mnt/b"]);
-    const marked = startOver(groups, here.id, 1, true, APP_BACKUP_LIST);
-    expect(marked[here.id].start_over).toEqual([1]);
-    expect(startOver(marked, here.id, 1, false, APP_BACKUP_LIST)[here.id]).toEqual(groups[here.id]);
-    const renamed = updateRow(marked, here.id, 1, { name: "USB" }, APP_BACKUP_LIST);
-    expect(renamed[here.id].start_over).toEqual([1]);
-    const moved = updateRow(marked, here.id, 1, { path: "/mnt/c" }, APP_BACKUP_LIST);
-    expect(moved[here.id].start_over).toBeUndefined();
-    expect(removeRow(marked, here.id, 1, APP_BACKUP_LIST)[here.id].start_over).toBeUndefined();
-  });
-
   it("shows devices only while another device has a group", () => {
     const groups = withRows(["/mnt/a"]);
     expect(hasOtherDevices(groups, here.id)).toBe(false);
@@ -241,10 +228,6 @@ describe("change sets", () => {
     const renamed = updateRow(before, here.id, 1, { name: "USB" }, APP_BACKUP_LIST);
     expect(listChanges(before, renamed, APP_BACKUP_LIST).groups[here.id]).toEqual({
       rows: [{ number: 1, name: "USB", path: "/mnt/a" }],
-    });
-    const marked = startOver(before, here.id, 1, true, APP_BACKUP_LIST);
-    expect(listChanges(before, marked, APP_BACKUP_LIST).groups[here.id]).toEqual({
-      start_over: [1],
     });
   });
 
@@ -372,7 +355,7 @@ describe("change sets", () => {
 });
 
 it("reports deferred device reconciliation independently of per-vault failures", () => {
-  const pending = { deviceRegistryPending: true, unchangedVaults: ["notes"], keptFolders: [] };
+  const pending = { deviceRegistryPending: true, unchangedVaults: ["notes"] };
   expect(parseListsSaved(pending)).toEqual(pending);
   expect(parseListsSaved({ deviceRegistryPending: "true" }).deviceRegistryPending).toBeFalsy();
 });
@@ -380,10 +363,9 @@ it("reports deferred device reconciliation independently of per-vault failures",
 it("puts every notice of one save in one message", () => {
   const t = (key: string, params?: Record<string, unknown>) =>
     params ? `${key}(${Object.values(params).join(",")})` : key;
-  const saved = { deviceRegistryPending: true, unchangedVaults: ["notes"], keptFolders: ["/a"] };
+  const saved = { deviceRegistryPending: true, unchangedVaults: ["notes"] };
   expect(listsSavedNotice(saved, t, (id) => id.toUpperCase())).toBe(
-    "folder_list.toast.folder_kept(/a) folder_list.toast.registry_pending " +
-      "folder_list.toast.vaults_unchanged(NOTES)",
+    "folder_list.toast.registry_pending " + "folder_list.toast.vaults_unchanged(NOTES)",
   );
   expect(listsSavedNotice(NO_LISTS_SAVED, t, (id) => id)).toBeNull();
 });

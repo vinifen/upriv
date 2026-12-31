@@ -230,10 +230,6 @@ export function useDataFolderList({
       ? (firstStatus?.foundAt ??
         landedFolderShown(system, firstPath, defaultFolder, firstStatus?.lands))
       : null,
-    startsOver:
-      typeof first === "number" &&
-      hereId !== null &&
-      draft[hereId]?.start_over?.includes(first) === true,
     mayWait,
     phoneDefault: system === "android" && first === "default",
     primaryAction,

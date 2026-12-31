@@ -649,7 +649,8 @@ impl DataFolderApplied {
 /// that folder is made then, when it is the Upriv folder still to make:
 /// nothing is made before the list's change passes its checks. A row that
 /// held a data folder and holds none is a drive that is away or was cleared:
-/// no data folder is made in its place until the person starts over there.
+/// no data folder is made in its place until the person takes the row off
+/// and adds the folder again.
 ///
 /// The list is edited only while no vault is busy (`root_idle`): the caller
 /// ends the vaults still open in a lost data folder
@@ -717,8 +718,8 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
             selected.away.clear();
             set_opened_choice(selected);
         }
-        // One lost while Upriv runs opens again, or starts over, only when
-        // the person asks for it by name, as the Gate's screens do.
+        // One lost while Upriv runs opens again only when the person asks
+        // for it by name, as the Gate's screens do.
         if kept.is_ok() || request.open.is_none() {
             return kept;
         }
@@ -2235,7 +2236,8 @@ mod tests {
     }
 
     /// The data folder in use is lost: an edit of the list says so and writes
-    /// nothing, and asked for by name it starts over where it was.
+    /// nothing. Asked for by name it opens only where it is, and the same folder
+    /// added again takes a new one.
     #[test]
     fn a_lost_data_folder_opens_again_only_when_it_is_asked_for() {
         let home = Home::new();
@@ -2259,8 +2261,10 @@ mod tests {
             gone,
             UprivError::DataFolderUnavailable(FolderState::UprivFolderGone)
         ));
-        let here = this_device().id.clone().unwrap();
-        again.changes.groups.get_mut(&here).unwrap().start_over = vec![1];
+        let again = DataFolderApply {
+            open: Some(Choice::Row(2)),
+            ..request(changes(vec![row(2, usb.path())], Choice::Row(2)))
+        };
         let applied = apply_data_folder(&again).unwrap();
         assert!(applied.switched && applied.created);
         assert!(usb.path().join("Upriv/.upriv").is_dir());
@@ -2415,10 +2419,10 @@ mod tests {
     }
 
     /// The empty folder an unplugged drive leaves behind is not the drive: a
-    /// row that held a data folder gets none made until the person starts over
-    /// there.
+    /// row that held a data folder gets none made until the person takes it off
+    /// and adds the folder again, in one save too.
     #[test]
-    fn a_row_that_held_a_data_folder_gets_no_new_one_until_the_person_starts_over() {
+    fn a_row_that_held_a_data_folder_gets_no_new_one_until_it_is_added_again() {
         let home = Home::new();
         let drive = tempfile::tempdir().unwrap();
         let saved = drive.path().join("Upriv");
@@ -2438,10 +2442,7 @@ mod tests {
         ));
         assert!(!saved.join(".upriv").exists());
 
-        let mut again = changes(vec![row(1, &saved)], Choice::Row(1));
-        for change in again.groups.values_mut() {
-            change.start_over = vec![1];
-        }
+        let again = changes(vec![row(2, &saved)], Choice::Row(2));
         let applied = apply_data_folder(&request(again)).unwrap();
         assert!(applied.created);
         assert!(saved.join(".upriv").is_dir());

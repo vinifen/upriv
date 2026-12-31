@@ -39,11 +39,9 @@ export interface ListsSaved {
    * that vault's own settings can make the change.
    */
   unchangedVaults: string[];
-  /** `upriv-unlocked` folders of removed rows that stayed: they hold files or could not be reached. */
-  keptFolders: string[];
 }
 
-export const NO_LISTS_SAVED: ListsSaved = { unchangedVaults: [], keptFolders: [] };
+export const NO_LISTS_SAVED: ListsSaved = { unchangedVaults: [] };
 
 /** An app settings save that leaves the lists as they are. */
 export const NO_APP_LIST_CHANGES: AppListChanges = {
@@ -141,7 +139,7 @@ export function listsSavedNotice(
   t: Translate,
   vaultName: (id: string) => string,
 ): string | null {
-  const parts = saved.keptFolders.map((path) => t("folder_list.toast.folder_kept", { path }));
+  const parts: string[] = [];
   if (saved.deviceRegistryPending) parts.push(t("folder_list.toast.registry_pending"));
   if (saved.unchangedVaults.length > 0) {
     parts.push(
@@ -153,14 +151,12 @@ export function listsSavedNotice(
   return parts.length > 0 ? parts.join(" ") : null;
 }
 
-/** Read `unchangedVaults` / `keptFolders` of a save reply. */
+/** Read what a save reply says of the lists. */
 export function parseListsSaved(raw: unknown): ListsSaved {
   const body = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  const strings = (value: unknown) =>
-    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  const unchanged = Array.isArray(body.unchangedVaults) ? body.unchangedVaults : [];
   return {
     ...(body.deviceRegistryPending === true ? { deviceRegistryPending: true } : {}),
-    unchangedVaults: strings(body.unchangedVaults),
-    keptFolders: strings(body.keptFolders),
+    unchangedVaults: unchanged.filter((id): id is string => typeof id === "string"),
   };
 }

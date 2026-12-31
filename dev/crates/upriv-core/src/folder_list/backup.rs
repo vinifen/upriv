@@ -15,9 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use super::backup_dirs::{remove_empty_backup_folders, remove_empty_zips_dirs};
 use super::chain::ChoiceName;
-use super::folder_id::{remove_if_only_id, IdFile};
 use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
 use super::path_rules::{ListKind, BACKUPS_FOLDER_NAME};
 use crate::device::ThisDevice;
@@ -97,17 +95,6 @@ impl BackupPlace {
             Self::AppRow(_) => upriv_folder.join(folder_id),
             Self::Default | Self::VaultRow(_) => upriv_folder,
         }
-    }
-
-    /// Remove `upriv_folder`, the folder Upriv made in this row, once no zip and
-    /// nothing of the person's is in it. A folder that holds either stays.
-    pub(crate) fn remove_idle_upriv_folder(&self, upriv_folder: &Path) {
-        match self {
-            Self::VaultRow(_) => remove_empty_zips_dirs(upriv_folder),
-            Self::AppRow(_) => remove_empty_backup_folders(upriv_folder),
-            Self::Default => return,
-        }
-        remove_if_only_id(upriv_folder, IdFile::Backups);
     }
 
     pub fn row(&self) -> Option<&Row> {

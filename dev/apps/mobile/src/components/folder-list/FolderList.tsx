@@ -69,8 +69,6 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** A row's status line, by its path and row. */
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
-  /** The row's folder answers without the one Upriv made in it: it may start over. */
-  folderGone?: (path: string) => boolean;
   /** The first choice misses a step the caller checks (a data folder that does not answer). */
   firstAttention?: boolean;
   /**
@@ -548,14 +546,6 @@ function ChoiceCard<F extends string>({
         </Pressable>
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </View>
-      {row && !problem && (card.startsOver || list.folderGone?.(row.path)) ? (
-        <StartOver
-          inset={inset}
-          marked={card.startsOver}
-          locked={locked || card.blocked !== null}
-          onMark={(marked) => editor.setStartOver(row, marked)}
-        />
-      ) : null}
       {card.first && firstFooter && !problem ? (
         <View style={[inset, styles.firstFooter]}>{firstFooter}</View>
       ) : null}
@@ -585,37 +575,6 @@ function ChoiceCard<F extends string>({
       {renderChoicePanel ? (
         <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
       ) : null}
-    </View>
-  );
-}
-
-/** What the folder Upriv made there being gone leaves to do: start over, once Save says so. */
-function StartOver({
-  inset,
-  marked,
-  locked,
-  onMark,
-}: {
-  inset: { paddingLeft: number };
-  marked: boolean;
-  locked: boolean;
-  onMark: (marked: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const { colors, typography } = useTheme();
-  return (
-    <View style={[inset, styles.firstFooter]}>
-      <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
-        {t(marked ? "folder_list.row.start_over_marked" : "folder_list.row.start_over")}
-      </Text>
-      <Button
-        label={t(marked ? "folder_list.action.undo_remove" : "folder_list.action.start_over")}
-        size="sm"
-        variant={marked ? "ghost" : "secondary"}
-        disabled={locked}
-        onPress={() => onMark(!marked)}
-        style={styles.end}
-      />
     </View>
   );
 }

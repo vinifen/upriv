@@ -39,6 +39,7 @@ mod lost_sessions;
 mod lost_writes;
 pub use lost_sessions::activation;
 mod meta_folder;
+mod named_folders;
 pub(crate) mod new_files;
 mod open_close;
 mod os_import;
@@ -90,7 +91,6 @@ pub use backup::{
     BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
-pub(crate) use backup_folder::{app_upriv_folders as app_backup_upriv_folders, backup_folder_id};
 pub use carried_settings::CarriedVaultSettings;
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
@@ -181,7 +181,7 @@ pub use unlocked_folder::{
     AttachAnswer, AttachDecision, UnlockedFolderInfo,
 };
 pub(crate) use unlocked_folder::{
-    folders_in_use, refuse_folders_in_use, release_unlocked_upriv_folder, row_leads_to,
+    folders_in_use, refuse_folders_in_use, release_unlocked_upriv_folder,
 };
 pub use unlocked_trust::UnlockedFolderConfirm;
 pub use welcome::{VaultWelcome, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH};

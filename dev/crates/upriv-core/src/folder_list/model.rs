@@ -559,10 +559,6 @@ pub struct GroupChange<F: FixedChoice> {
     /// Every choice of the group, first to last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<Vec<Choice<F>>>,
-    /// Rows whose folder the person says is gone for good: its ID is
-    /// forgotten, so the next use makes a new folder there.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub start_over: Vec<u32>,
 }
 
 impl<F: FixedChoice> Default for GroupChange<F> {
@@ -573,7 +569,6 @@ impl<F: FixedChoice> Default for GroupChange<F> {
             rows: None,
             next_number: None,
             order: None,
-            start_over: Vec::new(),
         }
     }
 }
@@ -731,11 +726,6 @@ fn apply_group_change<F: FixedChoice>(
             return Err(invalid("the order names no row of the group"));
         }
         group.order.clone_from(order);
-    }
-    for row in &mut group.rows {
-        if change.start_over.contains(&row.number) {
-            row.id = None;
-        }
     }
     group.settle();
     Ok(())
@@ -996,16 +986,21 @@ pub(crate) mod tests {
             "another path is another folder"
         );
 
-        let mut over = rows_change(Vec::new(), None);
-        over.rows = None;
-        over.start_over = vec![1];
-        apply_changes(&mut groups, &changes_for(&here, over), &here, &[]).unwrap();
-        assert_eq!(groups.row_here(&here, 1).unwrap().id, None);
+        // Taken off and added again, the same path is another row.
+        let again = vec![row(3, "/mnt/a"), row(2, "/mnt/c")];
+        apply_changes(
+            &mut groups,
+            &changes_for(&here, rows_change(again, None)),
+            &here,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(groups.row_here(&here, 3).unwrap().id, None);
 
-        groups.row_here_mut(&here, 1).unwrap().id = Some("not an id".into());
+        groups.row_here_mut(&here, 3).unwrap().id = Some("not an id".into());
         let mut fixes = Fixes::default();
         groups.sanitize("devices", &mut fixes);
-        assert_eq!(groups.row_here(&here, 1).unwrap().id, None);
+        assert_eq!(groups.row_here(&here, 3).unwrap().id, None);
         assert!(!fixes.is_empty());
     }
 

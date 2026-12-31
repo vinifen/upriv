@@ -18,7 +18,7 @@ use crate::session::{
     is_unlock_in_flight, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     try_with_vault_dir_lock,
 };
-use crate::settings::list_saves::{apply_vault_lists, release_rows, ListsSaved, VaultListChanges};
+use crate::settings::list_saves::{apply_vault_lists, ListsSaved, VaultListChanges};
 use crate::settings::VaultSettings;
 
 /// Targets refused while the vault session is open, mid-close, or Argon2 is in flight.
@@ -93,7 +93,7 @@ pub fn save_vault_settings_checked(
     if is_vault_preparing_at(vault_dir) {
         return Err(UprivError::VaultBusy);
     }
-    let leaving = try_with_vault_dir_lock(vault_dir, || {
+    try_with_vault_dir_lock(vault_dir, || {
         if is_vault_preparing_at(vault_dir) {
             return Err(UprivError::VaultBusy);
         }
@@ -135,7 +135,7 @@ pub fn save_vault_settings_checked(
         stored.storage = before.storage;
         stored.deleting = before.deleting;
         stored.importing = before.importing.clone();
-        let leaving = apply_vault_lists(root, &before, &mut stored, lists)?;
+        apply_vault_lists(root, &before, &mut stored, lists)?;
         if confirm_changed {
             crate::session::with_open_session(vault_dir, |session| {
                 let prev = session.index.confirm_changes;
@@ -149,15 +149,13 @@ pub fn save_vault_settings_checked(
         }
         crate::settings::save_vault_settings(vault_dir, &stored)?;
         crate::clipboard::reconfigure_for_vault(vault_dir, &stored.clipboard);
-        Ok(leaving)
+        Ok(())
     })?;
     let device_registry_pending = (!lists.backup.is_empty() || !lists.unlocked_folder.is_empty())
         && !super::app_settings::reconcile_devices(root);
-    let folder_id = crate::vault::backup_folder_id(vault_dir, vault_id);
     Ok(ListsSaved {
         device_registry_pending,
         unchanged_vaults: Vec::new(),
-        kept_folders: release_rows(root, &leaving, &folder_id),
     })
 }
 

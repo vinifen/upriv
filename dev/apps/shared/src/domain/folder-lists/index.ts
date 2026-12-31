@@ -63,7 +63,6 @@ export {
   removedGroups,
   restoreGroup,
   restoreRow,
-  startOver,
   unlistedChoice,
   updateRow,
 } from "./edits";

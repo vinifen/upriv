@@ -63,7 +63,7 @@ async function save() {
   let reject!: (error: unknown) => void;
   replaceSettings.mockReturnValueOnce(
     new Promise((done, fail) => {
-      resolve = () => done({ unchangedVaults: [], keptFolders: [] });
+      resolve = () => done({ unchangedVaults: [] });
       reject = fail;
     }),
   );
@@ -194,7 +194,7 @@ describe("AppSettingsModal", () => {
       rows: [{ number: 1, path: "/media/usb", name: "USB" }],
     };
     try {
-      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [], keptFolders: [] });
+      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [] });
       const onClose = vi.fn();
       render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
       await act(async () => undefined);
@@ -242,7 +242,7 @@ describe("AppSettingsModal", () => {
       rows: [{ number: 1, path: "/media/usb", name: "USB" }],
     };
     try {
-      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [], keptFolders: [] });
+      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [] });
       const onClose = vi.fn();
       render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
       await act(async () => undefined);

@@ -70,8 +70,6 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** A row's status line, by its path and row. */
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
-  /** The row's folder answers without the one Upriv made in it: it may start over. */
-  folderGone?: (path: string) => boolean;
   /** The first choice misses a step the caller checks (a data folder that does not answer). */
   firstAttention?: boolean;
   /**
@@ -539,14 +537,6 @@ function ChoiceCard<F extends string>({
         </button>
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </div>
-      {row && !problem && (card.startsOver || list.folderGone?.(row.path)) ? (
-        <StartOver
-          inset={inset}
-          marked={card.startsOver}
-          locked={locked || card.blocked !== null}
-          onMark={(marked) => editor.setStartOver(row, marked)}
-        />
-      ) : null}
       {card.first && firstFooter && !problem ? (
         <div className={[inset, "pt-2.5"].join(" ")}>{firstFooter}</div>
       ) : null}
@@ -571,39 +561,6 @@ function ChoiceCard<F extends string>({
         <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
       ) : null}
     </li>
-  );
-}
-
-/** What the folder Upriv made there being gone leaves to do: start over, once Save says so. */
-function StartOver({
-  inset,
-  marked,
-  locked,
-  onMark,
-}: {
-  inset: string;
-  marked: boolean;
-  locked: boolean;
-  onMark: (marked: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className={[inset, "flex flex-wrap items-center justify-end gap-2 pt-2"].join(" ")}>
-      <p
-        className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-on-surface-variant"
-        role="status"
-      >
-        {t(marked ? "folder_list.row.start_over_marked" : "folder_list.row.start_over")}
-      </p>
-      <Button
-        variant={marked ? "ghost" : "secondary"}
-        size="sm"
-        disabled={locked}
-        onClick={() => onMark(!marked)}
-      >
-        {t(marked ? "folder_list.action.undo_remove" : "folder_list.action.start_over")}
-      </Button>
-    </div>
   );
 }
 
