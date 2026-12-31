@@ -21,7 +21,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::chain::ChoiceName;
-use super::folder_id::is_folder_id;
+use super::folder_file::is_folder_id;
 use super::path_rules::{path_issue, same_path, ListKind};
 use crate::device::{this_device, DeviceId, DeviceSystem, ThisDevice};
 use crate::error::{Result, UprivError};
@@ -153,7 +153,7 @@ pub struct Row {
     #[serde(default)]
     pub name: String,
     pub path: String,
-    /// The ID of the folder Upriv made in it ([`super::folder_id`]), kept
+    /// The ID of the folder Upriv made in it ([`super::folder_file`]), kept
     /// from its first use: it finds the folder again when its drive has
     /// another letter or mount point. Core's alone: a save never sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,8 +403,8 @@ impl<F: FixedChoice> DeviceGroups<F> {
     }
 
     /// Fix a list read from a file, whose table is `field` there: a row
-    /// number that is zero or used again takes the next free number, a name
-    /// past [`ROW_NAME_MAX_CHARS`] is cut, every choice takes its place in
+    /// number that is zero or used again takes the next free number, a name is
+    /// cleaned ([`row_name`]), every choice takes its place in
     /// the order, and the next number rises above every row. A path the rules
     /// refuse stays: its row shows the problem.
     pub fn sanitize(&mut self, field: &str, fixes: &mut Fixes) {
@@ -456,8 +456,9 @@ impl<F: FixedChoice> DeviceGroups<F> {
                     next += 1;
                     fixes.fixed(&format!("{field}.*.rows.*.number"));
                 }
-                if row.name.trim().chars().count() > ROW_NAME_MAX_CHARS {
-                    row.name = row.name.trim().chars().take(ROW_NAME_MAX_CHARS).collect();
+                let name = row_name(&row.name);
+                if name != row.name.trim() {
+                    row.name = name;
                     fixes.fixed(&format!("{field}.*.rows.*.name"));
                 }
                 if row.id.as_deref().is_some_and(|id| !is_folder_id(id)) {
@@ -522,6 +523,14 @@ fn highest_number(rows: &[Row]) -> u32 {
     rows.iter().map(|row| row.number).max().unwrap_or(0)
 }
 
+/// A name as a list and its folder keep it: one line, with no space around
+/// it, of at most [`ROW_NAME_MAX_CHARS`] characters.
+pub(crate) fn row_name(name: &str) -> String {
+    let line: String = name.chars().filter(|c| !c.is_control()).collect();
+    let cut: String = line.trim().chars().take(ROW_NAME_MAX_CHARS).collect();
+    cut.trim_end().to_string()
+}
+
 fn check_rows(rows: &[Row]) -> std::result::Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
     for row in rows {
@@ -554,6 +563,10 @@ pub struct GroupChange<F: FixedChoice> {
     /// Every row of the group. The group's next number follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<Row>>,
+    /// The rows the person gave a name. A row saved before and not named here
+    /// keeps the name it has: the one sent with it may be an old copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamed: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_number: Option<u32>,
     /// Every choice of the group, first to last.
@@ -567,6 +580,7 @@ impl<F: FixedChoice> Default for GroupChange<F> {
             membership: None,
             remove: false,
             rows: None,
+            renamed: Vec::new(),
             next_number: None,
             order: None,
         }
@@ -603,6 +617,12 @@ impl<F: FixedChoice> ListChanges<F> {
             .id
             .as_ref()
             .is_some_and(|id| self.groups.contains_key(id))
+    }
+
+    /// True when the person gave a row of the current device a name.
+    pub(crate) fn names_here(&self, device: &ThisDevice) -> bool {
+        let change = device.id.as_ref().and_then(|id| self.groups.get(id));
+        change.is_some_and(|change| !change.renamed.is_empty())
     }
 }
 
@@ -684,14 +704,17 @@ fn apply_group_change<F: FixedChoice>(
         check_rows(rows).map_err(invalid)?;
         let rows: Vec<Row> = rows
             .iter()
-            .map(|row| Row {
-                number: row.number,
-                name: row.name.trim().to_string(),
-                path: row.path.trim().to_string(),
-                id: group
-                    .row(row.number)
-                    .filter(|before| before.path == row.path.trim())
-                    .and_then(|before| before.id.clone()),
+            .map(|row| {
+                let saved = group.row(row.number);
+                let kept = saved.filter(|_| !change.renamed.contains(&row.number));
+                Row {
+                    number: row.number,
+                    name: kept.map_or_else(|| row_name(&row.name), |saved| saved.name.clone()),
+                    path: row.path.trim().to_string(),
+                    id: saved
+                        .filter(|saved| saved.path == row.path.trim())
+                        .and_then(|saved| saved.id.clone()),
+                }
             })
             .collect();
         for row in &rows {

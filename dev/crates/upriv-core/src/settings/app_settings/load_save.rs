@@ -129,9 +129,10 @@ pub(crate) fn update_app_settings(
 }
 
 /// Write app_settings.toml at `root` from `settings`, with `lists` applied to the
-/// lists as the file holds them now. The settings lock is let go before any
-/// vault's file is written, so a vault that keeps a folder's ID meanwhile
-/// never waits on this save.
+/// lists as the file holds them now. A folder the person named takes its name
+/// first, once the save is known to be a valid one. The settings lock is let
+/// go before any vault's file is written, and while a folder takes its name,
+/// so a vault that keeps a folder's ID meanwhile never waits on this save.
 pub fn save_app_settings_at(
     root: &Path,
     settings: &AppSettings,
@@ -139,14 +140,23 @@ pub fn save_app_settings_at(
 ) -> Result<ListsSaved> {
     let data_folder = DataFolder::new(root);
     let removals = DeviceRemovals::prepare(&data_folder, lists)?;
-    {
-        let _guard = lock_app_settings_write();
+    let with_lists = |lists: &AppListChanges| -> Result<AppSettings> {
         let saved = read_app_settings_at(root)?;
         let mut after = settings.clone();
         after.passwords = after.passwords.clamped();
         after.devices = saved.devices.clone();
         apply_app_lists(&data_folder, &saved, &mut after, lists)?;
-        write_app_settings_toml(root, &after)?;
+        Ok(after)
+    };
+    let mut lists = lists.clone();
+    let mut unchanged_names = Vec::new();
+    if lists.names_here() {
+        with_lists(&lists)?;
+        unchanged_names = crate::vault::name_app_folders(&data_folder, &mut lists);
+    }
+    {
+        let _guard = lock_app_settings_write();
+        write_app_settings_toml(root, &with_lists(&lists)?)?;
     }
     let unchanged_vaults = removals.carry();
     let device_registry_pending = (!lists.backup_folders.is_empty()
@@ -155,6 +165,7 @@ pub fn save_app_settings_at(
     Ok(ListsSaved {
         device_registry_pending,
         unchanged_vaults,
+        unchanged_names,
     })
 }
 

@@ -8,7 +8,7 @@
 //! where the zips are ([`super::backup_dirs`]).
 //! `{folder id}` is the vault id at the first backup there, kept in
 //! `persistence.json`, so a rename keeps finding it. The folder Upriv makes
-//! in a row holds its ID file ([`super::folder_id`]).
+//! in a row holds its `.upriv-folder.toml` ([`super::folder_file`]).
 
 use std::path::{Path, PathBuf};
 
@@ -72,7 +72,7 @@ pub enum BackupPlace {
 }
 
 impl BackupPlace {
-    /// The folder Upriv makes in a row, which holds its ID file. A row that
+    /// The folder Upriv makes in a row, which holds its folder file. A row that
     /// already is that folder is used as it is. `None` for the default folder.
     pub fn upriv_folder(&self, folder_id: &str) -> Option<PathBuf> {
         let (row, name) = match self {
@@ -154,7 +154,7 @@ pub fn own_backups_name(folder_id: &str) -> String {
     format!("upriv-{folder_id}-backups")
 }
 
-/// The folder with the ID file, for a folder `dir` that holds a vault's zips
+/// The folder with the folder file, for a folder `dir` that holds a vault's zips
 /// outside the data folder ([`is_backup_folder`]): itself when it is a
 /// vault's own, else the `upriv-backups` around it.
 pub(crate) fn upriv_folder_of(dir: &Path) -> &Path {

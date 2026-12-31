@@ -29,6 +29,7 @@ function savedAs(folder: Partial<Extract<RowFolderEdit, { kind: "typed" }>>) {
       createElement(RowEditor, {
         position: { place: 1, count: 1, move: vi.fn() },
         name: "",
+        nameHeld: null,
         onName: vi.fn(),
         folder: { kind: "typed", path: "", onPath: vi.fn(), ...folder },
       }),
@@ -47,4 +48,34 @@ it("says how a folder is saved only when the field shows another form of it", ()
   ]);
   expect(savedAs({ path: "D:\\Backups" })).toEqual([]);
   expect(savedAs({ path: "" })).toEqual([]);
+});
+
+it("locks a name that cannot change now, with why, and else says who sees it", () => {
+  const show = (nameHeld: string | null) => {
+    let view!: ReactTestRenderer;
+    act(() => {
+      view = create(
+        createElement(RowEditor, {
+          position: { place: 1, count: 1, move: vi.fn() },
+          name: "Card",
+          nameHeld,
+          onName: vi.fn(),
+          folder: { kind: "typed", path: "", onPath: vi.fn() },
+        }),
+      );
+    });
+    const all = (type: string) => view.root.findAll((node) => String(node.type) === type);
+    const name = all("input").find((node) => node.props.value === "Card");
+    return {
+      editable: name?.props.editable as boolean,
+      texts: all("text").map((node) => String(node.props.children)),
+    };
+  };
+  const open = show(null);
+  expect(open.editable).toBe(true);
+  expect(open.texts).toContain("folder_list.name.shared");
+  const held = show("The card is away.");
+  expect(held.editable).toBe(false);
+  expect(held.texts).toContain("The card is away.");
+  expect(held.texts).not.toContain("folder_list.name.shared");
 });

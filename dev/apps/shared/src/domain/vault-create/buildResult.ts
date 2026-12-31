@@ -1,5 +1,5 @@
 import { NO_VAULT_GROUPS, type VaultGroup } from "../vault-groups";
-import { kdfCostFromChoice, normalizeVaultSettings } from "../vault-settings";
+import { kdfCostFromChoice, normalizeVaultSettings, sentVaultSettings } from "../vault-settings";
 import { normalizeStoredName } from "../format/storedName";
 import { vaultIdOf } from "../vault/vaultId";
 import { createVaultMakesNewStore } from "./importKind";
@@ -47,7 +47,7 @@ export function buildCreateVaultResult(
     displayName,
     order: draft.order,
     storageMode: settings.storage.mode,
-    settings,
+    settings: sentVaultSettings(settings),
     kdf: createVaultMakesNewStore(draft) ? kdfCostFromChoice(draft.kdf) : undefined,
     groupAssignment: resolveCreateVaultGroupAssignment(draft),
     source: draft.source ?? "scratch",

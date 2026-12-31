@@ -61,12 +61,12 @@ const SAVED: DeviceGroups<AppUnlockedChoice> = {
 let tree: ReactTestRenderer;
 afterEach(() => act(() => tree.unmount()));
 
-function Harness() {
-  const [groups, setGroups] = useState(SAVED);
+function Harness({ saved = SAVED }: { saved?: DeviceGroups<AppUnlockedChoice> }) {
+  const [groups, setGroups] = useState(saved);
   return createElement(OtherDevices<AppUnlockedChoice>, {
     policy: APP_UNLOCKED_LIST,
     groups,
-    saved: SAVED,
+    saved,
     here: { id: "a".repeat(32), system: "android" },
     onChange: setGroups,
   });
@@ -115,4 +115,24 @@ it("moves a fixed choice to the place typed in its editor", () => {
   expect(position).toMatchObject({ place: 2, count: 2 });
   act(() => position.move(1));
   expect(titles()).toEqual([beside, "Drive"]);
+});
+
+it("changes the name of a folder only before that device used it", () => {
+  const editor = (saved: DeviceGroups<AppUnlockedChoice>) => {
+    act(() => {
+      tree = create(createElement(Harness, { saved }));
+    });
+    act(() => (all("pressable")[0]?.props as { onPress(): void }).onPress());
+    choose("Drive", "edit");
+    return all("editor")[0]?.props as { nameHeld: string | null; onName(name: string): void };
+  };
+  const [row] = SAVED[DESK].rows;
+  const used = { [DESK]: { ...SAVED[DESK], rows: [{ ...row, id: "f".repeat(32) }] } };
+  expect(editor(used).nameHeld).toContain("folder_list.name.other_device");
+  act(() => tree.unmount());
+
+  const open = editor(SAVED);
+  expect(open.nameHeld).toBeNull();
+  act(() => open.onName("Desk drive"));
+  expect(titles()[0]).toBe("Desk drive");
 });

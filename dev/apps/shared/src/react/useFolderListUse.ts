@@ -4,6 +4,7 @@ import { useContext, useCallback, useEffect, useState } from "react";
 import {
   folderWorks,
   listUse,
+  namedGroups,
   orderHere,
   type Choice,
   type DeviceGroups,
@@ -13,6 +14,7 @@ import {
   type FolderStatus,
   type FolderUser,
   type HereDevice,
+  type NameOf,
   type UsedChoice,
 } from "../domain";
 import type { FolderListService, FolderStatusList } from "../services";
@@ -45,6 +47,8 @@ export interface FolderListUse<F extends string, A extends string> {
   statusOf: (path: string) => FolderStatus | null | undefined;
   /** What a row's folder can do now; `null` while its check runs, and when it could not run. */
   rowState: (row: FolderRow) => FolderState | null;
+  /** What a row's folder says of its name. */
+  nameOf: NameOf;
   /** Check a row's folder again. */
   checkAgain: (path?: string) => void;
   /** The vaults open in a row's folder now: they keep that row in the list. */
@@ -63,6 +67,8 @@ export interface FolderListUse<F extends string, A extends string> {
   selectSession?: (choice: Choice<F>) => void;
   /** The app's choice in use, behind As App settings. */
   appUsed: Choice<A> | null;
+  /** The app's list, each folder with the name it has. */
+  appGroups: DeviceGroups<A>;
 }
 
 const NO_GROUPS = {};
@@ -114,6 +120,7 @@ export function useFolderListUse<F extends string, A extends string = never>({
   return {
     statusOf: (path) => own.get(path.trim()),
     rowState: (row) => own.get(row.path.trim())?.state ?? null,
+    nameOf: (path) => own.get(path.trim())?.name,
     checkAgain,
     openIn: (path) => own.get(path.trim())?.details?.openVaults ?? [],
     sessionOnly: kept !== undefined || (leads !== null && leads === current.preferred),
@@ -151,6 +158,7 @@ export function useFolderListUse<F extends string, A extends string = never>({
     used: exists ? found(useNow) : null,
     leads,
     appUsed: found(appUse),
+    appGroups: namedGroups(app.groups, hereId, (path) => behind.get(path.trim())?.name),
   };
 }
 

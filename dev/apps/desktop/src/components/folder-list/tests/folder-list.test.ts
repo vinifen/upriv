@@ -8,8 +8,10 @@ import {
   type AppBackupChoice,
   type AppUnlockedChoice,
   type DeviceGroups,
+  type FolderNameStatus,
   type FolderState,
   type HereDevice,
+  type NameOf,
 } from "@upriv/shared";
 import { DeviceNamesProvider } from "@upriv/shared/react";
 import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
@@ -491,6 +493,72 @@ describe("FolderList", () => {
     expect(within(card("Second")).getByText("/media/other")).toBeDefined();
   });
 
+  /** What the folder at each path says of its name. */
+  const folders =
+    (names: Record<string, FolderNameStatus>): NameOf =>
+    (path) =>
+      names[path] ?? null;
+  const NAMED: FolderNameStatus = { text: "Black SSD", locked: null, suggested: null };
+
+  it("shows the name the folder has, which is nothing to save until the person types one", () => {
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        nameOf: folders({ "/media/second": NAMED }),
+      }),
+    );
+    expect(within(card("Black SSD")).getByText("/media/second")).toBeDefined();
+    expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
+
+    choose("Black SSD", "folder_list.action.edit");
+    const field = () => screen.getByLabelText<HTMLInputElement>("folder_list.field.name");
+    expect(field().value).toBe("Black SSD");
+    expect(screen.getByText("folder_list.name.shared")).toBeDefined();
+    fireEvent.change(field(), { target: { value: "Blue SSD" } });
+    expect(within(card("Blue SSD")).getByText("folder_list.badge.unsaved")).toBeDefined();
+    fireEvent.change(field(), { target: { value: "Black SSD" } });
+    expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
+  });
+
+  it.each(["away", "too_new"] as const)("locks the name of a folder that is %s", (locked) => {
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        nameOf: folders({ "/media/first": { text: null, locked, suggested: null } }),
+      }),
+    );
+    choose("First", "folder_list.action.edit");
+    const field = screen.getByLabelText<HTMLInputElement>("folder_list.field.name");
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe("First");
+    expect(screen.getByText(`folder_list.name.${locked}`)).toBeDefined();
+    expect(screen.queryByText("folder_list.name.shared")).toBeNull();
+    // Its place and its folder can still change.
+    expect(screen.getByLabelText<HTMLInputElement>("folder_list.field.path").readOnly).toBe(false);
+  });
+
+  it("starts a folder just added with the name it has, and keeps what the person typed", async () => {
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        nameOf: folders({
+          "/media/new": NAMED,
+          "/media/plain": { text: null, locked: null, suggested: "KNUP" },
+        }),
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+    const path = () => screen.getByLabelText<HTMLInputElement>("folder_list.field.path");
+    const name = () => screen.getByLabelText<HTMLInputElement>("folder_list.field.name");
+    fireEvent.change(path(), { target: { value: "/media/new" } });
+    await waitFor(() => expect(name().value).toBe("Black SSD"));
+    fireEvent.change(path(), { target: { value: "/media/plain" } });
+    await waitFor(() => expect(name().value).toBe("KNUP"));
+    fireEvent.change(name(), { target: { value: "Mine" } });
+    fireEvent.change(path(), { target: { value: "/media/new" } });
+    expect(name().value).toBe("Mine");
+  });
+
   it("marks a row whose problem holds the save, whatever its place", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     choose("Second", "folder_list.action.edit");
@@ -787,6 +855,25 @@ describe("OtherDevices", () => {
     expect(within(phoneRow).queryByText("folder_list.action.copy_path")).toBeNull();
   });
 
+  it("changes the name of another device's folder only before that device used it", () => {
+    const used = structuredClone(WITH_OTHERS);
+    used[DESK].rows[0].id = "f".repeat(32);
+    render(createElement(Harness, { initial: used }));
+    const field = () => screen.getByLabelText<HTMLInputElement>("folder_list.field.name");
+    expand(/bbbbb/);
+    choose("Drive", "folder_list.action.edit");
+    expect(field().readOnly).toBe(true);
+    expect(screen.getByText(/^folder_list\.name\.other_device .*bbbbb/)).toBeDefined();
+    choose("Drive", "folder_list.action.edit");
+    cleanup();
+
+    render(createElement(Harness, { initial: WITH_OTHERS }));
+    expand(/bbbbb/);
+    choose("Drive", "folder_list.action.edit");
+    fireEvent.change(field(), { target: { value: "Desk drive" } });
+    expect(screen.getByRole("button", { name: "action.row_options Desk drive" })).toBeDefined();
+  });
+
   it("says when the path could not be copied", async () => {
     const writeText = vi.fn(async () => Promise.reject(new Error("denied")));
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -978,6 +1065,7 @@ describe("RowEditor privacy", () => {
       createElement(RowEditor, {
         position: { place: 1, count: 1, move: vi.fn() },
         name: "",
+        nameHeld: null,
         path: "/media/~/Drive",
         onPath: vi.fn(),
         onName: vi.fn(),
@@ -1000,6 +1088,7 @@ describe("RowEditor privacy", () => {
         children: createElement(RowEditor, {
           position: { place: 1, count: 1, move: vi.fn() },
           name: "",
+          nameHeld: null,
           path,
           system: "linux",
           pickFolder: vi.fn(),
@@ -1031,6 +1120,7 @@ describe("RowEditor privacy", () => {
         children: createElement(RowEditor, {
           position: { place: 1, count: 1, move: vi.fn() },
           name: "",
+          nameHeld: null,
           path,
           system: "linux",
           pickStart: path,

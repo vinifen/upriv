@@ -34,6 +34,10 @@ export interface FolderRow {
   /** Up to `ROW_NAME_MAX_CHARS`; empty shows "Folder N". */
   name: string;
   path: string;
+  /** The folder Upriv made there, once the row used it. Core's alone: a save never sets it. */
+  id?: string;
+  /** The draft's alone: the person typed `name`, so a save gives it to the folder. */
+  renamed?: true;
 }
 
 /** What one list keeps for one device. */
@@ -119,6 +123,8 @@ export interface GroupChange<F extends string> {
   remove?: true;
   /** Every row of the group; `next_number` comes with it. */
   rows?: FolderRow[];
+  /** The rows the person named. The others keep the name their folder has. */
+  renamed?: number[];
   next_number?: number;
   /** Every choice of the group, first to last. */
   order?: Choice<F>[];

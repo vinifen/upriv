@@ -15,7 +15,9 @@ use crate::device::{this_device, DeviceSystem};
 use crate::error::Result;
 use crate::folder_list::backup::{self, AppBackupFolders, BackupPlace, VaultBackupChoice};
 use crate::folder_list::backup_dirs::remove_empty_zips_dirs;
-use crate::folder_list::folder_id::{claim_folder_id, folder_id, remove_if_only_id, IdFile};
+use crate::folder_list::folder_file::{
+    claim, folder_id, remove_if_only_file, FolderFile, Kept, NewerFile, OtherFolder,
+};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{DeviceGroups, ListKind, Row};
 use crate::folder_probe::{
@@ -67,8 +69,8 @@ pub(super) struct BackupTarget {
     pub base: PathBuf,
     /// The folder that holds this vault's zips.
     pub dir: PathBuf,
-    /// The folder Upriv makes in a row, with its ID file.
-    upriv_folder: Option<PathBuf>,
+    /// The folder Upriv makes in a row, with its folder file.
+    pub upriv_folder: Option<PathBuf>,
     /// The row's drive has another letter or mount point: `base`, `dir`, and
     /// `upriv_folder` are where it is now.
     pub moved: bool,
@@ -156,7 +158,6 @@ impl BackupTarget {
             path: &crate::host_fs::path_text(upriv_folder),
             system: DeviceSystem::current(),
             id,
-            file: IdFile::Backups,
         };
         find_moved(&sought, &taken, SlowDrives::Later).map(|found| self.moved_to(found))
     }
@@ -321,22 +322,23 @@ pub(super) fn check_target(
 }
 
 /// The folder Upriv makes in the row of `target`, made when it is not there,
-/// and its ID, for the zip about to be written. `None` for the default folder,
-/// and when the ID could not be read or written: it only helps to find the
-/// folder later, so nothing here holds up a backup.
-pub(super) fn ready_upriv_folder(target: &BackupTarget, chain: &[BackupTarget]) -> Option<String> {
+/// and its file, for the zip about to be written. `None` for the default
+/// folder, and when the file could not be read or written: it only helps to
+/// find and name the folder later, so nothing here holds up a backup.
+pub(super) fn ready_upriv_folder(
+    target: &BackupTarget,
+    chain: &[BackupTarget],
+) -> Option<FolderFile> {
     let upriv_folder = target.upriv_folder.as_deref()?;
-    if crate::host_fs::is_bridge_path(upriv_folder) {
-        return None;
-    }
     super::backup::check_backup_dirs(&target.dir).ok()?;
     crate::host_fs::create_dir_all_private(upriv_folder).ok()?;
-    let others: Vec<(PathBuf, String)> = chain
+    let others: Vec<OtherFolder> = chain
         .iter()
         .filter(|other| other.place != target.place)
-        .filter_map(|other| Some((other.upriv_folder.clone()?, other.id()?.to_string())))
+        .filter_map(|other| Some((other.upriv_folder.clone()?, Some(other.id()?.to_string()))))
         .collect();
-    claim_folder_id(upriv_folder, IdFile::Backups, target.id(), &others)
+    let kept = target.place.row().map(Kept::of).unwrap_or_default();
+    claim(upriv_folder, ListKind::BackupFolder, kept, &others)
 }
 
 /// Point each folder this device recorded in `saved` at where it is now, when
@@ -361,7 +363,6 @@ pub(super) fn follow_moved_folders(saved: &mut VaultPersistence) -> HashMap<Stri
             path: &crate::host_fs::path_text(upriv_folder),
             system: DeviceSystem::current(),
             id: &id,
-            file: IdFile::Backups,
         };
         if let Some(found) = find_moved(&sought, &[], SlowDrives::Later) {
             let now = match dir.strip_prefix(upriv_folder) {
@@ -384,7 +385,7 @@ pub(super) fn away_or_another(upriv_folder: &Path, id: &str) -> bool {
         upriv_folder,
         kind,
         FOLDER_STATUS_CHECK_LIMIT,
-        move || match folder_id(&at, IdFile::Backups) {
+        move || match folder_id(&at) {
             Ok(found) => found.is_some_and(|found| found != id),
             Err(_) => !at.host_exists(),
         },
@@ -427,7 +428,7 @@ pub(super) fn remove_if_empty(dir: &Path, named: &NamedFolders) {
         }
     }
     if is_folder(upriv_folder) && !named.hold(upriv_folder) {
-        remove_if_only_id(upriv_folder, IdFile::Backups);
+        remove_if_only_file(upriv_folder, NewerFile::Keep);
     }
 }
 
@@ -524,7 +525,9 @@ mod tests {
     #[test]
     fn a_folder_asked_about_by_two_ids_answers_each() {
         let tmp = tempfile::tempdir().unwrap();
-        let id = claim_folder_id(tmp.path(), IdFile::Backups, None, &[]).unwrap();
+        let id = claim(tmp.path(), ListKind::BackupFolder, Kept::default(), &[])
+            .unwrap()
+            .id;
         let other = "0".repeat(32);
         std::thread::scope(|scope| {
             for (asked, another) in [(id.as_str(), false), (other.as_str(), true)] {
@@ -547,7 +550,7 @@ mod tests {
         for saved in [false, true] {
             crate::folder_list::backup_dirs::make_zips_dir(&dir, saved).unwrap();
         }
-        claim_folder_id(&upriv_folder, IdFile::Backups, None, &[]).unwrap();
+        claim(&upriv_folder, ListKind::BackupFolder, Kept::default(), &[]).unwrap();
         crate::host_fs::write(dir.join("other.txt"), b"not ours").unwrap();
         let named = NamedFolders::no_backups();
         remove_if_empty(&dir, &named);

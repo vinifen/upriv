@@ -17,8 +17,9 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 - The presence of `.upriv/deleting.json` blocks entry even when its body is damaged. Continue reads `overwrite` (default `keys`), `outside_backups` (default `false`), and `identities` (each vault's identity; an entry that does not read is absent, and that vault's identity is read again from its store). A newer or unreadable body uses the defaults and no identity. Never quarantine this mark.
 - For other records, invalid JSON, including invalid UTF-8 or a wrong file shape, is quarantined with its bytes intact before anything writes it. The file starts empty and a toast says so.
 
-**Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/upriv-backup.json`, `.upriv-plain`, `.upriv-unlocked-id`, locks.
+**Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/upriv-backup.json`, `.upriv-plain`, `.upriv-folder.toml`, locks.
 - Read strictly: their strictness is the protection (tokens, keys, hashes). Each failure lands on the safe side.
+- `.upriv-folder.toml` holds a proof and a label. Its `id` reads strictly, and a file with no ID Upriv writes says nothing. Its `name` never makes the ID invalid: it is trimmed, cut at 80 characters, and loses its control characters. The next use of the folder writes a file that says nothing again.
 
 ## Rules for every class
 
@@ -50,7 +51,7 @@ The `vault_settings.toml` a copy of a vault carries (in a store `.zip`, a backup
 
 A comment inside a file sits right above the section it explains: the two folder lists of `app_settings.toml`, and `[storage]` of a vault's own `vault_settings.toml` (never a copy's). That section is written on its own, after its comment (`SettingsBody`); nothing looks for a section's title in finished text.
 
-Titles: `# Upriv settings of this data folder.` (`app_settings.toml`), `# Upriv settings of this vault.` (`vault_settings.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them.
+Titles: `# Upriv settings of this data folder.` (`app_settings.toml`), `# Upriv settings of this vault.` (`vault_settings.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them. `.upriv-folder.toml` has one line of its own: `# Written by Upriv. The ID and name of this backups folder.` (or `data folder`, or `unlocked folder`).
 
 ## `format_version`
 

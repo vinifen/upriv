@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { sessionsEndedMessage, type DataFolderSwitch } from "@upriv/shared";
+import {
+  sessionsEndedMessage,
+  unchangedNameNotices,
+  type DataFolderSwitch,
+  type UnchangedName,
+} from "@upriv/shared";
 import { useServices } from "@/platform/services";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
@@ -157,14 +162,21 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   }, [settingsReady, dataFolderEpoch]);
 
   const configured = useCallback(
-    (change: DataFolderSwitch | null, ended: readonly string[]) => {
+    (
+      change: DataFolderSwitch | null,
+      ended: readonly string[],
+      unchangedNames: readonly UnchangedName[] = [],
+    ) => {
       setScreen(null);
       setResolveError(null);
       setApplying(true);
       setReady(false);
       onSearched(change);
-      const message = sessionsEndedMessage(ended, tRef.current);
-      if (message) showToast(message);
+      const names = unchangedNameNotices(unchangedNames, tRef.current);
+      const message = [sessionsEndedMessage(ended, tRef.current), ...names]
+        .filter(Boolean)
+        .join(" ");
+      if (message) showToast(message, names.length > 0 ? 8000 : undefined);
       void runResolveRef.current();
     },
     [onSearched, showToast],

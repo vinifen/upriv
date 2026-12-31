@@ -7,7 +7,7 @@ import {
   type AppUnlockedChoice,
   type DeviceGroups,
 } from "../types";
-import type { FolderStatus, FolderStatusDetails } from "../status";
+import { NO_FOLDER_NAME, type FolderStatus, type FolderStatusDetails } from "../status";
 
 const HERE = "a".repeat(32);
 const t = (key: string, params?: Record<string, string | number>) =>
@@ -25,10 +25,20 @@ const DETAILS: FolderStatusDetails = {
 };
 
 function answered(details: Partial<FolderStatusDetails> = {}): FolderStatus {
-  return { state: "ok", foundAt: null, details: { ...DETAILS, ...details } };
+  return {
+    state: "ok",
+    foundAt: null,
+    details: { ...DETAILS, ...details },
+    name: NO_FOLDER_NAME,
+  };
 }
 
-const AWAY: FolderStatus = { state: "missing", foundAt: null, details: null };
+const AWAY: FolderStatus = {
+  state: "missing",
+  foundAt: null,
+  details: null,
+  name: NO_FOLDER_NAME,
+};
 
 const ROWS = [
   { number: 1, name: "Black", path: "/media/black" },
@@ -43,7 +53,7 @@ describe("folderWorks", () => {
 
   it("follows the folder's answer", () => {
     expect(folderWorks(answered())).toBe(true);
-    expect(folderWorks({ state: "ok", foundAt: null, details: null })).toBe(true);
+    expect(folderWorks({ ...AWAY, state: "ok" })).toBe(true);
     expect(folderWorks(AWAY)).toBe(false);
   });
 

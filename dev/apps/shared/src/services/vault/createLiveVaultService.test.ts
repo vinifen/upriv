@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { NO_LISTS_SAVED } from "../../domain/folder-lists";
 import { parseCreateEnding } from "../../domain/vault-create/importBlocked";
 import { createLiveVaultService } from "./createLiveVaultService";
 import { parseImportedInto, type ImportedInto } from "./importInto";
@@ -23,7 +24,7 @@ describe("createLiveVaultService", () => {
   });
 
   it("enables persist when saveSettings is wired", async () => {
-    const saveSettings = vi.fn(async () => ({ unchangedVaults: [] }));
+    const saveSettings = vi.fn(async () => NO_LISTS_SAVED);
     const service = createLiveVaultService({
       listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
@@ -162,7 +163,7 @@ describe("createLiveVaultService", () => {
   it("keeps the last read so vault settings open without waiting", async () => {
     forgetVaultSettings("notes");
     const settings = { vault: { id: "notes", display_name: "Notes" } } as never;
-    const saveSettings = vi.fn(async () => ({ unchangedVaults: [] }));
+    const saveSettings = vi.fn(async () => NO_LISTS_SAVED);
     const deleteVault = vi.fn(async () => ({ outside: "none" as const, folder: null }));
     const service = createLiveVaultService({
       listVaults: vi.fn(async () => NO_VAULTS),

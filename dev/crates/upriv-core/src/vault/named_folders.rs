@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::device::this_device;
 use crate::error::Result;
 use crate::folder_list::backup::BackupPlace;
-use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::folder_list::folder_file::folder_id;
 use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
 use crate::paths::DataFolder;
 use crate::settings::app_settings::read_app_settings_at;
@@ -24,7 +24,6 @@ type Named = (PathBuf, Option<String>);
 /// and in every vault's.
 #[derive(Clone, Debug)]
 pub(crate) struct NamedFolders {
-    kind: IdFile,
     /// `None` when some settings did not read: a row of theirs may name any
     /// folder.
     folders: Option<Vec<Named>>,
@@ -48,7 +47,6 @@ impl NamedFolders {
             Ok(named.collect())
         };
         Self {
-            kind: IdFile::Unlocked,
             folders: read().ok(),
         }
     }
@@ -77,7 +75,6 @@ impl NamedFolders {
             Ok(named.collect())
         };
         Self {
-            kind: IdFile::Backups,
             folders: read().ok(),
         }
     }
@@ -85,7 +82,6 @@ impl NamedFolders {
     /// No backups folder: the lists go too.
     pub(super) fn no_backups() -> Self {
         Self {
-            kind: IdFile::Backups,
             folders: Some(Vec::new()),
         }
     }
@@ -95,7 +91,7 @@ impl NamedFolders {
         let Some(folders) = &self.folders else {
             return true;
         };
-        let id = folder_id(upriv_folder, self.kind).ok().flatten();
+        let id = folder_id(upriv_folder).ok().flatten();
         folders
             .iter()
             .any(|(path, kept)| path == upriv_folder || (id.is_some() && *kept == id))

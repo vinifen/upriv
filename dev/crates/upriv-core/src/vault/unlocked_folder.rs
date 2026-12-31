@@ -19,7 +19,9 @@ use super::unlocked_destination::UnlockedDestination;
 use super::unlocked_trust;
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::folder_list::folder_id::{folder_id, holds_only_id, remove_if_only_id, IdFile};
+use crate::folder_list::folder_file::{
+    self, holds_only_file, remove_if_only_file, Kept, NewerFile,
+};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::unlocked::{
     self, encrypted_folder_on, ensure_upriv_folder, EncryptedSwitch, UnlockedPlace,
@@ -36,7 +38,7 @@ use crate::session::{
     is_vault_closing_at, open_session_ids, with_open_session, with_vault_dir_lock, AttachState,
     Job, JobKind,
 };
-use crate::settings::list_saves::keep_row_id;
+use crate::settings::list_saves::keep_folder_file;
 use crate::settings::{
     load_app_settings_at, load_vault_settings, save_vault_settings, VaultSettings,
 };
@@ -474,8 +476,8 @@ struct PlaceLook {
 }
 
 /// Look at `place` where it is: whether its folder answers and takes a
-/// write. With `make`, `upriv-unlocked` is made there with its folder ID
-/// file. Within `limit`; the folder of the row is never made.
+/// write. With `make`, `upriv-unlocked` is made there with its folder file.
+/// Within `limit`; the folder of the row is never made.
 fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool) -> PlaceLook {
     let row = place.row();
     if row.is_some_and(|row| !row.usable(this_device(), ListKind::UnlockedFolder)) {
@@ -484,6 +486,7 @@ fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool
             made: false,
         };
     }
+    let row = row.cloned();
     let upriv_folder = place.upriv_folder(root.root());
     let base = place.base(root.root());
     let key = base.clone();
@@ -498,8 +501,9 @@ fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool
         if !state.is_ok() || !make {
             return PlaceLook { state, made };
         }
-        match ensure_upriv_folder(&upriv_folder) {
-            Ok(_) => PlaceLook { state, made: true },
+        let kept = row.as_ref().map(Kept::of).unwrap_or_default();
+        match ensure_upriv_folder(&upriv_folder, kept) {
+            Ok(()) => PlaceLook { state, made: true },
             Err(error) => PlaceLook {
                 state: FolderState::of_failure(&error),
                 made,
@@ -564,15 +568,14 @@ fn found_elsewhere(
         path: &path_text(&upriv_folder),
         system: DeviceSystem::current(),
         id,
-        file: IdFile::Unlocked,
     };
     find_moved(&sought, &taken, SlowDrives::Later).map(|found| place.found_at(found))
 }
 
 /// `used`, one of `chain`, holds the vault's files now. Its row keeps the ID
-/// of its folder, and the answer is what the person is told when it is not
-/// the one used last time. `skipped` is why the first one is not used. The
-/// caller holds the vault's directory lock.
+/// and the name of its folder. The answer is what the person is told when it
+/// is not the one used last time. `skipped` is why the first one is not used.
+/// The caller holds the vault's directory lock.
 pub(crate) fn note_place_in_use(
     root: &DataFolder,
     vault_id: &str,
@@ -583,10 +586,8 @@ pub(crate) fn note_place_in_use(
 ) -> Option<Switch> {
     let upriv_folder = used.upriv_folder(root.root());
     if let Some(row) = used.listed() {
-        if !crate::host_fs::is_bridge_path(&upriv_folder) {
-            if let Ok(Some(id)) = folder_id(&upriv_folder, IdFile::Unlocked) {
-                keep_row_id(root, vault_dir, ListKind::UnlockedFolder, row, &id);
-            }
+        if let Ok(Some(file)) = folder_file::read(&upriv_folder) {
+            keep_folder_file(root, vault_dir, ListKind::UnlockedFolder, row, &file);
         }
     }
     let first = chain.first()?;
@@ -639,7 +640,7 @@ fn try_mount(
         Err(UprivError::MountUnsupported(_)) => {
             // One that held a folder before keeps its `upriv-unlocked`.
             if place.row().is_none_or(|row| row.id.is_none()) {
-                remove_if_only_id(&place.upriv_folder(root.root()), IdFile::Unlocked);
+                remove_if_only_file(&place.upriv_folder(root.root()), NewerFile::Keep);
             }
             Try::Fails(FolderState::Unsupported)
         }
@@ -763,15 +764,13 @@ pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]
     Ok(())
 }
 
-/// Remove `upriv_folder` when it holds nothing but its folder ID file and no
+/// Remove `upriv_folder` when it holds nothing but its folder file and no
 /// row leads to it ([`NamedFolders`]). True when it is gone.
 pub(crate) fn remove_unused_upriv_folder(root: &DataFolder, upriv_folder: &Path) -> bool {
-    if holds_only_id(upriv_folder, IdFile::Unlocked)
-        && NamedFolders::unlocked(root).hold(upriv_folder)
-    {
+    if holds_only_file(upriv_folder) && NamedFolders::unlocked(root).hold(upriv_folder) {
         return false;
     }
-    remove_if_only_id(upriv_folder, IdFile::Unlocked)
+    remove_if_only_file(upriv_folder, NewerFile::Keep)
 }
 
 /// [`remove_unused_upriv_folder`], within [`FOLDER_STATUS_CHECK_LIMIT`]. This
@@ -851,8 +850,8 @@ mod tests {
     use crate::folder_list::moved::tests::pretend_drive;
     use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Choice;
-    use crate::folder_list::Row;
-    use crate::test_support::{data_folder_with, exact_tempdir};
+    use crate::folder_list::{Row, FOLDER_FILE_NAME};
+    use crate::test_support::{data_folder_with, exact_tempdir, made_upriv_unlocked};
 
     const LIMIT: Duration = FOLDER_STATUS_CHECK_LIMIT;
 
@@ -873,7 +872,7 @@ mod tests {
         let (old, new) = (drives.path().join("old"), drives.path().join("new"));
         let upriv_folder = new.join("Vaults/upriv-unlocked");
         std::fs::create_dir_all(new.join("Vaults")).unwrap();
-        let id = ensure_upriv_folder(&upriv_folder).unwrap();
+        let id = made_upriv_unlocked(&upriv_folder);
         pretend_drive(&new);
 
         let place = row(&old.join("Vaults"), Some(&id));
@@ -893,7 +892,7 @@ mod tests {
         assert_eq!(found.upriv_folder(root.root()), upriv_folder);
 
         // What is at the path the person chose is used, whatever its ID.
-        ensure_upriv_folder(&old.join("Vaults/upriv-unlocked")).unwrap();
+        made_upriv_unlocked(&old.join("Vaults/upriv-unlocked"));
         assert_eq!(
             reach_place(&root, &chain, &place, LIMIT),
             (place.clone(), FolderState::Ok)
@@ -919,7 +918,7 @@ mod tests {
         );
         assert!(drive
             .join("upriv-unlocked")
-            .join(IdFile::Unlocked.name())
+            .join(FOLDER_FILE_NAME)
             .is_file());
     }
 
@@ -1029,7 +1028,7 @@ mod tests {
     #[test]
     fn a_row_taken_off_its_list_leaves_its_folder_as_it_is() {
         use crate::folder_list::{GroupChange, ListChanges};
-        use crate::settings::{save_vault_settings_checked, VaultListChanges};
+        use crate::settings::VaultListChanges;
         let (_tmp, root) = data_folder_with(&[]);
         let drive = crate::test_support::exact_tempdir();
         let mut settings = crate::test_support::quiet_settings("notes", "Notes");
@@ -1041,10 +1040,9 @@ mod tests {
             crate::test_support::FAST_KDF,
         )
         .unwrap();
-        crate::close_vault(&root, "notes").unwrap();
         make_place(&root, &row(drive.path(), None), LIMIT);
         let before = crate::test_support::dir_bytes(drive.path());
-        assert_eq!(before.len(), 1, "the ID file");
+        assert_eq!(before.len(), 1, "its folder file");
 
         let no_rows = GroupChange {
             rows: Some(Vec::new()),
@@ -1056,8 +1054,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let settings = load_vault_settings(root.vault_dir("notes").unwrap()).unwrap();
-        save_vault_settings_checked(&root, "notes", &settings, &lists).unwrap();
+        crate::test_support::save_vault_lists(&root, "notes", &lists).unwrap();
         assert_eq!(crate::test_support::dir_bytes(drive.path()), before);
     }
 
@@ -1086,7 +1083,7 @@ mod tests {
         };
         list(&drive, None);
         assert!(!release_unlocked_upriv_folder(&root, &upriv_folder));
-        let id = folder_id(&upriv_folder, IdFile::Unlocked).unwrap();
+        let id = folder_file::folder_id(&upriv_folder).unwrap();
         list(&tmp.path().join("old letter"), id);
         assert!(!release_unlocked_upriv_folder(&root, &upriv_folder));
         list(&tmp.path().join("other"), None);

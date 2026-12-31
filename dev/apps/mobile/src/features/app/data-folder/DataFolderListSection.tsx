@@ -470,7 +470,7 @@ export function DataFolderListSection({
     );
   };
 
-  const runningRow = draftHere?.rows.find((row) => row.number === deleteRunning?.target.row);
+  const runningRow = list.shownHere?.rows.find((row) => row.number === deleteRunning?.target.row);
   const runningTargetLabel = runningRow ? rowLabel(runningRow, t) : t("folder_list.choice.default");
   // A phone checks Default only while it is the data folder, or nothing is; a
   // check that failed says so.
@@ -540,6 +540,7 @@ export function DataFolderListSection({
           rowInUse(row) ? null : <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
         }
         rowState={(row) => (rowInUse(row) ? null : (list.rowStatus(row.path)?.state ?? null))}
+        nameOf={list.nameOf}
         onCheckAgain={list.checkAgain}
         firstAttention={gate.attention || opensStaged}
         firstCheckAgain={firstCheckAgain}

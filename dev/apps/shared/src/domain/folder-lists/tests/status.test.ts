@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { landedFolderShown, parseDataFolderStatus, parseFolderStatus } from "../status";
+import {
+  NO_FOLDER_NAME,
+  landedFolderShown,
+  parseDataFolderStatus,
+  parseFolderStatus,
+  type FolderStatus,
+  type FolderStatusDetails,
+} from "../status";
 import type { AttachAnswer } from "../attach";
 import {
   attachMessage,
@@ -22,6 +29,7 @@ describe("dataFolderStatus volume classification", () => {
       class: "cloud",
       lands: null,
       foundAt: null,
+      name: NO_FOLDER_NAME,
     });
     expect(
       parseDataFolderStatus({ state: "ok", content: "valid", details: null, class: "other" }),
@@ -32,6 +40,7 @@ describe("dataFolderStatus volume classification", () => {
       class: null,
       lands: null,
       foundAt: null,
+      name: NO_FOLDER_NAME,
     });
   });
 
@@ -141,6 +150,24 @@ describe("the status of a backup or unlocked folder row", () => {
     noEncryptedFolder: false,
     cloud: true,
   };
+  const answered = (said: FolderStatusDetails): FolderStatus => ({
+    state: "ok",
+    foundAt: null,
+    details: said,
+    name: NO_FOLDER_NAME,
+  });
+
+  it("reads what the folder says of its name", () => {
+    const name = { text: "Black SSD", locked: null, suggested: null };
+    expect(parseFolderStatus({ state: "ok", name })?.name).toEqual(name);
+    const away = { text: null, locked: "away", suggested: null };
+    expect(parseFolderStatus({ state: "missing", name: away })?.name).toEqual(away);
+    // Nothing of it, or a lock this Upriv does not know: a folder with no name yet.
+    expect(parseFolderStatus({ state: "ok" })?.name).toEqual(NO_FOLDER_NAME);
+    expect(parseFolderStatus({ state: "ok", name: { text: 3, locked: "x" } })?.name).toEqual(
+      NO_FOLDER_NAME,
+    );
+  });
 
   it("says where a folder was found once its drive changed its letter", () => {
     const status = parseFolderStatus({ state: "ok", details: null, foundAt: "F:\\Backups" });
@@ -151,12 +178,12 @@ describe("the status of a backup or unlocked folder row", () => {
   });
 
   it("says a backup in a cloud folder still has to upload", () => {
-    const line = folderStatusLine({ state: "ok", foundAt: null, details }, "backup_folder", t);
+    const line = folderStatusLine(answered(details), "backup_folder", t);
     expect(line.text).toContain("folder_list.details.cloud");
     const local = { ...details, cloud: false };
-    expect(
-      folderStatusLine({ state: "ok", foundAt: null, details: local }, "backup_folder", t).text,
-    ).not.toContain("folder_list.details.cloud");
+    expect(folderStatusLine(answered(local), "backup_folder", t).text).not.toContain(
+      "folder_list.details.cloud",
+    );
   });
 
   it("tells a folder that is away from one that answers and cannot be used", () => {

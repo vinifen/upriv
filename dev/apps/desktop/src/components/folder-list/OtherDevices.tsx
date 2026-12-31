@@ -17,13 +17,14 @@ import {
   removeGroup,
   removeOptional,
   removeRow,
+  renameRow,
   restoreGroup,
   restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
+  setRowPath,
   unlistedChoice,
-  updateRow,
   type Choice,
   type DeviceGroup,
   type DeviceGroups,
@@ -408,18 +409,22 @@ function OtherDevice<F extends string>({
                     <RowEditor
                       position={position}
                       name={row.name}
+                      // The folder holds the name, and only a device that reaches it can change it.
+                      nameHeld={
+                        row.id ? t("folder_list.name.other_device", { device: name }) : null
+                      }
                       path={phone ? phoneFolderInput(row.path) : row.path}
                       storedAs={phone ? row.path : undefined}
                       onName={(rowName) =>
-                        onChange(updateRow(groups, id, row.number, { name: rowName }, policy))
+                        onChange(renameRow(groups, saved, id, row.number, rowName, policy))
                       }
                       onPath={(path) =>
                         onChange(
-                          updateRow(
+                          setRowPath(
                             groups,
                             id,
                             row.number,
-                            { path: phone ? phoneFolderAddress(path) : path },
+                            phone ? phoneFolderAddress(path) : path,
                             policy,
                           ),
                         )

@@ -137,3 +137,16 @@ it("offers Confirm alone while this phone has no access, then checks the folder"
   expect(onChange).not.toHaveBeenCalled();
   expect(labels()).not.toContain("folder_list.action.confirm_here");
 });
+
+it("shows the name the card's folder has, and why it cannot change while it is away", async () => {
+  const title = () => all("row-text")[0]?.props.title as string;
+  await show("ok", { nameOf: () => ({ text: "Holiday card", locked: null, suggested: null }) });
+  expect(title()).toBe("Holiday card");
+  expect(all("editor")[0]?.props.nameHeld ?? null).toBeNull();
+
+  await show("missing", { nameOf: () => ({ text: null, locked: "away", suggested: null }) });
+  expect(title()).toBe("Card");
+  const items = all("menu")[0]?.props.items as { id: string; onSelect(): void }[];
+  act(() => items.find((item) => item.id === "edit")?.onSelect());
+  expect(all("editor")[0]?.props.nameHeld).toBe("folder_list.name.away");
+});

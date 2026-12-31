@@ -13,9 +13,10 @@ import {
   removeOptional,
   removeRow,
   removedGroups,
+  renameRow,
   restoreGroup,
   restoreRow,
-  updateRow,
+  setRowPath,
   type HereDevice,
 } from "../edits";
 import {
@@ -25,7 +26,7 @@ import {
   rowProblems,
   rowUnsaved,
 } from "../changes";
-import { NO_LISTS_SAVED, listsSavedNotice, parseListsSaved } from "../saves";
+import { NO_LISTS_SAVED, listsSavedNotice, parseListsSaved, type ListsSaved } from "../saves";
 import { parseDeviceGroups } from "../normalize";
 import {
   APP_BACKUP_LIST,
@@ -167,9 +168,9 @@ describe("folder list edits", () => {
 
   it("keeps a name as typed, so a space between words stays, and caps it", () => {
     const groups = withRows(["/mnt/a"]);
-    const typed = updateRow(groups, here.id, 1, { name: "My " }, APP_BACKUP_LIST);
+    const typed = renameRow(groups, groups, here.id, 1, "My ", APP_BACKUP_LIST);
     expect(typed[here.id].rows[0].name).toBe("My ");
-    const long = updateRow(groups, here.id, 1, { name: "x".repeat(90) }, APP_BACKUP_LIST);
+    const long = renameRow(groups, groups, here.id, 1, "x".repeat(90), APP_BACKUP_LIST);
     expect(long[here.id].rows[0].name).toHaveLength(ROW_NAME_MAX_CHARS);
   });
 });
@@ -225,9 +226,10 @@ describe("change sets", () => {
     expect(listChanges(before, reordered, APP_BACKUP_LIST).groups[here.id]).toEqual({
       order: ["default", 1],
     });
-    const renamed = updateRow(before, here.id, 1, { name: "USB" }, APP_BACKUP_LIST);
+    const renamed = renameRow(before, before, here.id, 1, "USB", APP_BACKUP_LIST);
     expect(listChanges(before, renamed, APP_BACKUP_LIST).groups[here.id]).toEqual({
       rows: [{ number: 1, name: "USB", path: "/mnt/a" }],
+      renamed: [1],
     });
   });
 
@@ -265,7 +267,7 @@ describe("change sets", () => {
   it("checks every row for a repeat once the rows change, as core does", () => {
     // A row saved before the data folder came to the same place.
     const before = withRows(["/data", "/mnt/b"]);
-    const renamed = updateRow(before, here.id, 2, { name: "Drive" }, APP_BACKUP_LIST);
+    const renamed = renameRow(before, before, here.id, 2, "Drive", APP_BACKUP_LIST);
     expect([...rowProblems(before[here.id], renamed[here.id], APP_BACKUP_LIST, ["/data"])]).toEqual(
       [[1, "duplicate"]],
     );
@@ -294,7 +296,7 @@ describe("change sets", () => {
 
   it("sends no rows when only spaces core trims changed", () => {
     const before = withRows(["/mnt/a"]);
-    const spaced = updateRow(before, here.id, 1, { name: " ", path: "/mnt/a " }, APP_BACKUP_LIST);
+    const spaced = setRowPath(before, here.id, 1, "/mnt/a ", APP_BACKUP_LIST);
     expect(isEmptyListChanges(listChanges(before, spaced, APP_BACKUP_LIST))).toBe(true);
   });
 
@@ -306,14 +308,10 @@ describe("change sets", () => {
 
     expect(unsaved(before)).toEqual([]);
     expect(unsaved(addRow(before, here, APP_BACKUP_LIST, "/mnt/c").groups)).toEqual([3]);
-    expect(unsaved(updateRow(before, here.id, 1, { name: "USB" }, APP_BACKUP_LIST))).toEqual([1]);
-    expect(unsaved(updateRow(before, here.id, 2, { path: "/mnt/d" }, APP_BACKUP_LIST))).toEqual([
-      2,
-    ]);
+    expect(unsaved(renameRow(before, before, here.id, 1, "USB", APP_BACKUP_LIST))).toEqual([1]);
+    expect(unsaved(setRowPath(before, here.id, 2, "/mnt/d", APP_BACKUP_LIST))).toEqual([2]);
     // Spaces core trims, and a move, write nothing new for the row.
-    expect(unsaved(updateRow(before, here.id, 1, { path: "/mnt/a " }, APP_BACKUP_LIST))).toEqual(
-      [],
-    );
+    expect(unsaved(setRowPath(before, here.id, 1, "/mnt/a ", APP_BACKUP_LIST))).toEqual([]);
     expect(unsaved(moveChoice(before, here, 1, -1, APP_BACKUP_LIST))).toEqual([]);
   });
 
@@ -355,7 +353,12 @@ describe("change sets", () => {
 });
 
 it("reports deferred device reconciliation independently of per-vault failures", () => {
-  const pending = { deviceRegistryPending: true, unchangedVaults: ["notes"] };
+  const pending = {
+    ...NO_LISTS_SAVED,
+    deviceRegistryPending: true,
+    unchangedVaults: ["notes"],
+    unchangedNames: [{ path: "/mnt/usb", reason: "no_permission" }],
+  };
   expect(parseListsSaved(pending)).toEqual(pending);
   expect(parseListsSaved({ deviceRegistryPending: "true" }).deviceRegistryPending).toBeFalsy();
 });
@@ -363,9 +366,18 @@ it("reports deferred device reconciliation independently of per-vault failures",
 it("puts every notice of one save in one message", () => {
   const t = (key: string, params?: Record<string, unknown>) =>
     params ? `${key}(${Object.values(params).join(",")})` : key;
-  const saved = { deviceRegistryPending: true, unchangedVaults: ["notes"] };
+  const saved: ListsSaved = {
+    ...NO_LISTS_SAVED,
+    deviceRegistryPending: true,
+    unchangedVaults: ["notes"],
+    unchangedNames: [{ path: "/mnt/usb", reason: "no_permission" }],
+  };
   expect(listsSavedNotice(saved, t, (id) => id.toUpperCase())).toBe(
-    "folder_list.toast.registry_pending " + "folder_list.toast.vaults_unchanged(NOTES)",
+    [
+      "folder_list.toast.registry_pending",
+      "folder_list.toast.vaults_unchanged(NOTES)",
+      "folder_list.toast.name_unchanged(/mnt/usb,folder_list.status.no_permission)",
+    ].join(" "),
   );
   expect(listsSavedNotice(NO_LISTS_SAVED, t, (id) => id)).toBeNull();
 });

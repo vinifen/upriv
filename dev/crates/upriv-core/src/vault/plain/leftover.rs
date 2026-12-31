@@ -24,7 +24,7 @@ use super::residue;
 use super::sweep::{self, Visit};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::folder_list::folder_id::{folder_id, remove_if_only_id, IdFile};
+use crate::folder_list::folder_file::{folder_id, remove_if_only_file, NewerFile};
 use crate::folder_list::unlocked;
 use crate::folder_list::UNLOCKED_FOLDER_NAME;
 use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
@@ -607,9 +607,7 @@ pub(crate) fn wipe_plain_for_data_folder_delete(
                     target
                         .folder
                         .parent()
-                        .and_then(|upriv_folder| {
-                            folder_id(upriv_folder, IdFile::Unlocked).ok().flatten()
-                        })
+                        .and_then(|upriv_folder| folder_id(upriv_folder).ok().flatten())
                         .is_some_and(|id| id == expected)
                 });
                 if proven_gone {
@@ -719,15 +717,13 @@ fn orphan_at(
             return OrphanScan::None;
         }
         match read(&folder) {
-            Ok(Some(marker)) if marker.vault_id == vault_id => {
-                match folder_id(&upriv_folder, IdFile::Unlocked) {
-                    Ok(Some(folder_id)) => OrphanScan::Found {
-                        token: marker.token,
-                        folder_id,
-                    },
-                    _ => OrphanScan::None,
-                }
-            }
+            Ok(Some(marker)) if marker.vault_id == vault_id => match folder_id(&upriv_folder) {
+                Ok(Some(folder_id)) => OrphanScan::Found {
+                    token: marker.token,
+                    folder_id,
+                },
+                _ => OrphanScan::None,
+            },
             Err(error) if marker::is_too_new(&error) => OrphanScan::TooNew,
             _ => OrphanScan::None,
         }
@@ -905,7 +901,7 @@ fn wipe_folder_inner(
             release_upriv_folder_of(root, folder);
         } else if let Some(upriv_folder) = folder.parent() {
             if crate::folder_list::names_folder(upriv_folder, UNLOCKED_FOLDER_NAME) {
-                remove_if_only_id(upriv_folder, IdFile::Unlocked);
+                remove_if_only_file(upriv_folder, NewerFile::Keep);
             }
         }
     }
@@ -1003,7 +999,7 @@ fn verified_marker(folder: &Path, token: &str) -> Option<Marker> {
 /// The `upriv-unlocked` that held the record's folder answers with the
 /// record's ID: the same folder, on the same drive.
 fn upriv_folder_proves(upriv_folder: &Path, record: &PlainRecord) -> bool {
-    folder_id(upriv_folder, IdFile::Unlocked)
+    folder_id(upriv_folder)
         .ok()
         .flatten()
         .is_some_and(|id| id == record.folder_id)
@@ -1026,10 +1022,12 @@ fn ensure_closed(root: &DataFolder, vault_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder_list::unlocked::ensure_upriv_folder;
+    use crate::folder_list::FOLDER_FILE_NAME;
     use crate::folder_probe::FolderState;
     use crate::settings::{load_vault_settings, VaultSettings};
-    use crate::test_support::{data_folder_with, test_job_id, unlocked_rows, VaultSpec, FAST_KDF};
+    use crate::test_support::{
+        data_folder_with, made_upriv_unlocked, test_job_id, unlocked_rows, VaultSpec, FAST_KDF,
+    };
     use std::path::PathBuf;
 
     fn plain_root() -> (tempfile::TempDir, DataFolder) {
@@ -1040,7 +1038,7 @@ mod tests {
     fn notes_folder(tmp: &tempfile::TempDir) -> (PathBuf, String) {
         let upriv_folder = tmp.path().join("places").join(UNLOCKED_FOLDER_NAME);
         std::fs::create_dir_all(upriv_folder.parent().unwrap()).unwrap();
-        let id = ensure_upriv_folder(&upriv_folder).unwrap();
+        let id = made_upriv_unlocked(&upriv_folder);
         (upriv_folder.join("Notes"), id)
     }
 
@@ -1270,17 +1268,28 @@ mod tests {
         });
     }
 
+    /// The mount point is there, empty, or holds the folder of another drive:
+    /// neither is the one the files were written in.
     #[test]
-    fn a_folder_that_merely_answers_empty_keeps_the_record() {
+    fn a_folder_that_is_not_the_one_written_in_keeps_the_record() {
         let (tmp, root) = plain_root();
         let (folder, id) = notes_folder(&tmp);
         runtime_state::adopt_plain_record(&root, "notes", record(&folder, "t1", &id)).unwrap();
-        // The mount point is there, empty: its drive is gone.
-        std::fs::remove_file(folder.parent().unwrap().join(IdFile::Unlocked.name())).unwrap();
-        assert!(matches!(
-            ensure_no_leftover(&root, "notes"),
-            Err(UprivError::PlainFolderUnreachable { .. })
-        ));
+        let folder_file = folder.parent().unwrap().join(FOLDER_FILE_NAME);
+        std::fs::remove_file(&folder_file).unwrap();
+        let another = format!("format_version = 1\nid = \"{}\"\n", "0".repeat(32));
+        for text in [None, Some(another.as_str()), Some("format_version = 99\n")] {
+            if let Some(text) = text {
+                std::fs::write(&folder_file, text).unwrap();
+            }
+            assert!(
+                matches!(
+                    ensure_no_leftover(&root, "notes"),
+                    Err(UprivError::PlainFolderUnreachable { .. })
+                ),
+                "{text:?}"
+            );
+        }
         assert!(runtime_state::reachable_plain_record(&root, "notes")
             .unwrap()
             .is_some());

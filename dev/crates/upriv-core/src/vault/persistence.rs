@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::{this_device, DeviceId, DeviceSystem};
 use crate::error::Result;
-use crate::folder_list::folder_id::is_folder_id;
+use crate::folder_list::folder_file::is_folder_id;
 use crate::folder_list::StandIn;
 use crate::paths;
 use crate::settings::file_notices::NoticeVault;
@@ -48,7 +48,7 @@ pub struct BackupFolderRef {
     /// The backup folder, which holds `rotating/` and `saves/`.
     pub path: String,
     /// The ID of the folder Upriv made there
-    /// ([`crate::folder_list::folder_id`]): it finds the zips again when
+    /// ([`crate::folder_list::folder_file`]): it finds the zips again when
     /// their drive has another letter or mount point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,

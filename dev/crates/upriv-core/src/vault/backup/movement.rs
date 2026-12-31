@@ -171,11 +171,9 @@ pub(super) fn begin_move<'a>(
     if !destination.starts_with(&base) {
         return Err(UprivError::BackupUnavailable(FolderState::Refused));
     }
-    let folder_id = ready_upriv_folder(&target, &targets(root, id, vault));
-    if let Some(folder_id) = &folder_id {
-        if let Some(row) = target.place.listed() {
-            keep_row_id(root, vault, ListKind::BackupFolder, row, folder_id);
-        }
+    let folder_file = ready_upriv_folder(&target, &targets(root, id, vault));
+    if let (Some(file), Some(row)) = (&folder_file, target.place.listed()) {
+        keep_folder_file(root, vault, ListKind::BackupFolder, row, file);
     }
     let out = make_zips_dir(destination, parsed.saved)?;
     check_backup_dirs(destination)?;
@@ -184,7 +182,7 @@ pub(super) fn begin_move<'a>(
     let place = ZipPlace {
         base: &target.base,
         backups: destination,
-        folder_id: folder_id.as_deref(),
+        folder_id: folder_file.as_ref().map(|file| file.id.as_str()),
     };
     discard_listed_partials(vault, destination, place.folder_id);
     if rename_there(vault, id, &parsed, src, &written_at, &place, &out)? {

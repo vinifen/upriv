@@ -31,7 +31,7 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 use crate::device::DeviceSystem;
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup_dirs::zips_dirs;
-use crate::folder_list::{IdFile, BACKUPS_FOLDER_NAME};
+use crate::folder_list::{BACKUPS_FOLDER_NAME, FOLDER_FILE_NAME};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata};
 use crate::lockfile::VaultLock;
@@ -552,10 +552,10 @@ struct DataFolderTree<'a> {
 }
 
 impl DataFolderTree<'_> {
-    /// `leaf` of `dir` stays out of the zip: a file no copy keeps, or the ID
+    /// `leaf` of `dir` stays out of the zip: a file no copy keeps, or the one
     /// that tells this data folder from its copies.
     fn leaves_out_file(&self, dir: &Path, leaf: &str) -> bool {
-        is_transient_file(leaf) || (dir == self.upriv && leaf == IdFile::DataFolder.name())
+        is_transient_file(leaf) || (dir == self.upriv && leaf == FOLDER_FILE_NAME)
     }
 
     /// `dir` goes into the zip with nothing in it.
@@ -1163,7 +1163,7 @@ mod tests {
             (upriv.join("runtime/notes.lock"), "lock"),
             (upriv.join("logs/session.log"), "private"),
             (upriv.join("state.json"), "{\"format_version\":1}"),
-            (upriv.join(IdFile::DataFolder.name()), "its own ID"),
+            (upriv.join(FOLDER_FILE_NAME), "its own ID"),
             (upriv.join("app_settings.toml.tmp.41.7"), "half"),
             (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
             (upriv.join("other/kept.txt"), "kept"),
@@ -1215,7 +1215,7 @@ mod tests {
         for name in &names {
             assert!(!name.ends_with(".log"));
             assert!(!name.ends_with(".lock"), "{name}");
-            assert!(!name.ends_with(IdFile::DataFolder.name()), "{name}");
+            assert!(!name.ends_with(FOLDER_FILE_NAME), "{name}");
             assert!(!name.contains(".tmp"), "{name}");
             assert!(!name.ends_with(".partial"), "{name}");
             assert!(!name.ends_with(".deleting"), "{name}");

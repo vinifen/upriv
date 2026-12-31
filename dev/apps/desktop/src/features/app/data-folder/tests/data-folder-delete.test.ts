@@ -595,6 +595,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
         switched: false,
         firstAway: null,
         ended: [],
+        unchangedNames: [],
       });
     });
 
@@ -829,6 +830,7 @@ describe("DataFolderSetupModal inline staged delete", () => {
       switched: true,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     const onConfigured = vi.fn();
     makeProviderHarness(
@@ -850,7 +852,7 @@ describe("DataFolderSetupModal inline staged delete", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "modal.data_folder_gate.continue_confirm_action" }),
     );
-    await waitFor(() => expect(onConfigured).toHaveBeenCalledWith(null, []));
+    await waitFor(() => expect(onConfigured).toHaveBeenCalledWith(null, [], []));
     expect(mocks.apply).toHaveBeenCalledWith(
       expect.objectContaining({ changes: { groups: {} }, open: 1 }),
     );

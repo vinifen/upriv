@@ -537,7 +537,7 @@ export function DataFolderListSection({
       : deleteRunning.target.row === null
         ? t("folder_list.choice.default")
         : (() => {
-            const row = draftHere?.rows.find((r) => r.number === deleteRunning.target.row);
+            const row = list.shownHere?.rows.find((r) => r.number === deleteRunning.target.row);
             return row ? rowLabel(row, t) : undefined;
           })();
   // What the first folder still needs, inside its card under the status that
@@ -590,6 +590,7 @@ export function DataFolderListSection({
           rowInUse(row) ? null : <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
         }
         rowState={(row) => (rowInUse(row) ? null : (list.rowStatus(row.path)?.state ?? null))}
+        nameOf={list.nameOf}
         onCheckAgain={list.checkAgain}
         firstAttention={gate.attention || opensStaged}
         firstCheckAgain={firstCheckAgain}

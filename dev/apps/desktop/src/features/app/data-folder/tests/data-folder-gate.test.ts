@@ -10,6 +10,7 @@ import {
   type DataFolderResolveResult,
   type DataFolderReturned,
   type DataFolderSwitch,
+  type UnchangedName,
 } from "@upriv/shared";
 import { DATA_FOLDER_RETURNED_POLL_MS, useDataFolderNotice } from "@upriv/shared/react";
 import type { SetupScreen } from "../DataFolderSetupModal";
@@ -46,20 +47,26 @@ vi.mock("@/platform/services", () => ({ useDataFolderService: () => service }));
 
 /**
  * Setup as a button that says which screen it shows; a click lands a data
- * folder with `change`, naming the vaults the resolve said ended.
+ * folder with `change`, naming the vaults the resolve said ended and the
+ * folders that kept their name.
  */
 let change: DataFolderSwitch | null = null;
+let unchangedNames: UnchangedName[] = [];
 vi.mock("../DataFolderSetupModal", () => ({
   DataFolderSetupModal: (props: {
     open: boolean;
     screen: SetupScreen | null;
     ended: readonly string[];
-    onConfigured: (change: DataFolderSwitch | null, ended: readonly string[]) => void;
+    onConfigured: (
+      change: DataFolderSwitch | null,
+      ended: readonly string[],
+      unchangedNames: readonly UnchangedName[],
+    ) => void;
   }) =>
     props.open && props.screen
       ? createElement(
           "button",
-          { onClick: () => props.onConfigured(change, props.ended) },
+          { onClick: () => props.onConfigured(change, props.ended, unchangedNames) },
           props.screen.kind,
         )
       : null,
@@ -130,6 +137,7 @@ afterEach(() => {
   adoptDataFolder.mockClear();
   dataFolderEpoch = 0;
   change = null;
+  unchangedNames = [];
 });
 
 describe("DataFolderGate", () => {
@@ -168,6 +176,7 @@ describe("DataFolderGate", () => {
       switched: true,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     await act(async () => screen.getByText("open").click());
     // The list stays as the person ordered it.
@@ -177,6 +186,16 @@ describe("DataFolderGate", () => {
       initialSettings: { locale: createDefaultAppSettings().ui.locale },
     });
     expect(adoptDataFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("says which folder did not take the name typed for it at Setup", async () => {
+    resolve.mockResolvedValue(firstRun);
+    render(createElement(DataFolderGate, null, createElement("main")));
+    const setup = await screen.findByText("first_run");
+    unchangedNames = [{ path: "/usb", reason: "no_permission" }];
+    resolve.mockResolvedValue(found);
+    await act(async () => setup.click());
+    expect(screen.getByText("folder_list.toast.name_unchanged")).toBeDefined();
   });
 
   it("says why the offered data folder did not open, and keeps the notice", async () => {

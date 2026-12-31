@@ -14,6 +14,7 @@ import {
   type DataFolderSwitch,
   type FolderState,
   type LocaleId,
+  type UnchangedName,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -59,9 +60,14 @@ interface DataFolderSetupModalProps {
   ended: readonly string[];
   /**
    * A data folder is in use: the apply, or the search's switch to one that
-   * answers, with the vaults that closed with a lost data folder.
+   * answers, with the vaults that closed with a lost data folder, and the
+   * folders that did not take a new name.
    */
-  onConfigured: (change: DataFolderSwitch | null, ended: readonly string[]) => void;
+  onConfigured: (
+    change: DataFolderSwitch | null,
+    ended: readonly string[],
+    unchangedNames?: readonly UnchangedName[],
+  ) => void;
 }
 
 /**
@@ -231,7 +237,7 @@ export function DataFolderSetupModal({
       });
       if (gen !== busyGen.current) return;
       await adoptDataFolder();
-      onConfiguredRef.current(null, applied.ended);
+      onConfiguredRef.current(null, applied.ended, applied.unchangedNames);
     })()
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;

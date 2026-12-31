@@ -57,7 +57,11 @@ describe("folder lists on a phone", () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({
         ok: true,
-        result: { wrote: true, unchangedVaults: ["notes"] },
+        result: {
+          wrote: true,
+          unchangedVaults: ["notes"],
+          unchangedNames: [{ path: "content://tree/a", reason: "missing" }],
+        },
       }),
     );
     const settings = createDefaultAppSettings();
@@ -70,6 +74,7 @@ describe("folder lists on a phone", () => {
     await expect(rpcAppSettingsSave(settings, lists)).resolves.toEqual({
       wrote: true,
       unchangedVaults: ["notes"],
+      unchangedNames: [{ path: "content://tree/a", reason: "missing" }],
     });
     const [method, params] = native.invoke.mock.calls[0];
     expect(method).toBe("app_settings_save");

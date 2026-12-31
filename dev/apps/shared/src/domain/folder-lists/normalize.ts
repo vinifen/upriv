@@ -2,7 +2,10 @@ import { parseDeviceSystem } from "../device";
 import { settleGroup } from "./order";
 import type { Choice, DeviceGroup, DeviceGroups, FolderListPolicy, FolderRow } from "./types";
 
-/** Read one list's device groups from core's wire. A group that cannot be read is left out. */
+/**
+ * Read one list's device groups from core's wire, or a draft again. A group
+ * that cannot be read is left out.
+ */
 export function parseDeviceGroups<F extends string>(
   raw: unknown,
   policy: FolderListPolicy<F>,
@@ -46,7 +49,13 @@ function parseRow(raw: unknown): FolderRow[] {
   const body = raw as Record<string, unknown>;
   if (typeof body.number !== "number" || typeof body.path !== "string") return [];
   return [
-    { number: body.number, name: typeof body.name === "string" ? body.name : "", path: body.path },
+    {
+      number: body.number,
+      name: typeof body.name === "string" ? body.name : "",
+      path: body.path,
+      ...(typeof body.id === "string" ? { id: body.id } : {}),
+      ...(body.renamed === true ? { renamed: true } : {}),
+    },
   ];
 }
 

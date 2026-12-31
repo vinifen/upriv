@@ -20,6 +20,9 @@ pub mod too_new;
 pub mod vault_groups;
 pub mod vault_settings;
 
+use crate::folder_list::folder_file::{self, Kept};
+use crate::folder_list::ListKind;
+
 /// Run once when a data folder comes into use, before vaults open.
 pub fn enter_data_folder(root: &crate::paths::DataFolder, switched: bool) {
     if !crate::vault::mark_data_folder_entered(root.root(), switched) {
@@ -28,6 +31,9 @@ pub fn enter_data_folder(root: &crate::paths::DataFolder, switched: bool) {
     if let Ok(home) = crate::paths::app_home_dir() {
         crate::folder_list::data_folder::clean_list(&home);
     }
+    // Every choice of the list has it by now; one the environment sets is in
+    // no list.
+    let _ = folder_file::ensure(&root.upriv_dir(), ListKind::DataFolder, Kept::default());
     clean_folder_settings(root);
     app_settings::reconcile_devices(root);
 }

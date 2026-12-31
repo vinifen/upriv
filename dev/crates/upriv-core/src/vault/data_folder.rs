@@ -34,11 +34,11 @@ use crate::folder_list::data_folder::{
     lock_data_folder_list, place_of, save_data_folder_list, DataFolderChoice, DataFolderList,
     DataFolderPlace, DataFolderSwitch, LastUsed,
 };
-use crate::folder_list::folder_id::claim_folder_id;
+use crate::folder_list::folder_file::{claim, Kept, OtherFolder};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{
     address_folder_name, apply_changes, first_that_works, path_issue, row_folder, Choice,
-    ChoiceName, IdFile, ListChanges, ListKind, Row, Skipped, Switch, Try, Walk,
+    ChoiceName, ListChanges, ListKind, Row, Skipped, Switch, Try, Walk,
 };
 use crate::folder_probe::{
     probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
@@ -56,6 +56,7 @@ use crate::session::{same_data_folder_upriv, Job, JobKind, STOP_POLL};
 use crate::settings::load_vault_settings;
 use crate::settings::tolerant::{read_toml_readonly, FileRead};
 
+use super::folder_names::{name_folders, FolderNameStatus, NamedFolder, UnchangedName};
 use super::lost_sessions::{active_data_folder_root, end_lost_sessions, lost_work_runs};
 use super::persistence::load_vault_persistence;
 
@@ -125,6 +126,8 @@ pub struct DataFolderStatus {
     /// Where the row's data folder is, when its drive has another letter or
     /// mount point than its saved path.
     pub found_at: Option<String>,
+    /// The name of a row's data folder.
+    pub name: FolderNameStatus,
 }
 
 impl DataFolderStatus {
@@ -136,6 +139,7 @@ impl DataFolderStatus {
             class: None,
             lands: None,
             found_at: None,
+            name: FolderNameStatus::default(),
         }
     }
 }
@@ -193,7 +197,7 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
         None if DeviceSystem::current() == DeviceSystem::Android => {
             let folder = default_data_folder()?;
             let check = check_within(&folder, true, FOLDER_STATUS_CHECK_LIMIT);
-            return Ok(status_of(&folder, check, None));
+            return Ok(status_of(&folder, check, None, None));
         }
         None => {
             let anchor = setup_default_data_folder_anchor()?;
@@ -222,20 +226,23 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
     });
     let none_there =
         landed.check.state.is_away() || landed.check.content == Some(DataFolderContent::Empty);
-    if let Some(row) = row_path.filter(|_| none_there).and_then(opened_before) {
+    let row = row_path.map(opened_before);
+    let used = row.as_ref().map(Option::is_some);
+    if let Some(row) = row.flatten().filter(|_| none_there) {
         if let Some(found) = found_elsewhere(&row, SlowDrives::Later) {
             let check = check_within(&found, false, FOLDER_STATUS_CHECK_LIMIT);
             return Ok(DataFolderStatus {
                 found_at: Some(path_text(&found)),
-                ..status_of(&found, check, None)
+                ..status_of(&found, check, None, used)
             });
         }
         if landed.check.state.is_ok() {
-            return Ok(DataFolderStatus::failed(FolderState::UprivFolderGone));
+            let gone = DataFolderCheck::failed(FolderState::UprivFolderGone);
+            return Ok(status_of(&picked, gone, None, used));
         }
     }
     let Some(landing) = landed.landing else {
-        return Ok(status_of(&picked, landed.check, None));
+        return Ok(status_of(&picked, landed.check, None, used));
     };
     let lands = DataFolderLanding {
         inside: if default {
@@ -246,16 +253,26 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
         new_folder: landing.new_folder,
         others: landing.others,
     };
-    Ok(status_of(&landing.folder, landed.check, Some(lands)))
+    Ok(status_of(&landing.folder, landed.check, Some(lands), used))
 }
 
 /// The status of `folder` after its check, with what a data folder there
-/// holds, read within its own limit.
+/// holds, read within its own limit. `used` says whether a row opened a data
+/// folder before; `None` for Default, which has no name of the person's.
 fn status_of(
     folder: &Path,
     check: DataFolderCheck,
     lands: Option<DataFolderLanding>,
+    used: Option<bool>,
 ) -> DataFolderStatus {
+    let name = used.map(|used| {
+        let marker = NamedFolder {
+            upriv_folder: folder.join(".upriv"),
+            state: check.state,
+            used,
+        };
+        marker.status(None)
+    });
     let details = if check.content == Some(DataFolderContent::Valid) {
         let at = folder.to_path_buf();
         within_limit(
@@ -274,6 +291,7 @@ fn status_of(
         class: check.class,
         lands,
         found_at: None,
+        name: name.unwrap_or_default(),
     }
 }
 
@@ -300,15 +318,11 @@ fn found_elsewhere(row: &Row, slow: SlowDrives) -> Option<PathBuf> {
         path: &path_text(&marker),
         system: DeviceSystem::current(),
         id,
-        file: IdFile::DataFolder,
     };
-    let taken: Vec<PathBuf> = data_folder_list_in_use(&app_home_dir().ok()?)
-        .ok()?
-        .devices
-        .rows_here(this_device())
-        .iter()
-        .filter(|other| other.number != row.number)
-        .map(|other| row_folder(&other.path).join(".upriv"))
+    let list = data_folder_list_in_use(&app_home_dir().ok()?).ok()?;
+    let taken: Vec<PathBuf> = other_markers(&list, Choice::Row(row.number))
+        .into_iter()
+        .map(|(marker, _)| marker)
         .collect();
     find_moved(&sought, &taken, slow)?
         .parent()
@@ -620,6 +634,8 @@ pub struct DataFolderApplied {
     /// The first choice does not answer now, so the data folder in use stays
     /// until a launch finds it back.
     pub first_away: Option<Skipped>,
+    /// The folders that did not take the name the person gave them.
+    pub unchanged_names: Vec<UnchangedName>,
 }
 
 impl DataFolderApplied {
@@ -632,6 +648,7 @@ impl DataFolderApplied {
             prior: DataFolderContent::Valid,
             created: false,
             first_away: None,
+            unchanged_names: Vec::new(),
         }
     }
 }
@@ -657,6 +674,9 @@ impl DataFolderApplied {
 /// ([`crate::end_lost_sessions`]), then refuses with
 /// [`UprivError::DataFolderSwitchBusy`] while any other work runs.
 ///
+/// A data folder the person named takes its name first, once the change is
+/// known to be a valid one; one still to make takes it when it is opened.
+///
 /// A list a newer Upriv wrote is never written: with no changes the apply
 /// opens Default, as for a device with no group, and with changes it answers
 /// [`UprivError::FileTooNew`] before anything is made.
@@ -678,36 +698,94 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
         }
     };
     let mut changes = request.changes.clone();
-    let mut landed = land_edited_rows(&mut changes, &before, device);
-    let mut list = before.clone();
+    let landed = land_edited_rows(&mut changes, &before, device);
     let default = default_data_folder()?;
     let fixed = fixed_folders(&default);
-    apply_changes(&mut list.devices, &changes, device, &fixed)?;
+    let with_changes = |changes: &ListChanges<DataFolderChoice>| -> Result<DataFolderList> {
+        let mut list = before.clone();
+        apply_changes(&mut list.devices, changes, device, &fixed)?;
+        Ok(list)
+    };
+    let mut list = with_changes(&changes)?;
+    let mut unchanged_names = Vec::new();
+    if changes.names_here(device) {
+        unchanged_names = name_folders(&mut changes, |path| Some(named_marker(&before, path)));
+        list = with_changes(&changes)?;
+    }
+    let applied = open_after(request, &home, &before, &list, landed, &default, &save)?;
+    Ok(DataFolderApplied {
+        unchanged_names,
+        ..applied
+    })
+}
 
+/// The `.upriv` of the row at `path`, whose name the person gave: where it is
+/// now, when `before`, the saved list, has a row that used it.
+fn named_marker(before: &DataFolderList, path: &str) -> NamedFolder {
+    let rows = before.devices.rows_here(this_device());
+    let used = rows.iter().find(|row| row.path == path && row.id.is_some());
+    let marker = row_folder(path).join(".upriv");
+    let (at, expected) = (marker.clone(), used.is_some());
+    let state = within_limit(
+        &row_folder(path),
+        CheckKind::of("data_folder_marker", format!("{expected}")),
+        FOLDER_STATUS_CHECK_LIMIT,
+        move || match at.parent() {
+            _ if !expected || at.host_is_dir() => FolderState::Ok,
+            Some(folder) if folder.host_is_dir() => FolderState::UprivFolderGone,
+            _ => FolderState::Missing,
+        },
+    )
+    .unwrap_or(FolderState::NotResponding);
+    let found = used
+        .filter(|_| state.is_away())
+        .and_then(|row| found_elsewhere(row, SlowDrives::Later));
+    NamedFolder {
+        state: if found.is_some() {
+            FolderState::Ok
+        } else {
+            state
+        },
+        upriv_folder: found.map_or(marker, |folder| folder.join(".upriv")),
+        used: used.is_some(),
+    }
+}
+
+/// Save `list`, the person's list, and open the folder it leads to. `before`
+/// is the list as it was saved.
+fn open_after(
+    request: &DataFolderApply,
+    home: &Path,
+    before: &DataFolderList,
+    list: &DataFolderList,
+    mut landed: Landed,
+    default: &Path,
+    save: &dyn Fn(&DataFolderList) -> Result<()>,
+) -> Result<DataFolderApplied> {
+    let device = this_device();
     if let Some(explicit) = explicit_data_folder() {
-        save(&list)?;
+        save(list)?;
         return Ok(DataFolderApplied::kept(
             DataFolder::discover(&explicit)?,
             DataFolderSource::Explicit,
         ));
     }
-    let in_use = opened_choice(&home).filter(|opened| {
-        place_of(&list, device, opened.place.choice())
-            .is_some_and(|listed| listed.is(&opened.place))
+    let in_use = opened_choice(home).filter(|opened| {
+        place_of(list, device, opened.place.choice()).is_some_and(|listed| listed.is(&opened.place))
     });
-    let first = first_place(&list, device);
+    let first = first_place(list, device);
     let place = match (request.open, &in_use) {
         (Some(choice), _) => {
-            place_of(&list, device, choice).ok_or_else(|| UprivError::FolderListInvalid {
+            place_of(list, device, choice).ok_or_else(|| UprivError::FolderListInvalid {
                 detail: "the choice to open is not in the list".into(),
             })?
         }
-        (None, Some(in_use)) if first.is(&first_place(&before, device)) => in_use.place.clone(),
+        (None, Some(in_use)) if first.is(&first_place(before, device)) => in_use.place.clone(),
         (None, _) => first,
     };
     let stay = |in_use: &OpenedChoice| -> Result<DataFolderApplied> {
-        let root = DataFolder::discover(folder_of(in_use, &default))?;
-        save(&list)?;
+        let root = DataFolder::discover(folder_of(in_use, default))?;
+        save(list)?;
         Ok(DataFolderApplied::kept(root, source_of(&in_use.place)))
     };
     if let Some(in_use) = in_use.as_ref().filter(|in_use| in_use.place.is(&place)) {
@@ -724,7 +802,7 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
             return kept;
         }
     }
-    let opened = open_place(&home, request, &list, &place, &mut landed, &default, &save);
+    let opened = open_place(home, request, list, &place, &mut landed, default, save);
     match (opened, in_use) {
         (Err(UprivError::DataFolderUnavailable(reason)), Some(mut in_use))
             if request.open.is_none() && reason.is_away() =>
@@ -831,6 +909,7 @@ fn open_place(
         prior,
         created: opened.created,
         first_away: None,
+        unchanged_names: Vec::new(),
     })
 }
 
@@ -897,33 +976,39 @@ fn folder_of(opened: &OpenedChoice, default: &Path) -> PathBuf {
     }
 }
 
+/// The `.upriv` of every choice of `list` on this device but `choice`, each
+/// with the ID its row keeps.
+fn other_markers(list: &DataFolderList, choice: Choice<DataFolderChoice>) -> Vec<OtherFolder> {
+    chain(list, this_device())
+        .into_iter()
+        .filter(|other| other.choice() != choice)
+        .filter_map(|other| {
+            let (folder, id) = match other {
+                DataFolderPlace::Default => (default_data_folder().ok()?, None),
+                DataFolderPlace::Row(row) => (row_folder(&row.path), row.id),
+            };
+            Some((folder.join(".upriv"), id))
+        })
+        .collect()
+}
+
 /// Note in `list` that this device opened `place`, whose data folder is in
-/// `folder`: `used`, and on a computer the ID that finds a row's data folder
-/// again when its drive has another letter or mount point.
+/// `folder`: `used`, and the ID and name of that `.upriv` in a row.
 fn note_used(list: &mut DataFolderList, place: &DataFolderPlace, used: LastUsed, folder: &Path) {
     let device = this_device();
     list.note_used(device, used);
-    let DataFolderPlace::Row(row) = place else {
+    let others = other_markers(list, place.choice());
+    let kept = place.row().map(Kept::of).unwrap_or_default();
+    let marker = folder.join(".upriv");
+    let Some(file) = claim(&marker, ListKind::DataFolder, kept, &others) else {
         return;
     };
-    if crate::host_fs::is_bridge_path(folder) {
-        return;
-    }
-    let others: Vec<(PathBuf, String)> = list
-        .devices
-        .rows_here(device)
-        .iter()
-        .filter(|other| other.number != row.number)
-        .filter_map(|other| {
-            let marker = row_folder(&other.path).join(".upriv");
-            Some((marker, other.id.clone()?))
-        })
-        .collect();
-    let marker = folder.join(".upriv");
-    if let Some(id) = claim_folder_id(&marker, IdFile::DataFolder, row.id.as_deref(), &others) {
-        if let Some(row) = list.devices.row_here_mut(device, row.number) {
-            row.id = Some(id);
-        }
+    if let Some(row) = place
+        .row()
+        .and_then(|row| list.devices.row_here_mut(device, row.number))
+    {
+        row.id = Some(file.id);
+        row.name = file.name;
     }
 }
 
@@ -1385,8 +1470,9 @@ fn wait_until_root_idle(job: &Job, ended: &mut Vec<String>) -> Result<()> {
 mod tests {
     use super::*;
     use crate::folder_list::moved::tests::pretend_drive;
-    use crate::folder_list::{DeviceGroup, GroupChange};
+    use crate::folder_list::{folder_file, DeviceGroup, GroupChange, FOLDER_FILE_NAME};
     use crate::paths::{initialize_data_folder, EnvGuard, DATA_FOLDER_README, ENV_LOCK};
+    use crate::vault::NameLock;
 
     /// An app home of its own, with Default in it, for the length of a test.
     struct Home {
@@ -1616,6 +1702,103 @@ mod tests {
         );
     }
 
+    fn named(rows: Vec<Row>, first: Choice<DataFolderChoice>, renamed: u32) -> DataFolderApply {
+        let mut changes = changes(rows, first);
+        let group = changes.groups.values_mut().next().unwrap();
+        group.renamed = vec![renamed];
+        request(changes)
+    }
+
+    fn listed_names(home: &Path) -> Vec<String> {
+        let list = load_data_folder_list(home).unwrap();
+        let rows = list.devices.rows_here(this_device());
+        rows.iter().map(|row| row.name.clone()).collect()
+    }
+
+    fn name_in(folder: &Path) -> String {
+        let file = folder_file::read(&folder.join(".upriv")).unwrap();
+        file.unwrap().name
+    }
+
+    #[test]
+    fn a_name_goes_into_the_data_folder_also_when_the_apply_makes_it() {
+        let home = Home::new();
+        let usb = tempfile::tempdir().unwrap();
+        let made = usb.path().join("Upriv");
+        let mut row_1 = row(1, usb.path());
+        row_1.name = "HD".into();
+        let applied = apply_data_folder(&named(vec![row_1.clone()], Choice::Row(1), 1)).unwrap();
+        assert!(applied.unchanged_names.is_empty());
+        assert_eq!(
+            (name_in(&made), listed_names(home.path())),
+            ("HD".to_string(), vec!["HD".to_string()])
+        );
+
+        row_1.path = made.display().to_string();
+        row_1.name = "Black drive".into();
+        apply_data_folder(&named(vec![row_1.clone()], Choice::Row(1), 1)).unwrap();
+        assert_eq!(name_in(&made), "Black drive");
+        // Named on another device: this list's copy never goes back in.
+        let marker = made.join(".upriv");
+        folder_file::set_name(&marker, ListKind::DataFolder, "White drive").unwrap();
+        let status = data_folder_status(Some(&row_1.path)).unwrap();
+        assert_eq!(status.name.text.as_deref(), Some("White drive"));
+        apply_data_folder(&request(changes(vec![row_1.clone()], DEFAULT))).unwrap();
+        assert_eq!(name_in(&made), "White drive");
+
+        std::fs::rename(&made, usb.path().join("away")).unwrap();
+        let status = data_folder_status(Some(&row_1.path)).unwrap();
+        assert_eq!(status.name.locked, Some(NameLock::Away));
+        row_1.name = "Refused".into();
+        let applied = apply_data_folder(&named(vec![row_1.clone()], DEFAULT, 1)).unwrap();
+        let unchanged = &applied.unchanged_names[0];
+        assert_eq!(
+            (&unchanged.path, unchanged.reason),
+            (&row_1.path, FolderState::Missing)
+        );
+        assert_eq!(listed_names(home.path()), ["Black drive"]);
+        let moved = usb.path().join("away");
+        assert_eq!(name_in(&moved), "White drive");
+        // The folder found on another drive takes the name there.
+        std::fs::create_dir(usb.path().join("E")).unwrap();
+        std::fs::rename(&moved, usb.path().join("E/Upriv")).unwrap();
+        pretend_drive(&usb.path().join("E"));
+        let status = data_folder_status(Some(&row_1.path)).unwrap();
+        assert_eq!((status.name.locked, status.state), (None, FolderState::Ok));
+        row_1.name = "Found".into();
+        apply_data_folder(&named(vec![row_1], DEFAULT, 1)).unwrap();
+        assert_eq!(name_in(&usb.path().join("E/Upriv")), "Found");
+    }
+
+    #[test]
+    fn a_data_folder_opens_whatever_its_folder_file_holds() {
+        let home = Home::new();
+        let opens_with = |folder: &Path, id: &str| {
+            let other = format!("format_version = 1\nid = \"{id}\"\nname = \"HD\"\n");
+            let file = folder.join(".upriv").join(FOLDER_FILE_NAME);
+            assert!(launch().0.is_some());
+            assert!(file.is_file());
+            for text in ["id = 7\n", "format_version = 99\n", &other] {
+                std::fs::write(&file, text).unwrap();
+                assert!(launch().0.is_some(), "{text}");
+            }
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), other);
+        };
+        // A portable Upriv finds the one beside it on any machine.
+        let default = apply_data_folder(&request(ListChanges::default())).unwrap();
+        opens_with(default.root.root(), &"a".repeat(32));
+
+        let usb = tempfile::tempdir().unwrap();
+        initialize_data_folder(usb.path()).unwrap();
+        save_list(home.path(), vec![row(1, usb.path())], Choice::Row(1));
+        let id = "b".repeat(32);
+        opens_with(usb.path(), &id);
+        let list = load_data_folder_list(home.path()).unwrap();
+        let listed = &list.devices.rows_here(this_device())[0];
+        assert_eq!(listed.id.as_deref(), Some(id.as_str()));
+        assert_eq!(listed.name, "HD");
+    }
+
     #[test]
     fn an_app_home_not_made_yet_is_made_by_the_list_it_keeps() {
         let home = Home::new();
@@ -1778,12 +1961,14 @@ mod tests {
         let home = Home::new();
         let downloads = tempfile::tempdir().unwrap();
         let made = downloads.path().join("Upriv");
-        let runtime = made.join(".upriv/runtime");
+        let folder_file = made.join(".upriv").join(FOLDER_FILE_NAME);
+        let mut whole = false;
         let list = crate::folder_list::data_folder::list_path(home.path());
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
-            if runtime.is_dir() && !list.exists() {
+            if whole && !list.exists() {
                 std::fs::write(&list, "format_version = 1\n").unwrap();
             }
+            whole = folder_file.is_file();
         })));
         let applied = apply_data_folder(&request(changes(
             vec![row(1, downloads.path())],
@@ -1852,14 +2037,16 @@ mod tests {
         // A folder named Upriv that is there: the apply makes only `.upriv`.
         let picked = drive.path().join("upriv");
         std::fs::create_dir(&picked).unwrap();
-        let runtime = picked.join(".upriv/runtime");
+        let folder_file = picked.join(".upriv").join(FOLDER_FILE_NAME);
+        let mut whole = false;
         let list = crate::folder_list::data_folder::list_path(home.path());
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
-            // The data folder is whole, so the next write is the list's: a
-            // file appearing under its name meanwhile refuses it.
-            if runtime.is_dir() && !list.exists() {
+            // Once the data folder has its folder file, the next write is the
+            // list's: a file appearing under its name meanwhile refuses it.
+            if whole && !list.exists() {
                 std::fs::write(&list, "format_version = 1\n").unwrap();
             }
+            whole = folder_file.is_file();
         })));
         let applied = apply_data_folder(&request(changes(vec![row(1, &picked)], Choice::Row(1))));
         crate::paths::observe_atomic_writes(None);
@@ -2220,9 +2407,9 @@ mod tests {
         assert!(data_folder_view().unwrap().session_only);
 
         // Another edit of the list keeps the one in use.
-        let mut named = rows.clone();
-        named[0].name = "HD".into();
-        let applied = apply_data_folder(&request(changes(named, Choice::Row(1)))).unwrap();
+        let mut edited = rows.clone();
+        edited[0].name = "HD".into();
+        let applied = apply_data_folder(&named(edited, Choice::Row(1), 1)).unwrap();
         assert!(!applied.switched);
         assert_eq!(data_folder_view().unwrap().in_use, Some(row_named(2)));
 

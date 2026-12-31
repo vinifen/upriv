@@ -505,7 +505,7 @@ export function VaultSettingsUnlockedFolderSection({
     list.openIn(row.path).length > 0;
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appUnlocked.devices, policy: APP_UNLOCKED_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_UNLOCKED_LIST, used: list.appUsed },
     hereId,
     () => folders.beside,
     t,
@@ -582,6 +582,7 @@ export function VaultSettingsUnlockedFolderSection({
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
           rowState={list.rowState}
+          nameOf={list.nameOf}
           onCheckAgain={list.checkAgain}
           // A vault whose folder is off uses none of them.
           sessionOnly={list.sessionOnly}
@@ -766,7 +767,7 @@ export function VaultSettingsBackupSection({
   const pickFolder = usePickFolder();
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appBackups.devices, policy: APP_BACKUP_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_BACKUP_LIST, used: list.appUsed },
     here?.id ?? null,
     () => folders.dataFolderBackups,
     t,
@@ -885,6 +886,7 @@ export function VaultSettingsBackupSection({
           ]}
           renderStatus={list.renderStatus}
           rowState={list.rowState}
+          nameOf={list.nameOf}
           onCheckAgain={list.checkAgain}
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}

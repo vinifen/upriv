@@ -10,6 +10,7 @@ import type {
   FolderState,
   FolderSwitch,
   SkippedChoice,
+  UnchangedName,
 } from "../folder-lists";
 
 /** How resolve found the data folder this launch (wire `source`). */
@@ -94,6 +95,8 @@ export interface DataFolderApplied {
   firstAway: SkippedChoice | null;
   /** The vaults that ended with the lost data folder it replaced. */
   ended: string[];
+  /** The folders that kept their name. The rest of the change went through. */
+  unchangedNames: UnchangedName[];
 }
 
 /** `data_folder_returned`: a look at those above the one in use that did not answer. */

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  NO_LISTS_SAVED,
   OTHER_THEMES,
   catalogTranslator,
   createDefaultAppSettings,
@@ -63,7 +64,7 @@ async function save() {
   let reject!: (error: unknown) => void;
   replaceSettings.mockReturnValueOnce(
     new Promise((done, fail) => {
-      resolve = () => done({ unchangedVaults: [] });
+      resolve = () => done(NO_LISTS_SAVED);
       reject = fail;
     }),
   );
@@ -194,7 +195,7 @@ describe("AppSettingsModal", () => {
       rows: [{ number: 1, path: "/media/usb", name: "USB" }],
     };
     try {
-      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [] });
+      replaceSettings.mockResolvedValueOnce(NO_LISTS_SAVED);
       const onClose = vi.fn();
       render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
       await act(async () => undefined);
@@ -242,7 +243,7 @@ describe("AppSettingsModal", () => {
       rows: [{ number: 1, path: "/media/usb", name: "USB" }],
     };
     try {
-      replaceSettings.mockResolvedValueOnce({ unchangedVaults: [] });
+      replaceSettings.mockResolvedValueOnce(NO_LISTS_SAVED);
       const onClose = vi.fn();
       render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
       await act(async () => undefined);

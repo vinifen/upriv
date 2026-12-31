@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::device::{this_device, DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::{app_fixed_backup_folders, AppBackupChoice, VaultBackupChoice};
+use crate::folder_list::folder_file::FolderFile;
 use crate::folder_list::unlocked::{
     app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedRow, VaultUnlockedChoice,
 };
@@ -24,6 +25,7 @@ use crate::folder_list::{
 };
 use crate::host_fs::{self, HostFsQuery};
 use crate::paths::DataFolder;
+use crate::vault::UnchangedName;
 
 use super::app_settings::{update_app_settings, AppSettings};
 use super::vault_settings::VaultSettings;
@@ -38,6 +40,14 @@ pub struct AppListChanges {
     pub backup_folders: ListChanges<AppBackupChoice>,
 }
 
+impl AppListChanges {
+    /// Whether the person gave a folder of this device a name.
+    pub(crate) fn names_here(&self) -> bool {
+        let device = this_device();
+        self.unlocked_folders.names_here(device) || self.backup_folders.names_here(device)
+    }
+}
+
 /// What a vault settings save changes in the vault's lists.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -46,6 +56,14 @@ pub struct VaultListChanges {
     pub unlocked_folder: ListChanges<VaultUnlockedChoice>,
     #[serde(default)]
     pub backup: ListChanges<VaultBackupChoice>,
+}
+
+impl VaultListChanges {
+    /// [`AppListChanges::names_here`].
+    pub(crate) fn names_here(&self) -> bool {
+        let device = this_device();
+        self.unlocked_folder.names_here(device) || self.backup.names_here(device)
+    }
 }
 
 /// What a save did beyond its own file.
@@ -57,6 +75,8 @@ pub struct ListsSaved {
     /// Vaults whose `vault_settings.toml` kept its previous content: a device group
     /// removed in App settings did not change there.
     pub unchanged_vaults: Vec<String>,
+    /// The folders that did not take the name the person gave them.
+    pub unchanged_names: Vec<UnchangedName>,
 }
 
 /// The rows of this device's group that a change deletes or points elsewhere.
@@ -293,25 +313,27 @@ pub(crate) fn update_vault_settings_locked(
     super::save_vault_settings(vault_dir, &settings)
 }
 
-/// Keep `id`, the ID of the folder Upriv just used in `row`, a row of this
-/// device in the `list` of the app or of the vault at `vault_dir`, so the
-/// folder is found again on another drive letter or mount point. The caller
-/// holds the vault's directory lock. A row that could not take it takes it
-/// at its next use.
-pub(crate) fn keep_row_id(
+/// Keep what `file` says of the folder Upriv just used in `row`, a row of
+/// this device in the `list` of the app or of the vault at `vault_dir`: its
+/// ID, which finds the folder again on another drive letter or mount point,
+/// and its name, to show while the folder is away. The caller holds the
+/// vault's directory lock. A row that could not take them takes them at its
+/// next use.
+pub(crate) fn keep_folder_file(
     root: &DataFolder,
     vault_dir: &Path,
     list: ListKind,
     row: ListedRow<'_>,
-    id: &str,
+    file: &FolderFile,
 ) {
     let (device, used) = (this_device(), row.row());
-    if used.id.as_deref() == Some(id) {
+    if used.id.as_ref() == Some(&file.id) && used.name == file.name {
         return;
     }
     let keep = |kept: Option<&mut Row>| {
         if let Some(kept) = kept.filter(|kept| kept.path == used.path) {
-            kept.id = Some(id.to_string());
+            kept.id = Some(file.id.clone());
+            kept.name.clone_from(&file.name);
         }
     };
     let unlocked = list == ListKind::UnlockedFolder;

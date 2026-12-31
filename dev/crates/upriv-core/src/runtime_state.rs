@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::folder_list::folder_file::folder_id;
 use crate::lockfile::VaultLock;
 use crate::paths::{self, DataFolder};
 use crate::settings::tolerant::{
@@ -138,7 +138,7 @@ pub struct PlainRecord {
     /// so a data folder on a removable drive still finds it under another mount.
     pub path: String,
     pub in_data_folder: bool,
-    /// The ID in the `.upriv-unlocked-id` file of the `upriv-unlocked` the
+    /// The ID in the `.upriv-folder.toml` of the `upriv-unlocked` the
     /// folder is in: it proves which drive the folder is on.
     pub folder_id: String,
     /// Also in the folder's marker. A folder without this token is never wiped.
@@ -735,7 +735,10 @@ fn mark_session_open_locked(
             .as_deref()
             .map(|p| crate::host_fs::exact_path(Path::new(p)))
             .and_then(|point| point.parent().map(Path::to_path_buf))
-            .map(|upriv_folder| folder_id(&upriv_folder, IdFile::Unlocked))
+            .map(|upriv_folder| match folder_id(&upriv_folder) {
+                Err(UprivError::FileTooNew { .. }) => Ok(None),
+                read => read,
+            })
             .transpose()?
             .flatten();
         entry.mount_device = mount_point.as_ref().map(|_| this_device().record_key());
@@ -795,7 +798,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<std::path::Pat
     {
         return None;
     }
-    if folder_id(parent, IdFile::Unlocked).ok()?? != *entry.mount_folder_id.as_ref()? {
+    if folder_id(parent).ok()?? != *entry.mount_folder_id.as_ref()? {
         return None;
     }
     Some(path)
@@ -1545,7 +1548,7 @@ mode = "encrypted"
     fn sweep_removes_mount_dir_when_session_and_lock_are_gone() {
         let (_tmp, root) = data_folder_with(&[]);
         let upriv_folder = root.root().join(crate::folder_list::UNLOCKED_FOLDER_NAME);
-        crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder).unwrap();
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
         let mount = upriv_folder.join("stale-mount");
         crate::host_fs::create_dir(&mount).unwrap();
         mark_session_open(&root, "notes", Some(mount.display().to_string())).unwrap();
@@ -1564,8 +1567,8 @@ mode = "encrypted"
         assert!(swept.is_empty());
         assert!(victim.host_is_dir());
 
-        // Even a folder named `upriv-unlocked` without Upriv's folder ID file
-        // is refused.
+        // Even a folder named `upriv-unlocked` without its folder file is
+        // refused.
         let fake_folder = root.root().join(crate::folder_list::UNLOCKED_FOLDER_NAME);
         crate::host_fs::create_dir(&fake_folder).unwrap();
         let fake_leaf = fake_folder.join("notes");
@@ -1587,7 +1590,7 @@ mode = "encrypted"
         let point = |upriv_folder: &str| {
             let upriv_folder = tmp.path().join(upriv_folder).join("upriv-unlocked");
             crate::host_fs::create_dir_all(upriv_folder.parent().unwrap()).unwrap();
-            crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder).unwrap();
+            crate::test_support::made_upriv_unlocked(&upriv_folder);
             upriv_folder.join("Notes")
         };
         let gone = point("gone").display().to_string();
@@ -1617,7 +1620,7 @@ mode = "encrypted"
     fn sweep_refuses_mount_recorded_by_another_device() {
         let (_tmp, root) = data_folder_with(&[]);
         let upriv_folder = root.root().join(crate::folder_list::UNLOCKED_FOLDER_NAME);
-        crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder).unwrap();
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
         let mount = upriv_folder.join("other-device-mount");
         crate::host_fs::create_dir(&mount).unwrap();
 

@@ -13,6 +13,7 @@ import {
   isMockLifecyclePasswordValid,
   isRpcError,
   isVaultPipelineError,
+  NO_FOLDER_NAME,
   NO_LISTS_SAVED,
   ORDINARY_FILES,
   runTimedPipeline,
@@ -578,6 +579,7 @@ export function createMobileMockServices(): AppServices {
           switched,
           firstAway: null,
           ended: [],
+          unchangedNames: [],
         };
       },
 
@@ -657,7 +659,7 @@ export function createMobileMockServices(): AppServices {
         return sessionPicks.get(key) ?? null;
       },
       async status() {
-        return { state: "ok", foundAt: null, details: null };
+        return { state: "ok", foundAt: null, details: null, name: NO_FOLDER_NAME };
       },
       async unlockedFolderInfo() {
         return { choice: { kind: "fixed", choice: "inherit" }, path: null, mounted: false };

@@ -1,6 +1,6 @@
 //! Finding a folder again when its drive has another letter or mount point:
-//! the folder Upriv made in a row, looked for by its ID file at the same
-//! place on every other mounted drive.
+//! the folder Upriv made in a row, looked for by the ID in its
+//! `.upriv-folder.toml` at the same place on every other mounted drive.
 //!
 //! The saved path always comes first; this runs only once nothing of Upriv's
 //! answers there. A drive that answers at once is looked at right away. A
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use super::folder_id::{folder_id, IdFile};
+use super::folder_file::folder_id;
 use crate::device::DeviceSystem;
 use crate::folder_probe::{within_limit, CheckKind, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::exact_path;
@@ -28,7 +28,6 @@ pub(crate) struct Sought<'a> {
     pub path: &'a str,
     pub system: DeviceSystem,
     pub id: &'a str,
-    pub file: IdFile,
 }
 
 /// Whether the search waits for the drives that may be slow.
@@ -39,9 +38,9 @@ pub(crate) enum SlowDrives {
     Wait,
 }
 
-/// Where each folder was found last, so a slow drive is asked once and the
-/// next search starts there.
-static FOUND: LazyLock<Mutex<HashMap<(IdFile, String), PathBuf>>> =
+/// Where each folder was found last, by its ID, so a slow drive is asked once
+/// and the next search starts there.
+static FOUND: LazyLock<Mutex<HashMap<String, PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Where `sought` is now, other than its saved path. `taken` are folders that
@@ -60,13 +59,12 @@ fn find_in(
     taken: &[PathBuf],
     slow: SlowDrives,
 ) -> Option<PathBuf> {
-    let key = (sought.file, sought.id.to_string());
-    let known = lock_table(&FOUND).get(&key).cloned();
+    let known = lock_table(&FOUND).get(sought.id).cloned();
     if let Some(known) = known {
-        if !taken.contains(&known) && holds_id(&known, sought.file, sought.id) {
+        if !taken.contains(&known) && holds_id(&known, sought.id) {
             return Some(known);
         }
-        lock_table(&FOUND).remove(&key);
+        lock_table(&FOUND).remove(sought.id);
     }
     let parts = parts_of(sought.system, sought.path);
     let (quick, may_wait): (Vec<_>, Vec<_>) = volumes.iter().partition(|volume| !volume.slow);
@@ -84,11 +82,11 @@ fn find_in(
     };
     match found {
         Search::One(found) => {
-            lock_table(&FOUND).insert(key, found.clone());
+            lock_table(&FOUND).insert(sought.id.to_string(), found.clone());
             Some(found)
         }
         Search::Nothing | Search::Several => {
-            lock_table(&FOUND).remove(&key);
+            lock_table(&FOUND).remove(sought.id);
             None
         }
     }
@@ -125,39 +123,31 @@ fn look_on(root: &Path, parts: &[String], sought: &Sought<'_>, limit: Duration) 
     let candidates: Vec<PathBuf> = (0..parts.len())
         .map(|from| exact_path(root).join(parts[from..].iter().collect::<PathBuf>()))
         .collect();
-    let (id, file) = (sought.id.to_string(), sought.file);
+    let id = sought.id.to_string();
     let saved = exact_path(Path::new(sought.path));
     // Another ID, or another saved path, is another search of the same drive.
-    let kind = CheckKind::of(search_kind(file), format!("{id} {}", sought.path));
+    let kind = CheckKind::of("moved_search", format!("{id} {}", sought.path));
     within_limit(root, kind, limit, move || {
         let found: Vec<PathBuf> = candidates
             .into_iter()
             .filter(|candidate| *candidate != saved)
-            .filter(|candidate| folder_id(candidate, file).ok().flatten().as_ref() == Some(&id))
+            .filter(|candidate| folder_id(candidate).ok().flatten().as_ref() == Some(&id))
             .collect();
         if let [only] = found.as_slice() {
             // A slow drive answers after its caller went on: the next search
             // starts here.
-            lock_table(&FOUND).insert((file, id), only.clone());
+            lock_table(&FOUND).insert(id, only.clone());
         }
         found
     })
     .unwrap_or_default()
 }
 
-fn search_kind(file: IdFile) -> &'static str {
-    match file {
-        IdFile::Unlocked => "moved_unlocked",
-        IdFile::Backups => "moved_backups",
-        IdFile::DataFolder => "moved_data_folder",
-    }
-}
-
-fn holds_id(folder: &Path, file: IdFile, id: &str) -> bool {
+fn holds_id(folder: &Path, id: &str) -> bool {
     let (at, id) = (folder.to_path_buf(), id.to_string());
     let kind = CheckKind::of("moved_known", id.as_str());
     within_limit(folder, kind, FOLDER_STATUS_CHECK_LIMIT, move || {
-        folder_id(&at, file).ok().flatten() == Some(id)
+        folder_id(&at).ok().flatten() == Some(id)
     })
     .unwrap_or(false)
 }
@@ -184,7 +174,8 @@ fn volumes() -> Vec<MountedVolume> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::folder_id::ensure_folder_id;
+    use super::super::folder_file::{ensure, Kept, FOLDER_FILE_NAME};
+    use super::super::path_rules::ListKind;
     use super::*;
     use crate::host_fs::path_text;
     use crate::test_support::exact_tempdir;
@@ -209,13 +200,14 @@ pub(crate) mod tests {
             path,
             system: DeviceSystem::current(),
             id,
-            file: IdFile::Backups,
         }
     }
 
     fn folder_with_id(at: &Path) -> String {
         std::fs::create_dir_all(at).unwrap();
-        ensure_folder_id(at, IdFile::Backups).unwrap()
+        ensure(at, ListKind::BackupFolder, Kept::default())
+            .unwrap()
+            .id
     }
 
     #[test]
@@ -287,8 +279,8 @@ pub(crate) mod tests {
         let id = folder_with_id(&one.join("upriv-backups"));
         std::fs::create_dir_all(two.join("upriv-backups")).unwrap();
         std::fs::copy(
-            one.join("upriv-backups/.upriv-backups-id"),
-            two.join("upriv-backups/.upriv-backups-id"),
+            one.join("upriv-backups").join(FOLDER_FILE_NAME),
+            two.join("upriv-backups").join(FOLDER_FILE_NAME),
         )
         .unwrap();
         let drives = [drive(&one, false), drive(&two, false)];

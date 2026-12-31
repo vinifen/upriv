@@ -31,10 +31,24 @@ export interface FolderStatusDetails {
   cloud: boolean;
 }
 
+/** What the folder of a row says of its name, which it holds itself. */
+export interface FolderNameStatus {
+  /** The name it decides, empty for one named so; `null` while what the list keeps stands. */
+  text: string | null;
+  /** Why the name cannot change now: the folder does not answer, or a newer Upriv named it. */
+  locked: "away" | "too_new" | null;
+  /** For a folder with no name yet: that of the other folder Upriv made in the same place. */
+  suggested: string | null;
+}
+
+/** A folder that says nothing of its name. */
+export const NO_FOLDER_NAME: FolderNameStatus = { text: null, locked: null, suggested: null };
+
 export interface FolderStatus {
   state: FolderState;
   /** Where the row's folder is, when its drive has another letter or mount point than its path. */
   foundAt: string | null;
+  name: FolderNameStatus;
   details: FolderStatusDetails | null;
 }
 
@@ -69,10 +83,22 @@ export interface DataFolderStatus {
   lands?: DataFolderLanding | null;
   /** Where the row's data folder is, when its drive has another letter or mount point. */
   foundAt?: string | null;
+  /** `null` for Default, which no one names. */
+  name?: FolderNameStatus | null;
 }
 
 function num(raw: unknown): number {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+}
+
+function parseFolderName(raw: unknown): FolderNameStatus {
+  if (typeof raw !== "object" || raw === null) return NO_FOLDER_NAME;
+  const body = raw as Record<string, unknown>;
+  return {
+    text: typeof body.text === "string" ? body.text : null,
+    locked: body.locked === "away" || body.locked === "too_new" ? body.locked : null,
+    suggested: typeof body.suggested === "string" ? body.suggested : null,
+  };
 }
 
 export function parseFolderStatus(raw: unknown): FolderStatus {
@@ -84,6 +110,7 @@ export function parseFolderStatus(raw: unknown): FolderStatus {
   return {
     state: parseFolderState(body.state),
     foundAt: typeof body.foundAt === "string" ? body.foundAt : null,
+    name: parseFolderName(body.name),
     details: details
       ? {
           freeBytes: typeof details.freeBytes === "number" ? details.freeBytes : null,
@@ -126,6 +153,7 @@ export function parseDataFolderStatus(raw: unknown): DataFolderStatus {
     class: parseFolderClass(body.class),
     lands: parseLanding(body.lands),
     foundAt: typeof body.foundAt === "string" ? body.foundAt : null,
+    name: parseFolderName(body.name),
   };
 }
 

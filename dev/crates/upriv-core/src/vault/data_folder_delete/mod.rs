@@ -57,7 +57,7 @@ use crate::folder_list::backup_dirs::remove_empty_backup_folders;
 use crate::folder_list::data_folder::{
     load_data_folder_list, lock_data_folder_list, save_data_folder_list, DataFolderChoice,
 };
-use crate::folder_list::folder_id::{remove_if_only_id, IdFile};
+use crate::folder_list::folder_file::{remove_if_only_file, NewerFile};
 use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
 use crate::folder_list::{Choice, UNLOCKED_FOLDER_NAME};
 use crate::folder_probe::{within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT};
@@ -713,7 +713,7 @@ fn delete_as(
             &upriv_folder,
             "release",
             FOLDER_STATUS_CHECK_LIMIT,
-            move || remove_if_only_id(&at, IdFile::Unlocked),
+            move || remove_if_only_file(&at, NewerFile::Keep),
         );
     }
 
@@ -761,7 +761,7 @@ fn delete_as(
 /// leaves its entry and is logged with no path.
 fn remove_upriv_folder_leftovers(folder: &Path) {
     leave_if_failed("readme", DATA_FOLDER_README.remove_from(folder));
-    remove_if_only_id(&folder.join(UNLOCKED_FOLDER_NAME), IdFile::Unlocked);
+    remove_if_only_file(&folder.join(UNLOCKED_FOLDER_NAME), NewerFile::Remove);
     let upriv_folder = folder.join(crate::folder_list::BACKUPS_FOLDER_NAME);
     if matches!(
         crate::host_fs::entry_kind(&upriv_folder),
@@ -1128,7 +1128,7 @@ mod tests {
         crate::test_support::unlocked_rows(&mut settings, &[outside.path()]);
         crate::settings::save_vault_settings(&dir, &settings).unwrap();
         let upriv_folder = outside.path().join(UNLOCKED_FOLDER_NAME);
-        crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder).unwrap();
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
         let folder = upriv_folder.join("Notes");
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join(".upriv-plain"), br#"{"format_version":1,"vault_id":"notes","token":"t9","helper_files":[],"made_folder":true}"#).unwrap();
@@ -1302,8 +1302,7 @@ mod tests {
         let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
         crate::test_support::unlocked_rows(&mut settings, &[&drive]);
         crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
-        crate::folder_list::unlocked::ensure_upriv_folder(&drive.join(UNLOCKED_FOLDER_NAME))
-            .unwrap();
+        crate::test_support::made_upriv_unlocked(&drive.join(UNLOCKED_FOLDER_NAME));
 
         delete_confirmed(Some(1), DeleteMode::None, false, false, &test_job_id()).unwrap();
         assert_eq!(std::fs::read_dir(&drive).unwrap().count(), 0);
@@ -1467,7 +1466,7 @@ mod tests {
         save_row_below_default(home.path(), target_dir.path());
 
         let upriv_folder = target.root().join(UNLOCKED_FOLDER_NAME);
-        crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder).unwrap();
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
         let mount = upriv_folder.join("Alpha");
         std::fs::create_dir(&mount).unwrap();
         crate::runtime_state::mark_session_open(

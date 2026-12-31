@@ -513,6 +513,7 @@ describe("DataFolderModal apply", () => {
     onClose: () => void,
     onNotice: (message: string) => void,
     firstAway: DataFolderApplied["firstAway"] = null,
+    unchangedNames: DataFolderApplied["unchangedNames"] = [],
   ) {
     listed = view(1);
     let finish: () => void = () => undefined;
@@ -526,6 +527,7 @@ describe("DataFolderModal apply", () => {
               switched: firstAway === null,
               firstAway,
               ended: [],
+              unchangedNames,
             });
         }),
     );
@@ -602,6 +604,18 @@ describe("DataFolderModal apply", () => {
     expect(adoptDataFolder).not.toHaveBeenCalled();
   });
 
+  it("says which folder did not take its new name, beside what the Apply did", async () => {
+    const onNotice = vi.fn();
+    const { finish } = await applyDefault(vi.fn(), onNotice, null, [
+      { path: "/data/other", reason: "no_permission" },
+    ]);
+    await act(async () => finish());
+    expect(onNotice).toHaveBeenCalledWith(
+      "toast.data_folder_applied folder_list.toast.name_unchanged",
+      8000,
+    );
+  });
+
   it("moves a folder to first place without opening it", async () => {
     apply.mockResolvedValueOnce({
       rootPath: "/app",
@@ -609,6 +623,7 @@ describe("DataFolderModal apply", () => {
       switched: false,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     show(controls());
     await screen.findByText(ROW_TITLE);
@@ -630,6 +645,7 @@ describe("DataFolderModal apply", () => {
       switched: false,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     show(controls());
     await openChoiceMenu(1);
@@ -671,6 +687,7 @@ describe("DataFolderModal apply", () => {
       switched,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
 
     it("marks a new folder, which Apply opens", async () => {
@@ -728,6 +745,7 @@ describe("DataFolderModal apply", () => {
       switched: true,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     show(controls());
     await openChoiceMenu(1);
@@ -786,6 +804,7 @@ describe("DataFolderModal apply", () => {
       switched: true,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     const onClose = vi.fn();
     const onNotice = vi.fn();

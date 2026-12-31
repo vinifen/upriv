@@ -190,6 +190,7 @@ pub(super) fn create_vault_with_welcome(
         created
     })?;
     crate::settings::app_settings::reconcile_devices(root);
+    super::folder_status::name_new_vault_folders(root, &id, &settings);
     log_event(LogLevel::Info, "vault_created", &[("id", id.as_str())]);
     if settings.vault.hidden {
         log_event(LogLevel::Info, "vault_hidden", &[]);

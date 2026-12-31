@@ -46,7 +46,7 @@ use self::names::NameRules;
 use self::sweep::Visit;
 use self::sync::{Loss, Synced, SyncedFile};
 use crate::error::{Result, UprivError};
-use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::folder_list::folder_file::folder_id;
 use crate::folder_list::{first_that_works, Switch, Try, Walk};
 use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
 use crate::held_folder::HeldFolder;
@@ -456,7 +456,7 @@ fn fill_place(
         Err(UprivError::Io(error)) => return Try::Fails(FolderState::of_io(&error)),
         Err(error) => return Try::Stop(error),
     };
-    let folder_id = match folder_id(&dest.upriv_folder(root), IdFile::Unlocked) {
+    let folder_id = match folder_id(&dest.upriv_folder(root)) {
         Ok(Some(id)) => id,
         Ok(None) => return Try::Fails(FolderState::Missing),
         Err(error) => return Try::Fails(FolderState::of_failure(&error)),

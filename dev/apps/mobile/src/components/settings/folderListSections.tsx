@@ -177,6 +177,7 @@ export function AppUnlockedFoldersSection({
           ]}
           renderStatus={list.renderStatus}
           rowState={list.rowState}
+          nameOf={list.nameOf}
           onCheckAgain={list.checkAgain}
           sessionOnly={list.sessionOnly}
           pendingSession={list.pendingSession}
@@ -236,6 +237,7 @@ export function AppBackupsSection({
         ]}
         renderStatus={list.renderStatus}
         rowState={list.rowState}
+        nameOf={list.nameOf}
         onCheckAgain={list.checkAgain}
         sessionOnly={list.sessionOnly}
         pendingSession={list.pendingSession}
@@ -300,7 +302,7 @@ export function VaultUnlockedFolderSection({
     list.openIn(row.path).length > 0;
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appUnlocked.devices, policy: APP_UNLOCKED_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_UNLOCKED_LIST, used: list.appUsed },
     hereId,
     () => folders.beside,
     t,
@@ -359,6 +361,7 @@ export function VaultUnlockedFolderSection({
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
           rowState={list.rowState}
+          nameOf={list.nameOf}
           onCheckAgain={list.checkAgain}
           // A phone mounts no encrypted vault's folder, so only a plain-text vault uses one.
           sessionOnly={list.sessionOnly}
@@ -421,7 +424,7 @@ export function VaultBackupFolderField({
   const pickFolder = usePickFolder();
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appBackups.devices, policy: APP_BACKUP_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_BACKUP_LIST, used: list.appUsed },
     here?.id ?? null,
     () => folders.dataFolderBackups,
     t,
@@ -447,6 +450,7 @@ export function VaultBackupFolderField({
         ]}
         renderStatus={list.renderStatus}
         rowState={list.rowState}
+        nameOf={list.nameOf}
         onCheckAgain={list.checkAgain}
         sessionOnly={list.sessionOnly}
         pendingSession={list.pendingSession}

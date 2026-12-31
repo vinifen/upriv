@@ -10,7 +10,12 @@ import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useDataFolderService } from "@/platform/services";
-import { sessionsEndedMessage, type DataFolderSwitch } from "@upriv/shared";
+import {
+  sessionsEndedMessage,
+  unchangedNameNotices,
+  type DataFolderSwitch,
+  type UnchangedName,
+} from "@upriv/shared";
 import { DataFolderSetupModal, type SetupScreen } from "./DataFolderSetupModal";
 import { AppBootCover } from "./AppBootCover";
 
@@ -155,14 +160,19 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
     runResolveRef.current();
   }, [settingsReady, dataFolderEpoch]);
 
-  const configured = (change: DataFolderSwitch | null, ended: readonly string[]) => {
+  const configured = (
+    change: DataFolderSwitch | null,
+    ended: readonly string[],
+    unchangedNames: readonly UnchangedName[] = [],
+  ) => {
     setScreen(null);
     setResolveError(null);
     setApplying(true);
     setReady(false);
     onSearched(change);
-    const message = sessionsEndedMessage(ended, t);
-    if (message) showToast(message);
+    const names = unchangedNameNotices(unchangedNames, t);
+    const message = [sessionsEndedMessage(ended, t), ...names].filter(Boolean).join(" ");
+    if (message) showToast(message, names.length > 0 ? 8000 : undefined);
     runResolve();
   };
 

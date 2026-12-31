@@ -9,17 +9,20 @@ import {
   landedFolderShown,
   listChanges,
   listDraftBlocks,
+  namedGroups,
   removeRow,
   type Choice,
   type DataFolderChoice,
   type DataFolderChoiceGate,
   type DataFolderListView,
   type DataFolderStatus,
+  type DeviceGroup,
   type DeviceGroups,
   type DeviceId,
   type HereDevice,
   type LandsAt,
   type ListChanges,
+  type NameOf,
   type DataFolderConfirmAction,
 } from "../domain";
 import type { DataFolderService } from "../services";
@@ -74,6 +77,10 @@ export interface DataFolderListDraft {
   landsAt: LandsAt;
   /** The status of a row's folder; `null` while its check runs. */
   rowStatus: (path: string) => DataFolderStatus | null;
+  /** What a row's folder says of its name. */
+  nameOf: NameOf;
+  /** This device's group of the draft, each folder with the name it has. */
+  shownHere: DeviceGroup<DataFolderChoice> | undefined;
   /** Default's status; `null` while its check runs. */
   defaultStatus: DataFolderStatus | null;
   /** Check a row's folder again, or every folder when it takes none. */
@@ -235,6 +242,7 @@ export function useDataFolderList({
     primaryAction,
   });
   const dirty = pending !== null || !isEmptyListChanges(changes);
+  const nameOf: NameOf = (path) => statuses.get(path.trim())?.name;
 
   const syncAfterRowDeleted = useCallback(
     (rowNumber: number | null) => {
@@ -289,6 +297,8 @@ export function useDataFolderList({
     fixedHere,
     landsAt,
     rowStatus: (path) => statuses.get(path.trim()) ?? null,
+    nameOf,
+    shownHere: hereId ? namedGroups(draft, hereId, nameOf)[hereId] : undefined,
     defaultStatus: statuses.get(DEFAULT_KEY) ?? null,
     checkAgain,
     syncAfterRowDeleted,

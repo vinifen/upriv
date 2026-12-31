@@ -1,6 +1,8 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
 import { listChanges } from "./changes";
+import { folderShownName } from "./paths";
+import { parseFolderState, type FolderState } from "./switches";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
@@ -30,6 +32,12 @@ export interface VaultListChanges {
   backup: ListChanges<VaultBackupChoice>;
 }
 
+/** A folder that did not take the name the person gave it, and keeps its own. */
+export interface UnchangedName {
+  path: string;
+  reason: FolderState;
+}
+
 /** What a save did beyond its own file. */
 export interface ListsSaved {
   deviceRegistryPending?: boolean;
@@ -39,9 +47,11 @@ export interface ListsSaved {
    * that vault's own settings can make the change.
    */
   unchangedVaults: string[];
+  /** The folders that kept their name. The rest of the save went through. */
+  unchangedNames: UnchangedName[];
 }
 
-export const NO_LISTS_SAVED: ListsSaved = { unchangedVaults: [] };
+export const NO_LISTS_SAVED: ListsSaved = { unchangedVaults: [], unchangedNames: [] };
 
 /** An app settings save that leaves the lists as they are. */
 export const NO_APP_LIST_CHANGES: AppListChanges = {
@@ -148,7 +158,18 @@ export function listsSavedNotice(
       }),
     );
   }
+  parts.push(...unchangedNameNotices(saved.unchangedNames, t));
   return parts.length > 0 ? parts.join(" ") : null;
+}
+
+/** The folders that kept their name, a sentence each. */
+export function unchangedNameNotices(names: readonly UnchangedName[], t: Translate): string[] {
+  return names.map(({ path, reason }) =>
+    t("folder_list.toast.name_unchanged", {
+      path: folderShownName(path),
+      reason: t(`folder_list.status.${reason}`),
+    }),
+  );
 }
 
 /** Read what a save reply says of the lists. */
@@ -158,5 +179,15 @@ export function parseListsSaved(raw: unknown): ListsSaved {
   return {
     ...(body.deviceRegistryPending === true ? { deviceRegistryPending: true } : {}),
     unchangedVaults: unchanged.filter((id): id is string => typeof id === "string"),
+    unchangedNames: parseUnchangedNames(body.unchangedNames),
   };
+}
+
+export function parseUnchangedNames(raw: unknown): UnchangedName[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item: unknown) => {
+    if (typeof item !== "object" || item === null) return [];
+    const { path, reason } = item as Record<string, unknown>;
+    return typeof path === "string" ? [{ path, reason: parseFolderState(reason) }] : [];
+  });
 }

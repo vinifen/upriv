@@ -20,6 +20,7 @@ mod erase;
 mod export;
 mod export_folder;
 mod files_zip;
+mod folder_names;
 mod folder_status;
 mod folder_vault;
 mod found_vault;
@@ -116,7 +117,9 @@ pub use export::{
 };
 pub use export_folder::ExportedFile;
 pub use files_zip::import_logical_files_zip_path;
+pub use folder_names::{FolderNameStatus, NameLock, UnchangedName};
 pub use folder_status::{device_trees, folder_status, FolderDetails, FolderStatus, StatusList};
+pub(crate) use folder_status::{name_app_folders, name_vault_folders};
 pub use fs::{
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list,
     fs_mkdir, fs_move, fs_os_path, fs_preview_fits, fs_problems, fs_read_file, fs_read_range,

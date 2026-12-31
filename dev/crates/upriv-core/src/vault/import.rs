@@ -356,6 +356,7 @@ fn make_vault<S: VaultSource>(
         created
     })?;
     crate::settings::app_settings::reconcile_devices(root);
+    super::folder_status::name_new_vault_folders(root, &id, &settings);
     log_event(LogLevel::Info, "vault_imported", &[("id", id.as_str())]);
     log_count("import_parts_damaged", imported.parts_damaged);
     log_count("import_backups_left_out", imported.backups_left_out);
@@ -495,7 +496,7 @@ impl BackupPlace {
                     folder_id: None,
                 });
             }
-            let folder_id = ready_upriv_folder(&target, &chain);
+            let folder_id = ready_upriv_folder(&target, &chain).map(|file| file.id);
             let backups = target.dir;
             check_backup_dirs(&backups)?;
             crate::host_fs::create_dir_all_private(&backups)?;

@@ -8,22 +8,27 @@ import {
   groupHere,
   hasOtherDevices,
   moveChoice,
+  namedRow,
+  nameNewRows,
   orderHere,
   putFirst,
   removeOptional,
   removeRow,
+  renameRow,
   restoreRow,
   rowProblems,
   rowUnsaved,
+  setRowPath,
   unlistedChoice,
-  updateRow,
   type Choice,
   type DeviceGroups,
   type FolderListPolicy,
+  type FolderNameStatus,
   type FolderRow,
   type FolderState,
   type HereDevice,
   type LandsAt,
+  type NameOf,
   type RowProblem,
 } from "../domain";
 import type { I18nKey } from "../i18n/catalog";
@@ -46,6 +51,8 @@ export interface UseFolderListEditorOptions<F extends string> {
   readOnly: boolean;
   /** What a row's folder can do now; `null` while that is not known, or not to be said. */
   rowState?: (row: FolderRow) => FolderState | null;
+  /** What a row's folder says of its name. */
+  nameOf?: NameOf;
   /** An open vault keeps the row in the list, with its path, until it closes. */
   rowInUse?: (row: FolderRow) => boolean;
   /** Why a row cannot be edited, moved, or removed now; `null` when it can. */
@@ -71,7 +78,7 @@ export type NeutralEdit = "order" | "name";
 /** One choice of this device, as its card shows it. */
 export interface FolderListCard<F extends string> {
   choice: Choice<F>;
-  /** The row it names; `null` for a fixed choice. */
+  /** The row it names, with the name its folder has; `null` for a fixed choice. */
   row: FolderRow | null;
   /** A saved row the draft took off: it goes with Save, and Undo brings it back. */
   removed: boolean;
@@ -87,6 +94,8 @@ export interface FolderListCard<F extends string> {
   newFolder: boolean;
   held: boolean;
   blocked: string | null;
+  /** Why the name cannot change now; `null` when it can. */
+  nameLocked: FolderNameStatus["locked"];
   /**
    * A saved row whose folder does not answer: its card offers to check it
    * again, with what else the person can do. `hint` is `null` for a row that
@@ -104,6 +113,8 @@ interface CardPanel<F extends string> {
   choice: Choice<F>;
 }
 
+const NO_NAMES: NameOf = () => null;
+
 /**
  * This device's group of one folder list as its cards show and edit it, the
  * same on desktop and phone. Every edit goes to the draft at once, and the
@@ -119,6 +130,7 @@ export function useFolderListEditor<F extends string>({
   locked,
   readOnly,
   rowState,
+  nameOf = NO_NAMES,
   rowInUse,
   rowEditBlocked,
   choiceDisabled,
@@ -143,6 +155,12 @@ export function useFolderListEditor<F extends string>({
     if (otherPanelOpen) setPanel(null);
   }, [otherPanelOpen]);
 
+  useEffect(() => {
+    if (!hereId || locked) return;
+    const next = nameNewRows(groups, saved, hereId, nameOf, policy);
+    if (next !== groups) update(next, "name");
+  });
+
   const problems = group
     ? rowProblems(savedHere, group, policy, fixedFolders, landsAt)
     : new Map<number, RowProblem>();
@@ -163,9 +181,10 @@ export function useFolderListEditor<F extends string>({
       const settled = row !== null && !removed && !newFolder && !problem && blocked === null;
       const state = settled ? (rowState?.(row) ?? null) : null;
       const hint = state && awayHintKey(state);
+      const name = row && nameOf(row.path);
       return {
         choice,
-        row,
+        row: row && namedRow(row, name),
         removed,
         place,
         first: place === 1,
@@ -175,6 +194,7 @@ export function useFolderListEditor<F extends string>({
         newFolder,
         held,
         blocked,
+        nameLocked: name?.locked ?? null,
         away: hint && { hint: held || readOnly ? null : hint },
         canSelect: sameChoices && !removed && !edited,
         canLead: !locked && blocked === null && !(choiceDisabled?.(choice) ?? false),
@@ -245,10 +265,12 @@ export function useFolderListEditor<F extends string>({
       if (hereId) onChange(restoreRow(groups, saved, hereId, row.number, policy));
     },
     rename: (row: FolderRow, name: string) => {
-      if (hereId) update(updateRow(groups, hereId, row.number, { name }, policy), "name");
+      if (!hereId) return;
+      const status = nameOf(row.path);
+      update(renameRow(groups, saved, hereId, row.number, name, policy, status), "name");
     },
     setPath: (row: FolderRow, path: string) => {
-      if (hereId) onChange(updateRow(groups, hereId, row.number, { path }, policy));
+      if (hereId) onChange(setRowPath(groups, hereId, row.number, path, policy));
     },
     list: () => {
       if (here && !locked) onChange(addOptional(groups, here, policy));

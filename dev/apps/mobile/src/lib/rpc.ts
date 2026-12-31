@@ -14,6 +14,8 @@ import {
   isRpcError,
   normalizeAppSettings,
   normalizeVaultSettings,
+  sentAppSettings,
+  sentVaultSettings,
   parseAppLogFile,
   parseAttachAnswer,
   parseBackupDestinations,
@@ -305,7 +307,10 @@ export async function rpcAppSettingsSave(
   settings: AppSettings,
   lists: AppListChanges = NO_APP_LIST_CHANGES,
 ): Promise<ListsSaved & { wrote: boolean }> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.APP_SETTINGS_SAVE, { settings, lists });
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.APP_SETTINGS_SAVE, {
+    settings: sentAppSettings(settings),
+    lists,
+  });
   if (
     typeof raw !== "object" ||
     raw === null ||
@@ -892,7 +897,11 @@ export async function rpcVaultSettingsSave(
   lists: VaultListChanges = NO_VAULT_LIST_CHANGES,
 ): Promise<ListsSaved> {
   return parseListsSaved(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_SETTINGS_SAVE, { id, settings, lists }),
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_SETTINGS_SAVE, {
+      id,
+      settings: sentVaultSettings(settings),
+      lists,
+    }),
   );
 }
 

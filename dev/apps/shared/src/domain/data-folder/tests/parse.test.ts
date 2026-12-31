@@ -157,6 +157,7 @@ describe("data folder list results", () => {
         source: "row",
         switched: true,
         ended: ["Notes"],
+        unchangedNames: [{ path: "/media/usb", reason: "no_permission" }, { path: 7 }],
       }),
     ).toEqual({
       rootPath: "/media/usb",
@@ -164,6 +165,7 @@ describe("data folder list results", () => {
       switched: true,
       firstAway: null,
       ended: ["Notes"],
+      unchangedNames: [{ path: "/media/usb", reason: "no_permission" }],
     });
     const usb = { kind: "row", number: 1, name: "USB" };
     expect(

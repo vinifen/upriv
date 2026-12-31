@@ -54,6 +54,7 @@ export {
   groupHere,
   hasOtherDevices,
   moveChoice,
+  nameNewRows,
   normalizeRowName,
   otherGroups,
   putFirst,
@@ -61,10 +62,11 @@ export {
   removeOptional,
   removeRow,
   removedGroups,
+  renameRow,
   restoreGroup,
   restoreRow,
+  setRowPath,
   unlistedChoice,
-  updateRow,
 } from "./edits";
 export type { DisplayChoice, HereDevice, OtherGroup } from "./edits";
 export {
@@ -73,7 +75,10 @@ export {
   listDraftBlocks,
   rowProblems,
   rowUnsaved,
+  sentGroups,
 } from "./changes";
+export { namedGroups, namedRow } from "./names";
+export type { NameOf } from "./names";
 export { encryptedFolderOn, encryptedFolderUnchosen } from "./unlocked";
 export { folderWorks, inheritedUse, listUse } from "./use";
 export type { FolderUser, InheritedUse } from "./use";
@@ -96,6 +101,7 @@ export {
 } from "./switches";
 export type { ChoiceName, FolderState, FolderSwitch, SkippedChoice, SwitchList } from "./switches";
 export {
+  NO_FOLDER_NAME,
   PHONE_DEFAULT_DATA_FOLDER,
   landedFolderShown,
   parseDataFolderStatus,
@@ -105,6 +111,7 @@ export type {
   DataFolderContent,
   DataFolderLanding,
   DataFolderStatus,
+  FolderNameStatus,
   FolderStatus,
   FolderStatusDetails,
 } from "./status";
@@ -117,9 +124,17 @@ export {
   isEmptyVaultListChanges,
   listsSavedNotice,
   parseListsSaved,
+  parseUnchangedNames,
+  unchangedNameNotices,
   vaultListChanges,
 } from "./saves";
-export type { AppListChanges, ListLocks, ListsSaved, VaultListChanges } from "./saves";
+export type {
+  AppListChanges,
+  ListLocks,
+  ListsSaved,
+  UnchangedName,
+  VaultListChanges,
+} from "./saves";
 export { parseAttachAnswer, parseOsFolderAnswer, parseUnlockedFolderInfo } from "./attach";
 export type { AttachAnswer, AttachDecision, OsFolderAnswer, UnlockedFolderInfo } from "./attach";
 export {

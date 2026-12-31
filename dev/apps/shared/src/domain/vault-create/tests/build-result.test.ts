@@ -104,6 +104,23 @@ describe("buildCreateVaultResult", () => {
     expect(result.kdf).toEqual({ memoryMib: 64, passes: 8 });
   });
 
+  it("sends the folder names a new vault's rows hold, without the draft's mark", () => {
+    const device = "a".repeat(32);
+    const row = { number: 1, name: "Black SSD", path: "/mnt/ssd" };
+    const list = { system: "linux" as const, next_number: 2, order: [1, "inherit" as const] };
+    const result = buildCreateVaultResult(
+      createVaultDraftFixture([], {
+        unlocked_folder: {
+          when_encrypted: "inherit",
+          confirm_changes: true,
+          devices: { [device]: { ...list, rows: [{ ...row, renamed: true }] } },
+        },
+      }),
+      [],
+    );
+    expect(result.settings.unlocked_folder.devices[device].rows).toEqual([row]);
+  });
+
   it("carries deferred existing-group assignment", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {

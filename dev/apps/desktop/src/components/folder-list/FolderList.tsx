@@ -10,6 +10,7 @@ import {
   type FolderState,
   type HereDevice,
   type LandsAt,
+  type NameOf,
   type RowProblem,
 } from "@upriv/shared";
 import {
@@ -73,6 +74,8 @@ export interface FolderListProps<F extends string> {
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
   /** What a row's folder can do now; `null` while that is not known, or not to be said. */
   rowState?: (row: FolderRow) => FolderState | null;
+  /** What a row's folder says of its name. */
+  nameOf?: NameOf;
   /** Check a row's folder again, or every folder when it takes none. */
   onCheckAgain?: (path?: string) => void;
   /** The first choice misses a step the caller checks (a data folder that does not answer). */
@@ -194,6 +197,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     locked,
     readOnly: lockedHint !== null,
     rowState: props.rowState,
+    nameOf: props.nameOf,
     rowInUse: props.rowInUse,
     rowEditBlocked: props.rowEditBlocked,
     choiceDisabled: props.choiceDisabled,
@@ -564,6 +568,7 @@ function ChoiceCard<F extends string>({
           row={row}
           here={list.here}
           held={card.held}
+          nameLocked={card.nameLocked}
           question={list.confirmRemove?.(row) ?? ""}
           editor={editor}
           pickStart={list.pickStart ?? null}
@@ -617,6 +622,7 @@ function RowPanels<F extends string>({
   here,
   position,
   held,
+  nameLocked,
   question,
   editor,
   pickStart,
@@ -626,6 +632,7 @@ function RowPanels<F extends string>({
   here: HereDevice | null;
   position: FolderPosition;
   held: boolean;
+  nameLocked: FolderListCard<F>["nameLocked"];
   question: string;
   editor: ReturnType<typeof useFolderListEditor<F>>;
   pickStart: string | null;
@@ -646,6 +653,7 @@ function RowPanels<F extends string>({
         <RowEditor
           position={position}
           name={row.name}
+          nameHeld={nameLocked && t(`folder_list.name.${nameLocked}`)}
           path={row.path}
           system={here?.system}
           pickStart={row.path.trim() || pickStart}

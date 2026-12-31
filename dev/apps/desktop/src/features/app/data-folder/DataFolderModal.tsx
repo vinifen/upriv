@@ -6,6 +6,7 @@ import {
   choiceNameLabel,
   type DataFolderApplied,
   type DataFolderApplyRequest,
+  unchangedNameNotices,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -42,7 +43,7 @@ interface DataFolderModalProps {
   /** Export data folder. Absent when this build has no data folder service. */
   exportControls?: DataFolderExportControls;
   /** List toast. An Apply keeps running after the window closes and reports here. */
-  onNotice?: (message: string) => void;
+  onNotice?: (message: string, durationMs?: number) => void;
 }
 
 /**
@@ -282,17 +283,20 @@ export function DataFolderModal({
 
     apply(
       { changes: list.changes, ...(list.openChoice !== null ? { open: list.openChoice } : {}) },
-      async ({ switched, firstAway }) => {
-        const notice = firstAway
+      async ({ switched, firstAway, unchangedNames }) => {
+        const done = firstAway
           ? t("modal.data_folder.first_away", {
               first: choiceNameLabel(firstAway.choice, t),
               reason: t(`folder_list.status.${firstAway.reason}`),
             })
           : switched && list.pending !== null
             ? t("folder_list.switch.data_folder_opened", {
-                folder: choiceLabel(list.pending, here ? list.saved[here.id] : undefined, t),
+                folder: choiceLabel(list.pending, list.shownHere, t),
               })
             : t("toast.data_folder_applied");
+        const names = unchangedNameNotices(unchangedNames, t);
+        const tell = () =>
+          names.length > 0 ? onNotice?.([done, ...names].join(" "), 8000) : onNotice?.(done);
         if (toDelete.length > 0) {
           if (switched) await adoptDataFolder();
           setConfirmOpen(false);
@@ -301,13 +305,13 @@ export function DataFolderModal({
           const started = enqueueDataFolderDelete(toDelete);
           const takesOver = started && toDelete.some((item) => item.target.inUse);
           if (takesOver) onClose();
-          if (firstAway || (!takesOver && !openRef.current)) onNotice?.(notice);
+          if (firstAway || names.length > 0 || (!takesOver && !openRef.current)) tell();
           return;
         }
         // Close before the new data folder's settings load, so its theme and
         // language never flash in this window.
         if (openRef.current) onClose();
-        onNotice?.(notice);
+        tell();
         if (switched) await adoptDataFolder();
       },
     );

@@ -5,10 +5,8 @@
 //!
 //! A vault's unlocked folder is `{row}/upriv-unlocked/{vault name}`, or
 //! `{data folder}/upriv-unlocked/{vault name}` for Beside the data folder.
-//! Each `upriv-unlocked` holds a folder ID file, written the first time Upriv
-//! uses it and never rewritten: it proves that a plain-text record's folder
-//! is the same folder on the same drive, and it finds a row's folder again
-//! when its drive has another letter or mount point.
+//! Each `upriv-unlocked` holds its `.upriv-folder.toml`
+//! ([`super::folder_file`]) from the first time Upriv uses it.
 
 use crate::host_fs::HostFsQuery;
 use std::io::ErrorKind;
@@ -17,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::chain::ChoiceName;
-use super::folder_id::{ensure_folder_id, IdFile};
+use super::folder_file::{self, Kept};
 use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
 use super::path_rules::{ListKind, UNLOCKED_FOLDER_NAME};
 use crate::device::ThisDevice;
@@ -319,10 +317,10 @@ pub fn app_fixed_folders(data_folder: &Path) -> Vec<String> {
     .collect()
 }
 
-/// Make `upriv_folder` when it is missing, owner-only, with its folder ID file,
-/// and return that ID. The folder that holds it must exist: a drive that is
-/// not there is never made.
-pub fn ensure_upriv_folder(upriv_folder: &Path) -> Result<String> {
+/// Make `upriv_folder` when it is missing, owner-only, with its folder file,
+/// for a row that kept `kept`. The folder that holds it must exist: a drive
+/// that is not there is never made.
+pub fn ensure_upriv_folder(upriv_folder: &Path, kept: Kept<'_>) -> Result<()> {
     let Some(base) = upriv_folder.parent() else {
         return Err(UprivError::UnlockedFolderUnavailable(
             upriv_folder.to_path_buf(),
@@ -338,12 +336,16 @@ pub fn ensure_upriv_folder(upriv_folder: &Path) -> Result<String> {
         Err(error) if error.kind() == ErrorKind::AlreadyExists && upriv_folder.host_is_dir() => {}
         Err(error) => return Err(error.into()),
     }
-    ensure_folder_id(upriv_folder, IdFile::Unlocked)
+    match folder_file::ensure(upriv_folder, ListKind::UnlockedFolder, kept) {
+        // It is used with its ID and name unknown.
+        Err(UprivError::FileTooNew { .. }) => Ok(()),
+        made => made.map(|_| ()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::folder_id::folder_id;
+    use super::super::folder_file::folder_id;
     use super::*;
     use crate::folder_list::model::tests::device;
     use crate::folder_list::model::DeviceGroup;
@@ -511,16 +513,28 @@ mod tests {
     fn an_upriv_folder_is_made_once_with_its_id() {
         let tmp = tempfile::tempdir().unwrap();
         let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
-        let id = ensure_upriv_folder(&upriv_folder).unwrap();
-        assert_eq!(ensure_upriv_folder(&upriv_folder).unwrap(), id);
-        assert_eq!(
-            folder_id(&upriv_folder, IdFile::Unlocked).unwrap(),
-            Some(id)
-        );
+        let made = || {
+            ensure_upriv_folder(&upriv_folder, Kept::default()).unwrap();
+            folder_id(&upriv_folder).unwrap()
+        };
+        let id = made();
+        assert!(id.is_some());
+        assert_eq!(made(), id);
 
         let unplugged = tmp.path().join("gone").join(UNLOCKED_FOLDER_NAME);
-        assert!(ensure_upriv_folder(&unplugged).is_err());
+        assert!(ensure_upriv_folder(&unplugged, Kept::default()).is_err());
         assert!(!tmp.path().join("gone").exists());
+    }
+
+    #[test]
+    fn a_folder_whose_file_a_newer_upriv_wrote_is_used_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
+        std::fs::create_dir(&upriv_folder).unwrap();
+        let file = upriv_folder.join(folder_file::FOLDER_FILE_NAME);
+        std::fs::write(&file, "format_version = 2\n").unwrap();
+        ensure_upriv_folder(&upriv_folder, Kept::default()).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"format_version = 2\n");
     }
 
     #[cfg(unix)]
@@ -529,7 +543,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
-        ensure_upriv_folder(&upriv_folder).unwrap();
+        ensure_upriv_folder(&upriv_folder, Kept::default()).unwrap();
         let mode = std::fs::metadata(&upriv_folder)
             .unwrap()
             .permissions()

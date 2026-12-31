@@ -7,7 +7,7 @@ pub mod backup;
 pub(crate) mod backup_dirs;
 pub mod chain;
 pub mod data_folder;
-pub mod folder_id;
+pub mod folder_file;
 pub mod model;
 pub(crate) mod moved;
 pub mod path_rules;
@@ -17,7 +17,7 @@ pub mod unlocked;
 use std::path::PathBuf;
 
 pub use chain::{first_that_works, ChoiceName, Skipped, StandIn, Switch, Try, Walk};
-pub use folder_id::IdFile;
+pub use folder_file::FOLDER_FILE_NAME;
 pub use model::{
     apply_changes, Choice, DeviceGroup, DeviceGroups, FixedChoice, GroupChange, ListChanges,
     ListedRow, Row, ROW_NAME_MAX_CHARS,

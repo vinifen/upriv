@@ -57,17 +57,19 @@ export function PositionEditor({ position }: { position: FolderPosition }) {
 }
 
 /**
- * A row's name, place, and path, edited in place under its text. The path is
- * editable text kept as typed, beside Browse… when this device can pick
- * (`pickFolder`); a pick that fails says why under the path. Another
- * device's rows are text only. A path an open vault holds (`pathHeld`) is
- * read only, with why. Each edit goes to the window's
- * draft at once, and the window's own Save, Apply, or Continue writes it;
- * Edit in the row's menu closes the fields again.
+ * A row's name, place, and path, edited in place under its text. The folder
+ * itself holds the name, so a name that cannot change now (`nameHeld`) is
+ * read only, with why. The path is editable text kept as typed, beside
+ * Browse… when this device can pick (`pickFolder`); a pick that fails says
+ * why under the path. Another device's rows are text only. A path an open
+ * vault holds (`pathHeld`) is read only, with why. Each edit goes to the
+ * window's draft at once, and the window's own Save, Apply, or Continue
+ * writes it; Edit in the row's menu closes the fields again.
  */
 export function RowEditor({
   position,
   name,
+  nameHeld,
   path,
   system,
   pickStart = null,
@@ -79,6 +81,8 @@ export function RowEditor({
 }: {
   position: FolderPosition;
   name: string;
+  /** Why the name cannot change now; `null` when it can. */
+  nameHeld: string | null;
   path: string;
   system?: DeviceSystem;
   pickStart?: string | null;
@@ -104,6 +108,7 @@ export function RowEditor({
   /** Why the last pick failed; `null` once a pick answers. */
   const [pickError, setPickError] = useState<I18nKey | null>(null);
   const nameId = useId();
+  const nameNoteId = useId();
   const pathId = useId();
   const pathRef = useRef<HTMLInputElement>(null);
 
@@ -146,10 +151,15 @@ export function RowEditor({
             type="text"
             value={name}
             maxLength={ROW_NAME_MAX_CHARS}
+            readOnly={nameHeld !== null}
             placeholder={t("folder_list.field.name_placeholder")}
+            aria-describedby={nameNoteId}
             onChange={(event) => onName(event.target.value)}
             className={settingsControlClass}
           />
+          <p id={nameNoteId} className="text-xs leading-relaxed text-on-surface-variant">
+            {nameHeld ?? t("folder_list.name.shared")}
+          </p>
         </div>
         {position.count > 1 ? (
           <PositionField position={position} className="grid w-20 shrink-0 gap-1.5" />

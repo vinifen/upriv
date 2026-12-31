@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_BACKUP_LIST,
   FOLDER_PATH_CHECK_DELAY_MS,
+  NO_FOLDER_NAME,
   VAULT_BACKUP_LIST,
   type AppBackupChoice,
   type DeviceGroups,
@@ -16,7 +17,12 @@ import { useFolderListUse } from "@upriv/shared/react";
 
 const HERE: HereDevice = { id: "a".repeat(32), system: "linux" };
 const service = {
-  status: async (): Promise<FolderStatus> => ({ state: "ok", details: null, foundAt: null }),
+  status: async (): Promise<FolderStatus> => ({
+    state: "ok",
+    details: null,
+    foundAt: null,
+    name: NO_FOLDER_NAME,
+  }),
 } as unknown as FolderListService;
 
 /** This device's list: a row for each path, in order, then the default folder. */

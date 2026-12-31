@@ -123,6 +123,7 @@ pub(super) fn apply(params: Value) -> RpcResponse {
         "source": source,
         "switched": applied.switched,
         "firstAway": applied.first_away,
+        "unchangedNames": applied.unchanged_names,
         "ended": ended,
     }))
 }

@@ -11,6 +11,7 @@ import {
   parseFolderState,
   parseSkipped,
   parseSwitch,
+  parseUnchangedNames,
 } from "../folder-lists";
 import type {
   AppDistribution,
@@ -157,6 +158,7 @@ export function parseDataFolderApplied(raw: unknown): DataFolderApplied {
     switched: record.switched === true,
     firstAway: parseSkipped(record.firstAway),
     ended: parseEnded(record.ended),
+    unchangedNames: parseUnchangedNames(record.unchangedNames),
   };
 }
 

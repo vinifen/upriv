@@ -606,7 +606,6 @@ fn outside_outcome(
 mod tests {
     use super::super::erase::cut_in_the_second_pass;
     use super::*;
-    use crate::folder_list::folder_id::IdFile;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
     use crate::test_support::{data_folder_with, exact_tempdir, quiet_settings, test_job_id};
@@ -1314,11 +1313,12 @@ mod tests {
     }
 
     /// The folder Upriv made in a row of the vault's own goes with it, once
-    /// nothing but its ID is in it and no other row leads there. While the
+    /// nothing but its file is in it and no other row leads there. While the
     /// settings of another vault do not read, a row of theirs may.
     #[test]
     fn the_empty_folders_of_the_vaults_own_rows_go_with_it() {
-        use crate::folder_list::folder_id::ensure_folder_id;
+        use crate::folder_list::folder_file::{ensure, Kept};
+        use crate::folder_list::ListKind;
         for other_reads in [true, false] {
             let (tmp, root) = notes();
             let (own, shared) = (tmp.path().join("own"), tmp.path().join("shared"));
@@ -1330,11 +1330,11 @@ mod tests {
             let unlocked = |row: &Path| row.join(crate::folder_list::UNLOCKED_FOLDER_NAME);
             for row in [&own, &shared] {
                 std::fs::create_dir(row).unwrap();
-                crate::folder_list::unlocked::ensure_upriv_folder(&unlocked(row)).unwrap();
+                crate::test_support::made_upriv_unlocked(&unlocked(row));
             }
             let backups = own.join("upriv-notes-backups");
             crate::folder_list::backup_dirs::make_zips_dir(&backups, false).unwrap();
-            ensure_folder_id(&backups, IdFile::Backups).unwrap();
+            ensure(&backups, ListKind::BackupFolder, Kept::default()).unwrap();
             let mut other = crate::test_support::quiet_settings("other", "Other");
             crate::test_support::unlocked_rows(&mut other, &[&shared]);
             create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
