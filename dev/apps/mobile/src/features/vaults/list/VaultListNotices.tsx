@@ -5,23 +5,25 @@ import { useTooNew } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 
-interface VaultListTooNewNoticesProps {
+interface VaultListNoticesProps {
   /** Why the groups did not load, from the list. */
   groupsUnavailable: VaultGroupsUnavailable | null;
+  /** Some vault is not in the list, because its drive was mounted without the letters of its name. */
+  lettersLost: boolean;
 }
 
 /**
- * What a newer Upriv wrote into the data folder in use: the banner while
- * core's set holds any of its files, and the groups' line where the groups go
- * while a newer Upriv wrote them.
+ * What the list says above its rows: that a newer Upriv wrote files of the
+ * data folder in use, that its groups are among them, and that some vaults are
+ * not listed.
  */
-export function VaultListTooNewNotices({ groupsUnavailable }: VaultListTooNewNoticesProps) {
+export function VaultListNotices({ groupsUnavailable, lettersLost }: VaultListNoticesProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const files = useTooNew();
   const banner = dataFolderTooNew(files);
   const groupsLine = groupsUnavailable === "too_new";
-  if (!banner && !groupsLine) return null;
+  if (!banner && !groupsLine && !lettersLost) return null;
   const notice = [styles.notice, { borderColor: colors.outlineVariant }];
   const text = [typography.caption, { color: colors.onSurface }];
   return (
@@ -31,6 +33,11 @@ export function VaultListTooNewNotices({ groupsUnavailable }: VaultListTooNewNot
           <Text accessibilityRole="alert" style={text}>
             {t("vault.list.too_new_banner")}
           </Text>
+        </View>
+      ) : null}
+      {lettersLost ? (
+        <View style={notice}>
+          <Text style={text}>{t("vault.list.letters_lost")}</Text>
         </View>
       ) : null}
       {groupsLine ? (

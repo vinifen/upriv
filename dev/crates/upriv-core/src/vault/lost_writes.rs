@@ -289,7 +289,7 @@ mod tests {
     /// id of its own, since the notices are process-wide.
     fn open_with_a_file(id: &str) -> (tempfile::TempDir, DataFolder, Vec<u8>) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_settings(id, "Notes"), PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings(id, id), PW, FAST_KDF).unwrap();
         open_vault(&root, id, PW).unwrap();
         let saved = patterned(u64::from(CHUNK_SIZE) + 10, 1);
         fs_write_file(&root, id, "/a.bin", &saved).unwrap();

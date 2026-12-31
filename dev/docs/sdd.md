@@ -733,7 +733,7 @@ Settings Save reconfigures the live writer (`ensure_logging_session` / `install_
 Each vault is a self-contained folder under `.upriv/vaults/<vault_id>/`:
 
 ```text
-vaults/<vault_id>/              # vault_id = normalized slug (filesystem-safe)
+vaults/<vault_id>/              # vault_id = the folder form of the vault's name (§3.2.1)
 ├── vault_settings.toml         # the vault's settings
 ├── persistence.json            # what the last close recorded (+ vault_id, display_name)
 ├── store/                      # rest — header/ + index + chunks + positions.json
@@ -747,7 +747,7 @@ A plain-text vault's leftover after an unclean close is not here: it is in its u
 
 **Discovery:** scan `vaults/*/vault_settings.toml` on app start.
 
-**A folder whose `vault_settings.toml` does not load** (`vault/recover_dir.rs`) comes back when that is safe: it holds a real `store/`, no create is making it, and nothing uses it. A folder renamed outside Upriv takes the id of its name (a name that is no vault id is renamed to the id it slugs to), and its group, the last-opened pointer, `persistence.json`, and its records in `state.json` follow (`vault_folder_adopted`). The reader drops broken lines or sections from `vault_settings.toml` and restores any lost `[deleting]` or `[importing]` mark visible in the original text with its defaults (`overwrite = "keys"`, outside backups off). If nothing reads, core sets the file aside as `vault_settings.toml.corrupt.<stamp>` (`file_quarantined`). A changed file or one that cannot be moved stays untouched. A missing or set-aside file gets the defaults (encrypted, unlocked folder off), keeping any marks, with a single file notice (§3.2.4). The folder stays out of the list, untouched, when its `vault_settings.toml` did not read (an I/O error proves nothing about what it holds), when a newer Upriv wrote it (`format_version` above 1), and when it is a copy: the folder of the id it was written under (its `vault_settings.toml`'s, or else its `persistence.json`'s) still holds a vault, or another vault's `persistence.json` lists one of the backups in other folders it lists, which its rotation would delete (`vault_folder_copy_left`).
+**A folder whose `vault_settings.toml` does not load** (`vault/recover_dir.rs`) comes back when that is safe: it holds a real `store/`, no create is making it, and nothing uses it. A folder renamed outside Upriv takes the id of its name (one whose name is no vault id is renamed to the folder form of it, with `-2`, `-3`, … while something holds that id), its vault takes that id as its name when the name it had makes another folder, and its group, the last-opened pointer, `persistence.json`, and its records in `state.json` follow (`vault_folder_adopted`). The reader drops broken lines or sections from `vault_settings.toml` and restores any lost `[deleting]` or `[importing]` mark visible in the original text with its defaults (`overwrite = "keys"`, outside backups off). If nothing reads, core sets the file aside as `vault_settings.toml.corrupt.<stamp>` (`file_quarantined`). A changed file or one that cannot be moved stays untouched. A missing or set-aside file gets the defaults (encrypted, unlocked folder off), keeping any marks, with a single file notice (§3.2.4). The folder stays out of the list, untouched, when its `vault_settings.toml` did not read (an I/O error proves nothing about what it holds), when a newer Upriv wrote it (`format_version` above 1), and when it is a copy: the folder of the id it was written under (its `vault_settings.toml`'s, or else its `persistence.json`'s) still holds a vault, or another vault's `persistence.json` lists one of the backups in other folders it lists, which its rotation would delete (`vault_folder_copy_left`).
 
 **List order:** sort vaults by `[vault] order` (ascending integer; lower = higher on screen). Vaults without `order` sort after those with an explicit value; tie-break by `display_name` (case-insensitive). Used primarily for the main vault list UI — does not affect paths or sync.
 
@@ -757,16 +757,32 @@ A plain-text vault's leftover after an unclean close is not here: it is in its u
 
 | Field | Normalized? | Example |
 |-------|-------------|---------|
-| `vault_id` / folder name | Yes | `my-encrypted-notes` |
+| `vault_id` / folder name | Yes (§3.2.1) | `my-encrypted-notes` |
 | `display_name` (UI, main `.7z` stem) | No — user input | `My Encrypted Notes` |
 | `upriv-unlocked/{display_name}/` while open | No | `upriv-unlocked/My Encrypted Notes/` |
 | `upriv-backups/<id>/rotating/<stamp>-<id>.zip` | Yes | Stored zip of `store/` in `<id>/` (a Save: `saves/` beside `rotating/`) |
 
 #### 3.2.1 `display_name` validation and export/import
 
-**Forbidden in `display_name`** (and therefore in export file names such as `{display_name}-upriv.zip`): `\ / : * ? " < > |`, ASCII controls, empty/whitespace-only, trailing space or `.`, reserved Windows stems (`CON`, `PRN`, …), length > 64, the same limit as the vault id. Accents and internal spaces are allowed. A group name has the same limit.
+**Forbidden in `display_name`** (and therefore in export file names such as `{display_name}-upriv.zip`): `\ / : * ? " < > |`, ASCII controls, empty/whitespace-only, trailing space or `.`, reserved Windows stems (`CON`, `PRN`, …), length > 64 characters, counted once the name is composed (NFC), as it is stored. Any other character of any alphabet is allowed, and so are internal spaces. A group name has the same rules and limit. A vault's name also has a folder form, so `upriv-backups` and `upriv-unlocked`, whose folders are Upriv's own, and a name whose folder form is a Windows device name (`Cón`) are refused, in the wizard, in vault settings, and in core.
 
-**`vault_id`:** the slug of `display_name` (§3.2 table): lowercase, runs of other characters become one `-`, accents dropped. At most 64 characters, the same limit as the display name. Two display names that slug to the same id are the same name: the create wizard and a rename refuse the second. A Windows device name takes the suffix `-2`, `-3`, …, and so does an id that names an entry of `upriv-backups/` beside `.upriv`, so a new or renamed vault never lands on backups it does not own.
+**`vault_id`: the folder form of `display_name`.** The id is the name of the vault's folder on every system, so it keeps every character it can, and one changes only where some system would hide it, refuse it, or take two of them for one. Core makes it (`paths/vault_id.rs`, `vault_id_of`), and the screen works it out only to answer while the person types (`vaultIdOf`). Both run `vault-id-cases.json`, which also holds their tables of emoji and invisible characters.
+
+| In the name | In the id |
+|-------------|-----------|
+| A capital letter of any alphabet | Its lowercase |
+| A letter from A to Z with an accent | The letter |
+| A space, or a run of them | `-` |
+| A dot at the start | `-` |
+| An emoji, however many characters it is made of | One `_` |
+| A character nobody sees | Nothing |
+| Anything else (`写`, `ф`, `#`, `&`) | Itself, composed (NFC) |
+
+So `Férias 2026` is `ferias-2026`, `C#` is `c#`, `写真 2026` is `写真-2026`, and `📷 Fotos` is `_-fotos`. An id is never longer than its name, and the id of an id is that id. `vault_id_is_valid` takes a text only when it is an id a name can make: the RPCs, and the reads of folders and records, refuse any other.
+
+**One name for each folder.** Two names with the same folder form are the same name, so the second is refused on create, rename, and import, on the screen and in core. Upriv never adds a number to make one fit. Two ids are the same when their keys are (`vault_id_key`, `sameVaultId`), which also joins what Windows or a Mac takes for one folder (`straße` and `strasse`, `ガ` written in two ways), on every system, since a data folder moves between them.
+
+**File names.** An export, a named backup, and Export data folder write each emoji of the name as `_` and leave out the characters nobody sees (`text_for_file_name`, `textForFileName`): `❤️ Amor` exports as `_ Amor-upriv.zip`. The name fields of a backup and of Export data folder show it as it is typed. The name in the settings an export carries keeps its emoji, so an import gives it back.
 
 **Export** (save outside vault): `{display_name}-upriv.zip` (zip of encrypted `store/`), `{display_name}-plain-text.zip`, or `{display_name}-sevenzip.7z`, written into the folder chosen in that export option; characters a system refuses become `_` in the file name (`vault_folder_name`); a file already using the name is never replaced: the export takes the next free number after an underscore (`{display_name}-upriv_2.zip`), after what the file holds, so a display name that ends in a number or holds an underscore stays clear (`Notes_2-upriv_2.zip`); **do not** change source vault `display_name`. Each export holds a **package** (`vault/package.rs`): an outer folder named like the archive file (`My notes-upriv/`), holding a vault folder named after the vault's id (`my-notes/…`).
 
@@ -955,7 +971,7 @@ Settings modal edits `vault_settings.toml` but **does not mirror every key** —
 
 | TOML section | Shown in UI | Hidden in UI (defaults / system) |
 |--------------|-------------|----------------------------------|
-| `[vault]` | `display_name`, `order`, `hidden` | `id` (folder slug; derived/normalized on rename migration). Layout dirs `store/` and `upriv-backups/<id>/` are not TOML keys. |
+| `[vault]` | `display_name`, `order`, `hidden` | `id` (the folder form of the name; a rename changes it). Layout dirs `store/` and `upriv-backups/<id>/` are not TOML keys. |
 | `[storage]` | — (the **Storage** area, §3.2.3c) | The copy of the sealed value; a save keeps the one on disk |
 | `[auto_close]` | **General / Auto-close:** close after idle time inside Upriv | — |
 | `[clipboard]` | **General / Clipboard:** clear copied vault content after `clear_minutes` (1–1440, default 2) + platform limitations note | — |
@@ -1071,7 +1087,7 @@ Only corrected files are saved. After staging the new file, Upriv checks the ori
 | `[vault] order`, `[vault] hidden` | Immediate (UI / list) | Immediate |
 | `[security] password_changed_at` | Set when change-password succeeds (**vault closed**) | **Blocked** — close vault first (`vault_closed`) |
 | `[storage]` | Only through the Storage change (§3.2.3c), which seals the value first; a hand edit makes the copy differ, and the next open resets both to the default | **Blocked** — close vault first (`vault_closed`) |
-| `[vault] display_name` | Only via **`vault_rename`** (updates the label; folder/`id` migration when the slug changes) | **Block** — close vault first |
+| `[vault] display_name` | Only via **`vault_rename`** (updates the label; folder and `id` change when the folder form does) | **Block** — close vault first |
 | `[vault] id` | Only via **`vault_rename`** (folder + `vault_settings.toml` + records in `state.json` + groups/`last_opened` remap) | **Block** — close vault first |
 | `format_version` (every settings file) | Fixed layout; not user-editable | Same |
 
@@ -1088,10 +1104,11 @@ Only corrected files are saved. After staging the new file, Upriv checks the ori
 
 | Rule | Validation |
 |------|------------|
-| Unique display name | A name that slugs to another vault's id is refused on create and on rename |
-| Unique `id` | The id is that slug, at most 64 characters. A Windows device name, or an id that names an entry of `upriv-backups/` (`takenIds` of `vault_list`), takes `-2`, `-3`, … (`displayNameToVaultId`). Core refuses an existing `vaults/<id>/`, or an entry of `upriv-backups/` with that name, on create (`vault_already_exists`) |
+| The id is the name's | `[vault] id` is the folder form of `display_name` (§3.2.1). Core refuses a create whose id is not its name's, and a name edited by hand to one that makes another folder reads as the id |
+| One name for each folder | A name is taken while a vault's folder, or a folder of `upriv-backups/` with something in it that is not Upriv's own, has its folder form. Core refuses it on create, import, and rename (`vault_name_taken`, with `id`, `reason` of `vault` or `backups_folder`, and the `vault`), before it makes or moves anything. The names no row shows come in `takenNames` of `vault_list`, so the fields say why as the person types (`vaultNameMessage`), and a suggested name takes the first free ` 2`, ` 3`, … |
+| The drive keeps the letters | On Linux, a FAT drive mounted without UTF-8 gives names back with other letters. A name whose id has any beyond ASCII is refused there (`vault_name_not_on_drive`), and `vault_list` answers `lettersLost` when such a drive hides a vault that is on it, which the list says in a line |
 | Folder = `id` | `vaults/foo/vault_settings.toml` holds `[vault] id = "foo"`. A missing or empty id reads as the folder's; one that differs fails the load, and the folder recovery (§3.2) gives the folder its id or leaves a copy out |
-| Charset | `[a-z0-9-]`, 1–64 characters, no leading or trailing `-`, not a Windows device name (`slug_id_is_valid`) |
+| Valid `id` | `vault_id_is_valid`: 1–64 characters, already in the folder form, not a Windows device name, and no name of Upriv's own folders. A group's id is an internal slug (`[a-z0-9-]`) that names no folder and takes `-2`, `-3`, … |
 
 **Files per vault:**
 
@@ -1743,7 +1760,7 @@ No separate Welcome screen in v1; on first run the Gate asks for the data folder
 
 - Form generated from the `vaults/<id>/vault_settings.toml` schema (collapsible sections).
 - **`[vault]` section** includes **`order`** (integer) — same semantics as list sort; user may set position manually when not using drag-and-drop.
-- **Save (General):** if `display_name` changed vs baseline → **`vault_rename`** first (folder/`[vault].id` migration when the slug changes; the vault's entry in `state.json`, with its recovery and its records of readable files, its group, and `last_opened` take the new id). A name that slugs to another vault's id is refused and the folder stays. List/modal identity updates immediately after a successful rename, even if a later `vault_settings_save` of other settings fails. Other changed fields → **`vault_settings_save`** against the **effective** id.
+- **Save (General):** if `display_name` changed vs baseline → **`vault_rename`** first (the folder and `[vault].id` change when the folder form of the name does; the vault's entry in `state.json`, with its recovery and its records of readable files, its group, and `last_opened` take the new id). A name another vault or a folder of `upriv-backups/` holds is refused and the folder stays. List/modal identity updates immediately after a successful rename, even if a later `vault_settings_save` of other settings fails. Other changed fields → **`vault_settings_save`** against the **effective** id.
 - **Unlocked folder** and **Backups** sections edit the vault's lists for this device (`FolderList`; other devices below, collapsed, once one has a group). The unlocked folder group is quiet-gated (`vault_quiet`); the encrypted switch shows only for an encrypted vault, unavailable on a phone. A save sends the lists' change (`vaultListChanges`), never whole lists.
 - **No delete here.** The row's Settings menu shows **General**; under More options it keeps the other settings screens (Password, Unlock effort, Storage, Group), then **Delete vault** (`vaultSettingsMenuEntries`), which opens its own window (`VaultDeleteModal`), never a screen of vault settings. Delete vault shows only while a delete can start (`action.delete`: the vault closed or in recovery); an open vault's menu has **Reset workspace** in its place, beside Group. While a delete runs or did not finish, that entry is the menu's only one, so the window can reopen.
 

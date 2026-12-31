@@ -1,7 +1,7 @@
 //! The drives this computer has mounted, for looking for a folder whose
 //! drive took another letter or mount point.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One mounted drive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,12 +38,64 @@ pub(crate) fn mounted_volumes() -> Vec<MountedVolume> {
 pub(crate) struct LinuxMount {
     pub point: PathBuf,
     pub fstype: String,
+    /// What the file system was mounted with, by commas.
+    options: String,
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxMount {
+    /// A FAT drive mounted with no UTF-8 gives a name back in another letter
+    /// set, or with `?` for a letter that set lacks.
+    fn loses_letters(&self) -> bool {
+        matches!(self.fstype.as_str(), "vfat" | "msdos")
+            && !self
+                .options
+                .split(',')
+                .any(|option| matches!(option, "utf8" | "utf8=1" | "iocharset=utf8"))
+    }
+}
+
+/// Whether the drive `path` is on was mounted without the letters outside
+/// ASCII: a folder made there with one comes back under another name.
+pub(crate) fn loses_letters(path: &Path) -> bool {
+    #[cfg(test)]
+    if tests::LOSES_LETTERS
+        .with_borrow(|drive| drive.as_deref().is_some_and(|at| path.starts_with(at)))
+    {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_mount(path).is_some_and(|mount| mount.loses_letters())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// The mount `path` is on: the longest mount point that holds it. A later
+/// line for the same point wins, as the kernel stacks it on top.
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_mount(path: &Path) -> Option<LinuxMount> {
+    let target = std::fs::canonicalize(path).ok()?;
+    let mut best: Option<LinuxMount> = None;
+    for mount in linux_mounts() {
+        let longer = best
+            .as_ref()
+            .is_none_or(|best| mount.point.as_os_str().len() >= best.point.as_os_str().len());
+        if longer && target.starts_with(&mount.point) {
+            best = Some(mount);
+        }
+    }
+    best
 }
 
 /// The mounts of this process, in the kernel's order: a later one on the
 /// same point is stacked on top.
 #[cfg(target_os = "linux")]
-pub(crate) fn linux_mounts() -> Vec<LinuxMount> {
+fn linux_mounts() -> Vec<LinuxMount> {
     std::fs::read_to_string("/proc/self/mountinfo")
         .map(|text| parse_mountinfo(&text))
         .unwrap_or_default()
@@ -54,9 +106,11 @@ fn parse_mountinfo(text: &str) -> Vec<LinuxMount> {
     text.lines()
         .filter_map(|line| {
             let (head, tail) = line.split_once(" - ")?;
+            let mut tail = tail.split(' ');
             Some(LinuxMount {
                 point: PathBuf::from(unescape_mount_field(head.split(' ').nth(4)?)),
-                fstype: tail.split(' ').next()?.to_string(),
+                fstype: tail.next()?.to_string(),
+                options: tail.nth(1).unwrap_or_default().to_string(),
             })
         })
         .collect()
@@ -174,8 +228,46 @@ fn windows_volumes() -> Vec<MountedVolume> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static LOSES_LETTERS: std::cell::RefCell<Option<PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Treat `drive` as mounted without the letters outside ASCII while `run`
+    /// runs on this thread.
+    pub(crate) fn on_a_drive_that_loses_letters<T>(drive: &Path, run: impl FnOnce() -> T) -> T {
+        LOSES_LETTERS.set(Some(drive.to_path_buf()));
+        let result = run();
+        LOSES_LETTERS.set(None);
+        result
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fat_drive_keeps_every_letter_only_with_utf8() {
+        let lost = |mount: &str| parse_mountinfo(mount)[0].loses_letters();
+        let fat = |options: &str| {
+            lost(&format!(
+                "28 25 8:1 / /mnt/usb rw,relatime shared:9 - vfat /dev/sdb1 {options}"
+            ))
+        };
+        assert!(fat(
+            "rw,fmask=0022,codepage=437,iocharset=iso8859-1,shortname=mixed"
+        ));
+        assert!(fat("rw,codepage=437,iocharset=ascii,shortname=mixed"));
+        assert!(!fat(
+            "rw,iocharset=ascii,shortname=mixed,utf8,flush,errors=remount-ro"
+        ));
+        assert!(!fat("rw,codepage=437,iocharset=utf8,shortname=mixed"));
+        for other in ["ext4", "exfat", "ntfs3", "fuseblk"] {
+            assert!(!lost(&format!(
+                "28 25 8:1 / /mnt rw - {other} /dev/sdb1 rw"
+            )));
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

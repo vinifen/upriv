@@ -40,7 +40,8 @@ mod test_support;
 
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{
-    DataFolderDeleteRefusal, ImportBlockReason, ImportBlockedItem, Result, UprivError,
+    DataFolderDeleteRefusal, ImportBlockReason, ImportBlockedItem, NameHolder, Result, TakenName,
+    UprivError,
 };
 pub use settings::{
     create_vault_group_with_sort, current_password_settings, delete_vault_group, known_vault_ids,
@@ -63,8 +64,8 @@ pub use password::{
 };
 pub use paths::{
     app_home_dir, chosen_data_folder, data_folder_lost, default_data_folder_anchor,
-    detect_app_distribution, discover_data_folder_upward, display_name_to_vault_id,
-    distribution_str, env_default_data_folder_anchor, explicit_data_folder, init_app_distribution,
+    detect_app_distribution, discover_data_folder_upward, distribution_str,
+    env_default_data_folder_anchor, explicit_data_folder, init_app_distribution,
     initialize_data_folder, initialize_data_folder_with, inspect_data_folder_at,
     is_data_folder_marker, open_or_initialize_data_folder, resolve_data_folder,
     setup_default_data_folder_anchor, suggested_data_folder, validate_data_folder, AppDistribution,
@@ -105,26 +106,27 @@ pub use vault::{
     probe_import_zip, probe_logical_seven_zip_path, rebuild_vault, remove_plain_leftover,
     rename_backup, rename_vault, returned_data_folder, save_backup, save_backup_now,
     search_data_folder, set_plain_observer, seven_zip_export_available, sweep_unfinished,
-    unlocked_destination, unlocked_folder_info, update_blobs, vault_disk_usage, vault_key_status,
-    vault_list_item, vault_quarantined_files, wait_for_partials, wait_for_previous_app,
-    waits_for_data_folder, ArchiveAnswers, AttachAnswer, AttachDecision, BackupDeleteOutcome,
-    BackupDeletingEntry, BackupDestination, BackupEntry, BackupListing, BackupNameRoom,
-    BackupPreview, BackupScope, BackupSection, BackupSkip, BlobsUpdate, BlockedItems,
-    CarriedSettings, CarriedVaultSettings, Checks, ChosenItem, CloseState, CloseVaultOutcome,
-    DataFolderApplied, DataFolderApply, DataFolderDeleteOutcome, DataFolderDeleteProbe,
-    DataFolderDetails, DataFolderExport, DataFolderExportInclude, DataFolderReturned,
-    DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode, ExportInclude, ExportedFile,
-    FolderDetails, FolderStatus, FsDeleted, FsMoved, ImportEnd, ImportExtras, ImportNote,
-    ImportProbe, ImportProbeKind, ImportUnreadable, ImportedInto, ImportedStore, ImportedVault,
-    KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups, PasswordChangeFinishResult,
-    PasswordChangeResult, PlainCloseSummary, PlainFolderClass, PlainHeldFiles, PlainKeptReason,
-    PlainKeptWarning, PlainLeftover, PlainObserver, PlainRecordState, PlainRecordTarget,
-    PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe, PreviewFit,
-    PreviewKind, SavedBackup, SectionDevice, SectionKind, Sizes, StatusList, StorageChangeResult,
-    StorageReset, StoreExportInclude, UnclaimedFile, UnclaimedItem, UnlockedDestination,
-    UnlockedFolderConfirm, UnlockedFolderInfo, VaultDeleteOutcome, VaultDiskUsage, VaultListItem,
-    VaultOpened, VaultPersistence, VaultRebuild, VaultRenameResult, VaultWelcome,
-    BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH,
+    taken_names, unlocked_destination, unlocked_folder_info, update_blobs, vault_disk_usage,
+    vault_key_status, vault_list_item, vault_quarantined_files, vaults_lost_to_letters,
+    wait_for_partials, wait_for_previous_app, waits_for_data_folder, ArchiveAnswers, AttachAnswer,
+    AttachDecision, BackupDeleteOutcome, BackupDeletingEntry, BackupDestination, BackupEntry,
+    BackupListing, BackupNameRoom, BackupPreview, BackupScope, BackupSection, BackupSkip,
+    BlobsUpdate, BlockedItems, CarriedSettings, CarriedVaultSettings, Checks, ChosenItem,
+    CloseState, CloseVaultOutcome, DataFolderApplied, DataFolderApply, DataFolderDeleteOutcome,
+    DataFolderDeleteProbe, DataFolderDetails, DataFolderExport, DataFolderExportInclude,
+    DataFolderReturned, DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode,
+    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, ImportEnd,
+    ImportExtras, ImportNote, ImportProbe, ImportProbeKind, ImportUnreadable, ImportedInto,
+    ImportedStore, ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups,
+    PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary, PlainFolderClass,
+    PlainHeldFiles, PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver,
+    PlainRecordState, PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport,
+    PlainTotals, PlainUnsend, PlainWipe, PreviewFit, PreviewKind, SavedBackup, SectionDevice,
+    SectionKind, Sizes, StatusList, StorageChangeResult, StorageReset, StoreExportInclude,
+    UnclaimedFile, UnclaimedItem, UnlockedDestination, UnlockedFolderConfirm, UnlockedFolderInfo,
+    VaultDeleteOutcome, VaultDiskUsage, VaultListItem, VaultOpened, VaultPersistence, VaultRebuild,
+    VaultRenameResult, VaultWelcome, BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES,
+    WELCOME_README_LOGICAL_PATH,
 };
 
 /// Application version (from repo-root `VERSION`, set in build.rs).

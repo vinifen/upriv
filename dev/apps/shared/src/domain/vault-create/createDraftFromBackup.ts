@@ -1,5 +1,5 @@
 import type { VaultBackupEntry } from "../backups";
-import { backupVaultDisplayName, uniqueDisplayName } from "../vault/displayName";
+import { backupVaultName, freeVaultName, type TakenVaultName } from "../vault/vaultName";
 import { createEmptyCreateVaultDraft } from "./defaults";
 import type { CreateVaultDraft } from "./types";
 
@@ -29,14 +29,14 @@ export function createDraftFromBackup(
   sourceVaultId: string,
   sourceDisplayName: string,
   existingOrders: readonly number[],
-  existingDisplayNames: readonly string[] = [],
+  takenNames: readonly TakenVaultName[] = [],
   sourceGroupId?: string | null,
 ): CreateVaultDraft {
   const draft = createEmptyCreateVaultDraft(existingOrders);
   const customName = backup.name?.trim() ?? "";
   const displayName = customName
-    ? uniqueDisplayName(customName, existingDisplayNames)
-    : backupVaultDisplayName(sourceDisplayName, existingDisplayNames);
+    ? freeVaultName(customName, takenNames)
+    : backupVaultName(sourceDisplayName, takenNames);
   const groupId = sourceGroupId?.trim() ?? "";
 
   return {

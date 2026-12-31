@@ -123,9 +123,9 @@ describe("Delete vault window", () => {
   it("waits until the vault ID is typed, then puts the delete in the queue", () => {
     const { onDelete } = show(CLOSED);
     expect(deleteButton().disabled).toBe(true);
-    fireEvent.change(confirmField(), { target: { value: "Notes" } });
+    fireEvent.change(confirmField(), { target: { value: "note" } });
     expect(deleteButton().disabled).toBe(true);
-    fireEvent.change(confirmField(), { target: { value: " notes " } });
+    fireEvent.change(confirmField(), { target: { value: " Notes " } });
     expect(deleteButton().disabled).toBe(false);
     fireEvent.click(deleteButton());
     expect(onDelete).toHaveBeenCalledWith("notes", { mode: "keys", outsideBackups: false });

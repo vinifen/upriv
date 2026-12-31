@@ -27,11 +27,12 @@ use upriv_core::{
     hurry_close, known_vault_ids, list_vaults, load_app_settings, load_vault_groups,
     load_vault_settings, open_import_session, rebuild_vault, rename_vault,
     reorder_vault_group_vaults, reorder_vault_groups, resolve_data_folder,
-    save_app_settings_session, suggested_data_folder, update_blobs, update_vault_group,
-    vault_disk_usage, vault_key_status, vault_list_item, vault_quarantined_files, AppSettings,
-    CloseState, DataFolderContent, ImportEnd, InitialAppSettings, KdfCost, ResolveDataFolder,
-    ResolveDataFolderOptions, UpdateVaultGroupParams, VaultGroup, VaultListItem, VaultPlainFiles,
-    VaultSettings, VaultStorage, VaultStorageMode, VaultWelcome,
+    save_app_settings_session, suggested_data_folder, taken_names, update_blobs,
+    update_vault_group, vault_disk_usage, vault_key_status, vault_list_item,
+    vault_quarantined_files, vaults_lost_to_letters, AppSettings, CloseState, DataFolderContent,
+    ImportEnd, InitialAppSettings, KdfCost, NameHolder, ResolveDataFolder,
+    ResolveDataFolderOptions, TakenName, UpdateVaultGroupParams, VaultGroup, VaultListItem,
+    VaultPlainFiles, VaultSettings, VaultStorage, VaultStorageMode, VaultWelcome,
 };
 
 mod data_folder_ops;
@@ -957,36 +958,47 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
     })
 }
 
-/// The vaults of the data folder in use, with `takenIds`: the names of the
-/// entries of `upriv-backups/` beside `.upriv` that are vault ids no listed
-/// vault holds, which a new vault's id skips.
+/// The vaults of the data folder in use, with `takenNames`: the names no new
+/// vault takes beyond those of the vaults listed, and what holds each.
+/// `lettersLost`: a vault of it cannot be listed, because its drive was
+/// mounted without the letters of its name.
 fn vault_list() -> RpcResponse {
     let root = match optional_data_folder() {
         Ok(Some(root)) => root,
         Ok(None) => {
             return ok(json!({
                 "vaults": [],
-                "takenIds": [],
+                "takenNames": [],
+                "lettersLost": false,
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
             }));
         }
         Err(response) => return response,
     };
-    match list_vaults(&root) {
-        Ok(items) => {
-            let taken: Vec<String> = upriv_core::settings::backups_folder_ids(&root)
-                .into_iter()
-                .filter(|id| !items.iter().any(|item| &item.id == id))
-                .collect();
-            ok(json!({
-                "vaults": items.iter().map(vault_list_item_json).collect::<Vec<_>>(),
-                "takenIds": taken,
-                "fileNotices": file_notices(),
-                "tooNew": too_new(Some(root.root())),
-            }))
-        }
+    let listed = list_vaults(&root).and_then(|items| {
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        let taken = taken_names(&root, &ids)?;
+        Ok((items, taken))
+    });
+    match listed {
+        Ok((items, taken)) => ok(json!({
+            "vaults": items.iter().map(vault_list_item_json).collect::<Vec<_>>(),
+            "takenNames": taken.iter().map(taken_name_json).collect::<Vec<_>>(),
+            "lettersLost": vaults_lost_to_letters(&root),
+            "fileNotices": file_notices(),
+            "tooNew": too_new(Some(root.root())),
+        })),
         Err(error) => map_core_err(error),
+    }
+}
+
+fn taken_name_json(taken: &TakenName) -> Value {
+    match &taken.by {
+        NameHolder::Vault { name } => {
+            json!({ "id": taken.id, "reason": "vault", "vault": name })
+        }
+        NameHolder::BackupsFolder => json!({ "id": taken.id, "reason": "backups_folder" }),
     }
 }
 
@@ -1052,9 +1064,7 @@ fn vault_create(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    // Same trim `create_vault` persists — padded request ids still resolve via
-    // `vault_dir`, but the returned row must be looked up with that folder id.
-    let id = parsed.settings.vault.id.trim().to_string();
+    let id = parsed.settings.vault.id.clone();
     match create_vault_as_job(
         &root,
         parsed.settings,
@@ -1790,6 +1800,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultAlreadyExists(p) => {
             ("vault_already_exists", Some(p.as_path()))
         }
+        upriv_core::UprivError::VaultNameTaken(_) => ("vault_name_taken", None),
+        upriv_core::UprivError::VaultNameNotOnDrive => ("vault_name_not_on_drive", None),
         upriv_core::UprivError::WrongPassword => ("wrong_password", None),
         upriv_core::UprivError::VaultAlreadyOpen(_) => ("vault_already_open", None),
         upriv_core::UprivError::VaultNotOpen(_) => ("vault_not_open", None),
@@ -1951,6 +1963,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultFileUnreadable { problem, .. } => {
             Some(json!({ "problem": problem.as_str() }))
         }
+        upriv_core::UprivError::VaultNameTaken(taken) => Some(taken_name_json(taken)),
         upriv_core::UprivError::PasswordChangeFileUnread { path } => Some(json!({ "path": path })),
         upriv_core::UprivError::PlainDestinationInvalid { reason, .. } => {
             let path = path.map(path_text).unwrap_or_default();
@@ -2226,6 +2239,29 @@ mod error_mapping_tests {
                 ],
             })
         );
+    }
+
+    /// A refused name says what holds it, as an entry of `takenNames` does.
+    #[test]
+    fn a_taken_name_says_what_holds_it_in_details() {
+        for (by, details) in [
+            (
+                upriv_core::NameHolder::Vault {
+                    name: "Fotos".into(),
+                },
+                json!({ "id": "fotos", "reason": "vault", "vault": "Fotos" }),
+            ),
+            (
+                upriv_core::NameHolder::BackupsFolder,
+                json!({ "id": "fotos", "reason": "backups_folder" }),
+            ),
+        ] {
+            let id = "fotos".to_string();
+            let refused = upriv_core::UprivError::VaultNameTaken(upriv_core::TakenName { id, by });
+            let error = super::map_core_err_response(refused, false).error.unwrap();
+            assert_eq!(error.code, "vault_name_taken");
+            assert_eq!(error.details, Some(details));
+        }
     }
 
     #[test]

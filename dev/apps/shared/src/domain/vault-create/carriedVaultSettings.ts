@@ -1,6 +1,6 @@
 import { parseDeleteMode } from "../delete-mode";
 import { ENCRYPTED_FOLDER_SWITCHES, type EncryptedFolderSwitch } from "../folder-lists";
-import { uniqueDisplayName } from "../vault/displayName";
+import { freeVaultName, type TakenVaultName } from "../vault/vaultName";
 import {
   AUTO_CLOSE_WHEN_BUSY,
   kdfChoiceFromCost,
@@ -47,13 +47,13 @@ export function applyImportVaultName(
   draft: CreateVaultDraft,
   vaultName: string,
   snapshot: CarriedSettingsSnapshot,
-  existingDisplayNames: readonly string[],
+  takenNames: readonly TakenVaultName[],
 ): CreateVaultDraft {
   if (draft.importKind === "backup") return draft;
   const displayName = unchanged(
     draft.displayName,
     snapshot.displayName,
-    uniqueDisplayName(vaultName, existingDisplayNames),
+    freeVaultName(vaultName, takenNames),
   );
   return displayName === draft.displayName ? draft : { ...draft, displayName };
 }

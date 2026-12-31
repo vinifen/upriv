@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 use super::backup_dirs::{remove_empty_backup_folders, remove_empty_zips_dirs};
 use super::chain::ChoiceName;
@@ -183,18 +184,18 @@ pub(crate) fn is_backup_folder(dir: &Path) -> bool {
     let Some(last) = dir.file_name().and_then(|last| last.to_str()) else {
         return false;
     };
-    let last = if cfg!(any(windows, target_os = "macos", target_os = "ios")) {
-        last.to_ascii_lowercase()
+    let last: String = if cfg!(any(windows, target_os = "macos", target_os = "ios")) {
+        last.to_lowercase().nfc().collect()
     } else {
-        last.to_string()
+        last.nfc().collect()
     };
     let own = last
         .strip_prefix("upriv-")
         .and_then(|rest| rest.strip_suffix("-backups"));
-    if own.is_some_and(crate::paths::slug_id_is_valid) {
+    if own.is_some_and(crate::paths::vault_id_is_valid) {
         return true;
     }
-    crate::paths::slug_id_is_valid(&last)
+    crate::paths::vault_id_is_valid(&last)
         && dir
             .parent()
             .is_some_and(|parent| super::names_folder(parent, BACKUPS_FOLDER_NAME))

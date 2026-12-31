@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { dataFolderZipDefaultName } from "@upriv/shared";
+import { dataFolderZipDefaultName, textForFileName } from "@upriv/shared";
 import { useExportFolder } from "@/hooks/useExportFolder";
 import { useTranslation } from "@/i18n";
 import type { DataFolderExportDestination } from "../dataFolderExportTypes";
@@ -13,13 +13,15 @@ import type { DataFolderExportDestination } from "../dataFolderExportTypes";
 export function useDataFolderExportDestination(): DataFolderExportDestination {
   const { t } = useTranslation();
   const folder = useExportFolder(t("modal.data_folder_export.picker_title"));
-  const [zipName, setZipName] = useState(() => dataFolderZipDefaultName(new Date()));
+  const [zipName, setZipNameText] = useState(() => dataFolderZipDefaultName(new Date()));
   const [includeBackups, setIncludeBackups] =
     useState<DataFolderExportDestination["includeBackups"]>("none");
   const [includeLogs, setIncludeLogs] = useState(false);
 
+  /** Emoji show as the `_` the file name holds for them. */
+  const setZipName = useCallback((name: string) => setZipNameText(textForFileName(name)), []);
   const resetZipName = useCallback(() => {
-    setZipName(dataFolderZipDefaultName(new Date()));
+    setZipNameText(dataFolderZipDefaultName(new Date()));
     setIncludeBackups("none");
   }, []);
 

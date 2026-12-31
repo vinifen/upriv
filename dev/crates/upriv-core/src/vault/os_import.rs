@@ -1854,6 +1854,7 @@ mode = "encrypted"
         let import = |id: &str| {
             let mut settings = settings();
             settings.vault.id = id.into();
+            settings.vault.display_name = id.into();
             import_logical_os_path(
                 &root,
                 settings,

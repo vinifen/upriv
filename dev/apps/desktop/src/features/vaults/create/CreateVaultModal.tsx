@@ -14,6 +14,7 @@ import {
   type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
+  type TakenVaultName,
   type VaultGroup,
 } from "@upriv/shared";
 import {
@@ -27,9 +28,9 @@ import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps
 
 interface CreateVaultModalProps {
   open: boolean;
-  existingVaultIds: readonly string[];
+  /** The names no new vault takes. */
+  takenNames: readonly TakenVaultName[];
   existingOrders: readonly number[];
-  existingDisplayNames?: readonly string[];
   groups?: readonly VaultGroup[];
   /** The groups did not load: the group fields stay off. */
   groupsUnavailable?: boolean;
@@ -41,9 +42,8 @@ interface CreateVaultModalProps {
 
 export function CreateVaultModal({
   open,
-  existingVaultIds,
+  takenNames,
   existingOrders,
-  existingDisplayNames = [],
   groups = NO_VAULT_GROUPS,
   groupsUnavailable = false,
   initialDraft = null,
@@ -80,9 +80,8 @@ export function CreateVaultModal({
 
   const wizard = useCreateVaultWizard({
     open,
-    existingVaultIds,
+    takenNames,
     existingOrders,
-    existingDisplayNames,
     groups,
     lists,
     initialDraft,
@@ -241,6 +240,7 @@ export function CreateVaultModal({
         >
           {renderCreateVaultStep(currentStep, {
             draft,
+            takenNames,
             problems,
             errors: inlineErrors,
             refusedCreates,

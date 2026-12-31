@@ -17,6 +17,7 @@ import {
   vaultExportToast,
   windowShowsFailure,
   vaultRecoveryCase,
+  vaultNameTakenMessage,
   vaultRowJobWork,
   type VaultRowWork,
   createdVaultText,
@@ -416,51 +417,65 @@ export function useVaultLifecycleActions({
 
   const plainLeftoverRemoveJob = plainLeftoverRemove.job;
   const rowWork = useMemo(() => {
-    const work: Record<string, VaultRowWork> = {};
+    const work = new Map<string, VaultRowWork>();
     // Waiting here, not sent yet: Stop drops it from the queue. A close has no Stop.
     for (const waiting of pipeline.queued) {
       if (waiting.kind === "close") continue;
-      work[waiting.vaultId] = { startedAt: null, timed: false, stop: "ready", stoppingSince: null };
+      work.set(waiting.vaultId, {
+        startedAt: null,
+        timed: false,
+        stop: "ready",
+        stoppingSince: null,
+      });
     }
     const run = pipeline.runWork;
     const runKind = pipeline.run?.kind;
     if (run && runKind === "close") {
       const backup = pipeline.closeBackup;
-      work[run.vaultId] = backup
-        ? vaultRowJobWork({
-            startedAt: backup.startedAt,
-            stoppable: backup.progress?.stoppable ?? true,
-            stoppingSince:
-              backupStop?.id === run.vaultId
-                ? backupStop.at
-                : (closeNowAskedAt.get(run.vaultId) ?? null),
-          })
-        : {
-            startedAt: run.startedAt,
-            timed: true,
-            stop: null,
-            stoppingSince: null,
-          };
+      work.set(
+        run.vaultId,
+        backup
+          ? vaultRowJobWork({
+              startedAt: backup.startedAt,
+              stoppable: backup.progress?.stoppable ?? true,
+              stoppingSince:
+                backupStop?.id === run.vaultId
+                  ? backupStop.at
+                  : (closeNowAskedAt.get(run.vaultId) ?? null),
+            })
+          : {
+              startedAt: run.startedAt,
+              timed: true,
+              stop: null,
+              stoppingSince: null,
+            },
+      );
     } else if (run) {
       // An encrypted unlock is short by nature; filling a plain-text folder is not.
       const mode = vaults.find((vault) => vault.id === run.vaultId)?.storageMode;
       const timed = runKind !== "open" || (mode !== undefined && storageModeIsPlaintext(mode));
-      work[run.vaultId] = vaultRowJobWork({ ...run, timed });
+      work.set(run.vaultId, vaultRowJobWork({ ...run, timed }));
     }
     const exportJob = vaultExport.job;
     if (exportJob) {
-      work[exportJob.vaultId] = vaultRowJobWork({
-        startedAt: exportJob.startedAt,
-        stoppable: exportJob.progress?.stoppable ?? true,
-        stoppingSince: exportJob.stoppingSince,
-      });
+      work.set(
+        exportJob.vaultId,
+        vaultRowJobWork({
+          startedAt: exportJob.startedAt,
+          stoppable: exportJob.progress?.stoppable ?? true,
+          stoppingSince: exportJob.stoppingSince,
+        }),
+      );
     }
     if (plainLeftoverRemoveJob) {
-      work[plainLeftoverRemoveJob.vaultId] = vaultRowJobWork({
-        startedAt: plainLeftoverRemoveJob.startedAt,
-        stoppable: plainLeftoverRemoveJob.progress?.stoppable ?? true,
-        stoppingSince: plainLeftoverRemoveJob.stoppingSince,
-      });
+      work.set(
+        plainLeftoverRemoveJob.vaultId,
+        vaultRowJobWork({
+          startedAt: plainLeftoverRemoveJob.startedAt,
+          stoppable: plainLeftoverRemoveJob.progress?.stoppable ?? true,
+          stoppingSince: plainLeftoverRemoveJob.stoppingSince,
+        }),
+      );
     }
     return work;
   }, [
@@ -1011,9 +1026,11 @@ export function useVaultLifecycleActions({
         onError: (errorI18nKey, error) => {
           dismissToast();
           if (hooks.asks(error)) return;
+          const taken = vaultNameTakenMessage(error, vaultName(vaultId));
           hooks.onRemoved();
           showToast(
-            importSpaceShortText(error, t) ??
+            (taken && t(taken.key, taken.params)) ??
+              importSpaceShortText(error, t) ??
               insufficientRamText(error, t, { lower: true }) ??
               t(errorI18nKey),
             8000,
@@ -1026,7 +1043,7 @@ export function useVaultLifecycleActions({
         },
       });
     },
-    [dismissToast, notifyCreated, pipeline, showToast, t],
+    [dismissToast, notifyCreated, pipeline, showToast, t, vaultName],
   );
 
   const forgetCloseNow = useCallback((vaultId: string): boolean => {

@@ -96,7 +96,7 @@ describe("deleteQueuePipeline", () => {
       deletingBackupsVaultIds: [],
       overwritingDeleteVaultIds: [],
       deleteNowVaultIds: [],
-      rowWork: {},
+      rowWork: new Map(),
     });
   });
 
@@ -110,14 +110,14 @@ describe("deleteQueuePipeline", () => {
     expect(pipeline.deletingBackupsVaultIds).toEqual(["work"]);
     expect(pipeline.overwritingDeleteVaultIds).toEqual(["notes"]);
     expect(pipeline.deleteNowVaultIds).toEqual([]);
-    expect(pipeline.rowWork.notes).toEqual({
+    expect(pipeline.rowWork.get("notes")).toEqual({
       startedAt: 1_000,
       timed: true,
       stop: null,
       stoppingSince: null,
     });
-    expect(pipeline.rowWork.work).toBeUndefined();
-    expect(pipeline.rowWork.old).toEqual({
+    expect(pipeline.rowWork.get("work")).toBeUndefined();
+    expect(pipeline.rowWork.get("old")).toEqual({
       startedAt: null,
       timed: true,
       stop: "ready",
@@ -129,7 +129,7 @@ describe("deleteQueuePipeline", () => {
     const pipeline = deleteQueuePipeline(running(backups("notes", ["data/rotating/a.zip"])), [
       waiting(backups("notes", ["data/rotating/b.zip"]), "q1"),
     ]);
-    expect(pipeline.rowWork).toEqual({});
+    expect(pipeline.rowWork).toEqual(new Map());
     expect(pipeline.overwritingDeleteVaultIds).toEqual([]);
   });
 

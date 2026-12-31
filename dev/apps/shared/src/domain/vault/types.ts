@@ -150,7 +150,7 @@ export type VaultPipelineListStatus = {
    * The work behind each busy status, by vault id: its clock and what the
    * row's Stop does. A vault with no entry shows its status alone.
    */
-  rowWork?: Readonly<Record<string, VaultRowWork>>;
+  rowWork?: ReadonlyMap<string, VaultRowWork>;
 };
 
 /**

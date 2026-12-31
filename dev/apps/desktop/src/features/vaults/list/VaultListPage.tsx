@@ -27,7 +27,7 @@ import { ResetWorkspaceModal } from "./modals/ResetWorkspaceModal";
 import { VaultDeleteModal } from "./modals/VaultDeleteModal";
 import { VaultList } from "./row/VaultList";
 import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
-import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
+import { VaultListNotices } from "./VaultListNotices";
 import { useVaultListScreen } from "./hooks/useVaultListScreen";
 
 export function VaultListPage() {
@@ -89,7 +89,10 @@ export function VaultListPage() {
           onNewVault={list.onNewVault}
         />
         <VaultListDataFolderNotice />
-        <VaultListTooNewNotices groupsUnavailable={list.groupsUnavailable} />
+        <VaultListNotices
+          groupsUnavailable={list.groupsUnavailable}
+          lettersLost={list.lettersLost}
+        />
         <VaultList
           rows={list.displayRows}
           pipelineListStatus={list.pipelineListStatus}
@@ -226,7 +229,7 @@ export function VaultListPage() {
         onChangeStorage={settings.onChangeStorage}
         onStopStorageChange={settings.onStopStorageChange}
         groups={settings.groups}
-        otherDisplayNames={settings.otherDisplayNames}
+        takenNames={settings.takenNames}
         onCommitGroupAssignment={settings.onCommitGroupAssignment}
       />
       <VaultGroupSettingsModal
@@ -299,9 +302,8 @@ export function VaultListPage() {
       />
       <CreateVaultModal
         open={createVault.open}
-        existingVaultIds={createVault.existingVaultIds}
+        takenNames={createVault.takenNames}
         existingOrders={createVault.existingOrders}
-        existingDisplayNames={createVault.existingDisplayNames}
         groups={createVault.groups}
         groupsUnavailable={createVault.groupsUnavailable}
         initialDraft={createVault.initialDraft}

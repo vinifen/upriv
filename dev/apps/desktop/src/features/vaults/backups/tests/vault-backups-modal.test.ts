@@ -833,9 +833,9 @@ describe("VaultBackupsModal delete", () => {
     });
     expect(confirmation.getByText("notes_1")).not.toBeNull();
     const confirm = confirmation.getByRole<HTMLButtonElement>("button", { name: "action.delete" });
-    fireEvent.change(field, { target: { value: "Notes_1" } });
+    fireEvent.change(field, { target: { value: "notes" } });
     expect(confirm.disabled).toBe(true);
-    fireEvent.change(field, { target: { value: " notes_1 " } });
+    fireEvent.change(field, { target: { value: " Notes_1 " } });
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     expect(onDelete).toHaveBeenCalledWith([PLAIN_KEY], "none", false);

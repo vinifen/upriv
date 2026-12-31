@@ -1,8 +1,9 @@
+import { validateDisplayName } from "../vault/displayName";
 import {
-  displayNameTaken,
-  validateDisplayName,
-  type DisplayNameValidationCode,
-} from "../vault/displayName";
+  validateVaultName,
+  type TakenVaultName,
+  type VaultNameValidationCode,
+} from "../vault/vaultName";
 import {
   VAULT_BACKUP_LIST,
   VAULT_UNLOCKED_LIST,
@@ -26,8 +27,7 @@ import {
 import { createVaultSetsPassword } from "./password";
 
 export type CreateVaultValidationCode =
-  | DisplayNameValidationCode
-  | "duplicate"
+  | VaultNameValidationCode
   | "source_missing"
   | "import_file_missing"
   /** Core is still looking into what was chosen. */
@@ -141,7 +141,7 @@ function importProblem(draft: CreateVaultDraft): CreateVaultValidationCode | nul
 export function validateCreateVaultStep(
   stepId: CreateVaultStepId,
   draft: CreateVaultDraft,
-  existingDisplayNames: readonly string[],
+  takenNames: readonly TakenVaultName[],
   /** When set, `existing` group assignment must reference a live group id. */
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
@@ -155,11 +155,8 @@ export function validateCreateVaultStep(
     case "name": {
       // The name may still come from the file, and this step's fields are locked.
       if (createVaultSettingsLocked(draft)) return [];
-      const errors: CreateVaultValidationCode[] = [];
-      const nameError = validateDisplayName(draft.displayName);
-      if (nameError) errors.push(nameError);
-      if (displayNameTaken(draft.displayName, existingDisplayNames)) errors.push("duplicate");
-      return errors;
+      const nameError = validateVaultName(draft.displayName, takenNames);
+      return nameError ? [nameError] : [];
     }
     case "password": {
       const errors: CreateVaultValidationCode[] = [];
@@ -212,19 +209,13 @@ export function validateCreateVaultStep(
 
 export function validateAllCreateVaultSteps(
   draft: CreateVaultDraft,
-  existingDisplayNames: readonly string[],
+  takenNames: readonly TakenVaultName[],
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
 ): Partial<Record<CreateVaultStepId, CreateVaultValidationCode[]>> {
   const result: Partial<Record<CreateVaultStepId, CreateVaultValidationCode[]>> = {};
   for (const stepId of CREATE_VAULT_STEPS) {
-    const errors = validateCreateVaultStep(
-      stepId,
-      draft,
-      existingDisplayNames,
-      knownGroupIds,
-      lists,
-    );
+    const errors = validateCreateVaultStep(stepId, draft, takenNames, knownGroupIds, lists);
     if (errors.length > 0) result[stepId] = errors;
   }
   return result;
@@ -233,13 +224,13 @@ export function validateAllCreateVaultSteps(
 export function getCreateVaultStepStatus(
   stepId: CreateVaultStepId,
   draft: CreateVaultDraft,
-  existingDisplayNames: readonly string[],
+  takenNames: readonly TakenVaultName[],
   attemptedSteps: ReadonlySet<CreateVaultStepId>,
   submitAttempted: boolean,
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
 ): CreateVaultStepStatus {
-  const errors = validateCreateVaultStep(stepId, draft, existingDisplayNames, knownGroupIds, lists);
+  const errors = validateCreateVaultStep(stepId, draft, takenNames, knownGroupIds, lists);
   if (errors.length === 0) {
     const locks = stepId === "name" || stepId === "settings";
     return locks && createVaultSettingsLocked(draft) ? "waiting" : "ready";
@@ -250,13 +241,12 @@ export function getCreateVaultStepStatus(
 
 export function canSubmitCreateVault(
   draft: CreateVaultDraft,
-  existingDisplayNames: readonly string[],
+  takenNames: readonly TakenVaultName[],
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
 ): boolean {
   return (
-    Object.keys(validateAllCreateVaultSteps(draft, existingDisplayNames, knownGroupIds, lists))
-      .length === 0
+    Object.keys(validateAllCreateVaultSteps(draft, takenNames, knownGroupIds, lists)).length === 0
   );
 }
 
@@ -266,9 +256,9 @@ const ESSENTIAL_STEPS = ["source", "name", "password"] as const satisfies Create
 /** Source, Name, and Password miss nothing: Create can be pressed from any step. */
 export function createVaultEssentialsReady(
   draft: CreateVaultDraft,
-  existingDisplayNames: readonly string[],
+  takenNames: readonly TakenVaultName[],
 ): boolean {
   return ESSENTIAL_STEPS.every(
-    (stepId) => validateCreateVaultStep(stepId, draft, existingDisplayNames).length === 0,
+    (stepId) => validateCreateVaultStep(stepId, draft, takenNames).length === 0,
   );
 }

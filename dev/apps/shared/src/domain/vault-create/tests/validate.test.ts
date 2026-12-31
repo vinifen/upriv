@@ -10,6 +10,7 @@ import {
 } from "..";
 import type { AppUnlockedFolders, DeviceGroups, HereDevice } from "../../folder-lists";
 import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../../vault/constants";
+import type { TakenVaultName } from "../../vault/vaultName";
 import { createVaultDraftFixture } from "./fixtures";
 
 const HERE = "a".repeat(32);
@@ -197,20 +198,22 @@ describe("validateCreateVaultStep", () => {
     ).toEqual([]);
   });
 
-  it("rejects a display name another vault already slugs to", () => {
-    expect(
-      validateCreateVaultStep("name", createVaultDraftFixture([], { displayName: "my  VAULT" }), [
-        "My Vault",
-      ]),
-    ).toContain("duplicate");
-    expect(
-      validateCreateVaultStep("name", createVaultDraftFixture([], { displayName: "My-Vault" }), [
-        "My Vault",
-      ]),
-    ).toContain("duplicate");
+  it("rejects the name of another vault, and one that makes its folder", () => {
+    const taken: TakenVaultName[] = [{ id: "my-vault", reason: "vault", vault: "My Vault" }];
+    const check = (displayName: string) =>
+      validateCreateVaultStep("name", createVaultDraftFixture([], { displayName }), taken);
+    expect(check("My Vault")).toEqual(["taken"]);
+    expect(check("my  VAULT")).toEqual(["taken"]);
+    expect(check("My-Vault")).toEqual(["taken"]);
+    expect(check("My Vault 2")).toEqual([]);
   });
 
-  it("rejects a display name longer than the id", () => {
+  it("rejects a name Upriv keeps for its own folders", () => {
+    const draft = createVaultDraftFixture([], { displayName: "Upriv backups" });
+    expect(validateCreateVaultStep("name", draft, [])).toEqual(["reserved_by_upriv"]);
+  });
+
+  it("rejects a name over the limit", () => {
     const name = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH);
     expect(
       validateCreateVaultStep("name", createVaultDraftFixture([], { displayName: name }), []),

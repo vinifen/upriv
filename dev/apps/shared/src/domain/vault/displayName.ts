@@ -1,119 +1,19 @@
 import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "./constants";
+import { hasRefusedCharacter } from "../format/nameCharacters";
 import { normalizeStoredName } from "../format/storedName";
 import { isWindowsReservedName } from "../format/windowsReserved";
-import { slugIdIsValid } from "../vault-groups/slugId";
 
-// eslint-disable-next-line no-control-regex -- vault names must reject ASCII control characters
-const FORBIDDEN_CHARS = /[\\/:*?"<>|\x00-\x1f]/;
-const TRAILING_INVALID = /[ .]$/;
 export type DisplayNameValidationCode =
   "empty" | "invalid_chars" | "trailing" | "reserved" | "too_long";
 
-const FORBIDDEN_CHARS_GLOBAL = new RegExp(FORBIDDEN_CHARS.source, "g");
-
-/**
- * Best-effort valid display name. Illegal characters become `_`; reserved /
- * empty / trailing-dot names fall back to `"vault"`. Does not change the file.
- */
-export function suggestValidDisplayName(raw: string): string {
-  const trimmed = normalizeStoredName(raw);
-  if (!validateDisplayName(trimmed)) return trimmed;
-  let next = normalizeStoredName(
-    trimmed.replace(FORBIDDEN_CHARS_GLOBAL, "_").replace(/[ .]+$/u, ""),
-  );
-  if (next.length > VAULT_DISPLAY_NAME_MAX_LENGTH) {
-    next = normalizeStoredName(next.slice(0, VAULT_DISPLAY_NAME_MAX_LENGTH).replace(/[ .]+$/u, ""));
-  }
-  if (!validateDisplayName(next)) return next;
-  return "vault";
-}
-
-/**
- * Slug of a display name. Spaces, hyphens, and every other character outside
- * `a-z` and `0-9` collapse to one `-`.
- */
-function slugBase(displayName: string): string {
-  return displayName
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-/** Id that name would take, before a collision suffix. At most the display-name limit. */
-function vaultIdBase(displayName: string): string {
-  const slug = slugBase(displayName);
-  const capped = (slug || "vault").slice(0, VAULT_DISPLAY_NAME_MAX_LENGTH).replace(/-+$/u, "");
-  return capped || "vault";
-}
-
-/**
- * Identity of a vault name: the id it would take.
- * A blank name has none. A name the slug empties shares the `vault` id.
- */
-function displayNameKey(name: string): string {
-  const stored = normalizeStoredName(name);
-  if (!stored) return "";
-  return vaultIdBase(stored);
-}
-
-/**
- * True when `name` and an existing vault name take the same id.
- * A blank name is not taken.
- */
-export function displayNameTaken(name: string, existingDisplayNames: readonly string[]): boolean {
-  const key = displayNameKey(name);
-  if (!key) return false;
-  return existingDisplayNames.some((existing) => displayNameKey(existing) === key);
-}
-
-/**
- * Keep `base` when no vault already slugs to it.
- * Otherwise `base 2`, `base 3`, … trimmed to the display-name limit.
- */
-export function uniqueDisplayName(base: string, existing: readonly string[]): string {
-  const used = new Set(existing.map((name) => displayNameKey(name)));
-  const start = suggestValidDisplayName(normalizeStoredName(base) || "vault");
-  const taken = (name: string) => used.has(displayNameKey(name));
-  if (!taken(start)) return start;
-  for (let n = 2; n < 10_000; n += 1) {
-    const suffix = ` ${n}`;
-    const room = VAULT_DISPLAY_NAME_MAX_LENGTH - suffix.length;
-    let stem = start;
-    if (stem.length > room) {
-      stem = normalizeStoredName(stem.slice(0, Math.max(1, room)).replace(/[ .]+$/u, ""));
-    }
-    if (!stem) stem = "vault";
-    const candidate = `${stem}${suffix}`;
-    if (validateDisplayName(candidate) === null && !taken(candidate)) return candidate;
-  }
-  return start;
-}
-
-/** Name for the create-from-backup button: `{source} backup`, then `{source} backup 2`. */
-export function backupVaultDisplayName(
-  sourceDisplayName: string,
-  existing: readonly string[],
-): string {
-  const source = suggestValidDisplayName(sourceDisplayName);
-  const suffix = " backup";
-  const room = VAULT_DISPLAY_NAME_MAX_LENGTH - suffix.length;
-  let stem = source;
-  if (stem.length > room) {
-    stem = normalizeStoredName(stem.slice(0, Math.max(1, room)).replace(/[ .]+$/u, "")) || "vault";
-  }
-  return uniqueDisplayName(`${stem}${suffix}`, existing);
-}
-
+/** What the name of a vault or of a group breaks. A vault's has more rules (`validateVaultName`). */
 export function validateDisplayName(name: string): DisplayNameValidationCode | null {
-  const trimmed = normalizeStoredName(name);
-  if (!trimmed) return "empty";
-  if (trimmed.length > VAULT_DISPLAY_NAME_MAX_LENGTH) return "too_long";
-  if (FORBIDDEN_CHARS.test(trimmed)) return "invalid_chars";
-  if (TRAILING_INVALID.test(trimmed)) return "trailing";
-  if (isWindowsReservedName(trimmed)) return "reserved";
+  const stored = normalizeStoredName(name);
+  if (!stored) return "empty";
+  if (stored.length > VAULT_DISPLAY_NAME_MAX_LENGTH) return "too_long";
+  if (hasRefusedCharacter(stored)) return "invalid_chars";
+  if (stored.endsWith(".")) return "trailing";
+  if (isWindowsReservedName(stored)) return "reserved";
   return null;
 }
 
@@ -149,26 +49,4 @@ export function vaultDisplayLetters(displayName: string): string {
   const first = firstCharUpper(words[0] ?? "");
   if (words.length === 1) return first;
   return `${first}${firstCharUpper(words[1] ?? "")}`;
-}
-
-export function displayNameToVaultId(displayName: string, existingIds: readonly string[]): string {
-  const base = vaultIdBase(displayName);
-  let candidate = base;
-  let suffix = 2;
-
-  while (
-    candidate === "upriv-backups" ||
-    existingIds.includes(candidate) ||
-    !slugIdIsValid(candidate)
-  ) {
-    const tail = `-${suffix}`;
-    let stem = base
-      .slice(0, Math.max(1, VAULT_DISPLAY_NAME_MAX_LENGTH - tail.length))
-      .replace(/-+$/u, "");
-    if (!stem) stem = "v";
-    candidate = `${stem}${tail}`;
-    suffix += 1;
-  }
-
-  return candidate;
 }

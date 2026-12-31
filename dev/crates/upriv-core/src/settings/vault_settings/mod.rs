@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use crate::error::{Result, UprivError};
 use crate::folder_list::model::prepare_groups;
 use crate::settings::tolerant::{
-    parse_carried_toml, read_json_object, read_toml_file, read_toml_readonly, refuse_newer_toml,
-    settings_file_text, FileKind, FileRead, FileShape, Fixes, SettingsBody, SETTINGS_FILE_WARNING,
+    log_fixes, parse_carried_toml, read_json_object, read_toml_file, read_toml_readonly,
+    refuse_newer_toml, settings_file_text, FileKind, FileRead, FileShape, Fixes, SettingsBody,
+    SETTINGS_FILE_WARNING,
 };
 
 pub(crate) use types::clamp_clipboard_clear_minutes;
@@ -133,12 +134,13 @@ pub fn vault_settings_path(vault_dir: impl AsRef<Path>) -> PathBuf {
 /// Load `vaults/<id>/vault_settings.toml` with the reader of Upriv's settings files
 /// ([`crate::settings::tolerant`]): a key it does not know is ignored and a
 /// value that does not read takes its default. A missing or empty
-/// `[vault].id` reads as the folder's name, and a missing `display_name` as
-/// the name the vault's last close recorded, or else its id.
+/// `[vault].id` reads as the folder's name, and a `display_name` whose id is
+/// another one as the name [`name_of_id`] finds.
 ///
-/// A missing file, one that does not parse, and an id that names another
-/// folder are [`UprivError::VaultSettingsInvalid`]: the vault list brings such
-/// a folder back. A file a newer Upriv wrote is [`UprivError::FileTooNew`].
+/// A folder whose name is no vault id, a missing file, one that does not
+/// parse, and an id that names another folder are
+/// [`UprivError::VaultSettingsInvalid`]: the vault list brings such a folder
+/// back. A file a newer Upriv wrote is [`UprivError::FileTooNew`].
 pub fn load_vault_settings(vault_dir: impl AsRef<Path>) -> Result<VaultSettings> {
     let vault_dir = vault_dir.as_ref();
     let path = vault_settings_path(vault_dir);
@@ -153,6 +155,9 @@ pub fn load_vault_settings(vault_dir: impl AsRef<Path>) -> Result<VaultSettings>
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if !crate::paths::vault_id_is_valid(&dir_name) {
+        return Err(invalid("the folder's name is no vault id"));
+    }
     let mut settings = match read_toml_file::<VaultSettings>(&path, Some(&dir_name))? {
         FileRead::Read(settings) => settings,
         FileRead::Missing => return Err(invalid("missing vault_settings.toml")),
@@ -166,10 +171,10 @@ pub fn load_vault_settings(vault_dir: impl AsRef<Path>) -> Result<VaultSettings>
             settings.vault.id
         )));
     }
-    settings.vault.display_name = crate::paths::normalize_stored_name(&settings.vault.display_name);
-    if settings.vault.display_name.is_empty() {
-        settings.vault.display_name =
-            recorded_display_name(vault_dir).unwrap_or_else(|| settings.vault.id.clone());
+    if settle_display_name(vault_dir, &mut settings) {
+        let mut fixes = Fixes::default();
+        fixes.fixed("vault.display_name");
+        log_fixes(FileKind::VaultSettings, Some(&settings.vault.id), &fixes);
     }
     Ok(settings)
 }
@@ -195,18 +200,44 @@ pub(crate) fn load_vault_settings_readonly(vault_dir: &Path) -> Result<Option<Va
     } else if !vault_id_matches_dir(&settings.vault.id, &dir_name) {
         return Ok(None);
     }
-    settings.vault.display_name = crate::paths::normalize_stored_name(&settings.vault.display_name);
-    if settings.vault.display_name.is_empty() {
-        settings.vault.display_name =
-            recorded_display_name(vault_dir).unwrap_or_else(|| settings.vault.id.clone());
-    }
+    settle_display_name(vault_dir, &mut settings);
     Ok(Some(settings))
+}
+
+/// The name of the vault `id`, whose folder is `vault_dir`: the first of
+/// `in_settings`, the one its last close recorded, and `folder_name` that is a
+/// name of that id, or else the id itself.
+pub(crate) fn name_of_id(
+    vault_dir: &Path,
+    id: &str,
+    in_settings: &str,
+    folder_name: &str,
+) -> String {
+    let name_of_id = |raw: &str| {
+        normalize_and_validate_display_name(raw)
+            .ok()
+            .filter(|name| crate::paths::vault_id_of(name) == id)
+    };
+    name_of_id(in_settings)
+        .or_else(|| name_of_id(&recorded_display_name(vault_dir)?))
+        .or_else(|| name_of_id(folder_name))
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Give `settings`, read from `vault_dir`, the name of its id. Whether that
+/// took the place of a name the file holds.
+fn settle_display_name(vault_dir: &Path, settings: &mut VaultSettings) -> bool {
+    let vault = &mut settings.vault;
+    let name = name_of_id(vault_dir, &vault.id, &vault.display_name, &vault.id);
+    let held = std::mem::replace(&mut vault.display_name, name);
+    let held = crate::paths::normalize_stored_name(&held);
+    !held.is_empty() && held != vault.display_name
 }
 
 /// The name the vault's last close recorded in `persistence.json`, read as
 /// JSON for that one key. The file is never quarantined here, and one a newer
 /// Upriv wrote gives no name.
-pub(crate) fn recorded_display_name(vault_dir: &Path) -> Option<String> {
+fn recorded_display_name(vault_dir: &Path) -> Option<String> {
     let path = crate::vault::persistence_path(vault_dir);
     let (FileRead::Read(record), _) = read_json_object(
         &path,
@@ -218,8 +249,7 @@ pub(crate) fn recorded_display_name(vault_dir: &Path) -> Option<String> {
     else {
         return None;
     };
-    let name = record.get("display_name")?.as_str()?;
-    normalize_and_validate_display_name(name).ok()
+    Some(record.get("display_name")?.as_str()?.to_string())
 }
 
 /// What a vault folder's `vault_settings.toml` holds, read with no check of
@@ -325,7 +355,9 @@ pub(crate) fn parse_carried_settings(bytes: &[u8], path: &Path) -> Result<VaultS
     }
 }
 
-/// Trim, collapse internal whitespace, and reject empty / illegal / reserved names.
+/// The name of a vault as Upriv keeps it. Refused when it is empty or too
+/// long, holds a character some system refuses, or gives an id no vault may
+/// have: an empty one, a Windows device name, or one of Upriv's own folders.
 pub(crate) fn normalize_and_validate_display_name(raw: &str) -> Result<String> {
     let name = crate::paths::normalize_stored_name(raw);
     if name.is_empty() {
@@ -349,18 +381,16 @@ pub(crate) fn normalize_and_validate_display_name(raw: &str) -> Result<String> {
             detail: "[vault].display_name cannot end with a space or period".into(),
         });
     }
-    if name.chars().any(|c| {
-        matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
-    }) {
+    if name.contains(crate::paths::is_refused_in_a_name) {
         return Err(UprivError::VaultSettingsInvalid {
             path: PathBuf::from(VAULT_SETTINGS_FILE_NAME),
             detail: "[vault].display_name contains forbidden characters".into(),
         });
     }
-    if crate::paths::is_windows_reserved_device_name(&name) {
+    if !crate::paths::vault_id_is_valid(&crate::paths::vault_id_of(&name)) {
         return Err(UprivError::VaultSettingsInvalid {
             path: PathBuf::from(VAULT_SETTINGS_FILE_NAME),
-            detail: "[vault].display_name is a reserved Windows device name".into(),
+            detail: "[vault].display_name gives an id no vault may have".into(),
         });
     }
     Ok(name)

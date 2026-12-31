@@ -62,18 +62,22 @@ export {
 } from "./idleAutoClose";
 export { VAULT_DISPLAY_NAME_MAX_LENGTH } from "./constants";
 export {
-  backupVaultDisplayName,
-  displayNameTaken,
-  displayNameToVaultId,
-  suggestValidDisplayName,
-  uniqueDisplayName,
   validateDisplayName,
   liveDisplayNameError,
   vaultDisplayLetters,
   type DisplayNameValidationCode,
 } from "./displayName";
-export { displayNameErrorI18nKey, DISPLAY_NAME_ERROR_I18N_KEYS } from "./errors/nameMessages";
-export type { DisplayNameErrorI18nKey } from "./errors/nameMessages";
+export { displayNameErrorMessage } from "./errors/nameMessages";
+export { confirmsVaultId, textForFileName, vaultIdOf } from "./vaultId";
+export {
+  parseTakenVaultName,
+  vaultNameHolder,
+  vaultNameMessage,
+  vaultNamesTaken,
+  vaultNameTakenMessage,
+  vaultRenameMessage,
+  type TakenVaultName,
+} from "./vaultName";
 export {
   VAULT_DELETE_HOLD_I18N_KEY,
   vaultStatusTone,

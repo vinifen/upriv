@@ -28,10 +28,10 @@ import { useTheme } from "@/theme";
 import { controlFocusRing, radii, spacing } from "@/theme/tokens";
 import {
   PASSWORD_SPACE_I18N_KEYS,
-  VAULT_DISPLAY_NAME_MAX_LENGTH,
-  displayNameErrorI18nKey,
+  displayNameErrorMessage,
   findPasswordSpace,
   liveDisplayNameError,
+  type ErrorMessage,
 } from "@upriv/shared";
 
 const COPIED_FEEDBACK_MS = 1600;
@@ -428,6 +428,13 @@ export function Warning({ children }: { children: string }) {
   return <Text style={[typography.caption, { color: colors.onErrorContainer }]}>{children}</Text>;
 }
 
+/** What is wrong with a field, as its message says it. */
+export function FieldProblem({ problem }: { problem: ErrorMessage | null }) {
+  const { t } = useTranslation();
+  return problem && <Warning>{t(problem.key, problem.params)}</Warning>;
+}
+
+/** What the name of a group breaks while it is typed. */
 export function DisplayNameFieldError({
   name,
   allowEmpty = false,
@@ -435,17 +442,8 @@ export function DisplayNameFieldError({
   name: string;
   allowEmpty?: boolean;
 }) {
-  const { t } = useTranslation();
   const code = liveDisplayNameError(name, { allowEmpty });
-  if (!code) return null;
-  return (
-    <Warning>
-      {t(
-        displayNameErrorI18nKey(code),
-        code === "too_long" ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) } : undefined,
-      )}
-    </Warning>
-  );
+  return <FieldProblem problem={code && displayNameErrorMessage(code)} />;
 }
 
 const styles = StyleSheet.create({

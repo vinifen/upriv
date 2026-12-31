@@ -10,16 +10,19 @@
 //! [`crate::folder_list::data_folder`].
 
 use crate::host_fs::{rename_through, replace_through, EntryKind, HostFsQuery};
+use unicode_normalization::UnicodeNormalization;
+
 mod distribution;
 pub(crate) mod fs_env;
 mod init;
 mod landing;
+pub(crate) mod listing;
 pub(crate) mod opened;
 mod readme;
 pub(crate) mod reserved;
 mod resolve;
-mod slug_alloc;
 pub mod stored;
+mod vault_id;
 
 pub use distribution::{
     default_data_folder_anchor, default_data_folder_anchor_for, detect_app_distribution,
@@ -43,7 +46,8 @@ pub use resolve::{
     ResolveDataFolder, ResolveDataFolderOptions,
 };
 pub(crate) use resolve::{choice_folder, data_folder_of_row, default_data_folder};
-pub use slug_alloc::display_name_to_vault_id;
+pub use vault_id::vault_id_of;
+pub(crate) use vault_id::{is_vault_id_part, text_for_file_name, vault_id_is_valid, vault_id_key};
 
 pub(crate) use resolve::resolve_user_data_app_home;
 
@@ -965,11 +969,11 @@ pub fn default_backup_folder(vault_dir: &Path) -> PathBuf {
     root.join(BACKUPS_FOLDER_NAME).join(id)
 }
 
-/// Reject `..`, empty, separators, Windows reserved names / illegal chars, and controls
-/// so joins cannot escape the data folder or create invalid OS paths.
+/// `name` as a vault's id, which is the name of one folder: never a path, a
+/// name a system refuses, or one of Upriv's own folders.
 pub(crate) fn vault_id_component(name: &str) -> Result<&str> {
     let trimmed = name.trim();
-    if trimmed == crate::folder_list::BACKUPS_FOLDER_NAME || !slug_id_is_valid(trimmed) {
+    if !vault_id_is_valid(trimmed) {
         return Err(UprivError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("invalid vault id path component: {trimmed}"),
@@ -978,10 +982,12 @@ pub(crate) fn vault_id_component(name: &str) -> Result<&str> {
     Ok(trimmed)
 }
 
-/// Trim and collapse Unicode whitespace to a single ASCII space.
-/// Persist this form for vault names and group titles only.
+/// The name of a vault, a group, or a backup as Upriv keeps it: composed
+/// (NFC), with one ASCII space for each run of whitespace and none at its
+/// ends.
 pub(crate) fn normalize_stored_name(raw: &str) -> String {
-    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    let composed: String = raw.nfc().collect();
+    composed.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A vault's folder inside `upriv-unlocked`: its display name, or `_` when a
@@ -991,16 +997,7 @@ pub(crate) fn sanitize_display_leaf(name: &str) -> String {
     if normalized.is_empty()
         || normalized == "."
         || normalized == ".."
-        || normalized.contains('/')
-        || normalized.contains('\\')
-        || normalized.contains('<')
-        || normalized.contains('>')
-        || normalized.contains(':')
-        || normalized.contains('"')
-        || normalized.contains('|')
-        || normalized.contains('?')
-        || normalized.contains('*')
-        || normalized.chars().any(|c| c.is_control())
+        || normalized.contains(is_refused_in_a_name)
         || is_windows_reserved_device_name(&normalized)
     {
         "_".to_string()
@@ -1016,20 +1013,10 @@ pub(crate) fn vault_folder_name(display_name: &str) -> String {
     sanitize_filename_base(display_name)
 }
 
-/// Export filename base. Unlike `sanitize_path_component`, which guards path
-/// joins and must fail closed, this keeps the user's name recognizable by
-/// replacing illegal characters (`Notes: 2026` → `Notes_ 2026`).
+/// Export filename base: the name with `_` in the place of each character a
+/// system refuses and of each emoji (`Notes: 2026` → `Notes_ 2026`).
 fn sanitize_filename_base(display_name: &str) -> String {
-    let replaced: String = normalize_stored_name(display_name)
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
+    let replaced = text_for_file_name(display_name).replace(is_refused_in_a_name, "_");
     let trimmed = normalize_stored_name(&replaced);
     if trimmed.is_empty()
         || trimmed == "."
@@ -1041,40 +1028,30 @@ fn sanitize_filename_base(display_name: &str) -> String {
     trimmed
 }
 
-/// Windows device names (`CON`, `NUL`, `COM1`, …) including `name.ext` forms.
-pub(crate) fn is_windows_reserved_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name);
-    let upper = stem.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
+/// A character no name holds: a separator, one Windows refuses, or a control
+/// character (Unicode `Cc`).
+pub(crate) fn is_refused_in_a_name(c: char) -> bool {
+    matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
 }
 
-/// Shared length of a display name and of the vault or group id made from it.
-/// The name is counted in UTF-16 code units, the same count the field uses.
-/// The id is ASCII, so its byte length is the same limit.
+/// The names Windows keeps for devices on every volume, whatever follows the
+/// first dot (`nul.txt`).
+const DEVICE_STEMS: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
+    "LPT9", "LPT¹", "LPT²", "LPT³",
+];
+
+/// Whether Windows reads `name` as a device ([`DEVICE_STEMS`]). TypeScript
+/// `isWindowsReservedName` holds the same names.
+pub(crate) fn is_windows_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    DEVICE_STEMS.contains(&stem.to_uppercase().as_str())
+}
+
+/// Longest name of a vault or a group, and longest id of either, in UTF-16
+/// code units: the count the field uses. A vault's id is never longer than
+/// its name, so it takes at most 192 bytes.
 pub(crate) const VAULT_NAME_MAX_LEN: usize = 64;
 
 /// True when `name` is past [`VAULT_NAME_MAX_LEN`] UTF-16 code units.
@@ -1082,8 +1059,9 @@ pub(crate) fn display_name_exceeds_limit(name: &str) -> bool {
     name.encode_utf16().count() > VAULT_NAME_MAX_LEN
 }
 
-/// Vault / group slug ids (TS `displayNameToVaultId`): `[a-z0-9-]+`,
-/// 1–[`VAULT_NAME_MAX_LEN`], no leading/trailing hyphen, not a Windows reserved device name.
+/// Whether `id` is a group's id, as the app makes it from the group's name
+/// (`displayNameToGroupId`): `[a-z0-9-]+`, 1–[`VAULT_NAME_MAX_LEN`], no
+/// hyphen at either end, not a Windows device name.
 pub(crate) fn slug_id_is_valid(id: &str) -> bool {
     if id.is_empty() || id.len() > VAULT_NAME_MAX_LEN {
         return false;

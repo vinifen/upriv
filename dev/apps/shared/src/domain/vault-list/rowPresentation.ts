@@ -54,7 +54,7 @@ export function vaultRowPresentation(
   const visible = status === "deleting_backups" ? resolveVaultDisplayStatus(vault) : status;
   const tone = vaultStatusTone(visible, vault.id, pipeline, vault);
   const labelKey = vaultStatusLabelKey(visible, vault.id, pipeline, vault);
-  const work = pipeline.rowWork?.[vault.id] ?? null;
+  const work = pipeline.rowWork?.get(vault.id) ?? null;
   const controls = vaultRowControls(vault, pipeline);
   const role = vaultRowButtonRole(
     status,

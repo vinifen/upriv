@@ -1,5 +1,10 @@
 import type { KdfCost } from "../../domain/vault-settings/kdf";
-import type { VaultExportRequest, VaultExportResult, VaultListItem } from "../../domain/vault-list";
+import type {
+  VaultExportRequest,
+  VaultExportResult,
+  VaultList,
+  VaultListItem,
+} from "../../domain/vault-list";
 import type { VaultSettings } from "../../domain/vault-settings";
 import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
 import type { VaultDeleteOutcome, VaultDeleteRequest, VaultRow } from "../../domain/vault";
@@ -63,8 +68,8 @@ export interface VaultService {
   /** Live when `vault_import_into` and `vault_close_phase` are wired. */
   readonly canImportInto: boolean;
 
-  /** All vault rows for the list screen. */
-  listVaults(): Promise<VaultListItem[]>;
+  /** The vaults for the list screen, and the names no new vault takes. */
+  listVaults(): Promise<VaultList>;
 
   /**
    * The open vaults core ended by itself since the last call, because their
@@ -73,12 +78,6 @@ export interface VaultService {
    * its resolve names the vaults that ended with it.
    */
   endedSessions(): Promise<EndedVault[]>;
-
-  /**
-   * Ids no row holds that a new vault may not take: the names in
-   * `upriv-backups/` beside `.upriv`, as the last `listVaults` answered.
-   */
-  takenIds(): readonly string[];
 
   /**
    * Scratch create: writes `vault_settings.toml` + seeded `store/` (password is not stored).

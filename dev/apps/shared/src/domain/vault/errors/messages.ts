@@ -11,6 +11,8 @@ export const VAULT_ERROR_I18N_KEYS = {
   vault_already_open: "error.vault_already_open",
   vault_not_open: "error.vault_not_open",
   vault_already_exists: "error.vault_already_exists",
+  vault_name_taken: "vault.create.error.duplicate",
+  vault_name_not_on_drive: "error.vault_name_not_on_drive",
   vault_unlock_blocked: "error.vault_unlock_blocked",
   insufficient_ram: "error.insufficient_ram",
   key_not_reproducible: "error.key_not_reproducible",

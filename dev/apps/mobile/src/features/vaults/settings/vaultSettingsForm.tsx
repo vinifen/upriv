@@ -10,6 +10,7 @@ import {
   VAULT_SETTINGS_SECTIONS,
   type AppSettings,
   type DeviceGroups,
+  type ErrorMessage,
   type HereDevice,
   type VaultBackupChoice,
   type VaultUnlockedChoice,
@@ -47,6 +48,7 @@ import {
   SwitchRow,
   ThemedInput,
   DisplayNameFieldError,
+  FieldProblem,
 } from "@/components/settings/settingsFields";
 
 type PatchDraft = <S extends keyof VaultSettings>(
@@ -72,8 +74,8 @@ interface VaultSettingsFormProps {
   draft: VaultSettings;
   patchDraft: PatchDraft;
   displayNameLocked?: boolean;
-  /** The typed name slugs to another vault. */
-  displayNameTaken?: boolean;
+  /** What stops the vault from taking the typed name. */
+  displayNameProblem?: ErrorMessage | null;
   /** Why this device's unlocked folder group cannot change now; `null` when it can. */
   unlockedLockedHint?: string | null;
   /** Why `confirm` cannot change now (only editable while the vault is open); `null` when it can. */
@@ -102,7 +104,7 @@ export function VaultSettingsForm({
   draft,
   patchDraft,
   displayNameLocked = false,
-  displayNameTaken = false,
+  displayNameProblem = null,
   unlockedLockedHint = null,
   unlockedConfirmLockedHint = null,
   editHold = {},
@@ -112,7 +114,7 @@ export function VaultSettingsForm({
   const { t } = useTranslation();
   const locks = {
     displayNameLocked,
-    displayNameTaken,
+    displayNameProblem,
     unlockedLockedHint,
     unlockedConfirmLockedHint,
     hiddenLocked,
@@ -139,7 +141,7 @@ function renderSection(
   patchDraft: PatchDraft,
   locks: {
     displayNameLocked: boolean;
-    displayNameTaken: boolean;
+    displayNameProblem: ErrorMessage | null;
     unlockedLockedHint: string | null;
     unlockedConfirmLockedHint: string | null;
     hiddenLocked: boolean;
@@ -154,7 +156,7 @@ function renderSection(
           settings={draft.vault}
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
-          displayNameTaken={locks.displayNameTaken}
+          displayNameProblem={locks.displayNameProblem}
           editHold={locks.editHold}
           onChange={(patch) => patchDraft("vault", patch)}
           fileManager={draft.file_manager}
@@ -274,7 +276,7 @@ function VaultSection({
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
-  displayNameTaken = false,
+  displayNameProblem,
   editHold,
   fileManager,
   onFileManagerChange,
@@ -283,7 +285,7 @@ function VaultSection({
   onChange: (patch: Partial<VaultSettings["vault"]>) => void;
   hiddenLocked?: boolean;
   displayNameLocked?: boolean;
-  displayNameTaken?: boolean;
+  displayNameProblem: ErrorMessage | null;
   editHold?: VaultEditHold;
   fileManager: VaultSettings["file_manager"];
   onFileManagerChange: (patch: Partial<VaultSettings["file_manager"]>) => void;
@@ -308,15 +310,7 @@ function VaultSection({
         spellCheck={false}
         onChangeText={(display_name) => onChange({ display_name })}
       />
-      {displayNameLocked ? null : <DisplayNameFieldError name={settings.display_name} />}
-      {displayNameLocked || !displayNameTaken ? null : (
-        <Text
-          style={[typography.body, { color: colors.onErrorContainer }]}
-          accessibilityRole="alert"
-        >
-          {t("vault.create.error.duplicate")}
-        </Text>
-      )}
+      {displayNameLocked ? null : <FieldProblem problem={displayNameProblem} />}
       {settings.id ? (
         <View style={styles.fieldGroup}>
           <FieldLabel>{t("modal.vault_settings.field.vault.id")}</FieldLabel>

@@ -928,7 +928,7 @@ mod tests {
         let password = b"pass-word-ok";
         let (_tmp, root) = data_folder_with(&[]);
         let id = "records-held";
-        create_vault(&root, quiet_settings(id, "Notes"), password, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings(id, id), password, FAST_KDF).unwrap();
         open_vault(&root, id, password).unwrap();
         let dir = root.vault_dir(id).unwrap();
         let held = hold_records();

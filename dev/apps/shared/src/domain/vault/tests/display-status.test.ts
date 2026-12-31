@@ -350,7 +350,9 @@ describe("vaultStatusLabelKey", () => {
     );
     const queued = {
       ...pipeline,
-      rowWork: { a: { startedAt: null, timed: true, stop: "ready" as const, stoppingSince: null } },
+      rowWork: new Map([
+        ["a", { startedAt: null, timed: true, stop: "ready" as const, stoppingSince: null }],
+      ]),
     };
     expect(vaultStatusLabelKey("deleting_backups", "a", queued)).toBe("vault.status.queued");
     expect(isVaultPipelineDisplayBusy("deleting_backups")).toBe(true);
@@ -385,17 +387,17 @@ describe("vaultStatusLabelKey", () => {
   it("says Queued while the row's job waits for its lane, then the status", () => {
     const waiting = vaultRowJobWork({ startedAt: null, stoppable: true, stoppingSince: null });
     const running = vaultRowJobWork({ startedAt: 5, stoppable: true, stoppingSince: null });
-    expect(vaultStatusLabelKey("exporting", "a", { rowWork: { a: waiting } })).toBe(
+    expect(vaultStatusLabelKey("exporting", "a", { rowWork: new Map([["a", waiting]]) })).toBe(
       "vault.status.queued",
     );
-    expect(vaultStatusLabelKey("exporting", "a", { rowWork: { a: running } })).toBe(
+    expect(vaultStatusLabelKey("exporting", "a", { rowWork: new Map([["a", running]]) })).toBe(
       "vault.status.exporting",
     );
   });
 
   it("says Stopping once Stop was asked for", () => {
     const stopping = vaultRowJobWork({ startedAt: 5, stoppable: true, stoppingSince: 9 });
-    expect(vaultStatusLabelKey("creating", "a", { rowWork: { a: stopping } })).toBe(
+    expect(vaultStatusLabelKey("creating", "a", { rowWork: new Map([["a", stopping]]) })).toBe(
       "vault.status.stopping",
     );
   });

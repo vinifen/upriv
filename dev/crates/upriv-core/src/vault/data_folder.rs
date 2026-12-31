@@ -44,6 +44,7 @@ use crate::folder_probe::{
     probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
     FOLDER_SWITCH_CHECK_LIMIT,
 };
+use crate::paths::listing::folders_through;
 use crate::paths::opened::{opened_choice, set_opened_choice, stop_waiting_for, OpenedChoice};
 use crate::paths::{
     app_home_dir, content_of, data_folder_of_row, default_data_folder, explicit_data_folder,
@@ -389,14 +390,8 @@ fn check_folder(folder: &Path, may_make: bool) -> DataFolderCheck {
 /// of its backups: no store file is opened.
 fn details_of(folder: &Path) -> DataFolderDetails {
     let mut details = DataFolderDetails::default();
-    let Ok(entries) = crate::host_fs::read_dir(DataFolder::new(folder).vaults_dir()) else {
-        return details;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.host_is_dir()) {
-            continue;
-        }
-        let vault_dir = entry.path();
+    let vaults = folders_through(&DataFolder::new(folder).vaults_dir()).unwrap_or_default();
+    for vault_dir in vaults {
         let Ok(settings) = load_vault_settings(&vault_dir) else {
             continue;
         };

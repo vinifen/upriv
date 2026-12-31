@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::host_fs::nearest_existing;
 #[cfg(target_os = "linux")]
-use crate::volumes::{linux_mounts, LinuxMount};
+use crate::volumes::linux_mount;
 
 /// Where the folder physically is, as far as this computer can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -193,23 +193,6 @@ fn linux_network_class(fstype: &str) -> Option<PlainFolderClass> {
 #[cfg(target_os = "linux")]
 pub(super) fn mount_root(path: &Path) -> Option<PathBuf> {
     linux_mount(&nearest_existing(path)).map(|mount| mount.point)
-}
-
-/// The mount `path` is on: the longest mount point that holds it. A later
-/// line for the same point wins, as the kernel stacks it on top.
-#[cfg(target_os = "linux")]
-fn linux_mount(path: &Path) -> Option<LinuxMount> {
-    let target = std::fs::canonicalize(path).ok()?;
-    let mut best: Option<LinuxMount> = None;
-    for mount in linux_mounts() {
-        let longer = best
-            .as_ref()
-            .is_none_or(|best| mount.point.as_os_str().len() >= best.point.as_os_str().len());
-        if longer && target.starts_with(&mount.point) {
-            best = Some(mount);
-        }
-    }
-    best
 }
 
 #[cfg(target_os = "macos")]

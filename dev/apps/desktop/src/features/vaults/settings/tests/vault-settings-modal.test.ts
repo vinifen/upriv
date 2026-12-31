@@ -4,7 +4,10 @@ import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ROW_ARM_CONFIRM_AFTER_MS,
+  RpcError,
+  VAULT_ERROR_CODES,
   createDefaultAppSettings,
+  type TakenVaultName,
   type VaultListItem,
   type VaultSettings,
 } from "@upriv/shared";
@@ -105,6 +108,7 @@ async function saveNewName() {
   );
   const props = {
     vault: NOTES,
+    takenNames: [],
     area: "general" as const,
     open: true,
     onClose: vi.fn(),
@@ -123,7 +127,7 @@ async function saveNewName() {
     hide: () => view.rerender(createElement(VaultSettingsModal, { ...props, open: false })),
     show: () => view.rerender(createElement(VaultSettingsModal, props)),
     resolve: () => act(async () => resolve()),
-    reject: () => act(async () => reject(new Error("no"))),
+    reject: (error: unknown = new Error("no")) => act(async () => reject(error)),
   };
 }
 
@@ -147,6 +151,7 @@ describe("VaultSettingsModal", () => {
       render(
         createElement(VaultSettingsModal, {
           vault: NOTES,
+          takenNames: [],
           area: "general",
           open: true,
           onClose: vi.fn(),
@@ -174,6 +179,7 @@ describe("VaultSettingsModal", () => {
     render(
       createElement(VaultSettingsModal, {
         vault: NOTES,
+        takenNames: [],
         area: "general",
         open: true,
         onClose: vi.fn(),
@@ -213,6 +219,33 @@ describe("VaultSettingsModal", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("says as it is typed why the vault cannot take the name, and does not save", async () => {
+    const takenNames: TakenVaultName[] = [
+      { id: "notes", reason: "vault", vault: "Notes" },
+      { id: "work", reason: "backups_folder" },
+    ];
+    const props = { takenNames, open: true, onClose: vi.fn(), onNotice: vi.fn() };
+    render(createElement(VaultSettingsModal, { ...props, vault: NOTES, area: "general" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "modal.vault_settings.section.vault" }),
+    );
+    const field = nameInput();
+    fireEvent.change(field, { target: { value: "Work" } });
+    expect(screen.getByRole("alert").textContent).toBe("vault.name.taken_by_backups_folder:work");
+    press("modal.vault_settings.save");
+    expect(screen.queryByText("modal.vault_settings.save_confirm_action")).toBeNull();
+    // Its own name, written another way, is no other vault's.
+    fireEvent.change(field, { target: { value: "NOTES" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says what core found holding the name when the list had not said it", async () => {
+    const { reject } = await saveNewName();
+    const holder: TakenVaultName = { id: "work", reason: "backups_folder" };
+    await reject(new RpcError(VAULT_ERROR_CODES.VAULT_NAME_TAKEN, "taken", holder));
+    expect(screen.getByRole("alert").textContent).toBe("vault.name.taken_by_backups_folder:work");
+  });
+
   it("closes while it saves, and the toast says how it ended", async () => {
     const { onClose, onNotice, hide, reject } = await saveNewName();
     press("action.close");
@@ -239,6 +272,7 @@ describe("VaultSettingsModal", () => {
     render(
       createElement(VaultSettingsModal, {
         vault: NOTES,
+        takenNames: [],
         area: "password" as const,
         open: true,
         onClose: vi.fn(),
@@ -289,6 +323,7 @@ describe("VaultSettingsModal", () => {
     render(
       createElement(VaultSettingsModal, {
         vault: { ...NOTES, kdf: { memoryMib: 256, passes: 8 } },
+        takenNames: [],
         area: "kdf" as const,
         open: true,
         onClose: vi.fn(),
@@ -324,6 +359,7 @@ describe("VaultSettingsModal", () => {
     render(
       createElement(VaultSettingsModal, {
         vault: NOTES,
+        takenNames: [],
         area: "password" as const,
         open: true,
         onClose: vi.fn(),

@@ -237,7 +237,7 @@ pub(super) fn device_vaults(root: &DataFolder) -> Result<Vec<(String, PathBuf)>>
             return Err(invalid().into());
         }
         if kind.host_is_dir() {
-            let path = item.path();
+            let path = crate::paths::listing::by_composed_name(item.path());
             let id = path
                 .file_name()
                 .and_then(|s| s.to_str())

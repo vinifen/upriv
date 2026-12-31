@@ -50,7 +50,7 @@ async function openWizard(
   render(
     createElement(CreateVaultModal, {
       open: true,
-      existingVaultIds: [],
+      takenNames: [],
       existingOrders: [],
       initialDraft: {
         ...createEmptyCreateVaultDraft([]),

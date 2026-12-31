@@ -57,6 +57,7 @@ mod rename;
 mod seven_zip;
 mod seven_zip_pack;
 mod storage_change;
+mod taken_names;
 mod unfinished;
 mod unlocked_destination;
 mod unlocked_folder;
@@ -71,6 +72,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
+use crate::paths::listing::folders_through;
 use crate::paths::DataFolder;
 use crate::runtime_state::{sweep_stale_mount_leaves, vault_is_live, RecordedSession};
 use crate::session::{is_letting_go, is_vault_closing_at, is_vault_open_at};
@@ -171,6 +173,7 @@ pub use rename::{rename_vault, VaultRenameResult};
 pub use seven_zip::{import_logical_seven_zip_path, probe_logical_seven_zip_path};
 pub use seven_zip_pack::seven_zip_export_available;
 pub use storage_change::{change_vault_storage, StorageChangeResult};
+pub use taken_names::{taken_names, vaults_lost_to_letters};
 pub use unfinished::sweep_unfinished;
 pub use unlocked_destination::{unlocked_destination, UnlockedDestination};
 pub use unlocked_folder::{
@@ -318,23 +321,9 @@ impl VaultListEntry {
 /// Sort is by `[vault].order` ascending, then `display_name` (casefold), then `id`
 /// (casefold) for a stable tie-break.
 pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry>> {
-    let vaults_dir = root.vaults_dir();
-    if !vaults_dir.host_is_dir() {
-        return Ok(Vec::new());
-    }
-
-    // Snapshot child directories before any recovery rename so a renamed
-    // directory is never visited twice in one scan.
-    let mut dirs = Vec::new();
-    for entry in crate::host_fs::read_dir(&vaults_dir)? {
-        let entry = entry?;
-        let ft = entry.file_type()?;
-        if ft.is_symlink() || !ft.host_is_dir() {
-            continue;
-        }
-        dirs.push(entry.path());
-    }
-    dirs.sort();
+    // Listed before any recovery rename, so a renamed folder is never visited
+    // twice in one scan.
+    let dirs = folders_through(&root.vaults_dir())?;
 
     let mut entries = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
@@ -806,8 +795,8 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::store::VaultStorage;
     use crate::test_support::{
-        data_folder_with, listed_session, test_job_id, unlocked_rows, VaultSpec, FAST_KDF,
-        OTHER_KDF,
+        data_folder_with, listed_session, quiet_settings, test_job_id, unlocked_rows, VaultSpec,
+        FAST_KDF, OTHER_KDF,
     };
 
     #[test]
@@ -1298,38 +1287,6 @@ mode = "encrypted"
     }
 
     #[test]
-    fn create_persists_trimmed_vault_id() {
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(
-            &root,
-            sample_settings("  notes  ", "Notes"),
-            b"pass-word-ok",
-            FAST_KDF,
-        )
-        .expect("create");
-        let listed = list_vaults(&root).expect("list");
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "notes");
-        let looked_up = vault_list_item(&root, "  notes  ").expect("lookup padded id");
-        assert_eq!(looked_up.id, "notes");
-        let saved = crate::settings::load_vault_settings(root.vault_dir("notes").unwrap())
-            .expect("settings");
-        assert_eq!(saved.vault.id, "notes");
-    }
-
-    #[test]
-    fn create_rejects_duplicate_id() {
-        let (_tmp, root) = data_folder_with(&[]);
-        let settings = sample_settings("notes", "Notes");
-        create_vault(&root, settings.clone(), b"pass-word-ok", FAST_KDF).unwrap();
-        let err = create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap_err();
-        assert!(matches!(
-            err,
-            crate::error::UprivError::VaultAlreadyExists(_)
-        ));
-    }
-
-    #[test]
     fn open_wrong_password() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
@@ -1461,7 +1418,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_settings("notes", "My Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1472,7 +1429,7 @@ mode = "encrypted"
         let listed = list_vaults(&root).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "notes");
-        assert_eq!(listed[0].display_name, "My Notes");
+        assert_eq!(listed[0].display_name, "Notes");
         assert_eq!(listed[0].storage_mode, VaultStorageMode::Encrypted);
 
         assert_eq!(corrupt_copies(&vault_dir), 1);
@@ -1506,35 +1463,212 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_settings("notes", "My Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
         .unwrap();
 
-        // Case 1: renamed to another valid slug.
+        // Renamed to another id.
         let orig = root.vaults_dir().join("notes");
-        let slug_renamed = root.vaults_dir().join("work-notes");
-        std::fs::rename(&orig, &slug_renamed).unwrap();
+        let id_renamed = root.vaults_dir().join("work-notes");
+        std::fs::rename(&orig, &id_renamed).unwrap();
         let listed = list_vaults(&root).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "work-notes");
-        assert_eq!(listed[0].display_name, "My Notes");
+        assert_eq!(listed[0].display_name, "work-notes");
         open_vault(&root, "work-notes", b"pass-word-ok").unwrap();
         close_vault(&root, "work-notes").unwrap();
 
-        // Case 2: renamed with spaces and uppercase letters. The folder is
-        // whole under either name, so a flush that fails holds nothing up.
+        // Renamed with spaces and uppercase letters. The folder is whole
+        // under either name, so a flush that fails holds nothing up.
         let free_renamed = root.vaults_dir().join("My Renamed Vault");
-        std::fs::rename(&slug_renamed, &free_renamed).unwrap();
+        std::fs::rename(&id_renamed, &free_renamed).unwrap();
         #[cfg(unix)]
         crate::paths::fail_next_name_flush_of(&root.vaults_dir());
         let listed = list_vaults(&root).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "my-renamed-vault");
-        assert_eq!(listed[0].display_name, "My Notes");
+        assert_eq!(listed[0].display_name, "My Renamed Vault");
         open_vault(&root, "my-renamed-vault", b"pass-word-ok").unwrap();
         close_vault(&root, "my-renamed-vault").unwrap();
+    }
+
+    /// A vault's name is kept as it was typed, and every name has a vault
+    /// that opens, shows its folder, is backed up, copied, renamed, and
+    /// deleted under the id of that name.
+    #[test]
+    fn a_vault_of_any_name_goes_through_everything_a_vault_does() {
+        let password = b"pass-word-ok";
+        for (name, id, file_name) in [
+            ("写真", "写真", "写真"),
+            ("한국", "한국", "한국"),
+            ("c#", "c#", "c#"),
+            ("!!!", "!!!", "!!!"),
+            ("a & b", "a-&-b", "a & b"),
+            ("❤️ Família", "_-familia", "_ Família"),
+            ("📷", "_", "_"),
+        ] {
+            let (tmp, root) = data_folder_with(&[]);
+            let mut settings = quiet_settings(id, name);
+            settings.storage.mode = VaultStorageMode::PlainText;
+            settings.storage.plain_files = crate::store::VaultPlainFiles::Whole;
+            unlocked_rows(&mut settings, &[tmp.path()]);
+            create_vault(&root, settings, password, FAST_KDF).unwrap();
+
+            open_vault(&root, id, password).unwrap();
+            fs_write_file(&root, id, "/a.txt", b"kept").unwrap();
+            plain_sync(&root, id).unwrap();
+            let unlocked = tmp.path().join("upriv-unlocked");
+            let shown = crate::paths::listing::folders_in(&unlocked).unwrap();
+            assert_eq!(shown.len(), 1, "{name}");
+            assert_eq!(std::fs::read(shown[0].join("a.txt")).unwrap(), b"kept");
+            close_vault(&root, id).unwrap();
+            assert!(!shown[0].exists(), "{name}");
+
+            let zip = save_backup_now(&root, id, &test_job_id()).unwrap().entry;
+            assert_eq!(zip.vault_id, id);
+            let made = import_store(
+                &root,
+                sample_settings("copy", "Copy"),
+                &format!("backup:{id}/{}", zip.key),
+                None,
+                false,
+                &test_job_id(),
+            );
+            assert_eq!(made.unwrap().id, "copy", "{name}");
+
+            let out = tempfile::tempdir().unwrap();
+            let include = StoreExportInclude::default();
+            let file = export_store_zip(&root, id, include, out.path(), &test_job_id()).unwrap();
+            assert_eq!(file.path, out.path().join(format!("{file_name}-upriv.zip")));
+            let chosen = file.path.to_str().unwrap();
+            assert_eq!(
+                probe_import_zip(&root, chosen)
+                    .unwrap()
+                    .vault_name
+                    .as_deref(),
+                Some(name)
+            );
+
+            assert_eq!(rename_vault(&root, id, "Other").unwrap().id, "other");
+            assert_eq!(rename_vault(&root, "other", name).unwrap().id, id);
+            assert_eq!(list_backups(&root, id).unwrap().len(), 1, "{name}");
+            open_vault(&root, id, password).unwrap();
+            assert_eq!(fs_read_file(&root, id, "/a.txt").unwrap(), b"kept");
+            close_vault(&root, id).unwrap();
+
+            let listed = list_vaults(&root).unwrap();
+            assert_eq!(
+                listed
+                    .iter()
+                    .find(|item| item.id == id)
+                    .unwrap()
+                    .display_name,
+                name
+            );
+            delete_vault(&root, id, Default::default(), false, &test_job_id()).unwrap();
+            assert!(!root.vault_dir(id).unwrap().exists());
+            assert!(!root.backups_dir(id).unwrap().exists(), "{name}");
+        }
+    }
+
+    /// Some drives give a name back with its accents apart from their
+    /// letters, and Linux takes that for another name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_vault_folder_whose_name_is_decomposed_is_listed_once_under_its_id() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let settings = sample_settings("한국", "한국");
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
+        let backups = root.backups_dir("한국").unwrap();
+        std::fs::create_dir_all(backups.join("saves")).unwrap();
+        std::fs::write(backups.join("saves/a.zip"), b"zip").unwrap();
+        let decomposed = "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}";
+        for dir in [root.vault_dir("한국").unwrap(), backups.clone()] {
+            std::fs::rename(&dir, dir.with_file_name(decomposed)).unwrap();
+        }
+        for _ in 0..2 {
+            let listed = list_vaults(&root).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(
+                (listed[0].id.as_str(), listed[0].display_name.as_str()),
+                ("한국", "한국")
+            );
+        }
+        assert_eq!(std::fs::read(backups.join("saves/a.zip")).unwrap(), b"zip");
+        open_vault(&root, "한국", b"pass-word-ok").unwrap();
+        close_vault(&root, "한국").unwrap();
+    }
+
+    /// Whatever wrote the name, the one shown is a name of the folder's id: a
+    /// name of another vault's never shows on this one.
+    #[test]
+    fn the_name_shown_is_always_one_of_the_folders_id() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let settings = sample_settings("notes", "Notes");
+        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        let shown = || list_vaults(&root).unwrap()[0].display_name.clone();
+        let write_name = |name: &str| {
+            let path = dir.join("vault_settings.toml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let line = text
+                .lines()
+                .find(|line| line.starts_with("display_name"))
+                .unwrap();
+            let edited = text.replace(line, &format!("display_name = \"{name}\""));
+            std::fs::write(&path, edited).unwrap();
+        };
+        let record_name = |name: &str| {
+            persistence::update_vault_persistence(&dir, "notes", |saved| {
+                saved.display_name = name.into();
+            })
+            .unwrap();
+        };
+
+        // Edited by hand: another capital is the person's, another name is not.
+        write_name("NOTES");
+        assert_eq!(shown(), "NOTES");
+        // A crash after the folder's rename: `persistence.json` has the new name.
+        record_name("Nótes");
+        write_name("Diary");
+        assert_eq!(shown(), "Nótes");
+        // A crash before that: the id is the name.
+        record_name("Diary");
+        assert_eq!(shown(), "notes");
+        // A read writes nothing.
+        let text = std::fs::read_to_string(dir.join("vault_settings.toml")).unwrap();
+        assert!(text.contains("display_name = \"Diary\""));
+    }
+
+    /// A folder whose name is no id is never listed as it is, also when its
+    /// settings hold no id to tell them apart.
+    #[test]
+    fn a_folder_named_by_hand_takes_the_id_of_its_name_or_a_number() {
+        for (renamed, id) in [
+            ("Meu Cofre", "meu-cofre"),
+            ("Diary", "diary-2"),
+            ("CON", "vault"),
+            ("upriv backups", "upriv-backups-2"),
+        ] {
+            let (_tmp, root) = data_folder_with(&[]);
+            for (id, name) in [("notes", "Notes"), ("diary", "Diary")] {
+                let settings = sample_settings(id, name);
+                create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
+            }
+            let dir = root.vault_dir("notes").unwrap();
+            let path = dir.join("vault_settings.toml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, text.replace("id = \"notes\"", "")).unwrap();
+            std::fs::rename(&dir, root.vaults_dir().join(renamed)).unwrap();
+            let listed = list_vaults(&root).unwrap();
+            let mut ids: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
+            ids.sort();
+            let mut expected = ["diary", id];
+            expected.sort();
+            assert_eq!(ids, expected, "{renamed}");
+        }
     }
 
     #[test]
@@ -1574,7 +1708,7 @@ mode = "encrypted"
             return;
         }
         let (_tmp, root) = data_folder_with(&[]);
-        let mut settings = sample_settings("notes", "My Notes");
+        let mut settings = sample_settings("notes", "Notes");
         settings.vault.order = 7;
         create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -1601,7 +1735,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_settings("notes", "My Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1627,7 +1761,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_settings("notes", "My Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1670,7 +1804,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_settings("notes", "My Notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -1700,7 +1834,7 @@ mode = "encrypted"
 
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "work-notes");
-        assert_eq!(listed[0].display_name, "My Notes");
+        assert_eq!(listed[0].display_name, "Work Notes");
         let known = crate::settings::known_vault_ids(&root).unwrap();
         let groups = crate::settings::load_vault_groups(&root, &known).unwrap();
         assert_eq!(groups[0].vaults, ["work-notes"]);
@@ -1718,7 +1852,7 @@ mode = "encrypted"
     #[test]
     fn a_folder_renamed_outside_upriv_takes_its_backups_along_unless_its_new_id_has_some() {
         let (_tmp, root) = data_folder_with(&[]);
-        for (id, name) in [("notes", "My Notes"), ("diary", "Diary")] {
+        for (id, name) in [("notes", "Notes"), ("diary", "Diary")] {
             create_vault(&root, sample_settings(id, name), b"pass-word-ok", FAST_KDF).unwrap();
             let backups = root.backups_dir(id).unwrap().join("rotating");
             crate::host_fs::create_dir_all(&backups).unwrap();
@@ -1726,6 +1860,10 @@ mode = "encrypted"
         }
         let theirs = root.backups_dir("travel").unwrap();
         crate::host_fs::create_dir_all(&theirs).unwrap();
+        crate::host_fs::write(theirs.join("theirs.zip"), "zip").unwrap();
+        // An empty folder a deleted vault left holds nobody's backups.
+        let empty = root.backups_dir("work-notes").unwrap().join("saves");
+        crate::host_fs::create_dir_all(empty).unwrap();
         std::fs::rename(
             root.vault_dir("notes").unwrap(),
             root.vaults_dir().join("Work Notes"),
@@ -1753,6 +1891,10 @@ mode = "encrypted"
             .unwrap()
             .join("rotating/diary.zip")
             .is_file());
-        assert_eq!(crate::host_fs::read_dir(&theirs).unwrap().count(), 0);
+        assert_eq!(
+            crate::host_fs::read(theirs.join("theirs.zip")).unwrap(),
+            b"zip"
+        );
+        assert_eq!(crate::host_fs::read_dir(&theirs).unwrap().count(), 1);
     }
 }

@@ -54,6 +54,8 @@ import type {
   VaultPipelineListStatus,
   KdfCost,
   AppSettings,
+  ErrorMessage,
+  TakenVaultName,
   HereDevice,
   VaultStorage,
 } from "@upriv/shared";
@@ -61,7 +63,6 @@ import {
   PASSWORD_WEAKNESS_I18N_KEYS,
   ROW_ARM_CONFIRM_AFTER_MS,
   VAULT_BACKUP_LIST,
-  VAULT_DISPLAY_NAME_MAX_LENGTH,
   VAULT_UNLOCKED_LIST,
   isEmptyVaultListChanges,
   encryptedFolderOn,
@@ -72,8 +73,6 @@ import {
   requireVaultEditLockedI18nKey,
   vaultListChanges,
   vaultPublicText,
-  displayNameErrorI18nKey,
-  displayNameTaken,
   NO_VAULT_GROUPS,
   isVaultInHiddenGroup,
   resolveVaultListStatus,
@@ -81,7 +80,6 @@ import {
   peekVaultSettings,
   vaultSettingsEqual,
   vaultSettingsEqualIgnoringIdentity,
-  validateDisplayName,
   vaultSettingsAreaTitleKey,
   VAULT_SETTINGS_MENU_ICON,
   VAULT_SETTINGS_SECTIONS,
@@ -89,6 +87,9 @@ import {
   vaultSettingsIdentityListPatch,
   vaultEditAllowed,
   vaultEditHold,
+  validateDisplayName,
+  vaultNameTakenMessage,
+  vaultRenameMessage,
   vaultRowControls,
   rebaseQuietLockedVaultSettings,
   normalizeStoredName,
@@ -116,8 +117,8 @@ interface VaultSettingsModalProps {
   /** List pipeline — gates quiet vs closed edits (see edit-policy). */
   pipelineListStatus?: VaultPipelineListStatus;
   groups?: readonly VaultGroup[];
-  /** Display names of the other vaults. A rename that slugs to one of them is refused. */
-  otherDisplayNames?: readonly string[];
+  /** The names a vault cannot take, those of the list included. */
+  takenNames: readonly TakenVaultName[];
   onVaultSettingsSaved?: (vaultId: string, patch: VaultSettingsListPatch) => void;
   /** Block Open/Unlock for these vault ids while a save of their settings runs. */
   onPersistBusyChange?: (vaultIds: readonly string[] | null) => void;
@@ -156,7 +157,7 @@ export function VaultSettingsModal({
   onClose,
   pipelineListStatus = {},
   groups = NO_VAULT_GROUPS,
-  otherDisplayNames = [],
+  takenNames,
   onVaultSettingsSaved,
   onPersistBusyChange,
   onCommitGroupAssignment,
@@ -275,13 +276,10 @@ export function VaultSettingsModal({
     [draft, baseline],
   );
   const generalDirty = settingsDirty || sessionDraft.dirty;
-  const displayNameTakenByAnother = Boolean(
-    draft &&
-    baseline &&
-    normalizeStoredName(draft.vault.display_name) !==
-      normalizeStoredName(baseline.vault.display_name) &&
-    displayNameTaken(draft.vault.display_name, otherDisplayNames),
-  );
+  const displayNameProblem =
+    draft && baseline
+      ? vaultRenameMessage(baseline.vault, draft.vault.display_name, takenNames)
+      : null;
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -417,18 +415,9 @@ export function VaultSettingsModal({
         const nameDirty =
           toSave.vault.display_name !== normalizeStoredName(baseline.vault.display_name);
         if (nameDirty) {
-          if (displayNameTaken(toSave.vault.display_name, otherDisplayNames)) {
-            failure = t("vault.create.error.duplicate");
-            return;
-          }
-          const validation = validateDisplayName(toSave.vault.display_name);
-          if (validation) {
-            failure = t(
-              displayNameErrorI18nKey(validation),
-              validation === "too_long"
-                ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) }
-                : undefined,
-            );
+          const problem = vaultRenameMessage(baseline.vault, toSave.vault.display_name, takenNames);
+          if (problem) {
+            failure = t(problem.key, problem.params);
             return;
           }
           const renamed = await vaultService.rename(fromId, toSave.vault.display_name);
@@ -506,7 +495,10 @@ export function VaultSettingsModal({
           );
         }
         if (generation !== sectionBusyGenRef.current) return;
-        failure = t(desktopErrorI18nKey(error, "error.settings_save_failed"));
+        const taken = vaultNameTakenMessage(error, toSave.vault.display_name);
+        failure = taken
+          ? t(taken.key, taken.params)
+          : t(desktopErrorI18nKey(error, "error.settings_save_failed"));
         if (!showing()) notice(failure);
       } finally {
         onPersistBusyChange?.(null);
@@ -534,7 +526,7 @@ export function VaultSettingsModal({
       notice,
       onClose,
       t,
-      otherDisplayNames,
+      takenNames,
       vaultService,
       unlockedLocked,
     ],
@@ -741,10 +733,7 @@ export function VaultSettingsModal({
     if (settingsSaveBlocked) return;
     if (!activeArea || !areaDirty || sectionBusy || listsBlocked) return;
 
-    if (activeArea === "general" && draft) {
-      const validation = validateDisplayName(draft.vault.display_name);
-      if (validation || displayNameTakenByAnother) return;
-    }
+    if (activeArea === "general" && displayNameProblem) return;
     if (activeArea === "group" && pendingGroupName) {
       const validation = validateDisplayName(pendingGroupName);
       if (validation) return;
@@ -993,7 +982,7 @@ export function VaultSettingsModal({
                       patchDraft,
                       {
                         displayNameLocked,
-                        displayNameTaken: displayNameTakenByAnother,
+                        displayNameProblem,
                         hiddenLocked,
                         editHold,
                         unlockedLockedHint: unlockedLocked
@@ -1130,7 +1119,7 @@ function renderGeneralSection(
   patchDraft: <S extends keyof VaultSettings>(section: S, patch: Partial<VaultSettings[S]>) => void,
   locks: {
     displayNameLocked: boolean;
-    displayNameTaken: boolean;
+    displayNameProblem: ErrorMessage | null;
     hiddenLocked: boolean;
     editHold: VaultEditHold;
     /** Why this device's unlocked folder group cannot change now. */
@@ -1154,7 +1143,7 @@ function renderGeneralSection(
           settings={draft.vault}
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
-          displayNameTaken={locks.displayNameTaken}
+          displayNameProblem={locks.displayNameProblem}
           editHold={locks.editHold}
           onChange={(patch) => patchDraft("vault", patch)}
           fileManager={draft.file_manager}

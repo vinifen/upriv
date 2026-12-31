@@ -23,13 +23,15 @@ import {
   VAULT_BACKUP_LIST,
   VAULT_UNLOCKED_LIST,
   removeRow,
-  displayNameToVaultId,
   normalizeStoredName,
   parseCloseVaultOutcome,
   parseCreateEnding,
   UPRIV_WORKSPACE_PATH,
   VAULT_WELCOME_README_PATH,
   vaultExportFilename,
+  vaultIdOf,
+  vaultNameHolder,
+  vaultNamesTaken,
   type AppLogFile,
   type AppServices,
   type AppSettingsLoadResult,
@@ -249,6 +251,14 @@ function appendMockLogEvent(event: string, level: "INFO" | "WARN" | "ERROR" = "I
   file.sizeBytes = file.content.length;
 }
 
+/** Refuse the name of a vault that one of `vaults` holds, as core does. */
+function refuseTakenName(name: string, vaults: readonly VaultListItem[]) {
+  const holder = vaultNameHolder(name, vaultNamesTaken(vaults));
+  if (holder) {
+    throw new RpcError(VAULT_ERROR_CODES.VAULT_NAME_TAKEN, "mock: vault name taken", holder);
+  }
+}
+
 /**
  * In-memory AppServices for Expo Go (no `upriv-ffi`).
  * Paths use `content://upriv.mock/...` stubs (SAF-shaped), not desktop FS paths.
@@ -263,8 +273,11 @@ export function createMobileMockServices(): AppServices {
       ...listMockVaultSeedRows(),
       ...extraCreatedVaults.map((row) => structuredClone(row)),
     ];
-    const existing = listed.map((row) => row.id).filter((id) => id !== vaultId);
-    const newId = displayNameToVaultId(trimmed, existing);
+    refuseTakenName(
+      trimmed,
+      listed.filter((row) => row.id !== vaultId),
+    );
+    const newId = vaultIdOf(trimmed);
     const idChanged = newId !== vaultId;
     const settings = getMockVaultSettings(vaultId);
     const nextSettings = {
@@ -347,9 +360,8 @@ export function createMobileMockServices(): AppServices {
       canExportVault: true,
       // A mock vault holds no store to stream files into.
       canImportInto: false,
-      takenIds: () => [],
       async listVaults() {
-        return [...listMockVaultSeedRows(), ...extraCreatedVaults].map((v) => {
+        const vaults = [...listMockVaultSeedRows(), ...extraCreatedVaults].map((v) => {
           const settings = getMockVaultSettings(v.id);
           return {
             ...v,
@@ -359,10 +371,15 @@ export function createMobileMockServices(): AppServices {
             kdf: getMockVaultKdfCost(v.id),
           };
         });
+        return { vaults, takenNames: [], lettersLost: false };
       },
       async createVault(input: CreateVaultInput) {
-        const id = input.settings.vault.id.trim();
-        const settings = { ...input.settings, vault: { ...input.settings.vault, id } };
+        const { settings } = input;
+        const { id } = settings.vault;
+        refuseTakenName(settings.vault.display_name, [
+          ...listMockVaultSeedRows(),
+          ...extraCreatedVaults,
+        ]);
         registerMockVaultSettings(settings);
         const kdf = input.kdf ?? DEFAULT_KDF_COST;
         setMockVaultKdfCost(id, kdf);
@@ -377,8 +394,6 @@ export function createMobileMockServices(): AppServices {
           hidden: settings.vault.hidden,
           kdf,
         };
-        const existing = extraCreatedVaults.findIndex((row) => row.id === item.id);
-        if (existing >= 0) extraCreatedVaults.splice(existing, 1);
         extraCreatedVaults.push(item);
         registerMockVaultId(item.id);
         if (input.welcome) {

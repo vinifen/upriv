@@ -67,6 +67,7 @@ import {
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
   vaultGroupsUnavailable,
+  vaultNamesTaken,
   type DeleteMode,
   type InsufficientRamOptions,
   kdfChangeToast,
@@ -88,6 +89,7 @@ import {
   type VaultGroupsUnavailable,
   type DataFolderExportInclude,
   type DataFolderExportTarget,
+  type VaultList,
   type VaultListItem,
   type VaultListSort,
   type VaultListSortDirection,
@@ -136,6 +138,8 @@ import { useExportFolder } from "@/hooks/useExportFolder";
 import { useVaultExportFolders } from "./useVaultExportFolders";
 import type { VaultListDropSource } from "../lib/vaultImportDrop";
 
+const NOTHING_BEYOND_ROWS: Omit<VaultList, "vaults"> = { takenNames: [], lettersLost: false };
+
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index]);
 }
@@ -158,7 +162,7 @@ export function useVaultListScreen() {
   /** Vaults whose file manager is importing files; the quit overlay lists them. */
   const fileManagerImportVaultIds = useFileManagerSelector(
     (state) =>
-      Object.values(state.entries)
+      [...state.entries.values()]
         .filter((entry) => entry.importInFlight)
         .map((entry) => entry.vaultId),
     sameIds,
@@ -472,8 +476,11 @@ export function useVaultListScreen() {
   const pendingCreatesRef = useRef<Map<string, VaultListItem>>(new Map());
   const pendingCreateGroupsRef = useRef<Map<string, PendingCreateGroupEffect>>(new Map());
 
+  /** What the last list answer says besides its rows. */
+  const [{ takenNames: otherTakenNames, lettersLost }, setBeyondRows] =
+    useState<Omit<VaultList, "vaults">>(NOTHING_BEYOND_ROWS);
   const applyVaultList = useCallback(
-    (rows: VaultListItem[], fetchStartedAt: number) => {
+    ({ vaults: rows, ...beyondRows }: VaultList, fetchStartedAt: number) => {
       for (const row of rows) {
         pendingCreatesRef.current.delete(row.id);
       }
@@ -481,6 +488,7 @@ export function useVaultListScreen() {
         mergePendingCreatingVaults(rows, [...pendingCreatesRef.current.values()]),
         fetchStartedAt,
       );
+      setBeyondRows(beyondRows);
     },
     [initializeVaults],
   );
@@ -541,9 +549,9 @@ export function useVaultListScreen() {
     );
     void vaultService
       .listVaults()
-      .then((rows) => {
+      .then((list) => {
         if (cancelled) return;
-        applyVaultList(rows, fetchStartedAt);
+        applyVaultList(list, fetchStartedAt);
       })
       .catch((error) => {
         if (cancelled) return;
@@ -628,7 +636,7 @@ export function useVaultListScreen() {
   const reloadVaults = useCallback(() => {
     const fetchStartedAt = Date.now();
     void vaultService.listVaults().then(
-      (rows) => applyVaultList(rows, fetchStartedAt),
+      (list) => applyVaultList(list, fetchStartedAt),
       (error: unknown) => showError(error, "toast.refresh_failed"),
     );
   }, [applyVaultList, showError, vaultService]);
@@ -1035,13 +1043,11 @@ export function useVaultListScreen() {
     [patchSettings, setViewMode],
   );
 
-  // The rows' ids, and those a list answer names as taken with no row.
-  const existingVaultIds = useMemo(
-    () => [...vaults.map((vault) => vault.id), ...vaultService.takenIds()],
-    [vaultService, vaults],
+  const takenNames = useMemo(
+    () => [...vaultNamesTaken(vaults), ...otherTakenNames],
+    [otherTakenNames, vaults],
   );
   const existingOrders = useMemo(() => vaults.map((vault) => vault.order ?? 0), [vaults]);
-  const existingDisplayNames = useMemo(() => vaults.map((vault) => vault.displayName), [vaults]);
   const visibleVaults = useMemo(
     () => filterVisibleVaults(vaults, showHiddenVaults),
     [showHiddenVaults, vaults],
@@ -1086,47 +1092,61 @@ export function useVaultListScreen() {
   });
   const pipelineListStatus = useMemo(() => {
     // A close this window started keeps its own row; the quit only adds the rest.
-    const rowWork = {
+    const rowWork = new Map([
       ...orphanedJobs.rowWork,
       ...quitClose.rowWork,
       ...lifecycle.pipelineListStatus.rowWork,
-    };
+    ]);
     for (const job of [passwordJob, kdfJob, storageJob, rebuildJob, backupNowJob, importIntoJob]) {
       if (!job) continue;
-      rowWork[job.vaultId] = vaultRowJobWork({
-        startedAt: job.startedAt,
-        stoppable: job.progress?.stoppable ?? true,
-        stoppingSince: job.stoppingSince,
-      });
+      rowWork.set(
+        job.vaultId,
+        vaultRowJobWork({
+          startedAt: job.startedAt,
+          stoppable: job.progress?.stoppable ?? true,
+          stoppingSince: job.stoppingSince,
+        }),
+      );
     }
     for (const item of waitingBackups) {
-      rowWork[item.vaultId] = { startedAt: null, timed: true, stop: "cancel", stoppingSince: null };
-    }
-    if (changeBackup) {
-      rowWork[changeBackup.vaultId] = vaultRowJobWork({
-        startedAt: changeBackup.startedAt,
-        stoppable: changeBackup.progress.stoppable,
-        stoppingSince: changeBackup.stoppingSince,
+      rowWork.set(item.vaultId, {
+        startedAt: null,
+        timed: true,
+        stop: "cancel",
+        stoppingSince: null,
       });
     }
+    if (changeBackup) {
+      rowWork.set(
+        changeBackup.vaultId,
+        vaultRowJobWork({
+          startedAt: changeBackup.startedAt,
+          stoppable: changeBackup.progress.stoppable,
+          stoppingSince: changeBackup.stoppingSince,
+        }),
+      );
+    }
     if (importInto.rotatingId) {
-      rowWork[importInto.rotatingId] = {
+      rowWork.set(importInto.rotatingId, {
         startedAt: importIntoJob?.startedAt ?? null,
         timed: true,
         stop: null,
         stoppingSince: null,
-      };
+      });
     }
     if (importCloseBackup) {
-      rowWork[importCloseBackup.vaultId] = vaultRowJobWork({
-        startedAt: importCloseBackup.startedAt,
-        stoppable: importCloseBackup.progress?.stoppable ?? true,
-        stoppingSince: importCloseBackup.stoppingSince,
-      });
+      rowWork.set(
+        importCloseBackup.vaultId,
+        vaultRowJobWork({
+          startedAt: importCloseBackup.startedAt,
+          stoppable: importCloseBackup.progress?.stoppable ?? true,
+          stoppingSince: importCloseBackup.stoppingSince,
+        }),
+      );
     }
     // A waiting delete's row cancels it; the running one has no row Stop:
     // Delete now, in More options, ends it early.
-    Object.assign(rowWork, deletePipeline.rowWork);
+    for (const [vaultId, work] of deletePipeline.rowWork) rowWork.set(vaultId, work);
     return {
       ...lifecycle.pipelineListStatus,
       // A create that asked waits for its window's answer, still creating.
@@ -1224,7 +1244,7 @@ export function useVaultListScreen() {
     (vaultId: string) => {
       const queuedBackup = waitingBackups.find((item) => item.vaultId === vaultId);
       if (queuedBackup) return backupJob.cancel(queuedBackup.id);
-      const deleteWork = deletePipeline.rowWork[vaultId];
+      const deleteWork = deletePipeline.rowWork.get(vaultId);
       if (deleteWork) {
         // A running delete has no row Stop. A row whose deletes all wait
         // cancels every one of them: nothing was touched for them.
@@ -1277,9 +1297,9 @@ export function useVaultListScreen() {
     const nameOf = (vaultId: string) =>
       vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId;
     const items: RunningWorkItem[] = [];
-    for (const [vaultId, work] of Object.entries(pipelineListStatus.rowWork ?? {})) {
+    for (const [vaultId, work] of pipelineListStatus.rowWork) {
       // Quit drops waiting backups and deletes before they touch disk.
-      if (work.stop === null || work.stop === "cancel" || vaultId in deletePipeline.rowWork)
+      if (work.stop === null || work.stop === "cancel" || deletePipeline.rowWork.has(vaultId))
         continue;
       const vault = vaults.find((item) => item.id === vaultId);
       const status = vault ? resolveVaultListStatus(vault, pipelineListStatus) : "closed";
@@ -1495,9 +1515,9 @@ export function useVaultListScreen() {
 
               try {
                 const fetchStartedAt = Date.now();
-                const rows = await vaultService.listVaults();
-                applyVaultList(rows, fetchStartedAt);
-                if (rows.some((row) => row.id === result.vaultId)) {
+                const list = await vaultService.listVaults();
+                applyVaultList(list, fetchStartedAt);
+                if (list.vaults.some((row) => row.id === result.vaultId)) {
                   pendingCreatesRef.current.delete(result.vaultId);
                   pendingCreateGroupsRef.current.delete(result.vaultId);
                 }
@@ -1631,7 +1651,7 @@ export function useVaultListScreen() {
           modals.backupVault.id,
           modals.backupVault.displayName,
           existingOrders,
-          existingDisplayNames,
+          takenNames,
           groupIdContainingVault(groups, modals.backupVault.id),
         ),
       );
@@ -1639,7 +1659,7 @@ export function useVaultListScreen() {
       modals.setBackupVaultId(null);
       modals.setCreateVaultOpen(true);
     },
-    [existingDisplayNames, existingOrders, groups, modals, refuseCreateWhileDataFolderExports],
+    [existingOrders, groups, modals, refuseCreateWhileDataFolderExports, takenNames],
   );
 
   const openCreateVaultWithDraft = useCallback(
@@ -2073,6 +2093,7 @@ export function useVaultListScreen() {
       vaults,
       groups,
       groupsUnavailable,
+      lettersLost,
       displayRows: listRows,
       sort,
       onSortChange: handleSortChange,
@@ -2143,7 +2164,7 @@ export function useVaultListScreen() {
           ? lifecycle.pipeline.run.activeStep
           : 0,
       lifecycleWork: modals.lifecycleVault
-        ? (pipelineListStatus.rowWork?.[modals.lifecycleVault.id] ?? null)
+        ? (pipelineListStatus.rowWork.get(modals.lifecycleVault.id) ?? null)
         : null,
       lifecycleVerifyError: lifecycle.credentialError,
       lifecycleFieldPassword: lifecycle.credentialFieldPassword,
@@ -2352,9 +2373,7 @@ export function useVaultListScreen() {
       onChangeStorage: storageChange.changeStorage,
       onStopStorageChange: storageChange.stop,
       groups,
-      otherDisplayNames: vaults
-        .filter((item) => item.id !== modals.settingsVault?.id)
-        .map((item) => item.displayName),
+      takenNames,
       onCommitGroupAssignment: async (vaultId: string, assignment: CreateVaultGroupAssignment) => {
         if (assignment.kind === "create") {
           await handleCreateGroup(assignment.displayName, [vaultId]);
@@ -2466,9 +2485,8 @@ export function useVaultListScreen() {
     },
     createVault: {
       open: modals.createVaultOpen,
-      existingVaultIds,
+      takenNames,
       existingOrders,
-      existingDisplayNames,
       groups,
       groupsUnavailable: groupsUnavailable !== null,
       initialDraft: modals.createVaultInitialDraft,

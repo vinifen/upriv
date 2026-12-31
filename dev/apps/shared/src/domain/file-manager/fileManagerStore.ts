@@ -58,7 +58,7 @@ export interface FileManagerShell {
 export function fileManagerShell(state: FileManagerState): FileManagerShell {
   const entries: FileManagerShellEntry[] = [];
   for (const vaultId of state.order) {
-    const entry = state.entries[vaultId];
+    const entry = state.entries.get(vaultId);
     if (!entry) continue;
     entries.push({
       vaultId,
@@ -97,7 +97,7 @@ export function fileManagerIndicator(
   state: FileManagerState,
   vaultId: string,
 ): FileManagerIndicator {
-  const entry = state.entries[vaultId];
+  const entry = state.entries.get(vaultId);
   if (!entry) return null;
   return entry.importInFlight ? "importing" : entry.surface;
 }

@@ -219,19 +219,25 @@ describe("VaultRow click while work runs", () => {
       assertOpened: (h: ReturnType<typeof makeHandlers>) => void;
     }> = [
       {
-        pipeline: { passwordChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: {
+          passwordChangeVaultIds: ["notes"],
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
+        },
         assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "password"),
       },
       {
-        pipeline: { kdfChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { kdfChangeVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "kdf"),
       },
       {
-        pipeline: { storageChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: {
+          storageChangeVaultIds: ["notes"],
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
+        },
         assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "storage"),
       },
       {
-        pipeline: { exportingVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { exportingVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onExportVault).toHaveBeenCalledWith(VAULT),
       },
       {
@@ -242,20 +248,23 @@ describe("VaultRow click while work runs", () => {
         pipeline: {
           importingVaultIds: ["notes"],
           importIntoVaultIds: ["notes"],
-          rowWork: { notes: STOPPABLE_WORK },
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
         },
         assertOpened: (h) => expect(h.onOpenImportInto).toHaveBeenCalledWith("notes"),
       },
       {
-        pipeline: { backupJobVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { backupJobVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onOpenBackups).toHaveBeenCalledWith("notes"),
       },
       {
-        pipeline: { deletingVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { deletingVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onOpenDelete).toHaveBeenCalledWith("notes"),
       },
       {
-        pipeline: { deletingBackupsVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: {
+          deletingBackupsVaultIds: ["notes"],
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
+        },
         assertOpened: (h) => expect(h.onOpenBackups).toHaveBeenCalledWith("notes"),
       },
     ];
@@ -275,7 +284,7 @@ describe("VaultRow click while work runs", () => {
   it("does nothing on a row click when stoppable background work has no modal", () => {
     const { article, handlers } = renderRow({
       creatingVaultIds: ["notes"],
-      rowWork: { notes: STOPPABLE_WORK },
+      rowWork: new Map([["notes", STOPPABLE_WORK]]),
     });
     expect(article.getAttribute("role")).toBeNull();
     fireEvent.click(article);
@@ -289,7 +298,7 @@ describe("VaultRow click while work runs", () => {
     try {
       const { article, handlers } = renderRow({
         passwordChangeVaultIds: ["notes"],
-        rowWork: { notes: STOPPABLE_WORK },
+        rowWork: new Map([["notes", STOPPABLE_WORK]]),
       });
 
       const stopButton = screen.getByRole("button", { name: "action.stop" });

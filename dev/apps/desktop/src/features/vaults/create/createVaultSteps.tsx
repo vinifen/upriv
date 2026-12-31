@@ -36,6 +36,7 @@ import {
   importsVaultCopy,
   importVaultOnlyApplies,
   validateCreateVaultStep,
+  vaultNameMessage,
   vaultPublicText,
   NO_VAULT_GROUPS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
@@ -48,6 +49,7 @@ import {
   type ErrorMessage,
   type ImportLine,
   type PasswordWeakness,
+  type TakenVaultName,
   type VaultGroup,
   type AppBackupFolders,
   type AppUnlockedFolders,
@@ -62,7 +64,7 @@ import {
 import { useCreateVaultService } from "@/platform/services";
 import { useTranslation, type I18nKey } from "@/i18n";
 import {
-  DisplayNameFieldError,
+  FieldProblem,
   PolicyRadioOption,
   settingsControlClass,
   SettingsField,
@@ -84,6 +86,8 @@ import { desktopErrorI18nKey } from "@/lib/errorMessages";
 
 interface StepProps extends Partial<CreateVaultStepFocusProps> {
   draft: CreateVaultDraft;
+  /** The names the vault cannot take. */
+  takenNames: readonly TakenVaultName[];
   /** What the step still misses, shown or not: a section with one of these opens by itself. */
   problems: readonly CreateVaultValidationCode[];
   /** The problems to show. */
@@ -427,6 +431,7 @@ function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
 
 function CreateVaultNameStep({
   draft,
+  takenNames,
   errors,
   onChange,
   bindFieldRef,
@@ -435,6 +440,10 @@ function CreateVaultNameStep({
 }: StepProps) {
   const { t } = useTranslation();
   const nameId = useId();
+  // Until the person moves on, a blank name is one they have not typed yet.
+  const nameProblem = draft.displayName.trim()
+    ? vaultNameMessage(draft.displayName, takenNames)
+    : null;
 
   return (
     <SettingsFormGrid>
@@ -465,12 +474,8 @@ function CreateVaultNameStep({
               onChange={(e) => onChange({ displayName: e.target.value })}
               className={settingsControlClass}
             />
-            <DisplayNameFieldError name={draft.displayName} allowEmpty />
-            <FieldErrors
-              errors={createVaultErrorsForField(errors, "displayName").filter(
-                (code) => code === "empty" || code === "duplicate",
-              )}
-            />
+            <FieldProblem problem={nameProblem} />
+            <FieldErrors errors={errors.filter((code) => code === "empty")} />
           </SettingsField>
         </SettingsFormGrid>
       </SettingsLockedFields>

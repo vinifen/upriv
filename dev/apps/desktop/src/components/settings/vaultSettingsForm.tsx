@@ -26,6 +26,7 @@ import {
   type AppUnlockedFolders,
   type CompressionPreset,
   type DeviceGroups,
+  type ErrorMessage,
   type FolderRow,
   type HereDevice,
   type InheritedUse,
@@ -38,7 +39,7 @@ import {
   groupAssignmentClearOption,
   requireVaultEditLockedI18nKey,
   liveDisplayNameError,
-  displayNameErrorI18nKey,
+  displayNameErrorMessage,
 } from "@upriv/shared";
 import {
   useDataFolderPath,
@@ -117,6 +118,18 @@ export function SettingsFormGrid({ children }: SettingsFormGridProps) {
   return <div className="space-y-3 sm:space-y-4">{children}</div>;
 }
 
+/** What is wrong with a field, as its message says it. */
+export function FieldProblem({ problem }: { problem: ErrorMessage | null }) {
+  const { t } = useTranslation();
+  if (!problem) return null;
+  return (
+    <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
+      {t(problem.key, problem.params)}
+    </p>
+  );
+}
+
+/** What the name of a group breaks while it is typed. */
 export function DisplayNameFieldError({
   name,
   allowEmpty = false,
@@ -124,17 +137,8 @@ export function DisplayNameFieldError({
   name: string;
   allowEmpty?: boolean;
 }) {
-  const { t } = useTranslation();
   const code = liveDisplayNameError(name, { allowEmpty });
-  if (!code) return null;
-  return (
-    <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
-      {t(
-        displayNameErrorI18nKey(code),
-        code === "too_long" ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) } : undefined,
-      )}
-    </p>
-  );
+  return <FieldProblem problem={code && displayNameErrorMessage(code)} />;
 }
 
 type VaultListSettings = Pick<VaultSettings["vault"], "order" | "hidden">;
@@ -216,8 +220,8 @@ interface VaultSettingsVaultSectionProps {
   hiddenLocked?: boolean;
   /** `vault.display_name` requires closed or recovery. */
   displayNameLocked?: boolean;
-  /** The typed name slugs to another vault. */
-  displayNameTaken?: boolean;
+  /** What stops the vault from taking the typed name. */
+  displayNameProblem?: ErrorMessage | null;
   /** Work beside the vault's status that locks fields (`vaultEditHold`). */
   editHold?: VaultEditHold;
   fileManager: VaultSettings["file_manager"];
@@ -229,7 +233,7 @@ export function VaultSettingsVaultSection({
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
-  displayNameTaken = false,
+  displayNameProblem = null,
   editHold,
   fileManager,
   onFileManagerChange,
@@ -257,20 +261,11 @@ export function VaultSettingsVaultSection({
           disabled={displayNameLocked}
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={
-            !displayNameLocked && (displayNameTaken || liveDisplayNameError(settings.display_name))
-              ? true
-              : undefined
-          }
+          aria-invalid={!displayNameLocked && displayNameProblem ? true : undefined}
           onChange={(e) => onChange({ display_name: e.target.value })}
           className={settingsControlClass}
         />
-        {displayNameLocked ? null : <DisplayNameFieldError name={settings.display_name} />}
-        {displayNameLocked || !displayNameTaken ? null : (
-          <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
-            {t("vault.create.error.duplicate")}
-          </p>
-        )}
+        {displayNameLocked ? null : <FieldProblem problem={displayNameProblem} />}
       </SettingsField>
       {settings.id ? (
         <SettingsField

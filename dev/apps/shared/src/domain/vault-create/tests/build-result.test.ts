@@ -14,7 +14,6 @@ describe("buildCreateVaultResult", () => {
           hide_sizes: true,
         },
       }),
-      ["existing-id"],
     );
 
     expect(result.vaultId).toBe("my-vault");

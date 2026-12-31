@@ -5,10 +5,7 @@ import {
   PASSWORD_WEAKNESS_I18N_KEYS,
   ROW_ARM_CONFIRM_AFTER_MS,
   type ChangeVaultPasswordInput,
-  VAULT_DISPLAY_NAME_MAX_LENGTH,
   vaultPublicText,
-  displayNameErrorI18nKey,
-  displayNameTaken,
   NO_VAULT_GROUPS,
   isVaultInHiddenGroup,
   resolveVaultListStatus,
@@ -16,7 +13,6 @@ import {
   peekVaultSettings,
   vaultSettingsEqual,
   vaultSettingsEqualIgnoringIdentity,
-  validateDisplayName,
   vaultSettingsAreaTitleKey,
   VAULT_SETTINGS_MENU_ICON,
   vaultSettingsToListPatch,
@@ -30,11 +26,15 @@ import {
   requireVaultEditLockedI18nKey,
   vaultListChanges,
   vaultEditHold,
+  validateDisplayName,
+  vaultNameTakenMessage,
+  vaultRenameMessage,
   vaultRowControls,
   rebaseQuietLockedVaultSettings,
   normalizeStoredName,
   jobStepCopy,
   type CreateVaultGroupAssignment,
+  type TakenVaultName,
   type VaultGroup,
   type VaultListItem,
   type VaultPipelineListStatus,
@@ -128,8 +128,8 @@ interface VaultSettingsModalProps {
   onChangeStorage?: (vaultId: string, password: string, storage: VaultStorage) => boolean;
   onStopStorageChange?: () => void;
   groups?: readonly VaultGroup[];
-  /** Display names of the other vaults. A rename that slugs to one of them is refused. */
-  otherDisplayNames?: readonly string[];
+  /** The names a vault cannot take, those of the list included. */
+  takenNames: readonly TakenVaultName[];
   onCommitGroupAssignment?: (
     vaultId: string,
     assignment: CreateVaultGroupAssignment,
@@ -159,7 +159,7 @@ export function VaultSettingsModal({
   onChangeStorage,
   onStopStorageChange,
   groups = NO_VAULT_GROUPS,
-  otherDisplayNames = [],
+  takenNames,
   onCommitGroupAssignment,
 }: VaultSettingsModalProps) {
   const { t } = useTranslation();
@@ -289,13 +289,10 @@ export function VaultSettingsModal({
     [draft, baseline],
   );
   const generalDirty = settingsDirty || sessionDraft.dirty;
-  const displayNameTakenByAnother = Boolean(
-    draft &&
-    baseline &&
-    normalizeStoredName(draft.vault.display_name) !==
-      normalizeStoredName(baseline.vault.display_name) &&
-    displayNameTaken(draft.vault.display_name, otherDisplayNames),
-  );
+  const displayNameProblem =
+    draft && baseline
+      ? vaultRenameMessage(baseline.vault, draft.vault.display_name, takenNames)
+      : null;
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -521,16 +518,9 @@ export function VaultSettingsModal({
       const nameDirty =
         toSave.vault.display_name !== normalizeStoredName(baseline.vault.display_name);
       if (nameDirty) {
-        if (displayNameTaken(toSave.vault.display_name, otherDisplayNames)) {
-          failure = t("vault.create.error.duplicate");
-          return;
-        }
-        const validation = validateDisplayName(toSave.vault.display_name);
-        if (validation) {
-          failure = t(
-            displayNameErrorI18nKey(validation),
-            validation === "too_long" ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) } : undefined,
-          );
+        const problem = vaultRenameMessage(baseline.vault, toSave.vault.display_name, takenNames);
+        if (problem) {
+          failure = t(problem.key, problem.params);
           return;
         }
         const renamed = await vaultService.rename(fromId, toSave.vault.display_name);
@@ -603,7 +593,10 @@ export function VaultSettingsModal({
         );
       }
       if (generation !== busyGenRef.current) return;
-      failure = t(mobileErrorI18nKey(caught, "error.settings_save_failed"));
+      const taken = vaultNameTakenMessage(caught, toSave.vault.display_name);
+      failure = taken
+        ? t(taken.key, taken.params)
+        : t(mobileErrorI18nKey(caught, "error.settings_save_failed"));
       if (!showing()) showToast(failure);
     } finally {
       onPersistBusyChange?.(null);
@@ -632,7 +625,7 @@ export function VaultSettingsModal({
     onClose,
     showToast,
     t,
-    otherDisplayNames,
+    takenNames,
     unlockedLocked,
   ]);
 
@@ -731,10 +724,7 @@ export function VaultSettingsModal({
   const handleSaveClick = () => {
     if (settingsSaveBlocked) return;
     if (!activeArea || !areaDirty || busy) return;
-    if (activeArea === "general" && draft) {
-      const validation = validateDisplayName(draft.vault.display_name);
-      if (validation || displayNameTakenByAnother) return;
-    }
+    if (activeArea === "general" && displayNameProblem) return;
     if (activeArea === "group" && pendingGroupName) {
       const validation = validateDisplayName(pendingGroupName);
       if (validation) return;
@@ -977,7 +967,7 @@ export function VaultSettingsModal({
               draft={draft}
               patchDraft={patchDraft}
               displayNameLocked={displayNameLocked}
-              displayNameTaken={displayNameTakenByAnother}
+              displayNameProblem={displayNameProblem}
               unlockedLockedHint={
                 unlockedLocked
                   ? t(requireVaultEditLockedI18nKey("unlocked_folder", editHold))

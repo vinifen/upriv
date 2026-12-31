@@ -9,6 +9,7 @@ import {
   type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
+  type TakenVaultName,
   type VaultGroup,
 } from "@upriv/shared";
 import { useAppSettingsContext } from "@/features/app/settings";
@@ -42,9 +43,9 @@ const NOTHING_SAVED: VaultListsContext["saved"] = { unlocked: {}, backups: {} };
 interface CreateVaultModalProps {
   open: boolean;
   onClose: () => void;
-  existingVaultIds: readonly string[];
+  /** The names no new vault takes. */
+  takenNames: readonly TakenVaultName[];
   existingOrders: readonly number[];
-  existingDisplayNames?: readonly string[];
   groups?: readonly VaultGroup[];
   /** The groups did not load: the group fields stay off. */
   groupsUnavailable?: boolean;
@@ -57,9 +58,8 @@ interface CreateVaultModalProps {
 export function CreateVaultModal({
   open,
   onClose,
-  existingVaultIds,
+  takenNames,
   existingOrders,
-  existingDisplayNames = [],
   groups = NO_VAULT_GROUPS,
   groupsUnavailable = false,
   initialDraft = null,
@@ -100,9 +100,8 @@ export function CreateVaultModal({
   const importPathRef = useRef("");
   const wizard = useCreateVaultWizard({
     open,
-    existingVaultIds,
+    takenNames,
     existingOrders,
-    existingDisplayNames,
     groups,
     lists: wizardLists,
     initialDraft,
@@ -300,6 +299,7 @@ export function CreateVaultModal({
         <View ref={paneBodyRef} style={styles.body}>
           {renderCreateVaultStep(currentStep, {
             draft,
+            takenNames,
             problems,
             errors: inlineErrors,
             refusedCreates,

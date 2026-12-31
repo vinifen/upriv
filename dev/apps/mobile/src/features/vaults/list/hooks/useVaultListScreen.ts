@@ -33,6 +33,7 @@ import {
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
   vaultGroupsUnavailable,
+  vaultNamesTaken,
   dataFolderCanDeleteInUse,
   dataFolderCanExport,
   fileNameOfPath,
@@ -80,6 +81,7 @@ import {
   type ImportBlockedReport,
   type ImportIntoChoice,
   leftOutReport,
+  type VaultList,
   type VaultListItem,
   type VaultRuntimePatch,
   type DeleteMode,
@@ -157,6 +159,7 @@ import { useVaultListState } from "./useVaultListState";
 import { flattenHierarchyRows, packRowsForBlocks } from "../lib/hierarchyRows";
 
 const PAGE_PAD_H = spacing.md;
+const NOTHING_BEYOND_ROWS: Omit<VaultList, "vaults"> = { takenNames: [], lettersLost: false };
 
 /** A finished wizard's create, with what the person answered to its import so far. */
 interface AskedCreate {
@@ -303,13 +306,14 @@ export function useVaultListScreen() {
   const canReorder =
     vaultListShowDrag && canReorderVaultList({ mode: sortMode, direction: sortDirection });
 
-  // The rows' ids, and those a list answer names as taken with no row.
-  const existingVaultIds = useMemo(
-    () => [...vaults.map((vault) => vault.id), ...vaultService.takenIds()],
-    [vaultService, vaults],
+  /** What the last list answer says besides its rows. */
+  const [{ takenNames: otherTakenNames, lettersLost }, setBeyondRows] =
+    useState<Omit<VaultList, "vaults">>(NOTHING_BEYOND_ROWS);
+  const takenNames = useMemo(
+    () => [...vaultNamesTaken(vaults), ...otherTakenNames],
+    [otherTakenNames, vaults],
   );
   const existingOrders = useMemo(() => vaults.map((vault) => vault.order ?? 0), [vaults]);
-  const existingDisplayNames = useMemo(() => vaults.map((vault) => vault.displayName), [vaults]);
 
   const dataFolderExportService = useDataFolderExportService();
   const {
@@ -456,12 +460,13 @@ export function useVaultListScreen() {
         (listed) => ({ listed }),
         (error: unknown) => ({ error }),
       );
-      const list = await vaultService.listVaults();
+      const { vaults: list, ...beyondRows } = await vaultService.listVaults();
       const groupsAnswer = await groupsRead;
       if (dataFolderEpochRef.current !== epochAtStart) return [];
       for (const row of list) {
         pendingCreatesRef.current.delete(row.id);
       }
+      setBeyondRows(beyondRows);
       setVaults((current) =>
         mergeVaultListSnapshot(
           current,
@@ -1030,7 +1035,7 @@ export function useVaultListScreen() {
     onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
   });
   const pipelineStatus = useMemo(() => {
-    const rowWork = { ...orphanedJobs.rowWork, ...lifecycle.rowWork };
+    const rowWork = new Map([...orphanedJobs.rowWork, ...lifecycle.rowWork]);
     for (const job of [
       exportJob,
       passwordJob,
@@ -1041,40 +1046,54 @@ export function useVaultListScreen() {
       importIntoJob,
     ]) {
       if (!job) continue;
-      rowWork[job.vaultId] = vaultRowJobWork({
-        startedAt: job.startedAt,
-        stoppable: job.progress?.stoppable ?? true,
-        stoppingSince: job.stoppingSince,
-      });
+      rowWork.set(
+        job.vaultId,
+        vaultRowJobWork({
+          startedAt: job.startedAt,
+          stoppable: job.progress?.stoppable ?? true,
+          stoppingSince: job.stoppingSince,
+        }),
+      );
     }
     for (const item of waitingBackups) {
-      rowWork[item.vaultId] = { startedAt: null, timed: true, stop: "cancel", stoppingSince: null };
-    }
-    if (changeBackup) {
-      rowWork[changeBackup.vaultId] = vaultRowJobWork({
-        startedAt: changeBackup.startedAt,
-        stoppable: changeBackup.progress.stoppable,
-        stoppingSince: changeBackup.stoppingSince,
+      rowWork.set(item.vaultId, {
+        startedAt: null,
+        timed: true,
+        stop: "cancel",
+        stoppingSince: null,
       });
     }
+    if (changeBackup) {
+      rowWork.set(
+        changeBackup.vaultId,
+        vaultRowJobWork({
+          startedAt: changeBackup.startedAt,
+          stoppable: changeBackup.progress.stoppable,
+          stoppingSince: changeBackup.stoppingSince,
+        }),
+      );
+    }
     if (importInto.rotatingId) {
-      rowWork[importInto.rotatingId] = {
+      rowWork.set(importInto.rotatingId, {
         startedAt: importIntoJob?.startedAt ?? null,
         timed: true,
         stop: null,
         stoppingSince: null,
-      };
+      });
     }
     if (importIntoCloseBackup) {
-      rowWork[importIntoCloseBackup.vaultId] = vaultRowJobWork({
-        startedAt: importIntoCloseBackup.startedAt,
-        stoppable: importIntoCloseBackup.progress?.stoppable ?? true,
-        stoppingSince: importIntoCloseBackup.stoppingSince,
-      });
+      rowWork.set(
+        importIntoCloseBackup.vaultId,
+        vaultRowJobWork({
+          startedAt: importIntoCloseBackup.startedAt,
+          stoppable: importIntoCloseBackup.progress?.stoppable ?? true,
+          stoppingSince: importIntoCloseBackup.stoppingSince,
+        }),
+      );
     }
     // A waiting delete's row cancels it; the running one has no row Stop:
     // Delete now, in More options, ends it early.
-    Object.assign(rowWork, deletePipeline.rowWork);
+    for (const [vaultId, work] of deletePipeline.rowWork) rowWork.set(vaultId, work);
     return {
       openingVaultIds: [...lifecycle.openingVaultIds],
       closingVaultIds: [...lifecycle.closingVaultIds],
@@ -1168,7 +1187,7 @@ export function useVaultListScreen() {
     (vaultId: string) => {
       const queuedBackup = waitingBackups.find((item) => item.vaultId === vaultId);
       if (queuedBackup) return backupJob.cancel(queuedBackup.id);
-      const deleteWork = deletePipeline.rowWork[vaultId];
+      const deleteWork = deletePipeline.rowWork.get(vaultId);
       if (deleteWork) {
         // A running delete has no row Stop. A row whose deletes all wait
         // cancels every one of them: nothing was touched for them.
@@ -1242,7 +1261,7 @@ export function useVaultListScreen() {
   // Jobs, closes, and imports keep the phone awake until the last one ends.
   useKeepAwakeWhile(
     overwrite.job !== null ||
-      Object.keys(pipelineStatus.rowWork).length > 0 ||
+      pipelineStatus.rowWork.size > 0 ||
       pipelineStatus.closingVaultIds.length > 0 ||
       backupExport.job !== null ||
       backupMove.job !== null ||
@@ -2114,9 +2133,9 @@ export function useVaultListScreen() {
     showGroupSettings,
     vaultListAllowDragIntoGroup,
     canReorder,
-    existingVaultIds,
+    takenNames,
+    lettersLost,
     existingOrders,
-    existingDisplayNames,
     vaultInfoVault,
     settingsVault,
     backupsVault,

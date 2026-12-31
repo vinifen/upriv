@@ -62,14 +62,18 @@ use crate::error::{Result, UprivError};
 use crate::failure::classify_write_failure;
 use crate::folder_list::backup::{upriv_folder_of, BackupPlace};
 use crate::folder_list::backup_dirs::{
-    backups_of, make_zips_dir, remove_empty_zips_dirs, zips_dir, zips_dir_name, zips_dirs,
+    backups_of, make_zips_dir, remove_empty_backup_folder, remove_empty_zips_dirs, zips_dir,
+    zips_dir_name, zips_dirs,
 };
 use crate::folder_list::{first_that_works, ListKind, ListedRow, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
     flush_is_unsupported, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
 };
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{default_backup_folder, DataFolder, STORE_DIR_NAME};
+use crate::paths::{
+    default_backup_folder, is_vault_id_part, text_for_file_name, vault_id_is_valid, DataFolder,
+    STORE_DIR_NAME,
+};
 use crate::renames::{refused, rename_durable, RenameError, Renames};
 use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
@@ -284,7 +288,7 @@ fn unnamed_stamp(file: &str) -> Option<String> {
         .get(..BACKUP_STAMP_LEN)
         .filter(|stamp| is_backup_stamp(stamp))?;
     let id = &stem[BACKUP_STAMP_LEN..];
-    let id_fits = id.is_empty() || id.strip_prefix('-').is_some_and(is_id_part);
+    let id_fits = id.is_empty() || id.strip_prefix('-').is_some_and(is_vault_id_part);
     id_fits.then(|| stamp.to_string())
 }
 
@@ -296,17 +300,6 @@ pub(super) fn backup_name_of(file: &str) -> String {
         return String::new();
     }
     file.strip_suffix(".zip").unwrap_or(file).to_string()
-}
-
-/// The start of a vault id, as a zip name keeps it: what a vault id holds,
-/// with no `-` at either end.
-fn is_id_part(id: &str) -> bool {
-    !id.is_empty()
-        && !id.starts_with('-')
-        && !id.ends_with('-')
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// One file name of a zip, which joined to a folder names one file of that
@@ -395,7 +388,7 @@ fn name_room_of(path: &Path) -> BackupNameRoom {
 /// The checks a backup's file name starts from: a stamp, and the id of the
 /// vault it holds.
 fn check_stamp_and_id(stamp: &str, vault_id: &str) -> Result<()> {
-    if is_backup_stamp(stamp) && crate::paths::slug_id_is_valid(vault_id) {
+    if is_backup_stamp(stamp) && vault_id_is_valid(vault_id) {
         Ok(())
     } else {
         Err(UprivError::VaultPathNotFound(format!("{stamp}-{vault_id}")))
@@ -403,16 +396,15 @@ fn check_stamp_and_id(stamp: &str, vault_id: &str) -> Result<()> {
 }
 
 /// `<stamp>-<id><tail>` with as much of `vault_id` as `room` takes, cut at
-/// its end and with no `-` left there; `None` when none of it fits.
+/// its end between characters; `None` when none of it fits.
 fn with_id_part(room: &NameRoom, stamp: &str, vault_id: &str, tail: &str) -> Option<String> {
-    let fixed = format!("{stamp}-{tail}");
-    // An id is ASCII: each of its characters is one byte and one UTF-16 unit.
-    let spare = (room.units.checked_sub(fixed.encode_utf16().count())?)
-        .min(room.bytes.checked_sub(fixed.len())?);
-    let kept = vault_id
-        .get(..spare.min(vault_id.len()))?
-        .trim_end_matches('-');
-    (!kept.is_empty()).then(|| format!("{stamp}-{kept}{tail}"))
+    let named = |id: &str| format!("{stamp}-{id}{tail}");
+    let ends = vault_id.char_indices().map(|(at, c)| at + c.len_utf8());
+    let kept = ends
+        .map(|end| &vault_id[..end])
+        .take_while(|id| room.takes(&named(id)))
+        .last()?;
+    Some(named(kept))
 }
 
 /// The file name of the backup `stamp` of `vault_id` in a folder with
@@ -424,12 +416,12 @@ fn backup_zip_filename(room: &NameRoom, stamp: &str, vault_id: &str) -> Result<S
     Ok(with_id_part(room, stamp, vault_id, ".zip").unwrap_or_else(|| format!("{stamp}.zip")))
 }
 
-/// The name the person typed as a backup keeps it: its runs of spaces made
-/// one, the dots and spaces at its end dropped. Refused
-/// (`backup_name_invalid`) when more than [`BACKUP_NAME_MAX_CHARS`]
-/// characters, or when nothing is left.
+/// The name the person typed as a backup keeps it, which is its file name:
+/// each emoji made `_`, its runs of spaces made one, the dots and spaces at
+/// its end dropped. Refused (`backup_name_invalid`) when more than
+/// [`BACKUP_NAME_MAX_CHARS`] characters, or when nothing is left.
 fn stored_backup_name(typed: &str) -> Result<String> {
-    let name = crate::paths::normalize_stored_name(typed);
+    let name = crate::paths::normalize_stored_name(&text_for_file_name(typed));
     if name.chars().count() > BACKUP_NAME_MAX_CHARS {
         return Err(UprivError::BackupNameInvalid);
     }
@@ -1189,7 +1181,7 @@ impl ZipMeta {
     /// The id the zip's folder holds, or `vault_id`'s, the vault it is listed
     /// under, when that is no id.
     fn id_or<'a>(&'a self, vault_id: &'a str) -> &'a str {
-        if crate::paths::slug_id_is_valid(&self.vault_id) {
+        if vault_id_is_valid(&self.vault_id) {
             &self.vault_id
         } else {
             vault_id
@@ -1697,7 +1689,7 @@ pub fn save_backup_now(root: &DataFolder, vault_id: &str, job_id: &str) -> Resul
 /// `id` for a log line, only when it is a vault folder id: a request may carry
 /// anything there.
 pub(crate) fn vault_id_log_field(vault_id: &str) -> Option<(&'static str, &str)> {
-    crate::paths::slug_id_is_valid(vault_id).then_some(("id", vault_id))
+    vault_id_is_valid(vault_id).then_some(("id", vault_id))
 }
 
 /// Write a zip where this vault's backups go: the first folder of its list
@@ -3742,7 +3734,8 @@ fn move_zip(
 }
 
 impl MovedBackups {
-    /// Take the vault's backups from `from` to `to`; no folder is at `to`. The
+    /// Take the vault's backups from `from` to `to`, where at most a folder
+    /// with nothing of the person's is ([`holds_nothing_of_the_persons`]). The
     /// folder goes whole, except while it holds a backup of another vault
     /// too: then only this vault's files go. A move that fails is undone.
     pub(super) fn follow(vault_dir: &Path, from: &Path, to: &Path) -> Result<Self> {
@@ -3754,6 +3747,7 @@ impl MovedBackups {
         if !from.host_is_dir() {
             return Ok(moved(Went::Zips(Vec::new())));
         }
+        remove_empty_backup_folder(to);
         let identity = crate::store::vault_identity(&vault_dir.join(crate::paths::STORE_DIR_NAME));
         let targets = match zips_of_vault_in(from.to_path_buf(), vault_dir, identity, false) {
             Ok(zips) if zips.shared => zips.targets,
@@ -5561,20 +5555,6 @@ mode = "encrypted"
         let bundle =
             export_backups(&root, "notes", &[first, second], out.path(), &test_job_id()).unwrap();
         assert_eq!(bundle.path, out.path().join("notes-backups_2.zip"));
-    }
-
-    #[test]
-    fn a_numbered_backup_export_is_not_in_the_form_a_backup_is_written_with() {
-        // An id may end in a number; the export's number follows an
-        // underscore, which no id holds, so the copy names no other vault.
-        for id in ["notes", "pictures-2"] {
-            let backup = backup_zip_filename(&room_at(40), "20261124193307", id).unwrap();
-            assert_eq!(unnamed_stamp(&backup).as_deref(), Some("20261124193307"));
-            let stem = backup.strip_suffix(".zip").unwrap();
-            let numbered = NumberedExportName::new(stem, "zip").file_name(2);
-            assert_eq!(numbered, format!("20261124193307-{id}_2.zip"));
-            assert_eq!(unnamed_stamp(&numbered), None);
-        }
     }
 
     #[test]
@@ -7604,6 +7584,10 @@ mode = "encrypted"
             stored_backup_name("  Trip   to the sea. ").unwrap(),
             "Trip to the sea"
         );
+        assert_eq!(
+            stored_backup_name("❤️ antes da viagem").unwrap(),
+            "_ antes da viagem"
+        );
         let long = "x".repeat(BACKUP_NAME_MAX_CHARS + 1);
         for typed in ["", "   ", ". .", long.as_str()] {
             assert!(
@@ -7646,20 +7630,21 @@ mode = "encrypted"
     }
 
     /// Only the form a backup is written with has no name: its stamp, then
-    /// nothing, or `-` and the start of an id with no `-` at its end.
+    /// nothing, or `-` and the start of an id.
     #[test]
     fn a_file_has_no_name_only_in_the_form_a_backup_is_written_with() {
         for file in [
             "20260101000000-notes.zip",
             "20260101000000-no.zip",
             "20260101000000-my-notes.zip",
+            "20260101000000-my-.zip",
+            "20260101000000-写真_1.zip",
             "20260101000000.zip",
         ] {
             assert_eq!(unnamed_stamp(file).as_deref(), Some(STAMP), "{file}");
         }
         for file in [
             "20260101000000-.zip",
-            "20260101000000-notes-.zip",
             "20260101000000-Notes.zip",
             "20260101000000x.zip",
             "20260101000000 Trip.zip",
@@ -7710,10 +7695,10 @@ mode = "encrypted"
             backup_zip_filename(&room_at(228), STAMP, "notes").unwrap(),
             "20260101000000-no.zip"
         );
-        // A cut never leaves a `-` at the end.
+        // The cut falls between two characters.
         assert_eq!(
-            backup_zip_filename(&room_at(227), STAMP, "my-notes").unwrap(),
-            "20260101000000-my.zip"
+            backup_zip_filename(&room_at(227), STAMP, "a\u{20000}\u{20000}").unwrap(),
+            "20260101000000-a\u{20000}.zip"
         );
         assert_eq!(
             backup_zip_filename(&room_at(230), STAMP, "notes").unwrap(),
@@ -7763,7 +7748,7 @@ mode = "encrypted"
         let room = room_at(40);
         // 255 less the 25 of `-backup_99.zip.upriv-part`.
         assert_eq!(room.for_name().bytes, 230);
-        let wide = "😀".repeat(57);
+        let wide = "\u{20000}".repeat(57);
         let fits = format!("{wide}ab");
         assert_eq!(
             named_zip_filename(&room, &fits).unwrap(),
@@ -7788,7 +7773,7 @@ mode = "encrypted"
             format!("{wide}_2.zip")
         );
         assert_eq!(
-            numbered_zip_filename(&room, &format!("{wide}😀"), 2).unwrap(),
+            numbered_zip_filename(&room, &format!("{wide}\u{20000}"), 2).unwrap(),
             format!("{wide}_2.zip")
         );
     }

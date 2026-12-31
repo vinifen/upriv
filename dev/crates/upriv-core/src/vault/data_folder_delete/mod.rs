@@ -64,6 +64,7 @@ use crate::folder_probe::{within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, VaultLock};
 use crate::logging::{clear_logging_session, log_event, reset_data_folder_ready, LogLevel};
+use crate::paths::listing::folders_in;
 use crate::paths::opened::forget_opened_choice;
 use crate::paths::{app_home_dir, DataFolder, DATA_FOLDER_README, STORE_DIR_NAME};
 use crate::runtime_state::{load_runtime_state_readonly, release_recorded_mount};
@@ -138,10 +139,10 @@ fn delete_target(row: Option<u32>) -> Result<DataFolderTarget> {
     data_folder_target(row, || UprivError::DataFolderDeleteBusy)
 }
 
-/// Real directories under `vaults/` (symlinks and stray files excluded), sorted
-/// by folder name for deterministic inspection and lock order.
+/// Real directories under `vaults/` (symlinks and stray files excluded), by
+/// folder name, sorted for deterministic inspection and lock order.
 fn real_vault_dirs(vaults_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let mut dirs = super::data_folder_export::vault_dirs(vaults_dir)?
+    Ok(folders_in(vaults_dir)?
         .into_iter()
         .map(|path| {
             let name = path
@@ -151,9 +152,7 @@ fn real_vault_dirs(vaults_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
                 .into_owned();
             (name, path)
         })
-        .collect::<Vec<_>>();
-    dirs.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(dirs)
+        .collect())
 }
 
 /// True when any of the vault's own files (other than `vault_settings.toml`, checked
@@ -1463,7 +1462,7 @@ mod tests {
         let home = TestHome::new();
         let target_dir = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(target_dir.path()).unwrap();
-        make_vault(&target, "alpha", "Alpha Vault", false);
+        make_vault(&target, "alpha", "Alpha", false);
 
         save_row_below_default(home.path(), target_dir.path());
 
@@ -1484,7 +1483,7 @@ mod tests {
             delete_confirmed(Some(1), DeleteMode::Keys, false, false, &test_job_id()).unwrap_err();
         match err {
             UprivError::DataFolderDeleteRefused { vault, reason } => {
-                assert_eq!(vault, "Alpha Vault");
+                assert_eq!(vault, "Alpha");
                 assert_eq!(reason, DataFolderDeleteRefusal::VaultOpenElsewhere);
             }
             other => panic!("expected DataFolderDeleteRefused, got {other:?}"),
@@ -1503,8 +1502,8 @@ mod tests {
         let home = TestHome::new();
         let target_dir = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(target_dir.path()).unwrap();
-        make_vault(&target, "newer", "Newer Vault", false);
-        make_vault(&target, "broken", "Broken Vault", false);
+        make_vault(&target, "newer", "Newer", false);
+        make_vault(&target, "broken", "Broken", false);
 
         // Make `app_settings.toml` and `newer/vault_settings.toml` look written by a newer Upriv.
         std::fs::write(target.root().join(APP_SETTINGS_REL), "format_version = 9\n").unwrap();
@@ -1685,7 +1684,7 @@ mod tests {
         let home = TestHome::new();
         let target_dir = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(target_dir.path()).unwrap();
-        make_vault(&target, "plain-v", "Plain Vault", false);
+        make_vault(&target, "plain-v", "Plain V", false);
 
         let device_key = this_device().record_key();
         // Write a `state.json` containing one record on another device, one on
@@ -1699,7 +1698,7 @@ mod tests {
                         {
                             "device": "deadbeef12345678",
                             "system": "windows",
-                            "path": "C:\\away\\upriv-unlocked\\Plain Vault",
+                            "path": "C:\\away\\upriv-unlocked\\Plain V",
                             "in_data_folder": false,
                             "token": "tok-other",
                             "folder_id": "id-other",
@@ -1708,7 +1707,7 @@ mod tests {
                         {
                             "device": device_key,
                             "system": DeviceSystem::current(),
-                            "path": "/nonexistent-upriv-drive-xyz/upriv-unlocked/Plain Vault",
+                            "path": "/nonexistent-upriv-drive-xyz/upriv-unlocked/Plain V",
                             "in_data_folder": false,
                             "token": "tok-away",
                             "folder_id": "id-away",

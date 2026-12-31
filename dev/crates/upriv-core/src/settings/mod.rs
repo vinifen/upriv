@@ -33,31 +33,13 @@ pub fn enter_data_folder(root: &crate::paths::DataFolder, switched: bool) {
 }
 
 fn clean_folder_settings(root: &crate::paths::DataFolder) {
-    use crate::host_fs::HostFsQuery;
-
     app_settings::clean_app_settings(root.root());
     vault_groups::clean_groups(root);
-    let vaults = root.vaults_dir();
-    if !crate::host_fs::symlink_metadata(&vaults)
-        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.host_is_dir())
-    {
-        return;
-    }
-    let Ok(entries) = crate::host_fs::read_dir(vaults) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !entry
-            .file_type()
-            .is_ok_and(|kind| !kind.is_symlink() && kind.host_is_dir())
-        {
-            continue;
-        }
-        let dir = entry.path();
+    for dir in crate::paths::listing::folders_in(&root.vaults_dir()).unwrap_or_default() {
         let Some(id) = dir.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !crate::paths::slug_id_is_valid(id) {
+        if !crate::paths::vault_id_is_valid(id) {
             continue;
         }
         let _ = crate::session::try_with_vault_dir_lock(&dir, || {
@@ -96,11 +78,10 @@ pub use edit_policy::{
 };
 pub use list_saves::{AppListChanges, ListsSaved, VaultListChanges};
 pub use vault_groups::{
-    backups_folder_ids, create_vault_group_with_sort, delete_vault_group, known_vault_ids,
-    load_vault_groups, remap_grouped_vault_id, remove_vault_from_groups,
-    reorder_vault_group_vaults, reorder_vault_groups, taken_vault_ids, update_vault_group,
-    vault_groups_path, UpdateVaultGroupParams, VaultGroup, VaultGroupCreate, VaultGroupUpdate,
-    VaultGroupsFile, VAULT_GROUPS_FILE_NAME,
+    create_vault_group_with_sort, delete_vault_group, known_vault_ids, load_vault_groups,
+    remap_grouped_vault_id, remove_vault_from_groups, reorder_vault_group_vaults,
+    reorder_vault_groups, update_vault_group, vault_groups_path, UpdateVaultGroupParams,
+    VaultGroup, VaultGroupCreate, VaultGroupUpdate, VaultGroupsFile, VAULT_GROUPS_FILE_NAME,
 };
 pub(crate) use vault_settings::VAULT_SETTINGS_FILE_NAME;
 pub use vault_settings::{

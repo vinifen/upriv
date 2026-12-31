@@ -87,9 +87,19 @@ pub enum UprivError {
     #[error("vault group not found: {0}")]
     VaultGroupNotFound(String),
 
-    /// Registry folder already exists (`vaults/<id>/`).
+    /// Something that is no vault stands where `vaults/<id>/` goes.
     #[error("vault already exists: {0}")]
     VaultAlreadyExists(PathBuf),
+
+    /// The name's folder would be one something else already holds, on this
+    /// system or on another a data folder goes to.
+    #[error("vault name taken: {}", .0.id)]
+    VaultNameTaken(TakenName),
+
+    /// The data folder's drive was mounted without the letters of the vault's
+    /// id: it would give the folder back under another name.
+    #[error("the drive was mounted without the letters of this name")]
+    VaultNameNotOnDrive,
 
     /// Unlock / wrap AEAD failed — treat as wrong password (do not distinguish tamper).
     #[error("wrong password")]
@@ -569,6 +579,23 @@ pub enum PlainDestinationReason {
     NotAFolder,
     /// App-private storage on a phone. Other apps could not open the files.
     PrivateStorage,
+}
+
+/// A name no new vault takes, by the id it gives. Wire: an entry of
+/// `takenNames`, and the details of `vault_name_taken`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenName {
+    pub id: String,
+    pub by: NameHolder,
+}
+
+/// What holds a taken name. Wire `reason`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameHolder {
+    /// Another vault, of this name.
+    Vault { name: String },
+    /// An entry of `upriv-backups/`, beside `.upriv`, that is no vault's.
+    BackupsFolder,
 }
 
 /// One line of an import's list: an item that cannot be imported, found

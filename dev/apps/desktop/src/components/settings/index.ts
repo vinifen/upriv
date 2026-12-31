@@ -18,6 +18,7 @@ export {
   SettingsField,
   SettingsFormGrid,
   DisplayNameFieldError,
+  FieldProblem,
   usePickFolder,
   useListOnScreen,
   VaultSettingsBackupSection,

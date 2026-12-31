@@ -21,7 +21,7 @@ interface QuitCloseRows {
   erasingVaultIds: readonly string[];
   rotatingVaultIds: readonly string[];
   backingUpVaultIds: readonly string[];
-  rowWork: Readonly<Record<string, VaultRowWork>>;
+  rowWork: ReadonlyMap<string, VaultRowWork>;
 }
 
 /** The quit's close as the list sees it: whether the quit started, and its rows. */
@@ -35,7 +35,7 @@ const NO_ROWS: QuitCloseRows = {
   erasingVaultIds: [],
   backingUpVaultIds: [],
   rotatingVaultIds: [],
-  rowWork: {},
+  rowWork: new Map(),
 };
 
 /** Vaults core holds open that the quit does not track yet, waiting for it. */
@@ -149,14 +149,14 @@ export function useQuitCloseProgress(
   const rows = useMemo(() => {
     if (closes.length === 0) return NO_ROWS;
     const closing = closes.filter((vault) => quitCloseRuns(vault.stage));
-    const rowWork: Record<string, VaultRowWork> = {};
+    const rowWork = new Map<string, VaultRowWork>();
     for (const vault of closing) {
-      rowWork[vault.vaultId] = {
+      rowWork.set(vault.vaultId, {
         startedAt: vault.startedAt,
         timed: true,
         stop: null,
         stoppingSince: null,
-      };
+      });
     }
     return {
       closingVaultIds: closing.map((vault) => vault.vaultId),

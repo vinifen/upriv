@@ -340,7 +340,7 @@ impl Job {
         vault_id: Option<&str>,
         work: impl FnOnce(&Job) -> Result<T>,
     ) -> Result<T> {
-        let vault_id = vault_id.filter(|id| crate::paths::slug_id_is_valid(id));
+        let vault_id = vault_id.filter(|id| crate::paths::vault_id_is_valid(id));
         let job = Self::start_tagged_in(registry, id, Some(kind), vault_id)?;
         log_started(kind, vault_id);
         let started = Instant::now();

@@ -23,6 +23,7 @@ use crate::store::{
 use super::open_close::abandon_failed_import;
 use super::persistence::{recorded_files_bytes, save_vault_persistence, VaultPersistence};
 use super::positions::PositionsList;
+use super::taken_names::{refuse_taken, settle_identity};
 use super::unfinished::{forget_import, record_import, CREATING_MARKER_FILE};
 use super::welcome::VaultWelcome;
 
@@ -128,14 +129,7 @@ pub(super) fn create_vault_with_welcome(
         Some(welcome) => welcome.files()?.to_vec(),
         None => Vec::new(),
     };
-    // Folder is `vaults/<trimmed>/` (`vault_id_component`). Persist that same id
-    // so list does not skip the row (`[vault].id` must match the directory name).
-    let id = settings.vault.id.trim().to_string();
-    settings.vault.id = id.clone();
-    settings.vault.display_name =
-        crate::settings::vault_settings::normalize_and_validate_display_name(
-            &settings.vault.display_name,
-        )?;
+    let id = settle_identity(&mut settings)?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
     let ClaimedDir {
@@ -233,9 +227,7 @@ pub(super) struct ClaimedDir {
 /// section. The registry lock covers only that, so Argon2 does not block
 /// rename. A data-folder export takes the same section: it either sees this
 /// vault on its way in, or this create refuses while the export runs. An id
-/// whose folder holds a vault, or whose backups beside `.upriv`
-/// (`upriv-backups/<id>/`) are there, is taken (`VaultAlreadyExists`), so a
-/// new vault never lands on another's backups.
+/// that something else holds is refused ([`refuse_taken`]).
 ///
 /// A create that fails removes the folder it holds, never the vault of
 /// another drive that took its place meanwhile ([`HeldFolder::remove`]).
@@ -247,10 +239,7 @@ pub(super) fn claim_new_vault_dir(
     with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let held = hold_vault(root, vault_id)?;
-        let backups = crate::paths::default_backup_folder(dest);
-        if crate::host_fs::symlink_metadata(&backups).is_ok() {
-            return Err(UprivError::VaultAlreadyExists(dest.to_path_buf()));
-        }
+        refuse_taken(root, vault_id, None)?;
         with_vault_dir_lock(dest, || match crate::host_fs::create_dir_private(dest) {
             Ok(()) => Ok(()),
             Err(error)
@@ -280,23 +269,6 @@ mod tests {
 
     const PW: &[u8] = b"pass-word-ok";
 
-    #[test]
-    fn an_id_whose_backups_are_beside_the_data_folder_is_taken() {
-        let (_tmp, root) = data_folder_with(&[]);
-        let backups = root.backups_dir("notes").unwrap().join("rotating");
-        crate::host_fs::create_dir_all(&backups).unwrap();
-        crate::host_fs::write(backups.join("theirs.zip"), "zip").unwrap();
-        assert!(matches!(
-            create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF),
-            Err(UprivError::VaultAlreadyExists(_))
-        ));
-        assert!(!root.vault_dir("notes").unwrap().host_exists());
-        assert_eq!(
-            crate::host_fs::read(backups.join("theirs.zip")).unwrap(),
-            b"zip"
-        );
-    }
-
     /// What a create cut off before its first file leaves holds no name back.
     /// Anything else in the folder does, whatever stands beside the mark.
     #[test]
@@ -322,7 +294,7 @@ mod tests {
             crate::host_fs::write(dest.join(other), "kept").unwrap();
             assert!(matches!(
                 create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF),
-                Err(UprivError::VaultAlreadyExists(_))
+                Err(UprivError::VaultNameTaken(_))
             ));
             assert_eq!(crate::host_fs::read(dest.join(other)).unwrap(), b"kept");
         }
@@ -371,7 +343,7 @@ mod tests {
     fn a_vault_that_takes_the_place_of_the_one_being_made_is_left_alone() {
         use crate::test_support::{copy_dir, dir_bytes};
         let (_other, other) = data_folder_with(&[]);
-        create_vault(&other, quiet_settings("notes", "Theirs"), PW, FAST_KDF).unwrap();
+        create_vault(&other, quiet_settings("notes", "NOTES"), PW, FAST_KDF).unwrap();
         let theirs = other.vault_dir("notes").unwrap();
 
         let (tmp, root) = data_folder_with(&[]);

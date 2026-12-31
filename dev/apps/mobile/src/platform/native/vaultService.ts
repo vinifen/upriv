@@ -66,25 +66,18 @@ const contentIo: ContentTreeImportIo = {
   },
 };
 
-/** The ids the last `vault_list` answer named as taken. */
-let lastTakenIds: readonly string[] = [];
-
 /** Native → `upriv-ffi` vault list / create / import / import into / settings / rename / delete / export. */
 export const nativeVaultService = createLiveVaultService({
   async listVaults() {
-    const { vaults, fileNotices, tooNew, takenIds } = await rpcVaultList();
+    const { fileNotices, tooNew, ...list } = await rpcVaultList();
     nativeFileNoticeFeed.push(fileNotices);
     nativeTooNewStore.set(tooNew);
-    lastTakenIds = takenIds;
-    return vaults;
+    return list;
   },
   async endedSessions() {
     const { vaults, fileNotices } = await rpcVaultSessionsEnded();
     nativeFileNoticeFeed.push(fileNotices);
     return vaults;
-  },
-  takenIds() {
-    return lastTakenIds;
   },
   createVault(input: CreateVaultInput, job) {
     return rpcVaultCreate(input, job);

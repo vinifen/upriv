@@ -39,6 +39,12 @@ describe("useDataFolderExportDestination", () => {
     }
   });
 
+  it("shows an emoji as the _ the file name holds", () => {
+    const { result } = renderHook(() => useDataFolderExportDestination());
+    act(() => result.current.setZipName("Viagem 📷"));
+    expect(result.current.zipName).toBe("Viagem _");
+  });
+
   it("includes the backups until told otherwise", () => {
     const { result } = renderHook(() => useDataFolderExportDestination());
     expect(result.current.includeBackups).toBe("none");

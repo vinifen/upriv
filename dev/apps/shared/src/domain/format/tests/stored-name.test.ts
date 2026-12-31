@@ -12,4 +12,13 @@ describe("normalizeStoredName", () => {
     expect(normalizeStoredName("   ")).toBe("");
     expect(normalizeStoredName("Notes")).toBe("Notes");
   });
+
+  it("joins every kind of space, and leaves a character with no width", () => {
+    expect(normalizeStoredName("a\u00a0\u3000b\u0085c")).toBe("a b c");
+    expect(normalizeStoredName("a\ufeffb")).toBe("a\ufeffb");
+  });
+
+  it("composes accents written apart", () => {
+    expect(normalizeStoredName("Sa\u0303o")).toBe("S\u00e3o");
+  });
 });

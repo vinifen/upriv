@@ -22,9 +22,10 @@ use crate::folder_list::backup_dirs::zips_dir;
 use crate::held_folder::HeldFolder;
 use crate::host_fs::{folder_identity, File, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
+use crate::paths::listing::folders_in;
+use crate::paths::{vault_id_is_valid, DataFolder, STORE_DIR_NAME};
 use crate::session::{with_vault_dir_lock, BackupReadGuard, Job, JobKind};
-use crate::settings::{save_vault_settings, taken_vault_ids, VaultSettings};
+use crate::settings::{save_vault_settings, VaultSettings};
 use crate::store::{
     blob_file_id, content_hash_hex, ensure_danger_notice, inspect_header_versions, vault_identity,
     VaultStorage, DATA_DIR_NAME,
@@ -38,7 +39,6 @@ use super::carried_backups::{
 };
 use super::carried_settings::parse_carried_vault_settings;
 use super::create::{claim_new_vault_dir, fresh_marks, ClaimedDir, NewVault};
-use super::data_folder_export::vault_dirs;
 use super::export::{hold_closed_vault, with_held_vault, ClosedVaultUse};
 use super::folder_vault::{look_into, ChosenFolder};
 use super::found_vault::{in_zip, Found};
@@ -48,6 +48,7 @@ use super::os_import::{
     drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem, ChosenName,
 };
 use super::persistence::{backup_written_at, save_vault_persistence, VaultPersistence, WrittenZip};
+use super::taken_names::settle_identity;
 use super::unfinished::{forget_import, record_import};
 use super::unread::GapReader;
 use super::vault_source::{
@@ -72,7 +73,7 @@ pub struct ImportedStore {
 /// no locator.
 fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
     let (id, key) = path.strip_prefix(BACKUP_LOCATOR_PREFIX)?.split_once('/')?;
-    if !crate::paths::slug_id_is_valid(id) {
+    if !vault_id_is_valid(id) {
         return None;
     }
     split_backup_locator(key).map(|key| (id.to_string(), key))
@@ -216,9 +217,9 @@ fn own_vault_at(root: &DataFolder, store: &Path) -> Result<Option<String>> {
     let is_chosen = |dir: &PathBuf| {
         folder_identity(&dir.join(STORE_DIR_NAME)).is_ok_and(|identity| identity == chosen)
     };
-    let dir = vault_dirs(&root.vaults_dir())?.into_iter().find(is_chosen);
+    let dir = folders_in(&root.vaults_dir())?.into_iter().find(is_chosen);
     let id = dir.and_then(|dir| Some(dir.file_name()?.to_str()?.to_string()));
-    Ok(id.filter(|id| slug_id_is_valid(id)))
+    Ok(id.filter(|id| vault_id_is_valid(id)))
 }
 
 /// Copy the vault `source` reads into a new one. What refuses it is asked
@@ -271,21 +272,6 @@ fn ensure_vault_fits<P>(root: &DataFolder, files: &[SourceFile<P>], chosen: &str
     ensure_free_bytes(root, total_size(files))
 }
 
-fn prepare_imported_id(root: &DataFolder, settings: &mut VaultSettings) -> Result<String> {
-    settings.vault.display_name =
-        crate::settings::vault_settings::normalize_and_validate_display_name(
-            &settings.vault.display_name,
-        )?;
-    let mut existing: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
-    existing.sort();
-    if settings.vault.id.trim().is_empty() {
-        settings.vault.id = display_name_to_vault_id(&settings.vault.display_name, &existing);
-    }
-    let id = settings.vault.id.trim().to_string();
-    settings.vault.id = id.clone();
-    Ok(id)
-}
-
 /// Make the new vault and copy `files` of `source` into it while `job` runs.
 /// A failure or a stop removes its folder; a crash leaves it recorded as
 /// unfinished, and the next launch removes it.
@@ -303,7 +289,7 @@ fn make_vault<S: VaultSource>(
     // A copied store is whole once its copy lands; until then the record
     // below covers it, and a cut-off copy is removed.
     fresh_marks(&mut settings, NewVault::Complete);
-    let id = prepare_imported_id(root, &mut settings)?;
+    let id = settle_identity(&mut settings)?;
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
     let ClaimedDir {
@@ -1019,7 +1005,7 @@ mod tests {
     fn a_vault_that_takes_the_place_of_the_copy_is_left_alone() {
         use crate::test_support::{copy_dir, dir_bytes};
         let (_other, other) = data_folder_with(&[]);
-        create_vault(&other, quiet_settings("copy", "Theirs"), PW, FAST_KDF).unwrap();
+        create_vault(&other, quiet_settings("copy", "COPY"), PW, FAST_KDF).unwrap();
         let theirs = other.vault_dir("copy").unwrap();
 
         let (tmp, root) = data_folder_with(&[]);

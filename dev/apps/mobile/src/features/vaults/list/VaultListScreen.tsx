@@ -126,7 +126,7 @@ import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
 import { VaultListEmptyState } from "./VaultListEmptyState";
 import { VaultListSearch } from "./VaultListSearch";
 import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
-import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
+import { VaultListNotices } from "./VaultListNotices";
 import { vaultListTitleFits } from "./lib/headerRoom";
 import { VaultRow } from "./VaultRow";
 import { OverwriteModal } from "./OverwriteModal";
@@ -301,9 +301,9 @@ export function VaultListScreen() {
     showGroupSettings,
     vaultListAllowDragIntoGroup,
     canReorder,
-    existingVaultIds,
+    takenNames,
+    lettersLost,
     existingOrders,
-    existingDisplayNames,
     vaultInfoVault,
     displayRowsRef,
     searchNoMatches,
@@ -1180,7 +1180,10 @@ export function VaultListScreen() {
                     ) : null}
                   </View>
                   <VaultListDataFolderNotice />
-                  <VaultListTooNewNotices groupsUnavailable={groupsUnavailable} />
+                  <VaultListNotices
+                    groupsUnavailable={groupsUnavailable}
+                    lettersLost={lettersLost}
+                  />
                 </>
               }
               ListEmptyComponent={
@@ -1374,7 +1377,7 @@ export function VaultListScreen() {
         pipelineStep={lifecycle.credentialPipelineStep}
         work={
           lifecycle.lifecycleVault
-            ? (pipelineStatus.rowWork[lifecycle.lifecycleVault.id] ?? null)
+            ? (pipelineStatus.rowWork.get(lifecycle.lifecycleVault.id) ?? null)
             : null
         }
         verifyError={lifecycle.credentialError}
@@ -1451,9 +1454,7 @@ export function VaultListScreen() {
         onChangeStorage={changeStorage}
         onStopStorageChange={stopStorageChange}
         groups={groups}
-        otherDisplayNames={vaults
-          .filter((item) => item.id !== settingsVault?.id)
-          .map((item) => item.displayName)}
+        takenNames={takenNames}
         onCommitGroupAssignment={handleCommitGroupAssignment}
         onPersistBusyChange={handlePersistBusyChange}
         onSaved={handleVaultSettingsSaved}
@@ -1707,7 +1708,7 @@ export function VaultListScreen() {
               sourceId,
               backupsVault.displayName,
               existingOrders,
-              existingDisplayNames,
+              takenNames,
               groupIdContainingVault(groups, sourceId),
             ),
             "source",
@@ -1783,9 +1784,8 @@ export function VaultListScreen() {
       <CreateVaultModal
         open={createOpen}
         onClose={closeCreate}
-        existingVaultIds={existingVaultIds}
+        takenNames={takenNames}
         existingOrders={existingOrders}
-        existingDisplayNames={existingDisplayNames}
         groups={groups}
         groupsUnavailable={groupsUnavailable !== null}
         initialDraft={createDraft}

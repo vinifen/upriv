@@ -10,6 +10,7 @@ import {
   type StorageMode,
   type VaultSession,
 } from "../vault/types";
+import { parseTakenVaultName, type TakenVaultName } from "../vault/vaultName";
 import { parsePlainRecords } from "../vault-plain/parse";
 import type { VaultListItem } from "./types";
 
@@ -94,16 +95,22 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
   };
 }
 
-/**
- * `vault_list`: the rows, what core did on its own to a file it could not
- * read, its whole set of files a newer Upriv wrote, and the ids no row
- * holds that a new vault may not take (the names in `upriv-backups/`).
- */
-export interface VaultListAnswer {
+/** The vaults of the data folder in use, as `vault_list` answers them. */
+export interface VaultList {
   vaults: VaultListItem[];
+  /** The names no new vault takes that none of `vaults` holds. */
+  takenNames: TakenVaultName[];
+  /** Some vault is not in the list, because its drive was mounted without the letters of its name. */
+  lettersLost: boolean;
+}
+
+/**
+ * `vault_list`: the list, what core did on its own to a file it could not
+ * read, and its whole set of files a newer Upriv wrote.
+ */
+export interface VaultListAnswer extends VaultList {
   fileNotices: FileNotice[];
   tooNew: TooNewFile[];
-  takenIds: string[];
 }
 
 export function parseVaultListResult(raw: unknown): VaultListAnswer {
@@ -111,12 +118,12 @@ export function parseVaultListResult(raw: unknown): VaultListAnswer {
   if (!Array.isArray(r.vaults)) {
     throw new RpcError(INVALID_RESPONSE, "vault_list: expected vaults array", raw);
   }
+  const takenNames = Array.isArray(r.takenNames) ? r.takenNames : [];
   return {
     vaults: r.vaults.map(parseVaultListItemWire),
+    takenNames: takenNames.map(parseTakenVaultName).filter((name) => name !== null),
+    lettersLost: r.lettersLost === true,
     fileNotices: parseFileNotices(r.fileNotices),
     tooNew: parseTooNewFiles(r.tooNew),
-    takenIds: Array.isArray(r.takenIds)
-      ? r.takenIds.filter((id): id is string => typeof id === "string")
-      : [],
   };
 }

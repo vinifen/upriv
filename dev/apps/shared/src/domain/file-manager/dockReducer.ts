@@ -21,7 +21,7 @@ export interface FileManagerEntry {
 }
 
 export interface FileManagerState {
-  entries: Record<string, FileManagerEntry>;
+  entries: ReadonlyMap<string, FileManagerEntry>;
   order: string[];
   maximizedVaultId: string | null;
   /** Last vault the user opened or brought to front — used for dock highlight when minimized. */
@@ -59,19 +59,24 @@ export function fileManagerBlockingPrompt(
 
 export function createEmptyFileManagerState(): FileManagerState {
   return {
-    entries: {},
+    entries: new Map(),
     order: [],
     maximizedVaultId: null,
     focusedVaultId: null,
   };
 }
 
+/** `state` with `entry` as the entry of its vault. */
+function withEntry(state: FileManagerState, entry: FileManagerEntry): FileManagerState {
+  return { ...state, entries: new Map(state.entries).set(entry.vaultId, entry) };
+}
+
 function removeEntry(state: FileManagerState, vaultId: string): FileManagerState {
-  if (!state.entries[vaultId]) return state;
-  const nextEntries = { ...state.entries };
-  delete nextEntries[vaultId];
+  if (!state.entries.has(vaultId)) return state;
+  const entries = new Map(state.entries);
+  entries.delete(vaultId);
   return {
-    entries: nextEntries,
+    entries,
     order: state.order.filter((id) => id !== vaultId),
     maximizedVaultId: state.maximizedVaultId === vaultId ? null : state.maximizedVaultId,
     focusedVaultId: state.focusedVaultId === vaultId ? null : state.focusedVaultId,
@@ -79,18 +84,14 @@ function removeEntry(state: FileManagerState, vaultId: string): FileManagerState
 }
 
 function minimizeEntry(state: FileManagerState, vaultId: string): FileManagerState {
-  const existing = state.entries[vaultId];
+  const existing = state.entries.get(vaultId);
   if (!existing) return state;
   return {
-    ...state,
-    entries: {
-      ...state.entries,
-      [vaultId]: {
-        ...existing,
-        surface: "minimized",
-        workspace: { ...existing.workspace, unsavedPrompt: null },
-      },
-    },
+    ...withEntry(state, {
+      ...existing,
+      surface: "minimized",
+      workspace: { ...existing.workspace, unsavedPrompt: null },
+    }),
     maximizedVaultId: state.maximizedVaultId === vaultId ? null : state.maximizedVaultId,
   };
 }
@@ -108,7 +109,7 @@ export function fileManagerReducer(
         next = minimizeEntry(next, state.maximizedVaultId);
       }
 
-      const existing = next.entries[action.vault.id];
+      const existing = next.entries.get(action.vault.id);
       const entry: FileManagerEntry = {
         vaultId: action.vault.id,
         displayName: action.vault.displayName,
@@ -119,7 +120,7 @@ export function fileManagerReducer(
       };
 
       return {
-        entries: { ...next.entries, [action.vault.id]: entry },
+        ...withEntry(next, entry),
         order: next.order.includes(action.vault.id) ? next.order : [...next.order, action.vault.id],
         maximizedVaultId: action.vault.id,
         focusedVaultId: action.vault.id,
@@ -128,18 +129,16 @@ export function fileManagerReducer(
     case "minimize":
       return minimizeEntry(state, action.vaultId);
     case "maximize": {
-      if (!state.entries[action.vaultId]) return state;
-      if (state.maximizedVaultId === action.vaultId) return state;
+      const target = state.entries.get(action.vaultId);
+      if (!target || state.maximizedVaultId === action.vaultId) return state;
 
       let next = state;
       if (state.maximizedVaultId) {
         next = minimizeEntry(next, state.maximizedVaultId);
       }
 
-      const target = next.entries[action.vaultId];
       return {
-        ...next,
-        entries: { ...next.entries, [action.vaultId]: { ...target, surface: "maximized" } },
+        ...withEntry(next, { ...target, surface: "maximized" }),
         maximizedVaultId: action.vaultId,
         focusedVaultId: action.vaultId,
       };
@@ -162,50 +161,32 @@ export function fileManagerReducer(
       return next;
     }
     case "workspace": {
-      const existing = state.entries[action.vaultId];
+      const existing = state.entries.get(action.vaultId);
       if (!existing) return state;
       const workspace = vaultWorkspaceReducer(existing.workspace, action.action);
       // A no-op keeps the state, so nothing subscribed to it draws again.
       if (workspace === existing.workspace) return state;
-      return {
-        ...state,
-        entries: {
-          ...state.entries,
-          [action.vaultId]: { ...existing, workspace },
-        },
-      };
+      return withEntry(state, { ...existing, workspace });
     }
     case "set_import_in_flight": {
-      const existing = state.entries[action.vaultId];
+      const existing = state.entries.get(action.vaultId);
       if (!existing || existing.importInFlight === action.inFlight) return state;
-      return {
-        ...state,
-        entries: {
-          ...state.entries,
-          [action.vaultId]: { ...existing, importInFlight: action.inFlight },
-        },
-      };
+      return withEntry(state, { ...existing, importInFlight: action.inFlight });
     }
     case "reset_workspace": {
-      const existing = state.entries[action.vaultId];
+      const existing = state.entries.get(action.vaultId);
       if (!existing) return state;
       const defaults = createDefaultWorkspaceState();
-      return {
-        ...state,
-        entries: {
-          ...state.entries,
-          [action.vaultId]: {
-            ...existing,
-            layoutGeneration: existing.layoutGeneration + 1,
-            workspace: {
-              ...defaults,
-              treeRevision: existing.workspace.treeRevision,
-              sessionCreatedPaths: existing.workspace.sessionCreatedPaths,
-              sessionModifiedPaths: existing.workspace.sessionModifiedPaths,
-            },
-          },
+      return withEntry(state, {
+        ...existing,
+        layoutGeneration: existing.layoutGeneration + 1,
+        workspace: {
+          ...defaults,
+          treeRevision: existing.workspace.treeRevision,
+          sessionCreatedPaths: existing.workspace.sessionCreatedPaths,
+          sessionModifiedPaths: existing.workspace.sessionModifiedPaths,
         },
-      };
+      });
     }
     default:
       return state;
