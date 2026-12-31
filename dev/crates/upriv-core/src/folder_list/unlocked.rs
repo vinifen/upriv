@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::chain::ChoiceName;
 use super::folder_id::{ensure_folder_id, IdFile};
 use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
-use super::path_rules::{ListKind, UNLOCKED_CONTAINER};
+use super::path_rules::{ListKind, UNLOCKED_FOLDER_NAME};
 use crate::device::ThisDevice;
 use crate::error::{Result, UprivError};
 
@@ -31,7 +31,7 @@ pub enum AppUnlockedChoice {
 }
 
 impl FixedChoice for AppUnlockedChoice {
-    const LIST: ListKind = ListKind::Unlocked;
+    const LIST: ListKind = ListKind::UnlockedFolder;
     const ALL: &'static [Self] = &[Self::BesideDataFolder];
 
     /// Upriv puts no vault's files beside the data folder until the person
@@ -53,7 +53,7 @@ pub enum VaultUnlockedChoice {
 }
 
 impl FixedChoice for VaultUnlockedChoice {
-    const LIST: ListKind = ListKind::Unlocked;
+    const LIST: ListKind = ListKind::UnlockedFolder;
     const ALL: &'static [Self] = &[Self::Inherit];
 
     fn as_str(self) -> &'static str {
@@ -150,12 +150,12 @@ impl UnlockedRow {
 
     /// `upriv-unlocked` in the row's folder, or the row itself when it
     /// already is one.
-    fn saved_container(&self) -> PathBuf {
+    fn saved_upriv_folder(&self) -> PathBuf {
         let base = super::row_folder(&self.row.path);
-        if super::names_folder(&base, UNLOCKED_CONTAINER) {
+        if super::names_folder(&base, UNLOCKED_FOLDER_NAME) {
             base
         } else {
-            base.join(UNLOCKED_CONTAINER)
+            base.join(UNLOCKED_FOLDER_NAME)
         }
     }
 }
@@ -190,19 +190,23 @@ impl UnlockedPlace {
     }
 
     /// `upriv-unlocked` in the place's folder, where it is now.
-    pub fn container(&self, data_folder: &Path) -> PathBuf {
+    pub fn upriv_folder(&self, data_folder: &Path) -> PathBuf {
         self.unlocked_row().map_or_else(
-            || data_folder.join(UNLOCKED_CONTAINER),
-            |row| row.found.clone().unwrap_or_else(|| row.saved_container()),
+            || data_folder.join(UNLOCKED_FOLDER_NAME),
+            |row| {
+                row.found
+                    .clone()
+                    .unwrap_or_else(|| row.saved_upriv_folder())
+            },
         )
     }
 
-    /// This place with its `upriv-unlocked` found at `container`.
-    pub(crate) fn found_at(&self, container: PathBuf) -> Self {
+    /// This place with its `upriv-unlocked` found at `upriv_folder`.
+    pub(crate) fn found_at(&self, upriv_folder: PathBuf) -> Self {
         let mut place = self.clone();
         match &mut place {
             Self::Beside => {}
-            Self::AppRow(row) | Self::VaultRow(row) => row.found = Some(container),
+            Self::AppRow(row) | Self::VaultRow(row) => row.found = Some(upriv_folder),
         }
         place
     }
@@ -212,18 +216,18 @@ impl UnlockedPlace {
         self.unlocked_row()?.found.as_deref()
     }
 
-    /// The folder `container` sits in: it must exist, since a drive that is
+    /// The folder `upriv_folder` sits in: it must exist, since a drive that is
     /// not there is never made.
     pub fn base(&self, data_folder: &Path) -> PathBuf {
-        let container = self.container(data_folder);
-        container
+        let upriv_folder = self.upriv_folder(data_folder);
+        upriv_folder
             .parent()
-            .map_or_else(|| container.clone(), Path::to_path_buf)
+            .map_or_else(|| upriv_folder.clone(), Path::to_path_buf)
     }
 
-    /// `{container}/{vault name}`.
+    /// `{upriv folder}/{vault name}`.
     pub fn vault_folder(&self, data_folder: &Path, display_name: &str) -> PathBuf {
-        self.container(data_folder)
+        self.upriv_folder(data_folder)
             .join(crate::paths::sanitize_display_leaf(display_name))
     }
 
@@ -308,20 +312,20 @@ pub fn vault_choice_name(vault: &VaultUnlockedFolder, device: &ThisDevice) -> Ch
 pub fn app_fixed_folders(data_folder: &Path) -> Vec<String> {
     [
         data_folder.to_path_buf(),
-        data_folder.join(UNLOCKED_CONTAINER),
+        data_folder.join(UNLOCKED_FOLDER_NAME),
     ]
     .iter()
     .map(|path| crate::host_fs::path_text(path))
     .collect()
 }
 
-/// Make `container` when it is missing, owner-only, with its folder ID file,
+/// Make `upriv_folder` when it is missing, owner-only, with its folder ID file,
 /// and return that ID. The folder that holds it must exist: a drive that is
 /// not there is never made.
-pub fn ensure_container(container: &Path) -> Result<String> {
-    let Some(base) = container.parent() else {
+pub fn ensure_upriv_folder(upriv_folder: &Path) -> Result<String> {
+    let Some(base) = upriv_folder.parent() else {
         return Err(UprivError::UnlockedFolderUnavailable(
-            container.to_path_buf(),
+            upriv_folder.to_path_buf(),
         ));
     };
     if !base.host_is_dir() {
@@ -329,12 +333,12 @@ pub fn ensure_container(container: &Path) -> Result<String> {
             std::io::Error::new(ErrorKind::NotFound, "the folder of the row is not there").into(),
         );
     }
-    match crate::host_fs::create_dir_private(container) {
+    match crate::host_fs::create_dir_private(upriv_folder) {
         Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists && container.host_is_dir() => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists && upriv_folder.host_is_dir() => {}
         Err(error) => return Err(error.into()),
     }
-    ensure_folder_id(container, IdFile::Unlocked)
+    ensure_folder_id(upriv_folder, IdFile::Unlocked)
 }
 
 #[cfg(test)]
@@ -504,26 +508,32 @@ mod tests {
     }
 
     #[test]
-    fn a_container_is_made_once_with_its_id() {
+    fn an_upriv_folder_is_made_once_with_its_id() {
         let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        let id = ensure_container(&container).unwrap();
-        assert_eq!(ensure_container(&container).unwrap(), id);
-        assert_eq!(folder_id(&container, IdFile::Unlocked).unwrap(), Some(id));
+        let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
+        let id = ensure_upriv_folder(&upriv_folder).unwrap();
+        assert_eq!(ensure_upriv_folder(&upriv_folder).unwrap(), id);
+        assert_eq!(
+            folder_id(&upriv_folder, IdFile::Unlocked).unwrap(),
+            Some(id)
+        );
 
-        let unplugged = tmp.path().join("gone").join(UNLOCKED_CONTAINER);
-        assert!(ensure_container(&unplugged).is_err());
+        let unplugged = tmp.path().join("gone").join(UNLOCKED_FOLDER_NAME);
+        assert!(ensure_upriv_folder(&unplugged).is_err());
         assert!(!tmp.path().join("gone").exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_container_upriv_makes_is_its_owner_s_alone() {
+    fn an_upriv_folder_is_its_owner_s_alone() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        ensure_container(&container).unwrap();
-        let mode = std::fs::metadata(&container).unwrap().permissions().mode();
+        let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
+        ensure_upriv_folder(&upriv_folder).unwrap();
+        let mode = std::fs::metadata(&upriv_folder)
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o700);
     }
 }

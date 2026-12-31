@@ -260,7 +260,7 @@ export function CreateVaultModal({
             includeHidden,
             here,
             appUnlocked: appSettings.unlocked_folders,
-            appBackups: appSettings.backups,
+            appBackups: appSettings.backup_folders,
             onTestImportPassword: handleTestImportPassword,
             onStopTestImportPassword: stopTestImportPassword,
             testingPassword,

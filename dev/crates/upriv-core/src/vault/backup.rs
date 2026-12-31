@@ -1,7 +1,7 @@
 //! Frozen ciphertext copies of `store/` as Stored zips with no zip password.
 //!
 //! A vault's backups go to the first folder of its backup list on this device
-//! that works: the default path (`upriv-backups/<id>/` beside `.upriv`) or a
+//! that works: the default folder (`upriv-backups/<id>/` beside `.upriv`) or a
 //! row ([`super::backup_folder`]). Each folder holds two
 //! ([`crate::folder_list::backup_dirs`]): `rotating/`, where each close writes
 //! `<stamp>-<id>.zip` and rotation deletes the oldest, and `saves/`, where
@@ -39,8 +39,8 @@ use super::backup_delete::{
     drop_records, erase_targets, mode_counts, record_targets, set_targets_aside, Target,
 };
 use super::backup_folder::{
-    app_containers, away_or_another, check_readable, check_target, folder_in_use,
-    follow_moved_folders, load_persistence_following, reach, reachable_targets, ready_container,
+    app_upriv_folders, away_or_another, check_readable, check_target, folder_in_use,
+    follow_moved_folders, load_persistence_following, reach, reachable_targets, ready_upriv_folder,
     remove_if_empty, targets, zip_bytes_of, BackupTarget, InUse,
 };
 use super::carried_backups::{CarriedBackup, CarriedNames};
@@ -54,24 +54,22 @@ use super::partial::{discard_partial, PartialWork};
 use super::persistence::{
     backup_written_at, holds_another, load_vault_persistence, note_folder_in_use, recorded_tree,
     update_vault_persistence, BackupDeviceRecord, BackupFolderRef, DeletingZip, VaultList,
-    VaultPersistence, WrittenZip, DEFAULT_PATH_REF,
+    VaultPersistence, WrittenZip, DEFAULT_FOLDER_REF,
 };
 use super::zip_io::{open_backup, read_small_zip_entry, BackupRead, OpenedBackup};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::failure::classify_write_failure;
-use crate::folder_list::backup::{container_of, BackupPlace};
+use crate::folder_list::backup::{upriv_folder_of, BackupPlace};
 use crate::folder_list::backup_dirs::{
     backups_of, make_zips_dir, remove_empty_zips_dirs, zips_dir, zips_dir_name, zips_dirs,
 };
-use crate::folder_list::{
-    first_that_works, ListKind, ListName, ListedRow, Skipped, Switch, Try, Walk,
-};
+use crate::folder_list::{first_that_works, ListKind, ListedRow, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
     flush_is_unsupported, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
 };
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{default_backup_path, DataFolder, STORE_DIR_NAME};
+use crate::paths::{default_backup_folder, DataFolder, STORE_DIR_NAME};
 use crate::renames::{refused, rename_durable, RenameError, Renames};
 use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
@@ -145,8 +143,8 @@ pub struct BackupNameRoom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SectionKind {
-    DefaultPath,
-    /// The folder this device writes to now, when it is not the default path.
+    Default,
+    /// The folder this device writes to now, when it is not the default folder.
     InUse,
     /// A folder that is not in use: Upriv writes nothing there, and deletes
     /// nothing there on its own.
@@ -163,7 +161,7 @@ pub struct BackupSection {
     pub kind: SectionKind,
     #[serde(serialize_with = "crate::host_fs::serialize_path")]
     pub path: PathBuf,
-    /// The device that wrote there; none for the default path.
+    /// The device that wrote there; none for the default folder.
     pub device: Option<SectionDevice>,
     pub status: FolderState,
     /// The backups it holds. A zip whose delete started is never one.
@@ -205,7 +203,7 @@ pub struct SectionDevice {
     pub system: DeviceSystem,
 }
 
-/// Every backup Upriv can see, one section per folder: the default path, the
+/// Every backup Upriv can see, one section per folder: the default folder, the
 /// folder in use, then the others. Each folder is checked with its own
 /// limit, and a folder that fails lists what it can.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -257,7 +255,7 @@ impl WrittenBackup {
     fn keep_folder_id(&self, root: &DataFolder, vault_dir: &Path) {
         if let Some(id) = &self.folder_id {
             if let Some(row) = self.place.listed() {
-                keep_row_id(root, vault_dir, ListKind::Backup, row, id);
+                keep_row_id(root, vault_dir, ListKind::BackupFolder, row, id);
             }
         }
     }
@@ -479,7 +477,7 @@ pub(super) struct BackupKey<'a> {
 }
 
 fn is_folder_key(folder: &str) -> bool {
-    folder == DEFAULT_PATH_REF
+    folder == DEFAULT_FOLDER_REF
         || ListedRow::is_key(folder)
         || folder
             .strip_prefix('f')
@@ -523,7 +521,7 @@ pub(super) fn key_dir(
     folder: &str,
 ) -> Result<PathBuf> {
     match folder {
-        DEFAULT_PATH_REF => Ok(default_backup_path(vault_dir)),
+        DEFAULT_FOLDER_REF => Ok(default_backup_folder(vault_dir)),
         row if ListedRow::is_key(row) => reachable_targets(root, vault_id, vault_dir)
             .into_iter()
             .find(|(target, _)| target.place.key() == row)
@@ -592,11 +590,11 @@ pub(super) fn hold_backup_zip(
     })
 }
 
-/// The folder in use, as a key names it: the default path, a reference this
+/// The folder in use, as a key names it: the default folder, a reference this
 /// device or another wrote there under, or its row.
 fn in_use_ref(saved: Option<&VaultPersistence>, target: &BackupTarget) -> String {
-    if target.is_default_path() {
-        return DEFAULT_PATH_REF.to_string();
+    if target.is_default() {
+        return DEFAULT_FOLDER_REF.to_string();
     }
     let key = this_device().record_key();
     let refs = saved
@@ -662,7 +660,7 @@ pub fn backup_preview(root: &DataFolder, id: &str) -> Result<Vec<BackupPreview>>
             availability: s.export_availability(),
             path: s.path,
             active: s.kind == SectionKind::InUse
-                || (default_active && s.kind == SectionKind::DefaultPath),
+                || (default_active && s.kind == SectionKind::Default),
             count: s.entries.len(),
             bytes: s.entries.iter().map(|e| e.size_bytes).sum(),
         })
@@ -719,18 +717,18 @@ fn scoped_listing(
         &|| false,
     );
     let mut sections = Vec::new();
-    if scope == super::BackupScope::All || in_use.is_default_path() {
+    if scope == super::BackupScope::All || in_use.is_default() {
         sections.push(listed(
-            DEFAULT_PATH_REF.to_string(),
-            SectionKind::DefaultPath,
-            &default_backup_path(&vault_dir),
+            DEFAULT_FOLDER_REF.to_string(),
+            SectionKind::Default,
+            &default_backup_folder(&vault_dir),
             None,
             FolderState::Ok,
         ));
     }
     let mut shown: HashSet<PathBuf> = HashSet::new();
-    shown.insert(default_backup_path(&vault_dir));
-    if !in_use.is_default_path() {
+    shown.insert(default_backup_folder(&vault_dir));
+    if !in_use.is_default() {
         let reference = in_use_ref(saved.as_ref(), &in_use);
         let device = saved
             .as_ref()
@@ -809,7 +807,7 @@ fn forget_deletes_gone(vault_dir: &Path, vault_id: &str, gone: Vec<(PathBuf, Del
             .into_iter()
             .filter(|(base, record)| {
                 let original = || {
-                    record.folder == DEFAULT_PATH_REF
+                    record.folder == DEFAULT_FOLDER_REF
                         || saved
                             .as_ref()
                             .and_then(|s| s.folder(&record.folder))
@@ -906,7 +904,7 @@ fn deleting_rows(
             None => rows.push(row(&record.name, record.saved, 0, record.overwrite)),
         }
     }
-    if kind == SectionKind::DefaultPath && readable {
+    if kind == SectionKind::Default && readable {
         for (at, saved) in zips_dirs(dir) {
             let Ok(entries) = crate::host_fs::read_dir(&at) else {
                 continue;
@@ -1311,7 +1309,7 @@ fn another_folder(saved: &VaultPersistence, reference: &str) -> bool {
     saved.folder(reference).is_some_and(|folder| {
         let (dir, id) = (folder.candidate(), folder.id.as_deref());
         dir.zip(id)
-            .is_some_and(|(dir, id)| away_or_another(container_of(&dir), id))
+            .is_some_and(|(dir, id)| away_or_another(upriv_folder_of(&dir), id))
     })
 }
 
@@ -1352,7 +1350,7 @@ fn backups_in(place: &Path, zips: &mut Vec<(String, PathBuf)>) {
 /// pins included, was written by a newer Upriv: Delete vault would delete
 /// it. A zip that does not read says nothing.
 pub(crate) fn refuse_newer_data_folder_backups(vault_dir: &Path) -> Result<()> {
-    let dir = default_backup_path(vault_dir);
+    let dir = default_backup_folder(vault_dir);
     check_backup_dirs(&dir)?;
     for path in zip_files_in(&dir) {
         if let Err(error @ UprivError::FileTooNew { .. }) = super::zip_io::backup_written(&path) {
@@ -1374,7 +1372,7 @@ fn newest_first(mut zips: Vec<(String, PathBuf)>) -> Vec<PathBuf> {
 /// set aside needs naming, and the data folder never waits on a drive.
 pub(crate) fn backup_zips_newest_first(vault_dir: &Path) -> Vec<PathBuf> {
     let mut zips = Vec::new();
-    backups_in(&default_backup_path(vault_dir), &mut zips);
+    backups_in(&default_backup_folder(vault_dir), &mut zips);
     newest_first(zips)
 }
 
@@ -1383,7 +1381,7 @@ pub(crate) fn backup_zips_newest_first(vault_dir: &Path) -> Vec<PathBuf> {
 /// every backup there is.
 pub(crate) fn every_backup_zip_newest_first(vault_dir: &Path) -> Vec<PathBuf> {
     let mut zips = Vec::new();
-    backups_in(&default_backup_path(vault_dir), &mut zips);
+    backups_in(&default_backup_folder(vault_dir), &mut zips);
     let saved = load_persistence_following(vault_dir).ok().flatten();
     for folder in saved.iter().flat_map(|saved| saved.backup_folders.iter()) {
         let Some(dir) = folder.candidate() else {
@@ -1454,7 +1452,7 @@ impl<'a> ZipsOfTree<'a> {
         let is_in =
             |written: &WrittenZip, target: &BackupTarget| match saved.folder(&written.folder) {
                 Some(folder) => folder.is_at(&target.dir, target.id()),
-                None => target.is_default_path(),
+                None => target.is_default(),
             };
         let (mut here, others): (Vec<_>, Vec<_>) = saved
             .backups_written
@@ -1754,7 +1752,7 @@ fn write_backup(
         .ok_or(UprivError::VaultBusy)?;
     let first = &chain[0].place;
     let used = target.place.key();
-    let list = VaultList::Backup;
+    let list = VaultList::BackupFolder;
     let news = note_folder_in_use(vault_dir, vault_id, list, &first.key(), &used);
     // The last backup in this folder went to it at another path.
     let moved = target.moved
@@ -1763,7 +1761,7 @@ fn write_backup(
             .filter_map(|saved| saved.folder(&folder))
             .any(|known| known.candidate().as_ref() != Some(&target.dir));
     let switched = (news || moved).then(|| Switch {
-        list: ListName::Backup,
+        list: ListKind::BackupFolder,
         vault: Some(vault_id.to_string()),
         to: target.place.choice_name(),
         skipped: skipped.map(|reason| Skipped {
@@ -1805,7 +1803,7 @@ fn write_to(
     job: &Job,
 ) -> Try<ZipWritten, UprivError> {
     discard_listed_partials(vault_dir, &target.dir, target.id());
-    let folder_id = ready_container(&target, chain);
+    let folder_id = ready_upriv_folder(&target, chain);
     let place = ZipPlace {
         base: &target.base,
         backups: &target.dir,
@@ -1820,7 +1818,7 @@ fn write_to(
         }),
         Err(_) if job.halted() => Try::Stop(UprivError::JobStopped),
         Err(UprivError::JobStopped) => Try::Stop(UprivError::JobStopped),
-        Err(error) if target.is_default_path() => Try::Stop(error),
+        Err(error) if target.is_default() => Try::Stop(error),
         // No other folder can take a zip of a store that is gone.
         Err(_) if store.ensure_there().is_err() => Try::Stop(UprivError::VaultDriveLost),
         Err(error) => {
@@ -1849,7 +1847,7 @@ fn start_backup_place(
     job: &Job,
 ) -> Option<BackupTarget> {
     let data = BackupTarget::of(
-        crate::folder_list::backup::BackupPlace::DefaultPath,
+        crate::folder_list::backup::BackupPlace::Default,
         vault_dir,
         vault_id,
     );
@@ -1861,7 +1859,7 @@ fn start_backup_place(
     }
     let limit = FOLDER_SWITCH_CHECK_LIMIT;
     let in_use = folder_in_use(root, vault_id, vault_dir, limit, &|| job.halted());
-    (!in_use.target.is_default_path() && in_use.state.is_ok()).then_some(in_use.target)
+    (!in_use.target.is_default() && in_use.state.is_ok()).then_some(in_use.target)
 }
 
 /// Why a zip a flow writes before it changes `store/` was not written. The
@@ -1939,7 +1937,7 @@ fn save_zip_before_change(
     let needed = zip_bytes_of(vault_dir, vault_id).unwrap_or(0);
     let target = start_backup_place(root, vault_id, vault_dir, needed, reserve, job)
         .ok_or(BackupSkip::NoRoom)?;
-    let folder_id = ready_container(&target, &targets(root, vault_id, vault_dir));
+    let folder_id = ready_upriv_folder(&target, &targets(root, vault_id, vault_dir));
     let place = ZipPlace {
         base: &target.base,
         backups: &target.dir,
@@ -1978,7 +1976,7 @@ pub(crate) fn backup_before_password_change(
 /// Remove the zips a killed process never finished. The caller holds this
 /// vault's lock, so nothing is writing them.
 pub(crate) fn discard_unfinished_backups(vault_dir: &Path) {
-    discard_listed_partials(vault_dir, &default_backup_path(vault_dir), None);
+    discard_listed_partials(vault_dir, &default_backup_folder(vault_dir), None);
 }
 
 /// The copy of `store/` a rebuild writes before its tree step
@@ -2047,8 +2045,8 @@ fn discard_listed_partials(vault_dir: &Path, place: &Path, id: Option<&str>) {
         let Some(proof) = &written.pending else {
             continue;
         };
-        let matches = if written.folder == DEFAULT_PATH_REF {
-            place == default_backup_path(vault_dir)
+        let matches = if written.folder == DEFAULT_FOLDER_REF {
+            place == default_backup_folder(vault_dir)
         } else {
             saved
                 .folder(&written.folder)
@@ -2143,8 +2141,8 @@ impl ZipPlace<'_> {
         vault_dir: &Path,
         vault_id: &str,
     ) -> String {
-        if self.backups == default_backup_path(vault_dir) {
-            return DEFAULT_PATH_REF.into();
+        if self.backups == default_backup_folder(vault_dir) {
+            return DEFAULT_FOLDER_REF.into();
         }
         persistence
             .backup_folder_id
@@ -2564,8 +2562,8 @@ fn rotation_targets(
         return Ok(rotation);
     };
     let own = saved.folder(folder);
-    let dir = if folder == DEFAULT_PATH_REF {
-        default_backup_path(vault_dir)
+    let dir = if folder == DEFAULT_FOLDER_REF {
+        default_backup_folder(vault_dir)
     } else {
         match own.and_then(|own| own.candidate()) {
             Some(path) => path,
@@ -2895,8 +2893,8 @@ fn folder_refs(
     let id = saved
         .and_then(|saved| saved.folder(folder))
         .and_then(|own| own.id.as_deref());
-    if folder_dir == default_backup_path(vault_dir) {
-        refs.insert(DEFAULT_PATH_REF.to_string());
+    if folder_dir == default_backup_folder(vault_dir) {
+        refs.insert(DEFAULT_FOLDER_REF.to_string());
     }
     refs.extend(
         saved
@@ -3091,7 +3089,7 @@ impl RenameMoves<'_> {
 /// this vault, and forgets the zips it wrote there and those whose delete
 /// did not finish there. The files stay, and nothing reads them again.
 pub fn forget_backup_folder(root: &DataFolder, vault_id: &str, folder: &str) -> Result<()> {
-    if folder == DEFAULT_PATH_REF || !is_folder_key(folder) {
+    if folder == DEFAULT_FOLDER_REF || !is_folder_key(folder) {
         return Err(UprivError::VaultPathNotFound(folder.into()));
     }
     with_backups_settled(root, vault_id, |vault_dir| {
@@ -3133,14 +3131,14 @@ pub(super) fn backup_file_reach(path: &Path) -> Reach<'static> {
     }
 }
 
-/// A vault's backups outside the default path, read before a delete takes the
+/// A vault's backups outside the default folder, read before a delete takes the
 /// record of them away: per folder, the zips it wrote there and the zips
 /// whose delete did not finish there.
 #[derive(Default)]
 pub(crate) struct OutsideZips {
     folders: Vec<OutsideFolder>,
     /// Folders a row of this device names, which stay when they are empty
-    /// ([`super::backup_folder::app_containers`]).
+    /// ([`super::backup_folder::app_upriv_folders`]).
     named: Vec<PathBuf>,
 }
 
@@ -3159,7 +3157,7 @@ struct OutsideFolder {
 }
 
 /// True when `vault_dir`'s `persistence.json` records any written backup zip
-/// outside the default path. Strictly read-only inside `.upriv`, with zero I/O
+/// outside the default folder. Strictly read-only inside `.upriv`, with zero I/O
 /// on external drives.
 pub(crate) fn has_written_outside_backups(vault_dir: &Path) -> bool {
     let Ok(Some(saved)) = super::persistence::load_vault_persistence_readonly(vault_dir) else {
@@ -3266,7 +3264,7 @@ pub(crate) fn outside_zips_for_data_folder_delete(
     (OutsideZips { folders, named }, skipped_too_new)
 }
 
-/// Read the backups `vault_dir`'s vault keeps outside the default path, and
+/// Read the backups `vault_dir`'s vault keeps outside the default folder, and
 /// ask each folder that holds something to erase whether it answers.
 /// `with_written` takes the zips it wrote too. A drive with another letter
 /// or mount point is found first. Nothing is read from a folder
@@ -3334,7 +3332,7 @@ pub(crate) fn outside_zips(
             &[("count", &not_backups.to_string())],
         );
     }
-    let named = app_containers(root);
+    let named = app_upriv_folders(root);
     Ok(OutsideZips { folders, named })
 }
 
@@ -3369,7 +3367,7 @@ impl OutsideZips {
             .collect()
     }
 
-    /// True when the delete erases something outside the default path.
+    /// True when the delete erases something outside the default folder.
     pub(crate) fn has_targets(&self) -> bool {
         self.folders.iter().any(|folder| !folder.targets.is_empty())
     }
@@ -3432,7 +3430,7 @@ impl OutsideZips {
     }
 }
 
-/// A folder outside the default path keeps the zips a delete was to erase
+/// A folder outside the default folder keeps the zips a delete was to erase
 /// there, because of `error`.
 fn log_outside_kept(error: &UprivError) {
     let class = classify_write_failure(error);
@@ -3457,10 +3455,10 @@ pub(super) fn check_backup_dirs(dir: &Path) -> Result<()> {
 fn check_backup_path(dir: &Path, saved: bool) -> Result<bool> {
     let zips = zips_dir(dir, saved);
     // A vault-specific row can point directly at its own backup directory.
-    let container = dir.parent().filter(|parent| {
-        crate::folder_list::names_folder(parent, crate::folder_list::SHARED_BACKUPS_CONTAINER)
+    let upriv_folder = dir.parent().filter(|parent| {
+        crate::folder_list::names_folder(parent, crate::folder_list::BACKUPS_FOLDER_NAME)
     });
-    for path in container.into_iter().chain([dir, zips.as_path()]) {
+    for path in upriv_folder.into_iter().chain([dir, zips.as_path()]) {
         let invalid = || UprivError::VaultStoreInvalid {
             path: path.to_owned(),
             detail: "expected a real backup directory".into(),
@@ -3512,7 +3510,7 @@ pub(crate) fn data_folder_zips(
     continued: bool,
 ) -> Result<DataFolderZips> {
     zips_of_vault_in(
-        default_backup_path(vault_dir),
+        default_backup_folder(vault_dir),
         vault_dir,
         identity,
         continued,
@@ -3533,10 +3531,10 @@ fn zips_of_vault_in(
     let recorded = |saves: bool, name: &str| {
         saved.as_ref().is_some_and(|saved| {
             saved
-                .written_in(DEFAULT_PATH_REF)
+                .written_in(DEFAULT_FOLDER_REF)
                 .any(|written| written.name == name)
                 || saved
-                    .deleting_in(DEFAULT_PATH_REF)
+                    .deleting_in(DEFAULT_FOLDER_REF)
                     .any(|deleting| deleting.saved == saves && deleting.name == name)
         })
     };
@@ -3583,7 +3581,7 @@ fn zips_of_vault_in(
                         .backups_written
                         .iter()
                         .find(|w| {
-                            w.folder == DEFAULT_PATH_REF && w.name == zip && w.pending.is_some()
+                            w.folder == DEFAULT_FOLDER_REF && w.name == zip && w.pending.is_some()
                         })
                         .and_then(|w| w.pending.as_ref())
                 });
@@ -3630,7 +3628,7 @@ fn zips_of_vault_in(
                             continued
                                 || saved.as_ref().is_some_and(|state| {
                                     state
-                                        .deleting_in(DEFAULT_PATH_REF)
+                                        .deleting_in(DEFAULT_FOLDER_REF)
                                         .any(|d| d.saved == saves && d.name == zip)
                                 })
                         }
@@ -3704,8 +3702,8 @@ impl DataFolderZips {
         }
         remove_empty_zips_dirs(&self.dir);
         let _ = crate::host_fs::remove_dir(&self.dir);
-        if let Some(container) = self.dir.parent() {
-            let _ = crate::host_fs::remove_dir(container);
+        if let Some(upriv_folder) = self.dir.parent() {
+            let _ = crate::host_fs::remove_dir(upriv_folder);
         }
     }
 }
@@ -4076,7 +4074,7 @@ pub(super) fn holds_backup_of(path: &Path, store_dir: &Path) -> bool {
 /// Each backup to export once, with the `-backup.zip` name it takes in a
 /// bundle and its internal vault id. Zips that share a name are told apart by
 /// their folder (`saves-<stem>.zip` when the same file sits in `rotating/` and
-/// `saves/`, `<folder>-<stem>.zip` outside the default path), or numbered
+/// `saves/`, `<folder>-<stem>.zip` outside the default folder), or numbered
 /// (`<stem>_2.zip`, …) when two distinct backups share a display name.
 fn backup_export_sources(
     root: &DataFolder,
@@ -4106,7 +4104,7 @@ fn backup_export_sources(
     }
     // The zips that keep their plain name come first: the data folder's, the
     // ones in `rotating/`.
-    rows.sort_by_key(|(_, folder, saved, _, _)| (folder != DEFAULT_PATH_REF, *saved));
+    rows.sort_by_key(|(_, folder, saved, _, _)| (folder != DEFAULT_FOLDER_REF, *saved));
     let non_saved_files: std::collections::BTreeSet<String> = rows
         .iter()
         .filter(|(_, _, saved, _, _)| !*saved)
@@ -4121,7 +4119,7 @@ fn backup_export_sources(
         if saved && non_saved_files.contains(&file) {
             candidates.push(format!("saves-{stem}.zip"));
         }
-        if folder != DEFAULT_PATH_REF {
+        if folder != DEFAULT_FOLDER_REF {
             candidates.push(format!("{folder}-{stem}.zip"));
             if saved {
                 candidates.push(format!("{folder}-saves-{stem}.zip"));
@@ -4417,7 +4415,7 @@ mode = "encrypted"
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = tmp.path().join(".upriv/vaults/notes");
         crate::host_fs::create_dir_all(&vault_dir).unwrap();
-        let backups = default_backup_path(&vault_dir);
+        let backups = default_backup_folder(&vault_dir);
         let [rotating, saves] = zips_dirs(&backups).map(|(dir, _)| dir);
         for dir in [&rotating, &saves] {
             crate::host_fs::create_dir_all(dir).unwrap();
@@ -4711,7 +4709,7 @@ mode = "encrypted"
             if app {
                 let settings = load_app_settings_at(root.root()).unwrap().settings;
                 let lists = AppListChanges {
-                    backups: no_rows(),
+                    backup_folders: no_rows(),
                     ..AppListChanges::default()
                 };
                 save_app_settings_at(root.root(), &settings, &lists).unwrap();
@@ -4896,7 +4894,7 @@ mode = "encrypted"
         ));
 
         let vault_dir = root.vault_dir("notes").unwrap();
-        let saves = default_backup_path(&vault_dir).join("saves");
+        let saves = default_backup_folder(&vault_dir).join("saves");
         // A drive that takes long to free a file: the stop answers first.
         let hold = crate::vault::partial::held::hold_removals_under(&saves);
         let id = test_job_id();
@@ -4906,7 +4904,7 @@ mode = "encrypted"
             running.settle(write_backup_zip(
                 &vault_dir,
                 "notes",
-                &in_folder(&default_backup_path(&vault_dir)),
+                &in_folder(&default_backup_folder(&vault_dir)),
                 BackupDir::Saves,
                 &CopiedStore::default(),
                 &running
@@ -4948,7 +4946,7 @@ mode = "encrypted"
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let backups = default_backup_path(&vault_dir);
+        let backups = default_backup_folder(&vault_dir);
 
         // The rename and the flushes of a save finish its job.
         let id = test_job_id();
@@ -5724,7 +5722,7 @@ mode = "encrypted"
         let (_, rotated) = apply_retention(
             vault_dir,
             "notes",
-            DEFAULT_PATH_REF,
+            DEFAULT_FOLDER_REF,
             &newest,
             &settings,
             &Job::untracked(),
@@ -5752,7 +5750,7 @@ mode = "encrypted"
             apply_retention(
                 &vault_dir,
                 "notes",
-                DEFAULT_PATH_REF,
+                DEFAULT_FOLDER_REF,
                 &latest,
                 &settings,
                 &Job::untracked(),
@@ -5842,7 +5840,7 @@ mode = "encrypted"
     use crate::vault::{close_vault, open_vault};
 
     const PASSWORD: &[u8] = b"pass-word-ok";
-    const DEFAULT_PATH: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::DefaultPath);
+    const DEFAULT_CHOICE: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Default);
 
     /// `backups` as the folder of a zip, its ID unknown.
     fn in_folder(backups: &Path) -> ZipPlace<'_> {
@@ -5987,7 +5985,7 @@ mode = "encrypted"
     }
 
     /// The close's answer and Back up now's say whether zips of the vault
-    /// are recorded outside the default path, as the list reads it: true once
+    /// are recorded outside the default folder, as the list reads it: true once
     /// one lands in a row's folder, also through closes that write none, and
     /// false once a delete removes the last one.
     #[test]
@@ -6011,7 +6009,7 @@ mode = "encrypted"
         assert_eq!(unchanged.outside_backups, Some(true));
 
         // The data folder takes the zips from here on; the row's stay.
-        use_always(&root, DEFAULT_PATH);
+        use_always(&root, DEFAULT_CHOICE);
         let moved = close(&root);
         assert!(moved.backup_folder.is_some(), "its zips are elsewhere");
         assert_eq!(moved.outside_backups, Some(true));
@@ -6034,11 +6032,11 @@ mode = "encrypted"
         );
     }
 
-    /// The app's backup list of this device: `path`, then the default path.
+    /// The app's backup list of this device: `path`, then the default folder.
     fn app_backup_row(root: &DataFolder, path: &Path) {
         crate::settings::update_app_settings(root.root(), |settings| {
             settings
-                .backups
+                .backup_folders
                 .devices
                 .set_here(DeviceGroup::with_rows(&[path]));
         })
@@ -6047,7 +6045,7 @@ mode = "encrypted"
 
     #[cfg(unix)]
     #[test]
-    fn linked_backup_container_refuses_move_and_import() {
+    fn a_linked_backups_folder_refuses_move_and_import() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(&root, sample_settings("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         let written = close_backup(&root);
@@ -6066,10 +6064,10 @@ mode = "encrypted"
         .unwrap();
         let drive = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
-        let container = drive.path().join("upriv-backups");
-        std::os::unix::fs::symlink(elsewhere.path(), &container).unwrap();
+        let upriv_folder = drive.path().join("upriv-backups");
+        std::os::unix::fs::symlink(elsewhere.path(), &upriv_folder).unwrap();
         app_backup_row(&root, drive.path());
-        let target = container.join("notes");
+        let target = upriv_folder.join("notes");
         assert!(backup_destinations(&root, "notes")
             .unwrap()
             .iter()
@@ -6132,9 +6130,7 @@ mode = "encrypted"
                 },
                 BackupDestination {
                     path: data_folder(&root),
-                    choice: crate::folder_list::ChoiceName::Fixed {
-                        choice: "default_path",
-                    },
+                    choice: crate::folder_list::ChoiceName::Fixed { choice: "default" },
                     folder: None,
                 },
             ]
@@ -6201,7 +6197,7 @@ mode = "encrypted"
         let listed = order(&root);
         let written = close_backup(&root);
         assert_eq!(backups_of(&written.path).unwrap(), data_folder(&root));
-        assert_eq!(written.folder, DEFAULT_PATH_REF);
+        assert_eq!(written.folder, DEFAULT_FOLDER_REF);
         assert_eq!(order(&root), listed);
     }
 
@@ -6571,7 +6567,7 @@ mode = "encrypted"
         }
         let (_tmp, root, oldest, newest) = vault_with_two_backups();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let rotating = zips_dir(&default_backup_path(&vault_dir), false);
+        let rotating = zips_dir(&default_backup_folder(&vault_dir), false);
 
         std::fs::set_permissions(&rotating, std::fs::Permissions::from_mode(0o500)).unwrap();
         let failed = keep_last_one(&vault_dir);
@@ -6851,7 +6847,7 @@ mode = "encrypted"
         let (_tmp, root) = vault_with_rows(&[drive.path()], 9);
         lock_with(&root, b"one");
         let key = list_backups(&root, "notes").unwrap().remove(0).key;
-        use_always(&root, DEFAULT_PATH);
+        use_always(&root, DEFAULT_CHOICE);
         crate::host_fs::create_dir_all(data_folder(&root)).unwrap();
         move_backups(&root, "notes", &[key], &data_folder(&root), &test_job_id()).unwrap();
         assert_no_backup(&lock_unchanged(&root));
@@ -7063,7 +7059,7 @@ mode = "encrypted"
                 .push(super::super::persistence::DeletingZip {
                     written_at: None,
                     name: "Trip.zip".into(),
-                    folder: DEFAULT_PATH_REF.into(),
+                    folder: DEFAULT_FOLDER_REF.into(),
                     saved: true,
                     overwrite: DeleteMode::Keys,
                 });
@@ -7143,9 +7139,9 @@ mode = "encrypted"
         let in_row = close_backup(&root);
         let row_trip = rename_backup(&root, "notes", &written_key(&in_row), "Trip").unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        use_always(&root, DEFAULT_PATH);
+        use_always(&root, DEFAULT_CHOICE);
         let in_data = close_backup(&root);
-        assert_eq!(in_data.folder, DEFAULT_PATH_REF);
+        assert_eq!(in_data.folder, DEFAULT_FOLDER_REF);
         let data_trip = rename_backup(&root, "notes", &written_key(&in_data), "Trip").unwrap();
         assert_eq!(
             data_trip.file_name, "Trip.zip",
@@ -7163,7 +7159,7 @@ mode = "encrypted"
                 .collect()
         };
         assert_eq!(named(&in_row.folder), ["Trip.zip"]);
-        assert_eq!(named(DEFAULT_PATH_REF), ["Other.zip"]);
+        assert_eq!(named(DEFAULT_FOLDER_REF), ["Other.zip"]);
         assert!(row_trip.path.host_is_file());
     }
 
@@ -7188,7 +7184,7 @@ mode = "encrypted"
         assert_eq!(names, [second.file_name().unwrap()]);
     }
 
-    /// Delete vault erases only backups outside the default path: a file a
+    /// Delete vault erases only backups outside the default folder: a file a
     /// record names there that holds none stays.
     #[test]
     fn delete_leaves_a_recorded_file_outside_that_is_no_backup() {
@@ -7399,7 +7395,7 @@ mode = "encrypted"
         settings.backup.retention = VaultBackupRetention::KeepAll;
         create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let saves = default_backup_path(&vault_dir).join("saves");
+        let saves = default_backup_folder(&vault_dir).join("saves");
         let kept: Vec<PathBuf> = (0..2)
             .map(|_| {
                 close_backup_zip(&root, "notes", &Job::untracked())
@@ -7423,7 +7419,7 @@ mode = "encrypted"
             .path;
         assert_eq!(
             first.parent(),
-            Some(zips_dir(&default_backup_path(&vault_dir), false).as_path())
+            Some(zips_dir(&default_backup_folder(&vault_dir), false).as_path())
         );
         assert!(!first.host_exists(), "a zip written after it rotates");
         assert!(second.host_is_file());
@@ -7525,7 +7521,7 @@ mode = "encrypted"
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let backups = default_backup_path(&vault_dir);
+        let backups = default_backup_folder(&vault_dir);
         for (dir, _) in zips_dirs(&backups) {
             crate::host_fs::create_dir_all(dir).unwrap();
         }
@@ -7547,7 +7543,7 @@ mode = "encrypted"
                 persistence.backups_deleting.push(DeletingZip {
                     written_at: None,
                     name: name.to_string(),
-                    folder: DEFAULT_PATH_REF.to_string(),
+                    folder: DEFAULT_FOLDER_REF.to_string(),
                     saved,
                     overwrite: DeleteMode::Keys,
                 });
@@ -7811,7 +7807,7 @@ mode = "encrypted"
         assert!(saved.backup_folders.is_empty());
         assert!(saved.backups_written.is_empty());
         assert!(written.path.host_is_file());
-        assert!(forget_backup_folder(&root, "notes", DEFAULT_PATH_REF).is_err());
+        assert!(forget_backup_folder(&root, "notes", DEFAULT_FOLDER_REF).is_err());
 
         crate::vault::rename_vault(&root, "notes", "Work").unwrap();
         let after_rename = close_backup_zip(&root, "work", &Job::untracked()).unwrap();
@@ -8026,8 +8022,8 @@ mode = "encrypted"
         let original = crate::host_fs::read(&save.path).unwrap();
         let drive = tempfile::tempdir().unwrap();
         app_backup_row(&root, drive.path());
-        let container = drive.path().join("upriv-backups");
-        let target = container.join("notes");
+        let upriv_folder = drive.path().join("upriv-backups");
+        let target = upriv_folder.join("notes");
         let saves = target.join("saves");
         crate::paths::fail_next_name_flush_of(drive.path());
         let moved = with_other_drives(|| {
@@ -8185,7 +8181,7 @@ mode = "encrypted"
             // The first one makes the folders there: the second writes nothing
             // but its record.
             move_all(&[list_backups(&root, "notes").unwrap().remove(0).key]).unwrap();
-            use_always(&root, DEFAULT_PATH);
+            use_always(&root, DEFAULT_CHOICE);
             lock_with(&root, b"second");
             let second = list_backups(&root, "notes")
                 .unwrap()
@@ -8245,7 +8241,7 @@ mode = "encrypted"
         crate::host_fs::create_dir_all(&there).unwrap();
         let moved = there.join(source.file_name().unwrap());
         crate::host_fs::rename_through(&source, &moved).unwrap();
-        use_always(&root, DEFAULT_PATH);
+        use_always(&root, DEFAULT_CHOICE);
         for note in [b"one", b"two"] {
             lock_with(&root, note);
         }
@@ -8263,7 +8259,7 @@ mode = "encrypted"
             let (_tmp, root) = vault_with_rows(&[drive.path()], 2);
             lock_with(&root, b"oldest");
             let oldest = [list_backups(&root, "notes").unwrap().remove(0).key];
-            use_always(&root, DEFAULT_PATH);
+            use_always(&root, DEFAULT_CHOICE);
             let target = data_folder(&root);
             lock_with(&root, b"older");
             let older = rotating_zips(&target);
@@ -8367,7 +8363,7 @@ mode = "encrypted"
             flushed,
             [
                 root.root().to_owned(),
-                root.backups_container(),
+                root.backups_folder(),
                 target.clone(),
                 target.join("rotating"),
             ]
@@ -8376,16 +8372,16 @@ mode = "encrypted"
 
     #[cfg(unix)]
     #[test]
-    fn a_linked_container_hides_backups_and_refuses_a_previously_listed_key() {
+    fn a_linked_backups_folder_hides_backups_and_refuses_a_previously_listed_key() {
         let (_tmp, root) = vault_with_rows(&[], 5);
         close_backup(&root);
         save_backup_now(&root, "notes", &test_job_id()).unwrap();
         let entries = list_backups(&root, "notes").unwrap();
         assert_eq!(entries.len(), 2);
-        let container = root.backups_container();
+        let upriv_folder = root.backups_folder();
         let other = root.root().join("elsewhere");
-        std::fs::rename(&container, &other).unwrap();
-        std::os::unix::fs::symlink(&other, &container).unwrap();
+        std::fs::rename(&upriv_folder, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &upriv_folder).unwrap();
         assert!(list_backups(&root, "notes").unwrap().is_empty());
         for entry in entries {
             assert!(locate_backup_zip(&root, "notes", &entry.key).is_err());
@@ -8394,8 +8390,8 @@ mode = "encrypted"
             carry_backups(&root, "notes", crate::BackupScope::AvailableAll),
             Err(UprivError::BackupUnavailable(FolderState::Refused))
         ));
-        std::fs::remove_file(&container).unwrap();
-        std::fs::rename(other, container).unwrap();
+        std::fs::remove_file(&upriv_folder).unwrap();
+        std::fs::rename(other, upriv_folder).unwrap();
         assert_eq!(list_backups(&root, "notes").unwrap().len(), 2);
     }
 
@@ -8988,7 +8984,7 @@ mode = "encrypted"
                 damaged: Vec::new(),
             });
             for (name, folder) in [
-                (secret.to_string_lossy().into_owned(), DEFAULT_PATH_REF),
+                (secret.to_string_lossy().into_owned(), DEFAULT_FOLDER_REF),
                 ("20260101000000-notes.zip".to_string(), "f7"),
             ] {
                 saved.backups_deleting.push(DeletingZip {

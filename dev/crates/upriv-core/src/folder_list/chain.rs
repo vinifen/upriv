@@ -10,27 +10,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::Row;
+use super::path_rules::ListKind;
 use crate::folder_probe::FolderState;
 use crate::logging::{log_event, LogLevel};
-
-/// Which list a switch happened in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ListName {
-    DataFolder,
-    UnlockedFolder,
-    Backup,
-}
-
-impl ListName {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::DataFolder => "data_folder",
-            Self::UnlockedFolder => "unlocked_folder",
-            Self::Backup => "backup",
-        }
-    }
-}
 
 /// A choice as the UI names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,7 +51,7 @@ pub struct Skipped {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Switch {
-    pub list: ListName,
+    pub list: ListKind,
     /// The vault, for a folder of one vault.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault: Option<String>,
@@ -110,7 +92,7 @@ impl Switch {
 
 /// The choice in use while the first one is away, as a record keeps it to
 /// tell a change from what the person already knows. The two name choices
-/// across the lists of one feature (`app-2`, `vault-1`, `default_path`), and
+/// across the lists of one feature (`app-2`, `vault-1`, `default`), and
 /// no folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -261,7 +243,7 @@ mod tests {
         assert!(news(None, "app-1", "app-2"));
         let second = StandIn::between("app-1", "app-2");
         assert!(!news(second.as_ref(), "app-1", "app-2"));
-        assert!(news(second.as_ref(), "app-1", "default_path"));
+        assert!(news(second.as_ref(), "app-1", "default"));
         assert!(news(second.as_ref(), "app-1", "app-1"));
         assert!(
             !news(second.as_ref(), "app-2", "app-2"),

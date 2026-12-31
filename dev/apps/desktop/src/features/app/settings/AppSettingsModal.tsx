@@ -330,8 +330,8 @@ export function AppSettingsModal({
     ) ||
     // A row may not repeat the data folder nor its upriv-backups.
     listDraftBlocks(
-      listBase.backups.devices,
-      formSettings.backups.devices,
+      listBase.backup_folders.devices,
+      formSettings.backup_folders.devices,
       APP_BACKUP_LIST,
       hereId,
       here ? appBackupFixedFolders(here.system, resolvedRootPath) : [],
@@ -563,14 +563,14 @@ function renderAppSettingsSection(
           onChange={(patch) => patchDraft("unlocked_folders", patch)}
         />
       );
-    case "backups":
+    case "backup_folders":
       return (
         <AppSettingsBackupsSection
-          settings={draft.backups}
-          saved={context.saved.backups}
+          settings={draft.backup_folders}
+          saved={context.saved.backup_folders}
           here={context.here}
           dataFolderPath={context.dataFolderPath}
-          onChange={(patch) => patchDraft("backups", patch)}
+          onChange={(patch) => patchDraft("backup_folders", patch)}
         />
       );
     case "vault_list":

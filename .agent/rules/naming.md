@@ -13,6 +13,9 @@ One word for each thing, in code, files, texts, and docs. A name says whose a th
 | **Settings** | What the person chooses and Upriv keeps |
 | **Carried** | Settings that travel with a copy of a vault: in a `.zip`, a `.7z`, a backup, or a vault's folder |
 | **Initial settings** | What the person chooses before a data folder is in use |
+| **Folder list** | One of the three per-device lists: `data_folder`, `unlocked_folder`, `backup_folder` |
+| **Upriv folder** (`upriv_folder`) | The folder Upriv makes in the place the person chose: `.upriv`, `upriv-backups`, `upriv-unlocked`. The folder named `Upriv` around a `.upriv` is "the folder named Upriv" |
+| **Default folder** (`default`) | The fixed choice at the end of the data folder and backup lists |
 
 ## The names
 

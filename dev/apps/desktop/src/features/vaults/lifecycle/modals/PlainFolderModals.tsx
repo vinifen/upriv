@@ -144,7 +144,7 @@ export function PlainPlaceModal({
   // A folder the rules let through is checked on the disk once its path
   // settles, as a list row is.
   const checkStatus = useCallback(
-    (path: string) => folderLists.status("unlocked", path, null),
+    (path: string) => folderLists.status("unlocked_folder", path, null),
     [folderLists],
   );
   const { statuses } = useFolderStatuses(
@@ -162,14 +162,18 @@ export function PlainPlaceModal({
     }
     const status = rule === undefined ? null : (statuses.get(path.trim()) ?? null);
     if (!status)
-      return { holds: true, attention: false, line: folderStatusLine(null, "unlocked", t) };
+      return { holds: true, attention: false, line: folderStatusLine(null, "unlocked_folder", t) };
     // A plain-text vault writes ordinary files: an encrypted vault's folder
     // limit of the file system does not apply.
     const plain = status.details
       ? { ...status, details: { ...status.details, noEncryptedFolder: false } }
       : status;
     const failing = status.state !== "ok";
-    return { holds: failing, attention: failing, line: folderStatusLine(plain, "unlocked", t) };
+    return {
+      holds: failing,
+      attention: failing,
+      line: folderStatusLine(plain, "unlocked_folder", t),
+    };
   };
   const appCheck = folderCheck(appRule, appPath);
   const vaultCheck = folderCheck(vaultRule, vaultPath);

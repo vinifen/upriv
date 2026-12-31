@@ -88,7 +88,7 @@ pub use backup::{
     BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
-pub(crate) use backup_folder::{app_containers as app_backup_containers, backup_folder_id};
+pub(crate) use backup_folder::{app_upriv_folders as app_backup_upriv_folders, backup_folder_id};
 pub use carried_settings::CarriedVaultSettings;
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
@@ -178,7 +178,7 @@ pub use unlocked_folder::{
     AttachAnswer, AttachDecision, UnlockedFolderInfo,
 };
 pub(crate) use unlocked_folder::{
-    folders_in_use, refuse_folders_in_use, release_unlocked_container, row_leads_to,
+    folders_in_use, refuse_folders_in_use, release_unlocked_upriv_folder, row_leads_to,
 };
 pub use unlocked_trust::UnlockedFolderConfirm;
 pub use welcome::{VaultWelcome, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH};
@@ -675,9 +675,9 @@ pub fn vault_disk_usage(root: &DataFolder, vault_id: &str) -> Result<VaultDiskUs
 /// [`sum_regular_file_bytes`].
 pub fn data_folder_size(root: &DataFolder) -> Result<u64> {
     let upriv = sum_regular_file_bytes(&root.upriv_dir())?;
-    let container = root.backups_container();
-    let backups = match crate::host_fs::symlink_metadata(&container) {
-        Ok(meta) if meta.host_is_dir() => sum_regular_file_bytes(&container)?,
+    let upriv_folder = root.backups_folder();
+    let backups = match crate::host_fs::symlink_metadata(&upriv_folder) {
+        Ok(meta) if meta.host_is_dir() => sum_regular_file_bytes(&upriv_folder)?,
         Ok(_) => 0,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
         Err(error) => return Err(error.into()),

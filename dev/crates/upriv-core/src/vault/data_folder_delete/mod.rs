@@ -59,7 +59,7 @@ use crate::folder_list::data_folder::{
 };
 use crate::folder_list::folder_id::{remove_if_only_id, IdFile};
 use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
-use crate::folder_list::{Choice, UNLOCKED_CONTAINER};
+use crate::folder_list::{Choice, UNLOCKED_FOLDER_NAME};
 use crate::folder_probe::{within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, VaultLock};
@@ -344,7 +344,7 @@ pub fn data_folder_backup_trees(row: Option<u32>) -> Result<Vec<String>> {
         }
     };
     if let Ok(Some(app_settings)) = read_app_settings_readonly(root.root()) {
-        take(app_settings.backups.devices.rows_here(device));
+        take(app_settings.backup_folders.devices.rows_here(device));
     }
     for (_, vault_dir) in real_vault_dirs(&root.vaults_dir()).unwrap_or_default() {
         if let Ok(Some(settings)) = load_vault_settings_readonly(&vault_dir) {
@@ -369,7 +369,7 @@ impl VaultDeletePlan {
     fn reach<'a>(&'a self) -> impl Fn(&Path) -> Reach<'a> {
         let inner = vault_reach(&self.dir, self.positions.as_ref());
         let store = self.dir.join(STORE_DIR_NAME);
-        let backups = crate::paths::default_backup_path(&self.dir);
+        let backups = crate::paths::default_backup_folder(&self.dir);
         move |path| {
             if self.is_newer || !(path.starts_with(&store) || path.starts_with(&backups)) {
                 Reach::Whole
@@ -503,7 +503,8 @@ fn delete_as(
         });
     }
 
-    let unlocked_containers = row_unlocked_containers(&root, app_settings.as_ref(), &plain_vaults);
+    let unlocked_upriv_folders =
+        row_unlocked_upriv_folders(&root, app_settings.as_ref(), &plain_vaults);
     let plain_plan = inspect_plain_for_data_folder_delete(
         &root,
         &plain_vaults,
@@ -707,10 +708,10 @@ fn delete_as(
 
     remove_upriv_folder_leftovers(&target.folder);
 
-    for container in unlocked_containers {
-        let at = container.clone();
+    for upriv_folder in unlocked_upriv_folders {
+        let at = upriv_folder.clone();
         within_limit(
-            &container,
+            &upriv_folder,
             "release",
             FOLDER_STATUS_CHECK_LIMIT,
             move || remove_if_only_id(&at, IdFile::Unlocked),
@@ -753,24 +754,24 @@ fn delete_as(
 }
 
 /// Step 7's folders of Upriv's beside the gone `.upriv`, in `folder`, each
-/// only when it is Upriv's and empty, best effort: the README, the unlocked
-/// folders' container, each vault's folder of `upriv-backups/` (walked, so a
-/// folder an earlier pass emptied goes too) and the container, then `folder`
+/// only when it is Upriv's and empty, best effort: the README,
+/// `upriv-unlocked/`, each vault's folder of `upriv-backups/` (walked, so a
+/// folder an earlier pass emptied goes too) and that folder, then `folder`
 /// itself when it is named Upriv. A phone's folder is the storage-access
 /// folder the data folder is bound to, and stays. A removal that fails
 /// leaves its entry and is logged with no path.
 fn remove_upriv_folder_leftovers(folder: &Path) {
     leave_if_failed("readme", DATA_FOLDER_README.remove_from(folder));
-    remove_if_only_id(&folder.join(UNLOCKED_CONTAINER), IdFile::Unlocked);
-    let container = folder.join(crate::folder_list::SHARED_BACKUPS_CONTAINER);
+    remove_if_only_id(&folder.join(UNLOCKED_FOLDER_NAME), IdFile::Unlocked);
+    let upriv_folder = folder.join(crate::folder_list::BACKUPS_FOLDER_NAME);
     if matches!(
-        crate::host_fs::entry_kind(&container),
+        crate::host_fs::entry_kind(&upriv_folder),
         Ok(crate::host_fs::EntryKind::Symlink)
     ) {
         return;
     }
-    remove_empty_backup_folders(&container);
-    let _ = crate::host_fs::remove_dir(&container);
+    remove_empty_backup_folders(&upriv_folder);
+    let _ = crate::host_fs::remove_dir(&upriv_folder);
     let upriv_named = crate::paths::folder_name(folder).is_some_and(crate::paths::is_upriv_name);
     if upriv_named && !crate::host_fs::is_bridge_path(folder) {
         leave_if_failed("folder", crate::host_fs::remove_dir(folder));
@@ -871,7 +872,7 @@ fn forget_in_list(target: &DataFolderTarget) {
 
 /// The `upriv-unlocked` folders of this device's rows, the app's and each
 /// vault's.
-fn row_unlocked_containers(
+fn row_unlocked_upriv_folders(
     root: &DataFolder,
     app_settings: Option<&AppSettings>,
     vaults: &[PlainVaultInfo],
@@ -887,7 +888,7 @@ fn row_unlocked_containers(
         .chain(own)
         .flatten()
         .map(|row| UnlockedPlace::AppRow(UnlockedRow::new(row.clone(), None)))
-        .map(|place| place.container(root.root()))
+        .map(|place| place.upriv_folder(root.root()))
         .collect()
 }
 
@@ -1127,9 +1128,9 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         crate::test_support::unlocked_rows(&mut settings, &[outside.path()]);
         crate::settings::save_vault_settings(&dir, &settings).unwrap();
-        let container = outside.path().join(UNLOCKED_CONTAINER);
-        crate::folder_list::unlocked::ensure_container(&container).unwrap();
-        let folder = container.join("Notes");
+        let upriv_folder = outside.path().join(UNLOCKED_FOLDER_NAME);
+        crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder).unwrap();
+        let folder = upriv_folder.join("Notes");
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join(".upriv-plain"), br#"{"format_version":1,"vault_id":"notes","token":"t9","helper_files":[],"made_folder":true}"#).unwrap();
         std::fs::write(folder.join("sample"), b"fixture").unwrap();
@@ -1302,7 +1303,8 @@ mod tests {
         let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
         crate::test_support::unlocked_rows(&mut settings, &[&drive]);
         crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
-        crate::folder_list::unlocked::ensure_container(&drive.join(UNLOCKED_CONTAINER)).unwrap();
+        crate::folder_list::unlocked::ensure_upriv_folder(&drive.join(UNLOCKED_FOLDER_NAME))
+            .unwrap();
 
         delete_confirmed(Some(1), DeleteMode::None, false, false, &test_job_id()).unwrap();
         assert_eq!(std::fs::read_dir(&drive).unwrap().count(), 0);
@@ -1465,9 +1467,9 @@ mod tests {
 
         save_row_below_default(home.path(), target_dir.path());
 
-        let container = target.root().join(UNLOCKED_CONTAINER);
-        crate::folder_list::unlocked::ensure_container(&container).unwrap();
-        let mount = container.join("Alpha");
+        let upriv_folder = target.root().join(UNLOCKED_FOLDER_NAME);
+        crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder).unwrap();
+        let mount = upriv_folder.join("Alpha");
         std::fs::create_dir(&mount).unwrap();
         crate::runtime_state::mark_session_open(
             &target,
@@ -1700,7 +1702,7 @@ mod tests {
                             "path": "C:\\away\\upriv-unlocked\\Plain Vault",
                             "in_data_folder": false,
                             "token": "tok-other",
-                            "unlocked_id": "id-other",
+                            "folder_id": "id-other",
                             "created_at": "2026-01-01T00:00:00Z"
                         },
                         {
@@ -1709,7 +1711,7 @@ mod tests {
                             "path": "/nonexistent-upriv-drive-xyz/upriv-unlocked/Plain Vault",
                             "in_data_folder": false,
                             "token": "tok-away",
-                            "unlocked_id": "id-away",
+                            "folder_id": "id-away",
                             "created_at": "2026-01-01T00:00:00Z"
                         },
                         { "broken": 123 }

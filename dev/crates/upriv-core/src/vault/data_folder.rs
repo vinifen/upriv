@@ -38,7 +38,7 @@ use crate::folder_list::folder_id::claim_folder_id;
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{
     address_folder_name, apply_changes, first_that_works, path_issue, row_folder, Choice,
-    ChoiceName, IdFile, ListChanges, ListKind, ListName, Row, Skipped, Switch, Try, Walk,
+    ChoiceName, IdFile, ListChanges, ListKind, Row, Skipped, Switch, Try, Walk,
 };
 use crate::folder_probe::{
     probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
@@ -408,7 +408,7 @@ fn details_of(folder: &Path) -> DataFolderDetails {
             .flatten()
             .and_then(|persistence| persistence.files_bytes)
             .unwrap_or(0);
-        let backups = crate::paths::default_backup_path(&vault_dir);
+        let backups = crate::paths::default_backup_folder(&vault_dir);
         let (_, zips) = super::folder_status::count_zips(&backups, false);
         details.size_bytes = details
             .size_bytes
@@ -1286,7 +1286,7 @@ fn stay_on(opened: OpenedChoice, skipped: Option<Skipped>) -> Option<DataFolderS
     let news = another || (used.found_at.is_some() && !known_place);
     let switch = news.then(|| DataFolderSwitch {
         switch: Switch {
-            list: ListName::DataFolder,
+            list: ListKind::DataFolder,
             vault: None,
             to: opened.place.choice_name(),
             skipped,
@@ -2332,7 +2332,7 @@ mod tests {
         let place = new.join("Data").display().to_string();
         let found_there = DataFolderSwitch {
             switch: Switch {
-                list: ListName::DataFolder,
+                list: ListKind::DataFolder,
                 vault: None,
                 to: row_named(1),
                 skipped: None,

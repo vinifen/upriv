@@ -42,7 +42,7 @@ const laptop = "b".repeat(32);
 const phone = "c".repeat(32);
 
 function withRows(paths: string[]) {
-  let groups: DeviceGroups<"default_path"> = {};
+  let groups: DeviceGroups<"default"> = {};
   for (const path of paths) groups = addRow(groups, here, APP_BACKUP_LIST, path).groups;
   return groups;
 }
@@ -61,7 +61,7 @@ describe("folder list edits", () => {
   it("numbers rows once and puts a row added here first", () => {
     const groups = withRows(["/mnt/a", "/mnt/b"]);
     const group = groups[here.id];
-    expect(group.order).toEqual([2, 1, "default_path"]);
+    expect(group.order).toEqual([2, 1, "default"]);
     expect(group.rows.map((row) => row.number)).toEqual([2, 1]);
     const removed = removeRow(groups, here.id, 2, APP_BACKUP_LIST);
     const again = addRow(removed, here, APP_BACKUP_LIST, "/mnt/c");
@@ -72,27 +72,27 @@ describe("folder list edits", () => {
     const before = { [laptop]: withRows(["/mnt/a"])[here.id] };
     const added = appendRow(before, laptop, APP_BACKUP_LIST, "/mnt/b");
     expect(added.number).toBe(2);
-    expect(added.groups[laptop].order).toEqual([1, 2, "default_path"]);
+    expect(added.groups[laptop].order).toEqual([1, 2, "default"]);
     expect(appendRow({}, laptop, APP_BACKUP_LIST, "/mnt/b").groups).toEqual({});
   });
 
   it("leaves the next choice first once a row goes", () => {
     let groups = withRows(["/mnt/a", "/mnt/b"]);
     groups = removeRow(groups, here.id, 2, APP_BACKUP_LIST);
-    expect(groups[here.id].order).toEqual([1, "default_path"]);
+    expect(groups[here.id].order).toEqual([1, "default"]);
     groups = removeRow(groups, here.id, 1, APP_BACKUP_LIST);
-    expect(groups[here.id]).toMatchObject({ rows: [], order: ["default_path"], next_number: 3 });
+    expect(groups[here.id]).toMatchObject({ rows: [], order: ["default"], next_number: 3 });
   });
 
   it("keeps a device's group once its rows are removed", () => {
     const before = { [laptop]: withRows(["/mnt/b"])[here.id] };
     const emptied = removeRow(before, laptop, 1, APP_BACKUP_LIST);
-    expect(emptied[laptop]).toMatchObject({ rows: [], order: ["default_path"] });
+    expect(emptied[laptop]).toMatchObject({ rows: [], order: ["default"] });
     expect(removeGroup(emptied, laptop)[laptop]).toBeUndefined();
   });
 
   it("makes a group only to hold something", () => {
-    expect(putFirst({}, here, "default_path", APP_BACKUP_LIST)).toEqual({});
+    expect(putFirst({}, here, "default", APP_BACKUP_LIST)).toEqual({});
     let unlocked = addRow({}, here, APP_UNLOCKED_LIST, "/mnt/a").groups;
     unlocked = removeRow(unlocked, here.id, 1, APP_UNLOCKED_LIST);
     // Made and emptied again in the draft: nothing to save.
@@ -102,24 +102,24 @@ describe("folder list edits", () => {
   it("moves any choice one place, a fixed one too, and never past the ends", () => {
     const groups = withRows(["/mnt/a", "/mnt/b"]);
     const down = moveChoice(groups, here, 2, 1, APP_BACKUP_LIST);
-    expect(down[here.id].order).toEqual([1, 2, "default_path"]);
+    expect(down[here.id].order).toEqual([1, 2, "default"]);
     expect(down[here.id].rows.map((row) => row.number)).toEqual([1, 2]);
-    const up = moveChoice(down, here, "default_path", -1, APP_BACKUP_LIST);
-    expect(up[here.id].order).toEqual([1, "default_path", 2]);
+    const up = moveChoice(down, here, "default", -1, APP_BACKUP_LIST);
+    expect(up[here.id].order).toEqual([1, "default", 2]);
     expect(moveChoice(groups, here, 2, -1, APP_BACKUP_LIST)).toBe(groups);
-    expect(moveChoice(groups, here, "default_path", 1, APP_BACKUP_LIST)).toBe(groups);
+    expect(moveChoice(groups, here, "default", 1, APP_BACKUP_LIST)).toBe(groups);
   });
 
   it("uses a choice always by putting it first, and keeps the others in order", () => {
     const groups = withRows(["/mnt/a", "/mnt/b"]);
-    const first = putFirst(groups, here, "default_path", APP_BACKUP_LIST);
-    expect(first[here.id].order).toEqual(["default_path", 2, 1]);
+    const first = putFirst(groups, here, "default", APP_BACKUP_LIST);
+    expect(first[here.id].order).toEqual(["default", 2, 1]);
     // A list with no group gets one the first time its order differs.
-    const made = putFirst({}, here, "default_path", VAULT_BACKUP_LIST);
-    expect(made[here.id].order).toEqual(["default_path", "inherit"]);
+    const made = putFirst({}, here, "default", VAULT_BACKUP_LIST);
+    expect(made[here.id].order).toEqual(["default", "inherit"]);
     expect(putFirst(made, here, "inherit", VAULT_BACKUP_LIST)[here.id].order).toEqual([
       "inherit",
-      "default_path",
+      "default",
     ]);
   });
 
@@ -234,9 +234,9 @@ describe("change sets", () => {
   it("sends only the parts that changed", () => {
     const before = withRows(["/mnt/a"]);
     expect(isEmptyListChanges(listChanges(before, before, APP_BACKUP_LIST))).toBe(true);
-    const reordered = putFirst(before, here, "default_path", APP_BACKUP_LIST);
+    const reordered = putFirst(before, here, "default", APP_BACKUP_LIST);
     expect(listChanges(before, reordered, APP_BACKUP_LIST).groups[here.id]).toEqual({
-      order: ["default_path", 1],
+      order: ["default", 1],
     });
     const renamed = updateRow(before, here.id, 1, { name: "USB" }, APP_BACKUP_LIST);
     expect(listChanges(before, renamed, APP_BACKUP_LIST).groups[here.id]).toEqual({
@@ -255,7 +255,7 @@ describe("change sets", () => {
     });
     const emptied = removeRow(before, laptop, 1, APP_BACKUP_LIST);
     expect(listChanges(before, emptied, APP_BACKUP_LIST).groups).toEqual({
-      [laptop]: { rows: [], order: ["default_path"] },
+      [laptop]: { rows: [], order: ["default"] },
     });
   });
 
@@ -318,7 +318,7 @@ describe("change sets", () => {
   it("calls a row unsaved when a save would write it: new, renamed, or moved to another folder", () => {
     const before = withRows(["/mnt/a", "/mnt/b"]);
     const saved = before[here.id];
-    const unsaved = (groups: DeviceGroups<"default_path">) =>
+    const unsaved = (groups: DeviceGroups<"default">) =>
       groups[here.id].rows.filter((row) => rowUnsaved(saved, row)).map((row) => row.number);
 
     expect(unsaved(before)).toEqual([]);
@@ -336,22 +336,22 @@ describe("change sets", () => {
 
   it("shows a removed row where it was, and Undo puts it back there", () => {
     const saved = withRows(["/mnt/a", "/mnt/b", "/mnt/c"]);
-    const shown = (groups: DeviceGroups<"default_path">) =>
+    const shown = (groups: DeviceGroups<"default">) =>
       displayChoices(saved[here.id], groups[here.id]).map(({ choice, removed }) =>
         removed ? `-${choice}` : choice,
       );
-    expect(shown(saved)).toEqual([3, 2, 1, "default_path"]);
+    expect(shown(saved)).toEqual([3, 2, 1, "default"]);
     const withoutMiddle = removeRow(saved, here.id, 2, APP_BACKUP_LIST);
-    expect(shown(withoutMiddle)).toEqual([3, "-2", 1, "default_path"]);
+    expect(shown(withoutMiddle)).toEqual([3, "-2", 1, "default"]);
     expect(shown(removeRow(withoutMiddle, here.id, 3, APP_BACKUP_LIST))).toEqual([
       "-3",
       "-2",
       1,
-      "default_path",
+      "default",
     ]);
 
     const restored = restoreRow(withoutMiddle, saved, here.id, 2, APP_BACKUP_LIST);
-    expect(restored[here.id].order).toEqual([3, 2, 1, "default_path"]);
+    expect(restored[here.id].order).toEqual([3, 2, 1, "default"]);
     expect(isEmptyListChanges(listChanges(saved, restored, APP_BACKUP_LIST))).toBe(true);
 
     const withNew = addRow(
@@ -360,13 +360,13 @@ describe("change sets", () => {
       APP_BACKUP_LIST,
       "/mnt/d",
     ).groups;
-    expect(shown(withNew)).toEqual([4, 3, 2, "-1", "default_path"]);
+    expect(shown(withNew)).toEqual([4, 3, 2, "-1", "default"]);
     expect(restoreRow(withNew, saved, here.id, 1, APP_BACKUP_LIST)[here.id].order).toEqual([
       4,
       3,
       2,
       1,
-      "default_path",
+      "default",
     ]);
   });
 });

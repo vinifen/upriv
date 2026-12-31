@@ -2986,7 +2986,7 @@ mod contract_tests {
             json!({ "list": "data_folder", "path": "relative" }),
         );
         assert_eq!(refused.result.expect("result")["state"], "refused");
-        let no_path = call("folder_status", json!({ "list": "backup" }));
+        let no_path = call("folder_status", json!({ "list": "backup_folder" }));
         assert_eq!(error_code(&no_path), Some("invalid_request"));
     }
 

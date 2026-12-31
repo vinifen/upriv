@@ -19,7 +19,7 @@ use crate::settings::{
 };
 
 use super::backup::MovedBackups;
-use super::backup_folder::remove_idle_containers;
+use super::backup_folder::remove_idle_upriv_folders;
 use super::persistence::{load_vault_persistence, save_vault_persistence, VaultPersistence};
 
 /// Result of [`rename_vault`].
@@ -340,7 +340,7 @@ pub fn rename_vault(
             Ok((!outside).then_some((prior_settings.backup.devices, folder_id)))
         })?;
         if let Some((rows, folder_id)) = idle {
-            remove_idle_containers(&rows, &folder_id);
+            remove_idle_upriv_folders(&rows, &folder_id);
         }
 
         Ok(VaultRenameResult {
@@ -617,16 +617,16 @@ mode = "encrypted"
     #[test]
     fn the_folder_picked_for_this_run_follows_the_vault() {
         use crate::folder_list::session::{list_pick, Member, Pick};
-        use crate::folder_list::ListKind::Backup;
+        use crate::folder_list::ListKind::BackupFolder;
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
-        let order = ["inherit", "default_path"].map(|choice| Member::Fixed(choice.into()));
+        let order = ["inherit", "default"].map(|choice| Member::Fixed(choice.into()));
         let pick = Pick {
             choice: order[1].clone(),
             order: order.to_vec(),
             path: None,
         };
-        let picked = |id: &str| list_pick(root.root(), Backup, Some(id), None);
-        list_pick(root.root(), Backup, Some("notes"), Some(pick.clone()));
+        let picked = |id: &str| list_pick(root.root(), BackupFolder, Some(id), None);
+        list_pick(root.root(), BackupFolder, Some("notes"), Some(pick.clone()));
         rename_vault(&root, "notes", "Diary").unwrap();
         assert_eq!((picked("notes"), picked("diary")), (None, Some(pick)));
         let choice = crate::settings::vault_settings::VaultDeletingSection {
@@ -717,7 +717,7 @@ mode = "encrypted"
         crate::host_fs::create_dir_all(backups.join("saves")).unwrap();
         crate::host_fs::write(backups.join("saves/kept.zip"), "zip").unwrap();
         // The folder of the vaults, then the one of their backups.
-        for folder in [root.vaults_dir(), root.backups_container()] {
+        for folder in [root.vaults_dir(), root.backups_folder()] {
             crate::paths::fail_next_name_flush_of(&folder);
             assert!(rename_vault(&root, "notes", "Work Docs").is_err());
             assert!(root.vault_dir("notes").unwrap().host_is_dir());

@@ -5,6 +5,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use upriv_core::folder_list::ListKind;
 use upriv_core::{
     attach_unlocked_folder_with_decision, data_folder_status, device_trees, folder_status,
     forget_backup_folder, plain_record_forget, rename_backup, unlocked_destination,
@@ -14,17 +15,9 @@ use upriv_core::{
 use super::{err, map_core_err, ok, require_data_folder, RpcResponse};
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum StatusListParam {
-    DataFolder,
-    Unlocked,
-    Backup,
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FolderStatusParams {
-    list: StatusListParam,
+    list: ListKind,
     /// The row's path. Absent for the data folder list's Default.
     #[serde(default)]
     path: Option<String>,
@@ -43,14 +36,14 @@ pub(super) fn folder_status_rpc(params: Value) -> RpcResponse {
     };
     let path = parsed.path.as_deref().map(str::trim);
     let list = match parsed.list {
-        StatusListParam::DataFolder => {
+        ListKind::DataFolder => {
             return match data_folder_status(path) {
                 Ok(status) => ok(serde_json::to_value(status).unwrap_or(json!(null))),
                 Err(error) => map_core_err(error),
             };
         }
-        StatusListParam::Unlocked => StatusList::Unlocked,
-        StatusListParam::Backup => StatusList::Backup,
+        ListKind::UnlockedFolder => StatusList::UnlockedFolder,
+        ListKind::BackupFolder => StatusList::BackupFolder,
     };
     let Some(path) = path else {
         return err("invalid_request", "path is required".into());
@@ -238,14 +231,11 @@ pub(super) fn backup_folder_forget(params: Value) -> RpcResponse {
 }
 
 pub(super) fn folder_session(params: Value) -> RpcResponse {
-    use upriv_core::folder_list::{
-        session::{list_pick, Pick},
-        ListKind,
-    };
+    use upriv_core::folder_list::session::{list_pick, Pick};
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Params {
-        list: StatusListParam,
+        list: ListKind,
         vault: Option<String>,
         set: Option<Pick>,
     }
@@ -253,20 +243,19 @@ pub(super) fn folder_session(params: Value) -> RpcResponse {
         Ok(p) => p,
         Err(e) => return err("invalid_request", e.to_string()),
     };
-    let kind = match p.list {
-        StatusListParam::Unlocked => ListKind::Unlocked,
-        StatusListParam::Backup => ListKind::Backup,
-        StatusListParam::DataFolder => {
-            return err("invalid_request", "expected unlocked or backup".into())
-        }
-    };
+    if p.list == ListKind::DataFolder {
+        return err(
+            "invalid_request",
+            "expected unlocked_folder or backup_folder".into(),
+        );
+    }
     let root = match require_data_folder() {
         Ok(r) => r,
         Err(e) => return e,
     };
     ok(json!(list_pick(
         root.root(),
-        kind,
+        p.list,
         p.vault.as_deref(),
         p.set
     )))

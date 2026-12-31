@@ -13,7 +13,7 @@ use crate::device::this_device;
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup_dirs::backups_of;
 use crate::folder_list::unlocked::EncryptedSwitch;
-use crate::folder_list::{Switch, UNLOCKED_CONTAINER};
+use crate::folder_list::{Switch, UNLOCKED_FOLDER_NAME};
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, wait_for_lock_holder};
 use crate::logging::{log_event, LogLevel};
@@ -1051,13 +1051,13 @@ fn close_vault_inner(
     if let Some(point) = discard_mount(mount) {
         // While the `upriv-unlocked` around it still proves where it was.
         release_recorded_mount(root, vault_id);
-        if let Some(container) = point
+        if let Some(upriv_folder) = point
             .parent()
-            .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
+            .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_FOLDER_NAME))
         {
             // `upriv-unlocked` goes with its last vault folder when no row
             // leads to it.
-            super::release_unlocked_container(root, container);
+            super::release_unlocked_upriv_folder(root, upriv_folder);
         }
     }
     let mut session = take_session(&vault_dir)?;
@@ -1850,7 +1850,7 @@ mode = "encrypted"
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let backups = crate::paths::default_backup_path(&vault_dir);
+        let backups = crate::paths::default_backup_folder(&vault_dir);
         if backups.host_is_dir() {
             crate::host_fs::remove_dir_all(&backups).unwrap();
         }
@@ -2532,9 +2532,9 @@ mode = "encrypted"
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        std::fs::create_dir_all(&container).unwrap();
-        let point = container.join("Notes");
+        let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
+        std::fs::create_dir_all(&upriv_folder).unwrap();
+        let point = upriv_folder.join("Notes");
         let mounted =
             crate::mount::mount_encrypted(root.clone(), "notes".into(), point.clone()).unwrap();
         std::fs::write(point.join("a.txt"), b"alpha").unwrap();
@@ -2747,7 +2747,7 @@ mode = "encrypted"
     /// `rotating/` of the backups beside the data folder of the vault at
     /// `vault_dir`.
     fn rotating(vault_dir: &Path) -> PathBuf {
-        crate::paths::default_backup_path(vault_dir).join("rotating")
+        crate::paths::default_backup_folder(vault_dir).join("rotating")
     }
 
     fn backup_names(root: &crate::paths::DataFolder) -> Vec<String> {
@@ -2877,7 +2877,7 @@ mode = "encrypted"
         assert_eq!(closed.backup_folder, None);
         assert!(!is_vault_open_at(&dir));
         assert_eq!(crate::host_fs::read(&path).unwrap(), newer);
-        let backups = crate::paths::default_backup_path(&dir);
+        let backups = crate::paths::default_backup_folder(&dir);
         assert!(std::fs::read_dir(&backups).map_or(true, |mut entries| entries.next().is_none()));
 
         assert!(matches!(
@@ -3653,7 +3653,7 @@ mod storage_tests {
         settings.storage = sealed;
         unlocked_rows(&mut settings, &[&places]);
         create_vault(&root, settings, PW, FAST_KDF).unwrap();
-        let folder = places.join(UNLOCKED_CONTAINER).join("Notes");
+        let folder = places.join(UNLOCKED_FOLDER_NAME).join("Notes");
         (tmp, root, folder)
     }
 
@@ -4502,7 +4502,7 @@ mod erase_tests {
         )
         .unwrap();
         let name = changed.backup.unwrap();
-        let zip = crate::paths::default_backup_path(&vault_dir(&root))
+        let zip = crate::paths::default_backup_folder(&vault_dir(&root))
             .join("saves")
             .join(name);
         assert!(super::super::zip_io::store_zip_ranges(&zip).is_some());

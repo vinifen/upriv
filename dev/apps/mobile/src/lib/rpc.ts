@@ -414,7 +414,7 @@ export async function rpcDataFolderStatus(path: string | null): Promise<DataFold
 }
 
 export async function rpcFolderStatus(
-  list: "unlocked" | "backup",
+  list: "unlocked_folder" | "backup_folder",
   path: string,
   vaultId: string | null,
 ): Promise<FolderStatus> {

@@ -52,7 +52,7 @@ use super::erase::{DeleteMode, Eraser, Reach};
 use super::export::{hold_closed_vault, ClosedVaultUse};
 use super::persistence::{
     backup_written_at, holds_another, load_vault_persistence, update_vault_persistence,
-    DeletingZip, VaultPersistence, DEFAULT_PATH_REF,
+    DeletingZip, VaultPersistence, DEFAULT_FOLDER_REF,
 };
 use super::release::overwrite_mode;
 
@@ -178,7 +178,7 @@ fn folders_away(
         let Ok(parsed) = parse_backup_key(key) else {
             continue;
         };
-        if parsed.folder == DEFAULT_PATH_REF || record_of(saved.as_ref(), &parsed).is_none() {
+        if parsed.folder == DEFAULT_FOLDER_REF || record_of(saved.as_ref(), &parsed).is_none() {
             continue;
         }
         let Ok(base) = key_dir(root, vault_id, vault_dir, saved.as_ref(), parsed.folder) else {
@@ -221,7 +221,7 @@ fn resolve(
         let dir = zips_dir(&base, parsed.saved);
         let (mode, new, written_at) = match record_of(saved.as_ref(), &parsed) {
             Some(record) => (record.overwrite, false, record.written_at.clone()),
-            None if parsed.folder == DEFAULT_PATH_REF
+            None if parsed.folder == DEFAULT_FOLDER_REF
                 && dir.join(set_aside_name(parsed.file)).host_is_file() =>
             {
                 (DeleteMode::Keys, true, None)
@@ -438,7 +438,7 @@ mod tests {
             record: DeletingZip {
                 written_at: None,
                 name: "20260101000000-notes.zip".into(),
-                folder: DEFAULT_PATH_REF.into(),
+                folder: DEFAULT_FOLDER_REF.into(),
                 saved: false,
                 overwrite: mode,
             },
@@ -730,7 +730,7 @@ mod tests {
     fn a_key_that_names_no_backup_fails_before_anything_is_written() {
         let (_tmp, root) = notes(&[]);
         let written = backup(&root);
-        let missing = entry_key(DEFAULT_PATH_REF, false, "20000101000000-notes.zip");
+        let missing = entry_key(DEFAULT_FOLDER_REF, false, "20000101000000-notes.zip");
         assert!(matches!(
             delete(&root, &[key(&written), missing]),
             Err(UprivError::VaultPathNotFound(_))

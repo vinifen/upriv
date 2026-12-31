@@ -65,7 +65,7 @@ const ON_DRIVE = backupEntry("20260103000000", {
   path: "/mnt/drive/upriv-notes-backups/rotating/20260103000000-notes.zip",
 });
 
-/** The folders of this device's lists Move offers: `f2`, then the default path. */
+/** The folders of this device's lists Move offers: `f2`, then the default folder. */
 const DESTINATIONS: BackupDestination[] = [
   {
     path: "/mnt/drive/upriv-notes-backups",
@@ -74,7 +74,7 @@ const DESTINATIONS: BackupDestination[] = [
   },
   {
     path: "/data/upriv-backups/notes",
-    choice: { kind: "fixed", choice: "default_path" },
+    choice: { kind: "fixed", choice: "default" },
     folder: null,
   },
 ];
@@ -400,8 +400,8 @@ describe("Move backups", () => {
     expect(chosenPath()).toBe(drive);
 
     fireEvent.click(select);
-    fireEvent.click(screen.getByText("folder_list.choice.default_path"));
-    expect(select.textContent).toBe("folder_list.choice.default_path");
+    fireEvent.click(screen.getByText("folder_list.choice.default"));
+    expect(select.textContent).toBe("folder_list.choice.default");
     expect(chosenPath()).toBe(defaultPath);
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move" }));
     expect(onMove).toHaveBeenCalledWith([ON_DRIVE.key], defaultPath);
@@ -745,7 +745,7 @@ describe("VaultBackupsModal sections", () => {
   it("collapses from its header, and its box never toggles it", async () => {
     await show();
     const header = screen.getByRole("button", {
-      name: "modal.backup.group.default_path folder_list.badge.in_use",
+      name: "modal.backup.group.default folder_list.badge.in_use",
     });
     expect(header.getAttribute("aria-expanded")).toBe("true");
 
@@ -1005,7 +1005,7 @@ describe("VaultBackupsModal places", () => {
     listing(dataSection([PLAIN]), folderSection("in_use", []));
     await show();
 
-    expect(screen.getByText("modal.backup.group.default_path")).toBeTruthy();
+    expect(screen.getByText("modal.backup.group.default")).toBeTruthy();
     expect(screen.queryByText("modal.backup.group.in_use")).toBeNull();
     expect(screen.getByText("modal.backup.section.rotating")).toBeTruthy();
     expect(screen.queryByText("modal.backup.section.saves")).toBeNull();
@@ -1020,7 +1020,7 @@ describe("VaultBackupsModal places", () => {
       true,
     );
     expect(screen.getAllByText("folder_list.badge.in_use")).toHaveLength(1);
-    expect(screen.getByText("modal.backup.group.default_path")).toBeTruthy();
+    expect(screen.getByText("modal.backup.group.default")).toBeTruthy();
     const folder = screen.getByText("/mnt/drive/upriv-notes-backups");
     expect(follows(folder, row(ON_DRIVE))).toBe(true);
     expect(within(row(ON_DRIVE)).queryByText(ON_DRIVE.path)).toBeNull();
@@ -1041,7 +1041,7 @@ describe("VaultBackupsModal places", () => {
 
     expect(await screen.findByText("modal.backup.empty")).toBeTruthy();
     expect(screen.getByRole("button", { name: "modal.backup.backup_now" })).toBeTruthy();
-    expect(screen.queryByText("modal.backup.group.default_path")).toBeNull();
+    expect(screen.queryByText("modal.backup.group.default")).toBeNull();
   });
 
   it("shows a folder that cannot be reached with Retry and Forget", async () => {

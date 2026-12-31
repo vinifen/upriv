@@ -46,7 +46,7 @@ export function parseFolderState(raw: unknown): FolderState {
 }
 
 /** Which list a switch happened in. */
-export type SwitchList = "data_folder" | "unlocked_folder" | "backup";
+export type SwitchList = "data_folder" | "unlocked_folder" | "backup_folder";
 
 /**
  * The folder does not answer, so nothing says what it holds: its drive is
@@ -119,7 +119,7 @@ export function parseSwitch(raw: unknown): FolderSwitch | null {
   const body = raw as Record<string, unknown>;
   const to = parseChoiceName(body.to);
   const list = body.list;
-  if (!to || (list !== "data_folder" && list !== "unlocked_folder" && list !== "backup")) {
+  if (!to || (list !== "data_folder" && list !== "unlocked_folder" && list !== "backup_folder")) {
     return null;
   }
   return {

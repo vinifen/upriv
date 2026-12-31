@@ -41,7 +41,7 @@ describe("parseBackupListing", () => {
         },
         {
           folder: "data",
-          kind: "default_path",
+          kind: "default",
           path: "/d",
           device: null,
           status: "ok",
@@ -82,7 +82,7 @@ describe("parseBackupListing", () => {
       sections: [
         {
           folder: "data",
-          kind: "default_path",
+          kind: "default",
           status: "ok",
           entries: [],
           deleting: [row, { ...row, key: "data/rotating/x.zip", mode: "shred" }],
@@ -133,7 +133,7 @@ describe("parseBackupDestinations", () => {
   it("keeps each folder with the choice that names it", () => {
     const fixed = {
       path: "/home/ana/Upriv/upriv-backups/notes",
-      choice: { kind: "fixed", choice: "default_path" },
+      choice: { kind: "fixed", choice: "default" },
     };
     expect(parseBackupDestinations([ROW, { ...fixed, folder: null }])).toEqual([
       ROW,
@@ -171,14 +171,14 @@ describe("parseBackupWritten", () => {
     const saved = parseBackupWritten({
       backup: WIRE_ENTRY,
       switched: {
-        list: "backup",
+        list: "backup_folder",
         vault: "notes",
-        to: { kind: "fixed", choice: "default_path" },
+        to: { kind: "fixed", choice: "default" },
         skipped: { choice: { kind: "row", number: 1, name: "USB" }, reason: "missing" },
       },
     });
     expect(saved.backup.key).toBe(WIRE_ENTRY.key);
-    expect(saved.switched?.to).toEqual({ kind: "fixed", choice: "default_path" });
+    expect(saved.switched?.to).toEqual({ kind: "fixed", choice: "default" });
     expect(saved.switched?.skipped?.reason).toBe("missing");
     expect(saved.outsideBackups).toBe(false);
   });

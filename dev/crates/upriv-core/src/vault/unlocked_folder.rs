@@ -21,9 +21,9 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::folder_id::{folder_id, holds_only_id, remove_if_only_id, IdFile};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::unlocked::{
-    self, encrypted_folder_on, ensure_container, EncryptedSwitch, UnlockedPlace, UnlockedRow,
+    self, encrypted_folder_on, ensure_upriv_folder, EncryptedSwitch, UnlockedPlace, UnlockedRow,
 };
-use crate::folder_list::{first_that_works, ListKind, ListName, Row, Skipped, Switch, Try, Walk};
+use crate::folder_list::{first_that_works, ListKind, Row, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
     probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
 };
@@ -326,7 +326,7 @@ fn attach(
                 &[("id", vault_id), ("reason", reason.as_str())],
             );
             Ok(AttachAnswer::Unavailable {
-                path: path_text(&chain[0].container(root.root())),
+                path: path_text(&chain[0].upriv_folder(root.root())),
                 reason,
             })
         }
@@ -477,13 +477,13 @@ struct PlaceLook {
 /// file. Within `limit`; the folder of the row is never made.
 fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool) -> PlaceLook {
     let row = place.row();
-    if row.is_some_and(|row| !row.usable(this_device(), ListKind::Unlocked)) {
+    if row.is_some_and(|row| !row.usable(this_device(), ListKind::UnlockedFolder)) {
         return PlaceLook {
             state: FolderState::Refused,
             made: false,
         };
     }
-    let container = place.container(root.root());
+    let upriv_folder = place.upriv_folder(root.root());
     let base = place.base(root.root());
     let key = base.clone();
     let kind = if make {
@@ -492,12 +492,12 @@ fn look_at(root: &DataFolder, place: &UnlockedPlace, limit: Duration, make: bool
         "unlocked_place"
     };
     within_limit(&key, kind, limit, move || {
-        let made = container.host_is_dir();
-        let state = probe_writable(if made { &container } else { &base });
+        let made = upriv_folder.host_is_dir();
+        let state = probe_writable(if made { &upriv_folder } else { &base });
         if !state.is_ok() || !make {
             return PlaceLook { state, made };
         }
-        match ensure_container(&container) {
+        match ensure_upriv_folder(&upriv_folder) {
             Ok(_) => PlaceLook { state, made: true },
             Err(error) => PlaceLook {
                 state: FolderState::of_failure(&error),
@@ -550,17 +550,17 @@ fn found_elsewhere(
     place: &UnlockedPlace,
 ) -> Option<UnlockedPlace> {
     let id = place.row()?.id.as_deref()?;
-    let container = place.container(root.root());
-    if crate::host_fs::is_bridge_path(&container) {
+    let upriv_folder = place.upriv_folder(root.root());
+    if crate::host_fs::is_bridge_path(&upriv_folder) {
         return None;
     }
     let taken: Vec<PathBuf> = chain
         .iter()
         .filter(|other| other.key() != place.key())
-        .map(|other| other.container(root.root()))
+        .map(|other| other.upriv_folder(root.root()))
         .collect();
     let sought = Sought {
-        path: &path_text(&container),
+        path: &path_text(&upriv_folder),
         system: DeviceSystem::current(),
         id,
         file: IdFile::Unlocked,
@@ -580,22 +580,22 @@ pub(crate) fn note_place_in_use(
     used: &UnlockedPlace,
     skipped: Option<FolderState>,
 ) -> Option<Switch> {
-    let container = used.container(root.root());
+    let upriv_folder = used.upriv_folder(root.root());
     if let Some(row) = used.listed() {
-        if !crate::host_fs::is_bridge_path(&container) {
-            if let Ok(Some(id)) = folder_id(&container, IdFile::Unlocked) {
-                keep_row_id(root, vault_dir, ListKind::Unlocked, row, &id);
+        if !crate::host_fs::is_bridge_path(&upriv_folder) {
+            if let Ok(Some(id)) = folder_id(&upriv_folder, IdFile::Unlocked) {
+                keep_row_id(root, vault_dir, ListKind::UnlockedFolder, row, &id);
             }
         }
     }
     let first = chain.first()?;
     let (first_key, used_key) = (first.key(), used.key());
-    let list = VaultList::Unlocked;
+    let list = VaultList::UnlockedFolder;
     if !note_folder_in_use(vault_dir, vault_id, list, &first_key, &used_key) {
         return None;
     }
     let switched = Switch {
-        list: ListName::UnlockedFolder,
+        list: ListKind::UnlockedFolder,
         vault: Some(vault_id.to_string()),
         to: used.choice_name(),
         skipped: skipped.map(|reason| Skipped {
@@ -638,7 +638,7 @@ fn try_mount(
         Err(UprivError::MountUnsupported(_)) => {
             // One that held a folder before keeps its `upriv-unlocked`.
             if place.row().is_none_or(|row| row.id.is_none()) {
-                remove_if_only_id(&place.container(root.root()), IdFile::Unlocked);
+                remove_if_only_id(&place.upriv_folder(root.root()), IdFile::Unlocked);
             }
             Try::Fails(FolderState::Unsupported)
         }
@@ -714,8 +714,8 @@ pub(crate) fn folders_in_use(root: &DataFolder) -> Vec<PathBuf> {
     folders
 }
 
-/// The names of the vaults open now in `container`.
-pub(crate) fn open_vault_names_under(root: &DataFolder, container: &Path) -> Vec<String> {
+/// The names of the vaults open now in `upriv_folder`.
+pub(crate) fn open_vault_names_under(root: &DataFolder, upriv_folder: &Path) -> Vec<String> {
     let mut names = Vec::new();
     for id in open_session_ids() {
         let Ok(dir) = root.vault_dir(&id) else {
@@ -732,7 +732,7 @@ pub(crate) fn open_vault_names_under(root: &DataFolder, container: &Path) -> Vec
                         .as_ref()
                         .map(|mount| mount.mount_point().to_path_buf())
                 });
-            if folder.is_some_and(|folder| folder.starts_with(container)) {
+            if folder.is_some_and(|folder| folder.starts_with(upriv_folder)) {
                 names.push(session.display_name.clone());
             }
             Ok(())
@@ -749,10 +749,13 @@ pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]
     }
     let in_use = folders_in_use(root);
     for place in leaving {
-        let container = place.container(root.root());
-        if in_use.iter().any(|folder| folder.starts_with(&container)) {
+        let upriv_folder = place.upriv_folder(root.root());
+        if in_use
+            .iter()
+            .any(|folder| folder.starts_with(&upriv_folder))
+        {
             return Err(UprivError::FolderInUse {
-                path: path_text(&container),
+                path: path_text(&upriv_folder),
             });
         }
     }
@@ -760,13 +763,13 @@ pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]
 }
 
 /// Whether a row of this device's unlocked folder lists, the app's or a
-/// vault's, leads to `container`: by its path, or by the ID in it.
-pub(crate) fn row_leads_to(root: &DataFolder, container: &Path) -> bool {
-    let id = folder_id(container, IdFile::Unlocked).ok().flatten();
+/// vault's, leads to `upriv_folder`: by its path, or by the ID in it.
+pub(crate) fn row_leads_to(root: &DataFolder, upriv_folder: &Path) -> bool {
+    let id = folder_id(upriv_folder, IdFile::Unlocked).ok().flatten();
     let leads = |rows: &[Row]| {
         rows.iter().any(|row| {
             let place = UnlockedPlace::AppRow(UnlockedRow::new(row.clone(), None));
-            (id.is_some() && row.id == id) || place.container(root.root()) == container
+            (id.is_some() && row.id == id) || place.upriv_folder(root.root()) == upriv_folder
         })
     };
     let device = this_device();
@@ -779,26 +782,31 @@ pub(crate) fn row_leads_to(root: &DataFolder, container: &Path) -> bool {
             .any(|settings| leads(settings.unlocked_folder.devices.rows_here(device)))
 }
 
-/// Remove `container` when it holds nothing but its folder ID file and no
+/// Remove `upriv_folder` when it holds nothing but its folder ID file and no
 /// row leads to it. A row keeps its folder: the ID in it finds it again on
 /// another drive letter or mount point. True when it is gone.
-pub(crate) fn remove_unused_container(root: &DataFolder, container: &Path) -> bool {
-    if holds_only_id(container, IdFile::Unlocked) && row_leads_to(root, container) {
+pub(crate) fn remove_unused_upriv_folder(root: &DataFolder, upriv_folder: &Path) -> bool {
+    if holds_only_id(upriv_folder, IdFile::Unlocked) && row_leads_to(root, upriv_folder) {
         return false;
     }
-    remove_if_only_id(container, IdFile::Unlocked)
+    remove_if_only_id(upriv_folder, IdFile::Unlocked)
 }
 
-/// [`remove_unused_container`], within [`FOLDER_STATUS_CHECK_LIMIT`]. This
+/// [`remove_unused_upriv_folder`], within [`FOLDER_STATUS_CHECK_LIMIT`]. This
 /// device's records of plain-text folders under it that are gone are dropped
 /// first, while that is still provable.
-pub(crate) fn release_unlocked_container(root: &DataFolder, container: &Path) -> bool {
+pub(crate) fn release_unlocked_upriv_folder(root: &DataFolder, upriv_folder: &Path) -> bool {
     let root = root.clone();
-    let target = container.to_path_buf();
-    within_limit(container, "release", FOLDER_STATUS_CHECK_LIMIT, move || {
-        super::plain::forget_gone_records_under(&root, &target);
-        remove_unused_container(&root, &target)
-    })
+    let target = upriv_folder.to_path_buf();
+    within_limit(
+        upriv_folder,
+        "release",
+        FOLDER_STATUS_CHECK_LIMIT,
+        move || {
+            super::plain::forget_gone_records_under(&root, &target);
+            remove_unused_upriv_folder(&root, &target)
+        },
+    )
     .unwrap_or(false)
 }
 
@@ -879,16 +887,16 @@ mod tests {
         let (_tmp, root) = data_folder_with(&[]);
         let drives = exact_tempdir();
         let (old, new) = (drives.path().join("old"), drives.path().join("new"));
-        let container = new.join("Vaults/upriv-unlocked");
+        let upriv_folder = new.join("Vaults/upriv-unlocked");
         std::fs::create_dir_all(new.join("Vaults")).unwrap();
-        let id = ensure_container(&container).unwrap();
+        let id = ensure_upriv_folder(&upriv_folder).unwrap();
         pretend_drive(&new);
 
         let place = row(&old.join("Vaults"), Some(&id));
         let chain = [place.clone()];
         let (found, state) = reach_place(&root, &chain, &place, LIMIT);
         assert_eq!(state, FolderState::Ok);
-        assert_eq!(found.container(root.root()), container);
+        assert_eq!(found.upriv_folder(root.root()), upriv_folder);
         assert_eq!(
             reach_place(&root, &chain, &row(&old, None), LIMIT).1,
             FolderState::Missing,
@@ -898,10 +906,10 @@ mod tests {
         // The empty folder a drive leaves behind is not the drive.
         std::fs::create_dir_all(old.join("Vaults")).unwrap();
         let (found, _) = reach_place(&root, &chain, &place, LIMIT);
-        assert_eq!(found.container(root.root()), container);
+        assert_eq!(found.upriv_folder(root.root()), upriv_folder);
 
         // What is at the path the person chose is used, whatever its ID.
-        ensure_container(&old.join("Vaults/upriv-unlocked")).unwrap();
+        ensure_upriv_folder(&old.join("Vaults/upriv-unlocked")).unwrap();
         assert_eq!(
             reach_place(&root, &chain, &place, LIMIT),
             (place.clone(), FolderState::Ok)
@@ -1033,13 +1041,13 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_container_stays_while_a_row_leads_to_it() {
+    fn an_empty_upriv_folder_stays_while_a_row_leads_to_it() {
         let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         let place = row(&drive, None);
         make_place(&root, &place, LIMIT);
-        let container = place.container(root.root());
+        let upriv_folder = place.upriv_folder(root.root());
         let list = |path: &Path, id: Option<String>| {
             crate::settings::app_settings::update_app_settings(root.root(), |settings| {
                 let devices = &mut settings.unlocked_folders.devices;
@@ -1056,13 +1064,13 @@ mod tests {
             .unwrap();
         };
         list(&drive, None);
-        assert!(!release_unlocked_container(&root, &container));
-        let id = folder_id(&container, IdFile::Unlocked).unwrap();
+        assert!(!release_unlocked_upriv_folder(&root, &upriv_folder));
+        let id = folder_id(&upriv_folder, IdFile::Unlocked).unwrap();
         list(&tmp.path().join("old letter"), id);
-        assert!(!release_unlocked_container(&root, &container));
+        assert!(!release_unlocked_upriv_folder(&root, &upriv_folder));
         list(&tmp.path().join("other"), None);
-        assert!(release_unlocked_container(&root, &container));
-        assert!(!container.exists());
+        assert!(release_unlocked_upriv_folder(&root, &upriv_folder));
+        assert!(!upriv_folder.exists());
         assert!(drive.exists());
     }
 }

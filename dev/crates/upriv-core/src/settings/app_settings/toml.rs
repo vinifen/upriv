@@ -26,7 +26,7 @@ pub(super) struct AppSettingsToml {
     pub(super) passwords: PasswordsToml,
     pub(super) logging: LoggingToml,
     pub(super) unlocked_folders: AppUnlockedFolders,
-    pub(super) backups: AppBackupFolders,
+    pub(super) backup_folders: AppBackupFolders,
     pub(super) devices: DeviceRegistry,
 }
 
@@ -34,7 +34,7 @@ pub(super) struct AppSettingsToml {
 pub(crate) const APP_SETTINGS_FORMAT_VERSION: u32 = 1;
 
 const UNLOCKED_DEVICES: &str = "unlocked_folders.devices";
-const BACKUP_DEVICES: &str = "backups.devices";
+const BACKUP_DEVICES: &str = "backup_folders.devices";
 
 impl FileShape for AppSettingsToml {
     const FILE: FileKind = FileKind::AppSettings;
@@ -51,7 +51,7 @@ impl FileShape for AppSettingsToml {
         self.unlocked_folders
             .devices
             .sanitize(UNLOCKED_DEVICES, fixes);
-        self.backups.devices.sanitize(BACKUP_DEVICES, fixes);
+        self.backup_folders.devices.sanitize(BACKUP_DEVICES, fixes);
         let passwords = password_settings_from_toml(&self.passwords);
         for (field, read, kept) in [
             (
@@ -96,7 +96,7 @@ impl AppSettingsToml {
             passwords,
             logging,
             unlocked_folders,
-            backups,
+            backup_folders,
             devices,
         } = self;
         let mut body = SettingsBody::default();
@@ -104,7 +104,11 @@ impl AppSettingsToml {
         body.section("passwords", None, passwords)?;
         body.section("logging", None, logging)?;
         body.section("unlocked_folders", Some(UNLOCKED_COMMENT), unlocked_folders)?;
-        body.section("backups", Some(BACKUPS_COMMENT), backups)?;
+        body.section(
+            "backup_folders",
+            Some(BACKUP_FOLDERS_COMMENT),
+            backup_folders,
+        )?;
         if !devices.is_empty() {
             body.section("devices", None, devices)?;
         }
@@ -122,7 +126,7 @@ impl AppSettingsToml {
                 keep_last_entries: self.logging.keep_last_entries,
             },
             unlocked_folders: self.unlocked_folders,
-            backups: self.backups,
+            backup_folders: self.backup_folders,
             devices: self.devices,
         }
     }
@@ -397,8 +401,8 @@ const UNLOCKED_COMMENT: &str = "\
 # Unlocked folders: where an open vault's files appear to other apps, one list per device.
 # `when_encrypted` is one switch for every device: encrypted vaults get a folder too.";
 
-const BACKUPS_COMMENT: &str = "\
-# Backups: folders for new backups, one list per device.
+const BACKUP_FOLDERS_COMMENT: &str = "\
+# Backup folders: where vaults' backups go, one list per device.
 # A device with no list uses upriv-backups/ beside .upriv.";
 
 /// [`AppSettings`] as `app_settings.toml` text (no disk access).
@@ -413,11 +417,11 @@ pub(crate) fn serialize_app_settings_toml(settings: &AppSettings) -> Result<Stri
             keep_last_entries: settings.logging.keep_last_entries,
         },
         unlocked_folders: settings.unlocked_folders.clone(),
-        backups: settings.backups.clone(),
+        backup_folders: settings.backup_folders.clone(),
         devices: settings.devices.clone(),
     };
     file.unlocked_folders.devices.store_paths()?;
-    file.backups.devices.store_paths()?;
+    file.backup_folders.devices.store_paths()?;
     let body = file.body().map_err(|error| {
         UprivError::Io(std::io::Error::other(format!(
             "serialize app_settings.toml: {error}"
@@ -589,21 +593,21 @@ vault_list_show_vault_settings_button = false
         for search in [
             "",
             "[unlocked_folders]",
-            "[backups]",
+            "[backup_folders]",
             "one\n[unlocked_folders]\nthree",
-            "one\n[backups]\n\"\"\"\nthree",
+            "one\n[backup_folders]\n\"\"\"\nthree",
         ] {
             let mut settings = AppSettings::default();
             settings.ui.vault_list_search = search.into();
             let out = serialize_app_settings_toml(&settings).unwrap();
             for above in [
                 format!("\n\n{UNLOCKED_COMMENT}\n[unlocked_folders]\nwhen_encrypted = false\n"),
-                format!("\n\n{BACKUPS_COMMENT}\n[backups]\n"),
+                format!("\n\n{BACKUP_FOLDERS_COMMENT}\n[backup_folders]\n"),
             ] {
                 assert_eq!(out.matches(&above).count(), 1, "{out}");
             }
             assert_eq!(out.matches(UNLOCKED_COMMENT).count(), 1, "{out}");
-            assert_eq!(out.matches(BACKUPS_COMMENT).count(), 1, "{out}");
+            assert_eq!(out.matches(BACKUP_FOLDERS_COMMENT).count(), 1, "{out}");
             assert_eq!(parse(&out), settings, "{out}");
         }
     }
@@ -678,7 +682,7 @@ number = 1
 name = "SSD"
 path = "/mnt/ssd"
 
-[backups.devices.3e301fc022fc5185e12822bc2a251f64]
+[backup_folders.devices.3e301fc022fc5185e12822bc2a251f64]
 system = "linux"
 next_number = 1
 "#;
@@ -686,16 +690,18 @@ next_number = 1
         assert!(settings.unlocked_folders.when_encrypted);
         assert_eq!(settings.unlocked_folders.devices.0.len(), 1);
         // A group with no rows stays until it is removed.
-        assert_eq!(settings.backups.devices.0.len(), 1);
+        assert_eq!(settings.backup_folders.devices.0.len(), 1);
         let written = serialize_app_settings_toml(&settings).unwrap();
         assert!(written.contains("path = \"/mnt/ssd\""), "{written}");
         assert!(
-            written.contains(&format!("\n\n{BACKUPS_COMMENT}\n[backups.devices")),
+            written.contains(&format!(
+                "\n\n{BACKUP_FOLDERS_COMMENT}\n[backup_folders.devices"
+            )),
             "{written}"
         );
         let read_again = parse(&written);
         assert_eq!(read_again.unlocked_folders, settings.unlocked_folders);
-        assert_eq!(read_again.backups, settings.backups);
+        assert_eq!(read_again.backup_folders, settings.backup_folders);
     }
 
     #[test]
@@ -713,7 +719,7 @@ path = "/mnt/a"
 number = 3
 name = "no path"
 
-[backups.devices.not-a-device]
+[backup_folders.devices.not-a-device]
 system = "linux"
 "#;
         let settings = parse(raw);
@@ -724,7 +730,7 @@ system = "linux"
         assert_eq!(group.next_number, 2);
         let beside = Choice::Fixed(AppUnlockedChoice::BesideDataFolder);
         assert_eq!(group.order, [Choice::Row(1), beside]);
-        assert!(settings.backups.devices.0.is_empty());
+        assert!(settings.backup_folders.devices.0.is_empty());
     }
 
     #[test]

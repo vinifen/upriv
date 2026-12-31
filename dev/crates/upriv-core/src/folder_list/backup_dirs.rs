@@ -1,4 +1,4 @@
-//! What the folder of a vault's backups holds, at the default path and in
+//! What the folder of a vault's backups holds, in the default folder and in
 //! every row: two folders, side by side.
 //!
 //! - `rotating/` takes the zip of each close, and rotation deletes the oldest
@@ -69,14 +69,14 @@ pub(crate) fn remove_empty_zips_dirs(backups: &Path) {
     }
 }
 
-/// Remove each vault's backup folder in `container`, a folder that keeps one
+/// Remove each vault's backup folder in `upriv_folder`, a folder that keeps one
 /// per vault, once its `rotating/` and `saves/` are gone and nothing else is
 /// in it.
-pub(crate) fn remove_empty_backup_folders(container: &Path) {
-    if !is_folder(container) {
+pub(crate) fn remove_empty_backup_folders(upriv_folder: &Path) {
+    if !is_folder(upriv_folder) {
         return;
     }
-    let Ok(entries) = crate::host_fs::read_dir(container) else {
+    let Ok(entries) = crate::host_fs::read_dir(upriv_folder) else {
         return;
     };
     for entry in entries.flatten() {
@@ -146,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn a_container_keeps_only_the_vault_folders_that_hold_something() {
+    fn upriv_backups_keeps_only_the_vault_folders_that_hold_something() {
         let tmp = tempfile::tempdir().unwrap();
         for id in ["empty", "kept", "Not a vault"] {
             for saved in [false, true] {

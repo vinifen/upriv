@@ -105,7 +105,7 @@ const mockActivation = "mock-data-folder";
 /** External data-folder rows and operational records never reserve numbers. */
 function reconcileMockDevices() {
   const groups = {
-    ...runtimeSettings.backups.devices,
+    ...runtimeSettings.backup_folders.devices,
     ...runtimeSettings.unlocked_folders.devices,
   };
   for (const id of knownMockVaultIds()) {
@@ -192,7 +192,7 @@ function mockBackupListing(vaultId: string): VaultBackupListing {
     sections: [
       {
         folder: "data",
-        kind: "default_path",
+        kind: "default",
         path: `${MOCK_DATA_FOLDER_URI}/upriv-backups/${vaultId}`,
         device: null,
         status: "ok",
@@ -667,10 +667,10 @@ export function createMobileMockServices(): AppServices {
         if (!current) {
           if (id !== MOCK_DEVICE.id || !feature) throw new Error("unknown device");
           if (!name.trim()) return mockDevices;
-          if (feature === "backups")
-            runtimeSettings.backups.devices[id] ??= {
+          if (feature === "backup_folders")
+            runtimeSettings.backup_folders.devices[id] ??= {
               system: "android",
-              order: ["default_path"],
+              order: ["default"],
               next_number: 1,
               rows: [],
             };
@@ -717,15 +717,15 @@ export function createMobileMockServices(): AppServices {
                 )
               : runtimeSettings.unlocked_folders.devices,
           },
-          backups: {
+          backup_folders: {
             devices: lists
               ? applyMockListChanges(
-                  runtimeSettings.backups.devices,
-                  lists.backups,
+                  runtimeSettings.backup_folders.devices,
+                  lists.backupFolders,
                   APP_BACKUP_LIST,
                   MOCK_DEVICE,
                 )
-              : runtimeSettings.backups.devices,
+              : runtimeSettings.backup_folders.devices,
           },
         };
         settingsOnDisk = true;

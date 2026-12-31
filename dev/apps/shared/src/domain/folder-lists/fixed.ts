@@ -1,15 +1,10 @@
 import { isPhoneSystem, type DeviceSystem } from "../device";
 import { joinFolder } from "./paths";
-import {
-  SHARED_BACKUPS_CONTAINER,
-  UNLOCKED_CONTAINER,
-  type Choice,
-  type DeviceGroup,
-} from "./types";
+import { BACKUPS_FOLDER_NAME, UNLOCKED_FOLDER_NAME, type Choice, type DeviceGroup } from "./types";
 
 /** Beside the data folder: the `upriv-unlocked` folder inside it, as `system` writes paths. */
 export function besideFolder(system: DeviceSystem, dataFolder: string): string {
-  return joinFolder(system, dataFolder, UNLOCKED_CONTAINER);
+  return joinFolder(system, dataFolder, UNLOCKED_FOLDER_NAME);
 }
 
 /**
@@ -22,8 +17,8 @@ export function dataFolderBackupsFolder(
   dataFolder: string,
   vaultId: string | null,
 ): string {
-  const container = joinFolder(system, dataFolder, SHARED_BACKUPS_CONTAINER);
-  return vaultId ? joinFolder(system, container, vaultId) : container;
+  const uprivFolder = joinFolder(system, dataFolder, BACKUPS_FOLDER_NAME);
+  return vaultId ? joinFolder(system, uprivFolder, vaultId) : uprivFolder;
 }
 
 /**

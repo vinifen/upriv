@@ -491,7 +491,7 @@ export function VaultSettingsUnlockedFolderSection({
   const switchGroup = useId();
   const folderWanted = !plaintext && encryptedFolderOn(appUnlocked, settings);
   const list = useListOnScreen({
-    list: "unlocked",
+    list: "unlocked_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: VAULT_UNLOCKED_LIST,
@@ -760,7 +760,7 @@ export function VaultSettingsBackupSection({
   const enabledId = useId();
   const keepCurrentId = useId();
   const list = useListOnScreen({
-    list: "backup",
+    list: "backup_folder",
     groups: settings.devices,
     saved,
     policy: VAULT_BACKUP_LIST,
@@ -882,8 +882,8 @@ export function VaultSettingsBackupSection({
           fixed={[
             inheritOption(t("folder_list.choice.inherit"), inherited),
             {
-              choice: "default_path",
-              title: t("folder_list.choice.default_path"),
+              choice: "default",
+              title: t("folder_list.choice.default"),
               description: t("modal.vault_settings.field.backup.folder_data_desc"),
               folder: folders.dataFolderBackups,
             },

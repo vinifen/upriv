@@ -58,8 +58,8 @@ export interface BackupNameRoom {
 
 /** Which folder a section shows. */
 export type BackupSectionKind =
-  | "default_path"
-  /** The folder this device writes to now, when it is not the default path. */
+  | "default"
+  /** The folder this device writes to now, when it is not the default folder. */
   | "in_use"
   /** A folder that is not in use: Upriv writes nothing there, and deletes nothing on its own. */
   | "other";
@@ -70,7 +70,7 @@ export interface VaultBackupSection {
   folder: string;
   kind: BackupSectionKind;
   path: string;
-  /** The device that wrote there; `null` for the default path. */
+  /** The device that wrote there; `null` for the default folder. */
   device: DeviceRef | null;
   status: FolderState;
   /** Its backups. A zip whose delete started is never one of them. */
@@ -110,7 +110,7 @@ export interface BackupDeleteOutcome {
   keptFolders: string[];
 }
 
-/** `backup_list`: one section per folder, the default path first, then the folder in use. */
+/** `backup_list`: one section per folder, the default folder first, then the folder in use. */
 export interface VaultBackupListing {
   sections: VaultBackupSection[];
 }
@@ -120,7 +120,7 @@ export interface BackupDestination {
   /** The folder that holds the vault's zips there: what `backup_move` takes. */
   path: string;
   choice: ChoiceName;
-  /** The folder the person added to the list; `null` for the default path. */
+  /** The folder the person added to the list; `null` for the default folder. */
   folder: string | null;
 }
 
@@ -138,7 +138,7 @@ export interface VaultBackupWritten {
   /** The folder it went to is not the last backup's. */
   switched: FolderSwitch | null;
   /**
-   * Zips of the vault are recorded outside the default path once this one is,
+   * Zips of the vault are recorded outside the default folder once this one is,
    * as `vault_list` reads it: the row follows it with no reload.
    */
   outsideBackups: boolean;

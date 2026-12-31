@@ -38,7 +38,7 @@ pub struct AppListChanges {
     #[serde(default)]
     pub unlocked_folders: ListChanges<AppUnlockedChoice>,
     #[serde(default)]
-    pub backups: ListChanges<AppBackupChoice>,
+    pub backup_folders: ListChanges<AppBackupChoice>,
 }
 
 /// What a vault settings save changes in the vault's lists.
@@ -128,7 +128,7 @@ pub(crate) fn apply_app_lists(
 ) -> Result<LeavingRows> {
     let device = this_device();
     settings.unlocked_folders.devices = saved.unlocked_folders.devices.clone();
-    settings.backups.devices = saved.backups.devices.clone();
+    settings.backup_folders.devices = saved.backup_folders.devices.clone();
     if changes.unlocked_folders.touches_here(device)
         && !crate::session::open_session_ids_under(&root.vaults_dir()).is_empty()
     {
@@ -142,10 +142,14 @@ pub(crate) fn apply_app_lists(
             .into_iter()
             .map(|row| UnlockedPlace::AppRow(UnlockedRow::new(row, None)))
             .collect(),
-        backups: rows_leaving(&saved.backups.devices, &changes.backups, device)
-            .into_iter()
-            .map(BackupPlace::AppRow)
-            .collect(),
+        backups: rows_leaving(
+            &saved.backup_folders.devices,
+            &changes.backup_folders,
+            device,
+        )
+        .into_iter()
+        .map(BackupPlace::AppRow)
+        .collect(),
     };
     crate::vault::refuse_folders_in_use(root, &leaving.unlocked)?;
     apply_changes(
@@ -155,8 +159,8 @@ pub(crate) fn apply_app_lists(
         &app_fixed_folders(root.root()),
     )?;
     apply_changes(
-        &mut settings.backups.devices,
-        &changes.backups,
+        &mut settings.backup_folders.devices,
+        &changes.backup_folders,
         device,
         &app_fixed_backup_folders(root.root()),
     )?;
@@ -282,7 +286,7 @@ impl DeviceRemovals {
     pub(crate) fn prepare(root: &DataFolder, changes: &AppListChanges) -> Result<Self> {
         let device = this_device();
         let unlocked = removed_devices(&changes.unlocked_folders, device);
-        let backups = removed_devices(&changes.backups, device);
+        let backups = removed_devices(&changes.backup_folders, device);
         let vaults = if unlocked.is_empty() && backups.is_empty() {
             Vec::new()
         } else {
@@ -356,7 +360,7 @@ pub(crate) fn keep_row_id(
             kept.id = Some(id.to_string());
         }
     };
-    let unlocked = list == ListKind::Unlocked;
+    let unlocked = list == ListKind::UnlockedFolder;
     let _ = match row {
         ListedRow::Vault(_) => update_vault_settings_locked(vault_dir, |settings| {
             keep(if unlocked {
@@ -371,7 +375,10 @@ pub(crate) fn keep_row_id(
                 let devices = &mut settings.unlocked_folders.devices;
                 devices.row_here_mut(device, used.number)
             } else {
-                settings.backups.devices.row_here_mut(device, used.number)
+                settings
+                    .backup_folders
+                    .devices
+                    .row_here_mut(device, used.number)
             });
         }),
     };
@@ -387,25 +394,25 @@ pub(crate) fn release_rows(
     leaving: &LeavingRows,
     folder_id: &str,
 ) -> Vec<String> {
-    let still_named = crate::vault::app_backup_containers(root);
+    let still_named = crate::vault::app_backup_upriv_folders(root);
     for place in &leaving.backups {
-        let Some(container) = place.container(folder_id) else {
+        let Some(upriv_folder) = place.upriv_folder(folder_id) else {
             continue;
         };
-        if !still_named.contains(&container) {
-            let (key, place) = (container.clone(), place.clone());
+        if !still_named.contains(&upriv_folder) {
+            let (key, place) = (upriv_folder.clone(), place.clone());
             within_limit(&key, "release", FOLDER_STATUS_CHECK_LIMIT, move || {
-                place.remove_idle_container(&container)
+                place.remove_idle_upriv_folder(&upriv_folder)
             });
         }
     }
     let mut kept = Vec::new();
     for place in &leaving.unlocked {
-        let container: PathBuf = place.container(root.root());
-        if !crate::vault::row_leads_to(root, &container)
-            && !crate::vault::release_unlocked_container(root, &container)
+        let upriv_folder: PathBuf = place.upriv_folder(root.root());
+        if !crate::vault::row_leads_to(root, &upriv_folder)
+            && !crate::vault::release_unlocked_upriv_folder(root, &upriv_folder)
         {
-            kept.push(crate::host_fs::path_text(&container));
+            kept.push(crate::host_fs::path_text(&upriv_folder));
         }
     }
     kept
@@ -423,7 +430,7 @@ mod tests {
         let root = DataFolder::new(temp.path());
         let mut changes = AppListChanges::default();
         assert!(DeviceRemovals::prepare(&root, &changes).is_ok());
-        changes.backups.groups.insert(
+        changes.backup_folders.groups.insert(
             device(b"laptop").id.unwrap(),
             GroupChange {
                 remove: true,

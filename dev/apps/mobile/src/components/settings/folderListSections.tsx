@@ -126,7 +126,7 @@ export function AppUnlockedFoldersSection({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "unlocked",
+    list: "unlocked_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: APP_UNLOCKED_LIST,
@@ -208,7 +208,7 @@ export function AppBackupsSection({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "backup",
+    list: "backup_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: APP_BACKUP_LIST,
@@ -219,17 +219,17 @@ export function AppBackupsSection({
   const folders = useFixedFolders(here, null);
   return (
     <View style={styles.fields}>
-      <FieldHint>{t("modal.app_settings.section.backups_intro")}</FieldHint>
+      <FieldHint>{t("modal.app_settings.section.backup_folders_intro")}</FieldHint>
       <FolderList
-        label={t("modal.app_settings.section.backups")}
+        label={t("modal.app_settings.section.backup_folders")}
         policy={APP_BACKUP_LIST}
         groups={settings.devices}
         saved={saved.devices}
         here={here}
         fixed={[
           {
-            choice: "default_path",
-            title: t("folder_list.choice.default_path"),
+            choice: "default",
+            title: t("folder_list.choice.default"),
             description: t("modal.vault_settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },
@@ -281,7 +281,7 @@ export function VaultUnlockedFolderSection({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "unlocked",
+    list: "unlocked_folder",
     groups: settings.devices,
     saved,
     policy: VAULT_UNLOCKED_LIST,
@@ -408,7 +408,7 @@ export function VaultBackupFolderField({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "backup",
+    list: "backup_folder",
     groups: devices,
     saved,
     policy: VAULT_BACKUP_LIST,
@@ -437,8 +437,8 @@ export function VaultBackupFolderField({
         fixed={[
           inheritOption(t("folder_list.choice.inherit"), inherited),
           {
-            choice: "default_path",
-            title: t("folder_list.choice.default_path"),
+            choice: "default",
+            title: t("folder_list.choice.default"),
             description: t("modal.vault_settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },

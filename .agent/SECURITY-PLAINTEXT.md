@@ -113,4 +113,4 @@ If unsure: **plaintext on disk only when the user chose `plain_text`, a plain-te
 
 ### Recovery ownership
 
-Keep unresolved account-relative records pending. Check the device, container and folder token before cleanup. A plaintext ZIP must have an exclusive reservation and durable recovery evidence before writing readable bytes. Refuse destinations without that support, including storage-access trees. Verify the open handle before overwriting and the name again before unlinking.
+Keep unresolved account-relative records pending. Check the device, Upriv folder and folder token before cleanup. A plaintext ZIP must have an exclusive reservation and durable recovery evidence before writing readable bytes. Refuse destinations without that support, including storage-access trees. Verify the open handle before overwriting and the name again before unlinking.

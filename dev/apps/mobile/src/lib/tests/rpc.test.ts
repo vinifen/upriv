@@ -63,7 +63,7 @@ describe("folder lists on a phone", () => {
     const settings = createDefaultAppSettings();
     const lists = {
       unlockedFolders: { groups: {} },
-      backups: { groups: { ["a".repeat(32)]: { order: ["default_path" as const] } } },
+      backupFolders: { groups: { ["a".repeat(32)]: { order: ["default" as const] } } },
     };
     const { rpcAppSettingsSave } = await import("../rpc");
 

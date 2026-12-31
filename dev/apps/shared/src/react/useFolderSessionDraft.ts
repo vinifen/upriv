@@ -21,14 +21,19 @@ export function useFolderSessionDraft(scope: string | null, onEdit: () => void) 
   };
   const commit = useCallback(
     async (vault: string | null) => {
-      for (const list of ["backup", "unlocked"] as const) {
+      for (const list of ["backup_folder", "unlocked_folder"] as const) {
         const entry = entries[list];
         if (entry) await entry.session(list, vault, entry.pick);
       }
     },
     [entries],
   );
-  return { entries, stage, commit, dirty: Boolean(entries.backup || entries.unlocked) };
+  return {
+    entries,
+    stage,
+    commit,
+    dirty: Boolean(entries.backup_folder || entries.unlocked_folder),
+  };
 }
 
 export const FolderSessionDraft = createContext<ReturnType<typeof useFolderSessionDraft> | null>(

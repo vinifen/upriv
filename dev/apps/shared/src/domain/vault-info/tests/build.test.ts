@@ -33,7 +33,7 @@ function dataFolder(
 ): VaultBackupSection {
   return {
     folder: "data",
-    kind: "default_path",
+    kind: "default",
     path: "/data/upriv-backups/notes",
     device: null,
     status: "ok",
@@ -479,7 +479,7 @@ describe("buildVaultInfoSections", () => {
 
   it("names the backup folder in use and each folder that holds zips", () => {
     expect(field(buildVaultInfoSections(snapshot(), t), "backup_folder_in_use")).toBe(
-      "folder_list.choice.default_path",
+      "folder_list.choice.default",
     );
     const usb: VaultBackupSection = {
       folder: "f1",

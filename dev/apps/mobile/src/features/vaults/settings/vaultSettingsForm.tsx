@@ -87,7 +87,7 @@ interface VaultSettingsFormProps {
 
 /** What a vault's folder lists show beside its draft. */
 export interface VaultListsContext {
-  app: Pick<AppSettings, "unlocked_folders" | "backups">;
+  app: Pick<AppSettings, "unlocked_folders" | "backup_folders">;
   /** The vault's lists as loaded, empty for a vault being created: a save sends the change from here. */
   saved: {
     unlocked: DeviceGroups<VaultUnlockedChoice>;
@@ -595,7 +595,7 @@ export function VaultSettingsBackupSection({
         saved={lists.saved.backups}
         here={lists.here}
         vaultId={lists.vaultId}
-        appBackups={lists.app.backups}
+        appBackups={lists.app.backup_folders}
         onChange={(devices) => onChange({ devices })}
       />
     </View>

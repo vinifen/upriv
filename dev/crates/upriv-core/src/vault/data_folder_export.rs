@@ -31,7 +31,7 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 use crate::device::DeviceSystem;
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup_dirs::zips_dirs;
-use crate::folder_list::{IdFile, SHARED_BACKUPS_CONTAINER};
+use crate::folder_list::{IdFile, BACKUPS_FOLDER_NAME};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata};
 use crate::lockfile::VaultLock;
@@ -386,7 +386,7 @@ fn write_data_folder_zip(
                 continue;
             }
             let base = root.backups_dir(id)?;
-            if backups_folder_meta(&root.backups_container())?.is_some()
+            if backups_folder_meta(&root.backups_folder())?.is_some()
                 && backups_folder_meta(&base)?.is_some()
             {
                 for (dir, _) in zips_dirs(&base) {
@@ -604,7 +604,7 @@ impl DataFolderTree<'_> {
         sink.text(&package.member(README_NAME), DATA_FOLDER_README.bytes())?;
         let upriv = format!("{}/", package.member(UPRIV_DIR_NAME));
         self.walk_dir(self.upriv, &upriv, &meta, sink)?;
-        let base = package.member(SHARED_BACKUPS_CONTAINER);
+        let base = package.member(BACKUPS_FOLDER_NAME);
         let mut previous = None;
         for (id, file) in &self.backups {
             if previous != Some(id) {
@@ -1252,7 +1252,7 @@ mod tests {
         use crate::vault::erase::DeleteMode;
         use crate::vault::persistence::{
             save_vault_persistence, BackupFolderRef, DeletingZip, VaultPersistence, WrittenZip,
-            DEFAULT_PATH_REF,
+            DEFAULT_FOLDER_REF,
         };
         let (_tmp, root) = notes_root();
         let dir = root.vault_dir("notes").unwrap();
@@ -1277,7 +1277,7 @@ mod tests {
             folder("f2", "/mnt/c/upriv-notes-backups"),
         ];
         saved.backups_written = vec![
-            written("20260101000000-notes.zip", DEFAULT_PATH_REF),
+            written("20260101000000-notes.zip", DEFAULT_FOLDER_REF),
             written("20260102000000-notes.zip", "f1"),
             written("20260103000000-notes.zip", "f2"),
         ];

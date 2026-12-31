@@ -40,8 +40,8 @@ impl Destination {
     }
 
     /// The `upriv-unlocked` folder that holds this vault's folder.
-    pub(super) fn container(&self, root: &DataFolder) -> PathBuf {
-        self.place.container(root.root())
+    pub(super) fn upriv_folder(&self, root: &DataFolder) -> PathBuf {
+        self.place.upriv_folder(root.root())
     }
 }
 
@@ -58,7 +58,7 @@ pub(super) fn places(root: &DataFolder, settings: &VaultSettings) -> Result<Vec<
 
 /// No place of `chain` can take the folder: its first one is named.
 pub(super) fn unavailable(root: &DataFolder, chain: &[UnlockedPlace]) -> UprivError {
-    UprivError::UnlockedFolderUnavailable(chain[0].container(root.root()))
+    UprivError::UnlockedFolderUnavailable(chain[0].upriv_folder(root.root()))
 }
 
 /// The plain-text half of [`crate::vault::unlocked_destination`]: the

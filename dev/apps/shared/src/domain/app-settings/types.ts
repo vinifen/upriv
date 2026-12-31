@@ -33,7 +33,7 @@ export const APP_SETTINGS_SECTIONS = [
   "general",
   "passwords",
   "unlocked_folders",
-  "backups",
+  "backup_folders",
   "vault_list",
   "groups",
   "logging",
@@ -132,8 +132,8 @@ export interface AppSettings {
   };
   /** `[unlocked_folders]`: the encrypted vaults switch and the app's list, per device. */
   unlocked_folders: AppUnlockedFolders;
-  /** `[backups]`: the app's backup folder list, per device. */
-  backups: AppBackupFolders;
+  /** `[backup_folders]`: the app's backup folder list, per device. */
+  backup_folders: AppBackupFolders;
 }
 
 export type AppSettingsPatch = {
@@ -141,7 +141,7 @@ export type AppSettingsPatch = {
   passwords?: Partial<AppSettings["passwords"]>;
   logging?: Partial<AppSettings["logging"]>;
   unlocked_folders?: Partial<AppSettings["unlocked_folders"]>;
-  backups?: Partial<AppSettings["backups"]>;
+  backup_folders?: Partial<AppSettings["backup_folders"]>;
 };
 
 /**
@@ -186,6 +186,8 @@ export function appSettingsEqual(a: AppSettings, b: AppSettings): boolean {
     isEmptyListChanges(
       listChanges(a.unlocked_folders.devices, b.unlocked_folders.devices, APP_UNLOCKED_LIST),
     ) &&
-    isEmptyListChanges(listChanges(a.backups.devices, b.backups.devices, APP_BACKUP_LIST))
+    isEmptyListChanges(
+      listChanges(a.backup_folders.devices, b.backup_folders.devices, APP_BACKUP_LIST),
+    )
   );
 }

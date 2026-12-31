@@ -70,7 +70,7 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
       return {
         id: section.folder,
         kind: section.kind,
-        inUse: section.kind === "in_use" || (defaultInUse && section.kind === "default_path"),
+        inUse: section.kind === "in_use" || (defaultInUse && section.kind === "default"),
         folder: section.path,
         device: section.device,
         status: section.status,

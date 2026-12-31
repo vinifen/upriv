@@ -56,7 +56,7 @@ pub fn list_pick(
 /// The picks of a vault's lists follow its id.
 pub(crate) fn vault_renamed(root: &Path, from: &str, to: &str) {
     let mut picks = picks();
-    for kind in [ListKind::Unlocked, ListKind::Backup] {
+    for kind in [ListKind::UnlockedFolder, ListKind::BackupFolder] {
         let key = |id: &str| (root.to_owned(), kind, Some(id.to_owned()));
         match picks.remove(&key(from)) {
             Some(pick) => picks.insert(key(to), pick),
@@ -114,7 +114,7 @@ mod tests {
     use crate::folder_list::Row;
 
     const INHERIT: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Inherit);
-    const DEFAULT_PATH: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::DefaultPath);
+    const DEFAULT_CHOICE: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Default);
 
     fn pick(choice: Member, order: &[Member], path: Option<&str>) -> Option<Pick> {
         Some(Pick {
@@ -130,13 +130,13 @@ mod tests {
         let fixed = |choice: VaultBackupChoice| Member::Fixed(choice.as_str().into());
         let order = [
             fixed(VaultBackupChoice::Inherit),
-            fixed(VaultBackupChoice::DefaultPath),
+            fixed(VaultBackupChoice::Default),
         ];
         let set = pick(order[1].clone(), &order, None);
-        list_pick(root, ListKind::Backup, Some("notes"), set);
+        list_pick(root, ListKind::BackupFolder, Some("notes"), set);
         let mut groups = DeviceGroups::<VaultBackupChoice>::default();
         prioritize(root, Some("notes"), &mut groups);
-        assert_eq!(groups.order_here(this_device()), [DEFAULT_PATH, INHERIT]);
+        assert_eq!(groups.order_here(this_device()), [DEFAULT_CHOICE, INHERIT]);
         let mut other = DeviceGroups::<VaultBackupChoice>::default();
         prioritize(root, Some("photos"), &mut other);
         assert!(other.is_empty());
@@ -155,17 +155,17 @@ mod tests {
             path: home.join("Backups").to_str().unwrap().to_owned(),
             id: None,
         }];
-        group.order = vec![INHERIT, Choice::Row(1), DEFAULT_PATH];
+        group.order = vec![INHERIT, Choice::Row(1), DEFAULT_CHOICE];
         let order = [
             Member::Fixed("inherit".into()),
             Member::Row(1),
-            Member::Fixed("default_path".into()),
+            Member::Fixed("default".into()),
         ];
         for typed in ["~/Backups", " ~/Backups/ "] {
             let mut groups = DeviceGroups::default();
             groups.set_here(group.clone());
             let set = pick(Member::Row(1), &order, Some(typed));
-            list_pick(root, ListKind::Backup, Some("notes"), set);
+            list_pick(root, ListKind::BackupFolder, Some("notes"), set);
             prioritize(root, Some("notes"), &mut groups);
             assert_eq!(groups.order_here(this_device())[0], Choice::Row(1));
         }

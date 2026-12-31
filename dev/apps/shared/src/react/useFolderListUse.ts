@@ -60,7 +60,7 @@ export interface FolderListUse<F extends string, A extends string> {
 }
 
 const NO_GROUPS = {};
-const NO_CHOICES: FolderListPolicy<never> = { kind: "unlocked", fixed: [] };
+const NO_CHOICES: FolderListPolicy<never> = { kind: "unlocked_folder", fixed: [] };
 
 /**
  * An unlocked folder or backup list as this device sees it now: the status

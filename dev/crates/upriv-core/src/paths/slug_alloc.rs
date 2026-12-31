@@ -59,7 +59,7 @@ pub fn display_name_to_vault_id(display_name: &str, existing_ids: &[String]) -> 
     let base = display_name_to_slug_base(display_name);
     let mut candidate = base.clone();
     let mut suffix = 2u32;
-    while candidate == crate::folder_list::SHARED_BACKUPS_CONTAINER
+    while candidate == crate::folder_list::BACKUPS_FOLDER_NAME
         || existing_ids.iter().any(|id| id == &candidate)
         || !slug_id_is_valid(&candidate)
     {

@@ -12,15 +12,15 @@ import type { DeviceSystem } from "../device";
 export type DeviceId = string;
 
 /** Which list a row belongs to: each keeps out of the folders Upriv makes for the others. */
-export type FolderListKind = "data_folder" | "unlocked" | "backup";
+export type FolderListKind = "data_folder" | "unlocked_folder" | "backup_folder";
 
 /** Why a row's path is refused (core `PathIssue`). */
 export type FolderPathIssue = "empty" | "not_absolute" | "reserved" | "overlap";
 
 /** The folder Upriv makes for unlocked folders inside a row. */
-export const UNLOCKED_CONTAINER = "upriv-unlocked";
+export const UNLOCKED_FOLDER_NAME = "upriv-unlocked";
 /** The folder Upriv makes for the app's backups inside a row. */
-export const SHARED_BACKUPS_CONTAINER = "upriv-backups";
+export const BACKUPS_FOLDER_NAME = "upriv-backups";
 /** Longest row name, in characters. */
 export const ROW_NAME_MAX_CHARS = 80;
 
@@ -67,29 +67,29 @@ export interface FolderListPolicy<F extends string> {
 export type DataFolderChoice = "default";
 export type AppUnlockedChoice = "beside_data_folder";
 export type VaultUnlockedChoice = "inherit";
-export type AppBackupChoice = "default_path";
-export type VaultBackupChoice = "inherit" | "default_path";
+export type AppBackupChoice = "default";
+export type VaultBackupChoice = "inherit" | "default";
 
 export const DATA_FOLDER_LIST: FolderListPolicy<DataFolderChoice> = {
   kind: "data_folder",
   fixed: ["default"],
 };
 export const APP_UNLOCKED_LIST: FolderListPolicy<AppUnlockedChoice> = {
-  kind: "unlocked",
+  kind: "unlocked_folder",
   fixed: ["beside_data_folder"],
   optional: "beside_data_folder",
 };
 export const VAULT_UNLOCKED_LIST: FolderListPolicy<VaultUnlockedChoice> = {
-  kind: "unlocked",
+  kind: "unlocked_folder",
   fixed: ["inherit"],
 };
 export const APP_BACKUP_LIST: FolderListPolicy<AppBackupChoice> = {
-  kind: "backup",
-  fixed: ["default_path"],
+  kind: "backup_folder",
+  fixed: ["default"],
 };
 export const VAULT_BACKUP_LIST: FolderListPolicy<VaultBackupChoice> = {
-  kind: "backup",
-  fixed: ["inherit", "default_path"],
+  kind: "backup_folder",
+  fixed: ["inherit", "default"],
 };
 
 /** An encrypted vault's own choice for its unlocked folder, on every device, in screen order. */
@@ -112,7 +112,7 @@ export interface VaultUnlockedFolder {
   devices: DeviceGroups<VaultUnlockedChoice>;
 }
 
-/** `[backups]` of `app_settings.toml`. */
+/** `[backup_folders]` of `app_settings.toml`. */
 export interface AppBackupFolders {
   devices: DeviceGroups<AppBackupChoice>;
 }

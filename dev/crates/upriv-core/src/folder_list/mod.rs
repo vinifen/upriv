@@ -16,7 +16,7 @@ pub mod unlocked;
 
 use std::path::PathBuf;
 
-pub use chain::{first_that_works, ChoiceName, ListName, Skipped, StandIn, Switch, Try, Walk};
+pub use chain::{first_that_works, ChoiceName, Skipped, StandIn, Switch, Try, Walk};
 pub use folder_id::IdFile;
 pub use model::{
     apply_changes, Choice, DeviceGroup, DeviceGroups, FixedChoice, GroupChange, ListChanges,
@@ -24,7 +24,7 @@ pub use model::{
 };
 pub use path_rules::{
     address_folder_name, is_within, path_issue, same_path, ListKind, PathIssue,
-    SHARED_BACKUPS_CONTAINER, UNLOCKED_CONTAINER,
+    BACKUPS_FOLDER_NAME, UNLOCKED_FOLDER_NAME,
 };
 
 /// The folder a row names on this device: its path, taken as it is

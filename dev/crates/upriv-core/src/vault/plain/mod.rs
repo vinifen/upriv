@@ -456,7 +456,7 @@ fn fill_place(
         Err(UprivError::Io(error)) => return Try::Fails(FolderState::of_io(&error)),
         Err(error) => return Try::Stop(error),
     };
-    let unlocked_id = match folder_id(&dest.container(root), IdFile::Unlocked) {
+    let folder_id = match folder_id(&dest.upriv_folder(root), IdFile::Unlocked) {
         Ok(Some(id)) => id,
         Ok(None) => return Try::Fails(FolderState::Missing),
         Err(error) => return Try::Fails(FolderState::of_failure(&error)),
@@ -465,12 +465,8 @@ fn fill_place(
         return Try::Stop(UprivError::UnlockedFolderUnavailable(dest.folder.clone()));
     };
     let token = uuid::Uuid::new_v4().simple().to_string();
-    let record = PlainRecord::written_here(
-        record_path,
-        dest.in_data_folder(),
-        token.clone(),
-        unlocked_id,
-    );
+    let record =
+        PlainRecord::written_here(record_path, dest.in_data_folder(), token.clone(), folder_id);
     if let Err(error) = runtime_state::add_plain_record(root, vault_id, record) {
         return Try::Stop(error);
     }
@@ -976,7 +972,7 @@ fn clear_folder(
             None => {
                 let gone = leftover::forget_if_gone(root, vault_id);
                 if gone && plain.made_folder && crate::host_fs::remove_dir(folder).is_ok() {
-                    leftover::release_container_of(root, folder);
+                    leftover::release_upriv_folder_of(root, folder);
                 }
                 gone
             }

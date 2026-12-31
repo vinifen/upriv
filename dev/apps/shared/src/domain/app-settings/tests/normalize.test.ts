@@ -44,13 +44,13 @@ describe("normalizeAppSettings", () => {
           },
         },
       },
-      backups: undefined,
+      backup_folders: undefined,
     } as unknown as Parameters<typeof normalizeAppSettings>[0];
     const settings = normalizeAppSettings(wire);
     expect(settings.unlocked_folders.when_encrypted).toBe(true);
     // Beside the data folder is in the app's list only when its order names it.
     expect(settings.unlocked_folders.devices[id].order).toEqual([1]);
-    expect(settings.backups).toEqual({ devices: {} });
+    expect(settings.backup_folders).toEqual({ devices: {} });
   });
 
   it("defaults lifecycle_keep_open_on_wake to false", () => {

@@ -34,7 +34,7 @@ const PHONE = "c".repeat(32);
 const HERE_ONLY: DeviceGroups<AppBackupChoice> = {
   [HERE.id]: {
     system: "linux",
-    order: [1, 2, "default_path"],
+    order: [1, 2, "default"],
     next_number: 3,
     rows: [
       { number: 1, name: "First", path: "/media/first" },
@@ -47,13 +47,13 @@ const WITH_OTHERS: DeviceGroups<AppBackupChoice> = {
   ...HERE_ONLY,
   [DESK]: {
     system: "windows",
-    order: [1, "default_path"],
+    order: [1, "default"],
     next_number: 2,
     rows: [{ number: 1, name: "Drive", path: "D:\\Backups" }],
   },
   [PHONE]: {
     system: "android",
-    order: ["default_path", 1],
+    order: ["default", 1],
     next_number: 2,
     rows: [
       {
@@ -77,7 +77,7 @@ function Harness({
     groups,
     saved: initial,
     here: HERE,
-    fixed: [{ choice: "default_path", title: "Data folder" }],
+    fixed: [{ choice: "default", title: "Data folder" }],
     pickFolder: async () => null,
     onChange: setGroups,
     ...props,
@@ -173,7 +173,7 @@ describe("FolderList", () => {
     render(
       createElement(Harness, {
         initial: HERE_ONLY,
-        used: "default_path",
+        used: "default",
         usedBadge: "next_unlock",
       }),
     );
@@ -221,7 +221,7 @@ describe("FolderList", () => {
     fireEvent.click(screen.getByText("Data folder"));
     fireEvent.click(screen.getByText("First"));
     openMenu("Second");
-    expect(onSession.mock.calls).toEqual([[2], ["default_path"], [1]]);
+    expect(onSession.mock.calls).toEqual([[2], ["default"], [1]]);
     expect(order()).toEqual(["First", "Second", "Data folder"]);
   });
 
@@ -231,7 +231,7 @@ describe("FolderList", () => {
       createElement(Harness, {
         initial: HERE_ONLY,
         used: 2,
-        pendingSession: "default_path",
+        pendingSession: "default",
         onSession,
       }),
     );
@@ -681,7 +681,7 @@ describe("OtherDevices", () => {
     const theirs = () => others.getAllByRole("listitem").map((entry) => entry.textContent);
     expect(theirs()).toEqual([
       expect.stringContaining("Drive"),
-      expect.stringContaining("folder_list.choice.default_path"),
+      expect.stringContaining("folder_list.choice.default"),
     ]);
     // Only the device itself says what it uses.
     expect(others.queryByRole("button", { name: /use_always/ })).toBeNull();
@@ -690,11 +690,11 @@ describe("OtherDevices", () => {
     });
     expect(others.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
     expect(theirs()).toEqual([
-      expect.stringContaining("folder_list.choice.default_path"),
+      expect.stringContaining("folder_list.choice.default"),
       expect.stringContaining("Drive"),
     ]);
     expect(screen.getByRole("button", { name: /^device.name.*bbbbb/ }).textContent).toContain(
-      "folder_list.first_there folder_list.choice.default_path",
+      "folder_list.first_there folder_list.choice.default",
     );
   });
 
@@ -757,7 +757,7 @@ describe("OtherDevices", () => {
     expand(/bbbbb/);
     chooseMore("Drive", "folder_list.action.remove");
     const desk = screen.getByRole("button", { name: /^device.name.*bbbbb/ });
-    expect(desk.textContent).toContain("folder_list.first_there folder_list.choice.default_path");
+    expect(desk.textContent).toContain("folder_list.first_there folder_list.choice.default");
     expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
     expect(screen.getByText("Drive")).toBeDefined();
@@ -849,7 +849,7 @@ describe("DeviceHeading", () => {
         onChange,
         service: { load: vi.fn(), save: vi.fn(), renameDevice },
         children: createElement(DeviceHeading, {
-          device: { id: DESK, system: "windows", kind: "backup" },
+          device: { id: DESK, system: "windows", kind: "backup_folder" },
           name: "Desk",
           withOthers: true,
           editable: true,
@@ -878,7 +878,7 @@ describe("DeviceHeading", () => {
         activation: "A",
         service: { load: vi.fn(), save: vi.fn(), renameDevice },
         children: createElement(DeviceHeading, {
-          device: { id: HERE.id, system: "linux", kind: "backup", local: true },
+          device: { id: HERE.id, system: "linux", kind: "backup_folder", local: true },
           name: "Linux · aaaaa",
           withOthers,
           editable: true,

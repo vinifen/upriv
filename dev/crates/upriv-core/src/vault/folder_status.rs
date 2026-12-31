@@ -30,8 +30,8 @@ use super::unlocked_folder::reach_place;
 /// Which list a row belongs to, for its status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusList {
-    Unlocked,
-    Backup,
+    UnlockedFolder,
+    BackupFolder,
 }
 
 /// What a row's folder holds, once it answers.
@@ -77,8 +77,8 @@ pub fn folder_status(
     vault_id: Option<&str>,
 ) -> FolderStatus {
     let kind = match list {
-        StatusList::Unlocked => ListKind::Unlocked,
-        StatusList::Backup => ListKind::Backup,
+        StatusList::UnlockedFolder => ListKind::UnlockedFolder,
+        StatusList::BackupFolder => ListKind::BackupFolder,
     };
     let expanded = crate::paths::stored::expand_here(path.trim());
     let path = expanded.as_deref().unwrap_or_default();
@@ -90,8 +90,8 @@ pub fn folder_status(
         };
     }
     match list {
-        StatusList::Unlocked => unlocked_status(root, path, vault_id),
-        StatusList::Backup => backup_status(root, path, vault_id),
+        StatusList::UnlockedFolder => unlocked_status(root, path, vault_id),
+        StatusList::BackupFolder => backup_status(root, path, vault_id),
     }
 }
 
@@ -138,11 +138,11 @@ fn unlocked_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Fol
         )
     });
     let details = on_disk.flatten().map(|(free_bytes, holds_mount)| {
-        let container = place.container(root.root());
+        let upriv_folder = place.upriv_folder(root.root());
         FolderDetails {
             free_bytes,
-            open_vaults: super::unlocked_folder::open_vault_names_under(root, &container),
-            plain_left: super::plain::records_left_under(root, &container),
+            open_vaults: super::unlocked_folder::open_vault_names_under(root, &upriv_folder),
+            plain_left: super::plain::records_left_under(root, &upriv_folder),
             no_encrypted_folder: !holds_mount,
             ..FolderDetails::default()
         }
@@ -177,7 +177,7 @@ fn backup_status(root: &DataFolder, path: &str, vault_id: Option<&str>) -> Folde
         }
         None => {
             let app = load_app_settings_at(root.root());
-            let app = app.map(|loaded| loaded.settings.backups);
+            let app = app.map(|loaded| loaded.settings.backup_folders);
             let rows = app.unwrap_or_default().devices;
             let rows = rows.rows_here(this_device()).iter().cloned();
             (rows.map(BackupTarget::of_every_vault).collect(), None)
@@ -218,7 +218,7 @@ fn vault_settings(root: &DataFolder, id: &str) -> Option<VaultSettings> {
 }
 
 /// The zips of the backup folder `dir`, or of each vault's folder in `dir`,
-/// the shared container of an app row. Counted by name and size, never
+/// the shared Upriv folder of an app row. Counted by name and size, never
 /// opened.
 pub(super) fn count_zips(dir: &Path, per_vault: bool) -> (u32, u64) {
     let mut found = (0u32, 0u64);
@@ -281,7 +281,7 @@ pub fn device_trees(root: Option<&DataFolder>) -> Vec<String> {
     };
     if let Ok(loaded) = load_app_settings_at(root.root()) {
         take(loaded.settings.unlocked_folders.devices.rows_here(device));
-        take(loaded.settings.backups.devices.rows_here(device));
+        take(loaded.settings.backup_folders.devices.rows_here(device));
     }
     for id in known_vault_ids(root).unwrap_or_default() {
         let Ok(settings) = root.vault_dir(&id).and_then(load_vault_settings) else {
@@ -298,14 +298,14 @@ mod tests {
     use super::*;
     use crate::folder_list::folder_id::{ensure_folder_id, IdFile};
     use crate::folder_list::moved::tests::pretend_drive;
-    use crate::folder_list::SHARED_BACKUPS_CONTAINER;
+    use crate::folder_list::BACKUPS_FOLDER_NAME;
     use crate::test_support::{data_folder_with, VaultSpec};
 
     #[test]
     fn a_folder_that_answers_shows_what_it_holds() {
         let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("drive");
-        let notes = drive.join(SHARED_BACKUPS_CONTAINER).join("notes");
+        let notes = drive.join(BACKUPS_FOLDER_NAME).join("notes");
         for (dir, _) in zips_dirs(&notes) {
             std::fs::create_dir_all(dir).unwrap();
         }
@@ -313,7 +313,7 @@ mod tests {
         std::fs::write(notes.join("saves").join("20260101000001-notes.zip"), b"123").unwrap();
         let status = folder_status(
             &root,
-            StatusList::Backup,
+            StatusList::BackupFolder,
             &drive.display().to_string(),
             None,
         );
@@ -327,7 +327,7 @@ mod tests {
     fn a_folder_that_is_gone_has_no_details() {
         let (tmp, root) = data_folder_with(&[]);
         let gone = tmp.path().join("gone").display().to_string();
-        let status = folder_status(&root, StatusList::Unlocked, &gone, None);
+        let status = folder_status(&root, StatusList::UnlockedFolder, &gone, None);
         assert_eq!(status.state, FolderState::Missing);
         assert!(status.details.is_none());
     }
@@ -338,9 +338,9 @@ mod tests {
     fn a_saved_row_says_where_its_folder_is_and_when_it_is_gone() {
         let (tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
-        let container = old.join("upriv-notes-backups");
-        std::fs::create_dir_all(&container).unwrap();
-        let id = ensure_folder_id(&container, IdFile::Backups).unwrap();
+        let upriv_folder = old.join("upriv-notes-backups");
+        std::fs::create_dir_all(&upriv_folder).unwrap();
+        let id = ensure_folder_id(&upriv_folder, IdFile::Backups).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut settings = load_vault_settings(&vault_dir).unwrap();
         crate::test_support::backup_rows(&mut settings, &[&old]);
@@ -353,7 +353,7 @@ mod tests {
         crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         let status = || {
             let path = old.display().to_string();
-            let status = folder_status(&root, StatusList::Backup, &path, Some("notes"));
+            let status = folder_status(&root, StatusList::BackupFolder, &path, Some("notes"));
             (status.state, status.found_at)
         };
         assert_eq!(status(), (FolderState::Ok, None));
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn a_path_the_rules_refuse_is_never_looked_at() {
         let (_tmp, root) = data_folder_with(&[]);
-        let status = folder_status(&root, StatusList::Backup, "relative", None);
+        let status = folder_status(&root, StatusList::BackupFolder, "relative", None);
         assert_eq!(status.state, FolderState::Refused);
     }
 

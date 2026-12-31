@@ -50,7 +50,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    default_backup_path, DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME,
+    default_backup_folder, DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME,
     STORE_DIR_NAME, UNCLAIMED_DIR_NAME,
 };
 use crate::session::{
@@ -355,7 +355,7 @@ pub(crate) fn vault_reach<'a>(
         .file_name()
         .map(|name| format!("{}{ASIDE_MARK}", name.to_string_lossy()))
         .unwrap_or_default();
-    let backups = default_backup_path(vault_dir);
+    let backups = default_backup_folder(vault_dir);
     move |path: &Path| {
         if path == settings {
             Reach::Name
@@ -1036,7 +1036,7 @@ mod tests {
         let waiting = dir
             .join(ERASING_DIR_NAME)
             .join(format!("{}.blob", uuid::Uuid::new_v4()));
-        let broken = default_backup_path(&dir).join("rotating/20260101000000-notes.zip.partial");
+        let broken = default_backup_folder(&dir).join("rotating/20260101000000-notes.zip.partial");
         let files = [unplaced, unclaimed, waiting, broken];
         for file in &files {
             crate::host_fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1057,7 +1057,7 @@ mod tests {
                 let (_tmp, root) = notes();
                 let outside = tempfile::tempdir().unwrap();
                 let dir = root.backups_dir("notes").unwrap();
-                let paths = [root.backups_container(), dir.clone(), dir.join(zips)];
+                let paths = [root.backups_folder(), dir.clone(), dir.join(zips)];
                 let link = &paths[depth];
                 let _ = std::fs::remove_dir_all(link);
                 std::fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -1073,7 +1073,7 @@ mod tests {
 
     #[test]
     fn pending_partial_follows_the_reserved_file_and_never_a_replacement() {
-        use crate::vault::persistence::{update_vault_persistence, WrittenZip, DEFAULT_PATH_REF};
+        use crate::vault::persistence::{update_vault_persistence, WrittenZip, DEFAULT_FOLDER_REF};
         let (_tmp, root, completed) = notes_with_backup();
         let vault = root.vault_dir("notes").unwrap();
         let backups = root.backups_dir("notes").unwrap();
@@ -1091,7 +1091,7 @@ mod tests {
             state.backups_written.push(WrittenZip {
                 written_at: "2026-01-01T00:00:00.000Z".into(),
                 name: name.into(),
-                folder: DEFAULT_PATH_REF.into(),
+                folder: DEFAULT_FOLDER_REF.into(),
                 pending: Some(proof),
                 index_hash: None,
                 damaged: Vec::new(),
@@ -1109,7 +1109,9 @@ mod tests {
 
     #[test]
     fn a_named_backup_partly_erased_is_still_owned_by_its_delete_record() {
-        use crate::vault::persistence::{update_vault_persistence, DeletingZip, DEFAULT_PATH_REF};
+        use crate::vault::persistence::{
+            update_vault_persistence, DeletingZip, DEFAULT_FOLDER_REF,
+        };
         let (_tmp, root, _zip) = notes_with_backup();
         let dir = root.backups_dir("notes").unwrap();
         let name = "holiday.zip.deleting";
@@ -1122,7 +1124,7 @@ mod tests {
             state.backups_deleting.push(DeletingZip {
                 written_at: None,
                 name: "holiday.zip".into(),
-                folder: DEFAULT_PATH_REF.into(),
+                folder: DEFAULT_FOLDER_REF.into(),
                 saved: true,
                 overwrite: DeleteMode::Keys,
             });
@@ -1253,7 +1255,7 @@ mod tests {
             let long = zip.with_file_name(format!("{}.zip", "a".repeat(250)));
             std::fs::rename(&zip, &long).unwrap();
             delete(&root, mode, false).unwrap();
-            assert!(!root.backups_container().host_exists(), "{mode:?}");
+            assert!(!root.backups_folder().host_exists(), "{mode:?}");
         }
     }
 
@@ -1267,17 +1269,17 @@ mod tests {
         let mut settings = load_vault_settings(&vault_dir).unwrap();
         crate::test_support::unlocked_rows(&mut settings, &[&own, &shared]);
         save_vault_settings(&vault_dir, &settings).unwrap();
-        let container = |row: &Path| row.join(crate::folder_list::UNLOCKED_CONTAINER);
+        let upriv_folder = |row: &Path| row.join(crate::folder_list::UNLOCKED_FOLDER_NAME);
         for row in [&own, &shared] {
             std::fs::create_dir(row).unwrap();
-            crate::folder_list::unlocked::ensure_container(&container(row)).unwrap();
+            crate::folder_list::unlocked::ensure_upriv_folder(&upriv_folder(row)).unwrap();
         }
         let mut other = crate::test_support::quiet_settings("other", "Other");
         crate::test_support::unlocked_rows(&mut other, &[&shared]);
         create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
         delete(&root, DeleteMode::Keys, false).unwrap();
-        assert!(own.is_dir() && !container(&own).exists());
-        assert!(container(&shared).is_dir());
+        assert!(own.is_dir() && !upriv_folder(&own).exists());
+        assert!(upriv_folder(&shared).is_dir());
     }
 
     /// The mark records the vault's identity, read before anything is
@@ -1356,7 +1358,7 @@ mod tests {
         delete(&root, DeleteMode::None, false).unwrap();
         assert!(!zip.host_exists());
         assert!(!dir.host_exists());
-        assert!(!root.backups_container().host_exists());
+        assert!(!root.backups_folder().host_exists());
     }
 
     #[cfg(unix)]

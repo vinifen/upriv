@@ -21,7 +21,7 @@ import {
 /** What an app settings save changes in the app's lists (`lists` of `app_settings_save`). */
 export interface AppListChanges {
   unlockedFolders: ListChanges<AppUnlockedChoice>;
-  backups: ListChanges<AppBackupChoice>;
+  backupFolders: ListChanges<AppBackupChoice>;
 }
 
 /** What a vault settings save changes in the vault's lists (`lists` of `vault_settings_save`). */
@@ -48,7 +48,7 @@ export const NO_LISTS_SAVED: ListsSaved = { unchangedVaults: [], keptFolders: []
 /** An app settings save that leaves the lists as they are. */
 export const NO_APP_LIST_CHANGES: AppListChanges = {
   unlockedFolders: { groups: {} },
-  backups: { groups: {} },
+  backupFolders: { groups: {} },
 };
 
 /** A vault settings save that leaves the lists as they are. */
@@ -72,8 +72,8 @@ export interface ListLocks {
 
 /** The app's lists as a save sends them: what changed from `saved` to `draft`. */
 export function appListChanges(
-  saved: { unlocked_folders: AppUnlockedFolders; backups: AppBackupFolders },
-  draft: { unlocked_folders: AppUnlockedFolders; backups: AppBackupFolders },
+  saved: { unlocked_folders: AppUnlockedFolders; backup_folders: AppBackupFolders },
+  draft: { unlocked_folders: AppUnlockedFolders; backup_folders: AppBackupFolders },
   hereId: DeviceId | null,
   locks: ListLocks,
 ): AppListChanges {
@@ -84,7 +84,11 @@ export function appListChanges(
   );
   return {
     unlockedFolders: locks.unlockedHere ? withoutHere(unlocked, hereId) : unlocked,
-    backups: listChanges(saved.backups.devices, draft.backups.devices, APP_BACKUP_LIST),
+    backupFolders: listChanges(
+      saved.backup_folders.devices,
+      draft.backup_folders.devices,
+      APP_BACKUP_LIST,
+    ),
   };
 }
 
@@ -115,7 +119,7 @@ export function vaultListChanges(
 export function isEmptyAppListChanges(changes: AppListChanges): boolean {
   return (
     Object.keys(changes.unlockedFolders.groups).length === 0 &&
-    Object.keys(changes.backups.groups).length === 0
+    Object.keys(changes.backupFolders.groups).length === 0
   );
 }
 

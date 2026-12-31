@@ -24,7 +24,7 @@ function list(...paths: string[]): DeviceGroups<AppBackupChoice> {
   return {
     [HERE.id]: {
       system: "linux",
-      order: [...paths.map((_, index) => index + 1), "default_path"],
+      order: [...paths.map((_, index) => index + 1), "default"],
       next_number: paths.length + 1,
       rows: paths.map((path, index) => ({ number: index + 1, name: "", path })),
     },
@@ -53,7 +53,7 @@ describe("useFolderListUse", () => {
       ({ groups }) =>
         useFolderListUse({
           service,
-          list: "backup",
+          list: "backup_folder",
           here: HERE,
           vaultId: null,
           groups,
@@ -63,12 +63,12 @@ describe("useFolderListUse", () => {
       { initialProps: { groups: saved } },
     );
     await settle();
-    expect(result.current).toMatchObject({ used: "default_path", leads: "default_path" });
+    expect(result.current).toMatchObject({ used: "default", leads: "default" });
 
     // A folder added first works, and nothing uses it before Save.
     rerender({ groups: list("/media/new") });
     await settle();
-    expect(result.current).toMatchObject({ used: "default_path", leads: 1 });
+    expect(result.current).toMatchObject({ used: "default", leads: 1 });
   });
 
   it("has no folder in use for a vault being created", async () => {
@@ -76,7 +76,7 @@ describe("useFolderListUse", () => {
     const { result } = renderHook(() =>
       useFolderListUse({
         service,
-        list: "backup",
+        list: "backup_folder",
         here: HERE,
         vaultId: null,
         groups,

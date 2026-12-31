@@ -52,7 +52,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::error::{Result, UprivError};
-use crate::folder_list::SHARED_BACKUPS_CONTAINER;
+use crate::folder_list::BACKUPS_FOLDER_NAME;
 use crate::renames::{flush_moved_file, Patience, Renames};
 
 #[cfg(test)]
@@ -936,14 +936,14 @@ impl DataFolder {
 
     /// `upriv-backups/` beside `.upriv`: one folder per vault, made with its
     /// first zip.
-    pub fn backups_container(&self) -> PathBuf {
-        self.root.join(SHARED_BACKUPS_CONTAINER)
+    pub fn backups_folder(&self) -> PathBuf {
+        self.root.join(BACKUPS_FOLDER_NAME)
     }
 
     /// `upriv-backups/<id>/`: where the vault's backups go at the default
     /// path, in its `rotating/` and `saves/`.
     pub fn backups_dir(&self, vault_id: &str) -> Result<PathBuf> {
-        Ok(self.backups_container().join(vault_id_component(vault_id)?))
+        Ok(self.backups_folder().join(vault_id_component(vault_id)?))
     }
 }
 
@@ -951,7 +951,7 @@ impl DataFolder {
 /// code that holds only that folder: `<data folder>/upriv-backups/<id>/` for
 /// `<data folder>/.upriv/vaults/<id>/`. A folder outside that layout keeps
 /// them beside itself, so nothing reaches above it.
-pub fn default_backup_path(vault_dir: &Path) -> PathBuf {
+pub fn default_backup_folder(vault_dir: &Path) -> PathBuf {
     let id = vault_dir.file_name().unwrap_or_default();
     let vaults = vault_dir.parent();
     let upriv = vaults
@@ -962,14 +962,14 @@ pub fn default_backup_path(vault_dir: &Path) -> PathBuf {
         Some(root) => root,
         None => vaults.unwrap_or(vault_dir),
     };
-    root.join(SHARED_BACKUPS_CONTAINER).join(id)
+    root.join(BACKUPS_FOLDER_NAME).join(id)
 }
 
 /// Reject `..`, empty, separators, Windows reserved names / illegal chars, and controls
 /// so joins cannot escape the data folder or create invalid OS paths.
 pub(crate) fn vault_id_component(name: &str) -> Result<&str> {
     let trimmed = name.trim();
-    if trimmed == crate::folder_list::SHARED_BACKUPS_CONTAINER || !slug_id_is_valid(trimmed) {
+    if trimmed == crate::folder_list::BACKUPS_FOLDER_NAME || !slug_id_is_valid(trimmed) {
         return Err(UprivError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("invalid vault id path component: {trimmed}"),

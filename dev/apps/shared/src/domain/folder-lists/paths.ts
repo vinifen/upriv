@@ -1,7 +1,7 @@
 import type { DeviceSystem } from "../device";
 import {
-  SHARED_BACKUPS_CONTAINER,
-  UNLOCKED_CONTAINER,
+  BACKUPS_FOLDER_NAME,
+  UNLOCKED_FOLDER_NAME,
   type FolderListKind,
   type FolderPathIssue,
 } from "./types";
@@ -27,14 +27,14 @@ export function folderPathIssue(
   const last = parts.segments.length - 1;
   const insideOther = parts.segments.some((segment, index) => {
     switch (list) {
-      case "unlocked":
+      case "unlocked_folder":
         // A row may itself be an `upriv-unlocked` folder, never a folder
         // inside one: a plain-text close wipes what is in there.
-        return isBackupsContainer(segment) || (segment === UNLOCKED_CONTAINER && index !== last);
-      case "backup":
-        return segment === UNLOCKED_CONTAINER;
+        return isBackupsFolderName(segment) || (segment === UNLOCKED_FOLDER_NAME && index !== last);
+      case "backup_folder":
+        return segment === UNLOCKED_FOLDER_NAME;
       case "data_folder":
-        return segment === UNLOCKED_CONTAINER || isBackupsContainer(segment);
+        return segment === UNLOCKED_FOLDER_NAME || isBackupsFolderName(segment);
     }
   });
   return insideOther ? "overlap" : null;
@@ -133,8 +133,8 @@ function contentFolder(uri: string): { authority: string; id: string } | null {
 }
 
 /** `upriv-backups`, or a vault's own `upriv-<folder id>-backups`. */
-function isBackupsContainer(segment: string): boolean {
-  if (segment === SHARED_BACKUPS_CONTAINER) return true;
+function isBackupsFolderName(segment: string): boolean {
+  if (segment === BACKUPS_FOLDER_NAME) return true;
   const match = /^upriv-(.+)-backups$/.exec(segment);
   return !!match && match[1].length > 0;
 }

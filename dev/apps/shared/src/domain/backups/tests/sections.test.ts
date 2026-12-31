@@ -30,7 +30,7 @@ function section(
 ): VaultBackupSection {
   return {
     folder,
-    kind: folder === "data" ? "default_path" : "other",
+    kind: folder === "data" ? "default" : "other",
     path: `/x/${folder}`,
     device: null,
     status,

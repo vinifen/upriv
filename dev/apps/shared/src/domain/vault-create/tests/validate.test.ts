@@ -449,7 +449,7 @@ describe("validateCreateVaultStep", () => {
       const draft = createVaultDraftFixture();
       return {
         ...draft,
-        backup: { ...draft.backup, devices: rowsHere<"inherit" | "default_path">(path) },
+        backup: { ...draft.backup, devices: rowsHere<"inherit" | "default">(path) },
       };
     };
     for (const path of ["", "usb", "/data/.upriv/x", "/mnt/upriv-unlocked/x"]) {

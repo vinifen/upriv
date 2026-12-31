@@ -1,52 +1,97 @@
 {
   "valid": [
-    { "system": "linux", "list": "backup", "path": "/home/usuário/Dados", "issue": null },
-    { "system": "linux", "list": "backup", "path": "~/pessoal/🔐", "issue": null },
-    { "system": "linux", "list": "backup", "path": "~", "issue": null },
-    { "system": "windows", "list": "backup", "path": "~\\Docs", "issue": null },
-    { "system": "macos", "list": "backup", "path": "~/Docs", "issue": null },
-    { "system": "android", "list": "backup", "path": "~/Docs", "issue": "not_absolute" },
-    { "system": "linux", "list": "backup", "path": "~/../Docs", "issue": "not_absolute" },
-    { "system": "linux", "list": "backup", "path": "~bob/a", "issue": "not_absolute" },
-    { "system": "linux", "list": "backup", "path": "/media/~/X", "issue": null },
-    { "system": "linux", "list": "backup", "path": "/run/media/~/../X", "issue": "not_absolute" },
-    { "system": "linux", "list": "backup", "path": "~/x/.upriv/y", "issue": "reserved" },
-    { "system": "linux", "list": "backup", "path": "~/upriv-unlocked/a", "issue": "overlap" },
-    { "system": "linux", "list": "unlocked", "path": "/mnt/ssd", "issue": null },
-    { "system": "linux", "list": "unlocked", "path": "  /mnt/ssd/  ", "issue": null },
-    { "system": "linux", "list": "unlocked", "path": "", "issue": "empty" },
-    { "system": "linux", "list": "unlocked", "path": "   ", "issue": "empty" },
-    { "system": "linux", "list": "unlocked", "path": "relative/folder", "issue": "not_absolute" },
-    { "system": "linux", "list": "unlocked", "path": "D:\\Backups", "issue": "not_absolute" },
-    { "system": "linux", "list": "unlocked", "path": "/data/.upriv/vaults", "issue": "reserved" },
-    { "system": "linux", "list": "unlocked", "path": "/data/.Upriv", "issue": "reserved" },
-    { "system": "linux", "list": "unlocked", "path": "/mnt/ssd/upriv-unlocked", "issue": null },
+    { "system": "linux", "list": "backup_folder", "path": "/home/usuário/Dados", "issue": null },
+    { "system": "linux", "list": "backup_folder", "path": "~/pessoal/🔐", "issue": null },
+    { "system": "linux", "list": "backup_folder", "path": "~", "issue": null },
+    { "system": "windows", "list": "backup_folder", "path": "~\\Docs", "issue": null },
+    { "system": "macos", "list": "backup_folder", "path": "~/Docs", "issue": null },
+    { "system": "android", "list": "backup_folder", "path": "~/Docs", "issue": "not_absolute" },
+    { "system": "linux", "list": "backup_folder", "path": "~/../Docs", "issue": "not_absolute" },
+    { "system": "linux", "list": "backup_folder", "path": "~bob/a", "issue": "not_absolute" },
+    { "system": "linux", "list": "backup_folder", "path": "/media/~/X", "issue": null },
     {
       "system": "linux",
-      "list": "unlocked",
+      "list": "backup_folder",
+      "path": "/run/media/~/../X",
+      "issue": "not_absolute"
+    },
+    { "system": "linux", "list": "backup_folder", "path": "~/x/.upriv/y", "issue": "reserved" },
+    {
+      "system": "linux",
+      "list": "backup_folder",
+      "path": "~/upriv-unlocked/a",
+      "issue": "overlap"
+    },
+    { "system": "linux", "list": "unlocked_folder", "path": "/mnt/ssd", "issue": null },
+    { "system": "linux", "list": "unlocked_folder", "path": "  /mnt/ssd/  ", "issue": null },
+    { "system": "linux", "list": "unlocked_folder", "path": "", "issue": "empty" },
+    { "system": "linux", "list": "unlocked_folder", "path": "   ", "issue": "empty" },
+    {
+      "system": "linux",
+      "list": "unlocked_folder",
+      "path": "relative/folder",
+      "issue": "not_absolute"
+    },
+    {
+      "system": "linux",
+      "list": "unlocked_folder",
+      "path": "D:\\Backups",
+      "issue": "not_absolute"
+    },
+    {
+      "system": "linux",
+      "list": "unlocked_folder",
+      "path": "/data/.upriv/vaults",
+      "issue": "reserved"
+    },
+    { "system": "linux", "list": "unlocked_folder", "path": "/data/.Upriv", "issue": "reserved" },
+    {
+      "system": "linux",
+      "list": "unlocked_folder",
+      "path": "/mnt/ssd/upriv-unlocked",
+      "issue": null
+    },
+    {
+      "system": "linux",
+      "list": "unlocked_folder",
       "path": "/mnt/ssd/upriv-unlocked/Notes",
       "issue": "overlap"
     },
     {
       "system": "linux",
-      "list": "unlocked",
+      "list": "unlocked_folder",
       "path": "/mnt/ssd/upriv-backups/notes",
       "issue": "overlap"
     },
     {
       "system": "linux",
-      "list": "unlocked",
+      "list": "unlocked_folder",
       "path": "/mnt/ssd/upriv-notes-backups",
       "issue": "overlap"
     },
-    { "system": "linux", "list": "unlocked", "path": "/mnt/ssd/upriv--backups", "issue": null },
-    { "system": "linux", "list": "backup", "path": "/mnt/ssd", "issue": null },
-    { "system": "linux", "list": "backup", "path": "/mnt/ssd/upriv-backups", "issue": null },
-    { "system": "linux", "list": "backup", "path": "/mnt/ssd/upriv-notes-backups", "issue": null },
-    { "system": "linux", "list": "backup", "path": "/mnt/ssd/upriv-unlocked", "issue": "overlap" },
     {
       "system": "linux",
-      "list": "backup",
+      "list": "unlocked_folder",
+      "path": "/mnt/ssd/upriv--backups",
+      "issue": null
+    },
+    { "system": "linux", "list": "backup_folder", "path": "/mnt/ssd", "issue": null },
+    { "system": "linux", "list": "backup_folder", "path": "/mnt/ssd/upriv-backups", "issue": null },
+    {
+      "system": "linux",
+      "list": "backup_folder",
+      "path": "/mnt/ssd/upriv-notes-backups",
+      "issue": null
+    },
+    {
+      "system": "linux",
+      "list": "backup_folder",
+      "path": "/mnt/ssd/upriv-unlocked",
+      "issue": "overlap"
+    },
+    {
+      "system": "linux",
+      "list": "backup_folder",
       "path": "/mnt/ssd/upriv-unlocked/Notes",
       "issue": "overlap"
     },
@@ -63,48 +108,68 @@
       "path": "/media/usb/upriv-backups",
       "issue": "overlap"
     },
-    { "system": "macos", "list": "unlocked", "path": "/Volumes/SSD", "issue": null },
+    { "system": "macos", "list": "unlocked_folder", "path": "/Volumes/SSD", "issue": null },
     {
       "system": "macos",
-      "list": "backup",
+      "list": "backup_folder",
       "path": "/Volumes/SSD/Upriv-Unlocked",
       "issue": "overlap"
     },
-    { "system": "windows", "list": "unlocked", "path": "D:\\Backups", "issue": null },
-    { "system": "windows", "list": "unlocked", "path": "D:/Backups", "issue": null },
-    { "system": "windows", "list": "unlocked", "path": "\\\\server\\share\\Upriv", "issue": null },
-    { "system": "windows", "list": "unlocked", "path": "\\\\server", "issue": "not_absolute" },
-    { "system": "windows", "list": "unlocked", "path": "D:", "issue": "not_absolute" },
-    { "system": "windows", "list": "unlocked", "path": "/mnt/ssd", "issue": "not_absolute" },
-    { "system": "windows", "list": "backup", "path": "D:\\UPRIV-UNLOCKED\\x", "issue": "overlap" },
-    { "system": "windows", "list": "unlocked", "path": "D:\\Data\\.UPRIV", "issue": "reserved" },
+    { "system": "windows", "list": "unlocked_folder", "path": "D:\\Backups", "issue": null },
+    { "system": "windows", "list": "unlocked_folder", "path": "D:/Backups", "issue": null },
+    {
+      "system": "windows",
+      "list": "unlocked_folder",
+      "path": "\\\\server\\share\\Upriv",
+      "issue": null
+    },
+    {
+      "system": "windows",
+      "list": "unlocked_folder",
+      "path": "\\\\server",
+      "issue": "not_absolute"
+    },
+    { "system": "windows", "list": "unlocked_folder", "path": "D:", "issue": "not_absolute" },
+    { "system": "windows", "list": "unlocked_folder", "path": "/mnt/ssd", "issue": "not_absolute" },
+    {
+      "system": "windows",
+      "list": "backup_folder",
+      "path": "D:\\UPRIV-UNLOCKED\\x",
+      "issue": "overlap"
+    },
+    {
+      "system": "windows",
+      "list": "unlocked_folder",
+      "path": "D:\\Data\\.UPRIV",
+      "issue": "reserved"
+    },
     {
       "system": "android",
-      "list": "unlocked",
+      "list": "unlocked_folder",
       "path": "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
       "issue": null
     },
     {
       "system": "android",
-      "list": "backup",
+      "list": "backup_folder",
       "path": "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ABackups",
       "issue": null
     },
     {
       "system": "android",
-      "list": "unlocked",
+      "list": "unlocked_folder",
       "path": "/storage/emulated/0/Documents",
       "issue": "not_absolute"
     },
     {
       "system": "android",
-      "list": "backup",
+      "list": "backup_folder",
       "path": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv%2F.upriv",
       "issue": "reserved"
     },
     {
       "system": "android",
-      "list": "backup",
+      "list": "backup_folder",
       "path": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2Fupriv-unlocked",
       "issue": "overlap"
     },

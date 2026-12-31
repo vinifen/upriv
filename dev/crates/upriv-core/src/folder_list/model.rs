@@ -774,7 +774,7 @@ pub(crate) mod tests {
     }
 
     impl FixedChoice for Spot {
-        const LIST: ListKind = ListKind::Unlocked;
+        const LIST: ListKind = ListKind::UnlockedFolder;
         const ALL: &'static [Self] = &[Self::Usual, Self::Beside];
 
         fn optional(self) -> bool {

@@ -1,5 +1,5 @@
 //! App settings: load and save `.upriv/app_settings.toml` (`[ui]`, `[passwords]`,
-//! `[logging]`, `[devices]`, `[unlocked_folders]`, `[backups]`).
+//! `[logging]`, `[devices]`, `[unlocked_folders]`, `[backup_folders]`).
 //!
 //! This is **not** per-vault `vault_settings.toml` (see [`crate::settings::vault_settings`]).
 //! Which data folder a device uses is not in it either: that is the data

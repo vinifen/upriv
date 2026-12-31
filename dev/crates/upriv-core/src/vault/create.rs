@@ -247,7 +247,7 @@ pub(super) fn claim_new_vault_dir(
     with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let held = hold_vault(root, vault_id)?;
-        let backups = crate::paths::default_backup_path(dest);
+        let backups = crate::paths::default_backup_folder(dest);
         if crate::host_fs::symlink_metadata(&backups).is_ok() {
             return Err(UprivError::VaultAlreadyExists(dest.to_path_buf()));
         }

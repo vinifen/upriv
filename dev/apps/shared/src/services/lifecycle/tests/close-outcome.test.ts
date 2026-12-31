@@ -13,7 +13,7 @@ describe("parseCloseVaultOutcome", () => {
         backupFailed: false,
         backupFailure: null,
         backupSwitched: {
-          list: "backup",
+          list: "backup_folder",
           vault: "notes",
           to: { kind: "row", number: 1, name: "USB" },
           skipped: null,
@@ -29,7 +29,7 @@ describe("parseCloseVaultOutcome", () => {
       backupFailed: false,
       backupFailure: null,
       backupSwitched: {
-        list: "backup",
+        list: "backup_folder",
         vault: "notes",
         to: { kind: "row", number: 1, name: "USB" },
         skipped: null,

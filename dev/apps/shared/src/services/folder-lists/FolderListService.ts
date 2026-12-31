@@ -7,7 +7,7 @@ export interface SessionPick {
 }
 
 /** Which list a row of the unlocked folder or backup lists belongs to. */
-export type FolderStatusList = "unlocked" | "backup";
+export type FolderStatusList = "unlocked_folder" | "backup_folder";
 
 /**
  * The rows of the unlocked folder and backup lists as this device sees them:

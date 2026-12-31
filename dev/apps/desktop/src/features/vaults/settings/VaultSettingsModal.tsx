@@ -1197,7 +1197,7 @@ function renderGeneralSection(
           saved={lists.saved.backup.devices}
           here={lists.here}
           vaultId={lists.vaultId}
-          appBackups={lists.app.backups}
+          appBackups={lists.app.backup_folders}
           onChange={(patch) => patchDraft("backup", patch)}
         />
       );

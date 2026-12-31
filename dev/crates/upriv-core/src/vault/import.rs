@@ -485,11 +485,11 @@ impl BackupPlace {
     /// for the vault `id` at `vault`.
     fn first(root: &DataFolder, settings: &VaultSettings, id: &str, vault: &Path) -> Result<Self> {
         use super::backup::check_backup_dirs;
-        use super::backup_folder::{reach, ready_container, targets_of};
+        use super::backup_folder::{reach, ready_upriv_folder, targets_of};
         use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
         let app = crate::settings::load_app_settings_at(root.root())?
             .settings
-            .backups;
+            .backup_folders;
         let chain = targets_of(&app, &settings.backup.devices, id, vault);
         let mut first = FolderState::Refused;
         for at in 0..chain.len() {
@@ -501,7 +501,7 @@ impl BackupPlace {
             if !state.is_ok() {
                 continue;
             }
-            if target.is_default_path() {
+            if target.is_default() {
                 return Ok(Self {
                     backups: root.backups_dir(id)?,
                     staging: staging_dir(root, id)?,
@@ -509,7 +509,7 @@ impl BackupPlace {
                     folder_id: None,
                 });
             }
-            let folder_id = ready_container(&target, &chain);
+            let folder_id = ready_upriv_folder(&target, &chain);
             let backups = target.dir;
             check_backup_dirs(&backups)?;
             crate::host_fs::create_dir_all_private(&backups)?;

@@ -899,7 +899,7 @@ interface BackupSectionProps {
 }
 
 const SECTION_TITLE_KEYS: Record<BackupSectionKind, I18nKey> = {
-  default_path: "modal.backup.group.default_path",
+  default: "modal.backup.group.default",
   in_use: "modal.backup.group.in_use",
   other: "modal.backup.group.other",
 };

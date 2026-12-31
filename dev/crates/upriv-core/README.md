@@ -64,8 +64,8 @@ Order (see `paths/resolve.rs`):
 
 | Distribution | Behavior |
 |--------------|----------|
-| `installed` | Exact Default path only |
-| `portable` / `dev` with `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` | Exact Default path only |
+| `installed` | Exact Default folder only |
+| `portable` / `dev` with `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` | Exact Default folder only |
 | Env unset (daemon only) | `discover_data_folder_upward` (walk parents upward) |
 
 ### `.upriv-data-folders.toml` (app home)

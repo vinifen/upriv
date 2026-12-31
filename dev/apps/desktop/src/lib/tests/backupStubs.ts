@@ -32,7 +32,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
     sections: [
       {
         folder: "data",
-        kind: "default_path",
+        kind: "default",
         path: "/data/upriv-backups/notes",
         device: null,
         status: "ok",

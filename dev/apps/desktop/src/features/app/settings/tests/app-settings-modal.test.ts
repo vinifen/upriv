@@ -187,9 +187,9 @@ describe("AppSettingsModal", () => {
 
   it("moves the second backup path up while keeping the active path for this session", async () => {
     const id = "a".repeat(32);
-    settings.backups.devices[id] = {
+    settings.backup_folders.devices[id] = {
       system: "linux",
-      order: ["default_path", 1],
+      order: ["default", 1],
       next_number: 2,
       rows: [{ number: 1, path: "/media/usb", name: "USB" }],
     };
@@ -198,7 +198,7 @@ describe("AppSettingsModal", () => {
       const onClose = vi.fn();
       render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
       await act(async () => undefined);
-      press("modal.app_settings.section.backups");
+      press("modal.app_settings.section.backup_folders");
       await screen.findByText("USB");
       session.mockClear();
       fireEvent.keyDown(screen.getAllByRole("button", { name: "action.drag_reorder" })[1], {
@@ -206,12 +206,12 @@ describe("AppSettingsModal", () => {
       });
       expect(
         screen
-          .getByText("folder_list.choice.default_path")
+          .getByText("folder_list.choice.default")
           .closest("li")
           ?.classList.contains("border-[var(--accent)]"),
       ).toBe(true);
       const usb = screen.getByRole("button", { name: "folder_list.action.select: USB" });
-      const current = screen.getByText("folder_list.choice.default_path");
+      const current = screen.getByText("folder_list.choice.default");
       fireEvent.click(usb);
       expect(usb.closest("button")?.getAttribute("aria-pressed")).toBe("true");
       fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
@@ -223,21 +223,21 @@ describe("AppSettingsModal", () => {
       press("modal.vault_settings.save_confirm_action");
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       expect(replaceSettings).toHaveBeenCalledOnce();
-      expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
-        choice: "default_path",
+      expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
+        choice: "default",
         path: null,
-        order: [1, "default_path"],
+        order: [1, "default"],
       });
     } finally {
-      delete settings.backups.devices[id];
+      delete settings.backup_folders.devices[id];
     }
   });
 
   it("keeps the active path for this session when the row that moved is renamed too", async () => {
     const id = "a".repeat(32);
-    settings.backups.devices[id] = {
+    settings.backup_folders.devices[id] = {
       system: "linux",
-      order: ["default_path", 1],
+      order: ["default", 1],
       next_number: 2,
       rows: [{ number: 1, path: "/media/usb", name: "USB" }],
     };
@@ -246,7 +246,7 @@ describe("AppSettingsModal", () => {
       const onClose = vi.fn();
       render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
       await act(async () => undefined);
-      press("modal.app_settings.section.backups");
+      press("modal.app_settings.section.backup_folders");
       await screen.findByText("USB");
       session.mockClear();
       fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
@@ -258,21 +258,21 @@ describe("AppSettingsModal", () => {
       press("modal.vault_settings.save");
       press("modal.vault_settings.save_confirm_action");
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-      expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
-        choice: "default_path",
+      expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
+        choice: "default",
         path: null,
-        order: [1, "default_path"],
+        order: [1, "default"],
       });
     } finally {
-      delete settings.backups.devices[id];
+      delete settings.backup_folders.devices[id];
     }
   });
 
   it("uses the backup path only after confirming Save and leaves settings on disk alone", async () => {
     const id = "a".repeat(32);
-    settings.backups.devices[id] = {
+    settings.backup_folders.devices[id] = {
       system: "linux",
-      order: ["default_path", 1],
+      order: ["default", 1],
       next_number: 2,
       rows: [{ number: 1, path: "/media/usb", name: "USB" }],
     };
@@ -280,9 +280,9 @@ describe("AppSettingsModal", () => {
       const onClose = vi.fn();
       render(createElement(AppSettingsModal, { open: true, onClose, onNotice: vi.fn() }));
       await act(async () => undefined);
-      press("modal.app_settings.section.backups");
+      press("modal.app_settings.section.backup_folders");
       const row = await screen.findByText("USB");
-      const current = screen.getByText("folder_list.choice.default_path");
+      const current = screen.getByText("folder_list.choice.default");
       const accent = "border-[var(--accent)]";
       expect(current.closest("li")?.classList.contains(accent)).toBe(true);
       session.mockClear();
@@ -301,14 +301,14 @@ describe("AppSettingsModal", () => {
       expect(session).not.toHaveBeenCalled();
       press("modal.vault_settings.save_confirm_action");
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-      expect(session).toHaveBeenCalledExactlyOnceWith("backup", null, {
+      expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
         choice: 1,
         path: "/media/usb",
-        order: ["default_path", 1],
+        order: ["default", 1],
       });
       expect(replaceSettings).not.toHaveBeenCalled();
     } finally {
-      delete settings.backups.devices[id];
+      delete settings.backup_folders.devices[id];
     }
   });
 

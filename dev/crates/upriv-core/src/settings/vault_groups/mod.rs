@@ -406,7 +406,7 @@ pub fn taken_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
 /// vault ids, sorted: a folder of a vault's backups, or anything else that
 /// holds its name.
 pub fn backups_folder_ids(root: &DataFolder) -> Vec<String> {
-    let Ok(entries) = crate::host_fs::read_dir(root.backups_container()) else {
+    let Ok(entries) = crate::host_fs::read_dir(root.backups_folder()) else {
         return Vec::new();
     };
     let mut ids: Vec<String> = entries
@@ -846,10 +846,10 @@ mod tests {
     #[test]
     fn the_names_beside_the_data_folder_that_are_ids_are_taken() {
         let (_tmp, root) = root_with_vaults(&["notes"]);
-        let container = root.backups_container();
-        std::fs::create_dir_all(container.join("diary")).unwrap();
-        std::fs::create_dir_all(container.join("Not An Id")).unwrap();
-        std::fs::write(container.join("travel"), b"file").unwrap();
+        let upriv_folder = root.backups_folder();
+        std::fs::create_dir_all(upriv_folder.join("diary")).unwrap();
+        std::fs::create_dir_all(upriv_folder.join("Not An Id")).unwrap();
+        std::fs::write(upriv_folder.join("travel"), b"file").unwrap();
         assert_eq!(backups_folder_ids(&root), ["diary", "travel"]);
         let mut taken: Vec<String> = taken_vault_ids(&root).unwrap().into_iter().collect();
         taken.sort();

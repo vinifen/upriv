@@ -313,8 +313,8 @@ export function AppSettingsModal({
       hereId,
     ) ||
     listDraftBlocks(
-      listBase.backups.devices,
-      formSettings.backups.devices,
+      listBase.backup_folders.devices,
+      formSettings.backup_folders.devices,
       APP_BACKUP_LIST,
       hereId,
     );
@@ -493,12 +493,12 @@ export function AppSettingsModal({
                 onChange={(patch) => patchDraft("unlocked_folders", patch)}
               />
             ) : null}
-            {sectionId === "backups" ? (
+            {sectionId === "backup_folders" ? (
               <AppBackupsSection
-                settings={formSettings.backups}
-                saved={listBase.backups}
+                settings={formSettings.backup_folders}
+                saved={listBase.backup_folders}
                 here={here}
-                onChange={(patch) => patchDraft("backups", patch)}
+                onChange={(patch) => patchDraft("backup_folders", patch)}
               />
             ) : null}
             {sectionId === "vault_list" ? (

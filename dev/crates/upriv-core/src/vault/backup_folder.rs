@@ -38,7 +38,7 @@ struct BackupLists {
 fn backup_lists(root: &DataFolder, vault_dir: &Path) -> BackupLists {
     BackupLists {
         app: load_app_settings_at(root.root())
-            .map(|loaded| loaded.settings.backups)
+            .map(|loaded| loaded.settings.backup_folders)
             .unwrap_or_default(),
         vault: load_vault_settings(vault_dir)
             .map(|settings| settings.backup.devices)
@@ -67,30 +67,30 @@ pub(super) struct BackupTarget {
     /// The folder that holds this vault's zips.
     pub dir: PathBuf,
     /// The folder Upriv makes in a row, with its ID file.
-    container: Option<PathBuf>,
+    upriv_folder: Option<PathBuf>,
     /// The row's drive has another letter or mount point: `base`, `dir`, and
-    /// `container` are where it is now.
+    /// `upriv_folder` are where it is now.
     pub moved: bool,
 }
 
 impl BackupTarget {
     pub(super) fn of(place: BackupPlace, vault_dir: &Path, folder_id: &str) -> Self {
-        match (place.container(folder_id), place.row_folder()) {
-            (Some(container), Some(base)) => Self {
-                dir: place.dir_in(container.clone(), folder_id),
-                container: Some(container),
+        match (place.upriv_folder(folder_id), place.row_folder()) {
+            (Some(upriv_folder), Some(base)) => Self {
+                dir: place.dir_in(upriv_folder.clone(), folder_id),
+                upriv_folder: Some(upriv_folder),
                 base,
                 place,
                 moved: false,
             },
             _ => {
-                let dir = crate::paths::default_backup_path(vault_dir);
+                let dir = crate::paths::default_backup_folder(vault_dir);
                 Self {
                     // The folder that holds `.upriv`, where `upriv-backups/`
                     // is made.
                     base: dir.ancestors().nth(2).unwrap_or(&dir).to_path_buf(),
                     dir,
-                    container: None,
+                    upriv_folder: None,
                     place,
                     moved: false,
                 }
@@ -101,19 +101,19 @@ impl BackupTarget {
     /// An app row for every vault: the whole folder Upriv makes in it.
     pub(super) fn of_every_vault(row: Row) -> Self {
         let place = BackupPlace::AppRow(row);
-        let container = place.container("");
+        let upriv_folder = place.upriv_folder("");
         let base = place.row_folder().unwrap_or_default();
         Self {
-            dir: container.clone().unwrap_or_else(|| base.clone()),
-            container,
+            dir: upriv_folder.clone().unwrap_or_else(|| base.clone()),
+            upriv_folder,
             base,
             place,
             moved: false,
         }
     }
 
-    pub(super) fn is_default_path(&self) -> bool {
-        self.place == BackupPlace::DefaultPath
+    pub(super) fn is_default(&self) -> bool {
+        self.place == BackupPlace::Default
     }
 
     /// The ID of the row's folder, as the row keeps it.
@@ -121,18 +121,18 @@ impl BackupTarget {
         self.place.row()?.id.as_deref()
     }
 
-    /// This target at `container`, the folder Upriv made in the row, found
+    /// This target at `upriv_folder`, the folder Upriv made in the row, found
     /// on another drive letter or mount point.
-    fn moved_to(&self, container: PathBuf) -> Self {
-        let own = self.container.as_deref() == Some(self.dir.as_path());
+    fn moved_to(&self, upriv_folder: PathBuf) -> Self {
+        let own = self.upriv_folder.as_deref() == Some(self.dir.as_path());
         let name = self.dir.file_name().filter(|_| !own);
         // The row's folder is what holds it, or the folder itself.
-        let itself = self.container.as_deref() == Some(self.base.as_path());
-        let base = container.parent().filter(|_| !itself);
+        let itself = self.upriv_folder.as_deref() == Some(self.base.as_path());
+        let base = upriv_folder.parent().filter(|_| !itself);
         Self {
-            dir: name.map_or_else(|| container.clone(), |name| container.join(name)),
-            base: base.unwrap_or(&container).to_path_buf(),
-            container: Some(container),
+            dir: name.map_or_else(|| upriv_folder.clone(), |name| upriv_folder.join(name)),
+            base: base.unwrap_or(&upriv_folder).to_path_buf(),
+            upriv_folder: Some(upriv_folder),
             place: self.place.clone(),
             moved: true,
         }
@@ -142,17 +142,17 @@ impl BackupTarget {
     /// and the ID its row kept finds it on another drive. `chain` holds the
     /// choices whose folders it is not taken for.
     fn found_elsewhere(&self, chain: &[BackupTarget]) -> Option<Self> {
-        let (container, id) = (self.container.as_deref()?, self.id()?);
-        if crate::host_fs::is_bridge_path(container) {
+        let (upriv_folder, id) = (self.upriv_folder.as_deref()?, self.id()?);
+        if crate::host_fs::is_bridge_path(upriv_folder) {
             return None;
         }
         let taken: Vec<PathBuf> = chain
             .iter()
             .filter(|other| other.place != self.place)
-            .filter_map(|other| other.container.clone())
+            .filter_map(|other| other.upriv_folder.clone())
             .collect();
         let sought = Sought {
-            path: &crate::host_fs::path_text(container),
+            path: &crate::host_fs::path_text(upriv_folder),
             system: DeviceSystem::current(),
             id,
             file: IdFile::Backups,
@@ -241,7 +241,7 @@ pub(super) fn folder_in_use(
     let chain = targets(root, vault_id, vault_dir);
     let mut away = Vec::new();
     if let [only] = chain.as_slice() {
-        // The default path alone: nothing to choose between.
+        // The default folder alone: nothing to choose between.
         return InUse {
             target: only.clone(),
             state: FolderState::Ok,
@@ -264,7 +264,7 @@ pub(super) fn folder_in_use(
         }
         first.get_or_insert((target, state));
     }
-    let (target, state) = first.expect("the default path always has a place");
+    let (target, state) = first.expect("the default folder always has a place");
     InUse {
         target,
         state,
@@ -285,10 +285,13 @@ pub(super) fn check_target(
     stopped: &dyn Fn() -> bool,
 ) -> FolderState {
     let row = target.place.row();
-    if row.is_some_and(|row| !row.usable(this_device(), ListKind::Backup)) {
+    if row.is_some_and(|row| !row.usable(this_device(), ListKind::BackupFolder)) {
         return FolderState::Refused;
     }
-    let made_before = target.container.clone().filter(|_| target.id().is_some());
+    let made_before = target
+        .upriv_folder
+        .clone()
+        .filter(|_| target.id().is_some());
     let (base, dir) = (target.base.clone(), target.dir.clone());
     // One row takes the zips of several vaults, each of its own size.
     let kind = CheckKind::of(
@@ -303,7 +306,7 @@ pub(super) fn check_target(
         if !base.host_is_dir() {
             return FolderState::Missing;
         }
-        if made_before.is_some_and(|container| !container.host_is_dir()) {
+        if made_before.is_some_and(|upriv_folder| !upriv_folder.host_is_dir()) {
             return FolderState::UprivFolderGone;
         }
         let into = if dir.host_is_dir() { &dir } else { &base };
@@ -317,22 +320,22 @@ pub(super) fn check_target(
 }
 
 /// The folder Upriv makes in the row of `target`, made when it is not there,
-/// and its ID, for the zip about to be written. `None` for the default path,
+/// and its ID, for the zip about to be written. `None` for the default folder,
 /// and when the ID could not be read or written: it only helps to find the
 /// folder later, so nothing here holds up a backup.
-pub(super) fn ready_container(target: &BackupTarget, chain: &[BackupTarget]) -> Option<String> {
-    let container = target.container.as_deref()?;
-    if crate::host_fs::is_bridge_path(container) {
+pub(super) fn ready_upriv_folder(target: &BackupTarget, chain: &[BackupTarget]) -> Option<String> {
+    let upriv_folder = target.upriv_folder.as_deref()?;
+    if crate::host_fs::is_bridge_path(upriv_folder) {
         return None;
     }
     super::backup::check_backup_dirs(&target.dir).ok()?;
-    crate::host_fs::create_dir_all_private(container).ok()?;
+    crate::host_fs::create_dir_all_private(upriv_folder).ok()?;
     let others: Vec<(PathBuf, String)> = chain
         .iter()
         .filter(|other| other.place != target.place)
-        .filter_map(|other| Some((other.container.clone()?, other.id()?.to_string())))
+        .filter_map(|other| Some((other.upriv_folder.clone()?, other.id()?.to_string())))
         .collect();
-    claim_folder_id(container, IdFile::Backups, target.id(), &others)
+    claim_folder_id(upriv_folder, IdFile::Backups, target.id(), &others)
 }
 
 /// Point each folder this device recorded in `saved` at where it is now, when
@@ -349,18 +352,18 @@ pub(super) fn follow_moved_folders(saved: &mut VaultPersistence) -> HashMap<Stri
         if folder.device != this_device().record_key() || crate::host_fs::is_bridge_path(&dir) {
             continue;
         }
-        let container = backup::container_of(&dir);
-        if !away_or_another(container, &id) {
+        let upriv_folder = backup::upriv_folder_of(&dir);
+        if !away_or_another(upriv_folder, &id) {
             continue;
         }
         let sought = Sought {
-            path: &crate::host_fs::path_text(container),
+            path: &crate::host_fs::path_text(upriv_folder),
             system: DeviceSystem::current(),
             id: &id,
             file: IdFile::Backups,
         };
         if let Some(found) = find_moved(&sought, &[], SlowDrives::Later) {
-            let now = match dir.strip_prefix(container) {
+            let now = match dir.strip_prefix(upriv_folder) {
                 Ok(rest) if !rest.as_os_str().is_empty() => found.join(rest),
                 _ => found,
             };
@@ -371,13 +374,13 @@ pub(super) fn follow_moved_folders(saved: &mut VaultPersistence) -> HashMap<Stri
     moved
 }
 
-/// `container` is gone, or holds the ID of another folder. One that does not
+/// `upriv_folder` is gone, or holds the ID of another folder. One that does not
 /// answer, or whose ID does not read, says nothing.
-pub(super) fn away_or_another(container: &Path, id: &str) -> bool {
-    let (at, id) = (container.to_path_buf(), id.to_string());
-    let kind = CheckKind::of("backup_container", id.as_str());
+pub(super) fn away_or_another(upriv_folder: &Path, id: &str) -> bool {
+    let (at, id) = (upriv_folder.to_path_buf(), id.to_string());
+    let kind = CheckKind::of("backup_upriv_folder", id.as_str());
     within_limit(
-        container,
+        upriv_folder,
         kind,
         FOLDER_STATUS_CHECK_LIMIT,
         move || match folder_id(&at, IdFile::Backups) {
@@ -415,45 +418,45 @@ pub(super) fn remove_if_empty(dir: &Path, named: &[PathBuf]) {
     let is_folder = |path: &Path| {
         crate::host_fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().host_is_dir())
     };
-    let container = backup::container_of(dir);
+    let upriv_folder = backup::upriv_folder_of(dir);
     if is_folder(dir) {
         remove_empty_zips_dirs(dir);
-        if container != dir {
+        if upriv_folder != dir {
             let _ = crate::host_fs::remove_dir(dir);
         }
     }
-    if is_folder(container) && !named.iter().any(|named| named == container) {
-        remove_if_only_id(container, IdFile::Backups);
+    if is_folder(upriv_folder) && !named.iter().any(|named| named == upriv_folder) {
+        remove_if_only_id(upriv_folder, IdFile::Backups);
     }
 }
 
 /// Remove the folder Upriv made in each of this device's `rows` for a vault
 /// with the folder id `folder_id`, when it holds no zip and nothing of the
 /// person's: under its new id the vault leads to another one.
-pub(super) fn remove_idle_containers(rows: &DeviceGroups<VaultBackupChoice>, folder_id: &str) {
+pub(super) fn remove_idle_upriv_folders(rows: &DeviceGroups<VaultBackupChoice>, folder_id: &str) {
     for row in rows.rows_here(this_device()) {
         let place = BackupPlace::VaultRow(row.clone());
-        let Some(container) = place.container(folder_id).filter(|_| row.id.is_some()) else {
+        let Some(upriv_folder) = place.upriv_folder(folder_id).filter(|_| row.id.is_some()) else {
             continue;
         };
-        let at = container.clone();
+        let at = upriv_folder.clone();
         within_limit(
-            &container,
-            "idle_container",
+            &upriv_folder,
+            "idle_upriv_folder",
             FOLDER_STATUS_CHECK_LIMIT,
-            move || place.remove_idle_container(&at),
+            move || place.remove_idle_upriv_folder(&at),
         );
     }
 }
 
 /// The folders Upriv made, or makes, in the app's backup rows of this device.
-pub(crate) fn app_containers(root: &DataFolder) -> Vec<PathBuf> {
+pub(crate) fn app_upriv_folders(root: &DataFolder) -> Vec<PathBuf> {
     let app = load_app_settings_at(root.root())
-        .map(|loaded| loaded.settings.backups)
+        .map(|loaded| loaded.settings.backup_folders)
         .unwrap_or_default();
     let rows = app.devices.rows_here(this_device()).iter().cloned();
     // An app row's folder is the same for every vault.
-    rows.filter_map(|row| BackupPlace::AppRow(row).container(""))
+    rows.filter_map(|row| BackupPlace::AppRow(row).upriv_folder(""))
         .collect()
 }
 
@@ -567,23 +570,23 @@ mod tests {
     #[test]
     fn the_cleanup_removes_only_an_empty_folder_and_never_one_a_row_names() {
         let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join("upriv-backups");
-        let dir = container.join("notes");
+        let upriv_folder = tmp.path().join("upriv-backups");
+        let dir = upriv_folder.join("notes");
         for saved in [false, true] {
             crate::folder_list::backup_dirs::make_zips_dir(&dir, saved).unwrap();
         }
-        claim_folder_id(&container, IdFile::Backups, None, &[]).unwrap();
+        claim_folder_id(&upriv_folder, IdFile::Backups, None, &[]).unwrap();
         crate::host_fs::write(dir.join("other.txt"), b"not ours").unwrap();
         remove_if_empty(&dir, &[]);
         assert!(dir.host_exists(), "a folder that holds anything stays");
         crate::host_fs::remove_file(dir.join("other.txt")).unwrap();
 
-        remove_if_empty(&dir, std::slice::from_ref(&container));
+        remove_if_empty(&dir, std::slice::from_ref(&upriv_folder));
         assert!(!dir.host_exists());
-        assert!(container.host_exists(), "a row still leads to it");
+        assert!(upriv_folder.host_exists(), "a row still leads to it");
 
         remove_if_empty(&dir, &[]);
-        assert!(!container.host_exists());
+        assert!(!upriv_folder.host_exists());
         assert!(tmp.path().host_exists());
     }
 

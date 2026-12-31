@@ -152,7 +152,8 @@ pub fn save_app_settings_at(
         leaving
     };
     let unchanged_vaults = removals.carry();
-    let device_registry_pending = (!lists.backups.is_empty() || !lists.unlocked_folders.is_empty())
+    let device_registry_pending = (!lists.backup_folders.is_empty()
+        || !lists.unlocked_folders.is_empty())
         && !super::reconcile_devices(&data_folder);
     Ok(ListsSaved {
         device_registry_pending,
@@ -462,7 +463,7 @@ mod tests {
             return;
         };
         let mut lists = AppListChanges::default();
-        lists.backups.groups.insert(
+        lists.backup_folders.groups.insert(
             id,
             crate::folder_list::GroupChange {
                 rows: Some(vec![crate::folder_list::Row {

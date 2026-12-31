@@ -139,7 +139,7 @@ describe("hidden vaults", () => {
         passwords: settings.passwords,
         logging: settings.logging,
         unlockedFolders: settings.unlocked_folders,
-        backups: settings.backups,
+        backups: settings.backup_folders,
         lastOpenedVault: "",
       },
       t,

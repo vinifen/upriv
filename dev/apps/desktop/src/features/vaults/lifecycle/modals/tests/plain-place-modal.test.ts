@@ -165,7 +165,7 @@ describe("PlainPlaceModal", () => {
     // The folder's disk check runs once the path settles; Continue waits for it.
     expect(continueButton).toHaveProperty("disabled", true);
     await waitFor(() => expect(continueButton).toHaveProperty("disabled", false));
-    expect(status).toHaveBeenCalledWith("unlocked", "/media/files", null);
+    expect(status).toHaveBeenCalledWith("unlocked_folder", "/media/files", null);
     fireEvent.click(continueButton);
     expect(onContinue).toHaveBeenCalledWith("app_folder", "/media/files");
   });

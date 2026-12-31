@@ -5,7 +5,7 @@ import {
   dataFolderGoneRpcError,
   dataFolderOpenPath,
   dataFolderShownPath,
-  SHARED_BACKUPS_CONTAINER,
+  BACKUPS_FOLDER_NAME,
   type DeviceRegistry,
   type TooNewFile,
   type UnlockedFolderInfo,
@@ -180,7 +180,7 @@ export function useVaultInfoData({
         }
         const base = dataFolderPathOf(root, fallbackDataFolderBase);
         const store = `.upriv/vaults/${current.id}/store`;
-        const backups = `${SHARED_BACKUPS_CONTAINER}/${current.id}`;
+        const backups = `${BACKUPS_FOLDER_NAME}/${current.id}`;
         land({
           paths: {
             storePath: dataFolderShownPath(base, store),

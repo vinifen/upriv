@@ -5,7 +5,7 @@ import type { BackupDestination, VaultBackupEntry, VaultBackupSection } from "..
 
 const t: ListTranslate = (key, params) => {
   if (key === "folder_list.row.unnamed") return `Folder ${params?.number}`;
-  if (key === "folder_list.choice.default_path") return "Default path";
+  if (key === "folder_list.choice.default") return "Default folder";
   throw new Error(`unexpected ${key}`);
 };
 
@@ -15,7 +15,7 @@ function row(number: number, folder: string, name = ""): BackupDestination {
 
 const DEFAULT_PATH: BackupDestination = {
   path: "/home/ana/Upriv/upriv-backups/notes",
-  choice: { kind: "fixed", choice: "default_path" },
+  choice: { kind: "fixed", choice: "default" },
   folder: null,
 };
 
@@ -23,7 +23,7 @@ const DEFAULT_PATH: BackupDestination = {
 function section(path: string, keys: string[]): VaultBackupSection {
   return {
     folder: "data",
-    kind: "default_path",
+    kind: "default",
     path,
     device: null,
     status: "ok",
@@ -77,7 +77,7 @@ describe("backupDestinationLabels", () => {
         [row(1, "/media/~/USB"), row(2, "/mnt/nas", "Office NAS"), DEFAULT_PATH],
         t,
       ),
-    ).toEqual(["Folder 1", "Office NAS", "Default path"]);
+    ).toEqual(["Folder 1", "Office NAS", "Default folder"]);
   });
 
   it("tells folders of the same name apart by the end of the folder the person added", () => {
@@ -86,7 +86,7 @@ describe("backupDestinationLabels", () => {
         [row(1, "/media/~/USB disk/"), row(1, "E:\\Backups"), row(2, "/mnt/nas"), DEFAULT_PATH],
         t,
       ),
-    ).toEqual(["Folder 1 · USB disk", "Folder 1 · Backups", "Folder 2", "Default path"]);
+    ).toEqual(["Folder 1 · USB disk", "Folder 1 · Backups", "Folder 2", "Default folder"]);
   });
 
   it("shows a phone's folder by its name, never its address", () => {
@@ -99,10 +99,9 @@ describe("backupDestinationLabels", () => {
     ).toEqual(["Folder 1 · Copies", "Folder 1 · 1234-5678"]);
   });
 
-  it("keeps the default path's name beside a folder the person named the same", () => {
-    expect(backupDestinationLabels([row(1, "/mnt/nas", "Default path"), DEFAULT_PATH], t)).toEqual([
-      "Default path · nas",
-      "Default path",
-    ]);
+  it("keeps the default folder's name beside a folder the person named the same", () => {
+    expect(
+      backupDestinationLabels([row(1, "/mnt/nas", "Default folder"), DEFAULT_PATH], t),
+    ).toEqual(["Default folder · nas", "Default folder"]);
   });
 });

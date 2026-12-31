@@ -80,7 +80,7 @@ function parseBackupDeleting(raw: unknown): VaultBackupDeleting {
   };
 }
 
-const SECTION_KINDS = new Set<BackupSectionKind>(["default_path", "in_use", "other"]);
+const SECTION_KINDS = new Set<BackupSectionKind>(["default", "in_use", "other"]);
 
 function parseSection(raw: unknown): VaultBackupSection {
   const record = asRecord(raw, "backup section");

@@ -23,7 +23,7 @@ pub struct BackupDestination {
     pub path: PathBuf,
     /// The choice, as its list names it.
     pub choice: ChoiceName,
-    /// The folder the person added to the list. `None` for the default path.
+    /// The folder the person added to the list. `None` for the default folder.
     pub folder: Option<String>,
 }
 
@@ -37,7 +37,7 @@ pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<BackupDest
         .filter(|(target, _)| seen.insert(target.dir.clone()))
         .map(|(target, _)| BackupDestination {
             choice: target.place.choice_name(),
-            folder: (!target.is_default_path()).then(|| crate::host_fs::path_text(&target.base)),
+            folder: (!target.is_default()).then(|| crate::host_fs::path_text(&target.base)),
             path: target.dir,
         })
         .collect())
@@ -171,10 +171,10 @@ pub(super) fn begin_move<'a>(
     if !destination.starts_with(&base) {
         return Err(UprivError::BackupUnavailable(FolderState::Refused));
     }
-    let folder_id = ready_container(&target, &targets(root, id, vault));
+    let folder_id = ready_upriv_folder(&target, &targets(root, id, vault));
     if let Some(folder_id) = &folder_id {
         if let Some(row) = target.place.listed() {
-            keep_row_id(root, vault, ListKind::Backup, row, folder_id);
+            keep_row_id(root, vault, ListKind::BackupFolder, row, folder_id);
         }
     }
     let out = make_zips_dir(destination, parsed.saved)?;

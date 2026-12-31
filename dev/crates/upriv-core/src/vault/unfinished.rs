@@ -168,7 +168,7 @@ fn has_matching_creating_marker(vault_dir: &Path, token: &str) -> bool {
 }
 
 fn vault_has_backups(vault_dir: &Path) -> bool {
-    let backups = crate::paths::default_backup_path(vault_dir);
+    let backups = crate::paths::default_backup_folder(vault_dir);
     crate::host_fs::read_dir(&backups).is_ok_and(|mut entries| entries.next().is_some())
 }
 
@@ -652,7 +652,7 @@ mode = "encrypted"
         let (_tmp, root) = data_folder_with(&[]);
         let dir = cut_off_create(&root);
         let staging = super::super::carried_backups::staging_dir(&root, "notes").unwrap();
-        crate::host_fs::create_dir_all_private(root.backups_container()).unwrap();
+        crate::host_fs::create_dir_all_private(root.backups_folder()).unwrap();
         crate::host_fs::write(&staging, b"unrelated").unwrap();
         assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
         assert!(dir.host_is_dir());
@@ -1075,7 +1075,7 @@ mode = "encrypted"
     fn a_sweep_never_deletes_a_vault_with_backups_even_with_matching_marker() {
         let (_tmp, root) = data_folder_with(&[]);
         let dir = cut_off_create(&root);
-        let backups = crate::paths::default_backup_path(&dir).join("rotating");
+        let backups = crate::paths::default_backup_folder(&dir).join("rotating");
         crate::host_fs::create_dir_all(&backups).unwrap();
         crate::host_fs::write(backups.join("backup.zip"), b"zip-bytes").unwrap();
 
