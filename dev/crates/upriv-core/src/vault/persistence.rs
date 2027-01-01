@@ -8,10 +8,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::calls::{CallGuard, CallLock};
 use crate::device::{this_device, DeviceId, DeviceSystem};
 use crate::error::Result;
 use crate::folder_list::folder_file::is_folder_id;
@@ -731,13 +732,13 @@ pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
 /// Held from the read of a record to its write ([`hold_records`]), so a
 /// close's records and those of a move of the vault's backups never undo one
 /// another.
-static UPDATE_GATE: Mutex<()> = Mutex::new(());
+static UPDATE_GATE: CallLock = CallLock::new();
 
 /// Hold every record for a read and the write that follows it. No
 /// [`update_vault_persistence`] runs until the guard goes, so its holder calls
 /// none.
-pub(super) fn hold_records() -> MutexGuard<'static, ()> {
-    crate::session::lock_table(&UPDATE_GATE)
+pub(super) fn hold_records() -> CallGuard<'static> {
+    UPDATE_GATE.lock()
 }
 
 /// Read this vault's record, change it, and write it back. A vault with no

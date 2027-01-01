@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::calls::CallLock;
 use crate::error::{Result, UprivError};
 use crate::store::{Keyring, OpenedStore, StoreAnchor, VaultHeader, VaultIndex};
 
@@ -262,7 +263,7 @@ static BACKUPS_IN_USE: LazyLock<Mutex<HashMap<PathBuf, BackupsInUse>>> =
 static VAULT_DIR_GATES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes vault folder create + deep rename (slug alloc / `fs::rename`).
-static VAULT_REGISTRY_GATE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static VAULT_REGISTRY_GATE: CallLock = CallLock::new();
 /// Which whole-data-folder job is running right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DataFolderJob {
@@ -336,7 +337,7 @@ pub fn try_with_vault_dir_lock<T>(vault_dir: &Path, f: impl FnOnce() -> Result<T
 
 /// Process-wide identity lock: slug allocation + `vaults/<id>/` create/rename.
 pub fn with_vault_registry_lock<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
-    let _held = lock_table(&VAULT_REGISTRY_GATE);
+    let _held = VAULT_REGISTRY_GATE.lock();
     f()
 }
 

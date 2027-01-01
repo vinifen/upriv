@@ -128,6 +128,7 @@ function DeleteProviderWrapper({ children }: { children: ReactNode }) {
     apply: (request: DataFolderApplyRequest) => apply(request),
     search: async () => ({ found: null, switch: null, ended: [] }),
     returned: async () => ({ choice: null, waiting: false }),
+    giveUp: async () => ({ choice: null, ended: [] }),
     deleteProbe: async () => ({
       name: "Upriv",
       vaults: 0,

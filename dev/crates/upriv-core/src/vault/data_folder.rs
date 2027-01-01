@@ -34,7 +34,7 @@ use crate::folder_list::data_folder::{
     lock_data_folder_list, place_of, save_data_folder_list, DataFolderChoice, DataFolderList,
     DataFolderPlace, DataFolderSwitch, LastUsed,
 };
-use crate::folder_list::folder_file::{claim, Kept, OtherFolder};
+use crate::folder_list::folder_file::{claim, FolderFile, Kept, OtherFolder};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{
     address_folder_name, apply_changes, first_that_works, path_issue, row_folder, Choice,
@@ -585,21 +585,38 @@ pub(crate) fn data_folder_target(
 /// is left there.
 fn folder_of_saved(row: &Row) -> Result<PathBuf> {
     let landing = land_row(&row.path);
-    if !holds_one(&landing) {
+    if !holds_one(&landing)? {
         if let Some(found) = found_elsewhere(row, SlowDrives::Later) {
             return Ok(found);
         }
     }
     landing
         .map(|landing| landing.folder)
-        .map_err(|error| UprivError::DataFolderUnavailable(land_error_state(&error)))
+        .map_err(UprivError::DataFolderUnavailable)
 }
 
 /// Whether an `.upriv` is where a row landed, also one that does not read.
-fn holds_one(landing: &std::result::Result<Landing, LandError>) -> bool {
-    landing
-        .as_ref()
-        .is_ok_and(|landing| !matches!(content_of(&landing.folder), Ok(DataFolderContent::Empty)))
+fn holds_one(landing: &std::result::Result<Landing, FolderState>) -> Result<bool> {
+    match landing {
+        Ok(landing) => Ok(inspect_within(&landing.folder)? != DataFolderContent::Empty),
+        Err(_) => Ok(false),
+    }
+}
+
+/// What `folder` holds ([`inspect_data_folder_at`]), for an apply: a drive
+/// that hangs is a folder that does not answer, and holds neither the apply
+/// nor the list's lock.
+fn inspect_within(folder: &Path) -> Result<DataFolderContent> {
+    let at = folder.to_path_buf();
+    within_limit(
+        folder,
+        "data_folder_content",
+        FOLDER_SWITCH_CHECK_LIMIT,
+        move || inspect_data_folder_at(at),
+    )
+    .ok_or(UprivError::DataFolderUnavailable(
+        FolderState::NotResponding,
+    ))
 }
 
 /// What a `data_folder_apply` asks for.
@@ -849,7 +866,7 @@ fn open_place(
             let landing = landed
                 .remove(&row.number)
                 .unwrap_or_else(|| land_row(&row.path));
-            let holds_one = holds_one(&landing);
+            let holds_one = holds_one(&landing)?;
             if row.id.is_some() && !holds_one {
                 found_at = found_elsewhere(row, SlowDrives::Wait);
             }
@@ -864,9 +881,7 @@ fn open_place(
                     ));
                 }
                 (None, Ok(landing)) => open_row(&mut list, device, row, landing)?,
-                (None, Err(error)) => {
-                    return Err(UprivError::DataFolderUnavailable(land_error_state(&error)));
-                }
+                (None, Err(state)) => return Err(UprivError::DataFolderUnavailable(state)),
             }
         }
     };
@@ -931,7 +946,7 @@ fn open_landed(
     // Checked before anything is written, and before Upriv leaves the one in
     // use: an entry named `.upriv` that is not a folder is not Upriv's, a
     // marked folder is mid-delete, and one that does not read shows no vaults.
-    let prior = inspect_data_folder_at(folder);
+    let prior = inspect_within(folder)?;
     match prior {
         DataFolderContent::Unrecognized => {
             return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
@@ -946,7 +961,8 @@ fn open_landed(
     }
     let opened = open_or_initialize_data_folder(folder, Some(&request.initial_settings)).and_then(
         |opened| {
-            note_used(list, place, used, folder);
+            let file = claim_marker(list, place, folder);
+            note_used(list, place, used, file);
             save(list).map(|()| opened)
         },
     );
@@ -994,28 +1010,39 @@ fn other_markers(list: &DataFolderList, choice: Choice<DataFolderChoice>) -> Vec
         .collect()
 }
 
-/// Note in `list` that this device opened `place`, whose data folder is in
-/// `folder`: `used`, and the ID and name of that `.upriv` in a row.
-fn note_used(list: &mut DataFolderList, place: &DataFolderPlace, used: LastUsed, folder: &Path) {
-    let device = this_device();
-    list.note_used(device, used);
+/// The ID and name of the `.upriv` in `folder`, which this device opens as
+/// `place` of `list`.
+fn claim_marker(
+    list: &DataFolderList,
+    place: &DataFolderPlace,
+    folder: &Path,
+) -> Option<FolderFile> {
     let others = other_markers(list, place.choice());
     let kept = place.row().map(Kept::of).unwrap_or_default();
-    let marker = folder.join(".upriv");
-    let Some(file) = claim(&marker, ListKind::DataFolder, kept, &others) else {
-        return;
-    };
-    if let Some(row) = place
+    claim(&folder.join(".upriv"), ListKind::DataFolder, kept, &others)
+}
+
+/// Note in `list` that this device opened `place`: `used`, and `file`, what
+/// its `.upriv` holds ([`claim_marker`]), in a row.
+fn note_used(
+    list: &mut DataFolderList,
+    place: &DataFolderPlace,
+    used: LastUsed,
+    file: Option<FolderFile>,
+) {
+    let device = this_device();
+    list.note_used(device, used);
+    let row = place
         .row()
-        .and_then(|row| list.devices.row_here_mut(device, row.number))
-    {
+        .and_then(|row| list.devices.row_here_mut(device, row.number));
+    if let Some((row, file)) = row.zip(file) {
         row.id = Some(file.id);
         row.name = file.name;
     }
 }
 
 /// How each new or edited row of a save landed, by its number.
-type Landed = BTreeMap<u32, std::result::Result<Landing, LandError>>;
+type Landed = BTreeMap<u32, std::result::Result<Landing, FolderState>>;
 
 /// Land every row of this device's group in `changes` whose path is new or
 /// edited, and write the folder it lands on as its path. A row the rule
@@ -1057,16 +1084,22 @@ fn land_edited_rows(
     landed
 }
 
-/// Run the rule on a row's picked folder.
-fn land_row(path: &str) -> std::result::Result<Landing, LandError> {
+/// Run the rule on a row's picked folder, within the limit of a check that
+/// decides which folder is used.
+fn land_row(path: &str) -> std::result::Result<Landing, FolderState> {
     let path = path.trim();
     let picked = row_folder(path);
     if crate::host_fs::is_unmounted_saf_root(&picked) {
-        return Err(LandError::Io(std::io::Error::from(
-            std::io::ErrorKind::NotFound,
-        )));
+        return Err(FolderState::Missing);
     }
-    land(&picked, picked_name(path).as_deref(), LandMode::Full)
+    let (at, name) = (picked.clone(), picked_name(path));
+    within_limit(
+        &picked,
+        "data_folder_row",
+        FOLDER_SWITCH_CHECK_LIMIT,
+        move || land(&at, name.as_deref(), LandMode::Full).map_err(|e| land_error_state(&e)),
+    )
+    .unwrap_or(Err(FolderState::NotResponding))
 }
 
 /// The path a row saves for where it landed: `None` when it keeps its own,
@@ -1347,15 +1380,18 @@ pub fn enter_choice(place: &DataFolderPlace) -> Option<DataFolderSwitch> {
 /// person hears which one is open.
 fn stay_on(opened: OpenedChoice, skipped: Option<Skipped>) -> Option<DataFolderSwitch> {
     let used = LastUsed::of(&opened.place, opened.found_at.as_deref());
+    // Before the lock: no change of the list waits for the folder's drive.
+    let file = data_folder_list_in_use(&opened.home).ok().and_then(|list| {
+        let folder = folder_of(&opened, &default_data_folder().ok()?);
+        claim_marker(&list, &opened.place, &folder)
+    });
     let last = {
         let _list = lock_data_folder_list();
         // A list a newer Upriv wrote, or one the disk does not read, says
         // nothing and stays as it is.
         load_data_folder_list(&opened.home).ok().and_then(|list| {
             let mut after = list.clone();
-            let default = default_data_folder().unwrap_or_default();
-            let folder = folder_of(&opened, &default);
-            note_used(&mut after, &opened.place, used.clone(), &folder);
+            note_used(&mut after, &opened.place, used.clone(), file);
             if after != list {
                 let _ = save_data_folder_list(&opened.home, &after);
             }

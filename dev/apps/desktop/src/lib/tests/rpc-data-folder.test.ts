@@ -12,6 +12,7 @@ import {
 import {
   rpcAppSettingsSave,
   rpcDataFolderApply,
+  rpcDataFolderGiveUp,
   rpcDataFolderReturned,
   rpcVaultSettingsSave,
 } from "@/lib/rpc";
@@ -46,6 +47,13 @@ describe("the data folder calls", () => {
     invoke.desktopInvokeRaw.mockResolvedValue({ choice, waiting: true });
     await expect(rpcDataFolderReturned()).resolves.toEqual({ choice, waiting: true });
     expect(invoke.desktopInvokeRaw).toHaveBeenCalledWith("data_folder_returned");
+  });
+
+  it("reads what giving a data folder up left", async () => {
+    const choice = { kind: "fixed", choice: "default" };
+    invoke.desktopInvokeRaw.mockResolvedValue({ choice, ended: ["Notes"] });
+    await expect(rpcDataFolderGiveUp()).resolves.toEqual({ choice, ended: ["Notes"] });
+    expect(invoke.desktopInvokeRaw).toHaveBeenCalledWith("data_folder_give_up");
   });
 });
 

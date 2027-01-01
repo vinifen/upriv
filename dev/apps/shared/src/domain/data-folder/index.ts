@@ -11,6 +11,7 @@ export type {
   InitialAppSettings,
   DataFolderResolveResult,
   DataFolderResolveSource,
+  DataFolderGivenUp,
   DataFolderReturned,
   DataFolderSwitch,
 } from "./types";
@@ -63,6 +64,7 @@ export {
   parseDataFolderSize,
   parseQuarantinedFiles,
   parseDataFolderResolve,
+  parseDataFolderGivenUp,
   parseDataFolderReturned,
 } from "./parse";
 export { DATA_FOLDER_CHOICE_GATE_IDLE, dataFolderGate } from "./dataFolderIntent";

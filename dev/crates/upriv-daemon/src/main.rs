@@ -3,11 +3,16 @@
 //! Speaks newline-delimited JSON over stdin/stdout (no TCP port). The Electron
 //! main process spawns this binary with piped stdio and proxies renderer calls.
 //!
-//! **Concurrency:** Off-stdin lanes, so a long import or password change does
-//! not sit in front of a lock.
-//! - `upriv-argon2`: short unlocks (`vault_open`, `vault_create`). An open
-//!   whose vault the core of an app that went away still holds first waits
-//!   on an `upriv-open-wait` thread of its own, so it holds no lane.
+//! **Concurrency:** each call runs on its lane ([`Lane`]), and only
+//! [`Lane::Control`] runs on the stdin loop: it answers from memory, so the
+//! progress and the stop of a job get through whatever a drive does. Electron
+//! matches responses by `id`.
+//! - `upriv-light`: the data folder, settings, the vault list, groups, logs,
+//!   and the file manager's writes, one at a time, in the order they come.
+//! - `upriv-argon2`: short unlocks (`vault_open`, `vault_create`), one Argon2
+//!   at a time. An open first waits on an `upriv-open-wait` thread of its own
+//!   for the core of an app that went away to let go of its vault, so that
+//!   wait holds no lane.
 //! - `upriv-fs-io`: close and the quit (`app_shutdown`).
 //! - `upriv-keys`: the password change and its Finish, the Unlock effort change,
 //!   and the rebuild: the work that changes a closed vault's keys or header.
@@ -28,17 +33,14 @@
 //! - `upriv-read`: the file manager's reads (a file's bytes by range for the
 //!   editor, an image, a PDF, or a player; a whole file, the tree, a path, the
 //!   search). A read waits for its vault's session while it seals; four
-//!   threads, so that wait holds neither stdin nor another vault's reads. The
-//!   file manager's writes stay on stdin, in the order they come.
+//!   threads, so that wait holds no other vault's reads.
 //!
 //! A lane of several threads starts each one when a call finds the others
 //! busy, so a lane nobody uses holds none.
 //!
-//! Light RPCs stay on the stdin loop, so `job_status` and `job_stop` answer
-//! beside every job. Electron matches responses by `id`. One Argon2 at a time:
-//! single worker + core `with_unlock_lock`.
-//!
-//! **Quit:** the first `app_shutdown` runs on the close lane. A Close now
+//! **Quit:** the first `app_shutdown` runs on the close lane. With a vault
+//! open, a normal quit gets there through the light lane, so the writes sent
+//! before it land before the vaults close. A Close now
 //! hurries from stdin first, so it never waits behind a close already on that
 //! lane: as the first call (the quit dialog's Close now), or as a second one
 //! sent while a normal quit runs, which then answers at once. Electron ends
@@ -60,13 +62,11 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
-use upriv_rpc::RpcErrorBody;
-use wire::{
-    handle_request, heavy_lane, is_heavy_method, waits_before_lane, HeavyLane, WireIn, WireOut,
-    SHUTDOWN_METHOD,
-};
+use upriv_rpc::{lane_of, Lane, RpcErrorBody, SHUTDOWN_METHOD};
+use wire::{handle_request, WireIn, WireOut};
 use worker_pool::WorkerPool;
 
 struct WireLine(String);
@@ -87,7 +87,7 @@ impl Drop for WireLine {
 const MAX_REQUEST_LINE_BYTES: usize =
     (upriv_core::VAULT_FS_TEXT_MAX_BYTES as usize).div_ceil(3) * 4 + (1 << 20);
 
-enum HeavyJob {
+enum LaneJob {
     Request {
         id: u64,
         method: String,
@@ -157,6 +157,10 @@ fn run_request_caught(id: u64, method: String, params: serde_json::Value) -> Wir
     )
 }
 
+/// How long the exit waits for the calls of the light lane. One stuck on a
+/// dead drive must not hold the core open.
+const LIGHT_LANE_GRACE: Duration = Duration::from_secs(5);
+
 /// The most threads of the folder lane: enough for the rows of a list to check
 /// side by side while a stuck drive holds one.
 const FOLDER_LANE_SLOTS: usize = 4;
@@ -173,8 +177,8 @@ const IMPORT_LANE_SLOTS: usize = 2 * 64 + 8;
 
 /// Run one call and send its answer. `false` ends the thread that ran it: at
 /// the quit, or once the app is gone.
-fn answer(job: HeavyJob, stdout: &Mutex<io::Stdout>) -> bool {
-    let HeavyJob::Request { id, method, params } = job else {
+fn answer(job: LaneJob, stdout: &Mutex<io::Stdout>) -> bool {
+    let LaneJob::Request { id, method, params } = job else {
         return false;
     };
     let response = run_request_caught(id, method, params);
@@ -187,14 +191,15 @@ fn answer(job: HeavyJob, stdout: &Mutex<io::Stdout>) -> bool {
     sent.is_ok()
 }
 
+/// A lane of one thread. `run` answers as [`answer`] does.
 fn spawn_named_worker(
     thread_name: &'static str,
-    stdout: Arc<Mutex<io::Stdout>>,
-) -> (Sender<HeavyJob>, JoinHandle<()>) {
-    let (tx, rx) = mpsc::channel::<HeavyJob>();
+    run: impl Fn(LaneJob) -> bool + Send + 'static,
+) -> (Sender<LaneJob>, JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel::<LaneJob>();
     let handle = thread::Builder::new()
         .name(thread_name.into())
-        .spawn(move || while rx.recv().is_ok_and(|job| answer(job, &stdout)) {})
+        .spawn(move || while rx.recv().is_ok_and(&run) {})
         .unwrap_or_else(|_| panic!("spawn {thread_name} worker"));
     (tx, handle)
 }
@@ -226,19 +231,28 @@ fn run() -> io::Result<()> {
     clipboard::install();
 
     let stdout = Arc::new(Mutex::new(io::stdout()));
-    let (argon2_tx, argon2_join) = spawn_named_worker("upriv-argon2", Arc::clone(&stdout));
-    let (lifecycle_tx, lifecycle_join) = spawn_named_worker("upriv-fs-io", Arc::clone(&stdout));
-    let (keys_tx, keys_join) = spawn_named_worker("upriv-keys", Arc::clone(&stdout));
-    let (delete_tx, delete_join) = spawn_named_worker("upriv-delete", Arc::clone(&stdout));
-    let (blobs_update_tx, blobs_update_join) =
-        spawn_named_worker("upriv-blobs-update", Arc::clone(&stdout));
-    let (pack_tx, pack_join) = spawn_named_worker("upriv-pack", Arc::clone(&stdout));
-    let (data_folder_tx, data_folder_join) =
-        spawn_named_worker("upriv-data-folder", Arc::clone(&stdout));
-    let pool = |thread_name, most| {
+    let answers = || {
         let stdout = Arc::clone(&stdout);
-        WorkerPool::new(thread_name, most, move |job| answer(job, &stdout))
+        move |job| answer(job, &stdout)
     };
+    let (argon2_tx, argon2_join) = spawn_named_worker("upriv-argon2", answers());
+    let (lifecycle_tx, lifecycle_join) = spawn_named_worker("upriv-fs-io", answers());
+    let (keys_tx, keys_join) = spawn_named_worker("upriv-keys", answers());
+    let (delete_tx, delete_join) = spawn_named_worker("upriv-delete", answers());
+    let (blobs_update_tx, blobs_update_join) = spawn_named_worker("upriv-blobs-update", answers());
+    let (pack_tx, pack_join) = spawn_named_worker("upriv-pack", answers());
+    let (data_folder_tx, data_folder_join) = spawn_named_worker("upriv-data-folder", answers());
+    let (light_tx, light_join) = spawn_named_worker("upriv-light", {
+        let (answer, lifecycle_tx) = (answers(), lifecycle_tx.clone());
+        move |job| match &job {
+            // A quit that came this way goes on to the close lane.
+            LaneJob::Request { method, .. } if method == SHUTDOWN_METHOD => {
+                lifecycle_tx.send(job).is_ok()
+            }
+            _ => answer(job),
+        }
+    });
+    let pool = |thread_name, most| WorkerPool::new(thread_name, most, answers());
     let mut folder_lane = pool("upriv-folder", FOLDER_LANE_SLOTS);
     let mut read_lane = pool("upriv-read", READ_LANE_SLOTS);
     let mut import_lane = pool("upriv-import", IMPORT_LANE_SLOTS);
@@ -307,6 +321,7 @@ fn run() -> io::Result<()> {
         drop(line);
         match inbound {
             WireIn::Request { id, method, params } => {
+                let mut lane = lane_of(&method);
                 if method == SHUTDOWN_METHOD {
                     if shutting_down {
                         // Close now while the quit runs: hurry it, answer now.
@@ -328,9 +343,11 @@ fn run() -> io::Result<()> {
                     // already running, which would not hurry until then.
                     if upriv_rpc::shutdown_is_now(&params) {
                         upriv_rpc::hurry_shutdown();
+                    } else if upriv_core::vault_activity_blocks_root_switch() {
+                        lane = Lane::Light;
                     }
                 }
-                if waits_before_lane(&method, &params) {
+                if method == "vault_open" {
                     let tx = argon2_tx.clone();
                     let out = Arc::clone(&stdout);
                     let waiting =
@@ -338,7 +355,7 @@ fn run() -> io::Result<()> {
                             .name("upriv-open-wait".into())
                             .spawn(move || {
                                 upriv_rpc::vault_open_wait(&params);
-                                if tx.send(HeavyJob::Request { id, method, params }).is_err() {
+                                if tx.send(LaneJob::Request { id, method, params }).is_err() {
                                     let _ = write_out(&out, &internal_error_response(id));
                                 }
                             });
@@ -348,33 +365,39 @@ fn run() -> io::Result<()> {
                     }
                     continue;
                 }
-                if is_heavy_method(&method) {
-                    let lane = heavy_lane(&method).expect("heavy method has a lane");
-                    let job = HeavyJob::Request { id, method, params };
-                    let taken = match lane {
-                        HeavyLane::Argon2 => argon2_tx.send(job).is_ok(),
-                        HeavyLane::Lifecycle => lifecycle_tx.send(job).is_ok(),
-                        HeavyLane::Keys => keys_tx.send(job).is_ok(),
-                        HeavyLane::Delete => delete_tx.send(job).is_ok(),
-                        HeavyLane::BlobsUpdate => blobs_update_tx.send(job).is_ok(),
-                        HeavyLane::Pack => pack_tx.send(job).is_ok(),
-                        HeavyLane::Import => import_lane.send(job),
-                        HeavyLane::DataFolder => data_folder_tx.send(job).is_ok(),
-                        HeavyLane::Folder => folder_lane.send(job),
-                        HeavyLane::Read => read_lane.send(job),
-                    };
-                    if !taken && write_out(&stdout, &internal_error_response(id)).is_err() {
-                        break;
+                let job = LaneJob::Request { id, method, params };
+                let taken = match lane {
+                    Lane::Control => {
+                        if !answer(job, &stdout) {
+                            break;
+                        }
+                        continue;
                     }
-                    continue;
-                }
-
-                let response = run_request_caught(id, method, params);
-                if write_out(&stdout, &response).is_err() {
+                    Lane::Light => light_tx.send(job).is_ok(),
+                    Lane::Argon2 => argon2_tx.send(job).is_ok(),
+                    Lane::Lifecycle => lifecycle_tx.send(job).is_ok(),
+                    Lane::Keys => keys_tx.send(job).is_ok(),
+                    Lane::Delete => delete_tx.send(job).is_ok(),
+                    Lane::BlobsUpdate => blobs_update_tx.send(job).is_ok(),
+                    Lane::Pack => pack_tx.send(job).is_ok(),
+                    Lane::Import => import_lane.send(job),
+                    Lane::DataFolder => data_folder_tx.send(job).is_ok(),
+                    Lane::Folder => folder_lane.send(job),
+                    Lane::Read => read_lane.send(job),
+                };
+                if !taken && write_out(&stdout, &internal_error_response(id)).is_err() {
                     break;
                 }
             }
         }
+    }
+
+    // The light calls already sent end first, and a quit among them reaches
+    // the close lane.
+    let _ = light_tx.send(LaneJob::Shutdown);
+    let deadline = Instant::now() + LIGHT_LANE_GRACE;
+    while !light_join.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
     }
 
     // The app left without `app_shutdown`: a crash, a kill, or a quit that did
@@ -391,12 +414,12 @@ fn run() -> io::Result<()> {
     }
 
     // Finish in-flight work before flushing logs / exiting.
-    let _ = argon2_tx.send(HeavyJob::Shutdown);
+    let _ = argon2_tx.send(LaneJob::Shutdown);
     drop(argon2_tx);
     if let Err(error) = argon2_join.join() {
         log_stderr(format_args!("argon2 worker join panicked: {error:?}"));
     }
-    let _ = lifecycle_tx.send(HeavyJob::Shutdown);
+    let _ = lifecycle_tx.send(LaneJob::Shutdown);
     drop(lifecycle_tx);
     if let Err(error) = lifecycle_join.join() {
         log_stderr(format_args!("fs-io worker join panicked: {error:?}"));
@@ -406,18 +429,18 @@ fn run() -> io::Result<()> {
         ("delete", delete_tx, delete_join),
         ("blobs-update", blobs_update_tx, blobs_update_join),
     ] {
-        let _ = tx.send(HeavyJob::Shutdown);
+        let _ = tx.send(LaneJob::Shutdown);
         drop(tx);
         if let Err(error) = join.join() {
             log_stderr(format_args!("{name} worker join panicked: {error:?}"));
         }
     }
-    let _ = pack_tx.send(HeavyJob::Shutdown);
+    let _ = pack_tx.send(LaneJob::Shutdown);
     drop(pack_tx);
     if let Err(error) = pack_join.join() {
         log_stderr(format_args!("pack worker join panicked: {error:?}"));
     }
-    let _ = data_folder_tx.send(HeavyJob::Shutdown);
+    let _ = data_folder_tx.send(LaneJob::Shutdown);
     drop(data_folder_tx);
     if let Err(error) = data_folder_join.join() {
         log_stderr(format_args!("data-folder worker join panicked: {error:?}"));
@@ -434,7 +457,7 @@ fn run() -> io::Result<()> {
     // Let healthy in-flight folder probes finish unlinking their temporary
     // `.upriv-check-*` files before exit, while capping the wait so a dead
     // drive never holds shutdown open.
-    upriv_core::folder_probe::wait_for_active_probes(std::time::Duration::from_secs(1));
+    upriv_core::folder_probe::wait_for_active_probes(Duration::from_secs(1));
     // A plain-text wipe still running ends before the core exits: one a job
     // the quit stopped began after `app_shutdown` answered, and after Close
     // now any other. Electron stops the core once its grace runs out, and the

@@ -55,6 +55,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use crate::calls::CallLock;
 use crate::error::{Result, UprivError};
 use crate::folder_list::BACKUPS_FOLDER_NAME;
 use crate::renames::{flush_moved_file, Patience, Renames};
@@ -596,7 +597,7 @@ fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], create_parents: bool) -> 
 
 // Quarantine and cleanup compare bytes under the same lock as the final rename.
 // Never hold it during serialization, staging, logging or directory sync.
-static FILE_COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static FILE_COMMIT: CallLock = CallLock::new();
 
 fn check_original(path: &Path, original: &[u8]) -> std::io::Result<()> {
     let meta = crate::host_fs::symlink_metadata(path)?;
@@ -610,7 +611,7 @@ fn check_original(path: &Path, original: &[u8]) -> std::io::Result<()> {
 }
 
 pub(crate) fn remove_corrected(path: &Path, original: &[u8]) -> Result<()> {
-    let _guard = crate::session::lock_table(&FILE_COMMIT);
+    let _guard = FILE_COMMIT.lock();
     check_original(path, original)?;
     Ok(crate::host_fs::remove_file(path)?)
 }
@@ -625,7 +626,7 @@ pub(crate) fn write_if_unchanged(path: &Path, original: Option<&[u8]>, text: &st
         let _ = crate::host_fs::remove_file(&left);
     }
     write_bytes_atomic_placing(path, text.as_bytes(), false, |tmp, path| {
-        let _guard = crate::session::lock_table(&FILE_COMMIT);
+        let _guard = FILE_COMMIT.lock();
         if let Some(bytes) = original {
             check_original(path, bytes)?;
             replace_through(tmp, path)
@@ -648,7 +649,7 @@ fn write_bytes_atomic_staged(
         let _ = crate::host_fs::remove_file(&left);
     }
     write_bytes_atomic_placing(path, bytes, create_parents, |tmp, path| {
-        let _guard = crate::session::lock_table(&FILE_COMMIT);
+        let _guard = FILE_COMMIT.lock();
         replace_through(tmp, path)
     })
 }
@@ -1181,7 +1182,7 @@ fn rename_to_corrupt(
         };
         let target = parent.join(&name);
         let moved = patience.wait(|| {
-            let _guard = crate::session::lock_table(&FILE_COMMIT);
+            let _guard = FILE_COMMIT.lock();
             match stays()? {
                 None => rename_through(path, &target).map(|()| None),
                 reason => Ok(reason),

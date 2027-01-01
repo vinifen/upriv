@@ -109,6 +109,14 @@ export interface DataFolderReturned {
   waiting: boolean;
 }
 
+/** What `data_folder_give_up` left. */
+export interface DataFolderGivenUp {
+  /** The choice that was opening; `null` for the data folder the environment sets. */
+  choice: ChoiceName | null;
+  /** The vaults that ended with it. */
+  ended: string[];
+}
+
 /** What `data_folder_search` found. */
 export interface DataFolderSearchResult {
   /** The first of the list that answers: the next resolve opens it. `null` when none does. */

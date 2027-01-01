@@ -51,7 +51,7 @@ interface CoverProps extends OpeningCoverProps {
   onLogoTop: (top: number) => void;
 }
 
-function Cover({ phase, line, stuck, retry, logoTop, onLogoTop }: CoverProps) {
+function Cover({ phase, line, stuck, retry, giveUp, logoTop, onLogoTop }: CoverProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const coverRef = useRef<View>(null);
@@ -118,6 +118,13 @@ function Cover({ phase, line, stuck, retry, logoTop, onLogoTop }: CoverProps) {
               <>
                 <ActivityIndicator size="large" color={colors.accent} />
                 <Text style={[typography.bodyMuted, styles.text]}>{line}</Text>
+                {giveUp !== null ? (
+                  <Button
+                    label={t("loading.give_up_opening")}
+                    variant="secondary"
+                    onPress={giveUp}
+                  />
+                ) : null}
               </>
             ) : null}
           </View>

@@ -14,43 +14,35 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use super::options::LoggerOptions;
 use super::store::{self, LogFileInfo};
 use super::writer::Logger;
+use crate::calls::keep;
 use crate::error::Result as CoreResult;
 use crate::paths::chosen_data_folder;
 use crate::paths::{data_folder_lost, DataFolder};
+use crate::session::lock_table;
 use crate::settings::{load_app_settings, LoggingSettings};
 
-static SESSION: OnceLock<Mutex<SessionState>> = OnceLock::new();
+static SESSION: Mutex<Option<Arc<Logger>>> = Mutex::new(None);
 static APP_STARTED_EMITTED: AtomicBool = AtomicBool::new(false);
 static DATA_FOLDER_READY_EMITTED: AtomicBool = AtomicBool::new(false);
 
-struct SessionState {
-    logger: Option<Arc<Logger>>,
-    logs_dir: Option<PathBuf>,
-}
-
-fn session() -> &'static Mutex<SessionState> {
-    SESSION.get_or_init(|| {
-        Mutex::new(SessionState {
-            logger: None,
-            logs_dir: None,
-        })
-    })
-}
-
 /// Drop the process logger without writing further lines (no `app_stopped`).
+/// It goes once the lock is free: a log on a drive that hangs holds no line of
+/// another data folder.
 pub fn clear_logging_session() {
-    let mut guard = session()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(logger) = guard.logger.take() {
-        logger.flush();
-    }
-    guard.logs_dir = None;
+    let logger = keep(|| lock_table(&SESSION).take());
+    drop(logger);
+}
+
+/// The person gave the data folder up: none was ready, and its logger goes to
+/// the caller. Part of [`crate::calls::give_up_calls`].
+pub(crate) fn give_up_logging() -> Option<Arc<Logger>> {
+    DATA_FOLDER_READY_EMITTED.store(false, Ordering::Relaxed);
+    lock_table(&SESSION).take()
 }
 
 /// Ensure a logger is open for the current data folder (idempotent unless options/dir changed).
@@ -93,27 +85,22 @@ pub fn install_logging_at(
     settings: &LoggingSettings,
 ) -> io::Result<Option<Arc<Logger>>> {
     let desired = LoggerOptions::from_settings(settings, logs_dir);
-    let mut guard = session()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-
-    let (replacing, path_changed) = if let Some(existing) = guard.logger.as_ref() {
-        if existing.options() == &desired {
-            return Ok(Some(existing.clone()));
+    let (logger, replaced) = keep(|| -> io::Result<_> {
+        let mut session = lock_table(&SESSION);
+        if let Some(existing) = session
+            .as_ref()
+            .filter(|existing| existing.options() == &desired)
+        {
+            return Ok((existing.clone(), None));
         }
-        let path_changed = existing.options().logs_dir != desired.logs_dir;
-        existing.flush();
-        guard.logger = None;
-        (true, path_changed)
-    } else {
-        (false, false)
-    };
-
-    let logger = Arc::new(Logger::open(desired)?);
-    guard.logs_dir = Some(logs_dir.to_path_buf());
+        let logger = Arc::new(Logger::open(desired)?);
+        let replaced = session.replace(logger.clone());
+        Ok((logger, replaced))
+    })?;
 
     // Settings-only change on the same root — not a data-folder switch.
-    if replacing && !path_changed && logger.options().enabled {
+    let same_root = replaced.is_some_and(|old| old.options().logs_dir == logger.options().logs_dir);
+    if same_root && logger.options().enabled {
         logger.info(
             "logging_reconfigure",
             &[
@@ -122,18 +109,12 @@ pub fn install_logging_at(
             ],
         );
     }
-
-    guard.logger = Some(logger.clone());
     Ok(Some(logger))
 }
 
 /// Active process logger, if installed.
 pub fn session_logger() -> Option<Arc<Logger>> {
-    session()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .logger
-        .clone()
+    lock_table(&SESSION).clone()
 }
 
 /// Strict logs dir for list/get/delete.
@@ -143,14 +124,7 @@ pub fn session_logger() -> Option<Arc<Logger>> {
 /// - Mid-session missing, or a `.upriv` that is no folder → typed `Err` (fail loud)
 fn require_session_logs_dir() -> CoreResult<Option<PathBuf>> {
     match chosen_data_folder() {
-        Ok(Some(root)) => {
-            let dir = root.logs_dir();
-            let mut guard = session()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.logs_dir = Some(dir.clone());
-            Ok(Some(dir))
-        }
+        Ok(Some(root)) => Ok(Some(root.logs_dir())),
         Ok(None) => {
             clear_logging_session();
             if DATA_FOLDER_READY_EMITTED.load(Ordering::Relaxed) {
@@ -202,13 +176,14 @@ fn log_with_device(event: &str, fields: &[(&str, &str)]) {
 
 /// Emit `app_started` once per process (after a data folder is available).
 pub fn log_app_started(source: &str) {
-    if APP_STARTED_EMITTED.swap(true, Ordering::Relaxed) {
+    if APP_STARTED_EMITTED.load(Ordering::Relaxed) {
         return;
     }
     log_with_device(
         "app_started",
         &[("version", crate::app_version()), ("source", source)],
     );
+    keep(|| APP_STARTED_EMITTED.store(true, Ordering::Relaxed));
 }
 
 /// Emit `data_folder_ready` once per process — `.upriv` data root is usable.
@@ -216,7 +191,7 @@ pub fn log_app_started(source: &str) {
 /// Call [`reset_data_folder_ready`] before this when switching to another root
 /// so the new folder also gets a ready line.
 pub fn log_data_folder_ready(source: &str) {
-    if DATA_FOLDER_READY_EMITTED.swap(true, Ordering::Relaxed) {
+    if keep(|| DATA_FOLDER_READY_EMITTED.swap(true, Ordering::Relaxed)) {
         return;
     }
     log_with_device("data_folder_ready", &[("source", source)]);
@@ -224,7 +199,7 @@ pub fn log_data_folder_ready(source: &str) {
 
 /// Allow a subsequent [`log_data_folder_ready`] after a data-folder switch.
 pub fn reset_data_folder_ready() {
-    DATA_FOLDER_READY_EMITTED.store(false, Ordering::Relaxed);
+    keep(|| DATA_FOLDER_READY_EMITTED.store(false, Ordering::Relaxed));
 }
 
 /// True after this process has emitted `data_folder_ready` (a usable `.upriv` existed).

@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::calls::CallLock;
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::folder_file::folder_id;
@@ -702,8 +703,8 @@ pub(crate) fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Res
 /// One read-modify-write of `state.json` at a time in this process. The file
 /// is replaced whole, so a writer that panicked left it whole too.
 fn with_state_lock<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
-    static STATE_IO: Mutex<()> = Mutex::new(());
-    let _guard = crate::session::lock_table(&STATE_IO);
+    static STATE_IO: CallLock = CallLock::new();
+    let _guard = STATE_IO.lock();
     f()
 }
 
@@ -1177,7 +1178,7 @@ pub(crate) fn vault_is_live(root: &DataFolder, id: &str) -> bool {
 /// True while another process holds the lock of the vault `id`: with one
 /// Upriv running, the core of an app that went away, still closing that
 /// vault. An id with no lock path has no holder.
-pub fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
+pub(crate) fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
     root.runtime_lock_path(id)
         .is_ok_and(|lock_path| crate::lockfile::lock_held_elsewhere(&lock_path))
 }

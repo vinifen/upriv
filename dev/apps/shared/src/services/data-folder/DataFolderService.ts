@@ -10,6 +10,7 @@ import type {
   DataFolderDeleteProbe,
   DataFolderDeleteRequest,
   DataFolderListView,
+  DataFolderGivenUp,
   DataFolderReturned,
   DataFolderSearchResult,
   InitialAppSettings,
@@ -86,6 +87,13 @@ export interface DataFolderService {
    * Upriv opened, is back. Each is told once.
    */
   returned(): Promise<DataFolderReturned>;
+
+  /**
+   * Give up the opening under way, whose drive does not answer: what waits
+   * for that data folder fails, and its late answers change nothing. The list
+   * and another data folder open at once.
+   */
+  giveUp(): Promise<DataFolderGivenUp>;
 
   /** Where Add folder's picker starts on desktop (`~/Documents/Upriv`). */
   suggestedPath(): Promise<string>;

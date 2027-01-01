@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DATA_FOLDER_LIST,
+  OPENING_GIVE_UP_AFTER_MS,
   choiceOfName,
   dataFolderNewsToast,
   delayMs,
   type Choice,
   type ChoiceName,
   type DataFolderChoice,
+  type DataFolderGivenUp,
   type DataFolderNews,
   type DataFolderOpening,
   type DataFolderResolveResult,
@@ -17,6 +19,7 @@ import {
 import type { I18nKey } from "../i18n";
 import type { DataFolderService } from "../services";
 import type { DataFolderListing } from "./DataFolderListing";
+import { scheduleTimeout } from "./schedule";
 import { useDataFolderNotices, type DataFolderNoticeView } from "./DataFolderNotice";
 import { useOpeningCover, type OpeningCoverPhase } from "./useOpeningCover";
 import { useOperationLimit } from "./useOperationLimit";
@@ -38,6 +41,25 @@ export interface DataFolderSetup {
 
 /** An opening that passed its limit. */
 const TIMED_OUT = Symbol("timed out");
+/** An opening the person gave up. */
+const GIVEN_UP = Symbol("given up");
+
+/** The opening did not answer: nobody waits for it any longer. */
+const isLeft = (error: unknown) => error === TIMED_OUT || error === GIVEN_UP;
+
+/** True once `active` lasted `ms`. */
+function useLasted(active: boolean, ms: number): boolean {
+  const [lasted, setLasted] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const cancel = scheduleTimeout(() => setLasted(true), ms);
+    return () => {
+      cancel();
+      setLasted(false);
+    };
+  }, [active, ms]);
+  return lasted;
+}
 
 export interface UseDataFolderGateOptions {
   service: DataFolderService;
@@ -73,6 +95,11 @@ export interface DataFolderGateView {
     /** Why nothing opens, with Retry. */
     stuck: string | null;
     retry: () => void;
+    /**
+     * Leave the opening for the data folder list, offered once it ran for
+     * `OPENING_GIVE_UP_AFTER_MS`: its drive may hang with no error.
+     */
+    giveUp: (() => void) | null;
   };
   /** The app under the Gate takes no touch and no key. */
   blocked: boolean;
@@ -99,6 +126,9 @@ export interface DataFolderGateView {
  * the list shows. Only a choice that did not answer as a data folder has its
  * screen search for another: for one that answered and did not open, a search
  * would find the same one.
+ *
+ * One that never answers goes on until the person leaves it for the list, or
+ * its time runs out. Core then stops waiting for it too.
  */
 export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolderGateView {
   const { service, opening, locale, coreReady = true, sinceLaunch, t } = options;
@@ -127,7 +157,7 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
   /** The last data folder that opened whole: where a failed switch goes back to. */
   const last = useRef<Choice<DataFolderChoice> | null>(null);
   /** Ends the wait under way with an error. */
-  const giveUp = useRef<((reason: unknown) => void) | null>(null);
+  const endWait = useRef<((reason: unknown) => void) | null>(null);
 
   // Of an older opening, neither counts: a new one is under the cover from its first render.
   const stage = settled?.epoch === epoch ? settled.stage : null;
@@ -149,18 +179,20 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
     const stuck = (error: unknown) =>
       settle({
         kind: "stuck",
-        message:
-          error === TIMED_OUT
-            ? latest.current.t("loading.timed_out")
-            : latest.current.errorText(error, "error.service_unavailable"),
+        message: isLeft(error)
+          ? latest.current.t("loading.timed_out")
+          : latest.current.errorText(error, "error.service_unavailable"),
       });
-    /** What `work` answers, unless the wait is given up first. */
+    /** What `work` answers, unless the wait is ended first. */
     const answerOf = <T>(work: Promise<T>) =>
       new Promise<T>((resolve, reject) => {
-        giveUp.current = reject;
+        endWait.current = reject;
         work.then(resolve, reject);
       });
     const endedWith = (names: readonly string[]) => [...new Set([...(news.ended ?? []), ...names])];
+    /** Nobody waits for the data folder any longer, in core either. */
+    const leave = (): Promise<DataFolderGivenUp> =>
+      service.giveUp().catch(() => ({ choice: null, ended: [] }));
 
     /** `failed` did not open: back to the one before, or the list on `screen`. */
     const goBack = async (
@@ -187,12 +219,26 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
             unchangedNames: news.unchangedNames,
           });
           return;
-        } catch {
+        } catch (error) {
           // It does not open either.
+          const left = isLeft(error) ? await leave() : null;
           if (!live) return;
+          setUp(screen, [...ended, ...(left?.ended ?? [])]);
+          return;
         }
       }
       setUp(screen, ended);
+    };
+
+    /** The opening ended in `error`. `opened` is the choice that answered as a data folder. */
+    const fail = async (error: unknown, opened: ChoiceName | null) => {
+      const left = isLeft(error) ? await leave() : null;
+      if (!live) return;
+      const choice = left?.choice ?? opened;
+      const ended = left?.ended ?? [];
+      if (!choice) stuck(error);
+      else if (error === GIVEN_UP) setUp({ kind: "open_failed", choice }, ended);
+      else await goBack(choice, { kind: "open_failed", choice }, ended);
     };
 
     void (async () => {
@@ -205,7 +251,7 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
           service.resolve({ initialSettings: { locale: latest.current.locale } }),
         );
       } catch (error) {
-        if (live) stuck(error);
+        await fail(error, null);
         return;
       }
       if (!live) return;
@@ -229,9 +275,7 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
           ),
         );
       } catch (error) {
-        if (!live) return;
-        if (choice) await goBack(choice, { kind: "open_failed", choice }, []);
-        else stuck(error);
+        await fail(error, choice);
         return;
       }
       if (!live) return;
@@ -246,8 +290,9 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
 
   const { timedOut } = useOperationLimit(stage === null, leg);
   useEffect(() => {
-    if (timedOut) giveUp.current?.(TIMED_OUT);
+    if (timedOut) endWait.current?.(TIMED_OUT);
   }, [timedOut]);
+  const slow = useLasted(coreReady && stage === null, OPENING_GIVE_UP_AFTER_MS);
 
   const told = useRef<DataFolderOpening | null>(null);
   useEffect(() => {
@@ -272,6 +317,7 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
         setSettled(null);
         setAttempt((current) => current + 1);
       },
+      giveUp: slow ? () => endWait.current?.(GIVEN_UP) : null,
     },
     blocked: up || stage?.kind !== "open",
     setup: stage?.kind === "setup" && !up ? stage : null,

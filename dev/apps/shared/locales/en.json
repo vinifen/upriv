@@ -1174,6 +1174,7 @@
   "modal.data_folder_setup.pick_folder_title": "Choose a data folder",
   "modal.data_folder_setup.busy": "Working on your Upriv data folder…",
   "loading.opening_data_folder": "Opening the data folder…",
+  "loading.give_up_opening": "Choose another data folder",
   "loading.elapsed": "Running for {time}",
   "loading.timed_out": "This is taking too long. You can retry.",
   "modal.data_folder_setup.env_override": "An environment or launch override is active. Upriv uses {path} instead of its list of data folders. Clear the override to follow the list again.",

@@ -45,7 +45,7 @@ use crate::paths::fs_env::{
     cleanup_stale_write_probes, dir_is_writable, env_appimage_dir, env_default_data_folder_anchor,
     is_inside_macos_app_bundle, same_dir,
 };
-use crate::paths::opened::opened_choice;
+use crate::paths::opened::{is_given_up, opened_choice, set_found, set_trying};
 use crate::paths::{
     content_of, inspect_data_folder_at, is_data_folder_marker, DataFolder, DataFolderContent,
     LandMode,
@@ -302,6 +302,7 @@ pub fn resolve_data_folder(options: ResolveDataFolderOptions) -> Result<ResolveD
         };
     }
     crate::settings::write_missing_app_settings(root.root(), options.initial_settings.as_ref())?;
+    set_found();
     Ok(resolved)
 }
 
@@ -325,6 +326,7 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
         || first_place(&list, device),
         |opened| opened.place.in_list(&list, device),
     );
+    set_trying(&place);
     match place {
         DataFolderPlace::Default => {
             let (anchor, landed) = match options.binary_dir.as_deref() {
@@ -384,8 +386,7 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
             }
             let folder = found_at.unwrap_or_else(|| data_folder_of_row(row));
             if crate::host_fs::is_unmounted_saf_root(&folder) {
-                // The platform could not mount the row's tree: its drive is
-                // away or its grant is gone.
+                // The platform serves no tree for the row.
                 return Ok(ResolveDataFolder::ChoiceFailed {
                     place: DataFolderPlace::Row(placed),
                     reason: FolderState::Missing,
@@ -427,11 +428,15 @@ pub(crate) fn data_folder_of_row(row: &Row) -> PathBuf {
 }
 
 /// The data folder this device uses now: `None` when its choice holds no
-/// data folder yet. It writes nothing: every request and every log line looks
+/// data folder yet, and, with no look at any disk, once the person gave its
+/// opening up. It writes nothing: every request and every log line looks
 /// the data folder up this way, and a log line may come from a read made
 /// under the settings lock, so only the Gate's resolve and an apply write a
 /// missing `app_settings.toml`.
 pub fn chosen_data_folder() -> Result<Option<DataFolder>> {
+    if is_given_up() {
+        return Ok(None);
+    }
     if let Some(explicit) = env_data_folder_explicit() {
         return open_or_classify(&explicit).map(Some);
     }
@@ -704,6 +709,33 @@ mod tests {
             other => panic!("expected the row to fail, got {other:?}"),
         }
         assert!(!gone.exists());
+    }
+
+    /// A phone binds the tree at a launch without asking its drive, so what
+    /// does not answer there is a folder that is away, never the first run.
+    #[test]
+    fn a_phone_tree_that_does_not_answer_is_away() {
+        use crate::host_fs::test_bridge::{TempBridge, MOUNT_LOCK};
+
+        let _mount = crate::session::lock_table(&MOUNT_LOCK);
+        let dir = tempfile::tempdir().unwrap();
+        initialize_data_folder(dir.path()).unwrap();
+        let bridge = std::sync::Arc::new(TempBridge::new(dir.path()));
+        crate::host_fs::mount_bridge(bridge.clone());
+        let root = Path::new(crate::host_fs::SAF_DATA_FOLDER);
+        let answers = open_default_root_candidate(root);
+        bridge
+            .unreachable
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let away = open_default_root_candidate(root);
+        crate::host_fs::unmount();
+        assert!(matches!(answers, Ok(Some(_))), "{answers:?}");
+        match away {
+            Err(UprivError::Io(error)) => {
+                assert_eq!(FolderState::of_read(&error), FolderState::Missing);
+            }
+            other => panic!("expected a folder that is away, got {other:?}"),
+        }
     }
 
     #[test]

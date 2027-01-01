@@ -1450,3 +1450,162 @@ fn stdio_a_vault_whose_drive_changed_under_it_is_told_once() {
     child.kill().unwrap();
     child.wait().unwrap();
 }
+
+/// The daemon of an app home whose list holds `first`, then `second`, with a
+/// read of `first` that never ends: a pipe with nothing on its other end stands
+/// in the place of its settings, as a drive that hangs without an error.
+#[cfg(unix)]
+struct Hanging {
+    _dir: tempfile::TempDir,
+    first: std::path::PathBuf,
+    second: std::path::PathBuf,
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+#[cfg(unix)]
+impl Hanging {
+    fn start() -> Self {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (home, first, second) = (base.join("home"), base.join("first"), base.join("second"));
+        std::fs::create_dir(&home).unwrap();
+        for folder in [&first, &second] {
+            std::fs::create_dir(folder).unwrap();
+            upriv_core::initialize_data_folder(folder).unwrap();
+        }
+        launch(&home, |call| {
+            let device = call("device_info", json!({}))["id"].clone();
+            call(
+                "data_folder_apply",
+                json!({
+                    "initialSettings": { "locale": "en" },
+                    "changes": { "groups": { device.as_str().unwrap(): {
+                        "rows": [
+                            { "number": 1, "name": "First", "path": first },
+                            { "number": 2, "name": "Second", "path": second },
+                        ],
+                        "order": [1, 2, "default"],
+                        "next_number": 3,
+                    }}},
+                }),
+            );
+        });
+        let settings = first.join(".upriv/app_settings.toml");
+        std::fs::remove_file(&settings).unwrap();
+        let path = std::ffi::CString::new(settings.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+
+        let mut child = spawn_daemon_with_env(&[
+            ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.to_str().unwrap()),
+            ("UPRIV_DISTRIBUTION", "portable"),
+            ("UPRIV_DATA_FOLDER", ""),
+        ]);
+        let lines = stdout_lines(child.stdout.take().unwrap());
+        let _ready = next_answer(&lines);
+        let _event = next_answer(&lines);
+        let mut hanging = Self {
+            _dir: dir,
+            first,
+            second,
+            stdin: child.stdin.take().unwrap(),
+            child,
+            lines,
+        };
+        hanging.send(1, "data_folder_resolve", resolve_params());
+        hanging
+    }
+
+    fn send(&mut self, id: u64, method: &str, params: Value) {
+        let request = json!({ "type": "request", "id": id, "method": method, "params": params });
+        writeln!(self.stdin, "{request}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    /// The next answer is the one to the request `id`.
+    fn answer(&self, id: u64) -> Value {
+        let answer = next_answer(&self.lines);
+        assert_eq!(answer["id"], id, "{answer}");
+        answer
+    }
+
+    fn call(&mut self, id: u64, method: &str, params: Value) -> Value {
+        self.send(id, method, params);
+        let answer = self.answer(id);
+        assert_eq!(answer["ok"], true, "{method}: {answer}");
+        answer["result"].clone()
+    }
+}
+
+#[cfg(unix)]
+fn resolve_params() -> Value {
+    json!({ "initialSettings": { "locale": "en" } })
+}
+
+/// The person gives up a data folder whose opening hangs: what was waiting
+/// for it answers, the list loads, and another data folder opens and stays
+/// open, also once the one that hung answers.
+#[cfg(unix)]
+#[test]
+fn stdio_a_data_folder_that_hangs_can_be_given_up() {
+    let mut daemon = Hanging::start();
+    daemon.send(2, "vault_list", json!({}));
+    assert!(daemon
+        .lines
+        .recv_timeout(Duration::from_millis(500))
+        .is_err());
+    let idle = daemon.call(3, "job_status", json!({ "job": "stdio-none" }));
+    assert_eq!(idle["running"], false);
+    daemon.call(4, "job_stop", json!({ "job": "stdio-none", "by": "user" }));
+
+    daemon.send(5, "data_folder_give_up", json!({}));
+    let mut answers = std::collections::BTreeMap::new();
+    for _ in 0..3 {
+        let answer = next_answer(&daemon.lines);
+        answers.insert(answer["id"].as_u64().unwrap(), answer);
+    }
+    assert_eq!(answers[&5]["result"]["choice"]["number"], 1, "{answers:?}");
+    assert_eq!(answers[&5]["result"]["ended"], json!([]));
+    assert_eq!(answers[&1]["error"]["code"], "data_folder_unavailable");
+    // It came after: no data folder is in use, and it looked for none.
+    assert_eq!(answers[&2]["ok"], true, "{answers:?}");
+
+    let list = daemon.call(6, "data_folder_list", json!({}));
+    assert_eq!(list["inUse"], Value::Null);
+    let first = json!({ "list": "data_folder", "path": daemon.first });
+    let status = daemon.call(7, "folder_status", first);
+    assert_eq!(status["state"], "not_responding", "{status}");
+
+    let mut open = resolve_params();
+    open["open"] = json!(2);
+    let applied = daemon.call(8, "data_folder_apply", open);
+    assert_eq!(applied["rootPath"], json!(daemon.second));
+    let found = daemon.call(9, "data_folder_resolve", resolve_params());
+    assert_eq!(found["rootPath"], json!(daemon.second));
+
+    // The first one answers after all: nobody waits for it any longer.
+    let settings = daemon.first.join(".upriv/app_settings.toml");
+    drop(std::fs::File::options().write(true).open(settings).unwrap());
+    std::thread::sleep(Duration::from_millis(300));
+    let settings = daemon.call(10, "app_settings_get", json!({}));
+    assert_eq!(settings["rootPath"], json!(daemon.second), "{settings}");
+    let list = daemon.call(11, "data_folder_list", json!({}));
+    assert_eq!(list["inUse"]["number"], 2, "{list}");
+
+    daemon.call(12, "app_shutdown", json!({}));
+    drop(daemon.stdin);
+    wait_for_exit(&mut daemon.child);
+}
+
+/// A quit while the data folder hangs answers, and the process ends, though
+/// nobody gave that data folder up.
+#[cfg(unix)]
+#[test]
+fn stdio_a_data_folder_that_hangs_holds_no_quit() {
+    let mut daemon = Hanging::start();
+    daemon.call(2, "app_shutdown", json!({}));
+    drop(daemon.stdin);
+    wait_for_exit(&mut daemon.child);
+}

@@ -72,6 +72,7 @@ function rootService(
     apply: unused,
     search: unused,
     returned: unused,
+    giveUp: unused,
     deleteProbe: unused,
     deleteDataFolder: unused,
     suggestedPath: unused,

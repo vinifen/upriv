@@ -25,6 +25,7 @@ import {
   parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSize,
+  parseDataFolderGivenUp,
   parseDataFolderReturned,
   parseDataFolderSearch,
   parseDataFolderStatus,
@@ -117,6 +118,7 @@ import {
   type DataFolderDeleteProbe,
   type DataFolderDeleteRequest,
   type DataFolderListView,
+  type DataFolderGivenUp,
   type DataFolderReturned,
   type DataFolderSearchResult,
   type DataFolderStatus,
@@ -375,6 +377,10 @@ export async function rpcDataFolderSearch(job: string): Promise<DataFolderSearch
 
 export async function rpcDataFolderReturned(): Promise<DataFolderReturned> {
   return parseDataFolderReturned(await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED, {}));
+}
+
+export async function rpcDataFolderGiveUp(): Promise<DataFolderGivenUp> {
+  return parseDataFolderGivenUp(await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_GIVE_UP, {}));
 }
 
 export async function rpcDataFolderDeleteProbe(row: number | null): Promise<DataFolderDeleteProbe> {

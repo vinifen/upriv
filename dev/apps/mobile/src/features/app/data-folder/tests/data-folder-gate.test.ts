@@ -6,10 +6,12 @@ import {
   MODAL_CLOSE_MS,
   OPENING_COVER_FADE_MS,
   OPENING_COVER_MIN_MS,
+  OPENING_GIVE_UP_AFTER_MS,
   RpcError,
   createDefaultAppSettings,
   type AppSettingsLoadResult,
   type DataFolderApplied,
+  type DataFolderGivenUp,
   type DataFolderNews,
   type DataFolderResolveResult,
   type DataFolderSwitch,
@@ -20,6 +22,7 @@ import { DataFolderGate } from "../DataFolderGate";
 
 const resolve = vi.fn<(options: unknown) => Promise<DataFolderResolveResult>>();
 const apply = vi.fn<(request: unknown) => Promise<DataFolderApplied>>();
+const giveUp = vi.fn<() => Promise<DataFolderGivenUp>>();
 const load = vi.fn<() => Promise<AppSettingsLoadResult>>();
 /** The vault list's read of the vaults and groups. */
 const list = vi.fn<() => Promise<void>>();
@@ -162,7 +165,7 @@ async function launched() {
 beforeEach(() => {
   vi.useFakeTimers();
   splash.visible = true;
-  Object.assign(services.dataFolder, { resolve, apply, returned: vi.fn() });
+  Object.assign(services.dataFolder, { resolve, apply, giveUp, returned: vi.fn() });
   Object.assign(services.appSettings, { load, save: vi.fn() });
   resolve.mockResolvedValue(found);
   load.mockImplementation(async () => loaded());
@@ -172,7 +175,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => tree.unmount());
   vi.useRealTimers();
-  for (const mock of [resolve, apply, load, list]) mock.mockReset();
+  for (const mock of [resolve, apply, giveUp, load, list]) mock.mockReset();
 });
 
 describe("the icon while a data folder opens on the phone", () => {
@@ -200,6 +203,22 @@ describe("the icon while a data folder opens on the phone", () => {
     await pass(LOADING_APPEAR_DELAY_MS);
     expect(splash.visible).toBe(false);
     expect(all("text").map((node) => node.props.children)).toEqual(["loading.opening_data_folder"]);
+  });
+
+  it("offers the list past 30 s, and leaves a data folder that never answers for it", async () => {
+    resolve.mockReturnValue(new Promise(() => {}));
+    giveUp.mockResolvedValue({ choice: CARD, ended: [] });
+    await launch();
+    await act(async () => all("cover")[0].props.onLayout());
+    await pass(OPENING_GIVE_UP_AFTER_MS - 1);
+    expect(all("button")).toEqual([]);
+    await pass(1);
+    const [button] = all("button");
+    expect(button.props.label).toBe("loading.give_up_opening");
+    await act(async () => button.props.onPress());
+    await coverGoes();
+    expect(giveUp).toHaveBeenCalledTimes(1);
+    expect(all("setup")[0].props.setup.screen).toEqual({ kind: "open_failed", choice: CARD });
   });
 
   it("waits for the window that switched to close before the settings load", async () => {

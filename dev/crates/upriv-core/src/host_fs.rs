@@ -384,6 +384,7 @@ enum Route {
 }
 
 fn route(path: &Path) -> io::Result<Route> {
+    crate::calls::still_wanted()?;
     let (root, logical) = match classify_saf(path)? {
         SafPath::Outside => return Ok(Route::Local),
         SafPath::Inside(root, logical) => (root, logical),

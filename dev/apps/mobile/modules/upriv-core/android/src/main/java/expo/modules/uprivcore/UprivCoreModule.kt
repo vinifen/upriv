@@ -166,7 +166,8 @@ class UprivCoreModule : Module() {
 
     /**
      * Point Rust `/upriv-saf-root` at this persisted tree. Sync so the next
-     * vault RPC sees the mount. The callback must not call `invoke`.
+     * vault RPC sees the mount, and binds only: no I/O (`checkSafRoot` asks
+     * the drive). The callback must not call `invoke`.
      */
     Function("mountSafRoot") { uri: String ->
       ensureRuntimeConfigured()
@@ -175,29 +176,39 @@ class UprivCoreModule : Module() {
         throw SafCodedException("saf_invalid_tree", "data folder must be a content tree")
       }
       val ctx = requireContext()
-      runSafOrThrow {
-        // An unplugged drive keeps its grant. Report it as unreachable, not as
-        // a folder that cannot store vaults.
-        if (!SafFs.isReachable(ctx, trimmed)) {
-          if (!SafDataFolder.hasGrant(ctx, trimmed)) {
-            throw SafException("saf_unauthorized", "pick the data folder again")
+      if (safCleanupPending(null)) {
+        // Core refuses the switch for the same reason (`data_folder_apply`).
+        throw SafCodedException("data_folder_switch_busy", "a removal still writes in the data folder")
+      }
+      val tree = SafFs.bind(ctx, trimmed)
+      mountSafFs(
+        object : SafFsCallback {
+          override fun dispatch(op: String, payload: String): String = tree.dispatch(op, payload)
+        },
+      )
+    }
+
+    /**
+     * Whether the mounted data folder's tree answers and can hold vaults:
+     * throws `saf_unauthorized`, `saf_unreachable`, or `saf_not_ready`. It
+     * changes no mount, and runs off the JS thread: a drive may never answer.
+     */
+    AsyncFunction("checkSafRoot") Coroutine { uri: String ->
+      val ctx = requireContext()
+      val trimmed = uri.trim()
+      withContext(Dispatchers.IO) {
+        runSafOrThrow {
+          // An unplugged drive keeps its grant. Report it as unreachable, not
+          // as a folder that cannot store vaults.
+          if (!SafTrees.isReachable(ctx, trimmed)) {
+            if (!SafDataFolder.hasGrant(ctx, trimmed)) {
+              throw SafException("saf_unauthorized", "pick the data folder again")
+            }
+            throw SafException("saf_unreachable", "data folder is not reachable")
           }
-          throw SafException("saf_unreachable", "data folder is not reachable")
-        }
-        if (safCleanupPending(null)) {
-          // Core refuses the switch for the same reason (`data_folder_apply`).
-          throw SafException("data_folder_switch_busy", "a removal still writes in the data folder")
-        }
-        SafFs.bind(ctx, trimmed)
-        mountSafFs(
-          object : SafFsCallback {
-            override fun dispatch(op: String, payload: String): String = SafFs.dispatch(op, payload)
-          },
-        )
-        if (!probeSafFs()) {
-          unmountSafFs()
-          SafFs.clear()
-          throw SafException("saf_not_ready", "chosen folder cannot store vaults")
+          if (!probeSafFs()) {
+            throw SafException("saf_not_ready", "chosen folder cannot store vaults")
+          }
         }
       }
     }
@@ -525,20 +536,16 @@ private const val FRAME_MS = 16L
 private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
 
 /**
- * Same lanes as the desktop daemon (`upriv-daemon` `wire.rs`), plus a light
- * lane for everything else. Argon2, close, keys, delete, the blobs update,
- * and pack are one thread each. File import, which the file manager's deletes
- * share, uses up to two threads, the phone cap in `import_slots_for`. A
- * one-core phone uses one thread. The file manager's reads (a range for a PDF
- * or a player, a whole file, the tree, a search) have four threads, so a read
- * that waits for a busy session holds neither the light lane nor another
- * vault's reads.
+ * The thread of each call, the same lanes as the desktop daemon's
+ * (`upriv-rpc` `lanes.rs`, which says what each is for). Control, light,
+ * Argon2, close, keys, delete, the blobs update, and pack are one thread each.
+ * File import, which the file manager's deletes share, uses up to two threads,
+ * the phone cap in `import_slots_for`. A one-core phone uses one thread. The
+ * file manager's reads (a range for a PDF or a player, a whole file, the tree,
+ * a search) have four threads, so a read that waits for a busy session holds
+ * neither the light lane nor another vault's reads.
  *
- * Method names match `is_argon2_bound_method`, `is_lifecycle_io_method`,
- * `is_keys_io_method`, `is_delete_io_method`, `is_blobs_update_io_method`,
- * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`,
- * `is_folder_method`, and `is_read_method`. A `wire.rs` test reads
- * [dispatcher] and fails when a method's lane differs.
+ * A `lanes.rs` test reads [dispatcher] and fails when a method's lane differs.
  */
 internal object CoreLanes {
   private fun single(name: String): CoroutineDispatcher =
@@ -546,7 +553,8 @@ internal object CoreLanes {
       Thread(runnable, name).apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
-  private val light = single("upriv-rpc")
+  private val control = single("upriv-control")
+  private val light = single("upriv-light")
   private val argon2 = single("upriv-argon2")
   private val lifecycle = single("upriv-fs-io")
   private val keys = single("upriv-keys")
@@ -562,7 +570,7 @@ internal object CoreLanes {
    */
   private const val FOLDER_LANE_SLOTS = 4
 
-  /** The calls that reach a folder of a list, side by side: same as `is_folder_method`. */
+  /** The calls that reach a folder of a list, side by side. */
   private val folder: CoroutineDispatcher =
     Executors.newFixedThreadPool(FOLDER_LANE_SLOTS) { runnable ->
       Thread(runnable, "upriv-folder-${folderNames.getAndIncrement()}").apply { isDaemon = true }
@@ -574,9 +582,8 @@ internal object CoreLanes {
 
   /**
    * The file manager's reads, each of which waits for its vault's session
-   * while that session seals: same as `is_read_method`. Its writes stay on
-   * the light lane, in the order they come; a read that must see a write is
-   * sent once that write answered.
+   * while that session seals. Its writes stay on the light lane, in the order
+   * they come; a read that must see a write is sent once that write answered.
    */
   private val read: CoroutineDispatcher =
     Executors.newFixedThreadPool(READ_LANE_SLOTS) { runnable ->
@@ -595,6 +602,8 @@ internal object CoreLanes {
   }
 
   fun dispatcher(method: String): CoroutineDispatcher = when (method) {
+    "app_version", "data_folder_give_up", "job_status", "job_stop", "job_skip_backup",
+    "job_hurry" -> control
     "vault_open", "vault_create", "vault_ingest_open" -> argon2
     "vault_close", "vault_discard_import", "vault_plain_sync",
     "vault_plain_held_answer", "vault_plain_send", "vault_plain_unsend" -> lifecycle

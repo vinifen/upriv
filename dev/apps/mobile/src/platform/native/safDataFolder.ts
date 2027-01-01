@@ -111,14 +111,28 @@ let dataFolderTree: string | null = null;
 const pickedRoots = new Map<string, string>();
 
 /**
- * Point Rust `/upriv-saf-root` at this persisted tree.
- * An unplugged drive throws `data_folder_unreachable`; the grant is kept so a
- * reconnect works without picking the folder again.
+ * Point Rust `/upriv-saf-root` at this persisted tree. Binds only: a drive
+ * that is away fails on its first use. Refused (`data_folder_switch_busy`)
+ * while a removal still writes there.
  */
 export function mountSafRoot(treeUri: string): void {
   try {
     requireNative().mountSafRoot(treeUri);
     dataFolderTree = treeUri.trim();
+  } catch (error) {
+    throw toSafRpcError(error, treeUri);
+  }
+}
+
+/**
+ * Whether the tree mounted at `/upriv-saf-root` answers and can hold vaults.
+ * An unplugged drive rejects with `data_folder_unreachable`; the grant is kept
+ * so a reconnect works without picking the folder again. A drive that hangs
+ * leaves it pending.
+ */
+export async function checkSafRoot(treeUri: string): Promise<void> {
+  try {
+    await requireNative().checkSafRoot(treeUri);
   } catch (error) {
     const rpc = toSafRpcError(error, treeUri);
     if (rpc.code === "saf_unreachable") {

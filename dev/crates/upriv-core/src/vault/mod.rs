@@ -142,7 +142,9 @@ pub use key_pass::{
 pub(crate) use lost_sessions::{active_data_folder_root, mark_data_folder_entered};
 #[cfg(test)]
 pub(crate) use lost_sessions::{data_folder_entered, forget_data_folder_in_use};
-pub use lost_sessions::{end_lost_sessions, leave_lost_data_folder};
+pub use lost_sessions::{
+    end_lost_sessions, give_up_data_folder, leave_lost_data_folder, DataFolderGivenUp,
+};
 pub use meta_folder::{CarriedSettings, ExportInclude, ImportExtras};
 pub use open_close::{
     close_all_vaults, close_all_vaults_now, close_state, close_vault, close_vault_auto,

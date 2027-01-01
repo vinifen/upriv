@@ -44,6 +44,7 @@ import type {
   VaultRebuildResult,
   InitialAppSettings,
   DataFolderResolveResult,
+  DataFolderGivenUp,
   DataFolderReturned,
   VaultRenameResult,
   VaultSettings,
@@ -107,6 +108,7 @@ import {
   parseVaultRebuildResult,
   parseVaultRenameResult,
   parseDataFolderResolve,
+  parseDataFolderGivenUp,
   parseDataFolderReturned,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
@@ -382,6 +384,10 @@ export async function rpcDataFolderStatus(path: string | null): Promise<DataFold
 
 export async function rpcDataFolderReturned(): Promise<DataFolderReturned> {
   return parseDataFolderReturned(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED));
+}
+
+export async function rpcDataFolderGiveUp(): Promise<DataFolderGivenUp> {
+  return parseDataFolderGivenUp(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_GIVE_UP));
 }
 
 export async function rpcFolderStatus(

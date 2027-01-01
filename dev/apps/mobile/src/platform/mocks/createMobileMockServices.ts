@@ -595,6 +595,10 @@ export function createMobileMockServices(): AppServices {
         return { choice: null, waiting: false };
       },
 
+      async giveUp() {
+        return { choice: null, ended: [] };
+      },
+
       async deleteProbe(row) {
         const inUse = row === null && dataFolderConfigured;
         return {

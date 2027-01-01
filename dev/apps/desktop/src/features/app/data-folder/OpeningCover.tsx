@@ -23,7 +23,7 @@ const STATUS_CLASS = "max-w-sm text-sm leading-relaxed text-on-surface-variant";
  * the default theme: it covers the app while a data folder opens, so the
  * saved theme, language, and rows of that one never change in sight.
  */
-export function OpeningCover({ phase, line, stuck, retry }: DataFolderGateView["cover"]) {
+export function OpeningCover({ phase, line, stuck, retry, giveUp }: DataFolderGateView["cover"]) {
   const { t } = useTranslation();
   if (phase === "gone") return null;
   return (
@@ -55,6 +55,11 @@ export function OpeningCover({ phase, line, stuck, retry }: DataFolderGateView["
             <p className={STATUS_CLASS} role="status">
               {line}
             </p>
+            {giveUp !== null ? (
+              <Button variant="secondary" size="md" onClick={giveUp}>
+                {t("loading.give_up_opening")}
+              </Button>
+            ) : null}
           </>
         ) : null}
       </div>

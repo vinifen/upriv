@@ -18,8 +18,8 @@ mod types;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
 
+use crate::calls::{CallGuard, CallLock};
 use crate::error::{Result, UprivError};
 use crate::paths::listing::folders_through;
 use crate::paths::DataFolder;
@@ -78,12 +78,10 @@ impl FileShape for VaultGroupsFile {
 }
 
 /// Serializes load-modify-save mutations (UniFFI may dispatch RPCs concurrently).
-static GROUPS_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static GROUPS_WRITE_LOCK: CallLock = CallLock::new();
 
-fn lock_groups_write() -> MutexGuard<'static, ()> {
-    GROUPS_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn lock_groups_write() -> CallGuard<'static> {
+    GROUPS_WRITE_LOCK.lock()
 }
 
 /// Absolute path to `.upriv/vault_groups.toml`.

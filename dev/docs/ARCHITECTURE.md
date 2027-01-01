@@ -128,6 +128,8 @@ Errors are **not** centralized. Each origin owns its map:
 
 **Timeouts:** `CORE_RPC_TIMEOUT_MS` (`@upriv/shared`) holds the limit of every core method, `OPERATION_LIMIT_MS` (10 min) unless it names another; desktop `METHOD_TIMEOUT_MS` adds the shell-only ones. Work the person can stop and every close have none (`NO_DEADLINE_MS`): a job ends by itself or by Stop. See SDD §8.2.2.
 
+**Lanes:** `lane_of` (`upriv-rpc` `lanes.rs`) says on which lane each method runs, for the daemon and for the phone (`CoreLanes` in Kotlin, held to the same table by a test). Only `Control` (job progress and stops, `app_version`, `data_folder_give_up`) answers on the thread that reads the requests, and it touches no disk, so a drive that hangs never holds a stop, a quit with no vault open, or the way to another data folder. See SDD §3.5.3.
+
 **When adding a user-visible Rust error:** `upriv-core` + `VAULT_ERROR_CODES` + `VAULT_ERROR_I18N_KEYS` + `locales/*.json`.
 
 **When adding a client-only user error:** `<domain>/errorMessages.ts` or `<domain>/errors/` when wire + i18n (2+ files) — do not add to `VAULT_ERROR_CODES`.

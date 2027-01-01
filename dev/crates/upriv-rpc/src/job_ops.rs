@@ -40,6 +40,15 @@ struct StopParams {
     by: StopBy,
 }
 
+/// Log a request of the control lane on a thread of its own: its answer waits
+/// for no drive, so not for the log's either.
+fn log_behind(event: &'static str, fields: &[(&'static str, &'static str)]) {
+    let fields = fields.to_vec();
+    let _ = std::thread::Builder::new()
+        .name("upriv-log".into())
+        .spawn(move || log_event(LogLevel::Info, event, &fields));
+}
+
 fn parse<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, RpcResponse> {
     serde_json::from_value(params).map_err(|error| err("invalid_request", error.to_string()))
 }
@@ -95,8 +104,7 @@ pub(super) fn stop(params: Value) -> RpcResponse {
         Ok(JobStop::Kept) => "kept",
         Err(_) => "refused",
     };
-    log_event(
-        LogLevel::Info,
+    log_behind(
         "job_stop_requested",
         &[("by", parsed.by.as_str()), ("outcome", outcome)],
     );
@@ -116,8 +124,7 @@ pub(super) fn skip_backup(params: Value) -> RpcResponse {
     };
     match skip_job_backup(&parsed.job) {
         Ok(stopping) => {
-            log_event(
-                LogLevel::Info,
+            log_behind(
                 "job_backup_skip_requested",
                 &[("outcome", if stopping { "stopping" } else { "none" })],
             );
@@ -136,8 +143,7 @@ pub(super) fn hurry(params: Value) -> RpcResponse {
     };
     match hurry_job(&parsed.job) {
         Ok(hurried) => {
-            log_event(
-                LogLevel::Info,
+            log_behind(
                 "job_hurry_requested",
                 &[("outcome", if hurried { "hurried" } else { "none" })],
             );

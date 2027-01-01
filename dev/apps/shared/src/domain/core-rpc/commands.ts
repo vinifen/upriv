@@ -69,6 +69,13 @@ export const CORE_RPC_COMMANDS = {
    * Upriv opened, is back. Core runs it on the folder lane.
    */
   DATA_FOLDER_RETURNED: "data_folder_returned",
+  /**
+   * The person gives up an opening that does not end, its drive stuck with no
+   * error: the calls waiting for that data folder answer
+   * `data_folder_unavailable`, and no later one waits for it. Answers from
+   * memory, on the control lane.
+   */
+  DATA_FOLDER_GIVE_UP: "data_folder_give_up",
   VAULT_GROUP_LIST: "vault_group_list",
   VAULT_GROUP_CREATE: "vault_group_create",
   VAULT_GROUP_UPDATE: "vault_group_update",

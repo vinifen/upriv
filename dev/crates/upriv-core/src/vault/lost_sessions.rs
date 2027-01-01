@@ -10,6 +10,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use serde::Serialize;
+
+use crate::calls::{give_up_calls, keep};
+use crate::folder_list::ChoiceName;
+use crate::logging::give_up_logging;
+use crate::paths::opened::give_up_opening;
 use crate::paths::DataFolder;
 use crate::session::{busy_vault_dirs, end_sessions_under, lock_table, wait_let_go};
 
@@ -42,23 +48,25 @@ pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
     } else {
         None
     };
-    let mut in_use = lock_table(&IN_USE);
-    if let Some(old) = in_use.as_ref() {
-        if !switched && old.vaults == vaults && old.tree == tree && old.lost.is_none() {
-            return false;
+    keep(|| {
+        let mut in_use = lock_table(&IN_USE);
+        if let Some(old) = in_use.as_ref() {
+            if !switched && old.vaults == vaults && old.tree == tree && old.lost.is_none() {
+                return false;
+            }
+            crate::settings::tolerant::clear_logged();
+            crate::settings::file_notices::clear_suppressions();
+            crate::runtime_state::clear_logged();
         }
-        crate::settings::tolerant::clear_logged();
-        crate::settings::file_notices::clear_suppressions();
-        crate::runtime_state::clear_logged();
-    }
-    *in_use = Some(InUse {
-        activation: uuid::Uuid::new_v4().to_string(),
-        root: root.to_path_buf(),
-        vaults,
-        tree,
-        lost: None,
-    });
-    true
+        *in_use = Some(InUse {
+            activation: uuid::Uuid::new_v4().to_string(),
+            root: root.to_path_buf(),
+            vaults,
+            tree,
+            lost: None,
+        });
+        true
+    })
 }
 
 /// The root of the data folder currently in use (not lost), if any.
@@ -89,13 +97,47 @@ pub(super) fn vault_key(dir: &Path) -> Option<PathBuf> {
 ///
 /// Returns the names of every vault that ended with it so far.
 pub fn leave_lost_data_folder() -> Vec<String> {
-    {
-        let mut in_use = lock_table(&IN_USE);
-        if let Some(in_use) = in_use.as_mut() {
-            in_use.lost.get_or_insert_with(Vec::new);
-        }
-    }
+    keep(mark_lost);
     end_lost_sessions()
+}
+
+/// The data folder in use, if any, is lost.
+fn mark_lost() {
+    if let Some(in_use) = lock_table(&IN_USE).as_mut() {
+        in_use.lost.get_or_insert_with(Vec::new);
+    }
+}
+
+/// What [`give_up_data_folder`] left.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataFolderGivenUp {
+    /// The choice that was opening. `None` for the data folder the
+    /// environment sets.
+    pub choice: Option<ChoiceName>,
+    /// The vaults that ended with it.
+    pub ended: Vec<String>,
+}
+
+/// The person gives up a data folder whose opening does not end. Nobody waits
+/// for the calls that were running any longer, and this run has no data folder
+/// until another opening finds one. Vaults still open there (it was lost while
+/// Upriv ran) end as in [`leave_lost_data_folder`]. Works in memory alone, so
+/// it answers whatever the drive does.
+pub fn give_up_data_folder() -> DataFolderGivenUp {
+    let (place, logger) = give_up_calls(|| {
+        mark_lost();
+        (give_up_opening(), give_up_logging())
+    });
+    // What closing its log still does there, nobody waits for.
+    let _ = std::thread::Builder::new()
+        .name("upriv-end-log".into())
+        .spawn(move || drop(logger));
+    let ended = end_lost().map_or_else(Vec::new, |(_, ended)| ended);
+    DataFolderGivenUp {
+        choice: place.map(|place| place.choice_name()),
+        ended,
+    }
 }
 
 /// End every session still open in the lost data folder (an open that ended
@@ -114,36 +156,45 @@ pub fn leave_lost_data_folder() -> Vec<String> {
 /// far, those whose drive core found gone before the resolve did included;
 /// nothing while the data folder in use is not lost.
 pub fn end_lost_sessions() -> Vec<String> {
-    let (vaults, ended) = {
-        let mut in_use = lock_table(&IN_USE);
-        let Some(InUse {
-            vaults,
-            lost: Some(ended),
-            ..
-        }) = in_use.as_mut()
-        else {
-            return Vec::new();
-        };
-        ended.extend(end_sessions_under(vaults));
-        (vaults.clone(), ended.clone())
+    let Some((vaults, ended)) = end_lost() else {
+        return Vec::new();
     };
     // One still held keeps its vault busy, which a switch away waits for.
     let _ = wait_let_go(&vaults);
     ended
 }
 
+/// [`end_lost_sessions`] with no wait: the `vaults/` of the lost data folder,
+/// and the names of every vault that ended with it so far.
+fn end_lost() -> Option<(PathBuf, Vec<String>)> {
+    let lost = lost_vaults()?;
+    // Not under the lock: a log line of an end may look for a data folder.
+    let mut ended = end_sessions_under(&lost);
+    if let Some(InUse {
+        vaults,
+        lost: Some(names),
+        ..
+    }) = lock_table(&IN_USE).as_mut()
+    {
+        if *vaults == lost {
+            names.append(&mut ended);
+            ended.clone_from(names);
+        }
+    }
+    Some((lost, ended))
+}
+
+/// The `vaults/` of the data folder in use, once it is lost.
+fn lost_vaults() -> Option<PathBuf> {
+    let in_use = lock_table(&IN_USE);
+    let in_use = in_use.as_ref().filter(|in_use| in_use.lost.is_some())?;
+    Some(in_use.vaults.clone())
+}
+
 /// A close or an open of a vault of the lost data folder still runs. Each
 /// fails or ends on its own; a switch away waits for it.
 pub(crate) fn lost_work_runs() -> bool {
-    let lost = match lock_table(&IN_USE).as_ref() {
-        Some(InUse {
-            vaults,
-            lost: Some(_),
-            ..
-        }) => vaults.clone(),
-        _ => return false,
-    };
-    busy_vault_dirs().iter().any(|dir| dir.starts_with(&lost))
+    lost_vaults().is_some_and(|lost| busy_vault_dirs().iter().any(|dir| dir.starts_with(&lost)))
 }
 
 /// No data folder is in use, as when the process starts.
@@ -244,6 +295,49 @@ mod tests {
         assert!(!data_folder_entered(tmp.path()));
         assert!(mark_data_folder_entered(tmp.path(), true));
         assert!(!data_folder_entered(tmp.path()));
+        forget_data_folder_in_use();
+    }
+
+    /// Giving up asks nothing of any disk: what was opening is named, its
+    /// vaults end, requests find no data folder, and a call of the opening
+    /// that goes on late changes nothing.
+    #[test]
+    fn a_data_folder_given_up_leaves_no_data_folder_and_nothing_to_wait_for() {
+        use crate::folder_list::data_folder::DataFolderPlace;
+        use crate::paths::opened::{forget_opened_choice, set_found, set_trying};
+
+        let _calls = crate::calls::one_test_at_a_time();
+        let _turn = one_data_folder_at_a_time();
+        let (_folder, root, vault_dir) = open_in_own_data_folder("stuck-notes", "Stuck notes");
+        data_folder_entered(&root);
+        forget_opened_choice();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (at, arrived) = std::sync::mpsc::channel();
+        let opening = std::thread::spawn(move || {
+            crate::run_call(move || {
+                set_trying(&DataFolderPlace::Default);
+                at.send(()).unwrap();
+                let _ = wait.recv();
+                // What a drive that answers after all leads to.
+                set_found();
+                data_folder_entered(&root);
+            })
+        });
+        arrived.recv().unwrap();
+
+        let given = give_up_data_folder();
+        assert!(opening.join().unwrap().is_none(), "nobody waits for it");
+        assert!(given.choice.is_some());
+        assert_eq!(given.ended, vec!["Stuck notes".to_string()]);
+        assert!(!is_vault_open_at(&vault_dir));
+        assert!(crate::paths::chosen_data_folder().unwrap().is_none());
+
+        go.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(active_data_folder_root().is_none());
+        assert!(crate::paths::chosen_data_folder().unwrap().is_none());
+
+        set_found();
         forget_data_folder_in_use();
     }
 

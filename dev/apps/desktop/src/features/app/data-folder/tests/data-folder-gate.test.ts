@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   OPENING_COVER_FADE_MS,
   OPENING_COVER_MIN_MS,
+  OPENING_GIVE_UP_AFTER_MS,
   OPERATION_LIMIT_MS,
   LOADING_APPEAR_DELAY_MS,
   RpcError,
@@ -14,6 +15,7 @@ import {
   type DataFolderApplied,
   type DataFolderNews,
   type DataFolderResolveResult,
+  type DataFolderGivenUp,
   type DataFolderReturned,
   type DataFolderSwitch,
   type UiTheme,
@@ -30,6 +32,7 @@ import { DataFolderGate } from "../DataFolderGate";
 const resolve = vi.fn<(options: unknown) => Promise<DataFolderResolveResult>>();
 const apply = vi.fn<(request: unknown) => Promise<DataFolderApplied>>();
 const returned = vi.fn<() => Promise<DataFolderReturned>>();
+const giveUp = vi.fn<() => Promise<DataFolderGivenUp>>();
 const load = vi.fn<() => Promise<AppSettingsLoadResult>>();
 const save = vi.fn();
 /** The vault list's read of the vaults and groups. */
@@ -219,13 +222,14 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(services.dataFolder, { resolve, apply, returned });
+  Object.assign(services.dataFolder, { resolve, apply, returned, giveUp });
   Object.assign(services.appSettings, { load, save });
   resolve.mockResolvedValue(found);
   load.mockResolvedValue(settingsOf("dark"));
   list.mockResolvedValue(undefined);
   apply.mockResolvedValue(applied);
   returned.mockResolvedValue({ choice: null, waiting: true });
+  giveUp.mockResolvedValue({ choice: USB, ended: [] });
   setupOpens = { change: null, news: {} };
   themes = [];
 });
@@ -233,7 +237,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  for (const mock of [resolve, apply, returned, load, save, list]) mock.mockReset();
+  for (const mock of [resolve, apply, returned, giveUp, load, save, list]) mock.mockReset();
 });
 
 describe("the icon while a data folder opens", () => {
@@ -403,8 +407,10 @@ describe("a data folder that does not open", () => {
     list.mockReturnValueOnce(new Promise(() => {}));
     await act(async () => app.adoptDataFolder({}));
     await pass(OPERATION_LIMIT_MS - 1);
-    expect(apply).not.toHaveBeenCalled();
+    expect(giveUp).not.toHaveBeenCalled();
     await pass(1);
+    // Core stops waiting for it before it opens the one before.
+    expect(giveUp).toHaveBeenCalledTimes(1);
     expect(apply).toHaveBeenCalledTimes(1);
     await coverGoes();
     expect(screen.getByText(/^toast\.data_folder_went_back/)).toBeDefined();
@@ -461,6 +467,75 @@ describe("a data folder that does not open", () => {
     await coverGoes();
     expect(cover()).toBeNull();
     expect(screen.getByText("modal.data_folder_setup.env_override")).toBeDefined();
+  });
+});
+
+describe("a data folder that never answers", () => {
+  const button = () => screen.queryByText("loading.give_up_opening");
+  const hangs = () => new Promise<never>(() => {});
+
+  it("offers the list past 30 s at launch, and opens nothing late", async () => {
+    const late = deferred<DataFolderResolveResult>();
+    resolve.mockReturnValueOnce(late.promise);
+    launch();
+    await pass(OPENING_GIVE_UP_AFTER_MS - 1);
+    expect(button()).toBeNull();
+    await pass(1);
+    expect(giveUp).not.toHaveBeenCalled();
+
+    giveUp.mockResolvedValueOnce({ choice: USB, ended: ["Notes"] });
+    await act(async () => button()?.click());
+    await coverGoes();
+    expect(screen.getByText("open_failed Notes")).toBeDefined();
+    expect(apply).not.toHaveBeenCalled();
+
+    await act(async () => late.settle(foundUsb));
+    await coverGoes();
+    expect(load).not.toHaveBeenCalled();
+    expect(screen.getByText("open_failed Notes")).toBeDefined();
+  });
+
+  it("leaves a switch for the list, and never for the one before", async () => {
+    await launched();
+    resolve.mockResolvedValueOnce(foundUsb);
+    list.mockImplementationOnce(hangs);
+    await act(async () => app.adoptDataFolder({}));
+    await pass(OPENING_GIVE_UP_AFTER_MS);
+    await act(async () => button()?.click());
+    await coverGoes();
+    expect(giveUp).toHaveBeenCalledTimes(1);
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.getByText("open_failed")).toBeDefined();
+  });
+
+  it("leaves the way back too", async () => {
+    await launched();
+    resolve.mockResolvedValueOnce(foundUsb);
+    list.mockRejectedValueOnce(new RpcError("io_error", "cannot read"));
+    apply.mockImplementationOnce(hangs);
+    await act(async () => app.adoptDataFolder({}));
+    await pass(OPENING_GIVE_UP_AFTER_MS);
+    await act(async () => button()?.click());
+    await coverGoes();
+    expect(giveUp).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("open_failed")).toBeDefined();
+  });
+
+  it("offers Retry for the data folder the environment sets, with 30 s of its own", async () => {
+    resolve.mockImplementationOnce(hangs);
+    giveUp.mockResolvedValueOnce({ choice: null, ended: [] });
+    launch();
+    await pass(OPENING_GIVE_UP_AFTER_MS);
+    await act(async () => button()?.click());
+    expect(screen.getByRole("alert").textContent).toBe("loading.timed_out");
+    expect(button()).toBeNull();
+
+    resolve.mockImplementationOnce(hangs);
+    await act(async () => screen.getByText("action.retry").click());
+    await pass(OPENING_GIVE_UP_AFTER_MS - 1);
+    expect(button()).toBeNull();
+    await pass(1);
+    expect(button()).not.toBeNull();
   });
 });
 

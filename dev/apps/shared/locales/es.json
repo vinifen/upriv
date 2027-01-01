@@ -1174,6 +1174,7 @@
   "modal.data_folder_setup.pick_folder_title": "Elegir carpeta de datos",
   "modal.data_folder_setup.busy": "Preparando la carpeta de datos de Upriv…",
   "loading.opening_data_folder": "Abriendo la carpeta de datos…",
+  "loading.give_up_opening": "Elegir otra carpeta de datos",
   "loading.elapsed": "En curso desde hace {time}",
   "loading.timed_out": "Esto está tardando demasiado. Puedes reintentar.",
   "modal.data_folder_setup.env_override": "Hay una anulación de entorno o de inicio activa. Upriv usa {path} en lugar de su lista de carpetas de datos. Quita la anulación para volver a seguir la lista.",

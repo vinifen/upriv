@@ -16,6 +16,9 @@
 /** The one limit for a call the person cannot stop. */
 export const OPERATION_LIMIT_MS = 600_000;
 
+/** How long an opening runs before the cover with the icon offers the data folder list. */
+export const OPENING_GIVE_UP_AFTER_MS = 30_000;
+
 /** No deadline: a job, a close, or a dialog that waits for the person. */
 export const NO_DEADLINE_MS = 0;
 

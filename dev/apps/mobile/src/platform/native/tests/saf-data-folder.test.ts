@@ -3,7 +3,7 @@ import { RpcError } from "@upriv/shared";
 
 const native = vi.hoisted(() => ({
   current: null as null | {
-    mountSafRoot?: (uri: string) => void;
+    checkSafRoot?: (uri: string) => Promise<void>;
     checkTree?: (uri: string) => void;
     safHasDocuments?: () => boolean;
   },
@@ -16,7 +16,7 @@ vi.mock("upriv-core", () => ({
 import {
   checkTree,
   isSafTreeUri,
-  mountSafRoot,
+  checkSafRoot,
   safHasDocuments,
   toSafRpcError,
 } from "../safDataFolder";
@@ -61,25 +61,20 @@ describe("toSafRpcError", () => {
   });
 });
 
-describe("mountSafRoot", () => {
+describe("checkSafRoot", () => {
   beforeEach(() => {
     native.current = null;
   });
 
-  it("turns an unplugged drive into data_folder_unreachable with the tree path", () => {
+  it("turns an unplugged drive into data_folder_unreachable with the tree path", async () => {
     native.current = {
-      mountSafRoot: () => {
+      checkSafRoot: async () => {
         throw new Error(
-          "Call to function 'UprivCore.mountSafRoot' has been rejected. saf_unreachable",
+          "Call to function 'UprivCore.checkSafRoot' has been rejected. saf_unreachable",
         );
       },
     };
-    let caught: unknown;
-    try {
-      mountSafRoot("content://usb/tree/A1B2");
-    } catch (error) {
-      caught = error;
-    }
+    const caught = await checkSafRoot("content://usb/tree/A1B2").catch((error: unknown) => error);
     expect(caught).toBeInstanceOf(RpcError);
     expect(caught).toMatchObject({
       code: "data_folder_unreachable",
@@ -87,15 +82,13 @@ describe("mountSafRoot", () => {
     });
   });
 
-  it("keeps other mount failures as their SAF code", () => {
+  it("keeps other failures as their SAF code", async () => {
     native.current = {
-      mountSafRoot: () => {
+      checkSafRoot: async () => {
         throw new Error("saf_not_ready: chosen folder cannot store vaults");
       },
     };
-    expect(() => mountSafRoot("content://tree")).toThrow(
-      expect.objectContaining({ code: "saf_not_ready" }),
-    );
+    await expect(checkSafRoot("content://tree")).rejects.toMatchObject({ code: "saf_not_ready" });
   });
 });
 

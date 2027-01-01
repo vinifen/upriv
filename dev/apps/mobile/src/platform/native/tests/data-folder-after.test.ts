@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Choice, DataFolderChoice, DataFolderListView, FolderRow } from "@upriv/shared";
 
-vi.mock("@/lib/rpc", () => ({ rpcDataFolderList: vi.fn(), rpcDeviceInfo: vi.fn() }));
+vi.mock("@/lib/rpc", () => ({
+  rpcDataFolderGiveUp: vi.fn(),
+  rpcDataFolderList: vi.fn(),
+  rpcDeviceInfo: vi.fn(),
+}));
 vi.mock("../pickPhoneFolder", () => ({ pickPhoneFolder: vi.fn() }));
 vi.mock("../safDataFolder", () => ({
+  checkSafRoot: vi.fn(),
   mountSafRoot: vi.fn(),
   mountTree: vi.fn(),
   safDocumentsGrant: vi.fn(),

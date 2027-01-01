@@ -24,6 +24,7 @@ import type {
   DataFolderSearchResult,
   DataFolderResolveResult,
   DataFolderResolveSource,
+  DataFolderGivenUp,
   DataFolderReturned,
   DataFolderSwitch,
 } from "./types";
@@ -177,6 +178,12 @@ export function parseDataFolderSearch(raw: unknown): DataFolderSearchResult {
 export function parseDataFolderReturned(raw: unknown): DataFolderReturned {
   const record = asRecord(raw, "data_folder_returned");
   return { choice: parseChoiceName(record.choice), waiting: record.waiting === true };
+}
+
+/** Parse `data_folder_give_up`. */
+export function parseDataFolderGivenUp(raw: unknown): DataFolderGivenUp {
+  const record = asRecord(raw, "data_folder_give_up");
+  return { choice: parseChoiceName(record.choice), ended: parseEnded(record.ended) };
 }
 
 const PLAIN_KEPT_REASONS = new Set<DataFolderPlainKeptReason>([

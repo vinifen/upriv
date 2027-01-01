@@ -35,6 +35,7 @@ export const ELECTRON_IPC_METHODS = [
   "data_folder_apply",
   "data_folder_search",
   "data_folder_returned",
+  "data_folder_give_up",
   "vault_group_list",
   "vault_group_create",
   "vault_group_update",

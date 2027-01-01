@@ -1,8 +1,8 @@
 //! Load and save `app_settings.toml` of the data folder this device uses.
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
 
+use crate::calls::{CallGuard, CallLock};
 use crate::error::{Result, UprivError};
 use crate::paths::{chosen_data_folder, DataFolder, APP_SETTINGS_REL};
 
@@ -12,12 +12,10 @@ use crate::settings::list_saves::{apply_app_lists, AppListChanges, DeviceRemoval
 use crate::settings::tolerant::FileKind;
 
 /// Serializes load-modify-save of `app_settings.toml` (UniFFI may dispatch RPCs concurrently).
-static APP_SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static APP_SETTINGS_WRITE_LOCK: CallLock = CallLock::new();
 
-pub(super) fn lock_app_settings_write() -> MutexGuard<'static, ()> {
-    APP_SETTINGS_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+pub(super) fn lock_app_settings_write() -> CallGuard<'static> {
+    APP_SETTINGS_WRITE_LOCK.lock()
 }
 
 pub(crate) fn clean_app_settings(root: &Path) {

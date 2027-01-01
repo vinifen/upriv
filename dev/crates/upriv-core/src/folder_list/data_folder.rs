@@ -12,13 +12,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
 use super::chain::{ChoiceName, Switch};
 use super::model::{prepare_groups, Choice, DeviceGroups, FixedChoice, PlacedRow, Row};
 use super::path_rules::ListKind;
+use crate::calls::{CallGuard, CallLock};
 use crate::device::{DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
 use crate::host_fs::path_text;
@@ -33,10 +33,10 @@ pub const DATA_FOLDER_LIST_FILE: &str = ".upriv-data-folders.toml";
 /// Held across a read, change, and write of the list, so two requests never
 /// write over each other's change. Upriv runs one instance per machine, so
 /// this process is the only writer.
-static LIST_LOCK: Mutex<()> = Mutex::new(());
+static LIST_LOCK: CallLock = CallLock::new();
 
-pub(crate) fn lock_data_folder_list() -> MutexGuard<'static, ()> {
-    crate::session::lock_table(&LIST_LOCK)
+pub(crate) fn lock_data_folder_list() -> CallGuard<'static> {
+    LIST_LOCK.lock()
 }
 
 /// The first line of the list.

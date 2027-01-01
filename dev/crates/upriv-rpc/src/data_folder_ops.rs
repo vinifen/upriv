@@ -1,8 +1,9 @@
 //! Data folder RPC handlers: the data folder list (`data_folder_list`), the
 //! apply that saves it and opens a folder of it, the search for a folder that
-//! answers after the one to open did not, the look at those above the one in
-//! use that were away (`data_folder_returned`), and the zip and the delete of
-//! any data folder of the list. The search, the export, and
+//! answers after the one to open did not, the end of an opening that hangs
+//! (`data_folder_give_up`), the look at those above the one in use that were
+//! away (`data_folder_returned`), and the zip and the delete of any data folder
+//! of the list. The search, the export, and
 //! the delete are jobs: their progress and stop are `job_status`,
 //! `job_stop`, and `job_hurry`.
 
@@ -16,8 +17,8 @@ use upriv_core::host_fs::HostFsQuery;
 use upriv_core::logging::session_logger;
 use upriv_core::{
     apply_data_folder, data_folder_backup_trees, data_folder_delete_probe, data_folder_view,
-    delete_data_folder, export_data_folder, returned_data_folder, search_data_folder,
-    DataFolderApply, DataFolderExportInclude, DeleteMode,
+    delete_data_folder, export_data_folder, give_up_data_folder, returned_data_folder,
+    search_data_folder, DataFolderApply, DataFolderExportInclude, DeleteMode,
 };
 
 use super::{
@@ -155,6 +156,14 @@ pub(super) fn returned() -> RpcResponse {
         Ok(answer) => ok(serde_json::to_value(answer).unwrap_or(json!(null))),
         Err(error) => map_core_err(error),
     }
+}
+
+/// The person gives up a data folder whose opening does not end: its calls
+/// answer, and no later one waits for it. `choice` is the one that was opening
+/// (`null` for the data folder the environment sets) and `ended` the vaults
+/// that ended with it.
+pub(super) fn give_up() -> RpcResponse {
+    ok(json!(give_up_data_folder()))
 }
 
 #[derive(Debug, Deserialize)]

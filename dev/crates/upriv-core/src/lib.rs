@@ -7,6 +7,7 @@
 //! `vault_settings.toml`), `store` (header + index + chunk I/O), `vault` (list /
 //! create / open / close / fs / backup / delete / import / data folder).
 
+mod calls;
 pub mod clipboard;
 pub mod device;
 pub mod error;
@@ -38,6 +39,7 @@ mod windows_security;
 #[cfg(test)]
 mod test_support;
 
+pub use calls::run_call;
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{
     DataFolderDeleteRefusal, FolderWait, ImportBlockReason, ImportBlockedItem, NameHolder, Result,
@@ -72,7 +74,7 @@ pub use paths::{
     DataFolder, DataFolderContent, DataFolderSource, InitialAppSettings, OpenedDataFolder,
     ResolveDataFolder, ResolveDataFolderOptions, APP_SETTINGS_REL,
 };
-pub use runtime_state::{sweep_stale_mount_leaves, vault_held_elsewhere};
+pub use runtime_state::sweep_stale_mount_leaves;
 pub use session::{
     hurry_job, is_data_folder_delete_running, is_data_folder_export_running, is_unlock_in_flight,
     job_status, open_session_ids, skip_job_backup, stop_all_jobs, stop_job, take_ended_vaults,
@@ -97,36 +99,36 @@ pub use vault::{
     fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
     fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat,
     fs_tree_revision, fs_truncate, fs_unclaimed_delete, fs_unclaimed_list, fs_unclaimed_put_back,
-    fs_write_file, fs_write_from_reader, fs_write_range, hurry_close, hurry_partials, hurry_quit,
-    import_into_vault, import_logical_files_zip_path, import_logical_os_path,
-    import_logical_seven_zip_path, import_room, import_store, ingest_import_file,
-    leave_lost_data_folder, list_backups, list_vaults, load_vault_persistence, move_backups,
-    open_import_session, open_vault, open_vault_as_job, plain_held_answer, plain_leftover,
-    plain_record_forget, plain_send, plain_status, plain_sync, plain_unsend, probe_import_folder,
-    probe_import_zip, probe_logical_seven_zip_path, rebuild_vault, remove_plain_leftover,
-    rename_backup, rename_vault, returned_data_folder, save_backup, save_backup_now,
-    search_data_folder, set_plain_observer, seven_zip_export_available, sweep_unfinished,
-    taken_names, unlocked_destination, unlocked_folder_info, update_blobs, vault_disk_usage,
-    vault_key_status, vault_list_item, vault_quarantined_files, vaults_lost_to_letters,
-    wait_for_partials, wait_for_previous_app, waits_for_data_folder, ArchiveAnswers, AttachAnswer,
-    AttachDecision, BackupDeleteOutcome, BackupDeletingEntry, BackupDestination, BackupEntry,
-    BackupListing, BackupNameRoom, BackupPreview, BackupScope, BackupSection, BackupSkip,
-    BlobsUpdate, BlockedItems, CarriedSettings, CarriedVaultSettings, Checks, ChosenItem,
-    CloseState, CloseVaultOutcome, DataFolderApplied, DataFolderApply, DataFolderDeleteOutcome,
-    DataFolderDeleteProbe, DataFolderDetails, DataFolderExport, DataFolderExportInclude,
-    DataFolderReturned, DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode,
-    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FollowedRename, FsDeleted, FsMoved,
-    ImportEnd, ImportExtras, ImportNote, ImportProbe, ImportProbeKind, ImportUnreadable,
-    ImportedInto, ImportedStore, ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder,
-    OutsideBackups, PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary,
-    PlainFolderClass, PlainHeldFiles, PlainKeptReason, PlainKeptWarning, PlainLeftover,
-    PlainObserver, PlainRecordState, PlainRecordTarget, PlainRecordView, PlainStatus,
-    PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe, PreviewFit, PreviewKind, SavedBackup,
-    SectionDevice, SectionKind, Sizes, StatusList, StorageChangeResult, StorageReset,
-    StoreExportInclude, UnclaimedFile, UnclaimedItem, UnlockedDestination, UnlockedFolderConfirm,
-    UnlockedFolderInfo, VaultDeleteOutcome, VaultDiskUsage, VaultListItem, VaultOpened,
-    VaultPersistence, VaultRebuild, VaultRenameResult, VaultWelcome, BACKUP_NAME_MAX_CHARS,
-    WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH,
+    fs_write_file, fs_write_from_reader, fs_write_range, give_up_data_folder, hurry_close,
+    hurry_partials, hurry_quit, import_into_vault, import_logical_files_zip_path,
+    import_logical_os_path, import_logical_seven_zip_path, import_room, import_store,
+    ingest_import_file, leave_lost_data_folder, list_backups, list_vaults, load_vault_persistence,
+    move_backups, open_import_session, open_vault, open_vault_as_job, plain_held_answer,
+    plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync, plain_unsend,
+    probe_import_folder, probe_import_zip, probe_logical_seven_zip_path, rebuild_vault,
+    remove_plain_leftover, rename_backup, rename_vault, returned_data_folder, save_backup,
+    save_backup_now, search_data_folder, set_plain_observer, seven_zip_export_available,
+    sweep_unfinished, taken_names, unlocked_destination, unlocked_folder_info, update_blobs,
+    vault_disk_usage, vault_key_status, vault_list_item, vault_quarantined_files,
+    vaults_lost_to_letters, wait_for_partials, wait_for_previous_app, waits_for_data_folder,
+    ArchiveAnswers, AttachAnswer, AttachDecision, BackupDeleteOutcome, BackupDeletingEntry,
+    BackupDestination, BackupEntry, BackupListing, BackupNameRoom, BackupPreview, BackupScope,
+    BackupSection, BackupSkip, BlobsUpdate, BlockedItems, CarriedSettings, CarriedVaultSettings,
+    Checks, ChosenItem, CloseState, CloseVaultOutcome, DataFolderApplied, DataFolderApply,
+    DataFolderDeleteOutcome, DataFolderDeleteProbe, DataFolderDetails, DataFolderExport,
+    DataFolderExportInclude, DataFolderReturned, DataFolderSearch, DataFolderStatus,
+    DataFolderView, DeleteMode, ExportInclude, ExportedFile, FolderDetails, FolderStatus,
+    FollowedRename, FsDeleted, FsMoved, ImportEnd, ImportExtras, ImportNote, ImportProbe,
+    ImportProbeKind, ImportUnreadable, ImportedInto, ImportedStore, ImportedVault, KdfChangeResult,
+    KeyCopies, KeyStatus, OsFolder, OutsideBackups, PasswordChangeFinishResult,
+    PasswordChangeResult, PlainCloseSummary, PlainFolderClass, PlainHeldFiles, PlainKeptReason,
+    PlainKeptWarning, PlainLeftover, PlainObserver, PlainRecordState, PlainRecordTarget,
+    PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe, PreviewFit,
+    PreviewKind, SavedBackup, SectionDevice, SectionKind, Sizes, StatusList, StorageChangeResult,
+    StorageReset, StoreExportInclude, UnclaimedFile, UnclaimedItem, UnlockedDestination,
+    UnlockedFolderConfirm, UnlockedFolderInfo, VaultDeleteOutcome, VaultDiskUsage, VaultListItem,
+    VaultOpened, VaultPersistence, VaultRebuild, VaultRenameResult, VaultWelcome,
+    BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH,
 };
 
 /// Application version (from repo-root `VERSION`, set in build.rs).

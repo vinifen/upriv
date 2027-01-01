@@ -39,11 +39,13 @@ mod data_folder_ops;
 mod device_ops;
 mod folder_ops;
 mod job_ops;
+mod lanes;
 mod plain_ops;
 mod secret;
 mod vault_ops;
 
-pub use plain_ops::{vault_open_must_wait, vault_open_wait};
+pub use lanes::{lane_of, Lane, SHUTDOWN_METHOD};
+pub use plain_ops::vault_open_wait;
 use secret::SecretString;
 pub use vault_ops::{hurry_shutdown, ingest_content_fd, shutdown_is_now};
 
@@ -132,7 +134,21 @@ struct InitialAppSettingsParams {
     locale: Option<String>,
 }
 
+/// Run one call. A call of the light lane answers that its data folder does
+/// not respond once the person gives that data folder up, whatever its drive
+/// does.
 pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
+    if lane_of(&req.method) != Lane::Light {
+        return dispatch(req);
+    }
+    upriv_core::run_call(move || dispatch(req)).unwrap_or_else(|| {
+        map_core_err(upriv_core::UprivError::DataFolderUnavailable(
+            upriv_core::folder_probe::FolderState::NotResponding,
+        ))
+    })
+}
+
+fn dispatch(req: RpcRequest) -> RpcResponse {
     match req.method.as_str() {
         "app_version" => ok(json!({
             "version": upriv_core::app_version(),
@@ -154,6 +170,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "data_folder_apply" => data_folder_ops::apply(req.params),
         "data_folder_search" => data_folder_ops::search(req.params),
         "data_folder_returned" => data_folder_ops::returned(),
+        "data_folder_give_up" => data_folder_ops::give_up(),
         "log_list" => log_list(),
         "log_get" => log_get(req.params),
         "log_delete" => log_delete(req.params),
@@ -2515,6 +2532,7 @@ mod contract_tests {
         "data_folder_apply",
         "data_folder_search",
         "data_folder_returned",
+        "data_folder_give_up",
         "log_list",
         "log_get",
         "log_delete",
@@ -2621,6 +2639,10 @@ mod contract_tests {
     #[test]
     fn registered_methods_are_not_unknown() {
         for method in REGISTERED_METHODS {
+            // It would end the calls of the tests beside this one. The daemon's tests make it.
+            if *method == "data_folder_give_up" {
+                continue;
+            }
             let response = handle_rpc(RpcRequest {
                 method: (*method).to_string(),
                 params: json!({}),
