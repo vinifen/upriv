@@ -3354,15 +3354,7 @@ pub(crate) fn outside_zips(
             && !targets.is_empty()
             && check_readable(&dir, FOLDER_STATUS_CHECK_LIMIT) == FolderState::Ok;
         if answers {
-            let mut kept = Vec::with_capacity(targets.len());
-            for target in targets {
-                if replaced_zip(&saved, &folder.reference, &target) || is_other_file(&target)? {
-                    not_backups += 1;
-                } else {
-                    kept.push(target);
-                }
-            }
-            targets = kept;
+            not_backups += leave_other_files(&saved, &folder.reference, &mut targets)?;
         }
         folders.push(OutsideFolder {
             dir,
@@ -3380,6 +3372,26 @@ pub(crate) fn outside_zips(
     }
     let named = NamedFolders::backups(root, &saved.vault_id);
     Ok(OutsideZips { folders, named })
+}
+
+/// Keep in `targets`, the places of the zips recorded in `folder`, only what
+/// a delete erases, and return how many files it leaves: another file took
+/// the name ([`replaced_zip`]), or the file is no backup ([`is_other_file`]).
+/// A place that holds nothing leaves no file.
+fn leave_other_files(
+    saved: &VaultPersistence,
+    folder: &str,
+    targets: &mut Vec<PathBuf>,
+) -> Result<usize> {
+    let mut left = 0;
+    for target in std::mem::take(targets) {
+        if !replaced_zip(saved, folder, &target) && !is_other_file(&target)? {
+            targets.push(target);
+        } else if target.host_is_file() {
+            left += 1;
+        }
+    }
+    Ok(left)
 }
 
 /// True when a file under a recorded zip's own name reads and holds no
@@ -7258,6 +7270,29 @@ mode = "encrypted"
         delete_notes(&root, true).unwrap();
         assert!(!kept.path.host_exists());
         assert_eq!(crate::host_fs::read(&junk.path).unwrap(), b"not a backup");
+    }
+
+    /// A recorded zip is in `rotating/` or in `saves/`, and the place without
+    /// it holds no file the delete leaves.
+    #[test]
+    fn delete_counts_only_the_files_it_leaves_outside() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
+        let junk = close_backup(&root);
+        crate::host_fs::write(&junk.path, b"not a backup").unwrap();
+        let kept = close_backup(&root);
+        let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
+            .unwrap()
+            .unwrap();
+        let folder = saved.backup_folders[0].reference.clone();
+        let dir = backups_of(&kept.path).unwrap();
+        let mut targets: Vec<PathBuf> = [&junk, &kept]
+            .iter()
+            .flat_map(|zip| delete_places(dir, &zip.file_name().unwrap()))
+            .collect();
+        assert_eq!(leave_other_files(&saved, &folder, &mut targets).unwrap(), 1);
+        assert!(targets.contains(&kept.path));
+        assert!(!targets.contains(&junk.path));
     }
 
     /// Flip one byte inside the `.upriv-meta/upriv-backup.json` payload of
