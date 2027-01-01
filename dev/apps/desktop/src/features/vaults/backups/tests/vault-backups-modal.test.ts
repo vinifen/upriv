@@ -114,7 +114,7 @@ vi.mock("@/i18n", () => ({
       if (params) listParams.push({ key, params });
       return key;
     },
-    locale: "en",
+    dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
   }),
 }));
 vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast }));

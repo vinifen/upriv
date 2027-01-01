@@ -109,6 +109,15 @@ describe("buildAppInfoSections", () => {
     ]);
   });
 
+  it("says how dates and hours are written", () => {
+    const { ui } = snapshot();
+    const byId = fields(
+      buildAppInfoSections(snapshot({ ui: { ...ui, date_order: "year", time_format: "12h" } }), t),
+    );
+    expect(byId.date_order.value).toBe("modal.app_settings.option.date_order.year");
+    expect(byId.time_format.value).toBe("modal.app_settings.option.time_format.12h");
+  });
+
   it("names the data folder in use and counts this device's rows", () => {
     const byId = fields(buildAppInfoSections(snapshot(), t));
     expect(byId.data_folder_in_use.value).toBe("USB");

@@ -17,6 +17,7 @@ import { useTranslation } from "@/i18n";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
+  DATE_ORDERS,
   GENERATED_PASSWORD_LENGTH_MAX,
   GENERATED_PASSWORD_LENGTH_MIN,
   LOG_ENTRIES_PER_FILE,
@@ -29,10 +30,12 @@ import {
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
+  TIME_FORMATS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   fixedBackupFolders,
   appUnlockedFixedFolders,
   besideFolder,
+  dateFormatSample,
   dataFolderBackupsFolder,
   encryptedFolderUnchosen,
   generatedPasswordEntropyBits,
@@ -161,7 +164,9 @@ export function AppSettingsThemesSection({
 }
 
 export function AppSettingsGeneralSection({ settings, onChange }: SectionPatchProps<"ui">) {
-  const { t } = useTranslation();
+  const { t, dateFormat } = useTranslation();
+  const dateOrderId = useId();
+  const timeFormatId = useId();
   const showHeaderMoreId = useId();
   const openFileManagerOnOpenId = useId();
   const keepOpenOnWakeId = useId();
@@ -176,6 +181,38 @@ export function AppSettingsGeneralSection({ settings, onChange }: SectionPatchPr
         {t("modal.app_settings.section.general_intro")}
       </p>
 
+      <SettingsField
+        label={t("modal.app_settings.field.date_order")}
+        htmlFor={dateOrderId}
+        hint={t("modal.app_settings.field.date_order_help")}
+      >
+        <Select
+          id={dateOrderId}
+          aria-label={t("modal.app_settings.field.date_order")}
+          value={settings.date_order}
+          options={DATE_ORDERS.map((dateOrder) => ({
+            value: dateOrder,
+            label: `${t(`modal.app_settings.option.date_order.${dateOrder}`)} · ${
+              dateFormatSample({ ...dateFormat, dateOrder }).date
+            }`,
+          }))}
+          onChange={(date_order) => onChange({ date_order })}
+        />
+      </SettingsField>
+      <SettingsField label={t("modal.app_settings.field.time_format")} htmlFor={timeFormatId}>
+        <Select
+          id={timeFormatId}
+          aria-label={t("modal.app_settings.field.time_format")}
+          value={settings.time_format}
+          options={TIME_FORMATS.map((timeFormat) => ({
+            value: timeFormat,
+            label: `${t(`modal.app_settings.option.time_format.${timeFormat}`)} · ${
+              dateFormatSample({ ...dateFormat, timeFormat }).hour
+            }`,
+          }))}
+          onChange={(time_format) => onChange({ time_format })}
+        />
+      </SettingsField>
       <SwitchRow
         id={showHeaderMoreId}
         checked={settings.vault_list_show_header_more_button}

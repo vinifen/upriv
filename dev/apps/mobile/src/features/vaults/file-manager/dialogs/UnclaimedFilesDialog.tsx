@@ -232,10 +232,10 @@ const UnclaimedRow = memo(function UnclaimedRow({
   onPutBack,
   onDelete,
 }: UnclaimedRowProps) {
-  const { locale, t } = useTranslation();
+  const { dateFormat, t } = useTranslation();
   const { colors, typography } = useTheme();
   const { file } = item;
-  const date = (ms: number) => formatIsoDate(new Date(ms).toISOString(), locale);
+  const date = (ms: number) => formatIsoDate(new Date(ms).toISOString(), dateFormat);
   const title = file ? fileBaseName(file.path) : t("modal.file_manager.unclaimed.piece");
   const meta = [
     file

@@ -98,14 +98,14 @@ export function VaultBlockCard({
   onPlainRecordRetry,
   onPlainRecordForget,
 }: VaultBlockCardProps) {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { settings: appSettings } = useAppSettingsContext();
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
     vaultRowPresentation(vault, pipelineListStatus);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const dragHeld = controls.dragBlocked;
   const isLastOpened = appSettings.ui.last_opened_vault.trim() === vault.id;
-  const when = vaultRowWhen(vault, locale, t);
+  const when = vaultRowWhen(vault, dateFormat, t);
 
   const activateCard = () => {
     if (isReorderActive || isDragging || click === null) return;

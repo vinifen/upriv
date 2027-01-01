@@ -5,7 +5,12 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PlainLeftover, VaultListItem } from "@upriv/shared";
 import { VaultRecoveryModal } from "../VaultRecoveryModal";
 
-vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+    dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
+  }),
+}));
 
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({

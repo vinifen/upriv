@@ -153,7 +153,7 @@ interface AskedCreate {
 }
 
 export function useVaultListScreen() {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const vaultService = useVaultService();
   const vaultGroupService = useVaultGroupService();
   const logService = useLogService();
@@ -1449,7 +1449,7 @@ export function useVaultListScreen() {
   /** Run the create of a vault whose row is listed. */
   const runCreate = useCallback(
     ({ result, passwords, answers }: AskedCreate) => {
-      const welcome = buildVaultWelcomeFiles(result, { t, locale });
+      const welcome = buildVaultWelcomeFiles(result, { t, dateFormat });
       const importPackage = createVaultImportPackage(result, passwords.archive);
       lifecycle.startCreatePipeline(
         result.vaultId,
@@ -1575,7 +1575,7 @@ export function useVaultListScreen() {
       dropCreatePlaceholder,
       reloadSettings,
       lifecycle,
-      locale,
+      dateFormat,
       recordVaultHiddenIfNeeded,
       reloadGroups,
       reloadVaults,

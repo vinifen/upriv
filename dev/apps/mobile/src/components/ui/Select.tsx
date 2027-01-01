@@ -62,6 +62,8 @@ interface AnchorRect {
 
 const FALLBACK_TRIGGER_W = 160;
 const FALLBACK_TRIGGER_H = 44;
+/** The chevron of a compact trigger. */
+const CHEVRON_SM = 14;
 const PANEL_HEIGHT_ESTIMATE = 240;
 const EDGE = 8;
 
@@ -112,9 +114,8 @@ export function Select<T extends string | number>({
   /** How much room the open menu's options take: it stays unseen until they are measured. */
   const [content, setContent] = useState<{ width: number; height: number } | null>(null);
   const [menuSide, setMenuSide] = useState<"below" | "above">("below");
-  /** Compact trigger min width = widest option (desktop invisible sizers). */
-  const [smMinWidth, setSmMinWidth] = useState(0);
-  const optionWidths = useRef(new Map<string, number>());
+  /** How wide each text a compact trigger may show is, so it never changes width with its choice. */
+  const [textWidths, setTextWidths] = useState<Readonly<Record<string, number>>>({});
   openRef.current = open;
 
   const selectedOption = useMemo(
@@ -403,21 +404,10 @@ export function Select<T extends string | number>({
 
   useEffect(() => () => setOverlay(null, listId), [listId, setOverlay]);
 
-  const onOptionSizerLayout = useCallback((key: string, labelWidth: number) => {
-    optionWidths.current.set(key, labelWidth);
-    let widest = 0;
-    for (const w of optionWidths.current.values()) {
-      if (w > widest) widest = w;
-    }
-    // padding + gap + chevron
-    const next = Math.ceil(widest + spacing.md * 2 + spacing.sm + 14);
-    setSmMinWidth((current) => (current === next ? current : next));
-  }, []);
-
-  useEffect(() => {
-    optionWidths.current.clear();
-    setSmMinWidth(0);
-  }, [options]);
+  const shown = triggerLabel ?? selected;
+  const sizerTexts = compact ? [...new Set([shown, ...options.map((option) => option.label)])] : [];
+  const widestText = Math.max(0, ...sizerTexts.map((text) => textWidths[text] ?? 0));
+  const compactMinWidth = Math.ceil(widestText + spacing.md * 2 + spacing.sm + CHEVRON_SM);
 
   return (
     <View style={compact ? styles.wrapSm : styles.wrap}>
@@ -438,15 +428,18 @@ export function Select<T extends string | number>({
           pointerEvents="none"
           importantForAccessibility="no-hide-descendants"
         >
-          {options.map((option) => (
+          {sizerTexts.map((text) => (
             <Text
-              key={`sizer-${String(option.value)}`}
+              key={text}
               style={[typography.caption, styles.sizerText]}
               onLayout={(event) => {
-                onOptionSizerLayout(String(option.value), event.nativeEvent.layout.width);
+                const { width } = event.nativeEvent.layout;
+                setTextWidths((current) =>
+                  current[text] === width ? current : { ...current, [text]: width },
+                );
               }}
             >
-              {option.label}
+              {text}
             </Text>
           ))}
         </View>
@@ -464,7 +457,7 @@ export function Select<T extends string | number>({
           style={({ pressed }) => [
             styles.control,
             compact ? styles.controlSm : styles.controlMd,
-            compact && smMinWidth > 0 ? { minWidth: smMinWidth } : null,
+            compact ? { minWidth: compactMinWidth } : null,
             {
               backgroundColor: fill,
               opacity: disabled ? 0.6 : pressed ? 0.85 : 1,
@@ -485,9 +478,13 @@ export function Select<T extends string | number>({
             ]}
             numberOfLines={1}
           >
-            {triggerLabel ?? selected}
+            {shown}
           </Text>
-          <Icon name="chevron-down" size={compact ? 14 : 18} color={colors.onSurfaceVariant} />
+          <Icon
+            name="chevron-down"
+            size={compact ? CHEVRON_SM : 18}
+            color={colors.onSurfaceVariant}
+          />
         </Pressable>
       </View>
     </View>
@@ -586,7 +583,8 @@ const styles = StyleSheet.create({
     paddingRight: spacing.md,
   },
   valueMd: { flex: 1, minWidth: 0 },
-  valueSm: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  /** The margin takes the room left, so the trigger hugs its texts and the chevron stays at its end. */
+  valueSm: { flexShrink: 1, minWidth: 0, marginRight: "auto" },
   overlay: { flex: 1, pointerEvents: "box-none" },
   panel: {
     overflow: "visible",

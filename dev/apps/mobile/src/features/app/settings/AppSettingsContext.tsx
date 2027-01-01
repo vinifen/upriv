@@ -399,7 +399,11 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   return (
     <AppSettingsContext.Provider value={value}>
-      <I18nProvider locale={settings.ui.locale}>
+      <I18nProvider
+        locale={settings.ui.locale}
+        timeFormat={settings.ui.time_format}
+        dateOrder={settings.ui.date_order}
+      >
         <DeviceNamesProvider
           names={deviceRegistry}
           service={appSettingsService}

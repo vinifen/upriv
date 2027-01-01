@@ -40,12 +40,12 @@ export function VaultRecoveryModal({
   onFinishPasswordChange,
   onDelete,
 }: VaultRecoveryModalProps) {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
 
   const recovery = open && vault ? vaultRecoveryCase(vault, leftover) : null;
   if (!vault || recovery === null) return null;
 
-  const leftoverHint = plainLeftoverHint(vault.displayName, leftover, locale);
+  const leftoverHint = plainLeftoverHint(vault.displayName, leftover, dateFormat);
   const resume = () => onAction({ kind: "resume_store" });
   const text = (body: string) => (
     <p className="text-sm leading-relaxed text-on-surface-variant">{body}</p>

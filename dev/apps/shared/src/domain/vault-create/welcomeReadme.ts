@@ -1,6 +1,7 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
 import { SECRET_FENCE_PREFIX } from "../file-manager/secretFence";
+import { formatIsoDate, type DateFormat } from "../format/datetime";
 import {
   serializeWorkspaceSnapshot,
   WORKSPACE_SNAPSHOT_FORMAT_VERSION,
@@ -29,7 +30,8 @@ export interface VaultWelcomeFiles {
 
 export interface VaultWelcomeContext {
   t: (key: I18nKey, params?: I18nParams) => string;
-  locale: string;
+  /** The note keeps the form its date had when the vault was made. */
+  dateFormat: DateFormat;
   now?: Date;
 }
 
@@ -48,14 +50,6 @@ function inlineMarkdownText(value: string): string {
     .replace(/[\\`*_[\]<>|~#]/g, "\\$&");
 }
 
-function createdLabel(now: Date, locale: string): string {
-  try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" }).format(now);
-  } catch {
-    return now.toISOString();
-  }
-}
-
 /**
  * A new vault gets a welcome note: scratch, or an import of ordinary files
  * (documents `.zip`, `.7z`, a folder, one file). A vault copied from a `.zip`,
@@ -72,7 +66,7 @@ export function vaultGetsWelcomeReadme(result: ImportDecision): boolean {
  */
 export function buildVaultWelcomeFiles(
   result: ImportDecision & Pick<CreateVaultResult, "displayName" | "kdf">,
-  { t, locale, now = new Date() }: VaultWelcomeContext,
+  { t, dateFormat, now = new Date() }: VaultWelcomeContext,
 ): VaultWelcomeFiles | undefined {
   if (!vaultGetsWelcomeReadme(result)) return undefined;
 
@@ -91,10 +85,10 @@ export function buildVaultWelcomeFiles(
     `## ${t("vault.welcome_readme.about_heading")}`,
     "",
     field("vault.welcome_readme.field.name", inlineMarkdownText(result.displayName)),
-    field("vault.welcome_readme.field.created", createdLabel(now, locale)),
+    field("vault.welcome_readme.field.created", formatIsoDate(now.toISOString(), dateFormat)),
     field(
       "vault.welcome_readme.field.unlock_effort",
-      kdfCostLabel(result.kdf ?? DEFAULT_KDF_COST, locale, t),
+      kdfCostLabel(result.kdf ?? DEFAULT_KDF_COST, dateFormat.locale, t),
     ),
     "",
     `## ${t("vault.welcome_readme.features_heading")}`,

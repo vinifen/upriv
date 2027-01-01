@@ -317,6 +317,16 @@ export function buildAppInfoSections(snapshot: AppInfoSnapshot, t: InfoTranslate
         { id: "locale", label: t("modal.info.field.locale"), value: t(LOCALE_KEYS[ui.locale]) },
         { id: "theme", label: t("modal.info.field.theme"), value: t(THEME_KEYS[ui.theme]) },
         {
+          id: "date_order",
+          label: t("modal.info.field.date_order"),
+          value: t(`modal.app_settings.option.date_order.${ui.date_order}`),
+        },
+        {
+          id: "time_format",
+          label: t("modal.info.field.time_format"),
+          value: t(`modal.app_settings.option.time_format.${ui.time_format}`),
+        },
+        {
           id: "sort",
           label: t("modal.info.field.sort"),
           value: `${t(SORT_MODE_KEYS[ui.vault_list_sort])} · ${t(SORT_DIR_KEYS[ui.vault_list_sort_direction])}`,

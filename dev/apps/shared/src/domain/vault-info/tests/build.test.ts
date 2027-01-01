@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InfoTranslate } from "../../info";
-import { formatIsoDate } from "../../format/datetime";
+import { formatIsoDate, type DateFormat } from "../../format/datetime";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
 import { vaultSettingsFixture } from "../../vault-settings/tests/fixtures";
 import type { VaultBackupEntry, VaultBackupSection } from "../../backups";
@@ -8,6 +8,8 @@ import { buildVaultInfoSections } from "../build";
 import type { VaultInfoSnapshot } from "../types";
 
 const t: InfoTranslate = (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key);
+
+const EN: DateFormat = { locale: "en", timeFormat: "24h", dateOrder: "day" };
 
 function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBackupEntry {
   return {
@@ -82,7 +84,7 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
     },
     quarantinedFiles: [],
     tooNew: [],
-    locale: "en",
+    dateFormat: EN,
     deviceRegistry: {},
     ...overrides,
   };
@@ -171,7 +173,7 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "group")).toBe("Work");
     expect(field(sections, "hidden")).toBe("modal.info.value.no");
     expect(field(sections, "hidden_locked_by_group")).toBe("modal.info.value.no");
-    expect(field(sections, "last_accessed")).toBe(formatIsoDate("2026-06-01T12:00:00.000Z", "en"));
+    expect(field(sections, "last_accessed")).toBe(formatIsoDate("2026-06-01T12:00:00.000Z", EN));
     expect(field(sections, "last_accessed_at")).toBe("2026-06-01T12:00:00.000Z");
     expect(field(sections, "display_status")).toBe("vault.status.unlocked");
     const storage = sections.flatMap((section) => section.fields);

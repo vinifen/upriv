@@ -37,7 +37,13 @@ const context = {
   getSettingsSnapshot: () => settings,
 };
 
-vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+    locale: "en",
+    dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
+  }),
+}));
 vi.mock("../AppSettingsContext", () => ({ useAppSettingsContext: () => context }));
 vi.mock("@/platform/services", () => {
   const dataFolder = {

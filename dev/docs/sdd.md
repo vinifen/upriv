@@ -585,6 +585,8 @@ format_version = 1
 [ui]
 locale = "en"
 theme = "dark"
+# time_format = "24h"                        # optional; "24h" or "12h" (AM and PM)
+# date_order = "day"                         # optional; "day", "month", or "year" first
 file_manager_dock_expanded = false
 # always_show_hidden_vaults = false          # optional; Hidden vaults section
 # vault_list_allow_drag_into_group = true    # optional
@@ -658,7 +660,7 @@ The file carries its warning and the comment above each folder list; the notes b
 
 #### `[ui]` — fields and where they are saved (v1 desktop)
 
-**On disk:** **flat keys under `[ui]`**. General UI (`locale`, `theme`, `file_manager_dock_expanded`, `always_show_hidden_vaults`) then the `vault_list_*` keys of the list, the header ⋮ among them (`vault_list_show_header_more_button`).
+**On disk:** **flat keys under `[ui]`**. General UI (`locale`, `theme`, `time_format`, `date_order`, `file_manager_dock_expanded`, `always_show_hidden_vaults`) then the `vault_list_*` keys of the list, the header ⋮ among them (`vault_list_show_header_more_button`).
 
 **Wire / RPC:** flat `settings.ui.*` below (what TypeScript and the daemon exchange).
 
@@ -666,6 +668,8 @@ The file carries its warning and the comment above each folder list; the notes b
 |-----|----------------|----------------------------------|----------------|
 | `locale` | `[ui].locale` | Yes (Language) | Explicit **Save** in App settings |
 | `theme` | `[ui].theme` | Yes (Themes) | Explicit **Save** in App settings |
+| `date_order` | `[ui].date_order` | Yes (General) | Explicit **Save** in App settings. `day` (default), `month`, or `year`: what a date on screen starts with (§8.2.1, Dates). Any other value reads as the default. |
+| `time_format` | `[ui].time_format` | Yes (General) | Explicit **Save** in App settings. `24h` (default), or `12h` with AM and PM. Any other value reads as the default. |
 | `vault_list_show_header_more_button` | `[ui].vault_list_show_header_more_button` | Yes (General) | Explicit **Save** in App settings. Default `true`. Shows the header overflow (⋮) menu. |
 | `lifecycle_open_file_manager_on_open` | `[ui].lifecycle_open_file_manager_on_open` | Yes (General) | Explicit **Save** in App settings. Default `false`. When `true`, after unlock succeeds open the in-app file manager if no other modal is open. |
 | `lifecycle_confirm_close_now` | `[ui].lifecycle_confirm_close_now` | Yes (General) | Explicit **Save** in App settings, or at once from Don't ask again in the Close now window. Default `true`. Unsaved editor changes always ask. |
@@ -1673,9 +1677,9 @@ Single “home” screen: on launch, list **all vaults** in `<data folder>` **ce
 
 **Date in a vault row (desktop + mobile):** a row, and a card of the block view, shows the date and time the vault was last open with no words before it. The tooltip, or the screen reader, says what it is.
 
-**Rows on narrow screens (desktop + mobile):** vault rows and backup rows stay on one line at every width, with their buttons beside the name, and the name truncates. A vault row narrower than `VAULT_ROW_COMFORTABLE_MIN_PX` uses the compact chrome (no name circle, Unlock/Lock as an icon). On a phone its buttons also stand closer together and the time is smaller, so the status and the time share a line; a text that does not fit beside the status goes to a third line, which takes the row's inner padding and leaves its height as it is. The block view is not affected.
+**Rows on narrow screens (desktop + mobile):** vault rows and backup rows stay on one line at every width, with their buttons beside the name, and the name truncates. A vault row narrower than `VAULT_ROW_COMFORTABLE_MIN_PX` uses the compact chrome: no name circle, Unlock/Lock as an icon, a smaller status and date, and the date in numbers (`28/12/2026 22:58`, `formatIsoDateInNumbers`), so the two share a line. On a phone its buttons also stand closer together, and a text that does not fit beside the status goes to a third line, which takes the row's inner padding and leaves its height as it is. The block view is not affected.
 
-**Dates (desktop + mobile):** every date and time on screen has one form, `28/Dec/26 22:58` (`formatIsoDate`): the day first, the month as its first three letters in the UI language, two digits for the year, and 24 hours.
+**Dates (desktop + mobile):** every date and time on screen goes through `formatIsoDate`: the month as its first three letters in the UI language, so nobody takes it for the day, and four digits for the year. App settings, General choose the rest for every screen: the day first (the default, `28/Dec/2026`), the month (`Dec/28/2026`), or the year (`2026/Dec/28`), and 24 hours (the default, `22:58`) or AM and PM (`10:58 PM`). The screens read both with the language, as `dateFormat` of `useTranslation`. The choice is only about what the person sees: log files, records, and file names keep one form of their own, in UTC, and the Logs window shows a log's lines as the file holds them. A vault's welcome note keeps the form its date had when the vault was made.
 
 **Paths on one line (desktop + mobile):** a path that has one line, such as a backup folder's or the folder of a file in Unclaimed data, is cut at its start when it does not fit, so its end shows (`PathLine` on desktop, `ellipsizeMode="head"` on a phone). On desktop the tooltip holds the whole path, and a path field (`PathField`) shows its end while nobody types in it.
 

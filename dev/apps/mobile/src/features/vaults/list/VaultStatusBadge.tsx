@@ -10,12 +10,14 @@ interface VaultStatusBadgeProps {
   tone: VaultStatusTone;
   /** The row's status words (`VaultRowPresentation.labelKey`). */
   labelKey: I18nKey;
+  /** In a narrow row: smaller, so the date fits beside it. */
+  narrow?: boolean;
 }
 
 /**
  * Uppercase mono chip — desktop `VaultStatusBadge`. The indicator pulses independently of the text.
  */
-export function VaultStatusBadge({ labelKey, tone: kind }: VaultStatusBadgeProps) {
+export function VaultStatusBadge({ labelKey, tone: kind, narrow = false }: VaultStatusBadgeProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const tone = vaultToneBadgeColors(kind, colors);
@@ -27,7 +29,7 @@ export function VaultStatusBadge({ labelKey, tone: kind }: VaultStatusBadgeProps
         alignSelf: "flex-start",
         backgroundColor: tone.background,
         borderRadius: radii.xs,
-        paddingHorizontal: 8,
+        paddingHorizontal: narrow ? 6 : 8,
         paddingVertical: 2,
         flexShrink: 0,
         flexDirection: "row",
@@ -50,8 +52,8 @@ export function VaultStatusBadge({ labelKey, tone: kind }: VaultStatusBadgeProps
         style={{
           color: tone.foreground,
           fontFamily: "monospace",
-          fontSize: 11,
-          lineHeight: 16.5,
+          fontSize: narrow ? 9 : 11,
+          lineHeight: narrow ? 13.5 : 16.5,
           fontWeight: "500",
           letterSpacing: 0.275,
           textTransform: "uppercase",

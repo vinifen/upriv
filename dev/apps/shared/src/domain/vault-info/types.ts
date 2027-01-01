@@ -1,6 +1,7 @@
 import type { VaultBackupSection } from "../backups";
 import type { DeviceRegistry } from "../device";
 import type { UnlockedFolderInfo } from "../folder-lists";
+import type { DateFormat } from "../format/datetime";
 import type { TooNewFile } from "../too-new";
 import type { VaultKeyStatus } from "../vault/keyChanges";
 import type { VaultListItem } from "../vault-list";
@@ -61,7 +62,7 @@ export interface VaultInfoSnapshot {
   quarantinedFiles: readonly string[] | null | "reading";
   /** The files a newer Upriv wrote, as core's latest answer carried them. */
   tooNew: readonly TooNewFile[];
-  locale: string;
+  dateFormat: DateFormat;
   /** Display metadata of the active data folder. */
   deviceRegistry: DeviceRegistry;
 }

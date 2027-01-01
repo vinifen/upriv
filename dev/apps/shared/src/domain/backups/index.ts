@@ -35,7 +35,6 @@ export {
   backupExportRowKey,
   backupNameMaxChars,
   fitBackupName,
-  formatBackupDate,
 } from "./format";
 export { backupExportedToast } from "./exportedToast";
 export { backupsFollowLaterText } from "./followLater";

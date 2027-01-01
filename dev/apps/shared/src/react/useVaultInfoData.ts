@@ -6,6 +6,7 @@ import {
   dataFolderOpenPath,
   dataFolderShownPath,
   BACKUPS_FOLDER_NAME,
+  type DateFormat,
   type DeviceRegistry,
   type TooNewFile,
   type UnlockedFolderInfo,
@@ -30,7 +31,7 @@ export interface UseVaultInfoDataOptions {
   vault: VaultListItem | null;
   open: boolean;
   groups: readonly VaultGroup[];
-  locale: string;
+  dateFormat: DateFormat;
   vaultService: VaultService;
   backupService: BackupService;
   dataFolderService: DataFolderService;
@@ -89,7 +90,7 @@ export function useVaultInfoData({
   vault,
   open,
   groups,
-  locale,
+  dateFormat,
   vaultService,
   backupService,
   dataFolderService,
@@ -103,8 +104,8 @@ export function useVaultInfoData({
   const [loadFailure, setLoadFailure] = useState<unknown>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   /** Read when the window loads: a locale change does not read everything again. */
-  const localeRef = useRef(locale);
-  localeRef.current = locale;
+  const localeRef = useRef(dateFormat.locale);
+  localeRef.current = dateFormat.locale;
 
   const vaultId = vault?.id ?? null;
   const group =
@@ -241,10 +242,10 @@ export function useVaultInfoData({
       paths: landed.paths,
       quarantinedFiles: landed.quarantinedFiles,
       tooNew,
-      locale,
+      dateFormat,
       deviceRegistry,
     };
-  }, [open, vault, gone, read, groupName, groupHidden, locale, deviceRegistry, tooNew]);
+  }, [open, vault, gone, read, groupName, groupHidden, dateFormat, deviceRegistry, tooNew]);
 
   return {
     snapshot,

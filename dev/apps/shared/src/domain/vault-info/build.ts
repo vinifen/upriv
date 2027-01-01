@@ -119,7 +119,7 @@ export function buildVaultInfoSections(
     paths,
     quarantinedFiles,
     tooNew,
-    locale,
+    dateFormat,
     deviceRegistry,
   } = snapshot;
   const read = settings === "reading" ? null : settings;
@@ -168,7 +168,7 @@ export function buildVaultInfoSections(
                 id: "import_started_at",
                 label: t("modal.info.field.import_started_at"),
                 value: read?.importing?.started_at
-                  ? formatIsoDate(read.importing.started_at, locale)
+                  ? formatIsoDate(read.importing.started_at, dateFormat)
                   : "—",
               },
         ]
@@ -181,7 +181,7 @@ export function buildVaultInfoSections(
     {
       id: "last_accessed",
       label: t("modal.info.field.last_accessed"),
-      value: vaultLastAccessedLabel(vault, locale),
+      value: vaultLastAccessedLabel(vault, dateFormat),
     },
     {
       id: "last_accessed_at",
@@ -249,7 +249,7 @@ export function buildVaultInfoSections(
     {
       id: "kdf_memory",
       label: t("modal.info.field.kdf_memory"),
-      value: kdf ? formatKdfMemory(kdf.memoryMib, locale, t) : "—",
+      value: kdf ? formatKdfMemory(kdf.memoryMib, dateFormat.locale, t) : "—",
     },
     {
       id: "kdf_passes",
@@ -267,7 +267,7 @@ export function buildVaultInfoSections(
           id: "password_changed_at",
           label: t("modal.info.field.password_changed_at"),
           value: read?.security.password_changed_at
-            ? formatIsoDate(read.security.password_changed_at, locale)
+            ? formatIsoDate(read.security.password_changed_at, dateFormat)
             : "—",
         },
     {

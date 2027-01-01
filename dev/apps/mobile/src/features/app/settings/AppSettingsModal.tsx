@@ -10,6 +10,7 @@ import {
   APP_BACKUP_LIST,
   APP_SETTINGS_SECTIONS,
   APP_UNLOCKED_LIST,
+  DATE_ORDERS,
   GENERATED_PASSWORD_LENGTH_MAX,
   GENERATED_PASSWORD_LENGTH_MIN,
   LOG_ENTRIES_PER_FILE,
@@ -21,6 +22,8 @@ import {
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
+  TIME_FORMATS,
+  dateFormatSample,
   appFolderLists,
   appListChanges,
   appSettingsEqual,
@@ -671,11 +674,42 @@ function GeneralFields({
   settings: AppSettings["ui"];
   onChange: (patch: Partial<AppSettings["ui"]>) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   return (
     <View style={styles.fields}>
       <FieldHint>{t("modal.app_settings.section.general_intro")}</FieldHint>
 
+      <FieldGroup
+        label={t("modal.app_settings.field.date_order")}
+        hint={t("modal.app_settings.field.date_order_help")}
+      >
+        <Select
+          title={t("modal.app_settings.field.date_order")}
+          accessibilityLabel={t("modal.app_settings.field.date_order")}
+          value={settings.date_order}
+          options={DATE_ORDERS.map((dateOrder) => ({
+            value: dateOrder,
+            label: `${t(`modal.app_settings.option.date_order.${dateOrder}`)} · ${
+              dateFormatSample({ ...dateFormat, dateOrder }).date
+            }`,
+          }))}
+          onChange={(date_order) => onChange({ date_order })}
+        />
+      </FieldGroup>
+      <FieldGroup label={t("modal.app_settings.field.time_format")}>
+        <Select
+          title={t("modal.app_settings.field.time_format")}
+          accessibilityLabel={t("modal.app_settings.field.time_format")}
+          value={settings.time_format}
+          options={TIME_FORMATS.map((timeFormat) => ({
+            value: timeFormat,
+            label: `${t(`modal.app_settings.option.time_format.${timeFormat}`)} · ${
+              dateFormatSample({ ...dateFormat, timeFormat }).hour
+            }`,
+          }))}
+          onChange={(time_format) => onChange({ time_format })}
+        />
+      </FieldGroup>
       <SwitchRow
         label={t("modal.app_settings.field.vault_list_show_header_more_button")}
         value={settings.vault_list_show_header_more_button}

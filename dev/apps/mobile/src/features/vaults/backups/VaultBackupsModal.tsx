@@ -17,7 +17,8 @@ import {
   accountMarker,
   backupSectionSelection,
   fitBackupName,
-  formatBackupDate,
+  formatIsoDate,
+  type DateFormat,
   fileNameOfPath,
   formatBytes,
   jobStepCopy,
@@ -171,7 +172,7 @@ export function VaultBackupsModal({
   onCancelDelete,
   onDeleteNow,
 }: VaultBackupsModalProps) {
-  const { locale, t } = useTranslation();
+  const { dateFormat, t } = useTranslation();
   const { colors, typography } = useTheme();
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
   const backupService = useBackupService();
@@ -707,7 +708,7 @@ export function VaultBackupsModal({
                 onToggleSection={
                   selectable && choosable.length > 0 ? () => toggleSection(choosable) : undefined
                 }
-                locale={locale}
+                dateFormat={dateFormat}
                 selected={selected}
                 selectionDisabled={deleteTargets !== null || moving !== null}
                 movingKey={moveStepRowKey ?? runningMoveRowKey}
@@ -861,7 +862,7 @@ interface BackupSectionProps {
   selection: BackupSectionSelection;
   /** Absent while there is a single backup: row actions cover it. */
   onToggleSection?: () => void;
-  locale: string;
+  dateFormat: DateFormat;
   selected: Set<string>;
   selectionDisabled: boolean;
   /** The running export or move of a backup: nothing else changes it until that ends. */
@@ -911,7 +912,7 @@ function BackupSection({
   section,
   selection,
   onToggleSection,
-  locale,
+  dateFormat,
   selected,
   selectionDisabled,
   workOn,
@@ -1058,7 +1059,7 @@ function BackupSection({
                   <BackupRow
                     key={key}
                     entry={entry}
-                    locale={locale}
+                    dateFormat={dateFormat}
                     checked={Boolean(onToggleSelected) && selected.has(key)}
                     selectionDisabled={selectionDisabled}
                     work={workOn(key)}
@@ -1224,7 +1225,7 @@ function BackupSelectionBar({
 
 interface BackupRowProps {
   entry: VaultBackupEntry;
-  locale: string;
+  dateFormat: DateFormat;
   checked: boolean;
   selectionDisabled: boolean;
   /** The running export or move of this backup: nothing else changes it until that ends. */
@@ -1265,7 +1266,7 @@ interface BackupRowProps {
  */
 function BackupRow({
   entry,
-  locale,
+  dateFormat,
   checked,
   selectionDisabled,
   work,
@@ -1404,7 +1405,7 @@ function BackupRow({
               ) : null}
             </View>
             <Text style={typography.caption}>
-              {formatBackupDate(entry.createdAt, locale)}
+              {formatIsoDate(entry.createdAt, dateFormat)}
               <Text> · </Text>
               <Text style={typography.mono}>{formatBytes(entry.sizeBytes)}</Text>
               {entry.vaultId ? (

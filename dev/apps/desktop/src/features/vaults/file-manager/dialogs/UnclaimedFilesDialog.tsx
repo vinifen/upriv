@@ -256,11 +256,11 @@ const UnclaimedRow = memo(function UnclaimedRow({
   onPutBack,
   onDelete,
 }: UnclaimedRowProps) {
-  const { locale, t } = useTranslation();
+  const { dateFormat, t } = useTranslation();
   const checkboxId = useId();
   const { file } = item;
   const icon: IconName = file ? "file" : "warning";
-  const date = (ms: number) => formatIsoDate(new Date(ms).toISOString(), locale);
+  const date = (ms: number) => formatIsoDate(new Date(ms).toISOString(), dateFormat);
   return (
     <li
       className={[

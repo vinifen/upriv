@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   type BackupService,
+  type DateFormat,
   type FolderListService,
   type UnlockedFolderInfo,
   type VaultBackupListing,
@@ -36,6 +37,8 @@ const vault: VaultListItem = {
   lastAccessedWhen: "—",
   lastAccessedAt: "2026-01-01T00:00:00.000Z",
 };
+
+const DATE_FORMAT: DateFormat = { locale: "en", timeFormat: "24h", dateOrder: "day" };
 
 const backup = backupEntry("20260528120000", { sizeBytes: 10 });
 
@@ -80,7 +83,7 @@ function renderInfo(shown: VaultListItem = vault) {
       vault: shown,
       open: true,
       groups: [],
-      locale: "en",
+      dateFormat: DATE_FORMAT,
       vaultService,
       backupService,
       dataFolderService,

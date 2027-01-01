@@ -1,10 +1,5 @@
-import { formatIsoDate } from "../format/datetime";
 import { textForFileName, vaultIdIsValid } from "../vault/vaultId";
 import type { BackupNameRoom, VaultBackupEntry } from "./types";
-
-export function formatBackupDate(iso: string, locale: string): string {
-  return formatIsoDate(iso, locale);
-}
 
 /** Longest name of a backup, in characters (core `BACKUP_NAME_MAX_CHARS`). */
 export const BACKUP_NAME_MAX_CHARS = 80;

@@ -123,7 +123,7 @@ const mocks = vi.hoisted(() => {
     translation: {
       t: (key: string, params?: Record<string, string>) =>
         params ? `${key} ${Object.values(params).join(" ")}` : key,
-      locale: "en",
+      dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
     },
     publishRunningWork: vi.fn(),
     /** The Gate's ask for the list of the data folder that opens. */

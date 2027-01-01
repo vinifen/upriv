@@ -1,3 +1,4 @@
+import { formatIsoDateInNumbers, type DateFormat } from "../format/datetime";
 import type { InfoTranslate } from "../info/types";
 import { vaultLastAccessedLabel } from "./lastAccessed";
 import type { VaultListItem } from "./types";
@@ -11,15 +12,21 @@ export interface VaultRowWhen {
   unexpected: boolean;
 }
 
-/** What a vault's row says beside its status: the date it was last open, with no words, or that it closed unexpectedly. */
+/**
+ * What a vault's row says beside its status: the date it was last open, with
+ * no words, or that it closed unexpectedly. A `narrow` row has the date in
+ * numbers, which takes less room; its label has the date in full.
+ */
 export function vaultRowWhen(
   vault: Pick<VaultListItem, "session" | "uncleanClose" | "lastAccessedAt" | "lastAccessedWhen">,
-  locale: string,
+  dateFormat: DateFormat,
   t: InfoTranslate,
+  narrow = false,
 ): VaultRowWhen {
-  const text = vaultLastAccessedLabel(vault, locale);
-  const accessed = t("vault.last_accessed", { when: text });
+  const accessed = t("vault.last_accessed", { when: vaultLastAccessedLabel(vault, dateFormat) });
   if (vault.session !== null || vault.uncleanClose !== true) {
+    const write = narrow ? formatIsoDateInNumbers : undefined;
+    const text = vaultLastAccessedLabel(vault, dateFormat, write);
     return { text, label: accessed, unexpected: false };
   }
   const label = `${t("unlock.unclean_close")} ${accessed}`;

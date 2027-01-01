@@ -369,5 +369,5 @@ function SetupBody({ screen }: { screen: SetupScreenKind }) {
 const styles = StyleSheet.create({
   body: { gap: spacing.md },
   searching: { gap: spacing.xs },
-  localeSelect: { alignItems: "flex-end" },
+  localeSelect: { flexDirection: "row", justifyContent: "flex-end" },
 });

@@ -15,8 +15,8 @@ use crate::password::{
 };
 
 use super::toml::{
-    default_entries, default_keep, default_locale, default_log_level, default_sort,
-    default_sort_dir, default_theme, default_view,
+    default_date_order, default_entries, default_keep, default_locale, default_log_level,
+    default_sort, default_sort_dir, default_theme, default_time_format, default_view,
 };
 
 fn default_true() -> bool {
@@ -49,6 +49,13 @@ pub struct AppSettings {
 pub struct UiSettings {
     pub locale: String,
     pub theme: String,
+    /// How the UI writes an hour: one of `TIME_FORMATS`. What Upriv keeps
+    /// (logs, records, file names) has one form of its own.
+    #[serde(default = "default_time_format")]
+    pub time_format: String,
+    /// What a date of the UI starts with: one of `DATE_ORDERS`.
+    #[serde(default = "default_date_order")]
+    pub date_order: String,
     pub vault_list_sort: String,
     pub vault_list_sort_direction: String,
     pub vault_list_view: String,
@@ -197,6 +204,8 @@ impl Default for AppSettings {
             ui: UiSettings {
                 locale: default_locale(),
                 theme: default_theme(),
+                time_format: default_time_format(),
+                date_order: default_date_order(),
                 vault_list_sort: default_sort(),
                 vault_list_sort_direction: default_sort_dir(),
                 vault_list_view: default_view(),

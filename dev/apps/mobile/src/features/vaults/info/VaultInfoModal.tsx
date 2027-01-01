@@ -43,9 +43,9 @@ export function VaultInfoModal({
   groups = [],
   pipelineListStatus = {},
 }: VaultInfoModalProps) {
-  const { t } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { colors, typography } = useTheme();
-  const { settings, reportDataFolderIntegrityFailure } = useAppSettingsContext();
+  const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const vaultService = useVaultService();
   const backupService = useBackupService();
   const dataFolderService = useDataFolderService();
@@ -55,7 +55,7 @@ export function VaultInfoModal({
     vault,
     open,
     groups,
-    locale: settings.ui.locale,
+    dateFormat,
     vaultService,
     backupService,
     dataFolderService,

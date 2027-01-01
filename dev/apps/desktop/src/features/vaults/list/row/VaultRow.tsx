@@ -110,7 +110,7 @@ export function VaultRow({
   onPlainRecordRetry,
   onPlainRecordForget,
 }: VaultRowProps) {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { settings: appSettings } = useAppSettingsContext();
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
     vaultRowPresentation(vault, pipelineListStatus);
@@ -123,9 +123,9 @@ export function VaultRow({
   const estimatedWidth = useMemo(listWidthEstimate, []);
   const rowWidth = useElementWidth(articleRef, estimatedWidth);
   // One line at every width: a narrow row drops the name circle and the
-  // button labels, and the name truncates.
+  // button labels, writes its status and date smaller, and the name truncates.
   const comfortable = vaultRowChrome(rowWidth) === "comfortable";
-  const when = vaultRowWhen(vault, locale, t);
+  const when = vaultRowWhen(vault, dateFormat, t, !comfortable);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
 
   const activateRow = () => {
@@ -216,14 +216,22 @@ export function VaultRow({
                 <VaultHiddenIndicator hidden={vault.hidden} />
               </span>
             </h3>
-            <div className="flex min-w-0 items-center gap-2">
-              <VaultStatusBadge tone={tone} labelKey={labelKey} />
+            <div
+              className={[
+                "flex min-w-0 flex-wrap items-center gap-y-0.5",
+                comfortable ? "gap-x-2" : "gap-x-1",
+              ].join(" ")}
+            >
+              <VaultStatusBadge tone={tone} labelKey={labelKey} narrow={!comfortable} />
               <ElapsedTime
                 startedAt={vaultRowWorkClock(work)}
                 layout="inline"
                 fallback={
                   <span
-                    className="flex min-w-0 items-center gap-1 text-xs text-on-surface-variant"
+                    className={[
+                      "flex min-w-0 items-center gap-1 text-on-surface-variant",
+                      comfortable ? "text-xs" : "text-[10px]",
+                    ].join(" ")}
                     title={when.label}
                   >
                     {when.unexpected ? (

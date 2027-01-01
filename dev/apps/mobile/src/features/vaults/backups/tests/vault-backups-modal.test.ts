@@ -59,7 +59,10 @@ vi.mock("@/theme", () => ({
   }),
 }));
 vi.mock("@/i18n", () => ({
-  useTranslation: () => ({ t: (key: string) => key, locale: "en" }),
+  useTranslation: () => ({
+    t: (key: string) => key,
+    dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
+  }),
 }));
 vi.mock("@/platform/services", () => ({
   useBackupService: () => services.backups,

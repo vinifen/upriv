@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatIsoDate } from "../datetime";
+import { formatIsoDate, type DateFormat } from "../datetime";
 import { baseCollator, deviceCollator, monthFormat } from "../intl";
 
 const ISO = "2026-05-28T12:00:00.000Z";
+const EN: DateFormat = { locale: "en", timeFormat: "24h", dateOrder: "day" };
 
 // Node applies a new `TZ` to dates and Intl as soon as it is set.
 afterEach(() => {
@@ -26,13 +27,13 @@ describe("monthFormat", () => {
     vi.setSystemTime(new Date(ISO));
     vi.stubEnv("TZ", "UTC");
     vi.setSystemTime(Date.now() + 1_000);
-    const inUtc = formatIsoDate(ISO, "en");
-    expect(inUtc).toBe("28/May/26 12:00");
+    const inUtc = formatIsoDate(ISO, EN);
+    expect(inUtc).toBe("28/May/2026 12:00");
 
     vi.stubEnv("TZ", "America/Sao_Paulo");
     vi.setSystemTime(Date.now() + 1_000);
-    const inSaoPaulo = formatIsoDate(ISO, "en");
-    expect(inSaoPaulo).toBe("28/May/26 09:00");
+    const inSaoPaulo = formatIsoDate(ISO, EN);
+    expect(inSaoPaulo).toBe("28/May/2026 09:00");
     expect(monthFormat("en").resolvedOptions().timeZone).toBe("America/Sao_Paulo");
   });
 

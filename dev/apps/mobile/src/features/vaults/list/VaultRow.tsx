@@ -126,7 +126,7 @@ export function VaultRow({
   onPlainRecordRetry,
   onPlainRecordForget,
 }: VaultRowProps) {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { colors, typography, theme } = useTheme();
   const { settings: appSettings } = useAppSettingsContext();
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
@@ -136,10 +136,12 @@ export function VaultRow({
   const density = VAULT_ROW_DENSITY[viewMode === "blocks" ? "default" : viewMode];
   const blockTitleSize = VAULT_ROW_DENSITY.blocks.titleSize;
   const { chrome, onLayout: onChromeLayout } = useVaultRowChrome();
-  // One line at every width: a narrow row drops the name circle and the
-  // button labels, and the name truncates.
   const comfortable = chrome === "comfortable";
-  const when = vaultRowWhen(vault, locale, t);
+  // One line at every width: a narrow row drops the name circle and the
+  // button labels, writes its status and date smaller, and the name truncates.
+  // A card has a line of its own for both.
+  const narrow = variant === "row" && !comfortable;
+  const when = vaultRowWhen(vault, dateFormat, t, narrow);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const claimTouch = () => claimRowArmTouch(vault.id);
   const activateRow = () => {
@@ -192,11 +194,7 @@ export function VaultRow({
             <Icon name="warning" size={12} color={colors.onSurfaceVariant} />
           ) : null}
           <Text
-            style={[
-              typography.caption,
-              styles.meta,
-              variant === "block" || comfortable ? null : styles.narrowMeta,
-            ]}
+            style={[typography.caption, styles.meta, narrow ? styles.narrowMeta : null]}
             numberOfLines={1}
           >
             {when.text}
@@ -281,8 +279,8 @@ export function VaultRow({
           <VaultHiddenIndicator hidden={vault.hidden} />
         </View>
       </View>
-      <View style={[styles.metaRow, comfortable ? null : styles.narrowMetaRow]}>
-        <VaultStatusBadge tone={tone} labelKey={labelKey} />
+      <View style={[styles.metaRow, narrow ? styles.narrowMetaRow : null]}>
+        <VaultStatusBadge tone={tone} labelKey={labelKey} narrow={narrow} />
         <View style={styles.metaWhen} accessible accessibilityLabel={when.label}>
           {whenOrElapsed}
         </View>
@@ -470,8 +468,8 @@ const styles = StyleSheet.create({
   },
   narrowTop: { gap: 4 },
   narrowButtons: { gap: 8 },
-  narrowMetaRow: { columnGap: 6 },
-  narrowMeta: { fontSize: 11 },
+  narrowMetaRow: { columnGap: 4 },
+  narrowMeta: { fontSize: 10 },
   rowButtons: {
     flexShrink: 0,
     flexDirection: "row",

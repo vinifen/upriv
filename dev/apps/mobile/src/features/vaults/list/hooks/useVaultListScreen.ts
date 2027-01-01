@@ -169,7 +169,7 @@ interface AskedCreate {
 }
 
 export function useVaultListScreen() {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const vaultService = useVaultService();
   const vaultGroupService = useVaultGroupService();
   const lifecycleService = useVaultLifecycleService();
@@ -1973,7 +1973,7 @@ export function useVaultListScreen() {
 
   /** Run the create of a vault whose row is listed. */
   const runCreate = ({ result, passwords, answers }: AskedCreate) => {
-    const welcome = buildVaultWelcomeFiles(result, { t, locale });
+    const welcome = buildVaultWelcomeFiles(result, { t, dateFormat });
     const importPackage = createVaultImportPackage(result, passwords.archive);
     lifecycle.startCreatePipeline(
       result.vaultId,
