@@ -54,7 +54,7 @@ export function VaultGroupModal({
       titleIcon={VAULT_SETTINGS_MENU_ICON[AREA]}
       contextTitle={vault.displayName}
       onClose={draft.question.requestClose}
-      panelClassName="max-w-3xl"
+      size="page"
       footer={
         <SaveFooter
           save={draft.save}

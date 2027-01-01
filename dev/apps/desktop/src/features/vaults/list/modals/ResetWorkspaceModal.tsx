@@ -65,7 +65,7 @@ function ResetWorkspaceWindow({
       contextTitle={vault.displayName}
       onClose={resetting ? () => {} : onClose}
       dismissible={!resetting}
-      panelClassName="max-w-md"
+      size="question"
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" size="md" disabled={resetting} onClick={onClose}>

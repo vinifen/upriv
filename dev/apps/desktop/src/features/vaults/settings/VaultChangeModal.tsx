@@ -263,7 +263,7 @@ export function VaultChangeModal({
       titleIcon={VAULT_SETTINGS_MENU_ICON[area]}
       contextTitle={vault.displayName}
       onClose={requestClose}
-      panelClassName="max-w-3xl"
+      size="page"
       footer={
         <WindowFooter
           question={question}

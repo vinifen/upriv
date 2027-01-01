@@ -32,7 +32,7 @@ export function CloseNowModal({ vault, unsaved, asks, onCancel, onConfirm }: Clo
       title={t("modal.lock_now.title")}
       titleIcon="lock"
       contextTitle={vault?.displayName}
-      panelClassName="max-w-md"
+      size="form"
       onClose={onCancel}
       footer={
         <ModalFooterActions layout="dialog">

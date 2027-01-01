@@ -216,7 +216,7 @@ export function PlainPlaceModal({
         onClose={() => {
           if (!submitting) onClose();
         }}
-        panelClassName="max-w-lg"
+        size="form"
         rootClassName="z-[140]"
         footer={
           <div className="flex flex-wrap justify-end gap-2">
@@ -375,7 +375,7 @@ export function PlainHeldModal({ watch }: { watch: PlainFolderWatch }) {
       titleIcon="folder"
       contextTitle={question?.vaultName}
       onClose={close}
-      panelClassName="max-w-lg"
+      size="form"
       rootClassName="z-[140]"
       footer={
         <div className="flex flex-wrap justify-end gap-2">

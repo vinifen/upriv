@@ -166,7 +166,7 @@ export function AppSettingsModal({
         title={t("modal.app_settings.title")}
         titleIcon="settings"
         onClose={question.requestClose}
-        panelClassName="max-w-3xl"
+        size="page"
         footer={
           settingsTooNew ? undefined : (
             <SaveFooter

@@ -243,7 +243,7 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
       titleIcon="folder"
       onClose={() => undefined}
       dismissible={false}
-      panelClassName="max-w-lg"
+      size="list"
       footer={
         <DataFolderConfirmFooter
           busy={busy}

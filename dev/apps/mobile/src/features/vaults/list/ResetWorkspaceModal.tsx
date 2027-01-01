@@ -66,6 +66,7 @@ function ResetWorkspaceWindow({
       open
       title={t("modal.reset_workspace.title")}
       titleIcon={VAULT_SETTINGS_MENU_ICON.reset_workspace}
+      size="question"
       contextTitle={vault.displayName}
       onClose={resetting ? () => {} : onClose}
       dismissible={!resetting}

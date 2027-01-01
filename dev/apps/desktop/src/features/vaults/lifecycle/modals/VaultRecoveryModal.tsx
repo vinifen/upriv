@@ -130,7 +130,7 @@ export function VaultRecoveryModal({
       titleIcon="refresh"
       contextTitle={vault.displayName}
       onClose={onClose}
-      panelClassName="max-w-lg"
+      size="form"
       footer={<div className="flex flex-wrap justify-end gap-2">{actions}</div>}
     >
       {body}

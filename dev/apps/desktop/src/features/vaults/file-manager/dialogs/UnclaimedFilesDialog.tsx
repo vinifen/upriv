@@ -53,7 +53,7 @@ export function UnclaimedFilesDialog({ fm, open }: { fm: FileManagerApi; open: b
       title={t("modal.file_manager.unclaimed.title")}
       titleIcon="archive"
       onClose={() => unclaimed.show(false)}
-      panelClassName="max-w-2xl"
+      size="list"
       rootClassName="z-[120]"
       bodyScroll={false}
     >

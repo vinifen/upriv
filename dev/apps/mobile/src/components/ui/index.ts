@@ -5,7 +5,7 @@ export { MenuActionItem } from "./MenuActionItem";
 export { DropdownMenu, type DropdownMenuItem } from "./DropdownMenu";
 export { DropdownPanel, MenuGroupLabel, type DropdownPanelHandle } from "./DropdownPanel";
 export { DropdownOverlayProvider } from "./DropdownOverlayHost";
-export { Modal, type ModalProps, type ModalPanelClassName } from "./Modal";
+export { Modal, type ModalProps } from "./Modal";
 export { FooterFailure } from "./FooterFailure";
 export { FooterNotice } from "./FooterNotice";
 export { SaveFooter } from "./SaveFooter";

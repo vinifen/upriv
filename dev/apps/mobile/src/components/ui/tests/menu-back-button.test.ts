@@ -78,7 +78,14 @@ const select = () =>
     accessibilityLabel: "Compression",
   });
 const inWindow = (children: ReactNode, dismissible = true) =>
-  createElement(Modal, { open: true, title: "Backups", onClose, dismissible, children });
+  createElement(Modal, {
+    open: true,
+    size: "list",
+    title: "Backups",
+    onClose,
+    dismissible,
+    children,
+  });
 
 function render(node: ReactNode) {
   act(() => {

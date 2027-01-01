@@ -82,7 +82,7 @@ export function VaultInfoModal({
       title={t("modal.vault_info.title")}
       titleIcon="info"
       contextTitle={vault.displayName}
-      panelClassName="max-w-3xl"
+      size="page"
     >
       {snapshot ? (
         <View style={styles.sections}>

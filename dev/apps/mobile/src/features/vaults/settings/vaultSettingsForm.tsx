@@ -40,7 +40,7 @@ import {
   PolicyRadioOption,
   SettingsAccordionSection,
   VaultBackupFolderField,
-  VaultSettingsOverwritingSection,
+  VaultSettingsPrivacySection,
   VaultUnlockedFolderSection,
 } from "@/components/settings";
 import {
@@ -207,9 +207,9 @@ function renderSection(
           onChange={(patch) => patchDraft("backup", patch)}
         />
       );
-    case "overwriting":
+    case "privacy":
       return (
-        <VaultSettingsOverwritingSection
+        <VaultSettingsPrivacySection
           settings={draft.security}
           plaintext={draft.storage.mode === "plain_text"}
           onChange={(patch) => patchDraft("security", patch)}

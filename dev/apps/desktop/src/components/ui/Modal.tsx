@@ -14,8 +14,10 @@ import {
   MODAL_CLOSE_MS,
   MODAL_OPEN_MS,
   MODAL_SCALE_FROM,
+  MODAL_WIDTHS,
   acquireOpenModal,
   releaseOpenModal,
+  type ModalSize,
 } from "@upriv/shared";
 import { acquireScrollLock, releaseScrollLock } from "./scrollLock";
 import { cycleTabInside } from "./tabCycle";
@@ -111,8 +113,8 @@ export interface ModalProps {
   footer?: ReactNode;
   /** Extra controls beside the close button (e.g. options menu). */
   headerActions?: ReactNode;
-  /** Panel width utility (default `max-w-lg`). */
-  panelClassName?: string;
+  /** How wide it may grow. */
+  size: ModalSize;
   /** Stacking above other overlays (default `z-[100]`). */
   rootClassName?: string;
   /** When false, hide close control and ignore Escape / backdrop click (blocking flows). */
@@ -135,7 +137,7 @@ export function Modal({
   children,
   footer,
   headerActions,
-  panelClassName = "max-w-lg",
+  size,
   rootClassName = "z-[100]",
   dismissible = true,
   bodyScroll = true,
@@ -335,9 +337,8 @@ export function Modal({
             "origin-center transition-[opacity,transform] motion-reduce:!transition-none",
             visible ? "opacity-100" : "opacity-0",
             scrollFooterLayout ? "min-h-0 sm:max-h-[min(88vh,calc(100vh-2.5rem))]" : "",
-            panelClassName,
           ].join(" ")}
-          style={motionStyle}
+          style={{ ...motionStyle, maxWidth: MODAL_WIDTHS[size] }}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >

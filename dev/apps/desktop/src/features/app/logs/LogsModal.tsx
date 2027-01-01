@@ -361,7 +361,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
         titleIcon="terminal"
         contextTitle={activeFile?.filename}
         onClose={onClose}
-        panelClassName="max-w-5xl"
+        size="wide"
         footer={footer}
       >
         {activeFile ? (

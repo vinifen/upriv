@@ -620,7 +620,7 @@ export function VaultBackupsModal({
       titleIcon="archive"
       contextTitle={vault.displayName}
       onClose={handleClose}
-      panelClassName="max-w-2xl"
+      size="list"
       overlay={
         toast ? (
           <Toast toast={toast} onDismiss={dismissToast} />

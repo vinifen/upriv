@@ -125,7 +125,7 @@ function UnlockDialog({
       titleIcon="lock-open"
       contextTitle={vault.displayName}
       onClose={onClose}
-      panelClassName="max-w-md"
+      size="question"
       dismissible
       footer={
         <ModalFooterActions layout="dialog">

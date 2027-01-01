@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { VaultSettings } from "@upriv/shared";
-import { VaultSettingsOverwritingSection } from "@/components/settings";
+import { VaultSettingsPrivacySection } from "@/components/settings";
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 
@@ -17,7 +17,7 @@ function show(
 ) {
   const onChange = vi.fn();
   render(
-    createElement(VaultSettingsOverwritingSection, {
+    createElement(VaultSettingsPrivacySection, {
       settings: { ...SECURITY, ...options.security },
       plaintext: options.plaintext ?? false,
       onChange,
@@ -32,11 +32,11 @@ function option(mode: "keys" | "none" | "all"): HTMLInputElement {
 
 afterEach(cleanup);
 
-describe("VaultSettingsOverwritingSection", () => {
+describe("VaultSettingsPrivacySection", () => {
   it("offers the three modes in order, each said of what the vault lets go of", () => {
     show({ security: { overwrite: "all" } });
     const group = screen.getByRole("radiogroup", {
-      name: "modal.vault_settings.section.overwriting",
+      name: "modal.vault_settings.field.overwrite.title",
     });
     const radios = Array.from(group.querySelectorAll<HTMLInputElement>("input[type=radio]"));
     expect(radios.map((radio) => radio.value)).toEqual(["keys", "none", "all"]);

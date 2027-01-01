@@ -45,7 +45,7 @@ describe("createVaultSectionSummary", () => {
     expect(text("file_manager")).toBe("Asks for confirmation");
     expect(text("storage")).toBe("Encrypted directory");
     expect(text("unlocked_folder")).toBe("As App settings");
-    expect(text("overwriting")).toBe("Overwrite the keys");
+    expect(text("privacy")).toBe("Overwrite the keys · Sizes hidden");
   });
 
   it("says whether the vault shows, and the group it joins decides", () => {

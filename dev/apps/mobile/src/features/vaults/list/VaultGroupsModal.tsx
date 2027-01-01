@@ -53,7 +53,7 @@ export function VaultGroupsModal({
       title={t("app.menu.groups")}
       titleIcon="layers"
       onClose={question.requestClose}
-      panelClassName="max-w-3xl"
+      size="page"
       footer={<SaveFooter save={save} question={question} canSave={canSave} onSave={submit} />}
     >
       <SavingFields saving={save.busy} slow={save.slow} question={question}>

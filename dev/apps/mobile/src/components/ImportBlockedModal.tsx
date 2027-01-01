@@ -76,6 +76,7 @@ export function ImportBlockedModal({ report, onProceed, onClose }: ImportBlocked
       open={report !== null}
       title={title}
       titleIcon="warning"
+      size="form"
       contextTitle={report?.vaultName}
       onClose={onClose}
       bodyScroll={false}

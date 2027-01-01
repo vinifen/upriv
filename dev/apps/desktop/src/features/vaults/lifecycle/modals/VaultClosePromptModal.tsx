@@ -57,7 +57,7 @@ export function VaultClosePromptModal({
       contextTitle={prompt.all ? undefined : vaultName}
       titleIcon="file"
       onClose={onCancel}
-      panelClassName="max-w-md"
+      size="question"
       rootClassName="z-[130]"
       footer={
         unsaved ? (

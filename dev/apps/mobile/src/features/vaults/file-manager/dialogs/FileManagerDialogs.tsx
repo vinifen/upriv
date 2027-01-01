@@ -61,7 +61,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
           open
           title={t("modal.file_manager.link.title")}
           onClose={fm.links.cancel}
-          panelClassName="max-w-md"
+          size="question"
           footer={
             <ModalFooterActions layout="dialog">
               <Button
@@ -114,7 +114,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
         title={t("modal.file_manager.delete.title")}
         titleIcon="trash"
         contextTitle={deleteTarget?.name}
-        panelClassName="max-w-md"
+        size="question"
         onClose={closeDelete}
         footer={
           <ModalFooterActions layout="dialog">
@@ -160,7 +160,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
             : t("modal.file_manager.unsaved.title")
         }
         titleIcon="file"
-        panelClassName="max-w-md"
+        size="question"
         onClose={cancelUnsavedPrompt}
         footer={
           isImportInProgressPrompt ? (
@@ -222,7 +222,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
         open={promptsOpen && fm.changedFile.path !== null}
         title={t("modal.file_manager.changed.title")}
         titleIcon="file"
-        panelClassName="max-w-md"
+        size="question"
         onClose={() => fm.changedFile.answer("cancel")}
         footer={
           <ModalFooterActions layout="dialog">

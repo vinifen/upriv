@@ -382,7 +382,7 @@ export function DataFolderModal({
       title={t("modal.data_folder.title")}
       titleIcon="folder"
       onClose={requestClose}
-      panelClassName="max-w-lg"
+      size="list"
       footer={footer}
       overlay={<Toast toast={listToast} onDismiss={onDismissListToast} />}
     >

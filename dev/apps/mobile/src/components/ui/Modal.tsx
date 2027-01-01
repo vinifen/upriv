@@ -10,8 +10,6 @@ import {
   Text,
   useWindowDimensions,
   View,
-  type StyleProp,
-  type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "@/components/icons";
@@ -19,8 +17,10 @@ import {
   MODAL_CLOSE_MS,
   MODAL_OPEN_MS,
   MODAL_SCALE_FROM,
+  MODAL_WIDTHS,
   acquireOpenModal,
   releaseOpenModal,
+  type ModalSize,
 } from "@upriv/shared";
 import { useTheme } from "@/theme";
 import { MODAL_MAX_HEIGHT_RATIO, modalShadow, radii, spacing } from "@/theme/tokens";
@@ -29,17 +29,6 @@ import { noteIdleActivity } from "@/lib/idleActivity";
 import { DropdownOverlayProvider, type DropdownOverlayHandle } from "./DropdownOverlayHost";
 import { RevealScrollView } from "./RevealScrollView";
 import { ScrimDismiss } from "./ScrimDismiss";
-
-/** Tailwind-equivalent widths used by desktop `panelClassName`. */
-export type ModalPanelClassName = "max-w-md" | "max-w-lg" | "max-w-2xl" | "max-w-3xl" | "max-w-5xl";
-
-const PANEL_MAX_WIDTH: Record<ModalPanelClassName, number> = {
-  "max-w-md": 448,
-  "max-w-lg": 512,
-  "max-w-2xl": 672,
-  "max-w-3xl": 768,
-  "max-w-5xl": 1024,
-};
 
 /** Desktop Modal CSS `cubic-bezier(0.22, 1, 0.36, 1)`. */
 const enterEase = Easing.bezier(0.22, 1, 0.36, 1);
@@ -53,8 +42,8 @@ export interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  /** Panel width utility — same tokens as desktop (`max-w-lg` default). */
-  panelClassName?: ModalPanelClassName;
+  /** How wide it may grow, on a tablet or on its side. */
+  size: ModalSize;
   /** When false, hide close control and ignore back / backdrop (blocking flows). */
   dismissible?: boolean;
   /**
@@ -62,8 +51,6 @@ export interface ModalProps {
    * or a caller-owned scroll pane (avoids VirtualizedList-in-ScrollView).
    */
   bodyScroll?: boolean;
-  /** Extra panel styles (escape hatch; prefer `panelClassName`). */
-  panelStyle?: StyleProp<ViewStyle>;
   /** Smaller title cluster — File Manager / short dialogs. */
   compact?: boolean;
   /** Drawn over the dialog (toasts) — same window as `RnModal`. */
@@ -79,10 +66,9 @@ export function Modal({
   onClose,
   children,
   footer,
-  panelClassName = "max-w-lg",
+  size,
   dismissible = true,
   bodyScroll = true,
-  panelStyle,
   compact = false,
   overlay,
 }: ModalProps) {
@@ -185,8 +171,6 @@ export function Modal({
 
   if (!mounted) return null;
 
-  const maxWidth = PANEL_MAX_WIDTH[panelClassName];
-
   const body = bodyScroll ? (
     <RevealScrollView
       style={styles.bodyScroll}
@@ -254,14 +238,13 @@ export function Modal({
                   styles.panel,
                   {
                     backgroundColor: colors.surfaceContainerHigh,
-                    maxWidth,
+                    maxWidth: MODAL_WIDTHS[size],
                     width: "100%",
                     maxHeight: panelMaxH,
                     opacity,
                     transform: [{ scale }],
                     paddingBottom: footer ? 0 : spacing.lg,
                   },
-                  panelStyle,
                 ]}
               >
                 <View style={[styles.header, compact ? styles.headerCompact : null]}>

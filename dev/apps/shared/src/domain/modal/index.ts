@@ -1,3 +1,4 @@
+export { MODAL_WIDTHS, type ModalSize } from "./sizes";
 export {
   acquireOpenModal,
   releaseOpenModal,

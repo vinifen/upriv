@@ -161,7 +161,7 @@ function ImportIntoVaultWindow({
       titleIcon="add"
       contextTitle={vault.displayName}
       onClose={onClose}
-      panelClassName="max-w-lg"
+      size="form"
       footer={
         <View style={styles.footer}>
           {reason ? <FooterFailure>{reason}</FooterFailure> : null}

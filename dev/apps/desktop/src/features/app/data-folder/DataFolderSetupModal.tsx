@@ -241,7 +241,7 @@ export function DataFolderSetupModal({ setup, onOpened }: DataFolderSetupModalPr
       titleIcon="folder"
       onClose={() => undefined}
       dismissible={false}
-      panelClassName="max-w-2xl"
+      size="list"
       rootClassName="z-[200]"
       footer={
         <DataFolderConfirmFooter

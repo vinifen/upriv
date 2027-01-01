@@ -88,7 +88,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
         title={t("modal.help.title")}
         titleIcon="help"
         onClose={onClose}
-        panelClassName="max-w-3xl"
+        size="page"
         footer={footer}
       >
         <View style={styles.content}>

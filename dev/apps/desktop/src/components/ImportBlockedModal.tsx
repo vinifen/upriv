@@ -47,7 +47,7 @@ export function ImportBlockedModal({
       titleIcon="warning"
       contextTitle={report?.vaultName}
       onClose={onClose}
-      panelClassName="max-w-xl"
+      size="form"
       rootClassName={rootClassName}
       footer={
         <div className="flex flex-wrap justify-end gap-2">

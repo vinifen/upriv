@@ -609,7 +609,7 @@ export function ExportVaultModal({
         onClose();
       }}
       dismissible
-      panelClassName="max-w-3xl"
+      size="page"
       footer={
         <View style={styles.footerCol}>
           {secondPress.armed && riskKey ? <FooterNotice>{t(riskKey)}</FooterNotice> : null}

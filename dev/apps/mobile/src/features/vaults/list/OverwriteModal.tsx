@@ -26,6 +26,7 @@ export function OverwriteModal({ state }: { state: OverwriteWindow }) {
       open
       title={t("overwrite.title")}
       titleIcon="trash"
+      size="form"
       onClose={state.close}
       footer={
         <ModalFooterActions layout="dialog">

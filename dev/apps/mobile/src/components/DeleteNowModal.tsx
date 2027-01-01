@@ -42,7 +42,7 @@ export function DeleteNowModal({
       title={t(TITLE_KEYS[subject])}
       titleIcon="trash"
       contextTitle={contextTitle}
-      panelClassName="max-w-md"
+      size="question"
       onClose={onCancel}
       footer={
         <ModalFooterActions layout="dialog">

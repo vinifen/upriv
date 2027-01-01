@@ -27,7 +27,7 @@ export function OverwriteModal({ state }: { state: OverwriteWindow }) {
       title={t("overwrite.title")}
       titleIcon="trash"
       onClose={state.close}
-      panelClassName="max-w-lg"
+      size="form"
       footer={
         <div className="flex justify-end">
           {job ? (

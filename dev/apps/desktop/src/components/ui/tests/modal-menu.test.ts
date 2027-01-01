@@ -30,6 +30,7 @@ describe("a menu opened inside a modal", () => {
     render(
       createElement(Modal, {
         open: true,
+        size: "question",
         title: "Settings",
         onClose: () => {},
         children: createElement(DropdownMenu, {
@@ -65,6 +66,7 @@ describe("a menu opened inside a modal", () => {
     render(
       createElement(Modal, {
         open: true,
+        size: "question",
         title: "Backups",
         onClose: () => {},
         children: createElement(DropdownMenu, {

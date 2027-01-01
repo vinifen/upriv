@@ -69,7 +69,7 @@ export function ThirdPartyNoticesModal({ open, onClose }: { open: boolean; onClo
       onClose={onClose}
       title={t("modal.third_party_notices.title")}
       titleIcon="info"
-      panelClassName="max-w-3xl"
+      size="page"
       bodyScroll={notices.kind !== "ready"}
     >
       {notices.kind === "ready" ? (

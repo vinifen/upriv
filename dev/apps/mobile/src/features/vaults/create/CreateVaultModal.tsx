@@ -270,7 +270,7 @@ export function CreateVaultModal({
       title={t("vault.create.title")}
       titleIcon="add"
       onClose={requestClose}
-      panelClassName="max-w-3xl"
+      size="page"
       bodyScroll={false}
       footer={footer}
     >

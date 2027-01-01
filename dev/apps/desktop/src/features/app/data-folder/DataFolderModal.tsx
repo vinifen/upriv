@@ -373,7 +373,7 @@ export function DataFolderModal({
       title={t("modal.data_folder.title")}
       titleIcon="folder"
       onClose={requestClose}
-      panelClassName="max-w-2xl"
+      size="list"
       footer={footer}
     >
       <div

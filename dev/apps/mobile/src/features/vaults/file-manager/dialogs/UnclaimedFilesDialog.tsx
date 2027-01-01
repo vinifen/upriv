@@ -50,7 +50,7 @@ export function UnclaimedFilesDialog({ fm, open }: { fm: FileManagerApi; open: b
       open={open && unclaimed.open}
       title={t("modal.file_manager.unclaimed.title")}
       titleIcon="archive"
-      panelClassName="max-w-2xl"
+      size="list"
       onClose={() => unclaimed.show(false)}
       footer={
         review.asking ? (

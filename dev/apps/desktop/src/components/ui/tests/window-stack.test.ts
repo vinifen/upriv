@@ -32,6 +32,7 @@ function windows(props: { question: boolean; dismissible?: boolean }) {
     null,
     createElement(Modal, {
       open: props.question,
+      size: "question",
       dismissible: props.dismissible ?? true,
       title: "Question",
       onClose: closes.question,
@@ -39,6 +40,7 @@ function windows(props: { question: boolean; dismissible?: boolean }) {
     }),
     createElement(Modal, {
       open: true,
+      size: "question",
       title: "Settings",
       onClose: closes.settings,
       children: null,

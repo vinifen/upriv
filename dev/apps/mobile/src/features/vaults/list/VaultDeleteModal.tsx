@@ -150,7 +150,7 @@ function VaultDeleteWindow({
       title={t("modal.delete_vault.title")}
       titleIcon={VAULT_SETTINGS_MENU_ICON.delete}
       contextTitle={vault.displayName}
-      panelClassName="max-w-lg"
+      size="form"
       onClose={onClose}
       footer={footer}
     >

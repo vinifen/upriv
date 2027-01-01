@@ -61,14 +61,14 @@ describe("normalizeVaultSettings", () => {
 });
 
 describe("VAULT_SETTINGS_SECTIONS", () => {
-  it("lists the sections, Overwriting last, with the storage value on a screen of its own", () => {
+  it("lists the sections, Privacy last, with the storage value on a screen of its own", () => {
     expect(VAULT_SETTINGS_SECTIONS).toEqual([
       "vault",
       "unlocked_folder",
       "backup",
       "auto_close",
       "clipboard",
-      "overwriting",
+      "privacy",
     ]);
   });
 });

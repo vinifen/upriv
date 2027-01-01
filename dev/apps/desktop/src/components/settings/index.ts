@@ -1,5 +1,5 @@
 export { VaultSettingsSection } from "./VaultSettingsSection";
-export { VaultSettingsOverwritingSection } from "./VaultSettingsOverwritingSection";
+export { VaultSettingsPrivacySection } from "./VaultSettingsPrivacySection";
 export { DeleteModeChoice } from "./DeleteModeChoice";
 export { IntegerInput } from "./IntegerInput";
 export { VaultChangePasswordFields } from "./VaultChangePasswordFields";

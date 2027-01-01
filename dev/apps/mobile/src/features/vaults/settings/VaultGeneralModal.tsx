@@ -102,7 +102,7 @@ export function VaultGeneralModal(props: VaultGeneralModalProps) {
         titleIcon={VAULT_SETTINGS_MENU_ICON[AREA]}
         contextTitle={vault.displayName}
         onClose={question.requestClose}
-        panelClassName="max-w-3xl"
+        size="page"
         footer={
           form ? (
             <SaveFooter

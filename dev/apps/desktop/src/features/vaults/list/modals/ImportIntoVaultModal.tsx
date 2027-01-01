@@ -145,7 +145,7 @@ function ImportIntoVaultWindow({
       titleIcon="add"
       contextTitle={vault.displayName}
       onClose={onClose}
-      panelClassName="max-w-lg"
+      size="form"
       footer={footer}
     >
       {running ? (

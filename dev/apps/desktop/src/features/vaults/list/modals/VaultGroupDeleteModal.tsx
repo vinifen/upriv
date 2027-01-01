@@ -49,7 +49,7 @@ export function VaultGroupDeleteModal({
       titleIcon="trash"
       contextTitle={group.displayName}
       onClose={onClose}
-      panelClassName="max-w-md"
+      size="question"
       footer={
         <div className="space-y-3">
           {failure ? (

@@ -80,7 +80,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         title={t("modal.data_folder_setup.title")}
         titleIcon="folder"
         onClose={gate.dismissEnvFolder}
-        panelClassName="max-w-lg"
+        size="form"
         dismissible
         footer={
           <ModalFooterActions layout="confirm">

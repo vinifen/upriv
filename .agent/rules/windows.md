@@ -1,6 +1,18 @@
 # Windows, keyboard, pickers, and menus
 
-What a window does when its work ends, when the phone's keyboard and a file picker open, and what a menu keeps in sight. Desktop and mobile alike.
+How wide a window is, what it does when its work ends, when the phone's keyboard and a file picker open, and what a menu keeps in sight. Desktop and mobile alike.
+
+## How wide a window is
+
+A window picks one of five sizes by what it holds (`size` of `Modal`, `MODAL_WIDTHS`), and never writes a width of its own. On a phone they count on a tablet and on its side.
+
+| `size` | Up to | For |
+|--------|-------|-----|
+| `question` | 448 px | A short question, or one password: Unlock, Delete now, Delete group, the file manager's questions, Reset workspace, a driver to install |
+| `form` | 576 px | A question with a list or a form in it: Close now, Quit now, the quit's list, Overwrite files, Import into vault, items that cannot be imported, Delete vault, recovery, the plain-text folder's windows |
+| `list` | 672 px | A list to work in: Backups, Data folder, Setup, Unclaimed data |
+| `page` | 768 px | Settings and reading: App settings, vault settings, groups, Create vault, Export copy, Info, Help, the third-party notices |
+| `wide` | 1024 px | Logs |
 
 ## When a window closes
 
@@ -46,6 +58,7 @@ A phone's Back button closes the menu or the list of choices that shows, and onl
 
 ## Do not
 
+- Give a window a width that is not one of the five.
 - Leave a one-thing window open once its work is done, or close it with no toast.
 - Ask for a second press to save.
 - Refuse to close a window because it saves.

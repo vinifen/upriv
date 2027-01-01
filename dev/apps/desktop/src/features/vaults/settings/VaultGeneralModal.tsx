@@ -30,7 +30,7 @@ import {
   VaultSettingsBackupSection,
   VaultSettingsClipboardSection,
   VaultSettingsCloseSection,
-  VaultSettingsOverwritingSection,
+  VaultSettingsPrivacySection,
   VaultSettingsSection,
   VaultSettingsUnlockedFolderSection,
   VaultSettingsVaultSection,
@@ -197,9 +197,9 @@ export function VaultGeneralModal(props: VaultGeneralModalProps) {
             onChange={(change) => patch("backup", change)}
           />
         );
-      case "overwriting":
+      case "privacy":
         return (
-          <VaultSettingsOverwritingSection
+          <VaultSettingsPrivacySection
             settings={form.security}
             plaintext={plaintext}
             onChange={(change) => patch("security", change)}
@@ -216,7 +216,7 @@ export function VaultGeneralModal(props: VaultGeneralModalProps) {
         titleIcon={VAULT_SETTINGS_MENU_ICON[AREA]}
         contextTitle={vault.displayName}
         onClose={question.requestClose}
-        panelClassName="max-w-3xl"
+        size="page"
         footer={
           form ? (
             <SaveFooter

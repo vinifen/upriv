@@ -21,7 +21,7 @@ export type CreateVaultSectionId =
   | "clipboard"
   | "list"
   | "file_manager"
-  | "overwriting";
+  | "privacy";
 
 /** The controls of a section that can hold a problem, the sections in screen order. */
 const SECTION_FIELDS: Record<CreateVaultSectionId, readonly CreateVaultErrorField[]> = {
@@ -33,7 +33,7 @@ const SECTION_FIELDS: Record<CreateVaultSectionId, readonly CreateVaultErrorFiel
   clipboard: [],
   list: ["group", "groupName"],
   file_manager: [],
-  overwriting: [],
+  privacy: [],
 };
 
 /** What a section's header says beside its title, so its choice shows while it is closed. */
@@ -92,6 +92,12 @@ function fileManagerText({ file_manager }: CreateVaultDraft, t: Translate): stri
     : t("vault.create.summary.asks_none");
 }
 
+function privacyText({ security }: CreateVaultDraft, t: Translate): string {
+  const mode = t(`modal.delete_mode.${security.overwrite}.title`);
+  const sizes = t(`vault.create.summary.sizes_${security.hide_sizes ? "hidden" : "shown"}`);
+  return `${mode} · ${sizes}`;
+}
+
 function kdfText(draft: CreateVaultDraft, { locale, t }: SummaryContext): string | null {
   const cost = createVaultMakesNewStore(draft) ? kdfCostFromChoice(draft.kdf) : draft.archiveKdf;
   return cost ? kdfCostLabel(cost, locale, t) : null;
@@ -134,8 +140,8 @@ function valueText(
       return storageModeIsPlaintext(draft.storage.mode)
         ? t("modal.info.value.encrypted_switch.on")
         : t(`modal.info.value.encrypted_switch.${draft.unlocked_folder.when_encrypted}`);
-    case "overwriting":
-      return t(`modal.delete_mode.${draft.security.overwrite}.title`);
+    case "privacy":
+      return privacyText(draft, t);
   }
 }
 

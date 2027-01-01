@@ -43,7 +43,7 @@ export function DeleteNowModal({
       titleIcon="trash"
       contextTitle={contextTitle}
       onClose={onCancel}
-      panelClassName="max-w-md"
+      size="question"
       rootClassName={rootClassName}
       footer={
         <div className="flex flex-wrap justify-end gap-2">

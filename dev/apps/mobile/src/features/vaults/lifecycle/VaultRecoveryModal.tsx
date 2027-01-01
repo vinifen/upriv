@@ -139,7 +139,7 @@ export function VaultRecoveryModal({
       titleIcon="refresh"
       contextTitle={vault.displayName}
       onClose={onClose}
-      panelClassName="max-w-lg"
+      size="form"
       footer={<ModalFooterActions layout="dialog">{actions}</ModalFooterActions>}
     >
       {body}

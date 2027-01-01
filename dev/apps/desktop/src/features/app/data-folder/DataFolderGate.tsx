@@ -81,7 +81,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
           titleIcon="folder"
           onClose={gate.dismissEnvFolder}
           dismissible
-          panelClassName="max-w-lg"
+          size="form"
           rootClassName="z-[200]"
           footer={
             <div className="flex justify-end">

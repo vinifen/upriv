@@ -146,6 +146,7 @@ export function PlainPlaceModal({
       open={open}
       title={t("plain.place.title")}
       titleIcon="folder"
+      size="form"
       contextTitle={vaultName}
       onClose={() => {
         if (!submitting) onClose();
@@ -300,6 +301,7 @@ export function PlainHeldModal({ watch }: { watch: PlainFolderWatch }) {
       open={question !== null}
       title={t("plain.held.title")}
       titleIcon="folder"
+      size="form"
       contextTitle={question?.vaultName}
       onClose={close}
       footer={
@@ -385,6 +387,7 @@ export function PlainUnlockedConfirmModal({
       open={open}
       title={t("unlocked_folder.confirm.title")}
       titleIcon="folder"
+      size="form"
       contextTitle={vaultName}
       onClose={onReject}
       dismissible={false}
