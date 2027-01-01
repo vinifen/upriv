@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::device::{this_device, DeviceSystem};
-use crate::error::Result;
+use crate::error::{Result, UprivError};
 use crate::folder_list::backup::{self, AppBackupFolders, BackupPlace, VaultBackupChoice};
 use crate::folder_list::backup_dirs::remove_empty_zips_dirs;
 use crate::folder_list::folder_file::{
@@ -349,8 +349,10 @@ pub(super) fn check_target(
     );
     within_limit_unless(&target.base, kind, limit, stopped, move || {
         // A writable probe itself creates a file, so validate the chain first.
-        if super::backup::check_backup_dirs(&dir).is_err() {
-            return FolderState::Refused;
+        match super::backup::check_backup_dirs(&dir) {
+            Ok(()) => {}
+            Err(UprivError::Io(error)) => return FolderState::of_io(&error),
+            Err(_) => return FolderState::Refused,
         }
         if !base.host_is_dir() {
             return FolderState::Missing;
@@ -609,6 +611,52 @@ mod tests {
         let target = row_target(&gone, tmp.path());
         assert_eq!(check(&target, None), FolderState::Missing);
         assert!(!gone.host_exists());
+    }
+
+    /// A phone's picked folder that was deleted, or whose drive is away: every
+    /// operation in it fails.
+    #[test]
+    fn a_picked_folder_that_does_not_answer_is_missing() {
+        use std::sync::{atomic::Ordering, Arc};
+        const TREE: &str = "content://test/tree/backup-row-away";
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Arc::new(crate::host_fs::test_bridge::TempBridge::new(dir.path()));
+        let row = crate::host_fs::mount_tree(TREE, bridge.clone());
+        let target = row_target(&row, dir.path());
+        assert_eq!(check(&target, None), FolderState::Ok);
+        bridge.unreachable.store(true, Ordering::Relaxed);
+        assert_eq!(check(&target, None), FolderState::Missing);
+        crate::host_fs::unmount_tree(TREE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_backups_that_cannot_be_read_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::test_support::running_as_root() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let target = row_target(tmp.path(), tmp.path());
+        crate::host_fs::create_dir_all(&target.dir).unwrap();
+        let mode = |mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&target.upriv_folder, permissions).unwrap();
+        };
+        mode(0);
+        let state = check(&target, None);
+        mode(0o700);
+        assert_eq!(state, FolderState::NoPermission);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_a_folder_upriv_makes_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = row_target(tmp.path(), tmp.path());
+        std::os::unix::fs::symlink(elsewhere.path(), &target.upriv_folder).unwrap();
+        assert_eq!(check(&target, None), FolderState::Refused);
     }
 
     #[test]

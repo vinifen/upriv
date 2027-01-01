@@ -504,9 +504,8 @@ mode = "encrypted"
                 Ok(())
             });
         });
-        held_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("unlock gate held");
+        // Tests running beside this one take the same gate.
+        held_rx.recv().expect("unlock gate held");
         let before = sample_settings("x", "X");
         let mut after = before.clone();
         after.unlocked_folder.when_encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;

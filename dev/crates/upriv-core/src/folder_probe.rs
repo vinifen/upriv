@@ -41,7 +41,7 @@ const PROBE_LEFTOVER_AGE: Duration = Duration::from_secs(2 * 60);
 #[serde(rename_all = "snake_case")]
 pub enum FolderState {
     Ok,
-    /// The folder is gone.
+    /// The folder is gone, or the drive it is on is away.
     Missing,
     /// The row's folder answers, and the folder Upriv made in it is gone: its
     /// drive is away and left its empty mount point, or somebody deleted the
@@ -134,7 +134,7 @@ impl FolderState {
             Self::NoRoom
         } else if io_is_permission(error) {
             Self::NoPermission
-        } else if error.kind() == ErrorKind::NotFound || crate::host_fs::is_unreachable(error) {
+        } else if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotConnected) {
             Self::Missing
         } else if error.kind() == ErrorKind::InvalidFilename {
             Self::NamesUnsupported
@@ -838,6 +838,13 @@ mod tests {
         let gone = tmp.path().join("unplugged");
         assert_eq!(probe_writable(&gone), FolderState::Missing);
         assert!(!gone.host_exists());
+    }
+
+    /// What a phone's picked folder and a network mount that dropped answer.
+    #[test]
+    fn a_drive_that_is_away_leaves_its_folder_missing() {
+        let error = std::io::Error::from(ErrorKind::NotConnected);
+        assert_eq!(FolderState::of_io(&error), FolderState::Missing);
     }
 
     #[test]
