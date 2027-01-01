@@ -91,10 +91,24 @@ export function backupFolderCalls(
   };
 }
 
+/** What an export is told of one folder that holds two backups. */
+export function backupPreviewRow(patch: Record<string, unknown> = {}) {
+  return {
+    vault: "notes",
+    path: "/data/upriv-backups/notes",
+    active: true,
+    availability: "ready",
+    count: 2,
+    bytes: 4096,
+    ...patch,
+  };
+}
+
 /** A backup service that lists nothing and does nothing, with `overrides`. */
 export function backupServiceStub(overrides: Partial<BackupService> = {}): BackupService {
   return {
     ...backupFolderCalls([defaultFolder([])]),
+    preview: async () => [backupPreviewRow()],
     deleteBackups: async () => ({ removed: 0, keptFolders: [] }),
     move: async () => undefined,
     followRename: async () => [],

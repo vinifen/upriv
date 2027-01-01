@@ -30,6 +30,6 @@ export { ElapsedTime } from "./ElapsedTime";
 export { JobStopButton } from "./JobStopButton";
 export { JobProgressBar } from "./JobProgressBar";
 export { JobStepLine } from "./JobStepLine";
-export { ContentSkeleton } from "./ContentSkeleton";
+export { ContentSkeleton, Skeleton, SkeletonBar, SkeletonCard } from "./Skeleton";
 export { Collapse } from "./Collapse";
 export { DisclosureChevron } from "./DisclosureChevron";

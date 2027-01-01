@@ -771,6 +771,19 @@ export function createMobileMockServices(): AppServices {
           unreadableCount: 0,
         };
       },
+      async preview(target) {
+        return ("id" in target ? [target.id] : Object.keys(MOCK_BACKUPS)).map((vault) => {
+          const entries = MOCK_BACKUPS[vault] ?? [];
+          return {
+            vault,
+            path: mockBackupFolder(vault).path,
+            active: true,
+            availability: "ready",
+            count: entries.length,
+            bytes: entries.reduce((sum, entry) => sum + entry.sizeBytes, 0),
+          };
+        });
+      },
       // A mock backup has no bytes to overwrite: the delete removes it at once, in every mode.
       async deleteBackups(vaultId, { keys }) {
         const gone = new Set(keys);

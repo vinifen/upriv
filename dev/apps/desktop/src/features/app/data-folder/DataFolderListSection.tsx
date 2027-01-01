@@ -28,7 +28,14 @@ import {
 } from "@/features/app/data-folder-export";
 import { FolderList, ListBadge, StatusLine } from "@/components/folder-list";
 import { Icon } from "@/components/icons";
-import { Button, JobProgressBar, type DropdownMenuItem } from "@/components/ui";
+import {
+  Button,
+  JobProgressBar,
+  Skeleton,
+  SkeletonBar,
+  SkeletonCard,
+  type DropdownMenuItem,
+} from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { getAppVersion, getSessionAppVersion } from "@/lib/appVersion";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
@@ -241,9 +248,13 @@ export function DataFolderListSection({
   }
   if (!view) {
     return (
-      <p className="text-xs leading-relaxed text-on-surface-variant" role="status">
-        {t("modal.data_folder.loading")}
-      </p>
+      // Add folder, and the one choice every list has.
+      <Skeleton label={t("modal.data_folder.loading")} className="block space-y-2.5">
+        <span className="flex h-8 items-center justify-end">
+          <SkeletonBar className="w-24" />
+        </span>
+        <SkeletonCard className="h-[6.25rem]" />
+      </Skeleton>
     );
   }
 

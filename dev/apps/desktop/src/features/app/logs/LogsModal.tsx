@@ -385,10 +385,6 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
                   </Button>
                 </div>
               </div>
-            ) : loading && listLimit.visible ? (
-              <div className="py-10 text-center font-mono text-sm text-on-surface-variant">
-                <p>{t("modal.logs.loading")}</p>
-              </div>
             ) : !loading &&
               loadFailed &&
               files.length === 0 &&

@@ -68,7 +68,9 @@ vi.mock("../../settings/AppSettingsContext", () => ({
   useAppSettingsContext: () => appSettingsStub,
 }));
 
-vi.mock("@/platform/services", () => {
+vi.mock("@/platform/services", async () => {
+  const { backupServiceStub } = await import("@/lib/tests/backupStubs");
+  const backups = backupServiceStub();
   const dataFolder = {
     resolve: async () => {
       throw new Error("unused");
@@ -92,7 +94,7 @@ vi.mock("@/platform/services", () => {
   };
   const device = { info: async () => ({ id: HERE, system: "linux" as const }) };
   return {
-    useBackupService: () => ({}),
+    useBackupService: () => backups,
     useDataFolderService: () => dataFolder,
     useJobService: () => jobs,
     useDeviceService: () => device,

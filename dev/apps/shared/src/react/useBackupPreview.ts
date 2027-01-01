@@ -41,7 +41,7 @@ function useBackupPreview(
   useEffect(() => {
     let current = true;
     setRows(null);
-    if (!load || (!whole && target === null)) return;
+    if (!whole && target === null) return;
     const failed = () => {
       if (current) setRows(undefined);
     };
@@ -92,7 +92,7 @@ export function useBackupScopeOptions(
   const accepted = scope !== selected;
   const blocked =
     selected !== "none" &&
-    (isFailed(selected) || (isMissing(selected) && !accepted) || (!!load && preview === null));
+    (isFailed(selected) || (isMissing(selected) && !accepted) || preview === null);
   useEffect(() => onBlocked(blocked), [blocked, onBlocked]);
   const toggle = (ok: boolean) =>
     onChange(ok ? (selected === "all" ? "available_all" : "available_in_use") : selected);
@@ -129,12 +129,13 @@ export function useBackupScopeOptions(
 
   /**
    * What an option takes: its one folder and the total, or the total and then
-   * a line for each folder that holds a backup or does not answer.
+   * a line for each folder that holds a backup or does not answer. `null`
+   * until the folders answer.
    */
-  function details(value: Scope) {
+  function details(value: Scope): string | null {
     if (value === "none") return "";
     if (preview === undefined) return t("backup.scope.refused");
-    if (!preview) return t("modal.info.loading");
+    if (!preview) return null;
     const rows = rowsOf(value);
     const listed =
       rows.length === 1

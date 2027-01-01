@@ -1,5 +1,5 @@
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { DELETE_MODE_I18N, formatDataFolderDeleteError } from "@upriv/shared";
+import { StyleSheet, Text, View } from "react-native";
+import { DELETE_MODE_I18N, DELETE_MODES, formatDataFolderDeleteError } from "@upriv/shared";
 import {
   useDataFolderDeleteForm,
   type DataFolderDeleteFormTarget,
@@ -8,7 +8,7 @@ import {
 import { shownPath } from "@/components/folder-list";
 import { Icon } from "@/components/icons";
 import { DeleteModeChoice, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
-import { Button } from "@/components/ui";
+import { Button, Skeleton, SkeletonBar, SkeletonCard } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useDataFolderService } from "@/platform/services";
@@ -111,10 +111,13 @@ export function DataFolderDeletePanel({
         </View>
       ) : !probe ? (
         <View style={styles.body}>
-          <View style={styles.loading} accessibilityLabel={t("modal.data_folder.loading")}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={muted}>{t("modal.data_folder.loading")}</Text>
-          </View>
+          <Skeleton label={t("modal.info.loading")} style={styles.skeleton}>
+            <SkeletonBar width="84%" />
+            <SkeletonBar width="66%" />
+            {DELETE_MODES.map((mode) => (
+              <SkeletonCard key={mode} height={64} />
+            ))}
+          </Skeleton>
           <View style={styles.actions}>
             <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onClose} />
             <Button
@@ -284,12 +287,7 @@ const styles = StyleSheet.create({
   },
   body: { gap: spacing.md },
   confirm: { gap: spacing.xs },
-  loading: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-  },
+  skeleton: { gap: spacing.sm },
   banner: { borderRadius: radii.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   plainList: { gap: spacing.xs },
   actions: {

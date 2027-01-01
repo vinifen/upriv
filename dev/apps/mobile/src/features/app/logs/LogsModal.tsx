@@ -432,10 +432,6 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
               </Text>
               <Button label={t("action.retry")} variant="primary" onPress={retryList} />
             </View>
-          ) : listLoading && listLimit.visible ? (
-            <View style={styles.center}>
-              <Text style={typography.mono}>{t("modal.logs.loading")}</Text>
-            </View>
           ) : !listLoading && listFailed && files.length === 0 && !integrityHideEmpty ? (
             <View style={styles.center}>
               <Text style={typography.bodyMuted} accessibilityRole="alert">

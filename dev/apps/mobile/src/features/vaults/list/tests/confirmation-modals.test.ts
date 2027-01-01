@@ -21,7 +21,6 @@ vi.mock("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles },
   Text: "text",
   View: "view",
-  ActivityIndicator: "spinner",
 }));
 vi.mock("@/components/icons", () => ({
   Icon: "icon",
@@ -32,6 +31,9 @@ vi.mock("@/components/ui", () => ({
   ModalFooterActions: "footer",
   Button: "button",
   JobProgressBar: "progress",
+  Skeleton: "skeleton",
+  SkeletonBar: "skeleton-bar",
+  SkeletonCard: "skeleton-card",
 }));
 vi.mock("@/components/folder-list", () => ({ shownPath: (path: string) => path }));
 vi.mock("@/components/settings", () => ({

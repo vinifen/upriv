@@ -5,7 +5,7 @@ import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 
-/** Row under the tabs: vault name › folders › file, plus optional controls. */
+/** Row under the tabs: vault name › folders › file, plus optional controls, as tall with or without them. */
 export function EditorPathBar({
   vaultName,
   path,
@@ -63,7 +63,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    minHeight: 24,
+    minHeight: 32,
     paddingLeft: 16,
     paddingRight: 8,
     paddingVertical: 4,

@@ -52,7 +52,9 @@ vi.mock("@/lib/appVersion", () => ({
 vi.mock("../../settings/AppSettingsContext", () => ({
   useAppSettingsContext: () => ({ settings: createDefaultAppSettings(), adoptDataFolder }),
 }));
-vi.mock("@/platform/services", () => {
+vi.mock("@/platform/services", async () => {
+  const { backupServiceStub } = await import("@/lib/tests/backupStubs");
+  const backups = backupServiceStub();
   // One object each, as the real provider gives: effects keyed on them run once.
   const service = {
     pickFolder: (initial: string | null, title: string) => pickFolder(initial, title),
@@ -83,7 +85,7 @@ vi.mock("@/platform/services", () => {
   };
   const device = { info: async () => ({ id: HERE, system: "linux" }) };
   return {
-    useBackupService: () => ({}),
+    useBackupService: () => backups,
     useDataFolderService: () => service,
     useJobService: () => jobs,
     useDeviceService: () => device,

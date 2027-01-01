@@ -151,7 +151,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
           <View style={styles.cover} pointerEvents="none" accessibilityLiveRegion="polite">
             <ActivityIndicator size="small" color={colors.accent} />
             <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
-              {t("modal.file_manager.pdf.loading", { name: props.name })}
+              {t("modal.file_manager.viewer.loading", { name: props.name })}
             </Text>
           </View>
         ) : null}

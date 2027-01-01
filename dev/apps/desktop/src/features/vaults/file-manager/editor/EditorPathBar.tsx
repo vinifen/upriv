@@ -3,7 +3,7 @@ import { breadcrumbShrink, pathBreadcrumbs } from "@upriv/shared";
 import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 
-/** Row under the tabs: vault name › folders › file, plus optional controls. */
+/** Row under the tabs: vault name › folders › file, plus optional controls, as tall with or without them. */
 export function EditorPathBar({
   vaultName,
   path,
@@ -18,7 +18,7 @@ export function EditorPathBar({
   const last = crumbs.length - 1;
 
   return (
-    <div className="flex shrink-0 items-center gap-2 bg-surface-container-high py-1 pl-4 pr-2">
+    <div className="flex min-h-8 shrink-0 items-center gap-2 bg-surface-container-high py-1 pl-4 pr-2">
       {/* justify-end + trailing spacer: left-aligned when it fits; if it still overflows, the start is clipped. */}
       <nav
         aria-label={t("modal.file_manager.viewer.path_label")}

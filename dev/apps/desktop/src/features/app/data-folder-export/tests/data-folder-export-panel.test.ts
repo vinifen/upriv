@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement, createRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DataFolderExportTarget } from "@upriv/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BackupService, DataFolderExportTarget } from "@upriv/shared";
+import { backupPreviewRow } from "@/lib/tests/backupStubs";
 import { DataFolderExportPanel } from "../DataFolderExportPanel";
 import type {
   DataFolderExportControls,
@@ -10,7 +11,7 @@ import type {
 } from "../dataFolderExportTypes";
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-const service = vi.hoisted(() => ({ preview: undefined as undefined | ReturnType<typeof vi.fn> }));
+const service = vi.hoisted(() => ({ preview: vi.fn<BackupService["preview"]>() }));
 vi.mock("@/platform/services", () => ({
   useBackupService: () => service,
   useDataFolderService: () => ({}),
@@ -85,10 +86,10 @@ function show({
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 describe("DataFolderExportPanel", () => {
-  afterEach(() => {
-    cleanup();
-    service.preview = undefined;
+  beforeEach(() => {
+    service.preview = vi.fn().mockResolvedValue([backupPreviewRow()]);
   });
+  afterEach(cleanup);
 
   it("requires an explicit choice to omit offline folders and resets consent on retry", async () => {
     service.preview = vi.fn().mockResolvedValue([
@@ -137,6 +138,21 @@ describe("DataFolderExportPanel", () => {
       expect(panelControls.onStart).not.toHaveBeenCalled();
     },
   );
+  it("holds the room of what each option takes until the folders answer", async () => {
+    let answer = (_rows: unknown) => {};
+    service.preview = vi.fn(() => new Promise<unknown>((resolve) => (answer = resolve)));
+    const blocked = show({ panelDestination: destination({ includeBackups: "all" }) });
+    expect(screen.getAllByRole("status", { name: "modal.info.loading" })).toHaveLength(2);
+    expect(button(EXPORT).disabled).toBe(true);
+    fireEvent.click(button(EXPORT));
+    expect(blocked.panelControls.onStart).not.toHaveBeenCalled();
+
+    await act(async () => answer([backupPreviewRow()]));
+    expect(screen.queryByRole("status", { name: "modal.info.loading" })).toBeNull();
+    expect(screen.getAllByText(/\/data\/upriv-backups\/notes/)).toHaveLength(2);
+    expect(button(EXPORT).disabled).toBe(false);
+  });
+
   it("does not offer partial consent for a failed preview", async () => {
     service.preview = vi.fn().mockRejectedValue(new Error("offline"));
     show({ panelDestination: destination({ includeBackups: "in_use" }) });

@@ -13,7 +13,7 @@ import {
 } from "react";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { Icon } from "@/components/icons";
-import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
+import { Button, ElapsedTime, JobStopButton, Skeleton, SkeletonBar } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   getParentPath,
@@ -48,7 +48,7 @@ import {
   type SessionPathKind,
   type VaultWorkspaceAction,
 } from "@upriv/shared";
-import { useElapsed, useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
+import { useElapsed, useSearchCollapsedFolders } from "@upriv/shared/react";
 import { allowFileManagerDrop, beginOsFileImport } from "../lib/osFileDrop";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
 import { ExplorerActions, ExplorerToolButton } from "./ExplorerActions";
@@ -668,12 +668,12 @@ const TREE_SKELETON_ROWS = [
 
 function FileTreeSkeleton({ label }: { label: string }) {
   return (
-    <div role="status" aria-label={label} className="animate-pulse motion-reduce:animate-none">
+    <Skeleton label={label}>
       {TREE_SKELETON_ROWS.map((row, index) => (
-        <div
+        <span
           key={index}
           aria-hidden
-          className="grid items-center gap-x-0.5 py-1"
+          className="grid h-6 items-center gap-x-0.5"
           style={{
             gridTemplateColumns: ROW_GRID,
             paddingLeft: `${row.depth * DEPTH_INDENT_PX + 2}px`,
@@ -681,17 +681,17 @@ function FileTreeSkeleton({ label }: { label: string }) {
         >
           <span />
           <span className="size-3.5 rounded-sm bg-on-surface-variant/20" />
-          <span className={`h-2.5 rounded bg-on-surface-variant/20 ${row.width}`} />
-        </div>
+          <SkeletonBar className={row.width} />
+        </span>
       ))}
-    </div>
+    </Skeleton>
   );
 }
 
 /**
  * The row under an expanded folder core has not listed yet: a one-row
- * skeleton, at once and as tall as a row, so the rows that land take its place
- * without moving anything; or why the listing failed, with Retry.
+ * skeleton, as tall as a row, so the rows that land take its place without
+ * moving anything; or why the listing failed, with Retry.
  */
 function FolderStatusRow({
   path,
@@ -707,11 +707,10 @@ function FolderStatusRow({
   const { t } = useTranslation();
   if (status === "loading") {
     return (
-      <div
+      <Skeleton
         data-tree-row=""
-        role="status"
-        aria-label={t("modal.file_manager.explorer.loading")}
-        className="grid animate-pulse items-center gap-x-0.5 py-1 text-xs motion-reduce:animate-none"
+        label={t("modal.file_manager.explorer.loading")}
+        className="grid items-center gap-x-0.5 py-1 text-xs"
         style={{
           gridTemplateColumns: ROW_GRID,
           paddingLeft: `${depth * DEPTH_INDENT_PX + 2}px`,
@@ -720,9 +719,9 @@ function FolderStatusRow({
         <span aria-hidden />
         <span aria-hidden className="size-3.5 rounded-sm bg-on-surface-variant/20" />
         <span aria-hidden className="flex h-4 items-center">
-          <span className="h-2.5 w-24 rounded bg-on-surface-variant/20" />
+          <SkeletonBar className="w-24" />
         </span>
-      </div>
+      </Skeleton>
     );
   }
   return (
@@ -958,7 +957,7 @@ function FileTreeRows({
           </Button>
         </div>
       ) : (
-        <SearchWaiting label={t("modal.file_manager.explorer.loading")} />
+        <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
       );
     }
     if (rows.length === 0 && searching) {
@@ -1038,12 +1037,6 @@ function FileTreeRows({
   ]);
 }
 
-/** A search on its way to core: the loading skeleton, once it takes longer than a moment. */
-function SearchWaiting({ label }: { label: string }) {
-  const { visible } = useOperationLimit(true);
-  return visible ? <FileTreeSkeleton label={label} /> : null;
-}
-
 /** Icon + "Explorer" hide the explorer; the icon alone (in the tab bar) shows it again. */
 export function ExplorerToggle({ fm, showLabel }: { fm: FileManagerApi; showLabel: boolean }) {
   const { t } = useTranslation();
@@ -1084,8 +1077,6 @@ export function ExplorerToggle({ fm, showLabel }: { fm: FileManagerApi; showLabe
 
 export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePanelProps) {
   const { t } = useTranslation();
-  // A tree that loads fast never flashes its skeleton.
-  const treeLoading = useOperationLimit(fm.treeStatus === "loading");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { explorerSearchOpen: searchOpen, explorerSearchQuery: search } = fm.workspace;
   const rowsScrollRef = useRef<HTMLElement>(null);
@@ -1270,9 +1261,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
         aria-busy={fm.treeStatus === "loading" ? true : undefined}
       >
         {fm.treeStatus === "loading" ? (
-          treeLoading.visible ? (
-            <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
-          ) : null
+          <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
         ) : fm.treeStatus === "error" ? (
           <div role="alert" className="flex flex-col items-start gap-2 px-3 py-2">
             <p className="text-xs text-on-surface-variant">

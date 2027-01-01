@@ -189,7 +189,7 @@ export function MediaPane({
           <View style={styles.cover} pointerEvents="none" accessibilityLiveRegion="polite">
             <ActivityIndicator size="small" color={colors.accent} />
             <Text style={[typography.body, muted]}>
-              {t("modal.file_manager.media.loading", { name })}
+              {t("modal.file_manager.viewer.loading", { name })}
             </Text>
           </View>
         ) : null}

@@ -95,9 +95,9 @@ export function ThirdPartyNoticesModal({ open, onClose }: { open: boolean; onClo
           </Text>
           <Button variant="ghost" size="sm" label={t("modal.info.action.retry")} onPress={load} />
         </View>
-      ) : limit.visible ? (
+      ) : (
         <ContentSkeleton label={t("modal.info.loading")} />
-      ) : null}
+      )}
     </Modal>
   );
 }

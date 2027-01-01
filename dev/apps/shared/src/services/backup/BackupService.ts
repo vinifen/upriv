@@ -37,7 +37,7 @@ export interface BackupService {
    * quit stops it where it is (`job_stopped`).
    */
   deleteBackups(vaultId: string, input: BackupDeleteInput): Promise<BackupDeleteOutcome>;
-  preview?(target: { id: string } | { row: number | null }): Promise<unknown>;
+  preview(target: { id: string } | { row: number | null }): Promise<unknown>;
   /**
    * Move the backups named by `keys` into `folder`, one of `folders`' `order`,
    * as the job `job`. Each goes on its own: one that fails or a stop

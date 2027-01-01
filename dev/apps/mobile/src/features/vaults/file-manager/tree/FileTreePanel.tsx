@@ -59,9 +59,8 @@ import {
   type FileProblemMark,
   type FolderPresence,
 } from "@upriv/shared";
-import { useElapsed, useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
+import { useElapsed, useSearchCollapsedFolders } from "@upriv/shared/react";
 import { Icon, type IconName } from "@/components/icons";
-import { usePulseOpacity } from "@/hooks/usePulseOpacity";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import {
   Button,
@@ -72,6 +71,8 @@ import {
   JobStopButton,
   type DropdownMenuItem,
   type DropdownPanelHandle,
+  Skeleton,
+  SkeletonBar,
 } from "@/components/ui";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { useTranslation } from "@/i18n";
@@ -186,8 +187,6 @@ export function FileTreePanel({ fm, active, renameFieldRef }: FileTreePanelProps
   const { t } = useTranslation();
   const { colors } = useTheme();
   const { workspace, selecting } = fm;
-  // A tree that loads fast never flashes its skeleton.
-  const treeLoading = useOperationLimit(fm.treeStatus === "loading");
   const refreshSpin = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!fm.refreshing) {
@@ -725,9 +724,7 @@ export function FileTreePanel({ fm, active, renameFieldRef }: FileTreePanelProps
         style={[styles.listShell, rootDropActive ? { borderColor: colors.accent } : null]}
       >
         {fm.treeStatus === "loading" ? (
-          treeLoading.visible ? (
-            <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
-          ) : null
+          <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
         ) : fm.treeStatus === "error" ? (
           <View accessibilityRole="alert" style={styles.loadError}>
             <Text style={[styles.loadErrorText, { color: colors.onSurfaceVariant }]}>
@@ -771,7 +768,7 @@ export function FileTreePanel({ fm, active, renameFieldRef }: FileTreePanelProps
                     />
                   </View>
                 ) : (
-                  <SearchWaiting label={t("modal.file_manager.explorer.loading")} />
+                  <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
                 )
               ) : searching ? (
                 <Text
@@ -1061,16 +1058,10 @@ const TREE_SKELETON_ROWS = [
   { depth: 0, width: 96 },
 ] as const;
 
-/** A search on its way to core: the loading skeleton, once it takes longer than a moment. */
-function SearchWaiting({ label }: { label: string }) {
-  const { visible } = useOperationLimit(true);
-  return visible ? <FileTreeSkeleton label={label} /> : null;
-}
-
 /**
  * The row under an expanded folder core has not listed yet: a one-row
- * skeleton, at once and as tall as a row, so the rows that land take its place
- * without moving anything; or why the listing failed, with Retry.
+ * skeleton, as tall as a row, so the rows that land take its place without
+ * moving anything; or why the listing failed, with Retry.
  */
 function FolderStatusRow({
   path,
@@ -1085,21 +1076,14 @@ function FolderStatusRow({
 }) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const pulse = usePulseOpacity();
   if (status === "loading") {
-    const fill = { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) };
     return (
-      <Animated.View
-        accessible
-        accessibilityRole="progressbar"
-        accessibilityLabel={t("modal.file_manager.explorer.loading")}
-        accessibilityState={{ busy: true }}
-        style={[styles.row, { paddingLeft: depth * DEPTH_INDENT + 2, opacity: pulse }]}
+      <Skeleton
+        label={t("modal.file_manager.explorer.loading")}
+        style={[styles.row, { paddingLeft: depth * DEPTH_INDENT + 2 }]}
       >
-        <View style={{ width: TWISTIE }} />
-        <View style={[styles.skeletonIcon, fill]} />
-        <View style={[styles.skeletonBar, fill, { width: 96 }]} />
-      </Animated.View>
+        <TreeRowSkeleton width={96} />
+      </Skeleton>
     );
   }
   return (
@@ -1115,26 +1099,29 @@ function FolderStatusRow({
   );
 }
 
-function FileTreeSkeleton({ label }: { label: string }) {
+/** An icon and a name on their way, in the columns of a row. */
+function TreeRowSkeleton({ width }: { width: number }) {
   const { colors } = useTheme();
-  const pulse = usePulseOpacity();
-  const fill = { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) };
   return (
-    <Animated.View
-      accessible
-      accessibilityRole="progressbar"
-      accessibilityLabel={label}
-      accessibilityState={{ busy: true }}
-      style={{ opacity: pulse }}
-    >
+    <>
+      <View style={{ width: TWISTIE }} />
+      <View
+        style={[styles.skeletonIcon, { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) }]}
+      />
+      <SkeletonBar width={width} />
+    </>
+  );
+}
+
+function FileTreeSkeleton({ label }: { label: string }) {
+  return (
+    <Skeleton label={label}>
       {TREE_SKELETON_ROWS.map((row, index) => (
         <View key={index} style={[styles.row, { paddingLeft: row.depth * DEPTH_INDENT + 2 }]}>
-          <View style={{ width: TWISTIE }} />
-          <View style={[styles.skeletonIcon, fill]} />
-          <View style={[styles.skeletonBar, fill, { width: row.width }]} />
+          <TreeRowSkeleton width={row.width} />
         </View>
       ))}
-    </Animated.View>
+    </Skeleton>
   );
 }
 
@@ -1585,12 +1572,7 @@ const FileTreeRow = memo(function FileTreeRow({
                 {t("modal.file_manager.import.folder_pending")}
               </Text>
             ) : isWalkPlaceholder ? (
-              <View
-                style={[
-                  styles.skeletonBar,
-                  { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) },
-                ]}
-              />
+              <SkeletonBar width={96} />
             ) : (
               <Text
                 style={[
@@ -1744,7 +1726,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
-    minHeight: 26,
+    minHeight: 30,
     paddingVertical: 3,
     paddingRight: 4,
   },
@@ -1774,7 +1756,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
   },
-  skeletonBar: { height: 10, width: 96, borderRadius: 4 },
   skeletonIcon: { width: 14, height: 14, borderRadius: 3 },
   loadError: { alignItems: "flex-start", gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   loadErrorText: { fontSize: 12, lineHeight: 16 },
@@ -1836,7 +1817,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    minHeight: 26,
+    minHeight: 30,
     paddingVertical: 3,
   },
   folderStatusText: { flexShrink: 1, fontSize: 12, lineHeight: 16 },

@@ -27,7 +27,14 @@ import {
   type DataFolderExportControls,
   type DataFolderExportDestination,
 } from "@/features/app/data-folder-export";
-import { Button, JobProgressBar, type DropdownMenuItem } from "@/components/ui";
+import {
+  Button,
+  JobProgressBar,
+  Skeleton,
+  SkeletonBar,
+  SkeletonCard,
+  type DropdownMenuItem,
+} from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { isAndroidDocumentsDefaultGrant } from "@/platform/native/documentsGrant";
@@ -193,7 +200,15 @@ export function DataFolderListSection({
     );
   }
   if (!view) {
-    return <Text style={typography.bodyMuted}>{t("modal.data_folder.loading")}</Text>;
+    return (
+      // Add folder, and the one choice every list has.
+      <Skeleton label={t("modal.data_folder.loading")} style={styles.skeleton}>
+        <View style={styles.addSkeleton}>
+          <SkeletonBar width={112} />
+        </View>
+        <SkeletonCard height={122} />
+      </Skeleton>
+    );
   }
 
   const inUse = showInUse ? list.inUse : null;
@@ -586,6 +601,8 @@ export function DataFolderListSection({
 }
 
 const styles = StyleSheet.create({
+  skeleton: { gap: spacing.sm },
+  addSkeleton: { height: 36, alignItems: "flex-end", justifyContent: "center" },
   wrap: { gap: spacing.md },
   problem: { gap: spacing.sm },
   footerBlock: {
