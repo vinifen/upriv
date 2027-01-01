@@ -25,6 +25,7 @@ vi.mock("../parts", () => ({
   PlaceMark: "place",
   RowMenu: "menu",
   RowText: "row-text",
+  UseAlwaysButton: "use-always",
 }));
 vi.mock("../RowEditor", () => ({ PositionEditor: "position-editor", RowEditor: "editor" }));
 vi.mock("../FolderGrip", () => ({
@@ -102,6 +103,19 @@ it("puts back a choice taken off another device's list", () => {
   act(() => (button("folder_list.action.add_choice")?.props as { onPress(): void }).onPress());
   expect(titles()).toEqual(["Drive", beside]);
   expect(all("row-text")[1]?.props.description).toBeUndefined();
+});
+
+it("puts a choice first with Use always in that device's list", () => {
+  act(() => {
+    tree = create(createElement(Harness));
+  });
+  act(() => (all("pressable")[0]?.props as { onPress(): void }).onPress());
+  const beside = "folder_list.choice.beside_data_folder";
+  for (const first of [beside, "Drive"]) {
+    const button = all("use-always").find((node) => node.props.name === first);
+    act(() => (button?.props as { onUse(): void }).onUse());
+    expect(titles()[0]).toBe(first);
+  }
 });
 
 it("moves a fixed choice to the place typed in its editor", () => {

@@ -144,6 +144,11 @@ function choose(name: string, action: string, more = false) {
   fireEvent.click(within(opened).getByText(action));
 }
 
+function putFirst(name: string) {
+  const label = `folder_list.action.use_always: ${name}`;
+  fireEvent.click(within(card(name)).getByRole("button", { name: label }));
+}
+
 /** The card the window says Upriv uses this time. */
 function chosen(): string | null {
   const line = screen.queryByText("folder_list.session_only");
@@ -183,7 +188,7 @@ describe("the choice of this run in a settings window", () => {
       target: { value: "New" },
     });
     await settle();
-    choose("First", "folder_list.action.use_always");
+    putFirst("First");
     fireEvent.click(screen.getByText("New"));
     await settle();
     expect(chosen()).toBe("New");
@@ -237,7 +242,7 @@ describe("the choice of this run in a settings window", () => {
 
   it.each([
     ["its card is removed", () => choose("Second", "folder_list.action.remove", true)],
-    ["Use always puts a card first", () => choose("Third", "folder_list.action.use_always")],
+    ["Use always puts a card first", () => putFirst("Third")],
     ["it is given up", () => choose("Second", "folder_list.action.not_this_time")],
     ["the first card is chosen", () => fireEvent.click(screen.getByText("First"))],
   ])("ends when %s", async (_why, edit) => {

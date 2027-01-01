@@ -13,6 +13,7 @@ import {
   otherGroups,
   phoneFolderAddress,
   phoneFolderInput,
+  putFirst,
   removeDeviceLine,
   removeGroup,
   removeOptional,
@@ -42,7 +43,15 @@ import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 import { DeviceNameInput } from "./DeviceName";
 import { FolderGrip, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
-import { CARD_PADDING, ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
+import {
+  CARD_PADDING,
+  ListBadge,
+  ListOverline,
+  PlaceMark,
+  RowMenu,
+  RowText,
+  UseAlwaysButton,
+} from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
@@ -232,6 +241,10 @@ function OtherDevice<F extends string>({
 
   const drag = useRowDrag();
   const count = group.order.length;
+  const lead = (choice: Choice<F>) => {
+    drag.follow(1);
+    onChange(putFirst(groups, device, choice, policy));
+  };
   const editItem = (choice: Choice<F>): DropdownMenuItem => ({
     id: "edit",
     label: t("folder_list.action.edit"),
@@ -363,6 +376,11 @@ function OtherDevice<F extends string>({
                         <FolderGrip drag={drag} position={position} />
                         <PlaceMark place={place} />
                         <RowText title={title} badges={badge} />
+                        <UseAlwaysButton
+                          name={title}
+                          position={position}
+                          onUse={() => lead(choice)}
+                        />
                         {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                       </View>
                       <Collapse open={editing === choice && count > 1}>
@@ -440,6 +458,11 @@ function OtherDevice<F extends string>({
                           </Text>
                         ) : null}
                       </RowText>
+                      <UseAlwaysButton
+                        name={rowName}
+                        position={position}
+                        onUse={() => lead(choice)}
+                      />
                       <RowMenu name={rowName} items={rowItems(row)} />
                     </View>
                     <Collapse open={editing === row.number}>

@@ -33,6 +33,7 @@ vi.mock("../parts", () => ({
   RowConfirm: "row-confirm",
   RowMenu: "menu",
   RowText: "row-text",
+  UseAlwaysButton: "use-always",
   looseCardStyle: () => null,
   rowCardStyle: () => null,
 }));

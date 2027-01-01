@@ -13,6 +13,7 @@ import {
   otherGroups,
   phoneFolderAddress,
   phoneFolderInput,
+  putFirst,
   removeDeviceLine,
   removeGroup,
   removeOptional,
@@ -47,7 +48,7 @@ import {
 import { useTranslation } from "@/i18n";
 import { DeviceNameInput } from "./DeviceName";
 import { FolderGrip, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
-import { ListBadge, PlaceMark, RowMenu, RowText } from "./parts";
+import { ListBadge, PlaceMark, RowMenu, RowText, UseAlwaysButton } from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 
 /**
@@ -213,6 +214,10 @@ function OtherDevice<F extends string>({
 
   const drag = useRowDrag();
   const count = group.order.length;
+  const lead = (choice: Choice<F>) => {
+    drag.follow(1);
+    onChange(putFirst(groups, device, choice, policy));
+  };
   const editItem = (choice: Choice<F>): DropdownMenuItem => ({
     id: "edit",
     label: t("folder_list.action.edit"),
@@ -336,6 +341,11 @@ function OtherDevice<F extends string>({
                       <FolderGrip drag={drag} position={position} />
                       <PlaceMark place={place} />
                       <RowText title={title} badges={badge} />
+                      <UseAlwaysButton
+                        name={title}
+                        position={position}
+                        onUse={() => lead(choice)}
+                      />
                       {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                     </div>
                     <Collapse open={editing === choice && count > 1}>
@@ -370,6 +380,7 @@ function OtherDevice<F extends string>({
                 );
               const problem = problems.get(row.number) ?? null;
               const marker = accountMarker(group.system, row.path);
+              const title = rowLabel(row.name, place, t);
               return (
                 <li
                   ref={drag.row(place)}
@@ -385,7 +396,7 @@ function OtherDevice<F extends string>({
                     <FolderGrip drag={drag} position={position} />
                     <PlaceMark place={place} />
                     <RowText
-                      title={rowLabel(row.name, place, t)}
+                      title={title}
                       badges={badge}
                       folder={folderShownName(row.path) || t("folder_list.row.no_path")}
                       fullFolder={row.path.trim()}
@@ -403,7 +414,8 @@ function OtherDevice<F extends string>({
                         </span>
                       ) : null}
                     </RowText>
-                    <RowMenu name={rowLabel(row.name, place, t)} items={rowItems(row)} />
+                    <UseAlwaysButton name={title} position={position} onUse={() => lead(choice)} />
+                    <RowMenu name={title} items={rowItems(row)} />
                   </div>
                   <Collapse open={editing === row.number}>
                     <RowEditor

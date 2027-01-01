@@ -39,6 +39,7 @@ import {
   RowText,
   looseCardStyle,
   rowCardStyle,
+  UseAlwaysButton,
 } from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
@@ -472,18 +473,6 @@ function ChoiceCard<F extends string>({
   const choose = offered && !locked && refusal === null ? () => session.choose(choice) : undefined;
   const footer = list.choiceFooter?.(choice) ?? null;
   const menu: DropdownMenuItem[] = [];
-  if (!card.first)
-    menu.push({
-      id: "use_always",
-      icon: "star",
-      label: t("folder_list.action.use_always"),
-      disabled: !card.canLead,
-      description: card.waits ?? undefined,
-      onSelect: () => {
-        drag.follow(1);
-        editor.lead(choice);
-      },
-    });
   const chooseLabel = t("folder_list.action.use_this_time");
   if (chosen) {
     menu.push({
@@ -567,6 +556,16 @@ function ChoiceCard<F extends string>({
             ) : null}
           </RowText>
         </Pressable>
+        <UseAlwaysButton
+          name={title}
+          position={position}
+          disabled={!card.canLead}
+          reason={card.waits}
+          onUse={() => {
+            drag.follow(1);
+            editor.lead(choice);
+          }}
+        />
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </View>
       {!unconfirmed && (card.away || (card.first && list.firstCheckAgain && !problem)) ? (

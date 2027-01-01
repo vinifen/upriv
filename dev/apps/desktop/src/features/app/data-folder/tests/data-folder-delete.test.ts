@@ -712,8 +712,7 @@ describe("DataFolderModal with the first folder marked for deletion", () => {
     await waitFor(() =>
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
-    fireEvent.click(screen.getByText("folder_list.action.use_always"));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.use_always: USB" }));
     const applyButton = () => screen.getByRole("button", { name: "action.apply" });
     await waitFor(() => expect(applyButton()).toHaveProperty("disabled", false));
 
@@ -727,10 +726,9 @@ describe("DataFolderModal with the first folder marked for deletion", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: 'action.row_options:{"name":"folder_list.choice.default"}',
+        name: "folder_list.action.use_always: folder_list.choice.default",
       }),
     );
-    fireEvent.click(screen.getByText("folder_list.action.use_always"));
     expect(screen.queryByText("modal.data_folder.staged_first")).toBeNull();
     expect(applyButton()).toHaveProperty("disabled", false);
   });

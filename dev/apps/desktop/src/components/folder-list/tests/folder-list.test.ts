@@ -131,9 +131,15 @@ function order(): string[] {
   return placed.map((item) => titles.find((title) => within(item).queryByText(title)) ?? "?");
 }
 
-function alwaysButton(label: string): HTMLButtonElement {
-  return item(openMenu(label), "folder_list.action.use_always");
+/** Use always on a card, named by what it does to which folder, then why it waits. */
+function alwaysButton(label: string, reason = ""): HTMLButtonElement {
+  return within(card(label)).getByRole("button", {
+    name: `folder_list.action.use_always: ${label}${reason}`,
+  });
 }
+
+/** The empty room a card keeps where the others have Use always. */
+const alwaysRooms = (element: HTMLElement) => element.querySelectorAll("span.w-9[aria-hidden]");
 
 /**
  * Opens the ⋯ menu of the row labelled `label` and returns that menu. By its
@@ -335,15 +341,46 @@ describe("FolderList", () => {
     expect(session.choose).not.toHaveBeenCalled();
   });
 
-  it("puts a folder first with Use always, which the first one has no need of", () => {
-    render(createElement(Harness, { initial: HERE_ONLY }));
-    expect(
-      screen.queryByRole("button", { name: "folder_list.action.use_always: First" }),
-    ).toBeNull();
+  it("puts a folder first with Use always, whose room the first one keeps empty", () => {
+    const session = sessionOf();
+    render(createElement(Harness, { initial: HERE_ONLY, session }));
+    const withButton = () =>
+      cards().map((entry) => within(entry).queryByRole("button", { name: /use_always/ }) !== null);
+    const withRoom = () => cards().map((entry) => alwaysRooms(entry).length);
+    expect(withButton()).toEqual([false, true, true]);
+    expect(withRoom()).toEqual([1, 0, 0]);
+
     fireEvent.click(alwaysButton("Second"));
     expect(order()).toEqual(["Second", "First", "Data folder"]);
     fireEvent.click(alwaysButton("Data folder"));
     expect(order()).toEqual(["Data folder", "Second", "First"]);
+    expect(withButton()).toEqual([false, true, true]);
+    expect(withRoom()).toEqual([1, 0, 0]);
+    for (const name of ["Data folder", "First"])
+      expect(within(card(name)).getByText("folder_list.badge.unsaved")).toBeDefined();
+    // The card under the button is not chosen for this run.
+    expect(session.choose).not.toHaveBeenCalled();
+    const menu = openMenu("First");
+    pressMoreOptions(menu);
+    expect(entries(menu)).not.toContain("folder_list.action.use_always");
+  });
+
+  it("leaves the focus on the card that Use always moved, whose button is gone", () => {
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    const button = alwaysButton("Second");
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "action.row_options Second" }),
+    );
+  });
+
+  it("shows neither Use always nor its room in a list with one choice", () => {
+    render(createElement(Harness, { initial: {} }));
+    expect(cards()).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /use_always/ })).toBeNull();
+    expect(alwaysRooms(cards()[0])).toHaveLength(0);
   });
 
   it("holds Use always on a choice that cannot go first", () => {
@@ -353,11 +390,10 @@ describe("FolderList", () => {
         choiceBlocked: (choice) => (choice === 2 ? "Marked for deletion" : null),
       }),
     );
-    const menu = openMenu("Second");
-    pressMoreOptions(menu);
-    const entry = item(menu, "folder_list.action.use_always");
-    expect(entry.disabled).toBe(true);
-    expect(entry.textContent).toContain("Marked for deletion");
+    const held = alwaysButton("Second", ". Marked for deletion");
+    expect(held.disabled).toBe(true);
+    // A button that is off takes no mouse, so what holds it says why.
+    expect(held.parentElement?.title).toContain("Marked for deletion");
     expect(alwaysButton("Data folder").disabled).toBe(false);
   });
 
@@ -444,7 +480,7 @@ describe("FolderList", () => {
       expect(order()).toEqual(["Second", "First", "Data folder"]);
       expect(seen).toEqual([card("First")]);
       expect(marked()).toEqual([card("First")]);
-      choose("First", "folder_list.action.use_always");
+      fireEvent.click(alwaysButton("First"));
       expect(seen).toEqual([card("First"), card("First")]);
       expect(marked()).toEqual([card("First")]);
       wait(2_000);
@@ -588,7 +624,7 @@ describe("FolderList", () => {
     choose("Second", "folder_list.action.edit");
     expect(within(card("Second")).getByLabelText("folder_list.field.name")).toBeDefined();
 
-    choose("Second", "folder_list.action.use_always");
+    fireEvent.click(alwaysButton("Second"));
     expect(order()).toEqual(["Second", "First", "Data folder"]);
 
     chooseMore("Second", "folder_list.action.remove");
@@ -796,7 +832,7 @@ describe("FolderList", () => {
     expect(named()).toEqual([unnamed(1), unnamed(2), "Folder 4", unnamed(4)]);
 
     // Two folders that change places change names.
-    choose(unnamed(2), "folder_list.action.use_always");
+    fireEvent.click(alwaysButton(unnamed(2)));
     expect(named()).toEqual([unnamed(2), unnamed(1), "Folder 4", unnamed(4)]);
 
     // One taken off the list keeps the name of its saved place.
@@ -985,8 +1021,6 @@ describe("OtherDevices", () => {
       expect.stringContaining("Drive"),
       expect.stringContaining("folder_list.choice.default"),
     ]);
-    // Only the device itself says what it uses.
-    expect(others.queryByRole("button", { name: /use_always/ })).toBeNull();
     fireEvent.keyDown(others.getAllByRole("button", { name: "action.drag_reorder" })[1], {
       key: "ArrowUp",
     });
@@ -998,6 +1032,31 @@ describe("OtherDevices", () => {
     expect(screen.getByRole("button", { name: /^device.name.*bbbbb/ }).textContent).toContain(
       "folder_list.first_there folder_list.choice.default",
     );
+  });
+
+  it("puts a choice first with Use always in that device's list alone", () => {
+    render(createElement(Harness, { initial: WITH_OTHERS }));
+    expand(/bbbbb/);
+    const others = within(screen.getByRole("region", { name: "folder_list.other_devices" }));
+    const theirs = () => others.getAllByRole("listitem");
+    const before = order();
+    const press = (name: string) =>
+      fireEvent.click(
+        others.getByRole("button", { name: `folder_list.action.use_always: ${name}` }),
+      );
+    expect(alwaysRooms(theirs()[0])).toHaveLength(1);
+
+    press("folder_list.choice.default");
+    expect(theirs()[0].textContent).toContain("folder_list.choice.default");
+    expect(others.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
+    press("Drive");
+    expect(theirs()[0].textContent).toContain("Drive");
+    expect(others.queryByText("folder_list.badge.unsaved")).toBeNull();
+    expect(order()).toEqual(before);
+    // What to use this time is a choice of the Upriv that runs here.
+    const menu = openMenu("Drive");
+    pressMoreOptions(menu);
+    expect(entries(menu)).not.toContain("folder_list.action.use_this_time");
   });
 
   it("offers Copy path for a computer's rows and none for a phone's, and no copy here", async () => {

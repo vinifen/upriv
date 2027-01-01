@@ -262,16 +262,16 @@ export function moveChoice<F extends string>(
   return withGroup(groups, device.id, { ...group, order }, policy);
 }
 
-/** Use always: put a choice first, also an optional one the list does not hold yet. */
+/** Use always: put a choice of a device first, also an optional one its list does not hold yet. */
 export function putFirst<F extends string>(
   groups: DeviceGroups<F>,
-  here: HereDevice,
+  device: HereDevice,
   choice: Choice<F>,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  const group = groupHere(groups, here, policy);
+  const group = groupHere(groups, device, policy);
   const order = [choice, ...group.order.filter((other) => other !== choice)];
-  return withGroup(groups, here.id, { ...group, order }, policy);
+  return withGroup(groups, device.id, { ...group, order }, policy);
 }
 
 /** The list's optional fixed choice while `order` leaves it out; `null` otherwise. */
