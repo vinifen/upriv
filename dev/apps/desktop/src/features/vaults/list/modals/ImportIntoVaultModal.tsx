@@ -46,8 +46,9 @@ interface ImportIntoVaultModalProps {
 }
 
 /**
- * The Import into vault window, from Import in the row's More options. Each opening starts with
- * nothing typed or chosen, and the switch as the vault's backups are.
+ * The Import into vault window, from Import in the row's More options. Each
+ * opening starts with nothing typed or chosen, and the switch as the vault's
+ * backups are.
  */
 export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalProps) {
   if (!vault) return null;

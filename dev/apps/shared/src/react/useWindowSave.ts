@@ -93,7 +93,8 @@ export function useWindowSave(options: WindowSaveOptions) {
 
   return {
     busy,
-    /** The save has run long enough to show. */ slow: limit.visible,
+    /** The save has run long enough to show. */
+    slow: limit.visible,
     failure,
     clearFailure,
     run,

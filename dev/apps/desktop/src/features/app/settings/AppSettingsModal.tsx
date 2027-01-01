@@ -219,8 +219,8 @@ interface SectionContext {
   themeChoice: ThemeChoice;
   showHiddenVaultsSession: boolean;
   onShowHiddenVaultsSessionChange: (value: boolean) => void;
-  /** The settings the lists' change is sent from. */
   driver: UnlockedFolderDriver;
+  /** The settings the lists' change is sent from. */
   saved: AppSettings;
   here: HereDevice | null;
   dataFolderPath: string | null;
