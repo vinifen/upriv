@@ -225,8 +225,7 @@ fn owned_by_current_user(_folder: &Path) -> bool {
 /// Components of `path` for comparing places: links in the part that exists
 /// are resolved, and case is folded where the system ignores it.
 fn place_parts(path: &Path) -> Vec<OsString> {
-    let resolved = resolve_existing(path);
-    resolved
+    crate::host_fs::real_place(path)
         .components()
         .filter_map(|component| match component {
             Component::Prefix(prefix) => Some(fold(prefix.as_os_str())),
@@ -242,30 +241,6 @@ fn fold(part: &std::ffi::OsStr) -> OsString {
         OsString::from(part.to_string_lossy().to_lowercase())
     } else {
         part.to_os_string()
-    }
-}
-
-/// `path` with its longest existing prefix replaced by the real path.
-fn resolve_existing(path: &Path) -> PathBuf {
-    if crate::host_fs::is_bridge_path(path) {
-        return path.to_path_buf();
-    }
-    let mut existing = path.to_path_buf();
-    let mut rest: Vec<OsString> = Vec::new();
-    loop {
-        if let Ok(real) = std::fs::canonicalize(&existing) {
-            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
-        }
-        match (
-            existing.file_name().map(|name| name.to_os_string()),
-            existing.parent(),
-        ) {
-            (Some(name), Some(parent)) => {
-                rest.push(name);
-                existing = parent.to_path_buf();
-            }
-            _ => return path.to_path_buf(),
-        }
     }
 }
 

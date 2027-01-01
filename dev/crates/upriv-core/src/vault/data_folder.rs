@@ -37,12 +37,12 @@ use crate::folder_list::data_folder::{
 use crate::folder_list::folder_file::{claim, FolderFile, Kept, OtherFolder};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{
-    address_folder_name, apply_changes, first_that_works, path_issue, row_folder, Choice,
-    ChoiceName, ListChanges, ListKind, PlacedRow, Row, Skipped, Switch, Try, Walk,
+    address_folder_name, apply_changes, first_that_works, path_issue, real_path_issue, row_folder,
+    Choice, ChoiceName, ListChanges, ListKind, PlacedRow, Row, Skipped, Switch, Try, Walk,
 };
 use crate::folder_probe::{
-    probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
-    FOLDER_SWITCH_CHECK_LIMIT,
+    folder_answers, probe_writable, within_limit, CheckKind, FolderState,
+    FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
 };
 use crate::paths::listing::folders_through;
 use crate::paths::opened::{opened_choice, set_opened_choice, stop_waiting_for, OpenedChoice};
@@ -335,15 +335,28 @@ fn land_and_check(picked: &Path, name: Option<&str>) -> LandedCheck {
             landing: None,
         };
     }
-    match land(picked, name, LandMode::Full) {
+    match land_where_allowed(picked, name) {
         Ok(landing) => LandedCheck {
             check: check_folder(&landing.folder, landing.new_folder),
             landing: Some(landing),
         },
-        Err(error) => LandedCheck {
-            check: DataFolderCheck::failed(land_error_state(&error)),
+        Err(state) => LandedCheck {
+            check: DataFolderCheck::failed(state),
             landing: None,
         },
+    }
+}
+
+/// Run the rule on `picked`. A link on the way to where it landed may lead
+/// where no data folder goes.
+fn land_where_allowed(
+    picked: &Path,
+    name: Option<&str>,
+) -> std::result::Result<Landing, FolderState> {
+    let landing = land(picked, name, LandMode::Full).map_err(|error| land_error_state(&error))?;
+    match real_path_issue(ListKind::DataFolder, &landing.folder) {
+        Some(_) => Err(FolderState::Refused),
+        None => Ok(landing),
     }
 }
 
@@ -1097,7 +1110,7 @@ fn land_row(path: &str) -> std::result::Result<Landing, FolderState> {
         &picked,
         "data_folder_row",
         FOLDER_SWITCH_CHECK_LIMIT,
-        move || land(&at, name.as_deref(), LandMode::Full).map_err(|e| land_error_state(&e)),
+        move || land_where_allowed(&at, name.as_deref()),
     )
     .unwrap_or(Err(FolderState::NotResponding))
 }
@@ -1196,17 +1209,6 @@ fn fixed_folders(default: &Path) -> Vec<String> {
         // A phone's Default is a tree the platform mounts, not a path.
         DeviceSystem::Android => Vec::new(),
         _ => vec![path_text(default)],
-    }
-}
-
-fn folder_answers(folder: &Path) -> FolderState {
-    if crate::host_fs::is_unmounted_saf_root(folder) {
-        return FolderState::Missing;
-    }
-    match crate::host_fs::entry_kind(folder) {
-        Ok(crate::host_fs::EntryKind::Dir) => FolderState::Ok,
-        Ok(_) => FolderState::Missing,
-        Err(error) => FolderState::of_io(&error),
     }
 }
 
@@ -1764,6 +1766,54 @@ mod tests {
         let first = ChoiceName::Fixed { choice: "default" };
         assert_eq!(launch().0, Some(first));
         assert_eq!(root_now(), default.root.root());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_row_that_is_a_link_opens_where_it_leads_also_at_the_next_launch() {
+        for (holds_one, data) in [(false, "folder/Upriv"), (true, "folder")] {
+            let _home = Home::new();
+            let drive = tempfile::tempdir().unwrap();
+            let (folder, link) = (drive.path().join("folder"), drive.path().join("link"));
+            std::fs::create_dir(&folder).unwrap();
+            if holds_one {
+                initialize_data_folder(&folder).unwrap();
+            }
+            std::os::unix::fs::symlink(&folder, &link).unwrap();
+            let status = data_folder_status(link.to_str()).unwrap();
+            assert_eq!(status.state, FolderState::Ok);
+            let rows = vec![row(1, &link)];
+            let applied = apply_data_folder(&request(changes(rows, Choice::Row(1)))).unwrap();
+            let data = drive.path().join(data).canonicalize().unwrap();
+            assert_eq!(applied.root.root(), data);
+            launch();
+            assert_eq!(root_now(), data);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_where_no_data_folder_goes_is_refused() {
+        let _home = Home::new();
+        let default = apply_data_folder(&request(ListChanges::default())).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let link = drive.path().join("link");
+        for folder in [
+            default.root.vaults_dir(),
+            drive.path().join("upriv-backups/notes"),
+        ] {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::os::unix::fs::symlink(&folder, &link).unwrap();
+            let status = data_folder_status(link.to_str()).unwrap();
+            assert_eq!(status.state, FolderState::Refused, "{folder:?}");
+            let rows = vec![row(1, &link)];
+            assert!(matches!(
+                apply_data_folder(&request(changes(rows, Choice::Row(1)))),
+                Err(UprivError::DataFolderUnavailable(FolderState::Refused))
+            ));
+            assert!(!folder.join("Upriv").exists());
+            std::fs::remove_file(&link).unwrap();
+        }
     }
 
     fn named(rows: Vec<Row>, first: Choice<DataFolderChoice>, renamed: u32) -> DataFolderApply {

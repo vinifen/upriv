@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 
 use serde::Serialize;
 
-use crate::host_fs::nearest_existing;
+use crate::host_fs::{nearest_existing, real_place};
 #[cfg(target_os = "linux")]
 use crate::volumes::linux_mount;
 
@@ -52,11 +52,10 @@ pub(super) fn inspect(folder: &Path) -> Volume {
             class: PlainFolderClass::Local,
         };
     }
-    let existing = nearest_existing(folder);
-    let mut volume = inspect_local(&existing);
-    if volume.class == PlainFolderClass::Local
-        && (in_cloud_folder(folder) || has_cloud_sync_marker(&existing))
-    {
+    let mut volume = inspect_local(&nearest_existing(folder));
+    // By the path as it is written, and by where its links lead.
+    let synced = |path: &Path| in_cloud_folder(path) || has_cloud_sync_marker(path);
+    if volume.class == PlainFolderClass::Local && (synced(folder) || synced(&real_place(folder))) {
         volume.class = PlainFolderClass::Cloud;
     }
     volume
@@ -64,7 +63,7 @@ pub(super) fn inspect(folder: &Path) -> Volume {
 
 /// Sync-client marker files/folders present in an ancestor of a synced tree.
 /// Checked via `symlink_metadata` (non-following) only on local volumes.
-fn has_cloud_sync_marker(existing: &Path) -> bool {
+fn has_cloud_sync_marker(path: &Path) -> bool {
     const MARKERS: &[&str] = &[
         ".stfolder",
         ".stignore",
@@ -76,7 +75,7 @@ fn has_cloud_sync_marker(existing: &Path) -> bool {
         ".nextcloudsync.log",
         ".seafile-data",
     ];
-    for dir in existing.ancestors() {
+    for dir in path.ancestors() {
         for marker in MARKERS {
             if crate::host_fs::symlink_metadata(dir.join(marker)).is_ok() {
                 return true;
@@ -312,6 +311,22 @@ mod tests {
         crate::host_fs::create_dir_all(resilio.join(".sync")).unwrap();
         crate::host_fs::write(resilio.join(".sync/ID"), b"abc").unwrap();
         assert!(has_cloud_sync_marker(&resilio_child));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_cloud_folder_is_in_the_cloud() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (by_name, by_marker) = (tmp.path().join("Dropbox/Vaults"), tmp.path().join("sync"));
+        std::fs::create_dir_all(&by_name).unwrap();
+        std::fs::create_dir_all(by_marker.join(".stfolder")).unwrap();
+        for folder in [&by_name, &by_marker] {
+            let link = tmp.path().join("link");
+            std::os::unix::fs::symlink(folder, &link).unwrap();
+            let class = inspect(&link.join("upriv-unlocked/notes")).class;
+            assert_eq!(class, PlainFolderClass::Cloud, "{folder:?}");
+            std::fs::remove_file(&link).unwrap();
+        }
     }
 
     #[cfg(target_os = "linux")]

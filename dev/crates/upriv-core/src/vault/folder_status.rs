@@ -183,7 +183,7 @@ fn backup_row(
             Some((id, dir)) => {
                 BackupTarget::of(BackupPlace::VaultRow(PlacedRow::unplaced(row)), dir, id)
             }
-            None => BackupTarget::of_every_vault(row),
+            None => BackupTarget::of_every_vault(row, root),
         })
         .collect();
     Some(reach(&chain, at, None, FOLDER_STATUS_CHECK_LIMIT, &|| {

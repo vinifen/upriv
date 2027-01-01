@@ -112,6 +112,26 @@ pub fn force_unmount(path: &Path) -> Result<()> {
     }
 }
 
+/// The names a vault's unlocked folder has: `folder` as it is written, and,
+/// when a link leads to it, where it really is. The system and other programs
+/// may know it by either. Only the folder above is asked, since a mount whose
+/// process ended does not answer, and one that does not answer in time leaves
+/// the name as it is written.
+pub(crate) fn names_of(folder: &Path) -> Vec<PathBuf> {
+    let mut names = vec![folder.to_path_buf()];
+    if let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) {
+        let above = parent.to_path_buf();
+        let real = within_limit(parent, "real_place", FOLDER_STATUS_CHECK_LIMIT, move || {
+            crate::host_fs::real_place(&above)
+        });
+        names.extend(
+            real.filter(|real| real != parent)
+                .map(|real| real.join(name)),
+        );
+    }
+    names
+}
+
 /// True while an Upriv vault is mounted at `path`, or nothing can tell. A
 /// WinFsp mount goes with the process that made it.
 pub(crate) fn is_mounted(path: &Path) -> bool {
@@ -364,12 +384,19 @@ enum MountKind {
     Unknown,
 }
 
+/// The table holds the real place of a mount, which is not `path` when a link
+/// leads to it.
 #[cfg(target_os = "linux")]
 fn upriv_mount_kind(path: &Path) -> MountKind {
     let Ok(text) = crate::host_fs::read_to_string("/proc/self/mountinfo") else {
         return MountKind::Unknown;
     };
-    classify_mount_point(path, &text)
+    match classify_mount_point(path, &text) {
+        MountKind::NotListed => names_of(path).get(1).map_or(MountKind::NotListed, |real| {
+            classify_mount_point(real, &text)
+        }),
+        kind => kind,
+    }
 }
 
 /// `mountinfo` mount-point field, compared without stating the path.
@@ -432,6 +459,26 @@ fn unescape_mount_field(field: &str) -> String {
         out.push(char::from(code));
     }
     out
+}
+
+#[cfg(all(test, unix))]
+mod name_tests {
+    use super::names_of;
+
+    #[test]
+    fn a_folder_goes_by_its_path_and_by_where_its_links_lead() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let (real, link) = (base.join("drive"), base.join("link"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (real, by_link) = (real.join("notes"), link.join("notes"));
+        assert_eq!(names_of(&real), std::slice::from_ref(&real));
+        assert_eq!(names_of(&by_link), [by_link.clone(), real.clone()]);
+        // What stands at the folder itself is never followed.
+        std::os::unix::fs::symlink(&base, &real).unwrap();
+        assert_eq!(names_of(&by_link), [by_link, real]);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

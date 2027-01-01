@@ -14,7 +14,7 @@
 //! file manager would only draw it again. The scan does that on its interval
 //! and at the close.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -39,7 +39,8 @@ const GNOME_FILE: &str = "gnome-desktop-thumbnailer.png";
 const MAX_HELD: usize = 256;
 
 struct Shared {
-    folders: HashSet<PathBuf>,
+    /// Each folder watched, with every name it has.
+    folders: HashMap<PathBuf, Vec<PathBuf>>,
     /// Wakes the thread. `None` while none runs.
     wake: Option<UnixStream>,
     /// Held from the last [`unwatch`] until the thread is done.
@@ -51,7 +52,7 @@ fn shared() -> MutexGuard<'static, Shared> {
     SHARED
         .get_or_init(|| {
             Mutex::new(Shared {
-                folders: HashSet::new(),
+                folders: HashMap::new(),
                 wake: None,
                 ending: None,
             })
@@ -62,8 +63,9 @@ fn shared() -> MutexGuard<'static, Shared> {
 
 /// Hold the previews of files under `folder` until [`unwatch`].
 pub(super) fn watch(folder: &Path) {
+    let names = super::names_of(folder);
     let mut shared = shared();
-    shared.folders.insert(folder.to_path_buf());
+    shared.folders.insert(folder.to_path_buf(), names);
     shared.ending = None;
     if shared.wake.is_some() {
         return;
@@ -114,7 +116,7 @@ fn run(mut holder: Holder, woken: &UnixStream) {
             shared.ending = None;
             return;
         }
-        let folders = shared().folders.clone();
+        let folders: Vec<PathBuf> = shared().folders.values().flatten().cloned().collect();
         holder.read_events(&folders);
         holder.overwrite_nameless();
         if ready[1].revents != 0 {
@@ -213,7 +215,7 @@ impl Holder {
         new
     }
 
-    fn read_events(&mut self, folders: &HashSet<PathBuf>) {
+    fn read_events(&mut self, folders: &[PathBuf]) {
         const HEADER: usize = std::mem::size_of::<libc::inotify_event>();
         let mut buffer = [0u8; 16 * 1024];
         loop {
@@ -239,7 +241,7 @@ impl Holder {
         }
     }
 
-    fn on_event(&mut self, wd: libc::c_int, mask: u32, name: &OsStr, folders: &HashSet<PathBuf>) {
+    fn on_event(&mut self, wd: libc::c_int, mask: u32, name: &OsStr, folders: &[PathBuf]) {
         if mask & libc::IN_Q_OVERFLOW != 0 {
             self.release_nameless();
             return;
@@ -286,7 +288,7 @@ impl Holder {
     }
 
     /// Hold the preview at `path` when it shows a file of one of `folders`.
-    fn hold_preview(&mut self, path: PathBuf, folders: &HashSet<PathBuf>) {
+    fn hold_preview(&mut self, path: PathBuf, folders: &[PathBuf]) {
         if path.extension() != Some(OsStr::new("png")) {
             return;
         }
@@ -382,8 +384,8 @@ mod tests {
     use super::*;
     use crate::test_support::keep_file;
 
-    fn folders() -> HashSet<PathBuf> {
-        HashSet::from([PathBuf::from("/mnt/vault")])
+    fn folders() -> Vec<PathBuf> {
+        vec![PathBuf::from("/mnt/vault")]
     }
 
     fn step(holder: &mut Holder) {

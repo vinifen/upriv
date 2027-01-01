@@ -6,7 +6,7 @@
 //! vault's unlocked folders on this device and mounts in the first one that
 //! works. A close stops it, and none starts once a close has begun.
 
-use crate::host_fs::{path_text, HostFsQuery};
+use crate::host_fs::{entry_kind, path_text, EntryKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -26,7 +26,9 @@ use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::unlocked::{
     self, encrypted_folder_on, ensure_upriv_folder, EncryptedSwitch, UnlockedPlace,
 };
-use crate::folder_list::{first_that_works, ListKind, Row, Skipped, Switch, Try, Walk};
+use crate::folder_list::{
+    first_that_works, real_path_issue, ListKind, Row, Skipped, Switch, Try, Walk,
+};
 use crate::folder_probe::{
     can_hold_name, probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
     FOLDER_SWITCH_CHECK_LIMIT,
@@ -483,7 +485,8 @@ struct PlaceLook {
 /// Look at `place` where it is: whether its folder answers, takes a write,
 /// and can hold a folder of `vault_id`. With `make`, `upriv-unlocked` is made
 /// there with its folder file. Within `limit`; the folder of the row is never
-/// made.
+/// made. That folder may be a link, to where the list's rules let one be;
+/// `upriv-unlocked` may not.
 fn look_at(
     root: &DataFolder,
     place: &UnlockedPlace,
@@ -491,12 +494,13 @@ fn look_at(
     limit: Duration,
     make: bool,
 ) -> PlaceLook {
+    const REFUSED: PlaceLook = PlaceLook {
+        state: FolderState::Refused,
+        made: false,
+    };
     let row = place.row();
     if row.is_some_and(|row| !row.usable(this_device(), ListKind::UnlockedFolder)) {
-        return PlaceLook {
-            state: FolderState::Refused,
-            made: false,
-        };
+        return REFUSED;
     }
     let row = row.cloned();
     let upriv_folder = place.upriv_folder(root.root());
@@ -510,7 +514,14 @@ fn look_at(
     };
     let kind = CheckKind::of(what, vault_id.unwrap_or_default());
     within_limit(&key, kind, limit, move || {
-        let made = upriv_folder.host_is_dir();
+        let made = match entry_kind(&upriv_folder) {
+            Ok(EntryKind::Dir) => true,
+            Ok(EntryKind::File | EntryKind::Symlink) => return REFUSED,
+            Err(_) => false,
+        };
+        if row.is_some() && real_path_issue(ListKind::UnlockedFolder, &upriv_folder).is_some() {
+            return REFUSED;
+        }
         let mut state = probe_writable(if made { &upriv_folder } else { &base });
         if state.is_ok() && name.is_some_and(|name| !can_hold_name(&base, &name)) {
             state = FolderState::NamesUnsupported;
@@ -875,6 +886,7 @@ mod tests {
     use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Choice;
     use crate::folder_list::{PlacedRow, FOLDER_FILE_NAME};
+    use crate::host_fs::HostFsQuery;
     use crate::test_support::{data_folder_with, exact_tempdir, made_upriv_unlocked};
 
     const LIMIT: Duration = FOLDER_STATUS_CHECK_LIMIT;
@@ -991,6 +1003,67 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_row_that_is_a_link_gets_upriv_unlocked_where_it_leads() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let drive = tempfile::tempdir().unwrap();
+        let (folder, link) = (drive.path().join("Open"), drive.path().join("link"));
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        assert_eq!(
+            make_place(&root, &row(&link, None), "notes", LIMIT),
+            FolderState::Ok
+        );
+        assert!(folder
+            .join("upriv-unlocked")
+            .join(FOLDER_FILE_NAME)
+            .is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_where_no_unlocked_folder_goes_is_refused() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let drive = tempfile::tempdir().unwrap();
+        let link = drive.path().join("link");
+        for folder in [
+            root.vaults_dir(),
+            drive.path().join("upriv-backups/notes"),
+            drive.path().join("upriv-unlocked/notes"),
+        ] {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::os::unix::fs::symlink(&folder, &link).unwrap();
+            assert_eq!(
+                make_place(&root, &row(&link, None), "notes", LIMIT),
+                FolderState::Refused,
+                "{folder:?}"
+            );
+            assert!(!folder.join("upriv-unlocked").exists());
+            std::fs::remove_file(&link).unwrap();
+        }
+    }
+
+    /// Only the folder the person chose may be a link, never the one Upriv
+    /// makes in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_upriv_unlocked_is_refused() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let drive = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let upriv_folder = drive.path().join("upriv-unlocked");
+        std::os::unix::fs::symlink(elsewhere.path(), &upriv_folder).unwrap();
+        for chosen in [drive.path(), &upriv_folder] {
+            assert_eq!(
+                make_place(&root, &row(chosen, None), "notes", LIMIT),
+                FolderState::Refused,
+                "{chosen:?}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+
     /// An encrypted vault `notes`, whose folder appears beside the data
     /// folder.
     fn vault_beside(root: &DataFolder) -> PathBuf {
@@ -1069,6 +1142,52 @@ mod tests {
             crate::close_vault(&root, "notes").unwrap();
             assert!(!point.host_exists());
         }
+    }
+
+    /// The mount table names the real place of a folder a link leads to. The
+    /// lock takes that mount away also once the link leads elsewhere.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn a_folder_reached_by_a_link_is_mounted_and_released_on_linux_fuse() {
+        use crate::folder_list::UNLOCKED_FOLDER_NAME;
+        use crate::mount::{is_mounted, is_served};
+        use crate::test_support::{quiet_settings, test_job_id, unlocked_rows, FAST_KDF};
+        use std::os::unix::fs::symlink;
+        let (_tmp, root) = data_folder_with(&[]);
+        let base = crate::test_support::exact_tempdir();
+        let (drive, other) = (base.path().join("drive"), base.path().join("other"));
+        for folder in [&drive, &other] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let link = base.path().join("link");
+        symlink(&drive, &link).unwrap();
+        let mut settings = quiet_settings("notes", "Notes");
+        settings.unlocked_folder.when_encrypted = EncryptedSwitch::On;
+        unlocked_rows(&mut settings, &[&link]);
+        crate::create_vault(&root, settings, PW, FAST_KDF).unwrap();
+        let in_unlocked = |folder: &Path| folder.join(UNLOCKED_FOLDER_NAME).join("notes");
+        let (point, real) = (in_unlocked(&link), in_unlocked(&drive));
+        for moved in [false, true] {
+            crate::open_vault(&root, "notes", PW).unwrap();
+            let path = point.display().to_string();
+            let approve = Some(AttachDecision::ApproveAlways { path: path.clone() });
+            let answer =
+                attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), approve);
+            let switched = None;
+            assert_eq!(answer.unwrap(), AttachAnswer::Mounted { path, switched });
+            for name in [&point, &real] {
+                assert!(is_mounted(name) && is_served(name), "{name:?}");
+            }
+            if moved {
+                std::fs::remove_file(&link).unwrap();
+                symlink(&other, &link).unwrap();
+            }
+            crate::close_vault(&root, "notes").unwrap();
+            assert!(!is_mounted(&real));
+            assert_eq!(real.exists(), moved, "its empty folder stays with the link");
+        }
+        assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
     }
 
     /// Two data folders with a vault of one name, both with their unlocked

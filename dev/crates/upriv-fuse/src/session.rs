@@ -1096,6 +1096,21 @@ struct LiveMount {
     stopped: Arc<AtomicBool>,
 }
 
+/// `point` with the links above it resolved, so the unmount reaches this mount
+/// also when one of them leads elsewhere by then.
+fn real_place(point: &Path) -> PathBuf {
+    let real = || {
+        Some(
+            point
+                .parent()?
+                .canonicalize()
+                .ok()?
+                .join(point.file_name()?),
+        )
+    };
+    real().unwrap_or_else(|| point.to_path_buf())
+}
+
 fn capture_fuse_conn_id(mount_point: &Path, pre_mount_dev: Option<u64>) -> Option<u32> {
     let dev = std::fs::symlink_metadata(mount_point).ok()?.dev();
     if pre_mount_dev == Some(dev) {
@@ -1265,9 +1280,9 @@ pub unsafe extern "C" fn upriv_fuse_mount(
     }
     let root = unsafe { CStr::from_ptr(root) }.to_owned();
     let vault_id = unsafe { CStr::from_ptr(vault_id) }.to_owned();
-    let point = PathBuf::from(OsStr::from_bytes(
+    let point = real_place(Path::new(OsStr::from_bytes(
         unsafe { CStr::from_ptr(mount_point) }.to_bytes(),
-    ));
+    )));
     let pre_mount_dev = std::fs::symlink_metadata(&point)
         .ok()
         .map(|meta| meta.dev());
