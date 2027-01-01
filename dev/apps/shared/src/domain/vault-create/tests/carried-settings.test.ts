@@ -7,6 +7,7 @@ import {
   revertCarriedVaultSettings,
 } from "../carriedVaultSettings";
 import type { VaultSettingsWithoutLists } from "../carriedVaultSettings";
+import { vaultNamesTaken } from "../../vault/vaultName";
 import { kdfChoiceFromCost, kdfCostFromChoice } from "../../vault-settings";
 
 function settings(patch: Partial<VaultSettingsWithoutLists> = {}): VaultSettingsWithoutLists {
@@ -217,7 +218,8 @@ describe("applyImportVaultName", () => {
   });
 
   it("suffixes a taken name", () => {
-    expect(applyImportVaultName(draft, "Notes", draft, ["Notes"]).displayName).toBe("Notes 2");
+    const taken = vaultNamesTaken([{ id: "notes", displayName: "Notes" }]);
+    expect(applyImportVaultName(draft, "Notes", draft, taken).displayName).toBe("Notes 2");
   });
 
   it("keeps a name typed since the file was chosen", () => {

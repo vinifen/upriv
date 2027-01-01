@@ -9,22 +9,28 @@ import {
   landedFolderShown,
   listChanges,
   listDraftBlocks,
+  listHere,
+  namedGroups,
+  pathHere,
   removeRow,
+  sessionChoice,
   type Choice,
   type DataFolderChoice,
   type DataFolderChoiceGate,
   type DataFolderListView,
   type DataFolderStatus,
+  type DeviceGroup,
   type DeviceGroups,
-  type DeviceId,
   type HereDevice,
   type LandsAt,
   type ListChanges,
+  type NameOf,
   type DataFolderConfirmAction,
+  type SessionEdit,
 } from "../domain";
 import type { DataFolderService } from "../services";
 import type { StagedDataFolderDelete } from "./DataFolderDeleteContext";
-import type { NeutralEdit } from "./useFolderListEditor";
+import { folderListSession, type FolderListSession } from "./folderListSession";
 import { useFolderStatuses } from "./useFolderStatuses";
 
 /** The status key of Default, which has no row path. No absolute path or URI starts with `:`. */
@@ -51,16 +57,14 @@ export interface DataFolderListDraft {
   reload: () => void;
   saved: DeviceGroups<DataFolderChoice>;
   draft: DeviceGroups<DataFolderChoice>;
-  /** `edit` names an edit that keeps the data folder in use, or the one picked for this session. */
-  setDraft: (groups: DeviceGroups<DataFolderChoice>, edit?: NeutralEdit) => void;
+  setDraft: (groups: DeviceGroups<DataFolderChoice>) => void;
+  /** The choice the primary action names as the one to open; `null` while the order says it. */
   openChoice: Choice<DataFolderChoice> | null;
-  sessionOnly: boolean;
   /** Back to the list as loaded. */
   reset: () => void;
-  /** The first choice of the draft on this device: what a launch opens while it answers. */
+  /** The choice to open: the one of this run, or the first of the draft on this device. */
   first: Choice<DataFolderChoice>;
-  pending: Choice<DataFolderChoice> | null;
-  selectSession: (choice: Choice<DataFolderChoice>) => void;
+  session: FolderListSession<DataFolderChoice>;
   /** The choice whose data folder is in use; `null` while there is none. */
   inUse: Choice<DataFolderChoice> | null;
   /** The choice whose data folder is open once the primary action ran. */
@@ -74,10 +78,14 @@ export interface DataFolderListDraft {
   landsAt: LandsAt;
   /** The status of a row's folder; `null` while its check runs. */
   rowStatus: (path: string) => DataFolderStatus | null;
+  /** What a row's folder says of its name. */
+  nameOf: NameOf;
+  /** This device's group of the draft, each folder with the name it has. */
+  shownHere: DeviceGroup<DataFolderChoice> | undefined;
   /** Default's status; `null` while its check runs. */
   defaultStatus: DataFolderStatus | null;
-  /** Check every folder again. */
-  retryStatuses: () => void;
+  /** Check a row's folder again, or every folder when it takes none. */
+  checkAgain: (path?: string) => void;
   /**
    * Reload `view` and remove `rowNumber` from `draft` after another data folder
    * finishes deleting, keeping any other unsaved draft edits intact. Pass `null`
@@ -106,16 +114,6 @@ export function opensStagedDelete(
   );
 }
 
-/** The path of the row `choice` names on this device; `null` for Default and a row not there. */
-function rowPathOf(
-  groups: DeviceGroups<DataFolderChoice>,
-  hereId: DeviceId | null,
-  choice: Choice<DataFolderChoice>,
-): string | null {
-  const rows = hereId ? groups[hereId]?.rows : undefined;
-  return rows?.find((row) => row.number === choice)?.path.trim() ?? null;
-}
-
 const EMPTY: DeviceGroups<DataFolderChoice> = {};
 
 /**
@@ -134,8 +132,7 @@ export function useDataFolderList({
   const [view, setView] = useState<DataFolderListView | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [draft, setDraft] = useState<DeviceGroups<DataFolderChoice>>(EMPTY);
-  const [moveOnly, setMoveOnly] = useState(false);
-  const [picked, setPicked] = useState<Choice<DataFolderChoice> | null>(null);
+  const [edit, setEdit] = useState<SessionEdit<DataFolderChoice>>();
   const [loadRound, setLoadRound] = useState(0);
   const loadTicketRef = useRef(0);
   const activeRef = useRef(active);
@@ -143,8 +140,7 @@ export function useDataFolderList({
   const hereId = here?.id ?? null;
 
   useEffect(() => {
-    setMoveOnly(false);
-    setPicked(null);
+    setEdit(undefined);
     const ticket = ++loadTicketRef.current;
     if (!active) {
       setView(null);
@@ -170,11 +166,12 @@ export function useDataFolderList({
   }, [active, loadRound, service]);
 
   const saved = view?.groups ?? EMPTY;
-  const rows = (hereId ? draft[hereId]?.rows : undefined) ?? [];
+  const savedHere = listHere(saved, hereId, DATA_FOLDER_LIST);
+  const draftHere = listHere(draft, hereId, DATA_FOLDER_LIST);
   // `useFolderStatuses` follows the paths themselves, not this array.
-  const keys = view ? [DEFAULT_KEY, ...rows.map((row) => row.path)] : [];
+  const keys = view ? [DEFAULT_KEY, ...draftHere.rows.map((row) => row.path)] : [];
   // A check that could not run is a folder that cannot be used now: the gate
-  // holds the action and offers Retry.
+  // holds the action and offers Check again.
   const check = useCallback(
     (key: string) =>
       service
@@ -182,35 +179,37 @@ export function useDataFolderList({
         .catch((): DataFolderStatus => ({ state: "other", content: null, details: null })),
     [service],
   );
-  const { statuses, retry } = useFolderStatuses(keys, check, active && view !== null);
+  const { statuses, checkAgain } = useFolderStatuses(keys, check, active && view !== null);
 
   const inUse = view?.inUse ?? null;
   /** The list holds `choice` as saved: the same row with the same path, or Default. */
   const asSaved = (choice: Choice<DataFolderChoice>) => {
-    const path = rowPathOf(draft, hereId, choice);
-    return (
-      typeof choice !== "number" || (path !== null && path === rowPathOf(saved, hereId, choice))
-    );
+    const path = pathHere(draftHere, choice);
+    return typeof choice !== "number" || (path !== null && path === pathHere(savedHere, choice));
   };
   // As core's apply decides it: the one in use stays while the change keeps
   // it in the list and leaves the first place alone.
   const keepsInUse = inUse === null || asSaved(inUse);
   const listFirst = firstHere(draft, hereId, DATA_FOLDER_LIST) ?? "default";
-  const sameFirst = listFirst === firstHere(saved, hereId, DATA_FOLDER_LIST) && asSaved(listFirst);
-  const keepCurrent = moveOnly && !opening && keepsInUse && !sameFirst && inUse !== null;
-  const listSwitches =
-    opening || !keepsInUse || (!keepCurrent && !sameFirst && listFirst !== inUse);
-  // Picking the one in use says something only where the list leaves it.
-  const pending = picked === inUse && !listSwitches ? null : picked;
-  const first = pending ?? listFirst;
-  const firstPath = rowPathOf(draft, hereId, first);
+  const savedFirst = firstHere(saved, hereId, DATA_FOLDER_LIST) ?? "default";
+  const sameFirst = listFirst === savedFirst && asSaved(listFirst);
+  const held = view?.sessionOnly ? inUse : null;
+  const chosen = sessionChoice(edit, held, savedHere, draftHere);
+  // Core opens another first choice by itself. The one that was first already
+  // opens only when it is named: the person went back to it.
+  const backToFirst =
+    sameFirst && edit && !edit.kept && (edit.choice === null || edit.choice === listFirst);
+  const openChoice = chosen ?? (backToFirst ? listFirst : null);
+  const first = openChoice ?? listFirst;
+  const firstPath = pathHere(draftHere, first);
   const firstStatus = statuses.get(firstPath ?? DEFAULT_KEY) ?? null;
   const switching =
     view !== null &&
     view.explicit === null &&
-    (opening || (pending === null ? listSwitches : pending !== inUse || !keepsInUse));
-  const mayWait = pending === null && !opening && inUse !== null && keepsInUse && asSaved(first);
+    (opening || !keepsInUse || (first !== inUse && (openChoice !== null || !sameFirst)));
+  const mayWait = openChoice === null && !opening && inUse !== null && keepsInUse && asSaved(first);
   const waitsForFirst = mayWait && firstStatus !== null && isAway(firstStatus.state);
+  const leads = switching && !waitsForFirst ? first : inUse;
   const changes = useMemo(() => listChanges(saved, draft, DATA_FOLDER_LIST), [draft, saved]);
   const system = here?.system ?? null;
   const defaultFolder = view?.defaultFolder ?? null;
@@ -230,23 +229,19 @@ export function useDataFolderList({
       ? (firstStatus?.foundAt ??
         landedFolderShown(system, firstPath, defaultFolder, firstStatus?.lands))
       : null,
-    startsOver:
-      typeof first === "number" &&
-      hereId !== null &&
-      draft[hereId]?.start_over?.includes(first) === true,
     mayWait,
     phoneDefault: system === "android" && first === "default",
     primaryAction,
   });
-  const dirty = pending !== null || !isEmptyListChanges(changes);
+  const dirty = (openChoice !== null && openChoice !== inUse) || !isEmptyListChanges(changes);
+  const nameOf: NameOf = (path) => statuses.get(path.trim())?.name;
 
   const syncAfterRowDeleted = useCallback(
     (rowNumber: number | null) => {
       if (!activeRef.current) return;
-      setMoveOnly(false);
-      setPicked(null);
+      setEdit(undefined);
       if (rowNumber === null) {
-        retry();
+        checkAgain();
         return;
       }
       const ticket = ++loadTicketRef.current;
@@ -257,14 +252,14 @@ export function useDataFolderList({
           if (hereId) {
             setDraft((current) => removeRow(current, hereId, rowNumber, DATA_FOLDER_LIST));
           }
-          retry();
+          checkAgain();
         },
         () => {
-          if (activeRef.current && loadTicketRef.current === ticket) retry();
+          if (activeRef.current && loadTicketRef.current === ticket) checkAgain();
         },
       );
     },
-    [hereId, retry, service],
+    [checkAgain, hereId, service],
   );
 
   return {
@@ -273,28 +268,34 @@ export function useDataFolderList({
     reload: useCallback(() => setLoadRound((round) => round + 1), []),
     saved,
     draft,
-    setDraft: (groups, edit) => {
-      if (edit !== "name") setMoveOnly(edit === "order");
-      if (edit === undefined) setPicked(null);
-      setDraft(groups);
-    },
-    pending,
-    sessionOnly: keepCurrent || view?.sessionOnly === true,
-    openChoice: pending ?? (keepCurrent ? inUse : null),
-    selectSession: setPicked,
+    setDraft,
+    openChoice,
+    session: folderListSession({
+      edit,
+      saved: savedHere,
+      draft: draftHere,
+      chosen,
+      // Apply can name the first choice: it opens one the launch did not.
+      triedFirst: null,
+      failed: false,
+      used: inUse ?? savedFirst,
+      leads,
+      stage: setEdit,
+    }),
     reset: useCallback(() => {
-      setMoveOnly(false);
-      setPicked(null);
+      setEdit(undefined);
       setDraft(view?.groups ?? EMPTY);
     }, [view]),
     first,
     inUse,
-    leads: switching && !waitsForFirst ? first : inUse,
+    leads,
     fixedHere,
     landsAt,
     rowStatus: (path) => statuses.get(path.trim()) ?? null,
+    nameOf,
+    shownHere: hereId ? namedGroups(draft, hereId, nameOf)[hereId] : undefined,
     defaultStatus: statuses.get(DEFAULT_KEY) ?? null,
-    retryStatuses: retry,
+    checkAgain,
     syncAfterRowDeleted,
     gate,
     switching,

@@ -92,9 +92,7 @@ fn name_export(partial: &Path, dest: &Path) -> std::result::Result<(), RenameErr
 const EXPORT_NAME_NUMBER_MAX: u32 = 9_999;
 
 /// An export file name that takes a number while it is taken:
-/// `Notes-upriv.zip`, then `Notes-upriv_2.zip`, `Notes-upriv_3.zip`, … The
-/// number follows an underscore, which no vault id holds, so it never reads
-/// as part of one.
+/// `Notes-upriv.zip`, then `Notes-upriv_2.zip`, `Notes-upriv_3.zip`, …
 pub(super) struct NumberedExportName {
     stem: String,
     extension: String,

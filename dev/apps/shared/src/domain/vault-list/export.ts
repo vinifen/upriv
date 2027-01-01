@@ -2,10 +2,12 @@ import type { I18nKey } from "../../i18n/catalog";
 import type { VaultSettings } from "../vault-settings/types";
 import type { VaultPipelineListStatus, VaultRow } from "../vault/types";
 import { fileNameOfPath } from "../format/fileName";
+import { replaceRefusedCharacters } from "../format/nameCharacters";
 import { normalizeStoredName } from "../format/storedName";
 import { isWindowsReservedName } from "../format/windowsReserved";
 import type { JobProgress, JobProgressCopy } from "../jobs/progress";
 import { isLifecyclePasswordPresent } from "../vault-create/validate";
+import { textForFileName } from "../vault/vaultId";
 import { exportFolderIssue, type ExportFolderIssue } from "../export-folder";
 import { PASSWORD_WEAKNESS_I18N_KEYS, type PasswordWeakness } from "../password-weakness";
 
@@ -222,17 +224,14 @@ export interface VaultExportRun {
   stoppingSince: number | null;
 }
 
-// eslint-disable-next-line no-control-regex
-const UNSAFE_FILENAME_CHARS = /[/\\<>:"|?*\u0000-\u001f\u007f-\u009f]/g;
-
 /**
- * The vault's folder inside an export, and the start of its file name
- * (mirrors Rust `vault_folder_name`). Illegal characters become `_` so
+ * The vault's name as an export's file name starts with it (mirrors Rust
+ * `vault_folder_name`). Characters a system refuses and emoji become `_`, so
  * `Notes: 2026` stays recognizable instead of collapsing to the generic
  * fallback. Does **not** change the vault `display_name`.
  */
 export function vaultFolderName(displayName: string): string {
-  const replaced = normalizeStoredName(displayName).replace(UNSAFE_FILENAME_CHARS, "_").trim();
+  const replaced = normalizeStoredName(replaceRefusedCharacters(textForFileName(displayName)));
   if (!replaced || replaced === "." || replaced === "..") return "vault";
   if (isWindowsReservedName(replaced)) return "vault";
   return replaced;

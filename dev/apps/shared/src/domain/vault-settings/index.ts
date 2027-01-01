@@ -18,6 +18,7 @@ export {
   DEFAULT_SEVEN_ZIP,
   normalizeVaultClipboardSection,
   normalizeVaultSettings,
+  sentVaultSettings,
   parseCompressionPreset,
   VAULT_SETTINGS_SECTIONS,
   vaultSettingsEqual,

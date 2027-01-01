@@ -286,8 +286,8 @@ describe("vaultExportSavedAs", () => {
     expect(vaultExportFilename("CON", "store_zip")).toBe("vault-upriv.zip");
   });
 
-  it("does not throw on a lone surrogate", () => {
-    expect(vaultFolderName("Fotos \uD83D")).toBe("Fotos \uD83D");
+  it("writes _ for half a character", () => {
+    expect(vaultFolderName("Fotos \uD83D")).toBe("Fotos _");
   });
 
   it("defaults callers to a .zip of the encrypted vault", () => {

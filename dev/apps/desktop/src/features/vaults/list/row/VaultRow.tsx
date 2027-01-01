@@ -21,6 +21,7 @@ import { vaultToneIconClass, vaultToneRowClass } from "@/theme";
 import { useElementWidth } from "@/hooks/useElementWidth";
 import { vaultListDropOverClass } from "../lib/dropOverClass";
 import { vaultListDropKeyProps } from "../lib/listDropKey";
+import { VaultBackupsFollowLine } from "./VaultBackupsFollowLine";
 import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultFileManagerIndicator } from "./VaultFileManagerIndicator";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
@@ -66,6 +67,8 @@ interface VaultRowProps {
    * that did not finish, or the delete of the vault or of its backups that runs.
    */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
+  /** Stop the move of a renamed vault's folders of backups. */
+  onStopBackupsFollow: (vaultId: string) => void;
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
   /** Forget a plain-text folder on record. */
@@ -103,6 +106,7 @@ export function VaultRow({
   onCloseNow,
   onStopWork,
   onDeleteWork,
+  onStopBackupsFollow,
   onPlainRecordRetry,
   onPlainRecordForget,
 }: VaultRowProps) {
@@ -230,6 +234,10 @@ export function VaultRow({
                 }
               />
             </div>
+            <VaultBackupsFollowLine
+              work={pipelineListStatus.backupsFollowing?.get(vault.id)}
+              onStop={() => onStopBackupsFollow(vault.id)}
+            />
             <VaultPlainRecordLine
               vault={vault}
               onRetry={onPlainRecordRetry}

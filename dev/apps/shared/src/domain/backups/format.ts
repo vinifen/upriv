@@ -1,5 +1,5 @@
 import { formatIsoDate } from "../format/datetime";
-import { slugIdIsValid } from "../vault-groups/slugId";
+import { textForFileName, vaultIdIsValid } from "../vault/vaultId";
 import type { BackupNameRoom, VaultBackupEntry } from "./types";
 
 export function formatBackupDate(iso: string, locale: string): string {
@@ -46,7 +46,12 @@ function backupNameFits(name: readonly string[], room: BackupNameRoom | null): b
  * pasted, only as much as fits stays. A `previous` that does not fit itself
  * is cut at its end.
  */
-export function fitBackupName(previous: string, next: string, room: BackupNameRoom | null): string {
+export function fitBackupName(
+  previous: string,
+  typed: string,
+  room: BackupNameRoom | null,
+): string {
+  const next = textForFileName(typed);
   const after = Array.from(next);
   if (backupNameFits(after, room)) return next;
   const before = Array.from(previous);
@@ -64,11 +69,11 @@ export function fitBackupName(previous: string, next: string, room: BackupNameRo
   }
   const head = after.slice(0, start);
   const tail = after.slice(after.length - end);
-  const typed = after.slice(start, after.length - end);
+  const added = after.slice(start, after.length - end);
   if (backupNameFits([...head, ...tail], room)) {
-    let kept = typed.length;
-    while (!backupNameFits([...head, ...typed.slice(0, kept), ...tail], room)) kept -= 1;
-    return [...head, ...typed.slice(0, kept), ...tail].join("");
+    let kept = added.length;
+    while (!backupNameFits([...head, ...added.slice(0, kept), ...tail], room)) kept -= 1;
+    return [...head, ...added.slice(0, kept), ...tail].join("");
   }
   let kept = after.length;
   while (!backupNameFits(after.slice(0, kept), room)) kept -= 1;
@@ -92,11 +97,11 @@ type ExportedBackup = Pick<VaultBackupEntry, "stamp" | "name" | "vaultId">;
  * `<name>-backup` when named (its name is its file name without `.zip`), or
  * `<stamp>-<id>-backup` when unnamed, with when it was written and the whole
  * id its zip's folder holds — or the vault's `vaultId` when that folder name
- * is not a valid slug id (core `ZipMeta::id_or`).
+ * is no vault id (core `ZipMeta::id_or`).
  */
 export function singleBackupExportStem(backup: ExportedBackup, vaultId: string): string {
   if (backup.name) return `${backup.name}-backup`;
-  const id = slugIdIsValid(backup.vaultId) ? backup.vaultId : vaultId.trim();
+  const id = vaultIdIsValid(backup.vaultId) ? backup.vaultId : vaultId.trim();
   return `${backup.stamp}-${id}-backup`;
 }
 

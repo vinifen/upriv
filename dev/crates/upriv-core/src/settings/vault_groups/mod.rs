@@ -18,9 +18,10 @@ mod types;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
 
+use crate::calls::{CallGuard, CallLock};
 use crate::error::{Result, UprivError};
+use crate::paths::listing::folders_through;
 use crate::paths::DataFolder;
 use crate::settings::tolerant::{
     read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes, SETTINGS_FILE_WARNING,
@@ -54,7 +55,7 @@ impl FileShape for VaultGroupsFile {
             group.vaults.retain_mut(|vault_id| {
                 *vault_id = vault_id.trim().to_string();
                 let kept =
-                    crate::paths::slug_id_is_valid(vault_id) && claimed.insert(vault_id.clone());
+                    crate::paths::vault_id_is_valid(vault_id) && claimed.insert(vault_id.clone());
                 if !kept {
                     fixes.dropped("group.*.vaults.*");
                 }
@@ -77,12 +78,10 @@ impl FileShape for VaultGroupsFile {
 }
 
 /// Serializes load-modify-save mutations (UniFFI may dispatch RPCs concurrently).
-static GROUPS_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static GROUPS_WRITE_LOCK: CallLock = CallLock::new();
 
-fn lock_groups_write() -> MutexGuard<'static, ()> {
-    GROUPS_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn lock_groups_write() -> CallGuard<'static> {
+    GROUPS_WRITE_LOCK.lock()
 }
 
 /// Absolute path to `.upriv/vault_groups.toml`.
@@ -392,63 +391,15 @@ pub fn remove_vault_from_groups(root: &DataFolder, vault_id: &str) -> Result<()>
     Ok(())
 }
 
-/// Ids a new vault, a rename, or a recovered folder may not take: every
-/// [`known_vault_ids`], and the name of every entry in `upriv-backups/`
-/// beside `.upriv` that is a vault id, so a vault never lands on another's
-/// backups. A missing or unreadable `upriv-backups/` adds none.
-pub fn taken_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
-    let mut ids = known_vault_ids(root)?;
-    ids.extend(backups_folder_ids(root));
-    Ok(ids)
-}
-
-/// The names of the entries in `upriv-backups/` beside `.upriv` that are
-/// vault ids, sorted: a folder of a vault's backups, or anything else that
-/// holds its name.
-pub fn backups_folder_ids(root: &DataFolder) -> Vec<String> {
-    let Ok(entries) = crate::host_fs::read_dir(root.backups_container()) else {
-        return Vec::new();
-    };
-    let mut ids: Vec<String> = entries
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| crate::paths::slug_id_is_valid(name))
-        .collect();
-    ids.sort();
-    ids
-}
-
-/// Known vault ids from scanning `vaults/*/`. A folder whose `vault_settings.toml`
-/// does not read counts by its name, so one vault the disk cannot read takes
-/// no group, rename, or import from the others.
+/// The ids of the vaults in `vaults/`: the names of their folders. One whose
+/// `vault_settings.toml` does not read counts too, so a vault the disk cannot
+/// read leaves no group.
 pub fn known_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
-    let vaults_dir = root.vaults_dir();
-    let mut ids = HashSet::new();
-    if !vaults_dir.host_is_dir() {
-        return Ok(ids);
-    }
-    for entry in crate::host_fs::read_dir(&vaults_dir)? {
-        let entry = entry?;
-        if !entry.file_type()?.host_is_dir() {
-            continue;
-        }
-        let dir = entry.path();
-        let dir_name = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match crate::settings::vault_settings::load_vault_settings(&dir) {
-            Ok(settings) => {
-                ids.insert(settings.vault.id);
-            }
-            Err(_) => {
-                if !dir_name.is_empty() && !crate::vault::vault_folder_is_free(&dir) {
-                    ids.insert(dir_name);
-                }
-            }
-        }
-    }
-    Ok(ids)
+    Ok(folders_through(&root.vaults_dir())?
+        .into_iter()
+        .filter(|dir| !crate::vault::vault_folder_is_free(dir))
+        .filter_map(|dir| Some(dir.file_name()?.to_str()?.to_string()))
+        .collect())
 }
 
 /// Test helper — production must use [`create_vault_group_with_sort`] so
@@ -841,19 +792,17 @@ mod tests {
         assert_eq!(std::fs::read_to_string(other).unwrap(), "foo = 1");
     }
 
-    /// Every entry of `upriv-backups/` named as a vault id takes that id, a
-    /// folder or not; other names take none.
     #[test]
-    fn the_names_beside_the_data_folder_that_are_ids_are_taken() {
-        let (_tmp, root) = root_with_vaults(&["notes"]);
-        let container = root.backups_container();
-        std::fs::create_dir_all(container.join("diary")).unwrap();
-        std::fs::create_dir_all(container.join("Not An Id")).unwrap();
-        std::fs::write(container.join("travel"), b"file").unwrap();
-        assert_eq!(backups_folder_ids(&root), ["diary", "travel"]);
-        let mut taken: Vec<String> = taken_vault_ids(&root).unwrap().into_iter().collect();
-        taken.sort();
-        assert_eq!(taken, ["diary", "notes", "travel"]);
+    fn a_vault_with_no_letter_from_a_to_z_stays_in_its_group() {
+        let (_tmp, root) = root_with_vaults(&["写真", "c#"]);
+        let vaults = ["写真".to_string(), "c#".to_string()];
+        create_vault_group(&root, "work", "Work", &vaults).unwrap();
+        for _ in 0..2 {
+            let known = known_vault_ids(&root).unwrap();
+            let groups = load_vault_groups(&root, &known).unwrap();
+            assert_eq!(groups[0].vaults, vaults);
+            save_vault_groups(&root, &groups).unwrap();
+        }
     }
 
     fn disk_body(root: &DataFolder) -> String {

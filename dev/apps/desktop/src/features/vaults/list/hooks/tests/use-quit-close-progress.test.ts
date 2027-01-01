@@ -75,13 +75,13 @@ describe("useQuitCloseProgress", () => {
     expect(result.current.closingVaultIds).toEqual(["notes"]);
     expect(result.current.erasingVaultIds).toEqual([]);
     expect(result.current.backingUpVaultIds).toEqual([]);
-    expect(result.current.rowWork.notes).toMatchObject({ stop: null, timed: true });
+    expect(result.current.rowWork.get("notes")).toMatchObject({ stop: null, timed: true });
 
     // The erase step: still closing, with its clock, and Overwriting… on the row.
     await poll();
     expect(result.current.closingVaultIds).toEqual(["notes"]);
     expect(result.current.erasingVaultIds).toEqual(["notes"]);
-    expect(result.current.rowWork.notes).toMatchObject({ timed: true });
+    expect(result.current.rowWork.get("notes")).toMatchObject({ timed: true });
 
     await poll();
     expect(result.current.erasingVaultIds).toEqual([]);
@@ -90,7 +90,7 @@ describe("useQuitCloseProgress", () => {
     await poll();
     expect(result.current.backingUpVaultIds).toEqual([]);
     expect(result.current.rotatingVaultIds).toEqual(["notes"]);
-    expect(result.current.rowWork.notes.stop).toBeNull();
+    expect(result.current.rowWork.get("notes")?.stop).toBeNull();
 
     await poll();
     expect(result.current.closingVaultIds).toEqual([]);

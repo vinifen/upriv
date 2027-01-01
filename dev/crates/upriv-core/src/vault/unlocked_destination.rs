@@ -65,7 +65,7 @@ impl UnlockedDestination {
             },
             Walk::Stopped(error) => return Err(error),
             Walk::Unavailable(Some(reason)) => Self::Unavailable {
-                path: path_text(&chain[0].container(root.root())),
+                path: path_text(&chain[0].upriv_folder(root.root())),
                 reason,
             },
             Walk::Unavailable(None) => Self::Unset,
@@ -92,7 +92,7 @@ pub fn unlocked_destination(
 mod tests {
     use super::*;
     use crate::folder_list::unlocked::EncryptedSwitch;
-    use crate::folder_list::UNLOCKED_CONTAINER;
+    use crate::folder_list::UNLOCKED_FOLDER_NAME;
     use crate::test_support::{data_folder_with, quiet_settings, unlocked_rows, FAST_KDF};
     use crate::vault::create_vault;
 
@@ -123,9 +123,9 @@ mod tests {
         let (_tmp, root, places) = notes(|_| {});
         let path =
             folder_of(unlocked_destination(&root, "notes", VaultStorageMode::PlainText).unwrap());
-        let folder = places.join(UNLOCKED_CONTAINER).join("Notes");
+        let folder = places.join(UNLOCKED_FOLDER_NAME).join("notes");
         assert_eq!(path, folder.display().to_string());
-        assert!(!places.join(UNLOCKED_CONTAINER).exists());
+        assert!(!places.join(UNLOCKED_FOLDER_NAME).exists());
     }
 
     #[test]
@@ -147,9 +147,9 @@ mod tests {
         });
         let path =
             folder_of(unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap());
-        let mount_point = places.join(UNLOCKED_CONTAINER).join("Notes");
+        let mount_point = places.join(UNLOCKED_FOLDER_NAME).join("notes");
         assert_eq!(path, mount_point.display().to_string());
-        assert!(!places.join(UNLOCKED_CONTAINER).exists());
+        assert!(!places.join(UNLOCKED_FOLDER_NAME).exists());
     }
 
     #[cfg(any(target_os = "linux", windows))]

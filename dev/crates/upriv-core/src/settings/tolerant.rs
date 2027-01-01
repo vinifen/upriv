@@ -65,6 +65,8 @@ pub enum FileKind {
     Marker,
     /// `.upriv-meta/export.json`.
     ExportMeta,
+    /// The `.upriv-folder.toml` of a folder Upriv makes.
+    UprivFolder,
 }
 
 impl FileKind {
@@ -82,6 +84,7 @@ impl FileKind {
             Self::CarriedSettings => "carried_settings",
             Self::Marker => "marker",
             Self::ExportMeta => "export_meta",
+            Self::UprivFolder => "upriv_folder",
         }
     }
 }
@@ -554,6 +557,26 @@ pub(crate) fn parse_toml_fixes<T: FileShape>(bytes: &[u8]) -> Result<(FileRead<T
         None => FileRead::Unparsed(bytes.to_vec()),
     };
     Ok((read, fixes))
+}
+
+/// The lines of a proof in TOML that read: `None` when none does, or when its
+/// `format_version` is one no Upriv writes.
+pub(crate) fn proof_table(
+    bytes: &[u8],
+    file: FileKind,
+    highest: u32,
+) -> Result<Option<toml::Table>> {
+    let Some(Salvaged { table, .. }) = checked_toml(bytes, file, highest)? else {
+        return Ok(None);
+    };
+    match version_of(table.get(FORMAT_VERSION_KEY).map(TomlNumber), highest) {
+        Version::Readable => Ok(Some(table)),
+        Version::Unreadable => Ok(None),
+        Version::TooNew(format_version) => Err(UprivError::FileTooNew {
+            file,
+            format_version,
+        }),
+    }
 }
 
 /// Before a save, check the version with the same recovery rules as a read.

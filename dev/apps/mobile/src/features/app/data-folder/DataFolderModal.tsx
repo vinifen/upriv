@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   JOB_ERROR_CODES,
-  choiceLabel,
   choiceNameLabel,
   isRpcError,
   type DataFolderApplied,
   type DataFolderApplyRequest,
+  type DataFolderNews,
+  unchangedNameNotices,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -49,7 +50,7 @@ interface DataFolderModalProps {
   /** Export data folder. Absent when this build has no data folder service. */
   exportControls?: DataFolderExportControls;
   /** List toast. An Apply keeps running after the window closes and reports here. */
-  onNotice?: (message: string) => void;
+  onNotice?: (message: string, durationMs?: number) => void;
   /** The list's own toast, which this window covers: shown here while it is open. */
   listToast: ToastState | null;
   onDismissListToast: () => void;
@@ -63,9 +64,6 @@ interface DataFolderModalProps {
  * folder stages it for this run and exports it in a
  * panel in that choice's card; the footer holds Apply alone. The export's
  * folder and its grant stay while the vault list is up.
- *
- * Apply closes the window, and only then loads the new data folder's settings,
- * so its theme and language never flash in it.
  */
 export function DataFolderModal({
   open,
@@ -107,15 +105,15 @@ export function DataFolderModal({
     opening: false,
     primaryAction: "apply",
   });
-  const { reset: resetList, syncAfterRowDeleted, retryStatuses } = list;
+  const { reset: resetList, syncAfterRowDeleted, checkAgain } = list;
   useEffect(() => {
     if (!open) return;
     return subscribeFinished((event) => {
       if (event.target.inUse) return;
       if (event.kind === "done") syncAfterRowDeleted(event.target.row);
-      if (event.kind === "failed") retryStatuses();
+      if (event.kind === "failed") checkAgain();
     });
-  }, [open, subscribeFinished, syncAfterRowDeleted, retryStatuses]);
+  }, [open, subscribeFinished, syncAfterRowDeleted, checkAgain]);
   const submitLock = useRef(false);
   /** Bumped only when Apply runs past `OPERATION_LIMIT_MS`; closing never drops a result. */
   const busyGen = useRef(0);
@@ -261,7 +259,7 @@ export function DataFolderModal({
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
         // The folder may have changed since its check: check again.
-        list.retryStatuses();
+        list.checkAgain();
         if (openRef.current) setConfirmOpen(false);
         // Documents was not confirmed: nothing changed.
         if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.STOPPED) return;
@@ -292,31 +290,38 @@ export function DataFolderModal({
 
     apply(
       { changes: list.changes, ...(list.openChoice !== null ? { open: list.openChoice } : {}) },
-      ({ switched, firstAway }) => {
-        const notice = firstAway
+      ({ switched, firstAway, unchangedNames }) => {
+        const done = firstAway
           ? t("modal.data_folder.first_away", {
               first: choiceNameLabel(firstAway.choice, t),
               reason: t(`folder_list.status.${firstAway.reason}`),
             })
-          : switched && list.pending !== null
-            ? t("folder_list.switch.data_folder_opened", {
-                folder: choiceLabel(list.pending, here ? list.saved[here.id] : undefined, t),
-              })
-            : t("toast.data_folder_applied");
+          : t("toast.data_folder_applied");
+        const names = unchangedNameNotices(unchangedNames, t);
+        const tell = () =>
+          names.length > 0 ? onNotice?.([done, ...names].join(" "), 8000) : onNotice?.(done);
+        /** What the Gate says of a switch, once the new data folder is in. */
+        const news: DataFolderNews = {
+          done: list.session.pending !== null ? "opened" : "applied",
+          unchangedNames,
+        };
         if (toDelete.length > 0) {
-          if (switched) void adoptDataFolder();
+          // This window stays for the deletes, so it says itself what its apply did.
+          const stays = openRef.current;
+          if (switched) adoptDataFolder(stays ? {} : news);
           setConfirmOpen(false);
           setStagedDeletes(EMPTY_STAGED);
           list.reload();
           const started = enqueueDataFolderDelete(toDelete);
           const takesOver = started && toDelete.some((item) => item.target.inUse);
           if (takesOver) onClose();
-          if (firstAway || (!takesOver && !openRef.current)) onNotice?.(notice);
+          if (switched && !stays) return;
+          if (firstAway || names.length > 0 || (!takesOver && !stays)) tell();
           return;
         }
         if (openRef.current) onClose();
-        onNotice?.(notice);
-        if (switched) void adoptDataFolder();
+        if (switched) adoptDataFolder(news);
+        else tell();
       },
     );
   };
@@ -406,7 +411,6 @@ export function DataFolderModal({
           onExportPanelChange={setExportOpen}
           exportControls={exportControls}
           exportDestination={exportDestination}
-          onSelectSession={list.selectSession}
           stagedDeletes={stagedDeletes}
           onStageDelete={stageDelete}
           onUnstageDelete={unstageDelete}

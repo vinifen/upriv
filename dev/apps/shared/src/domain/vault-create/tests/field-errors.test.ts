@@ -3,9 +3,10 @@ import { createVaultErrorsForField } from "../fieldErrors";
 
 describe("createVaultErrorsForField", () => {
   it("keeps only the codes for that control", () => {
-    expect(
-      createVaultErrorsForField(["empty", "password_empty", "duplicate"], "displayName"),
-    ).toEqual(["empty", "duplicate"]);
+    expect(createVaultErrorsForField(["empty", "password_empty", "taken"], "displayName")).toEqual([
+      "empty",
+      "taken",
+    ]);
     expect(createVaultErrorsForField(["password_mismatch", "empty"], "passwordConfirm")).toEqual([
       "password_mismatch",
     ]);

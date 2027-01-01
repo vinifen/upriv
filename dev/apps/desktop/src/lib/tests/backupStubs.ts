@@ -21,6 +21,7 @@ export function backupEntry(
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    onRecord: true,
     nameRoom: null,
     ...patch,
   };
@@ -32,7 +33,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
     sections: [
       {
         folder: "data",
-        kind: "default_path",
+        kind: "default",
         path: "/data/upriv-backups/notes",
         device: null,
         status: "ok",
@@ -52,6 +53,7 @@ export function backupServiceStub(overrides: Partial<BackupService> = {}): Backu
     deleteBackups: async () => ({ removed: 0, keptFolders: [] }),
     destinations: async () => [],
     move: async () => undefined,
+    followRename: async () => [],
     save: async () => undefined,
     renameBackup: async (_vaultId, key) => backupEntry(key),
     forgetFolder: async () => undefined,

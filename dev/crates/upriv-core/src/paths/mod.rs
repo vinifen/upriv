@@ -10,16 +10,19 @@
 //! [`crate::folder_list::data_folder`].
 
 use crate::host_fs::{rename_through, replace_through, EntryKind, HostFsQuery};
+use unicode_normalization::UnicodeNormalization;
+
 mod distribution;
 pub(crate) mod fs_env;
 mod init;
 mod landing;
+pub(crate) mod listing;
 pub(crate) mod opened;
 mod readme;
 pub(crate) mod reserved;
 mod resolve;
-mod slug_alloc;
 pub mod stored;
+mod vault_id;
 
 pub use distribution::{
     default_data_folder_anchor, default_data_folder_anchor_for, detect_app_distribution,
@@ -43,7 +46,8 @@ pub use resolve::{
     ResolveDataFolder, ResolveDataFolderOptions,
 };
 pub(crate) use resolve::{choice_folder, data_folder_of_row, default_data_folder};
-pub use slug_alloc::display_name_to_vault_id;
+pub use vault_id::vault_id_of;
+pub(crate) use vault_id::{is_vault_id_part, text_for_file_name, vault_id_is_valid, vault_id_key};
 
 pub(crate) use resolve::resolve_user_data_app_home;
 
@@ -51,8 +55,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use crate::calls::CallLock;
 use crate::error::{Result, UprivError};
-use crate::folder_list::SHARED_BACKUPS_CONTAINER;
+use crate::folder_list::BACKUPS_FOLDER_NAME;
 use crate::renames::{flush_moved_file, Patience, Renames};
 
 #[cfg(test)]
@@ -592,7 +597,7 @@ fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], create_parents: bool) -> 
 
 // Quarantine and cleanup compare bytes under the same lock as the final rename.
 // Never hold it during serialization, staging, logging or directory sync.
-static FILE_COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static FILE_COMMIT: CallLock = CallLock::new();
 
 fn check_original(path: &Path, original: &[u8]) -> std::io::Result<()> {
     let meta = crate::host_fs::symlink_metadata(path)?;
@@ -606,7 +611,7 @@ fn check_original(path: &Path, original: &[u8]) -> std::io::Result<()> {
 }
 
 pub(crate) fn remove_corrected(path: &Path, original: &[u8]) -> Result<()> {
-    let _guard = crate::session::lock_table(&FILE_COMMIT);
+    let _guard = FILE_COMMIT.lock();
     check_original(path, original)?;
     Ok(crate::host_fs::remove_file(path)?)
 }
@@ -621,7 +626,7 @@ pub(crate) fn write_if_unchanged(path: &Path, original: Option<&[u8]>, text: &st
         let _ = crate::host_fs::remove_file(&left);
     }
     write_bytes_atomic_placing(path, text.as_bytes(), false, |tmp, path| {
-        let _guard = crate::session::lock_table(&FILE_COMMIT);
+        let _guard = FILE_COMMIT.lock();
         if let Some(bytes) = original {
             check_original(path, bytes)?;
             replace_through(tmp, path)
@@ -644,7 +649,7 @@ fn write_bytes_atomic_staged(
         let _ = crate::host_fs::remove_file(&left);
     }
     write_bytes_atomic_placing(path, bytes, create_parents, |tmp, path| {
-        let _guard = crate::session::lock_table(&FILE_COMMIT);
+        let _guard = FILE_COMMIT.lock();
         replace_through(tmp, path)
     })
 }
@@ -936,14 +941,14 @@ impl DataFolder {
 
     /// `upriv-backups/` beside `.upriv`: one folder per vault, made with its
     /// first zip.
-    pub fn backups_container(&self) -> PathBuf {
-        self.root.join(SHARED_BACKUPS_CONTAINER)
+    pub fn backups_folder(&self) -> PathBuf {
+        self.root.join(BACKUPS_FOLDER_NAME)
     }
 
     /// `upriv-backups/<id>/`: where the vault's backups go at the default
     /// path, in its `rotating/` and `saves/`.
     pub fn backups_dir(&self, vault_id: &str) -> Result<PathBuf> {
-        Ok(self.backups_container().join(vault_id_component(vault_id)?))
+        Ok(self.backups_folder().join(vault_id_component(vault_id)?))
     }
 }
 
@@ -951,7 +956,7 @@ impl DataFolder {
 /// code that holds only that folder: `<data folder>/upriv-backups/<id>/` for
 /// `<data folder>/.upriv/vaults/<id>/`. A folder outside that layout keeps
 /// them beside itself, so nothing reaches above it.
-pub fn default_backup_path(vault_dir: &Path) -> PathBuf {
+pub fn default_backup_folder(vault_dir: &Path) -> PathBuf {
     let id = vault_dir.file_name().unwrap_or_default();
     let vaults = vault_dir.parent();
     let upriv = vaults
@@ -962,14 +967,14 @@ pub fn default_backup_path(vault_dir: &Path) -> PathBuf {
         Some(root) => root,
         None => vaults.unwrap_or(vault_dir),
     };
-    root.join(SHARED_BACKUPS_CONTAINER).join(id)
+    root.join(BACKUPS_FOLDER_NAME).join(id)
 }
 
-/// Reject `..`, empty, separators, Windows reserved names / illegal chars, and controls
-/// so joins cannot escape the data folder or create invalid OS paths.
+/// `name` as a vault's id, which is the name of one folder: never a path, a
+/// name a system refuses, or one of Upriv's own folders.
 pub(crate) fn vault_id_component(name: &str) -> Result<&str> {
     let trimmed = name.trim();
-    if trimmed == crate::folder_list::SHARED_BACKUPS_CONTAINER || !slug_id_is_valid(trimmed) {
+    if !vault_id_is_valid(trimmed) {
         return Err(UprivError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("invalid vault id path component: {trimmed}"),
@@ -978,35 +983,12 @@ pub(crate) fn vault_id_component(name: &str) -> Result<&str> {
     Ok(trimmed)
 }
 
-/// Trim and collapse Unicode whitespace to a single ASCII space.
-/// Persist this form for vault names and group titles only.
+/// The name of a vault, a group, or a backup as Upriv keeps it: composed
+/// (NFC), with one ASCII space for each run of whitespace and none at its
+/// ends.
 pub(crate) fn normalize_stored_name(raw: &str) -> String {
-    raw.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A vault's folder inside `upriv-unlocked`: its display name, or `_` when a
-/// system cannot hold that name as a folder.
-pub(crate) fn sanitize_display_leaf(name: &str) -> String {
-    let normalized = normalize_stored_name(name);
-    if normalized.is_empty()
-        || normalized == "."
-        || normalized == ".."
-        || normalized.contains('/')
-        || normalized.contains('\\')
-        || normalized.contains('<')
-        || normalized.contains('>')
-        || normalized.contains(':')
-        || normalized.contains('"')
-        || normalized.contains('|')
-        || normalized.contains('?')
-        || normalized.contains('*')
-        || normalized.chars().any(|c| c.is_control())
-        || is_windows_reserved_device_name(&normalized)
-    {
-        "_".to_string()
-    } else {
-        normalized
-    }
+    let composed: String = raw.nfc().collect();
+    composed.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The vault's folder inside an archive package, and the start of its export
@@ -1016,20 +998,10 @@ pub(crate) fn vault_folder_name(display_name: &str) -> String {
     sanitize_filename_base(display_name)
 }
 
-/// Export filename base. Unlike `sanitize_path_component`, which guards path
-/// joins and must fail closed, this keeps the user's name recognizable by
-/// replacing illegal characters (`Notes: 2026` → `Notes_ 2026`).
+/// Export filename base: the name with `_` in the place of each character a
+/// system refuses and of each emoji (`Notes: 2026` → `Notes_ 2026`).
 fn sanitize_filename_base(display_name: &str) -> String {
-    let replaced: String = normalize_stored_name(display_name)
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
+    let replaced = text_for_file_name(display_name).replace(is_refused_in_a_name, "_");
     let trimmed = normalize_stored_name(&replaced);
     if trimmed.is_empty()
         || trimmed == "."
@@ -1041,40 +1013,30 @@ fn sanitize_filename_base(display_name: &str) -> String {
     trimmed
 }
 
-/// Windows device names (`CON`, `NUL`, `COM1`, …) including `name.ext` forms.
-pub(crate) fn is_windows_reserved_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name);
-    let upper = stem.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
+/// A character no name holds: a separator, one Windows refuses, or a control
+/// character (Unicode `Cc`).
+pub(crate) fn is_refused_in_a_name(c: char) -> bool {
+    matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
 }
 
-/// Shared length of a display name and of the vault or group id made from it.
-/// The name is counted in UTF-16 code units, the same count the field uses.
-/// The id is ASCII, so its byte length is the same limit.
+/// The names Windows keeps for devices on every volume, whatever follows the
+/// first dot (`nul.txt`).
+const DEVICE_STEMS: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
+    "LPT9", "LPT¹", "LPT²", "LPT³",
+];
+
+/// Whether Windows reads `name` as a device ([`DEVICE_STEMS`]). TypeScript
+/// `isWindowsReservedName` holds the same names.
+pub(crate) fn is_windows_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    DEVICE_STEMS.contains(&stem.to_uppercase().as_str())
+}
+
+/// Longest name of a vault or a group, and longest id of either, in UTF-16
+/// code units: the count the field uses. A vault's id is never longer than
+/// its name, so it takes at most 192 bytes.
 pub(crate) const VAULT_NAME_MAX_LEN: usize = 64;
 
 /// True when `name` is past [`VAULT_NAME_MAX_LEN`] UTF-16 code units.
@@ -1082,8 +1044,9 @@ pub(crate) fn display_name_exceeds_limit(name: &str) -> bool {
     name.encode_utf16().count() > VAULT_NAME_MAX_LEN
 }
 
-/// Vault / group slug ids (TS `displayNameToVaultId`): `[a-z0-9-]+`,
-/// 1–[`VAULT_NAME_MAX_LEN`], no leading/trailing hyphen, not a Windows reserved device name.
+/// Whether `id` is a group's id, as the app makes it from the group's name
+/// (`displayNameToGroupId`): `[a-z0-9-]+`, 1–[`VAULT_NAME_MAX_LEN`], no
+/// hyphen at either end, not a Windows device name.
 pub(crate) fn slug_id_is_valid(id: &str) -> bool {
     if id.is_empty() || id.len() > VAULT_NAME_MAX_LEN {
         return false;
@@ -1219,7 +1182,7 @@ fn rename_to_corrupt(
         };
         let target = parent.join(&name);
         let moved = patience.wait(|| {
-            let _guard = crate::session::lock_table(&FILE_COMMIT);
+            let _guard = FILE_COMMIT.lock();
             match stays()? {
                 None => rename_through(path, &target).map(|()| None),
                 reason => Ok(reason),
@@ -1448,8 +1411,6 @@ mod tests {
         assert!(vault_id_component("a:b").is_err());
         assert!(vault_id_component("a*b").is_err());
         assert_eq!(vault_id_component("ok-name").unwrap(), "ok-name");
-        assert_eq!(sanitize_display_leaf("CON"), "_");
-        assert_eq!(sanitize_display_leaf("A    B"), "A B");
         assert_eq!(
             normalize_stored_name("  TEST    ASDF   ASD  "),
             "TEST ASDF ASD"

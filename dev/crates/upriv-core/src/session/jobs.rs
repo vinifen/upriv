@@ -71,6 +71,8 @@ pub(crate) enum JobKind {
     VaultExport,
     BackupWrite,
     BackupMove,
+    /// The backup folders of a renamed vault that waited for its new name.
+    BackupFollowRename,
     BackupExport,
     DataFolderExport,
     /// The delete of a whole data folder, with the mode the person chose.
@@ -105,6 +107,7 @@ impl JobKind {
             Self::VaultExport => "vault_export",
             Self::BackupWrite => "backup_write",
             Self::BackupMove => "backup_move",
+            Self::BackupFollowRename => "backup_follow_rename",
             Self::BackupExport => "backup_export",
             Self::DataFolderExport => "data_folder_export",
             Self::DataFolderDelete => "data_folder_delete",
@@ -340,7 +343,7 @@ impl Job {
         vault_id: Option<&str>,
         work: impl FnOnce(&Job) -> Result<T>,
     ) -> Result<T> {
-        let vault_id = vault_id.filter(|id| crate::paths::slug_id_is_valid(id));
+        let vault_id = vault_id.filter(|id| crate::paths::vault_id_is_valid(id));
         let job = Self::start_tagged_in(registry, id, Some(kind), vault_id)?;
         log_started(kind, vault_id);
         let started = Instant::now();

@@ -40,7 +40,8 @@ pub enum DataFolderContent {
     /// An entry named `.upriv` that is not a folder: not Upriv's, so it is
     /// left as it is, and no data folder is made beside it.
     Unrecognized,
-    /// `.upriv` could not be read.
+    /// A `.upriv` that does not read: itself, its vaults, or its settings
+    /// ([`inspect_data_folder_at`]).
     Unreadable,
 }
 
@@ -77,7 +78,8 @@ fn entry_kind_or_absent(path: &Path) -> Result<Option<crate::host_fs::EntryKind>
     }
 }
 
-/// What `dir` holds. An I/O error that is not absence is an error.
+/// What `dir` holds. An I/O error that is not absence is an error. Every
+/// request asks this, so it looks at `.upriv` alone.
 ///
 /// A `.upriv` folder is listed as well: a phone's storage-access bridge
 /// answers a lookup from the documents it found before, and only a listing
@@ -118,9 +120,30 @@ pub fn validate_data_folder(dir: impl AsRef<Path>) -> Result<()> {
     }
 }
 
-/// What `dir` holds, as a folder list row shows it.
+/// What `dir` holds, asked once for each opening and each row's status. A
+/// data folder whose vaults cannot be listed, or whose settings cannot be
+/// read, is [`DataFolderContent::Unreadable`]: opening it would leave the
+/// person with no vaults on the screen.
 pub fn inspect_data_folder_at(dir: impl AsRef<Path>) -> DataFolderContent {
-    content_of(dir.as_ref()).unwrap_or(DataFolderContent::Unreadable)
+    let dir = dir.as_ref();
+    match content_of(dir) {
+        Ok(DataFolderContent::Valid) if !reads(dir) => DataFolderContent::Unreadable,
+        Ok(content) => content,
+        Err(_) => DataFolderContent::Unreadable,
+    }
+}
+
+/// Whether the vaults of the data folder in `dir` can be listed and its
+/// settings read. One of them missing is no failure: the opening makes it.
+fn reads(dir: &Path) -> bool {
+    let reads_or_missing = |read: std::io::Result<()>| match read {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    let vaults = crate::host_fs::read_dir(DataFolder::new(dir).vaults_dir())
+        .and_then(|mut entries| entries.try_for_each(|entry| entry.map(drop)));
+    reads_or_missing(vaults)
+        && reads_or_missing(crate::host_fs::read(dir.join(APP_SETTINGS_REL)).map(drop))
 }
 
 /// The folders every data folder holds. `upriv-unlocked/` is made only when a
@@ -136,9 +159,9 @@ fn ensure_standard_dirs(dir: &Path) -> Result<()> {
 
 /// Take back the data folder that [`open_or_initialize_data_folder`] made in
 /// `dir` when the work that made it then fails: its empty folders, its
-/// `app_settings.toml`, its ID file, then `.upriv`, and the README beside it while it holds
-/// Upriv's text. A folder that holds anything else stays, and so does
-/// everything above it.
+/// `app_settings.toml` and `.upriv-folder.toml`, then `.upriv`, and the README
+/// beside it while it holds Upriv's text. A folder that holds anything else
+/// stays, and so does everything above it.
 pub(crate) fn take_back_new_data_folder(dir: &Path) {
     let gone = |relative: &str| match crate::host_fs::remove_dir(dir.join(relative)) {
         Ok(()) => true,
@@ -147,8 +170,8 @@ pub(crate) fn take_back_new_data_folder(dir: &Path) {
     if !STANDARD_DIRS.into_iter().all(gone) {
         return;
     }
-    let id = crate::folder_list::IdFile::DataFolder.name();
-    let _ = crate::host_fs::remove_file(dir.join(".upriv").join(id));
+    let folder_file = crate::folder_list::FOLDER_FILE_NAME;
+    let _ = crate::host_fs::remove_file(dir.join(".upriv").join(folder_file));
     let _ = crate::host_fs::remove_file(dir.join(APP_SETTINGS_REL));
     if crate::host_fs::remove_dir(dir.join(".upriv")).is_err() {
         return;

@@ -11,10 +11,12 @@ export type FolderState =
   /**
    * The row's folder answers, and the folder Upriv made in it is gone: its
    * drive is away, or somebody deleted the folder. Upriv makes none in its
-   * place until the person starts over there.
+   * place until the person takes the row off and adds the folder again.
    */
   | "upriv_folder_gone"
   | "not_responding"
+  /** The data folder there answers, and something of it cannot be read. */
+  | "unreadable"
   | "no_permission"
   | "no_room"
   | "file_too_large"
@@ -29,6 +31,7 @@ const FOLDER_STATES = new Set<FolderState>([
   "missing",
   "upriv_folder_gone",
   "not_responding",
+  "unreadable",
   "no_permission",
   "no_room",
   "file_too_large",
@@ -46,7 +49,7 @@ export function parseFolderState(raw: unknown): FolderState {
 }
 
 /** Which list a switch happened in. */
-export type SwitchList = "data_folder" | "unlocked_folder" | "backup";
+export type SwitchList = "data_folder" | "unlocked_folder" | "backup_folder";
 
 /**
  * The folder does not answer, so nothing says what it holds: its drive is
@@ -56,9 +59,13 @@ export function isAway(state: FolderState): boolean {
   return state === "missing" || state === "upriv_folder_gone" || state === "not_responding";
 }
 
-/** A choice as core names it. */
+/**
+ * A choice as core names it. A row comes with its place in the order its list
+ * saves, from 1, and its saved path, which name it while it has no name.
+ */
 export type ChoiceName =
-  { kind: "row"; number: number; name: string } | { kind: "fixed"; choice: string };
+  | { kind: "row"; number: number; place: number; name: string; path: string }
+  | { kind: "fixed"; choice: string };
 
 /** The first choice of a list, and why its folder is not the one used. */
 export interface SkippedChoice {
@@ -83,11 +90,19 @@ export interface FolderSwitch {
 export function parseChoiceName(raw: unknown): ChoiceName | null {
   if (typeof raw !== "object" || raw === null) return null;
   const body = raw as Record<string, unknown>;
-  if (body.kind === "row" && typeof body.number === "number") {
+  if (
+    body.kind === "row" &&
+    typeof body.number === "number" &&
+    typeof body.place === "number" &&
+    typeof body.name === "string" &&
+    typeof body.path === "string"
+  ) {
     return {
       kind: "row",
       number: body.number,
-      name: typeof body.name === "string" ? body.name : "",
+      place: body.place,
+      name: body.name,
+      path: body.path,
     };
   }
   if (body.kind === "fixed" && typeof body.choice === "string") {
@@ -119,7 +134,7 @@ export function parseSwitch(raw: unknown): FolderSwitch | null {
   const body = raw as Record<string, unknown>;
   const to = parseChoiceName(body.to);
   const list = body.list;
-  if (!to || (list !== "data_folder" && list !== "unlocked_folder" && list !== "backup")) {
+  if (!to || (list !== "data_folder" && list !== "unlocked_folder" && list !== "backup_folder")) {
     return null;
   }
   return {

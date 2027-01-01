@@ -1,5 +1,7 @@
 import { useFolderDrag, type DragPane, type FolderPosition } from "@upriv/shared/react";
+import type { CSSProperties } from "react";
 import { VaultDragHandle } from "@/features/vaults/list/row/VaultDragHandle";
+import { scrollIntoSight } from "@/lib/scrollIntoSight";
 
 /** Where a grip sits: just inside its card's border, with the same room around it in a short card. */
 const GRIP_CLASS = "-mx-1.5 -my-1 w-6 shrink-0";
@@ -25,22 +27,26 @@ function paneOf(card: HTMLElement): DragPane {
   };
 }
 
+function measure(card: HTMLLIElement, report: (top: number, bottom: number) => void) {
+  const { top, bottom } = card.getBoundingClientRect();
+  report(top, bottom);
+}
+
+type RowDrag = ReturnType<typeof useRowDrag>;
+
 /**
  * The moves of one list, whose moved card scrolls into sight, and whose pane
  * scrolls while a card is dragged near its edge.
  */
 export function useRowDrag() {
-  return useFolderDrag<HTMLLIElement>(
-    (node, report) => {
-      const { top, bottom } = node.getBoundingClientRect();
-      report(top, bottom);
-    },
-    (node) => {
-      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      node.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
-    },
-    paneOf,
-  );
+  return useFolderDrag<HTMLLIElement>(measure, scrollIntoSight, paneOf);
+}
+
+/** What the card at `place` wears while a drag is over it, and for a moment after it moved. */
+export function rowDragStyle(drag: RowDrag, place: number): CSSProperties | undefined {
+  if (drag.target === place) return { outline: "2px solid var(--accent)" };
+  if (drag.moved !== place) return undefined;
+  return { backgroundColor: "color-mix(in srgb, var(--accent) 18%, var(--surface-container))" };
 }
 
 /** Drags a choice to another place; the up and down keys move it one place. */
@@ -49,7 +55,7 @@ export function FolderGrip({
   position,
   disabled = false,
 }: {
-  drag: ReturnType<typeof useRowDrag>;
+  drag: RowDrag;
   position: FolderPosition;
   disabled?: boolean;
 }) {

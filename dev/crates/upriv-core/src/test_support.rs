@@ -123,6 +123,29 @@ pub fn running_as_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
+/// Save `lists` of the closed vault `vault_id`, its other settings as they
+/// are. An unlock in a test that runs beside this one does not refuse it.
+pub fn save_vault_lists(
+    root: &DataFolder,
+    vault_id: &str,
+    lists: &crate::settings::VaultListChanges,
+) -> crate::error::Result<crate::settings::ListsSaved> {
+    let vault_dir = root.vault_dir(vault_id)?;
+    assert!(!crate::session::is_vault_open_at(&vault_dir));
+    let settings = crate::settings::load_vault_settings(&vault_dir)?;
+    crate::session::overlooking_unlocks(|| {
+        crate::settings::save_vault_settings_checked(root, vault_id, &settings, lists)
+    })
+}
+
+/// The `upriv-unlocked` at `upriv_folder` as an unlock makes it. Returns its
+/// ID.
+pub fn made_upriv_unlocked(upriv_folder: &Path) -> String {
+    use crate::folder_list::folder_file::{folder_id, Kept};
+    crate::folder_list::unlocked::ensure_upriv_folder(upriv_folder, Kept::default()).unwrap();
+    folder_id(upriv_folder).unwrap().unwrap()
+}
+
 /// A job id no other test uses. Jobs share one process-wide registry.
 pub fn test_job_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);

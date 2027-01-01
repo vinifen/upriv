@@ -1,4 +1,5 @@
 import type { ErrorMessage } from "../vault/errors/insufficientRam";
+import type { TakenVaultName } from "../vault/vaultName";
 import type { CarriedSettingsSnapshot, CarriedVaultSettings } from "./carriedVaultSettings";
 import {
   applyCarriedVaultSettings,
@@ -26,7 +27,7 @@ import { shouldShowCreateVaultInlineErrors } from "./wizard";
 
 /** Everything the wizard needs from the vault list to validate a draft. */
 export interface CreateVaultWizardContext {
-  existingDisplayNames: readonly string[];
+  takenNames: readonly TakenVaultName[];
   knownGroupIds: readonly string[];
   /** The folder lists the new vault joins, as this device sees them. */
   lists?: CreateVaultLists;
@@ -68,7 +69,7 @@ const NOTHING_IN_FOOTER = { discardConfirmOpen: false, weaknessNoticeOpen: false
 /** What core found in the chosen file or folder, and the names a new vault cannot take. */
 interface ImportFound {
   found: ImportClassification;
-  existingDisplayNames: readonly string[];
+  takenNames: readonly TakenVaultName[];
 }
 
 export type CreateVaultWizardAction =
@@ -133,9 +134,9 @@ function stepAt(offset: number, from: CreateVaultStepId): CreateVaultStepId | nu
 function stepProblems(
   stepId: CreateVaultStepId,
   { draft }: CreateVaultWizardState,
-  { existingDisplayNames, knownGroupIds, lists }: CreateVaultWizardContext,
+  { takenNames, knownGroupIds, lists }: CreateVaultWizardContext,
 ): CreateVaultValidationCode[] {
-  return validateCreateVaultStep(stepId, draft, existingDisplayNames, knownGroupIds, lists);
+  return validateCreateVaultStep(stepId, draft, takenNames, knownGroupIds, lists);
 }
 
 function firstInvalidStep(
@@ -189,7 +190,7 @@ function forgetChosenFile(
 function takeFound(
   state: CreateVaultWizardState,
   draft: CreateVaultDraft,
-  { found, existingDisplayNames }: ImportFound,
+  { found, takenNames }: ImportFound,
 ): CreateVaultWizardState {
   const facts = {
     importLayout: found.layout,
@@ -205,7 +206,7 @@ function takeFound(
   };
   const known = { ...draft, ...facts };
   const named = found.vaultName
-    ? applyImportVaultName(known, found.vaultName, state.chosen, existingDisplayNames)
+    ? applyImportVaultName(known, found.vaultName, state.chosen, takenNames)
     : known;
   // A second password test of the same file reads the same settings.
   const carried = state.carried ?? (found.carried ? { read: found.carried, applied: null } : null);
@@ -412,9 +413,8 @@ export interface CreateVaultWizardView {
   isDirty: boolean;
 }
 
-/** A name another vault has, and how the test of a `.7z` password ended. */
+/** How the test of a `.7z` password ended. */
 const SHOWN_AT_ONCE: ReadonlySet<CreateVaultValidationCode> = new Set([
-  "duplicate",
   "archive_password_wrong",
   "archive_password_test_error",
 ]);
@@ -423,13 +423,13 @@ export function selectCreateVaultWizardView(
   state: CreateVaultWizardState,
   context: CreateVaultWizardContext,
 ): CreateVaultWizardView {
-  const { existingDisplayNames, knownGroupIds, lists } = context;
+  const { takenNames, knownGroupIds, lists } = context;
   const stepStatuses = {} as Record<CreateVaultStepId, CreateVaultStepStatus>;
   for (const stepId of CREATE_VAULT_STEPS) {
     stepStatuses[stepId] = getCreateVaultStepStatus(
       stepId,
       state.draft,
-      existingDisplayNames,
+      takenNames,
       state.attemptedSteps,
       state.submitAttempted,
       knownGroupIds,
@@ -451,7 +451,7 @@ export function selectCreateVaultWizardView(
     inlineErrors: showErrors ? problems : problems.filter((code) => SHOWN_AT_ONCE.has(code)),
     isFirstStep: state.currentStep === CREATE_VAULT_STEPS[0],
     isLastStep: state.currentStep === CREATE_VAULT_STEPS[CREATE_VAULT_STEPS.length - 1],
-    canCreate: createVaultEssentialsReady(state.draft, existingDisplayNames),
+    canCreate: createVaultEssentialsReady(state.draft, takenNames),
     isDirty: !createVaultDraftEqual(state.draft, state.baseline),
   };
 }

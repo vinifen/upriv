@@ -1,10 +1,13 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { GROUP_COLLAPSE_MS, GROUP_EXPAND_MS } from "@upriv/shared";
+import { scrollIntoSight } from "@/lib/scrollIntoSight";
 
 interface CollapseProps {
   open: boolean;
   children: ReactNode;
   className?: string;
+  /** A panel that opens inside a window: once open, it scrolls into sight. */
+  reveal?: boolean;
   /** Expand duration (default `GROUP_EXPAND_MS`). */
   openMs?: number;
   /** Collapse duration (default `GROUP_COLLAPSE_MS`). */
@@ -23,12 +26,14 @@ export function Collapse({
   open,
   children,
   className = "",
+  reveal = false,
   openMs = GROUP_EXPAND_MS,
   closeMs = GROUP_COLLAPSE_MS,
 }: CollapseProps) {
   const [mounted, setMounted] = useState(open);
   const [expanded, setExpanded] = useState(false);
   const [settled, setSettled] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const reduce =
@@ -76,6 +81,10 @@ export function Collapse({
     };
   }, [open, closeMs, openMs]);
 
+  useEffect(() => {
+    if (reveal && settled && panelRef.current) scrollIntoSight(panelRef.current);
+  }, [reveal, settled]);
+
   if (!mounted) return null;
 
   const durationMs = expanded ? openMs : closeMs;
@@ -91,7 +100,15 @@ export function Collapse({
 
   return (
     <div
-      className={["min-w-0 motion-reduce:!transition-none", className].filter(Boolean).join(" ")}
+      ref={panelRef}
+      className={[
+        "min-w-0 motion-reduce:!transition-none",
+        // Room for the border of the card it opens in.
+        reveal ? "scroll-my-3" : "",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
       style={style}
       aria-hidden={!open}
     >

@@ -11,6 +11,7 @@ import {
   DATA_FOLDER_LIST,
   choiceOfName,
   dataFolderNoticeOffer,
+  type DataFolderApplied,
   type DataFolderNotice,
   type DataFolderResolveResult,
   type DataFolderSwitch,
@@ -62,7 +63,7 @@ export interface UseDataFolderNoticesOptions {
   /** Seeds settings an apply writes new. */
   locale: string;
   /** The offered data folder is open: load what it holds. */
-  onOpened: () => Promise<void>;
+  onOpened: (applied: DataFolderApplied) => void;
   onOpenFailed: (error: unknown) => void;
 }
 

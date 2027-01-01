@@ -44,7 +44,7 @@ pub struct UnlockedFolderConfirm {
 
 /// The sealed name of `place`. Moving the data folder preserves Beside. A
 /// row is bound to its list, to the lifetime of its device group, and to the
-/// path of its container. A row found on another drive letter or mount point
+/// path of its Upriv folder. A row found on another drive letter or mount point
 /// is bound to its folder ID too: its approval goes with the row.
 fn place_trust_key(
     entry: &TrustedUnlockedFolders,
@@ -54,7 +54,7 @@ fn place_trust_key(
     let Some(group) = group_binding(place) else {
         return BESIDE_KEY.into();
     };
-    let path = place.container(data_folder);
+    let path = place.upriv_folder(data_folder);
     let at = keyed_tag(entry, "path", &group, path.as_os_str().as_encoded_bytes());
     match place.found().and(folder_binding(entry, place)) {
         Some(folder) => format!("{folder}{at}"),
@@ -113,7 +113,7 @@ impl Configured {
         chain.retain(|place| {
             place
                 .row()
-                .is_none_or(|row| row.usable(device, ListKind::Unlocked))
+                .is_none_or(|row| row.usable(device, ListKind::UnlockedFolder))
         });
         Self {
             keys: chain
@@ -462,7 +462,7 @@ mode = "encrypted"
             .expect("plain redirect must require confirmation");
         assert!(confirm.path.contains("Dropbox"));
         assert_eq!(confirm.class, PlainFolderClass::Cloud);
-        // Zero plaintext or container directory created on disk.
+        // No readable file and no Upriv folder is made on disk.
         assert!(!evil.join("upriv-unlocked").host_exists());
 
         // An approval of another folder than the one shown asks again.
@@ -486,7 +486,7 @@ mode = "encrypted"
         )
         .unwrap();
         assert!(matches!(attached, AttachAnswer::Mounted { .. }));
-        assert!(evil.join("upriv-unlocked").join("Notes").host_is_dir());
+        assert!(evil.join("upriv-unlocked/notes").host_is_dir());
         close_vault(&root, "notes").unwrap();
 
         // Next open trusts the approved path automatically without prompting.
@@ -652,7 +652,7 @@ mode = "encrypted"
         std::fs::rename(&old, &new).unwrap();
         pretend_drive(&new);
         let path = open().expect("another path asks");
-        let folder = new.join("Open/upriv-unlocked/Notes");
+        let folder = new.join("Open/upriv-unlocked/notes");
         assert_eq!(path, folder.display().to_string());
         let decision = Some(AttachDecision::Approve { path });
         attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), decision).unwrap();
@@ -663,7 +663,7 @@ mode = "encrypted"
 
         std::fs::rename(&new, &old).unwrap();
         assert_eq!(open(), None);
-        assert!(old.join("Open/upriv-unlocked/Notes").host_is_dir());
+        assert!(old.join("Open/upriv-unlocked/notes").host_is_dir());
         close_vault(&root, "notes").unwrap();
     }
 

@@ -124,7 +124,7 @@ describe("useVaultBackups", () => {
     const offered: BackupDestination[] = [
       {
         path: "/data/upriv-backups/notes",
-        choice: { kind: "fixed", choice: "default_path" },
+        choice: { kind: "fixed", choice: "default" },
         folder: null,
       },
     ];

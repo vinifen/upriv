@@ -48,7 +48,13 @@ describe("createDraftFromBackup", () => {
   });
 
   it("suffixes the backup name when that name is taken", () => {
-    const draft = createDraftFromBackup(backup, "notes", "Notes", [1], ["Notes backup"]);
+    const draft = createDraftFromBackup(
+      backup,
+      "notes",
+      "Notes",
+      [1],
+      [{ id: "notes-backup", reason: "vault", vault: "Notes backup" }],
+    );
     expect(draft.displayName).toBe("Notes backup 2");
   });
 
@@ -62,7 +68,7 @@ describe("createDraftFromBackup", () => {
       "notes",
       "Notes",
       [1],
-      ["Trip"],
+      [{ id: "trip", reason: "backups_folder" }],
     );
     expect(draft.importFileName).toBe("Trip.zip");
     expect(draft.importFilePath).toBe("backup:notes/f1/saves/Trip.zip");

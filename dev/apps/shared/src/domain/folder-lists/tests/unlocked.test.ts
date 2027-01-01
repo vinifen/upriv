@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   APP_UNLOCKED_LIST,
-  appBackupFixedFolders,
+  fixedBackupFolders,
   appUnlockedFixedFolders,
   besideFolder,
   choiceFolder,
@@ -116,13 +116,13 @@ describe("the folder a choice names", () => {
   });
 });
 
-describe("appBackupFixedFolders", () => {
+describe("fixedBackupFolders", () => {
   it("names the data folder and its upriv-backups, as the system writes paths", () => {
-    expect(appBackupFixedFolders("windows", "D:\\Upriv")).toEqual([
+    expect(fixedBackupFolders("windows", "D:\\Upriv")).toEqual([
       "D:\\Upriv",
       "D:\\Upriv\\upriv-backups",
     ]);
-    expect(appBackupFixedFolders("linux", null)).toEqual([]);
+    expect(fixedBackupFolders("linux", null)).toEqual([]);
   });
 });
 

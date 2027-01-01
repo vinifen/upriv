@@ -1,12 +1,12 @@
 //! A vault folder whose `vault_settings.toml` does not load comes back to the list
 //! when that is safe.
 //!
-//! - A folder renamed outside Upriv takes the id of its name (a name that is
-//!   no vault id is renamed to the id it slugs to, which no other vault
-//!   holds and no entry of `upriv-backups/` is named), and the vault's group,
-//!   last-opened pointer, `persistence.json`, `state.json` records, and its
-//!   backups beside `.upriv` (`upriv-backups/<id>/`, unless a folder of the
-//!   new id is already there) follow that id.
+//! - A folder renamed outside Upriv takes the id of its name, and the vault
+//!   the name of that id. A folder whose name is no vault id is renamed to the
+//!   id it gives, with a number while something else holds that one. The
+//!   vault's group, last-opened pointer, `persistence.json`, `state.json`
+//!   records, and its backups beside `.upriv` (`upriv-backups/<id>/`, unless a
+//!   folder of the new id is already there) follow that id.
 //! - A missing `vault_settings.toml` is written with the defaults: `encrypted`,
 //!   its unlocked folder off. One that cannot be salvaged is
 //!   quarantined as `vault_settings.toml.corrupt.<stamp>` first, and the defaults
@@ -26,8 +26,13 @@ use std::path::{Path, PathBuf};
 use crate::host_fs::HostFsQuery;
 
 use crate::error::{Result, UprivError};
+use crate::folder_list::backup_dirs::holds_nothing_of_the_persons;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
+use crate::paths::listing::folders_through;
+use crate::paths::{
+    vault_folder_name, vault_id_is_valid, vault_id_of, DataFolder, STORE_DIR_NAME,
+    VAULT_NAME_MAX_LEN,
+};
 use crate::renames::{rename_durable, RenameError};
 use crate::runtime_state::hold_vault;
 use crate::session::{
@@ -37,15 +42,17 @@ use crate::session::{
 use crate::settings::file_notices::{note_missing, NoticeVault};
 use crate::settings::tolerant::FileKind;
 use crate::settings::vault_settings::{
-    default_recovered_settings, marks_in_text, normalize_and_validate_display_name,
-    read_vault_settings_file, vault_settings_path, VaultSettings, VaultSettingsFile,
+    default_recovered_settings, marks_in_text, name_of_id, read_vault_settings_file,
+    vault_settings_path, VaultSettings, VaultSettingsFile,
 };
-use crate::settings::{remap_grouped_vault_id, save_vault_settings, taken_vault_ids};
+use crate::settings::{remap_grouped_vault_id, save_vault_settings};
+use crate::store::utf16_prefix;
 
 use super::backup::MovedBackups;
 use super::persistence::{
-    load_vault_persistence, save_vault_persistence, VaultPersistence, DEFAULT_PATH_REF,
+    load_vault_persistence, save_vault_persistence, VaultPersistence, DEFAULT_FOLDER_REF,
 };
+use super::taken_names::refuse_taken;
 
 /// Bring the folder `vault_dir` of `root`, whose `vault_settings.toml` did not load,
 /// back to the list. Returns where it is now (its name may have changed) and
@@ -83,15 +90,18 @@ pub(super) fn recover_vault_dir(
     let _held = [Some(dir_name.as_str()), written.as_deref()]
         .into_iter()
         .flatten()
-        .filter(|id| slug_id_is_valid(id))
+        .filter(|id| vault_id_is_valid(id))
         .map(|id| hold_vault(root, id).ok())
         .collect::<Option<Vec<_>>>()?;
     let recovered = with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let (dir, id) = settle_folder(root, vault_dir, &dir_name)?;
-        let settings = with_vault_dir_lock(&dir, || {
-            write_vault_settings(&dir, &id, &dir_name, file, saved.as_ref())
-        })?;
+        let settings =
+            with_vault_dir_lock(&dir, || write_vault_settings(&dir, &id, &dir_name, file))?;
+        if dir_name != id {
+            // Renamed or decomposed together with the vault's folder.
+            let _ = follow_backups(root, &dir, &dir_name, &id);
+        }
         if let Some(from) = written.as_deref().filter(|from| *from != id) {
             follow_id(root, &dir, from, &id);
         }
@@ -128,11 +138,11 @@ fn written_id(file: &VaultSettingsFile, saved: Option<&VaultPersistence>) -> Opt
         _ => None,
     };
     from_settings
-        .filter(|id| slug_id_is_valid(id))
+        .filter(|id| vault_id_is_valid(id))
         .or_else(|| {
             saved
                 .map(|saved| saved.vault_id.trim())
-                .filter(|id| slug_id_is_valid(id))
+                .filter(|id| vault_id_is_valid(id))
         })
         .map(str::to_string)
 }
@@ -164,16 +174,11 @@ fn shares_outside_backups(
         return false;
     };
     // A folder that cannot be listed cannot prove this one alone.
-    let Ok(entries) = crate::host_fs::read_dir(root.vaults_dir()) else {
+    let Ok(others) = folders_through(&root.vaults_dir()) else {
         return true;
     };
-    entries.flatten().any(|entry| {
-        let other = entry.path();
-        let is_dir = entry
-            .file_type()
-            .is_ok_and(|kind| !kind.is_symlink() && kind.host_is_dir());
-        is_dir
-            && other != vault_dir
+    others.into_iter().any(|other| {
+        other != vault_dir
             && load_vault_persistence(&other)
                 .ok()
                 .flatten()
@@ -186,7 +191,7 @@ fn outside_zips(saved: &VaultPersistence) -> HashSet<(String, String)> {
     saved
         .backups_written
         .iter()
-        .filter(|written| written.folder != DEFAULT_PATH_REF)
+        .filter(|written| written.folder != DEFAULT_FOLDER_REF)
         .filter_map(|written| {
             saved
                 .folder(&written.folder)
@@ -196,19 +201,38 @@ fn outside_zips(saved: &VaultPersistence) -> HashSet<(String, String)> {
 }
 
 /// The folder and its id: `vault_dir` when its name is a vault id, or else
-/// the folder renamed to the id its name slugs to.
+/// the folder renamed to the id of its name. When something else holds that
+/// id, or no vault may have it, a number follows it.
 fn settle_folder(root: &DataFolder, vault_dir: &Path, dir_name: &str) -> Result<(PathBuf, String)> {
-    if slug_id_is_valid(dir_name) {
+    if vault_id_is_valid(dir_name) {
         return Ok((vault_dir.to_path_buf(), dir_name.to_string()));
     }
-    let taken: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
-    let id = display_name_to_vault_id(dir_name, &taken);
+    let id = free_id(root, vault_dir, &vault_id_of(&vault_folder_name(dir_name)))?;
     let target = root.vault_dir(&id)?;
     match rename_durable(vault_dir, &target) {
         // The folder is whole under either name, and the next launch settles
         // it again when a power cut brings the old one back.
         Ok(()) | Err(RenameError::Unflushed(_)) => Ok((target, id)),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// `id`, or the first of `<id>-2`, `<id>-3`, … that a vault may have and
+/// nothing but the vault of `vault_dir` holds.
+fn free_id(root: &DataFolder, vault_dir: &Path, id: &str) -> Result<String> {
+    let mut candidate = id.to_string();
+    let mut number = 1u32;
+    loop {
+        if vault_id_is_valid(&candidate) {
+            match refuse_taken(root, &candidate, Some(vault_dir)) {
+                Err(UprivError::VaultNameTaken(_)) => {}
+                answer => return answer.map(|()| candidate),
+            }
+        }
+        number += 1;
+        let suffix = format!("-{number}");
+        let kept = utf16_prefix(id, VAULT_NAME_MAX_LEN - suffix.len());
+        candidate = format!("{kept}{suffix}");
     }
 }
 
@@ -220,9 +244,12 @@ fn write_vault_settings(
     id: &str,
     dir_name: &str,
     file: VaultSettingsFile,
-    saved: Option<&VaultPersistence>,
 ) -> Result<VaultSettings> {
-    let name = recovered_display_name(saved, dir_name, id);
+    let in_settings = match &file {
+        VaultSettingsFile::Parsed(settings) => settings.vault.display_name.as_str(),
+        _ => "",
+    };
+    let name = name_of_id(dir, id, in_settings, dir_name);
     let vault = NoticeVault {
         id,
         name: Some(&name),
@@ -231,9 +258,7 @@ fn write_vault_settings(
         VaultSettingsFile::Parsed(settings) => {
             let mut settings = *settings;
             settings.vault.id = id.to_string();
-            settings.vault.display_name =
-                normalize_and_validate_display_name(&settings.vault.display_name)
-                    .unwrap_or_else(|_| name.clone());
+            settings.vault.display_name = name;
             save_vault_settings(dir, &settings)?;
             log_event(LogLevel::Warn, "vault_settings_id_repaired", &[("id", id)]);
             Ok(settings)
@@ -282,23 +307,13 @@ fn write_vault_settings(
     }
 }
 
-/// The name a recovered vault shows: the one its last close recorded, or
-/// else its folder's name, or else its id.
-fn recovered_display_name(saved: Option<&VaultPersistence>, dir_name: &str, id: &str) -> String {
-    saved
-        .and_then(|saved| normalize_and_validate_display_name(&saved.display_name).ok())
-        .or_else(|| normalize_and_validate_display_name(dir_name).ok())
-        .unwrap_or_else(|| id.to_string())
-}
-
-/// Take the vault's backups from `upriv-backups/<from>` to
-/// `upriv-backups/<to>` when the first is there and the second is not;
-/// otherwise both stay.
+/// Take the vault's backups from `upriv-backups/<from>`, a folder's name, to
+/// `upriv-backups/<to>` when the first is there and the second is not, or
+/// holds nothing of the person's; otherwise both stay.
 fn follow_backups(root: &DataFolder, dir: &Path, from: &str, to: &str) -> Result<()> {
-    let (Ok(source), Ok(target)) = (root.backups_dir(from), root.backups_dir(to)) else {
-        return Ok(());
-    };
-    if !source.host_is_dir() || target.host_exists() {
+    let (source, target) = (root.backups_folder().join(from), root.backups_dir(to)?);
+    let target_is_free = !target.host_exists() || holds_nothing_of_the_persons(&target);
+    if !source.host_is_dir() || !target_is_free {
         return Ok(());
     }
     MovedBackups::follow(dir, &source, &target)?;

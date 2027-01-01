@@ -1,6 +1,13 @@
+import type { FolderPosition } from "@upriv/shared/react";
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { Button, DropdownMenu, IconButton, type DropdownMenuItem } from "@/components/ui";
+import {
+  Button,
+  DropdownMenu,
+  ICON_BUTTON_SIZE,
+  IconButton,
+  type DropdownMenuItem,
+} from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";
@@ -9,6 +16,9 @@ const PLACE_SIZE = 20;
 
 /** The room between a card's border and what it holds. */
 export const CARD_PADDING = 10;
+
+/** A card's two buttons touch, so neither takes the other's touches. */
+const CARD_BUTTON_SLOP = { top: 8, bottom: 8 };
 
 /** A choice's mark and its gap: where its text starts on a card with no grip. */
 export const MARK_ROOM = PLACE_SIZE + spacing.sm;
@@ -202,10 +212,47 @@ export function RowMenu({ name, items }: { name: string; items: readonly Dropdow
           label={t("action.row_options", { name })}
           icon="more-horizontal"
           size={18}
-          style={styles.menuTrigger}
+          hitSlop={CARD_BUTTON_SLOP}
+          style={styles.cardButton}
         />
       }
       items={items}
+    />
+  );
+}
+
+/**
+ * Use always: puts the choice called `name` first (desktop `UseAlwaysButton`
+ * parity). The first card keeps the button's room empty, so every ⋯ lines up;
+ * a list with one choice has neither.
+ */
+export function UseAlwaysButton({
+  name,
+  position,
+  disabled = false,
+  reason = null,
+  onUse,
+}: {
+  name: string;
+  position: FolderPosition;
+  disabled?: boolean;
+  /** Why it is disabled, when there is something to say. */
+  reason?: string | null;
+  onUse: () => void;
+}) {
+  const { t } = useTranslation();
+  if (position.count < 2) return null;
+  if (position.place === 1) return <View style={[styles.cardButton, styles.cardButtonRoom]} />;
+  const action = `${t("folder_list.action.use_always")}: ${name}`;
+  return (
+    <IconButton
+      label={reason ? `${action}. ${reason}` : action}
+      icon="to-top"
+      size={18}
+      hitSlop={CARD_BUTTON_SLOP}
+      disabled={disabled}
+      onPress={onUse}
+      style={styles.cardButton}
     />
   );
 }
@@ -283,7 +330,8 @@ const styles = StyleSheet.create({
   title: { flexShrink: 1 },
   strikethrough: { textDecorationLine: "line-through" },
   // 40 pt to touch, taking no height of its own: a one-line row stays as tall.
-  menuTrigger: { marginTop: -10, marginBottom: -10, marginRight: -spacing.sm },
+  cardButton: { marginTop: -10, marginBottom: -10, marginRight: -spacing.sm },
+  cardButtonRoom: { width: ICON_BUTTON_SIZE },
   below: {
     marginTop: spacing.md,
     paddingTop: spacing.md,

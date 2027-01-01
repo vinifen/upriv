@@ -23,7 +23,7 @@ pub struct BackupDestination {
     pub path: PathBuf,
     /// The choice, as its list names it.
     pub choice: ChoiceName,
-    /// The folder the person added to the list. `None` for the default path.
+    /// The folder the person added to the list. `None` for the default folder.
     pub folder: Option<String>,
 }
 
@@ -37,7 +37,7 @@ pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<BackupDest
         .filter(|(target, _)| seen.insert(target.dir.clone()))
         .map(|(target, _)| BackupDestination {
             choice: target.place.choice_name(),
-            folder: (!target.is_default_path()).then(|| crate::host_fs::path_text(&target.base)),
+            folder: (!target.is_default()).then(|| crate::host_fs::path_text(&target.base)),
             path: target.dir,
         })
         .collect())
@@ -152,7 +152,7 @@ pub(super) fn begin_move<'a>(
     {
         return Err(UprivError::VaultPathNotFound(key.to_owned()));
     }
-    ensure_backups_not_read(vault, &[src.to_owned()])?;
+    ensure_backups_free(vault, &[src.to_owned()])?;
     let (input, metadata) =
         crate::paths::open_nofollow_with_metadata(src, PartialIdentity::identity_mode(src))?;
     let status = check_target(
@@ -171,11 +171,9 @@ pub(super) fn begin_move<'a>(
     if !destination.starts_with(&base) {
         return Err(UprivError::BackupUnavailable(FolderState::Refused));
     }
-    let folder_id = ready_container(&target, &targets(root, id, vault));
-    if let Some(folder_id) = &folder_id {
-        if let Some(row) = target.place.listed() {
-            keep_row_id(root, vault, ListKind::Backup, row, folder_id);
-        }
+    let folder_file = ready_upriv_folder(&target, &targets(root, id, vault));
+    if let (Some(file), Some(row)) = (&folder_file, target.place.listed()) {
+        keep_folder_file(root, vault, ListKind::BackupFolder, row, file);
     }
     let out = make_zips_dir(destination, parsed.saved)?;
     check_backup_dirs(destination)?;
@@ -184,7 +182,7 @@ pub(super) fn begin_move<'a>(
     let place = ZipPlace {
         base: &target.base,
         backups: destination,
-        folder_id: folder_id.as_deref(),
+        folder_id: folder_file.as_ref().map(|file| file.id.as_str()),
     };
     discard_listed_partials(vault, destination, place.folder_id);
     if rename_there(vault, id, &parsed, src, &written_at, &place, &out)? {
@@ -257,17 +255,10 @@ fn rename_there(
         return Ok(false);
     }
     let mut renames = Renames::default();
-    let mut name = free_name(vault, id, place.backups, key.file)?;
-    while let Err(error) = renames.rename(src, &out.join(&name)) {
-        if error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Ok(false);
-        }
-        let next = free_name(vault, id, place.backups, key.file)?;
-        if next == name {
-            return Ok(false);
-        }
-        name = next;
-    }
+    let moved = rename_to_free(&mut renames, vault, id, src, place.backups, out, key.file);
+    let Ok(name) = moved else {
+        return Ok(false);
+    };
     renames.names_changed_below(place.base, &out.join(&name));
     // The record names the zip where it is, on the disk by that name or not.
     let flushed = renames.flush();
@@ -275,7 +266,7 @@ fn rename_there(
     let mut reference = String::new();
     let followed = update_vault_persistence(vault, id, |saved| {
         let recorded = find_record(saved, vault, key, source_dir, written_at);
-        let folder = place.reference(saved, vault, id);
+        let folder = place.reference(saved, vault);
         reference.clone_from(&folder);
         let name = name.clone();
         match recorded {
@@ -388,7 +379,7 @@ impl Copy<'_> {
         if let Some(reading) = &mut self.reading {
             reading.release(&self.src);
         }
-        ensure_backups_not_read(vault, std::slice::from_ref(&self.src))?;
+        ensure_backups_free(vault, std::slice::from_ref(&self.src))?;
         self.unchanged(&self.partial)?;
         let mut renames = Renames::default();
         renames.rename(&self.partial, &self.dest).map_err(refused)?;
@@ -468,6 +459,31 @@ fn verify_copy(src: &Path, partial: &Path, len: u64, job: &Job) -> Result<()> {
         left -= n as u64;
     }
     Ok(())
+}
+
+/// Rename `src` into `out`, a zips folder of `backups`, as `file` or, while
+/// something there has that name, as the next free one: the name it took.
+pub(super) fn rename_to_free(
+    renames: &mut Renames,
+    vault: &Path,
+    id: &str,
+    src: &Path,
+    backups: &Path,
+    out: &Path,
+    file: &str,
+) -> Result<String> {
+    let mut name = free_name(vault, id, backups, file)?;
+    while let Err(error) = renames.rename(src, &out.join(&name)) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(refused(error));
+        }
+        let next = free_name(vault, id, backups, file)?;
+        if next == name {
+            return Err(error.into());
+        }
+        name = next;
+    }
+    Ok(name)
 }
 
 fn free_name(vault: &Path, id: &str, backups: &Path, file: &str) -> Result<String> {

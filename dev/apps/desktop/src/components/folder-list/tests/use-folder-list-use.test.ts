@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_BACKUP_LIST,
   FOLDER_PATH_CHECK_DELAY_MS,
+  NO_FOLDER_NAME,
   VAULT_BACKUP_LIST,
   type AppBackupChoice,
   type DeviceGroups,
@@ -16,7 +17,13 @@ import { useFolderListUse } from "@upriv/shared/react";
 
 const HERE: HereDevice = { id: "a".repeat(32), system: "linux" };
 const service = {
-  status: async (): Promise<FolderStatus> => ({ state: "ok", details: null, foundAt: null }),
+  status: async (): Promise<FolderStatus> => ({
+    state: "ok",
+    details: null,
+    foundAt: null,
+    name: NO_FOLDER_NAME,
+  }),
+  session: async () => null,
 } as unknown as FolderListService;
 
 /** This device's list: a row for each path, in order, then the default folder. */
@@ -24,7 +31,7 @@ function list(...paths: string[]): DeviceGroups<AppBackupChoice> {
   return {
     [HERE.id]: {
       system: "linux",
-      order: [...paths.map((_, index) => index + 1), "default_path"],
+      order: [...paths.map((_, index) => index + 1), "default"],
       next_number: paths.length + 1,
       rows: paths.map((path, index) => ({ number: index + 1, name: "", path })),
     },
@@ -53,7 +60,7 @@ describe("useFolderListUse", () => {
       ({ groups }) =>
         useFolderListUse({
           service,
-          list: "backup",
+          list: "backup_folder",
           here: HERE,
           vaultId: null,
           groups,
@@ -63,12 +70,41 @@ describe("useFolderListUse", () => {
       { initialProps: { groups: saved } },
     );
     await settle();
-    expect(result.current).toMatchObject({ used: "default_path", leads: "default_path" });
+    expect(result.current).toMatchObject({ used: "default", leads: "default" });
 
     // A folder added first works, and nothing uses it before Save.
     rerender({ groups: list("/media/new") });
     await settle();
-    expect(result.current).toMatchObject({ used: "default_path", leads: 1 });
+    expect(result.current).toMatchObject({ used: "default", leads: 1 });
+  });
+
+  it("checks one row's folder again and says how it is now", async () => {
+    const answers = { "/media/a": "missing", "/media/b": "missing" } as Record<string, string>;
+    const status = vi.fn(async (_list: string, path: string) => ({ state: answers[path] }));
+    const saved = list("/media/a", "/media/b");
+    const { result } = renderHook(() =>
+      useFolderListUse({
+        service: { status } as unknown as FolderListService,
+        list: "backup_folder",
+        here: HERE,
+        vaultId: null,
+        groups: saved,
+        saved,
+        policy: APP_BACKUP_LIST,
+      }),
+    );
+    const states = () => saved[HERE.id]?.rows.map((row) => result.current.rowState(row));
+    expect(states()).toEqual([null, null]);
+    await settle();
+    expect(states()).toEqual(["missing", "missing"]);
+    expect(result.current.used).toBe("default");
+
+    answers["/media/a"] = answers["/media/b"] = "ok";
+    act(() => result.current.checkAgain("/media/a"));
+    expect(states()).toEqual([null, "missing"]);
+    await settle();
+    expect(states()).toEqual(["ok", "missing"]);
+    expect(result.current.used).toBe(1);
   });
 
   it("has no folder in use for a vault being created", async () => {
@@ -76,7 +112,7 @@ describe("useFolderListUse", () => {
     const { result } = renderHook(() =>
       useFolderListUse({
         service,
-        list: "backup",
+        list: "backup_folder",
         here: HERE,
         vaultId: null,
         groups,

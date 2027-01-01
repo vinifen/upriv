@@ -11,6 +11,9 @@ import { Icon, type IconName } from "@/components/icons";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 
+/** The least a button takes, wide and tall. */
+export const ICON_BUTTON_SIZE = 40;
+
 interface IconButtonProps {
   /** Accessibility label (desktop `aria-label` / title). */
   label: string;
@@ -64,8 +67,8 @@ export function IconButton({
 
 const styles = StyleSheet.create({
   base: {
-    minWidth: 40,
-    minHeight: 40,
+    minWidth: ICON_BUTTON_SIZE,
+    minHeight: ICON_BUTTON_SIZE,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radii.md,

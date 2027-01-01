@@ -473,7 +473,7 @@ export function buildVaultInfoSections(
           label: t("modal.info.field.backup_folder_in_use"),
           value: inUse
             ? sectionValue(inUse, shownPath, deviceRegistry, t)
-            : fixedChoiceLabel("default_path", t),
+            : fixedChoiceLabel("default", t),
           ...(inUse ? { openPath: inUse.path } : {}),
         }
       : loadingField("backup_folder_in_use", t("modal.info.field.backup_folder_in_use")),

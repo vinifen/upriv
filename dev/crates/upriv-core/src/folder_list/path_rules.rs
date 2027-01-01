@@ -4,23 +4,34 @@
 //!
 //! The cases are shared with TypeScript (`folder-path-cases.json`).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::device::DeviceSystem;
 use crate::paths::reserved::{is_content_uri, path_is_under_reserved_upriv_tree, percent_decoded};
 
 /// The folder Upriv makes for unlocked folders inside a row.
-pub const UNLOCKED_CONTAINER: &str = "upriv-unlocked";
-/// The folder Upriv makes for the app's backups inside a row.
-pub const SHARED_BACKUPS_CONTAINER: &str = "upriv-backups";
+pub const UNLOCKED_FOLDER_NAME: &str = "upriv-unlocked";
+/// The folder Upriv makes for backups inside a row.
+pub const BACKUPS_FOLDER_NAME: &str = "upriv-backups";
 
 /// Which list a row belongs to: each keeps out of the folders Upriv makes
 /// for the others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ListKind {
     DataFolder,
-    Unlocked,
-    Backup,
+    UnlockedFolder,
+    BackupFolder,
+}
+
+impl ListKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::DataFolder => "data_folder",
+            Self::UnlockedFolder => "unlocked_folder",
+            Self::BackupFolder => "backup_folder",
+        }
+    }
 }
 
 /// Why a row's path is refused.
@@ -34,6 +45,9 @@ pub enum PathIssue {
     /// Inside a folder Upriv makes for another list: a backup folder inside
     /// an unlocked folder, or the other way round.
     Overlap,
+    /// Inside the folder Upriv makes for this list: a vault's own folder, or
+    /// one Upriv does not know. The Upriv folder itself is a row.
+    InsideUprivFolder,
 }
 
 impl PathIssue {
@@ -43,6 +57,7 @@ impl PathIssue {
             Self::NotAbsolute => "not_absolute",
             Self::Reserved => "reserved",
             Self::Overlap => "overlap",
+            Self::InsideUprivFolder => "inside_upriv_folder",
         }
     }
 }
@@ -59,31 +74,21 @@ pub fn path_issue(system: DeviceSystem, kind: ListKind, path: &str) -> Option<Pa
     if path_is_under_reserved_upriv_tree(std::path::Path::new(path)) {
         return Some(PathIssue::Reserved);
     }
-    // An unlocked row may itself be an `upriv-unlocked` folder, never a
-    // folder inside one: a plain-text close wipes what is in there.
-    let last = parts.segments.len().saturating_sub(1);
-    let inside_other = parts
-        .segments
-        .iter()
-        .enumerate()
-        .any(|(index, segment)| match kind {
-            ListKind::Unlocked => {
-                is_backups_container(segment) || (segment == UNLOCKED_CONTAINER && index != last)
-            }
-            ListKind::Backup => segment == UNLOCKED_CONTAINER,
-            ListKind::DataFolder => segment == UNLOCKED_CONTAINER || is_backups_container(segment),
-        });
-    inside_other.then_some(PathIssue::Overlap)
-}
-
-/// `upriv-backups`, or a vault's own `upriv-<folder id>-backups`, compared
-/// after the case fold of systems that ignore case.
-fn is_backups_container(segment: &str) -> bool {
-    segment == SHARED_BACKUPS_CONTAINER
-        || segment
-            .strip_prefix("upriv-")
-            .and_then(|rest| rest.strip_suffix("-backups"))
-            .is_some_and(|id| !id.is_empty())
+    // The folder Upriv makes for each kind of row, and those of the others.
+    let (own, others): (Option<&str>, &[&str]) = match kind {
+        ListKind::UnlockedFolder => (Some(UNLOCKED_FOLDER_NAME), &[BACKUPS_FOLDER_NAME]),
+        ListKind::BackupFolder => (Some(BACKUPS_FOLDER_NAME), &[UNLOCKED_FOLDER_NAME]),
+        ListKind::DataFolder => (None, &[UNLOCKED_FOLDER_NAME, BACKUPS_FOLDER_NAME]),
+    };
+    let segments = &parts.segments;
+    let held = &segments[..segments.len().saturating_sub(1)];
+    if segments.iter().any(|name| others.contains(&name.as_str())) {
+        Some(PathIssue::Overlap)
+    } else if held.iter().any(|name| Some(name.as_str()) == own) {
+        Some(PathIssue::InsideUprivFolder)
+    } else {
+        None
+    }
 }
 
 /// True when `a` and `b` name the same folder on a `system` device.
@@ -272,7 +277,7 @@ mod tests {
     #[derive(Deserialize)]
     struct ValidCase {
         system: DeviceSystem,
-        list: String,
+        list: ListKind,
         path: String,
         issue: Option<String>,
     }
@@ -300,24 +305,14 @@ mod tests {
         .expect("folder-path-cases.json")
     }
 
-    fn kind(list: &str) -> ListKind {
-        match list {
-            "data_folder" => ListKind::DataFolder,
-            "unlocked" => ListKind::Unlocked,
-            "backup" => ListKind::Backup,
-            other => panic!("unknown list {other}"),
-        }
-    }
-
     #[test]
     fn rows_are_checked_against_their_own_system() {
         for case in cases().valid {
-            let issue =
-                path_issue(case.system, kind(&case.list), &case.path).map(PathIssue::as_str);
+            let issue = path_issue(case.system, case.list, &case.path).map(PathIssue::as_str);
             assert_eq!(
                 issue,
                 case.issue.as_deref(),
-                "{:?} {} {:?}",
+                "{:?} {:?} {:?}",
                 case.system,
                 case.list,
                 case.path

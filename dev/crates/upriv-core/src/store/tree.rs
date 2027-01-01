@@ -209,15 +209,7 @@ fn validate_component(name: &str) -> Result<()> {
             detail: "name too long".into(),
         });
     }
-    if bare == "."
-        || bare == ".."
-        || name.contains('/')
-        || name.contains('\\')
-        || name.contains('\0')
-        || name
-            .chars()
-            .any(|c| r#"<>:"|?*"#.contains(c) || c.is_control())
-    {
+    if bare == "." || bare == ".." || name.contains(crate::paths::is_refused_in_a_name) {
         return Err(UprivError::VaultStoreInvalid {
             path: PathBuf::from(name),
             detail: "invalid name".into(),

@@ -19,9 +19,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::calls::CallLock;
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::folder_list::folder_id::{folder_id, IdFile};
+use crate::folder_list::folder_file::folder_id;
 use crate::lockfile::VaultLock;
 use crate::paths::{self, DataFolder};
 use crate::settings::tolerant::{
@@ -59,7 +60,7 @@ pub struct RuntimeVaultEntry {
     pub mount_point: Option<String>,
     /// The device that recorded `mount_point` ([`crate::device::ThisDevice::record_key`]).
     pub mount_device: Option<String>,
-    pub mount_container: Option<String>,
+    pub mount_folder_id: Option<String>,
     /// Plaintext folders this vault wrote, at most one per computer.
     pub plain: Vec<PlainRecord>,
     /// Plain-text records that do not read, as the file holds them. They stay
@@ -103,7 +104,7 @@ impl Serialize for RuntimeVaultEntry {
             #[serde(skip_serializing_if = "Option::is_none")]
             mount_device: Option<&'a String>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            mount_container: Option<&'a String>,
+            mount_folder_id: Option<&'a String>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             plain: Vec<Value>,
         }
@@ -116,7 +117,7 @@ impl Serialize for RuntimeVaultEntry {
             session: self.session,
             mount_point: self.mount_point.as_ref(),
             mount_device: self.mount_device.as_ref(),
-            mount_container: self.mount_container.as_ref(),
+            mount_folder_id: self.mount_folder_id.as_ref(),
             plain,
         }
         .serialize(serializer)
@@ -138,9 +139,9 @@ pub struct PlainRecord {
     /// so a data folder on a removable drive still finds it under another mount.
     pub path: String,
     pub in_data_folder: bool,
-    /// The ID in the `.upriv-unlocked-id` file of the `upriv-unlocked` the
+    /// The ID in the `.upriv-folder.toml` of the `upriv-unlocked` the
     /// folder is in: it proves which drive the folder is on.
-    pub unlocked_id: String,
+    pub folder_id: String,
     /// Also in the folder's marker. A folder without this token is never wiped.
     pub token: String,
     /// UTC time the folder was made (RFC 3339). Empty when it does not read.
@@ -342,7 +343,7 @@ trait Record: DeserializeOwned {
 
 impl Record for PlainRecord {
     fn holds_what_it_needs(&self) -> bool {
-        [&self.device, &self.path, &self.unlocked_id, &self.token]
+        [&self.device, &self.path, &self.folder_id, &self.token]
             .iter()
             .all(|value| !value.is_empty())
     }
@@ -379,7 +380,7 @@ struct EntryValues {
     session: RecordedSession,
     mount_point: Option<String>,
     mount_device: Option<String>,
-    mount_container: Option<String>,
+    mount_folder_id: Option<String>,
 }
 
 /// One `vaults.<id>` entry. One that is no object, or whose `plain` is no
@@ -398,7 +399,7 @@ fn read_entry(value: Value, fixes: &mut Fixes) -> RuntimeVaultEntry {
         session: values.session,
         mount_point: values.mount_point,
         mount_device: values.mount_device,
-        mount_container: values.mount_container,
+        mount_folder_id: values.mount_folder_id,
         ..RuntimeVaultEntry::default()
     };
     match plain {
@@ -501,7 +502,7 @@ impl PlainRecord {
         path: String,
         in_data_folder: bool,
         token: String,
-        unlocked_id: String,
+        folder_id: String,
     ) -> Self {
         let device = this_device();
         Self {
@@ -509,7 +510,7 @@ impl PlainRecord {
             system: device.system,
             path,
             in_data_folder,
-            unlocked_id,
+            folder_id,
             token,
             created_at: crate::time::utc_timestamp_iso_millis(),
         }
@@ -702,8 +703,8 @@ pub(crate) fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Res
 /// One read-modify-write of `state.json` at a time in this process. The file
 /// is replaced whole, so a writer that panicked left it whole too.
 fn with_state_lock<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
-    static STATE_IO: Mutex<()> = Mutex::new(());
-    let _guard = crate::session::lock_table(&STATE_IO);
+    static STATE_IO: CallLock = CallLock::new();
+    let _guard = STATE_IO.lock();
     f()
 }
 
@@ -731,11 +732,14 @@ fn mark_session_open_locked(
         if mounted_on_this_device(&entry) {
             return Err(UprivError::VaultBusy);
         }
-        entry.mount_container = mount_point
+        entry.mount_folder_id = mount_point
             .as_deref()
             .map(|p| crate::host_fs::exact_path(Path::new(p)))
             .and_then(|point| point.parent().map(Path::to_path_buf))
-            .map(|container| folder_id(&container, IdFile::Unlocked))
+            .map(|upriv_folder| match folder_id(&upriv_folder) {
+                Err(UprivError::FileTooNew { .. }) => Ok(None),
+                read => read,
+            })
             .transpose()?
             .flatten();
         entry.mount_device = mount_point.as_ref().map(|_| this_device().record_key());
@@ -764,9 +768,9 @@ fn mounted_on_this_device(entry: &RuntimeVaultEntry) -> bool {
 }
 
 /// Return `entry.mount_point` only when it belongs to this device and sits
-/// directly inside an `upriv-unlocked` container that carries a valid Upriv
-/// folder ID file, so a synced or tampered `state.json` cannot point
-/// `force_unmount` / `remove_dir` at an arbitrary directory.
+/// directly inside an `upriv-unlocked` that carries a valid folder ID file, so
+/// a synced or tampered `state.json` cannot point `force_unmount` /
+/// `remove_dir` at an arbitrary directory.
 ///
 /// Never calls `stat` on the leaf path itself: a dead FUSE mount returns
 /// `ENOTCONN` from `stat`.
@@ -788,7 +792,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<std::path::Pat
         return None;
     }
     let parent = path.parent()?;
-    if !crate::folder_list::names_folder(parent, crate::folder_list::UNLOCKED_CONTAINER) {
+    if !crate::folder_list::names_folder(parent, crate::folder_list::UNLOCKED_FOLDER_NAME) {
         return None;
     }
     if !crate::host_fs::symlink_metadata(parent)
@@ -796,7 +800,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<std::path::Pat
     {
         return None;
     }
-    if folder_id(parent, IdFile::Unlocked).ok()?? != *entry.mount_container.as_ref()? {
+    if folder_id(parent).ok()?? != *entry.mount_folder_id.as_ref()? {
         return None;
     }
     Some(path)
@@ -804,7 +808,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<std::path::Pat
 
 /// Unmount and remove the mount directory recorded for `vault_id`.
 ///
-/// Keep the record until the original container has been identified and
+/// Keep the record until the original `upriv-unlocked` has been identified and
 /// detach succeeded. Another session may use the file manager meanwhile.
 pub fn release_recorded_mount(root: &DataFolder, vault_id: &str) {
     if let Ok(state) = load_runtime_state(root) {
@@ -818,14 +822,18 @@ fn release_mount(root: &DataFolder, id: &str, record: &RuntimeVaultEntry) -> Res
     let Some(path) = mount_leaf_on_this_device(record) else {
         return Ok(false);
     };
-    if crate::mount::force_unmount(&path).is_err() {
-        return Ok(false);
-    }
-    crate::mount::purge_folder_thumbnails(&path);
-    crate::vault::purge_recent_async(&path);
-    if let Err(e) = crate::host_fs::remove_dir(&path) {
-        if e.kind() != std::io::ErrorKind::NotFound {
+    // While another Upriv shows a vault there, this one's mount is gone, and
+    // the folder is that vault's.
+    if !crate::mount::is_served(&path) {
+        if crate::mount::force_unmount(&path).is_err() {
             return Ok(false);
+        }
+        crate::mount::purge_folder_thumbnails(&path);
+        crate::vault::purge_recent_async(&path);
+        if let Err(e) = crate::host_fs::remove_dir(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Ok(false);
+            }
         }
     }
     with_state_lock(|| {
@@ -835,13 +843,13 @@ fn release_mount(root: &DataFolder, id: &str, record: &RuntimeVaultEntry) -> Res
         };
         if entry.mount_point != record.mount_point
             || entry.mount_device != record.mount_device
-            || entry.mount_container != record.mount_container
+            || entry.mount_folder_id != record.mount_folder_id
         {
             return Ok(false);
         }
         entry.mount_point = None;
         entry.mount_device = None;
-        entry.mount_container = None;
+        entry.mount_folder_id = None;
         if entry.session == RecordedSession::Closed && !entry.holds_plain() {
             state.vaults.remove(id);
         }
@@ -1170,7 +1178,7 @@ pub(crate) fn vault_is_live(root: &DataFolder, id: &str) -> bool {
 /// True while another process holds the lock of the vault `id`: with one
 /// Upriv running, the core of an app that went away, still closing that
 /// vault. An id with no lock path has no holder.
-pub fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
+pub(crate) fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
     root.runtime_lock_path(id)
         .is_ok_and(|lock_path| crate::lockfile::lock_held_elsewhere(&lock_path))
 }
@@ -1431,7 +1439,7 @@ mode = "encrypted"
         let text = crate::host_fs::read_to_string(root.state_path()).unwrap();
         assert!(text.starts_with("{\n  \"format_version\": 1,"), "{text}");
         assert!(text.contains("\"created_at\""), "{text}");
-        assert!(text.contains("\"unlocked_id\""), "{text}");
+        assert!(text.contains("\"folder_id\""), "{text}");
 
         let read = load_runtime_state(&root).unwrap();
         let entry = &read.vaults["notes"];
@@ -1490,7 +1498,7 @@ mode = "encrypted"
         assert_eq!(
             notes.unreadable_plain.len(),
             1,
-            "the record without unlocked_id"
+            "the record without folder_id"
         );
         assert_eq!(
             state.vaults["taxes"].unreadable_plain,
@@ -1545,9 +1553,9 @@ mode = "encrypted"
     #[test]
     fn sweep_removes_mount_dir_when_session_and_lock_are_gone() {
         let (_tmp, root) = data_folder_with(&[]);
-        let container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
-        crate::folder_list::unlocked::ensure_container(&container).unwrap();
-        let mount = container.join("stale-mount");
+        let upriv_folder = root.root().join(crate::folder_list::UNLOCKED_FOLDER_NAME);
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
+        let mount = upriv_folder.join("stale-mount");
         crate::host_fs::create_dir(&mount).unwrap();
         mark_session_open(&root, "notes", Some(mount.display().to_string())).unwrap();
         let swept = sweep_stale_mount_leaves(&root).unwrap();
@@ -1556,7 +1564,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn sweep_refuses_arbitrary_directory_outside_unlocked_container() {
+    fn sweep_refuses_a_folder_outside_an_upriv_unlocked() {
         let (_tmp, root) = data_folder_with(&[]);
         let victim = root.root().join("arbitrary-dir");
         crate::host_fs::create_dir(&victim).unwrap();
@@ -1565,11 +1573,11 @@ mode = "encrypted"
         assert!(swept.is_empty());
         assert!(victim.host_is_dir());
 
-        // Even a folder named `upriv-unlocked` without Upriv's folder ID file
-        // is refused.
-        let fake_container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
-        crate::host_fs::create_dir(&fake_container).unwrap();
-        let fake_leaf = fake_container.join("notes");
+        // Even a folder named `upriv-unlocked` without its folder file is
+        // refused.
+        let fake_folder = root.root().join(crate::folder_list::UNLOCKED_FOLDER_NAME);
+        crate::host_fs::create_dir(&fake_folder).unwrap();
+        let fake_leaf = fake_folder.join("notes");
         crate::host_fs::create_dir(&fake_leaf).unwrap();
         mark_session_open(&root, "notes", None).unwrap();
         mark_session_closed(&root, "notes").unwrap();
@@ -1585,11 +1593,11 @@ mode = "encrypted"
     #[test]
     fn a_new_mount_takes_the_place_of_one_that_is_gone() {
         let (tmp, root) = data_folder_with(&[]);
-        let point = |container: &str| {
-            let container = tmp.path().join(container).join("upriv-unlocked");
-            crate::host_fs::create_dir_all(container.parent().unwrap()).unwrap();
-            crate::folder_list::unlocked::ensure_container(&container).unwrap();
-            container.join("Notes")
+        let point = |upriv_folder: &str| {
+            let upriv_folder = tmp.path().join(upriv_folder).join("upriv-unlocked");
+            crate::host_fs::create_dir_all(upriv_folder.parent().unwrap()).unwrap();
+            crate::test_support::made_upriv_unlocked(&upriv_folder);
+            upriv_folder.join("notes")
         };
         let gone = point("gone").display().to_string();
         mark_session_open(&root, "notes", Some(gone)).unwrap();
@@ -1617,9 +1625,9 @@ mode = "encrypted"
     #[test]
     fn sweep_refuses_mount_recorded_by_another_device() {
         let (_tmp, root) = data_folder_with(&[]);
-        let container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
-        crate::folder_list::unlocked::ensure_container(&container).unwrap();
-        let mount = container.join("other-device-mount");
+        let upriv_folder = root.root().join(crate::folder_list::UNLOCKED_FOLDER_NAME);
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
+        let mount = upriv_folder.join("other-device-mount");
         crate::host_fs::create_dir(&mount).unwrap();
 
         let mut state = load_runtime_state(&root).unwrap();

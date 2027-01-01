@@ -16,8 +16,8 @@ describe("singleBackupExportStem", () => {
     expect(singleBackupExportStem(unnamed, "journal")).toBe("20260927151022-casis-backup");
   });
 
-  it("falls back to the vault id when the zip folder's id is not a valid slug", () => {
-    for (const invalid of ["", "My Notes", "Notes", "con", "-notes", "notes-"]) {
+  it("falls back to the vault id when the zip folder's id is not one a vault may have", () => {
+    for (const invalid of ["", "My Notes", "Notes", "con", ".notes", "a/b"]) {
       expect(singleBackupExportStem({ ...unnamed, vaultId: invalid }, "journal")).toBe(
         "20260927151022-journal-backup",
       );
@@ -83,9 +83,16 @@ describe("fitBackupName", () => {
   });
 
   it("counts a character's bytes and UTF-16 units", () => {
-    expect(fitBackupName("", "😀😀😀", { units: 100, bytes: 9 })).toBe("😀😀");
-    expect(fitBackupName("", "😀😀😀", { units: 5, bytes: 100 })).toBe("😀😀");
+    expect(fitBackupName("", "𠀀𠀀𠀀", { units: 100, bytes: 9 })).toBe("𠀀𠀀");
+    expect(fitBackupName("", "𠀀𠀀𠀀", { units: 5, bytes: 100 })).toBe("𠀀𠀀");
     expect(fitBackupName("", "éé", { units: 100, bytes: 3 })).toBe("é");
+  });
+
+  it("shows an emoji as the _ the file name holds", () => {
+    expect(fitBackupName("Trip ", "Trip 📷", wide)).toBe("Trip _");
+    expect(fitBackupName("Trip", "Trip 👨\u200d👩\u200d👧", { units: 6, bytes: 200 })).toBe(
+      "Trip _",
+    );
   });
 
   it("holds at most BACKUP_NAME_MAX_CHARS characters", () => {

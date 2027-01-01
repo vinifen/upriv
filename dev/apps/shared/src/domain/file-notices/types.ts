@@ -13,7 +13,9 @@ export type NoticeFile =
   /** A vault's `persistence.json`. */
   | "persistence"
   /** An encrypted file of a vault's `store/data/`. */
-  | "blob";
+  | "blob"
+  /** A vault's backup. */
+  | "backup";
 
 /** What core found in a file it could not read, and what it did on its own. */
 export type FileNoticeKind =
@@ -32,7 +34,12 @@ export type FileNoticeKind =
    * The newest changes to files of an open vault were gone from the disk
    * before they were saved; those files are as they were at their last save.
    */
-  | "changes_lost";
+  | "changes_lost"
+  /**
+   * A renamed vault's folder of backups also held some that are not on record
+   * in this data folder (`count`), and they stayed there (`folder`).
+   */
+  | "backups_stayed";
 
 /**
  * One notice, carried once by `data_folder_resolve`, `vault_list`, or
@@ -47,4 +54,8 @@ export interface FileNotice {
   vaultName?: string;
   /** For `quarantined`: the name the file was renamed to. */
   renamedTo?: string;
+  /** For `backups_stayed`: the folder they are in. */
+  folder?: string;
+  /** For `backups_stayed`: how many. */
+  count?: number;
 }

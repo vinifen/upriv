@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   createDefaultAppSettings,
   ROW_ARM_CONFIRM_AFTER_MS,
+  type BackupsFollowWork,
   type VaultListItem,
   type VaultPipelineListStatus,
 } from "@upriv/shared";
@@ -65,6 +66,7 @@ function makeHandlers() {
     onCloseNow: vi.fn(),
     onStopWork: vi.fn(),
     onDeleteWork: vi.fn(),
+    onStopBackupsFollow: vi.fn(),
     onPlainRecordRetry: vi.fn(),
     onPlainRecordForget: vi.fn(),
   };
@@ -129,6 +131,31 @@ beforeEach(() => {
 afterEach(() => {
   disarmRowButton();
   cleanup();
+});
+
+describe("a renamed vault whose folders of backups follow", () => {
+  const following = (patch: Partial<BackupsFollowWork>): VaultPipelineListStatus => ({
+    backupsFollowing: new Map([["notes", { ...STOPPABLE_WORK, askedAt: 1_000, ...patch }]]),
+  });
+
+  it.each(["row", "block"] as const)("shows a line with Stop, the %s still unlocks", (variant) => {
+    const { article, handlers } = renderRow(following({}), variant);
+    expect(screen.getByText("vault.backups_follow.moving")).toBeTruthy();
+    fireEvent.click(screen.getByText("vault.backups_follow.moving"));
+    expect(handlers.onUnlockVault).not.toHaveBeenCalled();
+    fireEvent.click(article);
+    expect(handlers.onUnlockVault).toHaveBeenCalledWith(VAULT);
+    expect(screen.getByRole("button", { name: "action.stop" })).toBeTruthy();
+  });
+
+  it("says it waits its turn, and shows nothing for a moment's work", () => {
+    renderRow(following({ startedAt: null, stop: "cancel" }));
+    expect(screen.getByText("vault.backups_follow.queued")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "action.cancel" })).toBeTruthy();
+    cleanup();
+    renderRow(following({ askedAt: Date.now() }));
+    expect(screen.queryByText("vault.backups_follow.moving")).toBeNull();
+  });
 });
 
 describe("a vault that closed unexpectedly", () => {
@@ -219,19 +246,25 @@ describe("VaultRow click while work runs", () => {
       assertOpened: (h: ReturnType<typeof makeHandlers>) => void;
     }> = [
       {
-        pipeline: { passwordChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: {
+          passwordChangeVaultIds: ["notes"],
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
+        },
         assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "password"),
       },
       {
-        pipeline: { kdfChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { kdfChangeVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "kdf"),
       },
       {
-        pipeline: { storageChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: {
+          storageChangeVaultIds: ["notes"],
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
+        },
         assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "storage"),
       },
       {
-        pipeline: { exportingVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { exportingVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onExportVault).toHaveBeenCalledWith(VAULT),
       },
       {
@@ -242,20 +275,23 @@ describe("VaultRow click while work runs", () => {
         pipeline: {
           importingVaultIds: ["notes"],
           importIntoVaultIds: ["notes"],
-          rowWork: { notes: STOPPABLE_WORK },
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
         },
         assertOpened: (h) => expect(h.onOpenImportInto).toHaveBeenCalledWith("notes"),
       },
       {
-        pipeline: { backupJobVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { backupJobVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onOpenBackups).toHaveBeenCalledWith("notes"),
       },
       {
-        pipeline: { deletingVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: { deletingVaultIds: ["notes"], rowWork: new Map([["notes", STOPPABLE_WORK]]) },
         assertOpened: (h) => expect(h.onOpenDelete).toHaveBeenCalledWith("notes"),
       },
       {
-        pipeline: { deletingBackupsVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        pipeline: {
+          deletingBackupsVaultIds: ["notes"],
+          rowWork: new Map([["notes", STOPPABLE_WORK]]),
+        },
         assertOpened: (h) => expect(h.onOpenBackups).toHaveBeenCalledWith("notes"),
       },
     ];
@@ -275,7 +311,7 @@ describe("VaultRow click while work runs", () => {
   it("does nothing on a row click when stoppable background work has no modal", () => {
     const { article, handlers } = renderRow({
       creatingVaultIds: ["notes"],
-      rowWork: { notes: STOPPABLE_WORK },
+      rowWork: new Map([["notes", STOPPABLE_WORK]]),
     });
     expect(article.getAttribute("role")).toBeNull();
     fireEvent.click(article);
@@ -289,7 +325,7 @@ describe("VaultRow click while work runs", () => {
     try {
       const { article, handlers } = renderRow({
         passwordChangeVaultIds: ["notes"],
-        rowWork: { notes: STOPPABLE_WORK },
+        rowWork: new Map([["notes", STOPPABLE_WORK]]),
       });
 
       const stopButton = screen.getByRole("button", { name: "action.stop" });

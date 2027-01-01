@@ -129,7 +129,12 @@ export function useDeviceEditor({ id, system, kind, local }: DeviceEditorProps) 
       const result = await service.renameDevice({
         ...draft,
         id,
-        feature: kind === "backup" ? "backups" : kind === "unlocked" ? "unlocked" : null,
+        feature:
+          kind === "backup_folder"
+            ? "backup_folders"
+            : kind === "unlocked_folder"
+              ? "unlocked_folders"
+              : null,
       });
       if (token === serial.current) {
         // Concurrent editors can finish in either order. Only this ID

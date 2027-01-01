@@ -50,6 +50,7 @@ import {
   type CreateVaultStepId,
   type CreateVaultWizardAction,
   type ImportClassification,
+  type TakenVaultName,
   type VaultGroup,
 } from "../domain";
 import type { I18nKey } from "../i18n/catalog";
@@ -74,10 +75,9 @@ export interface CreateVaultStepFocusProps<
 
 export interface UseCreateVaultWizardOptions {
   open: boolean;
-  existingVaultIds: readonly string[];
   existingOrders: readonly number[];
-  /** Display names already on the vault list: a taken one is refused, and suggestions add ` N` or ` backup`. */
-  existingDisplayNames?: readonly string[];
+  /** The names a new vault cannot take: one is refused, and a suggestion takes a number. */
+  takenNames: readonly TakenVaultName[];
   groups?: readonly VaultGroup[];
   /** The folder lists the new vault joins, as this device sees them. Keep it stable between renders. */
   lists?: CreateVaultLists;
@@ -87,7 +87,8 @@ export interface UseCreateVaultWizardOptions {
   focusOpensKeyboard?: boolean;
   /**
    * Enqueue create (list row + pipeline). Must throw synchronously to keep the
-   * wizard open (import / duplicate id). Do not await Argon2 here.
+   * wizard open (an import with no source, a name that is taken). Do not await
+   * Argon2 here.
    */
   onCreate: (result: CreateVaultResult, passwords: CreateVaultPasswords) => void;
   onClose: () => void;
@@ -111,9 +112,8 @@ export function useCreateVaultWizard<
   TField extends CreateVaultFocusableField = CreateVaultFocusableField,
 >({
   open,
-  existingVaultIds,
   existingOrders,
-  existingDisplayNames = [],
+  takenNames,
   groups = NO_VAULT_GROUPS,
   lists = NO_CREATE_VAULT_LISTS,
   initialDraft = null,
@@ -135,11 +135,11 @@ export function useCreateVaultWizard<
 
   const context = useMemo(
     () => ({
-      existingDisplayNames,
+      takenNames,
       knownGroupIds: groups.map((group) => group.id),
       lists,
     }),
-    [existingDisplayNames, groups, lists],
+    [takenNames, groups, lists],
   );
   const view = useMemo(() => selectCreateVaultWizardView(state, context), [state, context]);
 
@@ -186,7 +186,7 @@ export function useCreateVaultWizard<
     errorKey,
     stopJob,
     onDataFolderFailure,
-    existingDisplayNames,
+    takenNames,
   };
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
@@ -237,8 +237,8 @@ export function useCreateVaultWizard<
       dispatch(action);
     };
     const classified = (found: ImportClassification) => {
-      const { existingDisplayNames } = ownerRef.current;
-      settle({ type: "importClassified", found, existingDisplayNames });
+      const { takenNames } = ownerRef.current;
+      settle({ type: "importClassified", found, takenNames });
     };
     const failed = (error: unknown) => {
       if (waiting && shouldBumpDataFolderEpoch(error)) {
@@ -297,7 +297,7 @@ export function useCreateVaultWizard<
       }
       if (passwordTestJob.current !== job) return;
       passwordTestJob.current = null;
-      const { errorKey, onDataFolderFailure, existingDisplayNames } = ownerRef.current;
+      const { errorKey, onDataFolderFailure, takenNames } = ownerRef.current;
       // The data folder is gone: the Gate takes over, and the step stays as it was.
       const lost = failure !== null && shouldBumpDataFolderEpoch(failure.error);
       if (
@@ -310,7 +310,7 @@ export function useCreateVaultWizard<
         dispatch({ type: "importPasswordTestStopped" });
         if (lost) onDataFolderFailure?.(failure?.error);
       } else if (found) {
-        dispatch({ type: "importPasswordTestPassed", password, found, existingDisplayNames });
+        dispatch({ type: "importPasswordTestPassed", password, found, takenNames });
       } else {
         dispatch({
           type: "importPasswordTestFailed",
@@ -376,12 +376,7 @@ export function useCreateVaultWizard<
     // Decided from the draft, not from `view`: the render that produced `view`
     // predates this dispatch, so reading it would couple submit to render order.
     if (
-      !canSubmitCreateVault(
-        state.draft,
-        context.existingDisplayNames,
-        context.knownGroupIds,
-        context.lists,
-      )
+      !canSubmitCreateVault(state.draft, context.takenNames, context.knownGroupIds, context.lists)
     ) {
       return;
     }
@@ -394,16 +389,12 @@ export function useCreateVaultWizard<
       }
       if (Date.now() - weaknessNoticeAt.current < ROW_ROLE_GUARD_MS) return;
     }
-    void onCreate(
-      buildCreateVaultResult(state.draft, existingVaultIds, groups),
-      createVaultPasswords(state.draft),
-    );
+    void onCreate(buildCreateVaultResult(state.draft, groups), createVaultPasswords(state.draft));
     handleClose();
   }, [
     state.draft,
     state.weaknessNoticeOpen,
     passwordWeakness,
-    existingVaultIds,
     groups,
     context,
     onCreate,
@@ -464,7 +455,7 @@ export function useCreateVaultWizard<
         validateCreateVaultStep(
           step,
           state.draft,
-          context.existingDisplayNames,
+          context.takenNames,
           context.knownGroupIds,
           context.lists,
         );

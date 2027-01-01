@@ -39,7 +39,7 @@
     "groups": "anytime",
     "unlocked_folders": "no_open_session",
     "unlocked_folders.other_devices": "anytime",
-    "backups": "anytime",
+    "backup_folders": "anytime",
     "data_folder": "root_idle"
   },
   "lockedI18n": {

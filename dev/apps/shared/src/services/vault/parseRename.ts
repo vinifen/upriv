@@ -13,16 +13,18 @@ export function parseVaultRenameResult(raw: unknown): VaultRenameResult {
     previousId?: unknown;
     displayName?: unknown;
     idChanged?: unknown;
+    backupsWaiting?: unknown;
   };
   if (
     typeof result.id !== "string" ||
     typeof result.previousId !== "string" ||
     typeof result.displayName !== "string" ||
-    typeof result.idChanged !== "boolean"
+    typeof result.idChanged !== "boolean" ||
+    !Array.isArray(result.backupsWaiting)
   ) {
     throw new RpcError(
       INVALID_RESPONSE,
-      "vault_rename: expected id/previousId/displayName/idChanged",
+      "vault_rename: expected id/previousId/displayName/idChanged/backupsWaiting",
       raw,
     );
   }
@@ -31,5 +33,8 @@ export function parseVaultRenameResult(raw: unknown): VaultRenameResult {
     previousId: result.previousId,
     displayName: result.displayName,
     idChanged: result.idChanged,
+    backupsWaiting: result.backupsWaiting.filter(
+      (folder): folder is string => typeof folder === "string",
+    ),
   };
 }

@@ -2,13 +2,14 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type {
-  AppUnlockedChoice,
-  DeviceGroups,
-  FolderState,
-  FolderStatus,
-  TooNewFile,
-  VaultUnlockedChoice,
+import {
+  NO_FOLDER_NAME,
+  type AppUnlockedChoice,
+  type DeviceGroups,
+  type FolderState,
+  type FolderStatus,
+  type TooNewFile,
+  type VaultUnlockedChoice,
 } from "@upriv/shared";
 import { PlainPlaceModal } from "../PlainFolderModals";
 
@@ -27,6 +28,7 @@ const status = vi.fn(async (_list: string, path: string): Promise<FolderStatus> 
   state: folderStates[path] ?? "ok",
   foundAt: null,
   details: null,
+  name: NO_FOLDER_NAME,
 }));
 
 /** Every list already holds a folder: `/mnt/ssd` the app's, `/media/usb` the vault's own. */
@@ -165,7 +167,7 @@ describe("PlainPlaceModal", () => {
     // The folder's disk check runs once the path settles; Continue waits for it.
     expect(continueButton).toHaveProperty("disabled", true);
     await waitFor(() => expect(continueButton).toHaveProperty("disabled", false));
-    expect(status).toHaveBeenCalledWith("unlocked", "/media/files", null);
+    expect(status).toHaveBeenCalledWith("unlocked_folder", "/media/files", null);
     fireEvent.click(continueButton);
     expect(onContinue).toHaveBeenCalledWith("app_folder", "/media/files");
   });

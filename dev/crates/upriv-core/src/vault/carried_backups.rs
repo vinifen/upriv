@@ -19,7 +19,7 @@ use super::unfinished::creating_marker_path;
 use super::vault_source::{SourceFile, VaultFiles, VaultSource};
 use super::zip_io::{copy_through, PacedFile, ZIP_COPY_BUFFER};
 
-pub(crate) use crate::folder_list::SHARED_BACKUPS_CONTAINER as CARRIED_BACKUPS_DIR;
+pub(crate) use crate::folder_list::BACKUPS_FOLDER_NAME as CARRIED_BACKUPS_DIR;
 
 /// A flat, portable file name and the file to copy.
 #[derive(Debug, Clone)]
@@ -117,7 +117,7 @@ pub(super) fn prepare_external_saves(staging: &Path, target: &Path) -> Result<Ve
 /// has backups.
 pub(crate) fn staging_dir(root: &DataFolder, vault_id: &str) -> Result<PathBuf> {
     let id = crate::paths::vault_id_component(vault_id)?;
-    Ok(root.backups_container().join(format!(".{id}.importing")))
+    Ok(root.backups_folder().join(format!(".{id}.importing")))
 }
 
 /// Never follow a link in a backup directory. Only absence is optional.
@@ -161,7 +161,7 @@ fn owned(dir: &Path, token: &str) -> Result<bool> {
 }
 
 pub(super) fn remove_staged(staging: &Path, token: &str) -> Result<()> {
-    if real_directory(staging.parent().expect("backup container"))? && owned(staging, token)? {
+    if real_directory(staging.parent().expect("backups folder"))? && owned(staging, token)? {
         crate::host_fs::remove_dir_all(staging)?;
     }
     Ok(())
@@ -176,7 +176,7 @@ pub(super) fn clear_published_marker(target: &Path, token: &str) -> Result<()> {
 
 pub(super) fn publish_staged(staging: &Path, target: &Path, token: &str) -> Result<()> {
     super::backup::check_backup_dirs(target)?;
-    if !real_directory(staging.parent().expect("backup container"))? || !owned(staging, token)? {
+    if !real_directory(staging.parent().expect("backups folder"))? || !owned(staging, token)? {
         return Err(UprivError::VaultStoreInvalid {
             path: staging.to_owned(),
             detail: "missing import backup marker".into(),
@@ -201,7 +201,7 @@ pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path
         .and_then(|folder| folder.candidate());
     let Some(target) = super::backup_folder::targets(root, id, vault)
         .into_iter()
-        .filter(|target| !target.is_default_path())
+        .filter(|target| !target.is_default())
         .find(|target| recorded.as_ref() == Some(&target.dir))
     else {
         return false;
@@ -224,7 +224,7 @@ pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result
     let dir = root.vault_dir(id)?;
     if dir.join("vault_settings.toml").host_is_file() {
         let targets = super::backup_folder::targets(root, id, &dir);
-        for target in targets.iter().filter(|target| !target.is_default_path()) {
+        for target in targets.iter().filter(|target| !target.is_default()) {
             // An import stages nothing behind a link.
             if super::backup::check_backup_dirs(&target.dir).is_err() {
                 continue;
@@ -248,7 +248,7 @@ pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result
         }
     }
     let staging = staging_dir(root, id)?;
-    if !real_directory(&root.backups_container())? {
+    if !real_directory(&root.backups_folder())? {
         return Ok(());
     }
     let target = root.backups_dir(id)?;
@@ -317,7 +317,7 @@ pub(super) fn stage_carried_backups<S: VaultSource>(
 /// Make `staging` and its `saves/`, with the marker that says which import
 /// owns it. What a failure made goes.
 fn make_staging(staging: &Path, token: &str) -> Result<()> {
-    ensure_directory(staging.parent().expect("backup container"))?;
+    ensure_directory(staging.parent().expect("backups folder"))?;
     crate::host_fs::create_dir_private(staging)?;
     let marker = creating_marker_path(staging);
     let made = (|| -> Result<()> {
@@ -665,6 +665,25 @@ mod tests {
         assert_eq!(import(&root, "bare", &zip, false).backups_left_out, 0);
         assert!(list_backups(&root, "bare").unwrap().is_empty());
         assert!(!root.backups_dir("bare").unwrap().host_exists());
+    }
+
+    /// The export leaves the folder's file out, and the new vault's default
+    /// folder gets one of its own.
+    #[test]
+    fn the_backups_an_import_brings_make_a_folder_with_an_id_of_its_own() {
+        use crate::folder_list::{folder_file::folder_id, FOLDER_FILE_NAME};
+        let (_tmp, root) = data_folder_with(&[]);
+        let out = tempfile::tempdir().unwrap();
+        let zip = exported_with_backups(&root, out.path());
+        let names = entry_names(&zip);
+        assert!(!names.iter().any(|name| name.ends_with(FOLDER_FILE_NAME)));
+
+        let (_other_tmp, other) = data_folder_with(&[]);
+        import(&other, "copy", &zip, true);
+        assert_eq!(list_backups(&other, "copy").unwrap().len(), 2);
+        let [first, second] =
+            [&root, &other].map(|root| folder_id(&root.backups_folder()).unwrap().unwrap());
+        assert_ne!(first, second);
     }
 
     #[cfg(unix)]

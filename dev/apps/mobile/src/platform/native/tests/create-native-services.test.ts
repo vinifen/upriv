@@ -22,7 +22,7 @@ const state = {
   /** What the bridge serves at the data folder root. */
   root: null as string | null,
   documentsGrant: DOCUMENTS as string | null,
-  /** Trees that are away: mounting one at the root throws. */
+  /** Trees that are away: the look at one mounted at the root fails. */
   away: new Set<string>(),
   /** A removal still writes in a storage-access folder: the root stays as it is. */
   removing: false,
@@ -54,6 +54,7 @@ const rpc = vi.hoisted(() => ({
   rpcDataFolderBackupTrees: vi.fn(),
   rpcDataFolderDelete: vi.fn(),
   rpcDataFolderDeleteProbe: vi.fn(),
+  rpcDataFolderGiveUp: vi.fn(),
   rpcDataFolderList: vi.fn(),
   rpcDataFolderReturned: vi.fn(),
   rpcDataFolderSearch: vi.fn(),
@@ -71,6 +72,7 @@ const rpc = vi.hoisted(() => ({
 
 const bridge = vi.hoisted(() => ({
   mountSafRoot: vi.fn(),
+  checkSafRoot: vi.fn<(uri: string) => Promise<void>>(),
   unmountSafRoot: vi.fn(),
   mountTree: vi.fn((uri: string) => `/upriv-saf-tree/${uri.length}`),
   unmountTree: vi.fn(() => true),
@@ -99,10 +101,10 @@ vi.mock("@/platform/native/safDataFolder", () => ({
   safDocumentsInitialUri: () => DOCUMENTS,
   mountSafRoot: (uri: string) => {
     bridge.mountSafRoot(uri);
-    if (state.away.has(uri)) throw new RpcError("data_folder_unreachable", "away");
     if (state.removing) throw new RpcError(DATA_FOLDER_ERROR_CODES.BUSY, "removing");
     state.root = uri;
   },
+  checkSafRoot: bridge.checkSafRoot,
   unmountSafRoot: () => {
     bridge.unmountSafRoot();
     if (state.removing) throw new RpcError(DATA_FOLDER_ERROR_CODES.BUSY, "removing");
@@ -126,6 +128,9 @@ beforeEach(() => {
   state.away = new Set();
   state.removing = false;
   state.list = { groups: phoneGroups(ROW_FIRST), inUse: null, defaultFolder: null, explicit: null };
+  bridge.checkSafRoot.mockImplementation(async (uri) => {
+    if (state.away.has(uri)) throw new RpcError("data_folder_unreachable", "away");
+  });
   rpc.rpcDeviceInfo.mockResolvedValue({ id: HERE, system: "android" });
   rpc.rpcDeviceTrees.mockResolvedValue([ROW]);
   rpc.rpcDataFolderList.mockImplementation(async () => state.list);
@@ -149,7 +154,11 @@ beforeEach(() => {
     onDisk: true,
     deviceRegistry: {},
   });
-  rpc.rpcAppSettingsSave.mockResolvedValue({ wrote: true, unchangedVaults: [], keptFolders: [] });
+  rpc.rpcAppSettingsSave.mockResolvedValue({
+    wrote: true,
+    unchangedVaults: [],
+    unchangedNames: [],
+  });
   rpc.rpcDataFolderStatus.mockResolvedValue({ state: "ok", content: "valid", details: null });
   rpc.rpcDataFolderSearch.mockResolvedValue({ found: null, switch: null, ended: [] });
 });
@@ -299,11 +308,11 @@ describe("the phone's data folder", () => {
     expect(state.root).toBe(DOCUMENTS);
   });
 
-  it("leaves the root empty for a row that is away, so core reports it", async () => {
+  it("asks nothing of a drive at a resolve: core reports the row that is away", async () => {
     state.away.add(ROW);
     rpc.rpcDataFolderResolve.mockResolvedValue({
       status: "choice_failed",
-      choice: { kind: "row", number: 1, name: "SD card" },
+      choice: { kind: "row", number: 1, place: 1, name: "SD card", path: "/mnt/SD-card" },
       reason: "missing",
       ended: [],
       fileNotices: [],
@@ -311,7 +320,8 @@ describe("the phone's data folder", () => {
     });
     const { dataFolder } = await services();
     await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({ status: "choice_failed" });
-    expect(state.root).toBeNull();
+    expect(bridge.checkSafRoot).not.toHaveBeenCalled();
+    expect(state.root).toBe(ROW);
   });
 
   it("passes the active root and the label it read back on rename", async () => {
@@ -437,7 +447,7 @@ describe("the phone's data folder", () => {
     state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST), inUse: "default" };
     state.away.add(ROW);
     const firstAway = {
-      choice: { kind: "row", number: 1, name: "SD card" },
+      choice: { kind: "row", number: 1, place: 1, name: "SD card", path: "/mnt/SD-card" },
       reason: "missing",
     };
     rpc.rpcDataFolderApply.mockImplementationOnce(async () => {
@@ -459,6 +469,46 @@ describe("the phone's data folder", () => {
       }),
     ).resolves.toMatchObject({ switched: false, firstAway });
     expect(state.root).toBe(DOCUMENTS);
+  });
+
+  it("lets go of a data folder given up, once core did", async () => {
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    const given = { choice: { kind: "row", number: 1 }, ended: [] };
+    rpc.rpcDataFolderGiveUp.mockImplementationOnce(async () => {
+      expect(state.root).toBe(ROW);
+      return given;
+    });
+    await expect(dataFolder.giveUp()).resolves.toBe(given);
+    expect(state.root).toBeNull();
+  });
+
+  it("sends no apply to core once it was given up, whatever its drive answers", async () => {
+    for (const late of [undefined, new RpcError("data_folder_unreachable", "away")]) {
+      const { dataFolder } = await services();
+      rpc.rpcDataFolderGiveUp.mockResolvedValueOnce({ choice: null, ended: [] });
+      let answers: () => void = () => {};
+      bridge.checkSafRoot.mockReturnValueOnce(
+        new Promise((done, failed) => (answers = () => (late ? failed(late) : done()))),
+      );
+      const open = (choice: "default" | 1) =>
+        dataFolder.apply({
+          changes: { groups: {} },
+          open: choice,
+          initialSettings: { locale: "en" },
+        });
+      const first = open(1);
+      await vi.waitFor(() => expect(state.root).toBe(ROW));
+      await dataFolder.giveUp();
+
+      // Another one opens before the first drive answers.
+      await open("default");
+      answers();
+      await expect(first).rejects.toMatchObject({ code: DATA_FOLDER_ERROR_CODES.UNAVAILABLE });
+      expect(rpc.rpcDataFolderApply).toHaveBeenCalledTimes(1);
+      expect(state.root).toBe(DOCUMENTS);
+      rpc.rpcDataFolderApply.mockClear();
+    }
   });
 
   it("opens a choice for this run at the data folder root", async () => {
@@ -525,7 +575,13 @@ describe("the phone's data folder", () => {
   });
 
   it("serves the row again once a search finds it answers", async () => {
-    const row = { kind: "row" as const, number: 1, name: "SD card" };
+    const row = {
+      kind: "row" as const,
+      number: 1,
+      place: 1,
+      name: "SD card",
+      path: "/mnt/SD-card",
+    };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
     expect(state.root).toBe(ROW);

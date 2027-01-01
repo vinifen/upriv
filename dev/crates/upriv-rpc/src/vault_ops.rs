@@ -438,8 +438,18 @@ pub fn hurry_shutdown() {
     stop_jobs_for_quit();
     upriv_core::hurry_partials();
     upriv_core::hurry_trace_cleanup();
-    if let Ok(Some(root)) = optional_data_folder() {
+    if let Ok(Some(root)) = data_folder_to_close() {
         upriv_core::hurry_quit(&root);
+    }
+}
+
+/// The data folder whose vaults a quit closes. With none open, opening, or
+/// closing it looks for none: a drive that hangs holds no quit.
+fn data_folder_to_close() -> Result<Option<upriv_core::DataFolder>, RpcResponse> {
+    if upriv_core::vault_activity_blocks_root_switch() {
+        optional_data_folder()
+    } else {
+        Ok(None)
     }
 }
 
@@ -468,7 +478,7 @@ pub fn shutdown_is_now(params: &Value) -> bool {
 pub(super) fn app_shutdown(params: Value) -> RpcResponse {
     let now = shutdown_is_now(&params);
     stop_jobs_for_quit();
-    let response = match optional_data_folder() {
+    let response = match data_folder_to_close() {
         Ok(Some(root)) => {
             let closed = if now {
                 close_all_vaults_now(&root)
@@ -1700,6 +1710,36 @@ pub(super) fn backup_move(params: Value) -> RpcResponse {
         &parsed.job,
     ) {
         Ok(()) => ok(json!(null)),
+        Err(error) => map_core_err(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BackupFollowRenameParams {
+    id: String,
+    previous_id: String,
+    take_others: bool,
+    job: String,
+}
+
+pub(super) fn backup_follow_rename(params: Value) -> RpcResponse {
+    let parsed: BackupFollowRenameParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match upriv_core::follow_vault_rename(
+        &root,
+        parsed.id.trim(),
+        parsed.previous_id.trim(),
+        parsed.take_others,
+        &parsed.job,
+    ) {
+        Ok(followed) => ok(json!(followed)),
         Err(error) => map_core_err(error),
     }
 }

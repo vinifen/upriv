@@ -109,14 +109,9 @@ export const ICON_GLYPHS: Record<IconName, readonly IconShape[]> = {
     p("M7 18a4 4 0 0 1 0-8 5 5 0 0 1 9.9-1.1A4 4 0 1 1 17 18H7z", stroke),
     p("M12 12v6M9 15l3 3 3-3", roundJoin),
   ],
-  star: [
-    p(
-      "M12 2.8l2.85 5.8 6.4.93-4.63 4.52 1.1 6.37L12 17.4l-5.72 3.02 1.1-6.37-4.63-4.52 6.4-.93Z",
-      roundJoin,
-    ),
-  ],
   "arrow-up": [p("M12 5v14M7 10l5-5 5 5", roundJoin)],
   "arrow-down": [p("M12 5v14M7 14l5 5 5-5", roundJoin)],
+  "to-top": [p("M5 4h14M12 20V9M7 14l5-5 5 5", roundJoin)],
   check: [
     p("M5 13l4 4L19 7", {
       strokeWidth: 2,

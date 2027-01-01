@@ -3,12 +3,10 @@
 //! `vault_settings.toml`), the folder each vault gets on this device, and the
 //! `upriv-unlocked` folder Upriv makes inside a row.
 //!
-//! A vault's unlocked folder is `{row}/upriv-unlocked/{vault name}`, or
-//! `{data folder}/upriv-unlocked/{vault name}` for Beside the data folder.
-//! Each `upriv-unlocked` holds a folder ID file, written the first time Upriv
-//! uses it and never rewritten: it proves that a plain-text record's folder
-//! is the same folder on the same drive, and it finds a row's folder again
-//! when its drive has another letter or mount point.
+//! A vault's unlocked folder is `{row}/upriv-unlocked/{vault id}`, or
+//! `{data folder}/upriv-unlocked/{vault id}` for Beside the data folder.
+//! Each `upriv-unlocked` holds its `.upriv-folder.toml`
+//! ([`super::folder_file`]) from the first time Upriv uses it.
 
 use crate::host_fs::HostFsQuery;
 use std::io::ErrorKind;
@@ -17,9 +15,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::chain::ChoiceName;
-use super::folder_id::{ensure_folder_id, IdFile};
-use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
-use super::path_rules::{ListKind, UNLOCKED_CONTAINER};
+use super::folder_file::{self, Kept};
+use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, PlacedRow, Row};
+use super::path_rules::{ListKind, UNLOCKED_FOLDER_NAME};
 use crate::device::ThisDevice;
 use crate::error::{Result, UprivError};
 
@@ -31,7 +29,7 @@ pub enum AppUnlockedChoice {
 }
 
 impl FixedChoice for AppUnlockedChoice {
-    const LIST: ListKind = ListKind::Unlocked;
+    const LIST: ListKind = ListKind::UnlockedFolder;
     const ALL: &'static [Self] = &[Self::BesideDataFolder];
 
     /// Upriv puts no vault's files beside the data folder until the person
@@ -53,7 +51,7 @@ pub enum VaultUnlockedChoice {
 }
 
 impl FixedChoice for VaultUnlockedChoice {
-    const LIST: ListKind = ListKind::Unlocked;
+    const LIST: ListKind = ListKind::UnlockedFolder;
     const ALL: &'static [Self] = &[Self::Inherit];
 
     fn as_str(self) -> &'static str {
@@ -130,7 +128,7 @@ pub fn encrypted_folder_on(app: &AppUnlockedFolders, vault: &VaultUnlockedFolder
 /// A row in use as an unlocked folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnlockedRow {
-    pub row: Row,
+    pub row: PlacedRow,
     /// The lifetime of the row's device group, which a sealed approval is
     /// bound to.
     pub membership: Option<uuid::Uuid>,
@@ -140,24 +138,19 @@ pub struct UnlockedRow {
 }
 
 impl UnlockedRow {
-    pub fn new(row: Row, membership: Option<uuid::Uuid>) -> Self {
+    pub fn new(row: PlacedRow, membership: Option<uuid::Uuid>) -> Self {
         Self {
             row,
             membership,
             found: None,
         }
     }
+}
 
-    /// `upriv-unlocked` in the row's folder, or the row itself when it
-    /// already is one.
-    fn saved_container(&self) -> PathBuf {
-        let base = super::row_folder(&self.row.path);
-        if super::names_folder(&base, UNLOCKED_CONTAINER) {
-            base
-        } else {
-            base.join(UNLOCKED_CONTAINER)
-        }
-    }
+/// `upriv-unlocked` in the row's folder, or the row itself when it already is
+/// one.
+pub(crate) fn upriv_folder_of_row(row: &Row) -> PathBuf {
+    super::upriv_folder_in(&row.path, UNLOCKED_FOLDER_NAME)
 }
 
 /// Where a vault's unlocked folder is on this device.
@@ -190,19 +183,23 @@ impl UnlockedPlace {
     }
 
     /// `upriv-unlocked` in the place's folder, where it is now.
-    pub fn container(&self, data_folder: &Path) -> PathBuf {
+    pub fn upriv_folder(&self, data_folder: &Path) -> PathBuf {
         self.unlocked_row().map_or_else(
-            || data_folder.join(UNLOCKED_CONTAINER),
-            |row| row.found.clone().unwrap_or_else(|| row.saved_container()),
+            || data_folder.join(UNLOCKED_FOLDER_NAME),
+            |UnlockedRow { row, found, .. }| {
+                found
+                    .clone()
+                    .unwrap_or_else(|| upriv_folder_of_row(&row.row))
+            },
         )
     }
 
-    /// This place with its `upriv-unlocked` found at `container`.
-    pub(crate) fn found_at(&self, container: PathBuf) -> Self {
+    /// This place with its `upriv-unlocked` found at `upriv_folder`.
+    pub(crate) fn found_at(&self, upriv_folder: PathBuf) -> Self {
         let mut place = self.clone();
         match &mut place {
             Self::Beside => {}
-            Self::AppRow(row) | Self::VaultRow(row) => row.found = Some(container),
+            Self::AppRow(row) | Self::VaultRow(row) => row.found = Some(upriv_folder),
         }
         place
     }
@@ -212,19 +209,18 @@ impl UnlockedPlace {
         self.unlocked_row()?.found.as_deref()
     }
 
-    /// The folder `container` sits in: it must exist, since a drive that is
+    /// The folder `upriv_folder` sits in: it must exist, since a drive that is
     /// not there is never made.
     pub fn base(&self, data_folder: &Path) -> PathBuf {
-        let container = self.container(data_folder);
-        container
+        let upriv_folder = self.upriv_folder(data_folder);
+        upriv_folder
             .parent()
-            .map_or_else(|| container.clone(), Path::to_path_buf)
+            .map_or_else(|| upriv_folder.clone(), Path::to_path_buf)
     }
 
-    /// `{container}/{vault name}`.
-    pub fn vault_folder(&self, data_folder: &Path, display_name: &str) -> PathBuf {
-        self.container(data_folder)
-            .join(crate::paths::sanitize_display_leaf(display_name))
+    /// `{upriv folder}/{vault id}`.
+    pub fn vault_folder(&self, data_folder: &Path, vault_id: &str) -> PathBuf {
+        self.upriv_folder(data_folder).join(vault_id)
     }
 
     pub fn in_data_folder(&self) -> bool {
@@ -242,11 +238,11 @@ impl UnlockedPlace {
 
     /// The choice as the UI names it.
     pub fn choice_name(&self) -> ChoiceName {
-        self.row().map_or(
+        self.listed().map_or(
             ChoiceName::Fixed {
                 choice: AppUnlockedChoice::BesideDataFolder.as_str(),
             },
-            ChoiceName::of_row,
+            ListedRow::choice_name,
         )
     }
 }
@@ -289,18 +285,25 @@ fn row_here<F: FixedChoice>(
     device: &ThisDevice,
     number: u32,
 ) -> Option<UnlockedRow> {
-    let group = groups.here(device)?;
     Some(UnlockedRow::new(
-        group.row(number)?.clone(),
-        group.membership,
+        groups.placed_here(device, number)?,
+        groups.here(device)?.membership,
     ))
 }
 
 /// The first choice of a vault's own list on this device, for its Info
 /// window: `inherit` follows the app's.
 pub fn vault_choice_name(vault: &VaultUnlockedFolder, device: &ThisDevice) -> ChoiceName {
-    let first = vault.devices.order_here(device)[0];
-    vault.devices.choice_name(device, first)
+    let row = match vault.devices.order_here(device)[0] {
+        Choice::Row(number) => vault.devices.placed_here(device, number),
+        Choice::Fixed(VaultUnlockedChoice::Inherit) => None,
+    };
+    row.as_ref().map_or(
+        ChoiceName::Fixed {
+            choice: VaultUnlockedChoice::Inherit.as_str(),
+        },
+        ChoiceName::of_row,
+    )
 }
 
 /// The folders a fixed choice of the app list names here: a row may not
@@ -308,20 +311,20 @@ pub fn vault_choice_name(vault: &VaultUnlockedFolder, device: &ThisDevice) -> Ch
 pub fn app_fixed_folders(data_folder: &Path) -> Vec<String> {
     [
         data_folder.to_path_buf(),
-        data_folder.join(UNLOCKED_CONTAINER),
+        data_folder.join(UNLOCKED_FOLDER_NAME),
     ]
     .iter()
     .map(|path| crate::host_fs::path_text(path))
     .collect()
 }
 
-/// Make `container` when it is missing, owner-only, with its folder ID file,
-/// and return that ID. The folder that holds it must exist: a drive that is
-/// not there is never made.
-pub fn ensure_container(container: &Path) -> Result<String> {
-    let Some(base) = container.parent() else {
+/// Make `upriv_folder` when it is missing, owner-only, with its folder file,
+/// for a row that kept `kept`. The folder that holds it must exist: a drive
+/// that is not there is never made.
+pub fn ensure_upriv_folder(upriv_folder: &Path, kept: Kept<'_>) -> Result<()> {
+    let Some(base) = upriv_folder.parent() else {
         return Err(UprivError::UnlockedFolderUnavailable(
-            container.to_path_buf(),
+            upriv_folder.to_path_buf(),
         ));
     };
     if !base.host_is_dir() {
@@ -329,17 +332,21 @@ pub fn ensure_container(container: &Path) -> Result<String> {
             std::io::Error::new(ErrorKind::NotFound, "the folder of the row is not there").into(),
         );
     }
-    match crate::host_fs::create_dir_private(container) {
+    match crate::host_fs::create_dir_private(upriv_folder) {
         Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists && container.host_is_dir() => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists && upriv_folder.host_is_dir() => {}
         Err(error) => return Err(error.into()),
     }
-    ensure_folder_id(container, IdFile::Unlocked)
+    match folder_file::ensure(upriv_folder, ListKind::UnlockedFolder, kept) {
+        // It is used with its ID and name unknown.
+        Err(UprivError::FileTooNew { .. }) => Ok(()),
+        made => made.map(|_| ()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::folder_id::folder_id;
+    use super::super::folder_file::folder_id;
     use super::*;
     use crate::folder_list::model::tests::device;
     use crate::folder_list::model::DeviceGroup;
@@ -353,8 +360,10 @@ mod tests {
         }
     }
 
-    fn app_row(number: u32, path: &str) -> UnlockedPlace {
-        UnlockedPlace::AppRow(UnlockedRow::new(row(number, path), None))
+    /// The row `number`, at `place` of its list.
+    fn placed(place: u32, number: u32, path: &str) -> UnlockedRow {
+        let row = row(number, path);
+        UnlockedRow::new(PlacedRow { row, place }, None)
     }
 
     fn group<F: FixedChoice>(
@@ -423,20 +432,20 @@ mod tests {
         assert_eq!(
             chain(&app, &VaultUnlockedFolder::default(), &here),
             [
-                app_row(2, "/mnt/b"),
+                UnlockedPlace::AppRow(placed(1, 2, "/mnt/b")),
                 UnlockedPlace::Beside,
-                app_row(1, "/mnt/a"),
+                UnlockedPlace::AppRow(placed(3, 1, "/mnt/a")),
             ]
         );
-        let own = UnlockedPlace::VaultRow(UnlockedRow::new(row(1, "/mnt/v"), None));
-        for (order, first) in [
-            (vec![Choice::Row(1), INHERIT], own.clone()),
-            (vec![INHERIT, Choice::Row(1)], app_row(2, "/mnt/b")),
+        for (order, first, place) in [
+            (vec![Choice::Row(1), INHERIT], "/mnt/v", 1),
+            (vec![INHERIT, Choice::Row(1)], "/mnt/b", 2),
         ] {
+            let own = UnlockedPlace::VaultRow(placed(place, 1, "/mnt/v"));
             let vault = vault_with(&here, vec![row(1, "/mnt/v")], order);
             let chain = chain(&app, &vault, &here);
             assert_eq!(chain.len(), 4);
-            assert_eq!(chain[0], first);
+            assert_eq!(chain[0].row().unwrap().path, first);
             assert!(chain.contains(&own));
         }
     }
@@ -446,7 +455,7 @@ mod tests {
         let here = device(b"desk");
         let app = app_with(&here, vec![row(1, "/mnt/a")], vec![Choice::Row(1)]);
         let chain = chain(&app, &VaultUnlockedFolder::default(), &here);
-        assert_eq!(chain, [app_row(1, "/mnt/a")]);
+        assert_eq!(chain, [UnlockedPlace::AppRow(placed(1, 1, "/mnt/a"))]);
     }
 
     #[test]
@@ -470,14 +479,15 @@ mod tests {
             UnlockedPlace::Beside.vault_folder(data, "My Notes"),
             PathBuf::from("/data/upriv-unlocked/My Notes")
         );
-        let place = app_row(1, "/mnt/ssd");
+        let app_row = |path| UnlockedPlace::AppRow(placed(1, 1, path));
+        let place = app_row("/mnt/ssd");
         assert_eq!(
             place.vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
         assert_eq!(place.base(data), PathBuf::from("/mnt/ssd"));
         assert_eq!(
-            app_row(1, "/mnt/ssd/upriv-unlocked").vault_folder(data, "Notes"),
+            app_row("/mnt/ssd/upriv-unlocked").vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
         let moved = place.found_at("/mnt/other/upriv-unlocked".into());
@@ -504,26 +514,44 @@ mod tests {
     }
 
     #[test]
-    fn a_container_is_made_once_with_its_id() {
+    fn an_upriv_folder_is_made_once_with_its_id() {
         let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        let id = ensure_container(&container).unwrap();
-        assert_eq!(ensure_container(&container).unwrap(), id);
-        assert_eq!(folder_id(&container, IdFile::Unlocked).unwrap(), Some(id));
+        let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
+        let made = || {
+            ensure_upriv_folder(&upriv_folder, Kept::default()).unwrap();
+            folder_id(&upriv_folder).unwrap()
+        };
+        let id = made();
+        assert!(id.is_some());
+        assert_eq!(made(), id);
 
-        let unplugged = tmp.path().join("gone").join(UNLOCKED_CONTAINER);
-        assert!(ensure_container(&unplugged).is_err());
+        let unplugged = tmp.path().join("gone").join(UNLOCKED_FOLDER_NAME);
+        assert!(ensure_upriv_folder(&unplugged, Kept::default()).is_err());
         assert!(!tmp.path().join("gone").exists());
+    }
+
+    #[test]
+    fn a_folder_whose_file_a_newer_upriv_wrote_is_used_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
+        std::fs::create_dir(&upriv_folder).unwrap();
+        let file = upriv_folder.join(folder_file::FOLDER_FILE_NAME);
+        std::fs::write(&file, "format_version = 2\n").unwrap();
+        ensure_upriv_folder(&upriv_folder, Kept::default()).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"format_version = 2\n");
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_container_upriv_makes_is_its_owner_s_alone() {
+    fn an_upriv_folder_is_its_owner_s_alone() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let container = tmp.path().join(UNLOCKED_CONTAINER);
-        ensure_container(&container).unwrap();
-        let mode = std::fs::metadata(&container).unwrap().permissions().mode();
+        let upriv_folder = tmp.path().join(UNLOCKED_FOLDER_NAME);
+        ensure_upriv_folder(&upriv_folder, Kept::default()).unwrap();
+        let mode = std::fs::metadata(&upriv_folder)
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o700);
     }
 }

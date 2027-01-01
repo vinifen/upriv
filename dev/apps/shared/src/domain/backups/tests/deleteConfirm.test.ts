@@ -10,16 +10,16 @@ describe("backupDeleteConfirmPhrase", () => {
 });
 
 describe("matchesBackupDeleteConfirmation", () => {
-  it("accepts the exact phrase, ignoring outer whitespace", () => {
+  it("accepts the phrase in either case, ignoring outer whitespace", () => {
     expect(matchesBackupDeleteConfirmation("notes_1", "notes", 1)).toBe(true);
     expect(matchesBackupDeleteConfirmation("  notes_3 ", "notes", 3)).toBe(true);
+    expect(matchesBackupDeleteConfirmation("Notes_3", "notes", 3)).toBe(true);
   });
 
-  it("rejects a wrong count, ID, case, or separator", () => {
+  it("rejects a wrong count, ID, or separator", () => {
     expect(matchesBackupDeleteConfirmation("notes_2", "notes", 3)).toBe(false);
     expect(matchesBackupDeleteConfirmation("notes", "notes", 1)).toBe(false);
     expect(matchesBackupDeleteConfirmation("notes 3", "notes", 3)).toBe(false);
-    expect(matchesBackupDeleteConfirmation("Notes_3", "notes", 3)).toBe(false);
     expect(matchesBackupDeleteConfirmation("other_3", "notes", 3)).toBe(false);
     expect(matchesBackupDeleteConfirmation("notes_0", "notes", 0)).toBe(false);
   });

@@ -6,7 +6,7 @@ import type { ToastState } from "@upriv/shared/react";
 import type { DropdownMenuItem } from "@/components/ui";
 import { VaultBackupsModal } from "../VaultBackupsModal";
 
-const DRIVE = "/upriv-saf-tree/k1/upriv-notes-backups";
+const DRIVE = "/upriv-saf-tree/k1/upriv-backups/notes";
 const DATA = "/upriv-saf-root/upriv-backups/notes";
 
 const services = vi.hoisted(() => ({
@@ -79,6 +79,7 @@ function entry(key: string, path: string): VaultBackupEntry {
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    onRecord: true,
     nameRoom: null,
   };
 }
@@ -88,7 +89,7 @@ const ON_DRIVE = entry("f2/rotating/20260102000000-notes.zip", DRIVE);
 
 const LISTING: VaultBackupListing = {
   sections: [
-    { folder: "data", kind: "default_path" as const, path: DATA, device: null, entry: IN_DATA },
+    { folder: "data", kind: "default" as const, path: DATA, device: null, entry: IN_DATA },
     {
       folder: "f2",
       kind: "in_use" as const,
@@ -109,10 +110,10 @@ const LISTING: VaultBackupListing = {
 const DESTINATIONS: BackupDestination[] = [
   {
     path: DRIVE,
-    choice: { kind: "row", number: 1, name: "Memory card" },
+    choice: { kind: "row", number: 1, place: 1, name: "Memory card", path: "/mnt/Memory-card" },
     folder: "content://com.android.externalstorage.documents/tree/1234-5678%3A",
   },
-  { path: DATA, choice: { kind: "fixed", choice: "default_path" }, folder: null },
+  { path: DATA, choice: { kind: "fixed", choice: "default" }, folder: null },
 ];
 
 let tree: ReactTestRenderer;
@@ -186,6 +187,21 @@ async function press(type: string, label: string) {
 }
 
 describe("Backups on Android", () => {
+  it("marks only the backups that are not on record here", async () => {
+    const marks = () =>
+      all("text").filter((line) => line.children === "modal.backup.not_on_record");
+    await show();
+    expect(marks()).toHaveLength(0);
+    act(() => tree.unmount());
+    ON_DRIVE.onRecord = false;
+    try {
+      await show();
+      expect(marks()).toHaveLength(1);
+    } finally {
+      ON_DRIVE.onRecord = true;
+    }
+  });
+
   it("shows Cancel for the waiting backup and Stop when it starts", async () => {
     await show();
     const props = tree.root.props as ComponentProps<typeof VaultBackupsModal>;
@@ -283,7 +299,7 @@ describe("Backups on Android", () => {
     const select = () => all("select")[0];
     expect(select().options).toEqual([
       { value: DRIVE, label: "Memory card" },
-      { value: DATA, label: "folder_list.choice.default_path" },
+      { value: DATA, label: "folder_list.choice.default" },
     ]);
     // Once in its section, once under the select.
     expect(cutOf(DRIVE)).toEqual([
@@ -313,7 +329,7 @@ describe("Backups on Android", () => {
 
   it("disables Move, in a row's menu and for what is selected, with no other folder set up", async () => {
     await show([DESTINATIONS[1]]);
-    // The default path holds the first backup and can take only the second.
+    // The default folder holds the first backup and can take only the second.
     expect(menuEntries((item) => item.disabled)).toEqual([["modal.backup.move"], []]);
     const [inData] = all("checkbox").filter(({ label }) => label === IN_DATA.fileName);
     act(() => {

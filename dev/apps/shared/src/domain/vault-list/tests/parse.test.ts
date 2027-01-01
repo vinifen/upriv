@@ -135,11 +135,17 @@ describe("parseVaultListResult", () => {
     expect(parseVaultListResult({ vaults: [] }).fileNotices).toEqual([]);
   });
 
-  it("keeps the ids taken by backups with no row, and none when the answer names none", () => {
-    expect(parseVaultListResult({ vaults: [], takenIds: ["work", 3, "notes-2"] }).takenIds).toEqual(
-      ["work", "notes-2"],
-    );
-    expect(parseVaultListResult({ vaults: [] }).takenIds).toEqual([]);
+  it("keeps the taken names it knows, and none when the answer holds none", () => {
+    const folder = { id: "work", reason: "backups_folder" };
+    const vault = { id: "notes", reason: "vault", vault: "Notes" };
+    const takenNames = [folder, 3, { id: "trip", reason: "other" }, vault];
+    expect(parseVaultListResult({ vaults: [], takenNames }).takenNames).toEqual([folder, vault]);
+    expect(parseVaultListResult({ vaults: [] }).takenNames).toEqual([]);
+  });
+
+  it("says when some vault is not in the list for its letters", () => {
+    expect(parseVaultListResult({ vaults: [], lettersLost: true }).lettersLost).toBe(true);
+    expect(parseVaultListResult({ vaults: [] }).lettersLost).toBe(false);
   });
 
   it("rejects a missing vaults array", () => {

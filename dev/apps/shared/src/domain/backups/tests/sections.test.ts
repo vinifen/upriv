@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { backupListSections, backupSectionSelection, toggleBackupSection } from "../sections";
+import {
+  backupListSections,
+  backupSectionSelection,
+  backupsNotOnRecord,
+  toggleBackupSection,
+} from "../sections";
 import type { VaultBackupEntry, VaultBackupSection } from "../types";
 
 function entry(key: string, saved = false): VaultBackupEntry {
@@ -16,6 +21,7 @@ function entry(key: string, saved = false): VaultBackupEntry {
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    onRecord: true,
     nameRoom: null,
   };
 }
@@ -30,7 +36,7 @@ function section(
 ): VaultBackupSection {
   return {
     folder,
-    kind: folder === "data" ? "default_path" : "other",
+    kind: folder === "data" ? "default" : "other",
     path: `/x/${folder}`,
     device: null,
     status,
@@ -40,6 +46,25 @@ function section(
     deleting,
   };
 }
+
+describe("backupsNotOnRecord", () => {
+  it("counts what this device's folders outside the data folder hold", () => {
+    const others = (key: string) => ({ ...entry(key), onRecord: false });
+    const desk = { device: { id: "desk", system: "linux" } } as const;
+    const listing = {
+      sections: [
+        section("data", [others("data/rotating/a.zip")]),
+        { ...section("f1", [entry("f1/rotating/a.zip"), others("f1/rotating/b.zip")]), ...desk },
+        { ...section("f2", [entry("f2/rotating/a.zip")]), ...desk },
+        {
+          ...section("f3", [others("f3/rotating/a.zip")]),
+          device: { id: "laptop", system: "windows" } as const,
+        },
+      ],
+    };
+    expect(backupsNotOnRecord(listing, "desk")).toEqual([{ folder: "/x/f1", count: 1 }]);
+  });
+});
 
 describe("backupListSections", () => {
   it("lists Saves before the rotating backups in each folder, in core's order", () => {

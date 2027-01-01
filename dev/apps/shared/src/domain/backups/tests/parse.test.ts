@@ -7,6 +7,7 @@ import {
   parseBackupListing,
   parseBackupExported,
   parseBackupWritten,
+  parseBackupsFollowed,
 } from "../parse";
 
 const DESK = "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d";
@@ -20,12 +21,22 @@ const WIRE_ENTRY = {
   createdAt: "2026-05-28T12:00:00.000Z",
   sizeBytes: 10,
   saved: true,
-  path: "/mnt/usb/upriv-notes-backups/saves/Trip.zip",
+  path: "/mnt/usb/upriv-backups/notes/saves/Trip.zip",
   weakerUnlock: true,
   strongerUnlock: false,
   differentPassword: true,
+  onRecord: true,
   nameRoom: { units: 202, bytes: 230 },
 };
+
+describe("parseBackupsFollowed", () => {
+  it("names the folders that still wait for the new name", () => {
+    expect(parseBackupsFollowed({ waiting: ["/mnt/usb/upriv-backups/notes", 3] })).toEqual([
+      "/mnt/usb/upriv-backups/notes",
+    ]);
+    expect(() => parseBackupsFollowed({})).toThrow(RpcError);
+  });
+});
 
 describe("parseBackupListing", () => {
   it("keeps each folder with its state and its zips", () => {
@@ -34,14 +45,14 @@ describe("parseBackupListing", () => {
         {
           folder: "f1",
           kind: "in_use",
-          path: "/mnt/usb/upriv-notes-backups",
+          path: "/mnt/usb/upriv-backups/notes",
           device: { id: DESK, system: "linux" },
           status: "ok",
           entries: [WIRE_ENTRY],
         },
         {
           folder: "data",
-          kind: "default_path",
+          kind: "default",
           path: "/d",
           device: null,
           status: "ok",
@@ -54,7 +65,7 @@ describe("parseBackupListing", () => {
     expect(listing.sections[0]).toEqual({
       folder: "f1",
       kind: "in_use",
-      path: "/mnt/usb/upriv-notes-backups",
+      path: "/mnt/usb/upriv-backups/notes",
       device: { id: DESK, system: "linux" },
       status: "ok",
       entries: [WIRE_ENTRY],
@@ -82,7 +93,7 @@ describe("parseBackupListing", () => {
       sections: [
         {
           folder: "data",
-          kind: "default_path",
+          kind: "default",
           status: "ok",
           entries: [],
           deleting: [row, { ...row, key: "data/rotating/x.zip", mode: "shred" }],
@@ -125,15 +136,15 @@ describe("parseBackupListing", () => {
 
 describe("parseBackupDestinations", () => {
   const ROW = {
-    path: "/mnt/usb/upriv-notes-backups",
-    choice: { kind: "row", number: 2, name: "USB" },
+    path: "/mnt/usb/upriv-backups/notes",
+    choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
     folder: "/mnt/usb",
   };
 
   it("keeps each folder with the choice that names it", () => {
     const fixed = {
       path: "/home/ana/Upriv/upriv-backups/notes",
-      choice: { kind: "fixed", choice: "default_path" },
+      choice: { kind: "fixed", choice: "default" },
     };
     expect(parseBackupDestinations([ROW, { ...fixed, folder: null }])).toEqual([
       ROW,
@@ -171,14 +182,17 @@ describe("parseBackupWritten", () => {
     const saved = parseBackupWritten({
       backup: WIRE_ENTRY,
       switched: {
-        list: "backup",
+        list: "backup_folder",
         vault: "notes",
-        to: { kind: "fixed", choice: "default_path" },
-        skipped: { choice: { kind: "row", number: 1, name: "USB" }, reason: "missing" },
+        to: { kind: "fixed", choice: "default" },
+        skipped: {
+          choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+          reason: "missing",
+        },
       },
     });
     expect(saved.backup.key).toBe(WIRE_ENTRY.key);
-    expect(saved.switched?.to).toEqual({ kind: "fixed", choice: "default_path" });
+    expect(saved.switched?.to).toEqual({ kind: "fixed", choice: "default" });
     expect(saved.switched?.skipped?.reason).toBe("missing");
     expect(saved.outsideBackups).toBe(false);
   });

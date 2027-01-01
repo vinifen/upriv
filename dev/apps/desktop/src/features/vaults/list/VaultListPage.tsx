@@ -27,23 +27,12 @@ import { ResetWorkspaceModal } from "./modals/ResetWorkspaceModal";
 import { VaultDeleteModal } from "./modals/VaultDeleteModal";
 import { VaultList } from "./row/VaultList";
 import { VaultListDataFolderNotice } from "./VaultListDataFolderNotice";
-import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
+import { VaultListNotices } from "./VaultListNotices";
 import { useVaultListScreen } from "./hooks/useVaultListScreen";
 
 export function VaultListPage() {
   const screen = useVaultListScreen();
   const { t } = useTranslation();
-
-  if (!screen.isReady) {
-    return (
-      <div
-        className="flex min-h-screen items-center justify-center bg-background font-mono text-sm text-on-surface-variant"
-        aria-busy="true"
-      >
-        {t("vault.list.loading")}
-      </div>
-    );
-  }
 
   const {
     header,
@@ -89,7 +78,10 @@ export function VaultListPage() {
           onNewVault={list.onNewVault}
         />
         <VaultListDataFolderNotice />
-        <VaultListTooNewNotices groupsUnavailable={list.groupsUnavailable} />
+        <VaultListNotices
+          groupsUnavailable={list.groupsUnavailable}
+          lettersLost={list.lettersLost}
+        />
         <VaultList
           rows={list.displayRows}
           pipelineListStatus={list.pipelineListStatus}
@@ -121,6 +113,7 @@ export function VaultListPage() {
           onCloseNow={list.onCloseNow}
           onStopWork={list.onStopWork}
           onDeleteWork={list.onDeleteWork}
+          onStopBackupsFollow={list.onStopBackupsFollow}
           onPlainRecordRetry={list.onPlainRecordRetry}
           onPlainRecordForget={list.onPlainRecordForget}
         />
@@ -210,6 +203,7 @@ export function VaultListPage() {
         onClose={settings.onClose}
         pipelineListStatus={list.pipelineListStatus}
         onVaultSettingsSaved={settings.onVaultSettingsSaved}
+        onRenamed={settings.onRenamed}
         onPersistBusyChange={settings.onPersistBusyChange}
         onNotice={settings.onNotice}
         passwordJob={settings.passwordJob}
@@ -226,7 +220,7 @@ export function VaultListPage() {
         onChangeStorage={settings.onChangeStorage}
         onStopStorageChange={settings.onStopStorageChange}
         groups={settings.groups}
-        otherDisplayNames={settings.otherDisplayNames}
+        takenNames={settings.takenNames}
         onCommitGroupAssignment={settings.onCommitGroupAssignment}
       />
       <VaultGroupSettingsModal
@@ -299,9 +293,8 @@ export function VaultListPage() {
       />
       <CreateVaultModal
         open={createVault.open}
-        existingVaultIds={createVault.existingVaultIds}
+        takenNames={createVault.takenNames}
         existingOrders={createVault.existingOrders}
-        existingDisplayNames={createVault.existingDisplayNames}
         groups={createVault.groups}
         groupsUnavailable={createVault.groupsUnavailable}
         initialDraft={createVault.initialDraft}

@@ -105,7 +105,7 @@ struct Scan {
 fn members(root: &DataFolder, settings: &AppSettings) -> Option<Scan> {
     let mut found = Members::new();
     collect(&mut found, &settings.unlocked_folders.devices)?;
-    collect(&mut found, &settings.backups.devices)?;
+    collect(&mut found, &settings.backup_folders.devices)?;
     let mut complete = true;
     match device_vaults(root) {
         Ok(vaults) => {
@@ -212,8 +212,8 @@ pub(crate) fn reconcile_devices(root: &DataFolder) -> bool {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Feature {
-    Backups,
-    Unlocked,
+    BackupFolders,
+    UnlockedFolders,
 }
 
 #[derive(Deserialize)]
@@ -259,14 +259,14 @@ pub fn rename_device(root: &DataFolder, edit: DeviceEdit) -> Result<DeviceRegist
             return Ok(settings.devices);
         }
         match edit.feature.ok_or_else(refused)? {
-            Feature::Backups => {
+            Feature::BackupFolders => {
                 settings
-                    .backups
+                    .backup_folders
                     .devices
                     .0
                     .insert(edit.id.clone(), DeviceGroup::for_device(here));
             }
-            Feature::Unlocked => {
+            Feature::UnlockedFolders => {
                 if !crate::session::open_session_ids_under(&root.vaults_dir()).is_empty() {
                     return Err(UprivError::VaultBusy);
                 }
@@ -303,7 +303,7 @@ mod tests {
         let id = this_device().id.clone().unwrap();
         let mut settings = super::super::load_save::read_app_settings_at(root.root()).unwrap();
         settings
-            .backups
+            .backup_folders
             .devices
             .0
             .insert(id.clone(), DeviceGroup::for_device(this_device()));
@@ -316,7 +316,7 @@ mod tests {
         reconcile_devices(&root);
         let mut settings = registry_settings(&root).unwrap();
         assert_eq!(settings.devices[&id], original);
-        settings.backups.devices.0.clear();
+        settings.backup_folders.devices.0.clear();
         write_app_settings_toml(root.root(), &settings).unwrap();
         let unavailable = root.vaults_dir().join("incomplete");
         std::fs::create_dir_all(&unavailable).unwrap();
@@ -327,7 +327,7 @@ mod tests {
         let mut settings = registry_settings(&root).unwrap();
         assert!(settings.devices.is_empty());
         settings
-            .backups
+            .backup_folders
             .devices
             .0
             .insert(id.clone(), DeviceGroup::for_device(this_device()));
@@ -454,7 +454,11 @@ mod tests {
         let mut settings = super::super::load_save::read_app_settings_at(root.root()).unwrap();
         let mut laptop = DeviceGroup::for_device(here);
         laptop.system = DeviceSystem::Windows;
-        settings.backups.devices.0.insert(other.clone(), laptop);
+        settings
+            .backup_folders
+            .devices
+            .0
+            .insert(other.clone(), laptop);
         write_app_settings_toml(root.root(), &settings).unwrap();
         assert!(reconcile_devices(&root));
         std::fs::create_dir_all(root.vaults_dir().join("incomplete")).unwrap();
@@ -474,9 +478,9 @@ mod tests {
         let expected = registry_settings(&root).unwrap().devices[&other].clone();
         let renamed = rename_device(&root, edit(&other, Some(expected), None)).unwrap();
         assert_eq!(renamed[&other].name.as_deref(), Some("Desk"));
-        assert!(rename_device(&root, edit(&id, None, Some(Feature::Backups))).is_err());
+        assert!(rename_device(&root, edit(&id, None, Some(Feature::BackupFolders))).is_err());
         let mut settings = registry_settings(&root).unwrap();
-        settings.backups.devices.0.clear();
+        settings.backup_folders.devices.0.clear();
         settings
             .unlocked_folders
             .devices

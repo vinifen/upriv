@@ -40,6 +40,14 @@ export function settledOrder<F extends string>(
   return [...settled, ...missing];
 }
 
+/** The same choices in the same places. */
+export function sameOrder<F extends string>(
+  a: readonly Choice<F>[],
+  b: readonly Choice<F>[],
+): boolean {
+  return a.length === b.length && a.every((choice, index) => choice === b[index]);
+}
+
 /** `group` with every choice in its place, and its rows in the order's own order. */
 export function settleGroup<F extends string>(
   group: DeviceGroup<F>,

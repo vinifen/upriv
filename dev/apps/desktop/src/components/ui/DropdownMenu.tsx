@@ -87,7 +87,7 @@ export function DropdownMenu({
     : trigger;
 
   return (
-    <div ref={triggerRef} className="relative">
+    <div ref={triggerRef} className="relative flex">
       {enhancedTrigger}
       <AnchoredPopover
         open={open}

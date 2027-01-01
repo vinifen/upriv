@@ -48,6 +48,8 @@ import { nativePickedTrees } from "./pickedTrees";
 import { nativeVaultSecurityService } from "./vaultSecurityService";
 import {
   dataFolderAfter,
+  giveUpDataFolder,
+  isOvertaken,
   mountDataFolder,
   mountDefaultDataFolder,
   mountDefaultForSearch,
@@ -190,18 +192,21 @@ function createNativeDataFolderService(): DataFolderService {
       if (target?.kind === "default") await mountDefaultDataFolder();
       else if (target) {
         try {
-          mountRowDataFolder(target.tree);
-        } catch {
+          await mountRowDataFolder(target.tree);
+        } catch (error) {
+          if (isOvertaken(error)) throw error;
           // Core finds this row away, and keeps the data folder in use when
           // the apply only put the row first.
           restoreDataFolder(previous);
         }
       } else unmountDataFolder();
+      const served = mountedDataFolder();
       let applied: Awaited<ReturnType<typeof rpcDataFolderApply>>;
       try {
         applied = await rpcDataFolderApply(request);
       } catch (error) {
-        restoreDataFolder(previous);
+        // Given up meanwhile, the root is empty and stays so.
+        if (mountedDataFolder() === served) restoreDataFolder(previous);
         throw error;
       }
       // Core uses the new folder from here on: nothing below puts the old one back.
@@ -219,6 +224,8 @@ function createNativeDataFolderService(): DataFolderService {
 
     // Each row is looked at through its own tree, which the resolve mounted.
     returned: () => rpcDataFolderReturned(),
+
+    giveUp: giveUpDataFolder,
 
     deleteProbe(row, rowPath) {
       return withDataFolderChoice(row, rowPath, () => rpcDataFolderDeleteProbe(row));

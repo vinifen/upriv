@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { VaultGroup, VaultListItem } from "@upriv/shared";
+import type { VaultGroup, VaultList } from "@upriv/shared";
 import { useVaultGroupService, useVaultService } from "@/platform/services";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useRefreshState } from "./useRefreshState";
@@ -8,7 +8,7 @@ interface UseAppRefreshOptions {
   /** Sync open vaults' unlocked folders and refresh mounted file managers before listing. */
   syncOpenVaults?: () => Promise<void>;
   /** Apply a fresh vault list snapshot into list UI state. */
-  applyVaultList: (rows: VaultListItem[], fetchStartedAt: number) => void;
+  applyVaultList: (list: VaultList, fetchStartedAt: number) => void;
   /** Apply the groups read by the same refresh. */
   applyGroups: (groups: VaultGroup[]) => void;
   /** The groups did not load; the vault list still applies. */
@@ -57,10 +57,10 @@ export function useAppRefresh({
         (listed) => ({ listed }),
         (error: unknown) => ({ error }),
       );
-      const [, rows] = await Promise.all([reloadSettings(), vaultService.listVaults()]);
+      const [, list] = await Promise.all([reloadSettings(), vaultService.listVaults()]);
       const groupsRead = await groups;
       if (epochRef.current !== epochAtStart) return;
-      applyVaultList(rows, fetchStartedAt);
+      applyVaultList(list, fetchStartedAt);
       if ("listed" in groupsRead) applyGroups(groupsRead.listed);
       else onGroupsError(groupsRead.error);
     } catch (error) {

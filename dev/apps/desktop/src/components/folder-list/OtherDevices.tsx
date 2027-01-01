@@ -13,17 +13,19 @@ import {
   otherGroups,
   phoneFolderAddress,
   phoneFolderInput,
+  putFirst,
   removeDeviceLine,
   removeGroup,
   removeOptional,
   removeRow,
+  renameRow,
   restoreGroup,
   restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
+  setRowPath,
   unlistedChoice,
-  updateRow,
   type Choice,
   type DeviceGroup,
   type DeviceGroups,
@@ -31,6 +33,7 @@ import {
   type FolderListPolicy,
   type FolderRow,
   type HereDevice,
+  rowProblemText,
 } from "@upriv/shared";
 import { useDeviceEditor, useDeviceRegistry } from "@upriv/shared/react";
 import { useCopyPath } from "@/components/CopyPathButton";
@@ -44,9 +47,8 @@ import {
 } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { DeviceNameInput } from "./DeviceName";
-import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
-import { problemKey } from "./FolderList";
-import { ListBadge, PlaceMark, RowMenu, RowText } from "./parts";
+import { FolderGrip, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
+import { ListBadge, PlaceMark, RowMenu, RowText, UseAlwaysButton } from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 
 /**
@@ -114,6 +116,10 @@ export function OtherDevices<F extends string>({
     </section>
   );
 }
+
+/** A choice's card inside another device's. */
+const DEVICE_CARD_CLASS =
+  "scroll-my-2 rounded-lg bg-surface-container-high px-2.5 py-2 transition-colors motion-reduce:transition-none";
 
 /** A device Remove device marked: Save drops this list's setting for it, Undo keeps it. */
 function RemovedDevice<F extends string>({
@@ -208,6 +214,10 @@ function OtherDevice<F extends string>({
 
   const drag = useRowDrag();
   const count = group.order.length;
+  const lead = (choice: Choice<F>) => {
+    drag.follow(1);
+    onChange(putFirst(groups, device, choice, policy));
+  };
   const editItem = (choice: Choice<F>): DropdownMenuItem => ({
     id: "edit",
     label: t("folder_list.action.edit"),
@@ -307,14 +317,12 @@ function OtherDevice<F extends string>({
             </p>
           ) : null}
           <ol className="space-y-1.5">
-            {visible.map(({ choice, row, removed }) => {
-              const place = removed ? null : group.order.indexOf(choice) + 1;
+            {visible.map(({ choice, row, removed, place }) => {
               const position = drag.position(place, count, (by) =>
                 onChange(moveChoice(groups, device, choice, by, policy)),
               );
               const badge =
                 markUnsaved &&
-                place !== null &&
                 (saved[id]?.order[place - 1] !== choice || (row && rowUnsaved(saved[id], row))) ? (
                   <ListBadge kind="unsaved" />
                 ) : null;
@@ -324,20 +332,23 @@ function OtherDevice<F extends string>({
                 return (
                   <li
                     ref={drag.row(place)}
-                    style={
-                      drag.target === place ? { outline: "2px solid var(--accent)" } : undefined
-                    }
+                    style={rowDragStyle(drag, place)}
                     {...rowMenuEvents}
                     key={choice}
-                    className="scroll-my-2 rounded-lg bg-surface-container-high px-2.5 py-2"
+                    className={DEVICE_CARD_CLASS}
                   >
                     <div className="flex items-center gap-2">
                       <FolderGrip drag={drag} position={position} />
                       <PlaceMark place={place} />
                       <RowText title={title} badges={badge} />
+                      <UseAlwaysButton
+                        name={title}
+                        position={position}
+                        onUse={() => lead(choice)}
+                      />
                       {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                     </div>
-                    <Collapse open={editing === choice && count > 1}>
+                    <Collapse open={editing === choice && count > 1} reveal>
                       <PositionEditor position={position} />
                     </Collapse>
                   </li>
@@ -350,9 +361,9 @@ function OtherDevice<F extends string>({
                     className="flex items-center gap-2 rounded-lg border border-dashed border-outline-variant px-2.5 py-2"
                   >
                     <GripRoom count={count} />
-                    <PlaceMark place={place} />
+                    <PlaceMark place={null} />
                     <RowText
-                      title={rowLabel(row, t)}
+                      title={rowLabel(row.name, place, t)}
                       strikethrough
                       badges={<ListBadge kind="removing" />}
                       folder={folderShownName(row.path) || t("folder_list.row.no_path")}
@@ -369,14 +380,15 @@ function OtherDevice<F extends string>({
                 );
               const problem = problems.get(row.number) ?? null;
               const marker = accountMarker(group.system, row.path);
+              const title = rowLabel(row.name, place, t);
               return (
                 <li
                   ref={drag.row(place)}
-                  style={drag.target === place ? { outline: "2px solid var(--accent)" } : undefined}
+                  style={rowDragStyle(drag, place)}
                   key={row.number}
                   {...rowMenuEvents}
                   className={[
-                    "scroll-my-2 rounded-lg bg-surface-container-high px-2.5 py-2",
+                    DEVICE_CARD_CLASS,
                     problem ? "ring-2 ring-inset ring-[var(--vault-status-recovery)]" : "",
                   ].join(" ")}
                 >
@@ -384,7 +396,7 @@ function OtherDevice<F extends string>({
                     <FolderGrip drag={drag} position={position} />
                     <PlaceMark place={place} />
                     <RowText
-                      title={rowLabel(row, t)}
+                      title={title}
                       badges={badge}
                       folder={folderShownName(row.path) || t("folder_list.row.no_path")}
                       fullFolder={row.path.trim()}
@@ -398,28 +410,33 @@ function OtherDevice<F extends string>({
                       ) : null}
                       {problem ? (
                         <span className="mt-1 block text-xs text-on-error-container" role="alert">
-                          {t(problemKey(problem))}
+                          {rowProblemText(problem, policy.kind, t)}
                         </span>
                       ) : null}
                     </RowText>
-                    <RowMenu name={rowLabel(row, t)} items={rowItems(row)} />
+                    <UseAlwaysButton name={title} position={position} onUse={() => lead(choice)} />
+                    <RowMenu name={title} items={rowItems(row)} />
                   </div>
-                  <Collapse open={editing === row.number}>
+                  <Collapse open={editing === row.number} reveal>
                     <RowEditor
                       position={position}
                       name={row.name}
+                      // The folder holds the name, and only a device that reaches it can change it.
+                      nameHeld={
+                        row.id ? t("folder_list.name.other_device", { device: name }) : null
+                      }
                       path={phone ? phoneFolderInput(row.path) : row.path}
                       storedAs={phone ? row.path : undefined}
                       onName={(rowName) =>
-                        onChange(updateRow(groups, id, row.number, { name: rowName }, policy))
+                        onChange(renameRow(groups, saved, id, row.number, rowName, policy))
                       }
                       onPath={(path) =>
                         onChange(
-                          updateRow(
+                          setRowPath(
                             groups,
                             id,
                             row.number,
-                            { path: phone ? phoneFolderAddress(path) : path },
+                            phone ? phoneFolderAddress(path) : path,
                             policy,
                           ),
                         )

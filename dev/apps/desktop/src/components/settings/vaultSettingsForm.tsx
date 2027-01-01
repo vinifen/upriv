@@ -19,6 +19,7 @@ import {
   dataFolderBackupsFolder,
   encryptedFolderOn,
   encryptedFolderUnchosen,
+  fixedBackupFolders,
   folderStatusLine,
   inheritedUse,
   isPhoneSystem,
@@ -26,6 +27,7 @@ import {
   type AppUnlockedFolders,
   type CompressionPreset,
   type DeviceGroups,
+  type ErrorMessage,
   type FolderRow,
   type HereDevice,
   type InheritedUse,
@@ -38,11 +40,12 @@ import {
   groupAssignmentClearOption,
   requireVaultEditLockedI18nKey,
   liveDisplayNameError,
-  displayNameErrorI18nKey,
+  displayNameErrorMessage,
 } from "@upriv/shared";
 import {
   useDataFolderPath,
   useFolderListUse,
+  type OtherBackups,
   type UseFolderListUseOptions,
 } from "@upriv/shared/react";
 import { FolderList, StatusLine, type FixedChoiceOption } from "@/components/folder-list";
@@ -117,6 +120,18 @@ export function SettingsFormGrid({ children }: SettingsFormGridProps) {
   return <div className="space-y-3 sm:space-y-4">{children}</div>;
 }
 
+/** What is wrong with a field, as its message says it. */
+export function FieldProblem({ problem }: { problem: ErrorMessage | null }) {
+  const { t } = useTranslation();
+  if (!problem) return null;
+  return (
+    <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
+      {t(problem.key, problem.params)}
+    </p>
+  );
+}
+
+/** What the name of a group breaks while it is typed. */
 export function DisplayNameFieldError({
   name,
   allowEmpty = false,
@@ -124,17 +139,8 @@ export function DisplayNameFieldError({
   name: string;
   allowEmpty?: boolean;
 }) {
-  const { t } = useTranslation();
   const code = liveDisplayNameError(name, { allowEmpty });
-  if (!code) return null;
-  return (
-    <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
-      {t(
-        displayNameErrorI18nKey(code),
-        code === "too_long" ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) } : undefined,
-      )}
-    </p>
-  );
+  return <FieldProblem problem={code && displayNameErrorMessage(code)} />;
 }
 
 type VaultListSettings = Pick<VaultSettings["vault"], "order" | "hidden">;
@@ -216,8 +222,10 @@ interface VaultSettingsVaultSectionProps {
   hiddenLocked?: boolean;
   /** `vault.display_name` requires closed or recovery. */
   displayNameLocked?: boolean;
-  /** The typed name slugs to another vault. */
-  displayNameTaken?: boolean;
+  /** What stops the vault from taking the typed name. */
+  displayNameProblem?: ErrorMessage | null;
+  /** The backups that a new name leaves behind unless the person takes them. */
+  otherBackups: OtherBackups;
   /** Work beside the vault's status that locks fields (`vaultEditHold`). */
   editHold?: VaultEditHold;
   fileManager: VaultSettings["file_manager"];
@@ -229,7 +237,8 @@ export function VaultSettingsVaultSection({
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
-  displayNameTaken = false,
+  displayNameProblem = null,
+  otherBackups,
   editHold,
   fileManager,
   onFileManagerChange,
@@ -257,21 +266,33 @@ export function VaultSettingsVaultSection({
           disabled={displayNameLocked}
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={
-            !displayNameLocked && (displayNameTaken || liveDisplayNameError(settings.display_name))
-              ? true
-              : undefined
-          }
+          aria-invalid={!displayNameLocked && displayNameProblem ? true : undefined}
           onChange={(e) => onChange({ display_name: e.target.value })}
           className={settingsControlClass}
         />
-        {displayNameLocked ? null : <DisplayNameFieldError name={settings.display_name} />}
-        {displayNameLocked || !displayNameTaken ? null : (
-          <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
-            {t("vault.create.error.duplicate")}
-          </p>
-        )}
+        {displayNameLocked ? null : <FieldProblem problem={displayNameProblem} />}
       </SettingsField>
+      {otherBackups.folders.length > 0 ? (
+        <div className="space-y-1.5">
+          {otherBackups.folders.map(({ folder, count }) => (
+            <p
+              key={folder}
+              className="text-xs leading-relaxed text-on-surface-variant [overflow-wrap:anywhere]"
+            >
+              {count === 1
+                ? t("modal.vault_settings.field.vault.others_one", { folder })
+                : t("modal.vault_settings.field.vault.others", { folder, count })}
+            </p>
+          ))}
+          <SwitchRow
+            id={`${displayNameId}-others`}
+            checked={otherBackups.taken}
+            onChange={otherBackups.setTaken}
+            label={t("modal.vault_settings.field.vault.take_others")}
+            hint={t("modal.vault_settings.field.vault.take_others_help")}
+          />
+        </div>
+      ) : null}
       {settings.id ? (
         <SettingsField
           label={t("modal.vault_settings.field.vault.id")}
@@ -389,7 +410,7 @@ export function VaultSettingsStorageSection({
 /**
  * An unlocked folder or backup list as this device sees it now
  * (`useFolderListUse`), with what its `FolderList` shows of it: each row's
- * status line, and the rows whose Upriv folder is gone.
+ * status line.
  */
 export function useListOnScreen<F extends string, A extends string = never>(
   options: Omit<UseFolderListUseOptions<F, A>, "service">,
@@ -406,7 +427,6 @@ export function useListOnScreen<F extends string, A extends string = never>(
         <StatusLine line={folderStatusLine(status, options.list, t)} />
       );
     },
-    folderGone: (path: string) => use.statusOf(path)?.state === "upriv_folder_gone",
   };
 }
 
@@ -437,14 +457,16 @@ export function usePickFolder() {
 /**
  * The folders the fixed choices stand for on this device: Beside the data
  * folder, and where the Data folder choice keeps `vaultId`'s backups (every
- * vault's, for `null`). `null` until the data folder in use answers.
+ * vault's, for `null`), with the folders no backup row may repeat. `null`
+ * until the data folder in use answers.
  */
 function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
   const dataFolderPath = useDataFolderPath(useDataFolderService(), useTranslation().locale);
-  if (!here || !dataFolderPath) return { beside: null, dataFolderBackups: null };
+  if (!here || !dataFolderPath) return { beside: null, dataFolderBackups: null, noBackupRow: [] };
   return {
     beside: besideFolder(here.system, dataFolderPath),
     dataFolderBackups: dataFolderBackupsFolder(here.system, dataFolderPath, vaultId),
+    noBackupRow: fixedBackupFolders(here.system, dataFolderPath),
   };
 }
 
@@ -491,7 +513,7 @@ export function VaultSettingsUnlockedFolderSection({
   const switchGroup = useId();
   const folderWanted = !plaintext && encryptedFolderOn(appUnlocked, settings);
   const list = useListOnScreen({
-    list: "unlocked",
+    list: "unlocked_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: VAULT_UNLOCKED_LIST,
@@ -511,7 +533,7 @@ export function VaultSettingsUnlockedFolderSection({
     list.openIn(row.path).length > 0;
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appUnlocked.devices, policy: APP_UNLOCKED_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_UNLOCKED_LIST, used: list.appUsed },
     hereId,
     () => folders.beside,
     t,
@@ -587,13 +609,11 @@ export function VaultSettingsUnlockedFolderSection({
           missing={unchosen ? t("modal.vault_settings.field.unlocked_folder.unchosen") : null}
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
+          rowState={list.rowState}
+          nameOf={list.nameOf}
+          onCheckAgain={list.checkAgain}
           // A vault whose folder is off uses none of them.
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          session={list.session}
           used={plaintext || folderWanted ? list.used : null}
           leads={plaintext || folderWanted ? list.leads : null}
           usedBadge="next_unlock"
@@ -760,7 +780,7 @@ export function VaultSettingsBackupSection({
   const enabledId = useId();
   const keepCurrentId = useId();
   const list = useListOnScreen({
-    list: "backup",
+    list: "backup_folder",
     groups: settings.devices,
     saved,
     policy: VAULT_BACKUP_LIST,
@@ -771,7 +791,7 @@ export function VaultSettingsBackupSection({
   const pickFolder = usePickFolder();
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appBackups.devices, policy: APP_BACKUP_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_BACKUP_LIST, used: list.appUsed },
     here?.id ?? null,
     () => folders.dataFolderBackups,
     t,
@@ -882,19 +902,18 @@ export function VaultSettingsBackupSection({
           fixed={[
             inheritOption(t("folder_list.choice.inherit"), inherited),
             {
-              choice: "default_path",
-              title: t("folder_list.choice.default_path"),
+              choice: "default",
+              title: t("folder_list.choice.default"),
               description: t("modal.vault_settings.field.backup.folder_data_desc"),
               folder: folders.dataFolderBackups,
             },
           ]}
+          fixedFolders={folders.noBackupRow}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          rowState={list.rowState}
+          nameOf={list.nameOf}
+          onCheckAgain={list.checkAgain}
+          session={list.session}
           used={list.used}
           leads={list.leads}
           markUnsaved={vaultId !== null}

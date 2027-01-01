@@ -1,4 +1,4 @@
-//! What the folder of a vault's backups holds, at the default path and in
+//! What the folder of a vault's backups holds, in the default folder and in
 //! every row: two folders, side by side.
 //!
 //! - `rotating/` takes the zip of each close, and rotation deletes the oldest
@@ -11,7 +11,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::host_fs::{entry_kind, EntryKind};
-use crate::paths::ROTATING_README;
+use crate::paths::listing::folders_in;
+use crate::paths::{vault_id_is_valid, README_NAME, ROTATING_README};
 
 const ROTATING_DIR: &str = "rotating";
 const SAVES_DIR: &str = "saves";
@@ -69,23 +70,57 @@ pub(crate) fn remove_empty_zips_dirs(backups: &Path) {
     }
 }
 
-/// Remove each vault's backup folder in `container`, a folder that keeps one
+/// Remove each vault's backup folder in `upriv_folder`, a folder that keeps one
 /// per vault, once its `rotating/` and `saves/` are gone and nothing else is
 /// in it.
-pub(crate) fn remove_empty_backup_folders(container: &Path) {
-    if !is_folder(container) {
+pub(crate) fn remove_empty_backup_folders(upriv_folder: &Path) {
+    if !is_folder(upriv_folder) {
         return;
     }
-    let Ok(entries) = crate::host_fs::read_dir(container) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_str().is_some_and(crate::paths::slug_id_is_valid) && is_folder(&entry.path()) {
-            remove_empty_zips_dirs(&entry.path());
-            let _ = crate::host_fs::remove_dir(entry.path());
+    for backups in folders_in(upriv_folder).unwrap_or_default() {
+        let name = backups.file_name().and_then(|name| name.to_str());
+        if name.is_some_and(vault_id_is_valid) {
+            remove_empty_backup_folder(&backups);
         }
     }
+}
+
+/// Remove `backups`, the backup folder of one vault, once its `rotating/` and
+/// `saves/` are gone and nothing else is in it.
+pub(crate) fn remove_empty_backup_folder(backups: &Path) {
+    remove_empty_zips_dirs(backups);
+    let _ = crate::host_fs::remove_dir(backups);
+}
+
+/// Whether [`remove_empty_backup_folder`] would remove `backups`: a folder
+/// with nothing in it but an empty `rotating/`, with the README Upriv wrote or
+/// without it, and an empty `saves/`. One that cannot be read is no such
+/// folder.
+pub(crate) fn holds_nothing_of_the_persons(backups: &Path) -> bool {
+    is_folder(backups)
+        && every_entry(backups, |dir, name| {
+            let saved = match name {
+                ROTATING_DIR => false,
+                SAVES_DIR => true,
+                _ => return false,
+            };
+            is_folder(dir)
+                && every_entry(dir, |_, name| {
+                    !saved && name == README_NAME && ROTATING_README.is_in(dir)
+                })
+        })
+}
+
+/// Whether `holds` is true of every entry of `dir`, by its path and name.
+fn every_entry(dir: &Path, holds: impl Fn(&Path, &str) -> bool) -> bool {
+    crate::host_fs::read_dir(dir).is_ok_and(|mut entries| {
+        entries.all(|entry| {
+            entry.is_ok_and(|entry| {
+                let name = entry.file_name();
+                name.to_str().is_some_and(|name| holds(&entry.path(), name))
+            })
+        })
+    })
 }
 
 /// A real folder, never a link to one.
@@ -127,6 +162,34 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_holds_nothing_of_the_persons_only_when_it_would_be_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = tmp.path().join("notes");
+        assert!(!holds_nothing_of_the_persons(&backups));
+        std::fs::create_dir(&backups).unwrap();
+        assert!(holds_nothing_of_the_persons(&backups));
+        let rotating = make_zips_dir(&backups, false).unwrap();
+        let saves = make_zips_dir(&backups, true).unwrap();
+        assert!(ROTATING_README.is_in(&rotating));
+        assert!(holds_nothing_of_the_persons(&backups));
+        for mine in [
+            backups.join("notes.txt"),
+            rotating.join("a.zip"),
+            saves.join(README_NAME),
+        ] {
+            std::fs::write(&mine, b"mine").unwrap();
+            assert!(!holds_nothing_of_the_persons(&backups), "{mine:?}");
+            remove_empty_backup_folder(&backups);
+            assert!(mine.is_file());
+            std::fs::remove_file(&mine).unwrap();
+            make_zips_dir(&backups, false).unwrap();
+            make_zips_dir(&backups, true).unwrap();
+        }
+        remove_empty_backup_folder(&backups);
+        assert!(!backups.exists());
+    }
+
+    #[test]
     fn a_folder_holding_anything_of_the_persons_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let backups = tmp.path().join("notes");
@@ -146,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn a_container_keeps_only_the_vault_folders_that_hold_something() {
+    fn upriv_backups_keeps_only_the_vault_folders_that_hold_something() {
         let tmp = tempfile::tempdir().unwrap();
         for id in ["empty", "kept", "Not a vault"] {
             for saved in [false, true] {

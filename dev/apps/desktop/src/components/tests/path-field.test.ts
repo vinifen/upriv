@@ -10,7 +10,7 @@ vi.mock("@/components/RevealPathButton", () => ({ RevealPathButton: () => null }
 /** How far a field can scroll: jsdom lays nothing out, so each path says it by its length. */
 const scrollEnd = (path: string) => path.length * 10;
 
-const LONG = "/media/usb/backups/upriv-notes-backups";
+const LONG = "/media/usb/backups/upriv-backups/notes";
 const LONGER = `${LONG}/saves/of/the/summer`;
 
 function field(value: string, ref = createRef<HTMLInputElement>()) {
@@ -40,6 +40,14 @@ describe("PathField", () => {
     expect(input().scrollLeft).toBe(scrollEnd(LONG));
     rerender(field(LONGER));
     expect(input().scrollLeft).toBe(scrollEnd(LONGER));
+  });
+
+  it("shows the end again once its card moved in a list", () => {
+    const { rerender } = render(field(LONG));
+    // The browser scrolls the text back to its start when the field changes place.
+    input().scrollLeft = 0;
+    rerender(field(LONG));
+    expect(input().scrollLeft).toBe(scrollEnd(LONG));
   });
 
   it("leaves the text alone while the person is in the field, and shows its end after", () => {

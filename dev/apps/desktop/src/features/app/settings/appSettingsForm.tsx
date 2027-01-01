@@ -30,7 +30,7 @@ import {
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
-  appBackupFixedFolders,
+  fixedBackupFolders,
   appUnlockedFixedFolders,
   besideFolder,
   dataFolderBackupsFolder,
@@ -644,9 +644,9 @@ export function AppSettingsLoggingSection({ settings, onChange }: SectionPatchPr
   );
 }
 
-interface AppSettingsBackupsSectionProps extends SectionPatchProps<"backups"> {
+interface AppSettingsBackupsSectionProps extends SectionPatchProps<"backup_folders"> {
   /** As loaded: a row loaded as it is keeps its path unchecked. */
-  saved: AppSettings["backups"];
+  saved: AppSettings["backup_folders"];
   here: HereDevice | null;
   /** The data folder in use: the Data folder choice keeps backups beside its `.upriv`. */
   dataFolderPath: string | null;
@@ -662,7 +662,7 @@ export function AppSettingsBackupsSection({
 }: AppSettingsBackupsSectionProps) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "backup",
+    list: "backup_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: APP_BACKUP_LIST,
@@ -675,30 +675,28 @@ export function AppSettingsBackupsSection({
   return (
     <SettingsFormGrid>
       <p className="text-xs leading-relaxed text-on-surface-variant">
-        {t("modal.app_settings.section.backups_intro")}
+        {t("modal.app_settings.section.backup_folders_intro")}
       </p>
       <FolderList
-        label={t("modal.app_settings.section.backups")}
+        label={t("modal.app_settings.section.backup_folders")}
         policy={APP_BACKUP_LIST}
         groups={settings.devices}
         saved={saved.devices}
         here={here}
         fixed={[
           {
-            choice: "default_path",
-            title: t("folder_list.choice.default_path"),
+            choice: "default",
+            title: t("folder_list.choice.default"),
             description: t("modal.vault_settings.field.backup.folder_data_desc"),
             folder: dataFolderBackups,
           },
         ]}
-        fixedFolders={here ? appBackupFixedFolders(here.system, dataFolderPath) : []}
+        fixedFolders={here ? fixedBackupFolders(here.system, dataFolderPath) : []}
         renderStatus={list.renderStatus}
-        folderGone={list.folderGone}
-        sessionOnly={list.sessionOnly}
-        pendingSession={list.pendingSession}
-        sessionFailed={list.sessionFailed}
-        onReorder={list.preserveSession}
-        onSession={list.selectSession}
+        rowState={list.rowState}
+        nameOf={list.nameOf}
+        onCheckAgain={list.checkAgain}
+        session={list.session}
         used={list.used}
         leads={list.leads}
         pickFolder={pickFolder}
@@ -734,7 +732,7 @@ export function AppSettingsUnlockedFoldersSection({
 }: AppSettingsUnlockedFoldersSectionProps) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "unlocked",
+    list: "unlocked_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: APP_UNLOCKED_LIST,
@@ -807,12 +805,10 @@ export function AppSettingsUnlockedFoldersSection({
           ]}
           fixedFolders={here ? appUnlockedFixedFolders(here.system, dataFolderPath) : []}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          rowState={list.rowState}
+          nameOf={list.nameOf}
+          onCheckAgain={list.checkAgain}
+          session={list.session}
           used={list.used}
           leads={list.leads}
           usedBadge="next_unlock"

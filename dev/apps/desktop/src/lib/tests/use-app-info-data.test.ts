@@ -36,6 +36,7 @@ function foundRoot(rootPath = "/data"): DataFolderResolveResult {
     status: "found",
     rootPath,
     source: "default",
+    choice: { kind: "fixed", choice: "default" },
     switch: null,
     awaiting: false,
     fileNotices: [],
@@ -71,6 +72,7 @@ function rootService(
     apply: unused,
     search: unused,
     returned: unused,
+    giveUp: unused,
     deleteProbe: unused,
     deleteDataFolder: unused,
     suggestedPath: unused,
@@ -421,7 +423,7 @@ describe("useAppInfoData", () => {
   it("treats a data folder that does not answer as gone (not a stale Info snapshot)", async () => {
     const dataFolderService = rootService(async () => ({
       status: "choice_failed",
-      choice: { kind: "row", number: 1, name: "USB" },
+      choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
       reason: "missing",
       ended: [],
       fileNotices: [],

@@ -1,4 +1,6 @@
+import { replaceRefusedCharacters } from "../format/nameCharacters";
 import { utf8ByteLength, utf8Prefix } from "../format/utf8";
+import { isWindowsReservedName } from "../format/windowsReserved";
 import { LOGICAL_FILE_NAME_MAX_BYTES, persistLogicalFileName } from "./fileNameValidation";
 
 /**
@@ -7,15 +9,6 @@ import { LOGICAL_FILE_NAME_MAX_BYTES, persistLogicalFileName } from "./fileNameV
  * itself; these mirror it only for what the screen shows before core
  * answers, and both test the cases in `portable-name-cases.json`.
  */
-
-/**
- * A character no system holds in a name: a separator, one Windows refuses,
- * a control character (Unicode `Cc`), or half of a surrogate pair alone.
- */
-// eslint-disable-next-line no-control-regex -- control characters are what this matches.
-const NOT_PORTABLE = /[\\/:*?"<>|\x00-\x1f\x7f-\x9f]|\p{Cs}/gu;
-
-const WINDOWS_DEVICE_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/;
 
 /**
  * The longest extension, its dot included, that a name cut to
@@ -40,7 +33,7 @@ const PLAIN_PREFIX = ".upriv-plain";
  * and a name nothing is left of is `_`.
  */
 export function portableName(raw: string): string {
-  let name = markDevice(persistLogicalFileName(raw.replace(NOT_PORTABLE, "_")));
+  let name = markDevice(persistLogicalFileName(replaceRefusedCharacters(raw)));
   if (utf8ByteLength(name) > LOGICAL_FILE_NAME_MAX_BYTES) {
     name = markDevice(persistLogicalFileName(cutKeepingExtension(name)));
   }
@@ -111,10 +104,7 @@ function logicalParts(path: string): string[] {
 
 /** `name`, or a Windows device name with `_` after its first part. */
 function markDevice(name: string): string {
-  const dot = name.indexOf(".");
-  const first = dot === -1 ? name : name.slice(0, dot);
-  if (!WINDOWS_DEVICE_NAMES.test(first.replace(/[a-z]/g, (c) => c.toUpperCase()))) return name;
-  return `${first}_${name.slice(first.length)}`;
+  return isWindowsReservedName(name) ? name.replace(/^[^.]*/, "$&_") : name;
 }
 
 /** `name` cut to 255 bytes, keeping a short extension. */

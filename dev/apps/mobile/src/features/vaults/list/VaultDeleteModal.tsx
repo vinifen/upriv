@@ -5,6 +5,7 @@ import {
   DELETE_MODE_I18N,
   VAULT_DELETE_HOLD_I18N_KEY,
   VAULT_SETTINGS_MENU_ICON,
+  confirmsVaultId,
   isVaultDeleteUnfinished,
   jobStepCopy,
   vaultDeleteHold,
@@ -84,7 +85,8 @@ function VaultDeleteWindow({
   // A delete in the queue reads as `deleting` too: the hold is for the form only.
   const hold = running || waiting || unfinished ? null : vaultDeleteHold(vault, pipelineListStatus);
   const canSubmit =
-    vaultService.canDeleteVault && (unfinished || (hold === null && confirm.trim() === vault.id));
+    vaultService.canDeleteVault &&
+    (unfinished || (hold === null && confirmsVaultId(confirm, vault.id)));
 
   const submit = () => {
     if (!canSubmit) return;

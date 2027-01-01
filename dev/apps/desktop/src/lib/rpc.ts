@@ -44,6 +44,7 @@ import type {
   VaultRebuildResult,
   InitialAppSettings,
   DataFolderResolveResult,
+  DataFolderGivenUp,
   DataFolderReturned,
   VaultRenameResult,
   VaultSettings,
@@ -84,10 +85,13 @@ import {
   parseUnlockedFolderInfo,
   parseBackupExported,
   parseBackupWritten,
+  parseBackupsFollowed,
   parseBackupDeleteOutcome,
   parseVaultDeleteOutcome,
   normalizeAppSettings,
   normalizeVaultSettings,
+  sentAppSettings,
+  sentVaultSettings,
   parseAppLogFile,
   parseDeviceInfo,
   parseDeviceRegistry,
@@ -104,6 +108,7 @@ import {
   parseVaultRebuildResult,
   parseVaultRenameResult,
   parseDataFolderResolve,
+  parseDataFolderGivenUp,
   parseDataFolderReturned,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
@@ -281,7 +286,10 @@ export async function rpcAppSettingsSave(
   settings: AppSettings,
   lists: AppListChanges = NO_APP_LIST_CHANGES,
 ): Promise<ListsSaved & { wrote: boolean }> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.APP_SETTINGS_SAVE, { settings, lists });
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.APP_SETTINGS_SAVE, {
+    settings: sentAppSettings(settings),
+    lists,
+  });
   if (
     typeof raw !== "object" ||
     raw === null ||
@@ -376,6 +384,10 @@ export async function rpcDataFolderStatus(path: string | null): Promise<DataFold
 
 export async function rpcDataFolderReturned(): Promise<DataFolderReturned> {
   return parseDataFolderReturned(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RETURNED));
+}
+
+export async function rpcDataFolderGiveUp(): Promise<DataFolderGivenUp> {
+  return parseDataFolderGivenUp(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_GIVE_UP));
 }
 
 export async function rpcFolderStatus(
@@ -822,7 +834,11 @@ export async function rpcVaultSettingsSave(
   lists: VaultListChanges = NO_VAULT_LIST_CHANGES,
 ): Promise<ListsSaved> {
   return parseListsSaved(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_SETTINGS_SAVE, { id, settings, lists }),
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_SETTINGS_SAVE, {
+      id,
+      settings: sentVaultSettings(settings),
+      lists,
+    }),
   );
 }
 
@@ -1497,6 +1513,18 @@ export async function rpcBackupMove(
   await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, destDir, job });
 }
 
+export async function rpcBackupFollowRename(
+  id: string,
+  previousId: string,
+  takeOthers: boolean,
+  job: string,
+): Promise<string[]> {
+  const params = { id, previousId, takeOthers, job };
+  return parseBackupsFollowed(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLLOW_RENAME, params),
+  );
+}
+
 export async function rpcBackupSave(id: string, key: string): Promise<void> {
   await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, key });
 }
@@ -1599,9 +1627,11 @@ export async function rpcFolderPathPreview(path: string) {
   };
 }
 
-export const rpcFolderSession: NonNullable<
-  import("@upriv/shared").FolderListService["session"]
-> = async (list, vault, set) =>
+export const rpcFolderSession: import("@upriv/shared").FolderListService["session"] = async (
+  list,
+  vault,
+  set,
+) =>
   (await desktopInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
     import("@upriv/shared").SessionPick | null;
 

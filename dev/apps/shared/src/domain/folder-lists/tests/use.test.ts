@@ -7,7 +7,7 @@ import {
   type AppUnlockedChoice,
   type DeviceGroups,
 } from "../types";
-import type { FolderStatus, FolderStatusDetails } from "../status";
+import { NO_FOLDER_NAME, type FolderStatus, type FolderStatusDetails } from "../status";
 
 const HERE = "a".repeat(32);
 const t = (key: string, params?: Record<string, string | number>) =>
@@ -25,10 +25,20 @@ const DETAILS: FolderStatusDetails = {
 };
 
 function answered(details: Partial<FolderStatusDetails> = {}): FolderStatus {
-  return { state: "ok", foundAt: null, details: { ...DETAILS, ...details } };
+  return {
+    state: "ok",
+    foundAt: null,
+    details: { ...DETAILS, ...details },
+    name: NO_FOLDER_NAME,
+  };
 }
 
-const AWAY: FolderStatus = { state: "missing", foundAt: null, details: null };
+const AWAY: FolderStatus = {
+  state: "missing",
+  foundAt: null,
+  details: null,
+  name: NO_FOLDER_NAME,
+};
 
 const ROWS = [
   { number: 1, name: "Black", path: "/media/black" },
@@ -43,7 +53,7 @@ describe("folderWorks", () => {
 
   it("follows the folder's answer", () => {
     expect(folderWorks(answered())).toBe(true);
-    expect(folderWorks({ state: "ok", foundAt: null, details: null })).toBe(true);
+    expect(folderWorks({ ...AWAY, state: "ok" })).toBe(true);
     expect(folderWorks(AWAY)).toBe(false);
   });
 
@@ -66,14 +76,14 @@ describe("listUse", () => {
     answers[path] ?? null;
 
   it("takes the first folder that works, down to the fixed choice", () => {
-    const order = [1, 2, "default_path"] as const;
+    const order = [1, 2, "default"] as const;
     expect(listUse(order, ROWS, works({ "/media/black": true }))).toEqual({
       state: "found",
       choice: 1,
     });
     expect(listUse(order, ROWS, works({ "/media/black": false, "/media/blue": false }))).toEqual({
       state: "found",
-      choice: "default_path",
+      choice: "default",
     });
   });
 
@@ -90,7 +100,7 @@ describe("listUse", () => {
   });
 
   it("follows the app's list behind As App settings", () => {
-    const order = ["inherit", "default_path"] as const;
+    const order = ["inherit", "default"] as const;
     expect(listUse(order, [], works({}), { state: "found", choice: 1 })).toEqual({
       state: "found",
       choice: "inherit",
@@ -98,14 +108,14 @@ describe("listUse", () => {
     expect(listUse(order, [], works({}), { state: "checking" })).toEqual({ state: "checking" });
     expect(listUse(order, [], works({}), { state: "none" })).toEqual({
       state: "found",
-      choice: "default_path",
+      choice: "default",
     });
   });
 });
 
 describe("inheritedUse", () => {
   const groups: DeviceGroups<AppBackupChoice> = {
-    [HERE]: { system: "linux", order: [1, 2, "default_path"], next_number: 3, rows: ROWS },
+    [HERE]: { system: "linux", order: [1, 2, "default"], next_number: 3, rows: ROWS },
   };
   const app = { groups, policy: APP_BACKUP_LIST };
   const fixed = () => "/data/upriv-backups";
@@ -120,9 +130,9 @@ describe("inheritedUse", () => {
   });
 
   it("names the one in use when the first is away", () => {
-    expect(inheritedUse({ ...app, used: "default_path" }, HERE, fixed, t)).toEqual({
+    expect(inheritedUse({ ...app, used: "default" }, HERE, fixed, t)).toEqual({
       description: 'folder_list.choice.inherit_now {"choice":"Black"}',
-      now: 'folder_list.choice.inherit_used {"choice":"folder_list.choice.default_path"}',
+      now: 'folder_list.choice.inherit_used {"choice":"folder_list.choice.default"}',
       folder: "/data/upriv-backups",
     });
   });

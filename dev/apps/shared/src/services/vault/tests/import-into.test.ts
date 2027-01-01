@@ -130,15 +130,18 @@ describe("importedIntoText", () => {
       imported: 3,
       close: {
         backupSwitched: {
-          list: "backup",
+          list: "backup_folder",
           vault: "notes",
-          to: { kind: "fixed", choice: "default_path" },
-          skipped: { choice: { kind: "row", number: 1, name: "USB" }, reason: "missing" },
+          to: { kind: "fixed", choice: "default" },
+          skipped: {
+            choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+            reason: "missing",
+          },
         },
       },
     });
     expect(importedIntoText(elsewhere, "Notes", t)).toContain(
-      'folder_list.switch.backup_away{"vaults":"Notes"',
+      'folder_list.switch.backup_folder_away{"vaults":"Notes"',
     );
   });
 });

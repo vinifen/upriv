@@ -7,8 +7,11 @@ describe("parseVaultOpened", () => {
     const switched = {
       list: "unlocked_folder",
       vault: "notes",
-      to: { kind: "row", number: 2, name: "Disk B" },
-      skipped: { choice: { kind: "row", number: 1, name: "Disk A" }, reason: "missing" },
+      to: { kind: "row", number: 2, place: 2, name: "Disk B", path: "/mnt/Disk-B" },
+      skipped: {
+        choice: { kind: "row", number: 1, place: 1, name: "Disk A", path: "/mnt/Disk-A" },
+        reason: "missing",
+      },
     };
     expect(parseVaultOpened({ switched, storageReset: "saved" })).toEqual({
       switched,
@@ -98,7 +101,7 @@ describe("vaultOpenedToast", () => {
     const switched = {
       list: "unlocked_folder",
       vault: "notes",
-      to: { kind: "row", number: 2, name: "Disk B" },
+      to: { kind: "row", number: 2, place: 2, name: "Disk B", path: "/mnt/Disk-B" },
       skipped: null,
     };
     const folder = toast({ switched });

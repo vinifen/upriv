@@ -4,12 +4,15 @@
 //!
 //! The same token is recorded in `state.json` before anything is written to
 //! the folder. A folder is wiped only when both agree, so a folder the user
-//! moved there, or another vault's folder, is never touched.
+//! moved there, or another vault's folder, is never touched. With no record,
+//! the folder is a vault's only when the marker holds its id and its identity:
+//! two data folders on one drive can each have a vault of one name.
 
 use std::io::{self, Read, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::disk;
 use crate::error::Result;
@@ -48,6 +51,8 @@ pub(super) struct Marker {
     #[serde(default = "first_format_version")]
     pub format_version: u32,
     pub vault_id: String,
+    /// The vault's content identity.
+    pub identity: Uuid,
     pub token: String,
     pub helper_files: Vec<String>,
     /// Upriv made the folder itself. A folder the user made is emptied, never
@@ -58,6 +63,7 @@ pub(super) struct Marker {
 impl Marker {
     pub(super) fn open(
         vault_id: &str,
+        identity: Uuid,
         token: &str,
         helper_files: &[String],
         made_folder: bool,
@@ -65,10 +71,17 @@ impl Marker {
         Self {
             format_version: MARKER_FORMAT_VERSION,
             vault_id: vault_id.to_string(),
+            identity,
             token: token.to_string(),
             helper_files: helper_files.to_vec(),
             made_folder,
         }
+    }
+
+    /// Whether it names the vault of this id and content identity. A vault
+    /// whose identity does not read is not told from another.
+    pub(super) fn names(&self, vault_id: &str, identity: Option<Uuid>) -> bool {
+        self.vault_id == vault_id && identity == Some(self.identity)
     }
 
     /// Written by the session `token`, whatever id its vault has since: a
@@ -186,7 +199,13 @@ mod tests {
     #[test]
     fn marker_round_trips_and_is_removed() {
         let tmp = tempfile::tempdir().unwrap();
-        let marker = Marker::open("notes", "token-1", &[".nomedia".to_string()], true);
+        let marker = Marker::open(
+            "notes",
+            Uuid::new_v4(),
+            "token-1",
+            &[".nomedia".to_string()],
+            true,
+        );
         write(tmp.path(), &marker).unwrap();
         let read_back = read(tmp.path()).unwrap().expect("marker");
         assert_eq!(read_back, marker);
@@ -219,7 +238,7 @@ mod tests {
     #[test]
     fn a_marker_follows_its_format_version() {
         let tmp = tempfile::tempdir().unwrap();
-        let body = r#""vault_id":"notes","token":"t","helper_files":[],"made_folder":true"#;
+        let body = r#""vault_id":"notes","identity":"2b0f6b0e-6f0a-4c39-9a53-4d1f5b1c7e10","token":"t","helper_files":[],"made_folder":true"#;
         let read_with = |number: &str| {
             std::fs::write(tmp.path().join(MARKER_NAME), format!("{{{number}{body}}}")).unwrap();
             read(tmp.path())
@@ -238,6 +257,7 @@ mod tests {
     fn helpers_outside_the_known_list_are_not_trusted() {
         let marker = Marker::open(
             "notes",
+            Uuid::new_v4(),
             "t",
             &[".nomedia".to_string(), "taxes.pdf".to_string()],
             true,
@@ -250,7 +270,7 @@ mod tests {
     fn a_marker_that_is_a_link_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let elsewhere = tmp.path().join("elsewhere.json");
-        let marker = Marker::open("notes", "t", &[], true);
+        let marker = Marker::open("notes", Uuid::new_v4(), "t", &[], true);
         std::fs::write(&elsewhere, serde_json::to_vec(&marker).unwrap()).unwrap();
         std::os::unix::fs::symlink(&elsewhere, tmp.path().join(MARKER_NAME)).unwrap();
         assert!(read(tmp.path()).is_err());

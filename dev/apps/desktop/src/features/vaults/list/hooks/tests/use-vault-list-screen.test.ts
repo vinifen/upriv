@@ -18,8 +18,10 @@ import {
   type ImportIntoChoice,
   type ImportIntoInput,
   type ImportedInto,
+  type VaultList,
   type VaultListItem,
 } from "@upriv/shared";
+import type { DataFolderListing } from "@upriv/shared/react";
 
 const mocks = vi.hoisted(() => {
   const vaultService = {
@@ -27,8 +29,7 @@ const mocks = vi.hoisted(() => {
     canDeleteVault: true,
     canExportVault: true,
     canImportInto: true,
-    listVaults: vi.fn<() => Promise<VaultListItem[]>>(),
-    takenIds: () => [] as string[],
+    listVaults: vi.fn<() => Promise<VaultList>>(),
     getSettings: vi.fn(),
     sweepUnfinished: vi.fn(async () => ({
       needsReview: false,
@@ -59,10 +60,15 @@ const mocks = vi.hoisted(() => {
   const lifecycleOptions: {
     current: {
       onOutsideBackups: (id: string, on: boolean) => void;
+      reloadVaults: () => void;
       modals: { setExportVaultId: (id: string) => void };
     };
   } = {
-    current: { onOutsideBackups: () => {}, modals: { setExportVaultId: () => {} } },
+    current: {
+      onOutsideBackups: () => {},
+      reloadVaults: () => {},
+      modals: { setExportVaultId: () => {} },
+    },
   };
   const createHooks: {
     onComplete: (ending: CreateEnding) => void;
@@ -70,7 +76,7 @@ const mocks = vi.hoisted(() => {
     asks: (error: unknown) => boolean;
   }[] = [];
   const lifecycle = {
-    pipelineListStatus: {},
+    pipelineListStatus: { rowWork: new Map() },
     pipeline: { closeBackup: null, run: null, isVaultPipelineBusy: () => false },
     exportJob: null,
     closeNowAskedAt: new Map<string, number>(),
@@ -107,7 +113,7 @@ const mocks = vi.hoisted(() => {
       refreshAll: async () => undefined,
     },
     quitClose: {
-      rowWork: {},
+      rowWork: new Map(),
       closingVaultIds: [],
       erasingVaultIds: [],
       backingUpVaultIds: [],
@@ -120,6 +126,8 @@ const mocks = vi.hoisted(() => {
       locale: "en",
     },
     publishRunningWork: vi.fn(),
+    /** The Gate's ask for the list of the data folder that opens. */
+    listing: { current: null as DataFolderListing | null },
     settings: {
       settings: null as unknown,
       patchSettings: vi.fn(async () => undefined),
@@ -157,11 +165,11 @@ vi.mock("@/features/vaults/lifecycle", () => ({
   },
 }));
 vi.mock("@/i18n", () => ({ useTranslation: () => mocks.translation }));
-vi.mock("@/lib/useDaemonReady", () => ({ useDaemonReady: () => true }));
 vi.mock("@/lib/runningWork", () => ({ publishRunningWork: mocks.publishRunningWork }));
 vi.mock("../useQuitCloseProgress", () => ({ useQuitCloseProgress: () => mocks.quitClose }));
 vi.mock("@upriv/shared/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@upriv/shared/react")>()),
+  useDataFolderListing: () => mocks.listing.current,
   useDataFolderDelete: () => ({
     running: null,
     waiting: [],
@@ -176,7 +184,7 @@ vi.mock("@upriv/shared/react", async (importOriginal) => ({
     subscribeFinished: () => () => {},
   }),
   useFileManagerSelector: <T>(select: (state: never) => T) =>
-    select({ entries: {}, maximizedVaultId: null } as never),
+    select({ entries: new Map(), maximizedVaultId: null } as never),
 }));
 
 import { backupEntry } from "@/lib/tests/backupStubs";
@@ -206,10 +214,23 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function renderScreen(rows: VaultListItem[]) {
-  mocks.vaultService.listVaults.mockResolvedValue(rows);
+/** What core answers for a list of `vaults` and nothing beyond them. */
+function listOf(vaults: VaultListItem[]): VaultList {
+  return { vaults, takenNames: [], lettersLost: false };
+}
+
+/** The Gate asks for the list of a data folder that opens. */
+function askListing() {
+  const listing = { done: vi.fn(), failed: vi.fn() };
+  mocks.listing.current = listing;
+  return listing;
+}
+
+async function renderScreen(rows: VaultListItem[], beyondRows: Partial<VaultList> = {}) {
+  mocks.vaultService.listVaults.mockResolvedValue({ ...listOf(rows), ...beyondRows });
+  const listing = askListing();
   const hook = renderHook(() => useVaultListScreen());
-  await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+  await waitFor(() => expect(listing.done).toHaveBeenCalled());
   return hook;
 }
 
@@ -231,12 +252,73 @@ async function startImport(hook: Awaited<ReturnType<typeof renderScreen>>) {
 
 beforeEach(() => {
   mocks.settings.settings = createDefaultAppSettings();
+  mocks.settings.dataFolderEpoch = 0;
   mocks.vaultService.listVaults.mockReset();
   mocks.vaultService.importInto.mockReset();
   mocks.jobs.stop.mockClear();
   mocks.lifecycleService.hurryClose.mockClear();
   mocks.createHooks.length = 0;
   mocks.publishRunningWork.mockClear();
+});
+
+describe("useVaultListScreen: a data folder that opens", () => {
+  const WORK: VaultListItem = { ...NOTES, id: "work", displayName: "Work" };
+
+  it("reads nothing before the Gate asks, and answers once the vaults and groups are in", async () => {
+    mocks.listing.current = null;
+    const hook = renderHook(() => useVaultListScreen());
+    expect(mocks.vaultService.listVaults).not.toHaveBeenCalled();
+
+    const vaults = deferred<VaultList>();
+    const groups = deferred<unknown[]>();
+    mocks.vaultService.listVaults.mockReturnValue(vaults.promise);
+    mocks.groups.list.mockReturnValueOnce(groups.promise);
+    const listing = askListing();
+    hook.rerender();
+    await act(async () => vaults.resolve(listOf([NOTES])));
+    expect(listing.done).not.toHaveBeenCalled();
+    await act(async () => groups.resolve([]));
+    expect(listing.done).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.list.vaults).toEqual([NOTES]);
+    expect(mocks.vaultService.listVaults).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the rows of the one before at once, and drops what it still answers", async () => {
+    const hook = await renderScreen([NOTES]);
+    const late = deferred<VaultList>();
+    mocks.vaultService.listVaults.mockReturnValueOnce(late.promise);
+    act(() => mocks.lifecycleOptions.current.reloadVaults());
+
+    mocks.settings.dataFolderEpoch = 1;
+    mocks.listing.current = null;
+    hook.rerender();
+    expect(hook.result.current.list.vaults).toEqual([]);
+    await act(async () => late.resolve(listOf([NOTES])));
+    expect(hook.result.current.list.vaults).toEqual([]);
+
+    mocks.vaultService.listVaults.mockResolvedValue(listOf([WORK]));
+    const listing = askListing();
+    hook.rerender();
+    await waitFor(() => expect(listing.done).toHaveBeenCalled());
+    expect(hook.result.current.list.vaults).toEqual([WORK]);
+  });
+
+  it("hands a list that did not load to the Gate, and holds nothing for the groups", async () => {
+    const error = new Error("unreadable");
+    mocks.vaultService.listVaults.mockRejectedValueOnce(error);
+    const listing = askListing();
+    const hook = renderHook(() => useVaultListScreen());
+    await waitFor(() => expect(listing.failed).toHaveBeenCalledWith(error));
+    expect(hook.result.current.toast.toast).toBeNull();
+
+    mocks.vaultService.listVaults.mockResolvedValue(listOf([NOTES]));
+    mocks.groups.list.mockRejectedValueOnce(error);
+    const again = askListing();
+    hook.rerender();
+    await waitFor(() => expect(again.done).toHaveBeenCalled());
+    expect(hook.result.current.list.vaults).toEqual([NOTES]);
+    expect(hook.result.current.toast.toast?.message).toBe("toast.refresh_failed");
+  });
 });
 
 it("shows both export and interrupted backup notices together", async () => {
@@ -303,7 +385,7 @@ describe("useVaultListScreen: a create that did not complete", () => {
       session: "recovery",
       importUnfinished: true,
     };
-    mocks.vaultService.listVaults.mockResolvedValue([kept]);
+    mocks.vaultService.listVaults.mockResolvedValue(listOf([kept]));
     act(() => mocks.createHooks[0].onRemoved());
     await waitFor(() => expect(hook.result.current.list.vaults).toEqual([kept]));
     const status = resolveVaultListStatus(kept, hook.result.current.list.pipelineListStatus);
@@ -499,7 +581,7 @@ describe("useVaultListScreen: an import into a vault", () => {
     const pipeline = hook.result.current.list.pipelineListStatus;
     expect(resolveVaultListStatus(NOTES, pipeline)).toBe("importing");
     expect(pipeline.importIntoVaultIds).toEqual(["notes"]);
-    expect(pipeline.rowWork?.notes?.stop).toBe("ready");
+    expect(pipeline.rowWork.get("notes")?.stop).toBe("ready");
     expect(mocks.publishRunningWork).toHaveBeenLastCalledWith(
       expect.objectContaining({ items: [expect.objectContaining({ key: "row:notes" })] }),
     );
@@ -667,7 +749,7 @@ describe("useVaultListScreen: an import into a vault", () => {
     act(() => events().onBackup({ bytesDone: 2, bytesTotal: 8, stoppable: true }));
     const pipeline = hook.result.current.list.pipelineListStatus;
     expect(resolveVaultListStatus(NOTES, pipeline)).toBe("backing_up");
-    expect(pipeline.rowWork?.notes?.stop).toBe("ready");
+    expect(pipeline.rowWork.get("notes")?.stop).toBe("ready");
 
     act(() => hook.result.current.list.onOpenBackups("notes"));
     expect(hook.result.current.backups.closeBackup).toMatchObject({
@@ -690,7 +772,7 @@ describe("useVaultListScreen: a change of a closed vault not locked normally", (
   it("reads the row again once a new Unlock effort settled it", async () => {
     const hook = await renderScreen([unclean]);
     mocks.securityService.changeKdf.mockResolvedValueOnce({ keyCopies: "done" });
-    mocks.vaultService.listVaults.mockResolvedValue([NOTES]);
+    mocks.vaultService.listVaults.mockResolvedValue(listOf([NOTES]));
     act(() => {
       const kdf = { memoryMib: 128, passes: 4 };
       expect(hook.result.current.settings.onChangeKdf("notes", "secret", kdf)).toBe(true);
@@ -702,11 +784,28 @@ describe("useVaultListScreen: a change of a closed vault not locked normally", (
     const hook = await renderScreen([unclean]);
     const storage = { mode: "encrypted", plain_files: "whole" } as const;
     mocks.securityService.changeStorage.mockResolvedValueOnce({ storage });
-    mocks.vaultService.listVaults.mockResolvedValue([NOTES]);
+    mocks.vaultService.listVaults.mockResolvedValue(listOf([NOTES]));
     act(() => {
       expect(hook.result.current.settings.onChangeStorage("notes", "secret", storage)).toBe(true);
     });
     await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
+  });
+});
+
+describe("useVaultListScreen: what the list says beyond its rows", () => {
+  it("offers the wizard the names its vaults hold, then the ones core found elsewhere", async () => {
+    const elsewhere = { id: "work", reason: "backups_folder" } as const;
+    const hook = await renderScreen([NOTES], { takenNames: [elsewhere] });
+    expect(hook.result.current.createVault.takenNames).toEqual([
+      { id: "notes", reason: "vault", vault: NOTES.displayName },
+      elsewhere,
+    ]);
+    expect(hook.result.current.list.lettersLost).toBe(false);
+  });
+
+  it("says when the drive lost the letters of some vault's folder", async () => {
+    const hook = await renderScreen([NOTES], { lettersLost: true });
+    expect(hook.result.current.list.lettersLost).toBe(true);
   });
 });
 

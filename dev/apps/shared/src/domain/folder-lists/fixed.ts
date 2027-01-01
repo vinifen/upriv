@@ -1,15 +1,10 @@
 import { isPhoneSystem, type DeviceSystem } from "../device";
 import { joinFolder } from "./paths";
-import {
-  SHARED_BACKUPS_CONTAINER,
-  UNLOCKED_CONTAINER,
-  type Choice,
-  type DeviceGroup,
-} from "./types";
+import { BACKUPS_FOLDER_NAME, UNLOCKED_FOLDER_NAME, type Choice, type DeviceGroup } from "./types";
 
 /** Beside the data folder: the `upriv-unlocked` folder inside it, as `system` writes paths. */
 export function besideFolder(system: DeviceSystem, dataFolder: string): string {
-  return joinFolder(system, dataFolder, UNLOCKED_CONTAINER);
+  return joinFolder(system, dataFolder, UNLOCKED_FOLDER_NAME);
 }
 
 /**
@@ -22,8 +17,8 @@ export function dataFolderBackupsFolder(
   dataFolder: string,
   vaultId: string | null,
 ): string {
-  const container = joinFolder(system, dataFolder, SHARED_BACKUPS_CONTAINER);
-  return vaultId ? joinFolder(system, container, vaultId) : container;
+  const uprivFolder = joinFolder(system, dataFolder, BACKUPS_FOLDER_NAME);
+  return vaultId ? joinFolder(system, uprivFolder, vaultId) : uprivFolder;
 }
 
 /**
@@ -50,12 +45,12 @@ export function appUnlockedFixedFolders(system: DeviceSystem, dataFolder: string
 }
 
 /**
- * The folders the app backup list's fixed choice names here (core
- * `app_fixed_backup_folders`): the data folder in use, whose
- * `upriv-backups` holds each vault's zips, and that folder, where a row
- * would write beside them. None while the data folder is not known.
+ * The folders Default folder names here, in the app's backup list and in a
+ * vault's (core `fixed_backup_folders`), which no row may repeat: the data
+ * folder in use, and the `upriv-backups` in it that holds each vault's zips.
+ * None while the data folder is not known.
  */
-export function appBackupFixedFolders(system: DeviceSystem, dataFolder: string | null): string[] {
+export function fixedBackupFolders(system: DeviceSystem, dataFolder: string | null): string[] {
   return dataFolder ? [dataFolder, dataFolderBackupsFolder(system, dataFolder, null)] : [];
 }
 

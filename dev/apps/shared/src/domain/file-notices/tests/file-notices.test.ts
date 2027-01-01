@@ -11,6 +11,13 @@ describe("parseFileNotices", () => {
         { kind: "record_unreadable", file: "state" },
         { kind: "disk_error", file: "blob", vaultId: "notes" },
         { kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" },
+        {
+          kind: "backups_stayed",
+          file: "backup",
+          vaultId: "trip",
+          folder: "/usb/upriv-backups/notes",
+          count: 2,
+        },
         { kind: "rewritten", file: "app_settings" },
         { kind: "missing", file: "header" },
         "notes",
@@ -21,6 +28,13 @@ describe("parseFileNotices", () => {
       { kind: "record_unreadable", file: "state" },
       { kind: "disk_error", file: "blob", vaultId: "notes" },
       { kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" },
+      {
+        kind: "backups_stayed",
+        file: "backup",
+        vaultId: "trip",
+        folder: "/usb/upriv-backups/notes",
+        count: 2,
+      },
     ]);
   });
 
@@ -80,6 +94,18 @@ describe("fileNoticeToast", () => {
       fileNoticeToast({ kind: "changes_lost", file: "blob", vaultId: "notes", vaultName: "Notes" }),
     ).toEqual({ key: "toast.vault_changes_lost", params: { vault: "Notes" } });
     expect(fileNoticeToast({ kind: "changes_lost", file: "vault_settings" })).toBeNull();
+  });
+
+  it("says how many backups stayed in the folder of the old name, as the screen names it", () => {
+    const stayed = { kind: "backups_stayed", file: "backup", folder: "/tree/notes" } as const;
+    expect(fileNoticeToast({ ...stayed, count: 2 })).toEqual({
+      key: "toast.backups_stayed",
+      params: { count: 2, folder: "/tree/notes" },
+    });
+    expect(fileNoticeToast({ ...stayed, count: 1 }, () => "Backups/notes")).toEqual({
+      key: "toast.backups_stayed_one",
+      params: { folder: "Backups/notes" },
+    });
   });
 
   it("says a record of unfinished work is left as it is", () => {

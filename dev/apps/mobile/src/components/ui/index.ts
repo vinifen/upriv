@@ -1,6 +1,6 @@
 export { Button } from "./Button";
 export { Checkbox } from "./Checkbox";
-export { IconButton } from "./IconButton";
+export { ICON_BUTTON_SIZE, IconButton } from "./IconButton";
 export { MenuActionItem } from "./MenuActionItem";
 export { DropdownMenu, type DropdownMenuItem } from "./DropdownMenu";
 export { DropdownPanel, MenuGroupLabel, type DropdownPanelHandle } from "./DropdownPanel";

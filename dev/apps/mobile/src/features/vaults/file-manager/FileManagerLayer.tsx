@@ -31,7 +31,7 @@ export const FileManagerLayer = memo(function FileManagerLayer({
   const { entries, maximizedVaultId, focusedVaultId } = useFileManagerShell();
   const maximizedEntry = entries.find((entry) => entry.vaultId === maximizedVaultId) ?? null;
   const suspendMinimize = useFileManagerSelector((state) =>
-    Boolean(maximizedVaultId && state.entries[maximizedVaultId]?.workspace.unsavedPrompt),
+    Boolean(maximizedVaultId && state.entries.get(maximizedVaultId)?.workspace.unsavedPrompt),
   );
 
   const requestDismiss = useCallback(

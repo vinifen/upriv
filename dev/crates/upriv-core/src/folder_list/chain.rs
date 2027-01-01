@@ -9,47 +9,40 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::model::Row;
+use super::model::PlacedRow;
+use super::path_rules::ListKind;
 use crate::folder_probe::FolderState;
 use crate::logging::{log_event, LogLevel};
 
-/// Which list a switch happened in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ListName {
-    DataFolder,
-    UnlockedFolder,
-    Backup,
-}
-
-impl ListName {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::DataFolder => "data_folder",
-            Self::UnlockedFolder => "unlocked_folder",
-            Self::Backup => "backup",
-        }
-    }
-}
-
-/// A choice as the UI names it.
+/// A choice as the UI names it. A row with no name goes by its place and its
+/// path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChoiceName {
-    Row { number: u32, name: String },
-    Fixed { choice: &'static str },
+    Row {
+        number: u32,
+        /// Its place in the order its list saves, from 1.
+        place: u32,
+        name: String,
+        path: String,
+    },
+    Fixed {
+        choice: &'static str,
+    },
 }
 
 impl ChoiceName {
-    pub(crate) fn of_row(row: &Row) -> Self {
+    pub(crate) fn of_row(PlacedRow { row, place }: &PlacedRow) -> Self {
         Self::Row {
             number: row.number,
+            place: *place,
             name: row.name.clone(),
+            path: row.path.clone(),
         }
     }
 
-    /// The row number or the fixed choice, as the log names it: names are
-    /// the person's words and stay out of the log.
+    /// The row number or the fixed choice, as the log names it: names and
+    /// paths are the person's and stay out of the log.
     fn log_value(&self) -> String {
         match self {
             Self::Row { number, .. } => number.to_string(),
@@ -69,7 +62,7 @@ pub struct Skipped {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Switch {
-    pub list: ListName,
+    pub list: ListKind,
     /// The vault, for a folder of one vault.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault: Option<String>,
@@ -110,7 +103,7 @@ impl Switch {
 
 /// The choice in use while the first one is away, as a record keeps it to
 /// tell a change from what the person already knows. The two name choices
-/// across the lists of one feature (`app-2`, `vault-1`, `default_path`), and
+/// across the lists of one feature (`app-2`, `vault-1`, `default`), and
 /// no folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -188,6 +181,19 @@ pub fn first_that_works<L, T, E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder_list::Row;
+
+    #[test]
+    fn the_log_names_a_row_by_its_number_alone() {
+        let row = Row {
+            number: 7,
+            name: "Alice's card".into(),
+            path: "/media/alice/card".into(),
+            id: None,
+        };
+        let choice = ChoiceName::of_row(&PlacedRow { row, place: 2 });
+        assert_eq!(choice.log_value(), "7");
+    }
 
     fn walk(works: &[u32], stops: &[u32]) -> (Walk<u32, &'static str>, Vec<u32>) {
         let mut tried = Vec::new();
@@ -261,7 +267,7 @@ mod tests {
         assert!(news(None, "app-1", "app-2"));
         let second = StandIn::between("app-1", "app-2");
         assert!(!news(second.as_ref(), "app-1", "app-2"));
-        assert!(news(second.as_ref(), "app-1", "default_path"));
+        assert!(news(second.as_ref(), "app-1", "default"));
         assert!(news(second.as_ref(), "app-1", "app-1"));
         assert!(
             !news(second.as_ref(), "app-2", "app-2"),

@@ -14,21 +14,42 @@ interface Props {
   path: string;
   /** Open the storage picker on `initial`, then hand the folder picked to `apply`. */
   pick: (apply: (picked: string) => void, initial?: string) => void;
-  /** Put the folder confirmed into the row's draft. */
+  /** The person confirmed this folder for the row: its own, or another one. */
   accept: (path: string) => void;
 }
 
 /**
- * A row whose folder this phone holds no grant for (typed on another device,
- * or a grant revoked): a line saying so and Confirm, which opens the picker
- * on that folder. Picking it takes the grant; picking another asks once
- * whether to use that one instead. Nothing shows while the grant is held or
- * cannot be checked (the row's status reports a folder that is away).
+ * Whether this phone holds no grant for `path` (typed on another device, or a
+ * grant revoked), and what says the person gave one. False while the grant is
+ * held or cannot be checked: the row's status reports a folder that is away.
+ */
+export function useGrantMissing(path: string | null): [boolean, () => void] {
+  const [missing, setMissing] = useState<string | null>(null);
+  useEffect(() => {
+    if (path === null) return;
+    let active = true;
+    void safHasGrant(path)
+      .then((granted) => {
+        if (active) setMissing(granted === false ? path : null);
+      })
+      .catch(() => {
+        /* The ordinary folder status reports probe failures. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [path]);
+  return [path !== null && missing === path, () => setMissing(null)];
+}
+
+/**
+ * A row whose folder this phone holds no grant for (`useGrantMissing`): a line
+ * saying so and Confirm, which opens the picker on that folder. Picking it
+ * takes the grant; picking another asks once whether to use that one instead.
  */
 export function ConfirmFolder({ path, pick, accept }: Props) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const [missing, setMissing] = useState(false);
   const [alternate, setAlternate] = useState<string | null>(null);
   const pending = useRef<string | null>(null);
   const mounted = useRef(false);
@@ -40,24 +61,9 @@ export function ConfirmFolder({ path, pick, accept }: Props) {
       pending.current = null;
     };
   }, []);
-  useEffect(() => {
-    let active = true;
-    void safHasGrant(path)
-      .then((granted) => {
-        if (active) setMissing(granted === false);
-      })
-      .catch(() => {
-        /* The ordinary folder status reports probe failures. */
-      });
-    return () => {
-      active = false;
-    };
-  }, [path]);
-  if (!missing) return null;
   const confirm = (folder: string) => {
     // A confirmed pick becomes part of the folder draft, just like Add folder.
     pending.current = null;
-    setMissing(false);
     accept(folder);
   };
   return (

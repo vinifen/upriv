@@ -152,7 +152,7 @@ describe("useDeleteQueue", () => {
     expect(result.current.waiting.map((item) => item.vaultId)).toEqual(["work"]);
     expect(result.current.pipeline.deletingVaultIds).toEqual(["notes"]);
     expect(result.current.pipeline.deletingBackupsVaultIds).toEqual(["work"]);
-    expect(result.current.pipeline.rowWork.work).toBeUndefined();
+    expect(result.current.pipeline.rowWork.get("work")).toBeUndefined();
 
     await act(async () => {
       vaultRuns[0].resolve(VAULT_DONE);

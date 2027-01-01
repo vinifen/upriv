@@ -7,6 +7,7 @@ import {
   VAULT_BACKUP_LIST,
   VAULT_UNLOCKED_LIST,
   parseDeviceGroups,
+  sentGroups,
   type DeviceGroups,
   type EncryptedFolderSwitch,
   type VaultBackupChoice,
@@ -105,6 +106,16 @@ export function normalizeVaultSettings(settings: VaultSettings): VaultSettings {
       ...settings.seven_zip,
       compression: parseCompressionPreset(settings.seven_zip?.compression),
     },
+  };
+}
+
+/** `settings` as core reads them, without what only a draft of the lists holds. */
+export function sentVaultSettings(settings: VaultSettings): VaultSettings {
+  const { unlocked_folder, backup } = settings;
+  return {
+    ...settings,
+    unlocked_folder: { ...unlocked_folder, devices: sentGroups(unlocked_folder.devices) },
+    backup: { ...backup, devices: sentGroups(backup.devices) },
   };
 }
 

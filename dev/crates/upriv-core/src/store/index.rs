@@ -66,7 +66,7 @@ pub struct TrustedUnlockedFolders {
     pub encrypted: bool,
     /// Approved unlocked-folder destination keys on this device
     /// (`"beside_data_folder"` for `{data_folder}/upriv-unlocked`, or the
-    /// keyed binding of a row to its group and effective container).
+    /// keyed binding of a row to its group and effective Upriv folder).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub paths: BTreeSet<String>,
 }

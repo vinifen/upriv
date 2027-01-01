@@ -12,7 +12,8 @@ import type { CreateVaultValidationCode } from "./validate";
 /** User-facing: maps wizard validation codes → i18n keys. Keep in sync with `locales/*.json`. */
 export const CREATE_VAULT_ERROR_I18N_KEYS = {
   ...DISPLAY_NAME_ERROR_I18N_KEYS,
-  duplicate: "vault.create.error.duplicate",
+  reserved_by_upriv: "vault.name.reserved_by_upriv",
+  taken: "vault.create.error.duplicate",
   source_missing: "vault.create.error.source_missing",
   import_file_missing: "vault.create.error.import_file_missing",
   import_pending: "vault.create.error.import_pending",

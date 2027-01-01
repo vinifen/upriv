@@ -137,7 +137,7 @@ export function FileManagerProvider({
   const [refreshHandlers] = useState(() => new Map<string, () => Promise<void>>());
 
   const controller = useMemo<FileManagerController>(() => {
-    const getEntry = (vaultId: string) => store.getState().entries[vaultId] ?? null;
+    const getEntry = (vaultId: string) => store.getState().entries.get(vaultId) ?? null;
 
     const enqueueLayoutWrite = <T,>(vaultId: string, task: () => Promise<T>): Promise<T> => {
       const previous = layoutChains.get(vaultId) ?? Promise.resolve();
@@ -358,7 +358,7 @@ export function useFileManagerSelector<T>(
 
 /** One vault's file manager. Another vault's edits do not draw it again. */
 export function useFileManagerEntry(vaultId: string): FileManagerEntry | null {
-  return useFileManagerSelector((state) => state.entries[vaultId] ?? null);
+  return useFileManagerSelector((state) => state.entries.get(vaultId) ?? null);
 }
 
 /** Open file managers without their workspaces: the dock and the modal frame. */

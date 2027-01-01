@@ -1,29 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../constants";
-import {
-  backupVaultDisplayName,
-  displayNameTaken,
-  displayNameToVaultId,
-  uniqueDisplayName,
-  suggestValidDisplayName,
-  validateDisplayName,
-  liveDisplayNameError,
-  vaultDisplayLetters,
-} from "..";
-
-describe("suggestValidDisplayName", () => {
-  it("keeps a valid name", () => {
-    expect(suggestValidDisplayName("My Encrypted Notes")).toBe("My Encrypted Notes");
-  });
-
-  it("replaces illegal characters", () => {
-    expect(suggestValidDisplayName("Notes: 2026")).toBe("Notes_ 2026");
-  });
-
-  it("falls back to vault for reserved names", () => {
-    expect(suggestValidDisplayName("CON")).toBe("vault");
-  });
-});
+import { liveDisplayNameError, validateDisplayName, vaultDisplayLetters } from "..";
 
 describe("validateDisplayName", () => {
   it.each([
@@ -42,16 +19,14 @@ describe("validateDisplayName", () => {
     expect(validateDisplayName("My Encrypted Notes")).toBeNull();
   });
 
-  it("accepts a name as long as the id and rejects one character more", () => {
+  it("accepts a name at the limit and rejects one character more", () => {
     const name = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH);
     expect(validateDisplayName(name)).toBeNull();
-    expect(displayNameToVaultId(name, [])).toBe(name);
     expect(validateDisplayName(`${name}b`)).toBe("too_long");
   });
 
-  it("collapses internal whitespace", () => {
+  it("accepts spaces side by side, which a save joins", () => {
     expect(validateDisplayName("TEST    ASDF")).toBeNull();
-    expect(suggestValidDisplayName("Notes:   2026")).toBe("Notes_ 2026");
   });
 });
 
@@ -94,82 +69,5 @@ describe("vaultDisplayLetters", () => {
   it("is empty when the name has no words", () => {
     expect(vaultDisplayLetters("")).toBe("");
     expect(vaultDisplayLetters("   ")).toBe("");
-  });
-});
-
-describe("displayNameToVaultId", () => {
-  it("slugifies and deduplicates", () => {
-    expect(displayNameToVaultId("My Encrypted Notes", [])).toBe("my-encrypted-notes");
-    expect(displayNameToVaultId("My Encrypted Notes", ["my-encrypted-notes"])).toBe(
-      "my-encrypted-notes-2",
-    );
-  });
-
-  it("strips diacritics", () => {
-    expect(displayNameToVaultId("São Paulo", [])).toBe("sao-paulo");
-  });
-
-  it("falls back to vault when slug is empty", () => {
-    expect(displayNameToVaultId("!!!", [])).toBe("vault");
-  });
-
-  it("turns ß into a hyphen like NFD (ß does not decompose)", () => {
-    expect(displayNameToVaultId("Straße", [])).toBe("stra-e");
-  });
-
-  it("does not invent ASCII for letters that NFD does not decompose", () => {
-    expect(displayNameToVaultId("Øresund", [])).toBe("resund");
-    expect(displayNameToVaultId("Kıbrıs", [])).toBe("k-br-s");
-    expect(displayNameToVaultId("Łódź", [])).toBe("odz");
-    expect(displayNameToVaultId("Đakovo", [])).toBe("akovo");
-    expect(displayNameToVaultId("Ħamrun", [])).toBe("amrun");
-    expect(displayNameToVaultId("Nguyễn", [])).toBe("nguyen");
-    expect(displayNameToVaultId("Hà Nội", [])).toBe("ha-noi");
-    expect(displayNameToVaultId("İstanbul", [])).toBe("istanbul");
-    expect(displayNameToVaultId("XŉY", [])).toBe("x-y");
-  });
-
-  it("skips Windows reserved slugs", () => {
-    expect(displayNameToVaultId("CON", [])).toBe("con-2");
-  });
-
-  it("stops the id at its limit and drops a trailing hyphen", () => {
-    const stem = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH - 1);
-    const name = `${stem} b`;
-    expect(displayNameToVaultId(name, [])).toBe(stem);
-    expect(displayNameToVaultId(name, [stem])).toBe(
-      `${"a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH - 2)}-2`,
-    );
-  });
-});
-
-describe("displayNameTaken", () => {
-  it("matches names that slug to the same id", () => {
-    expect(displayNameTaken("my  notes", ["My Notes"])).toBe(true);
-    expect(displayNameTaken("My-Notes", ["My Notes"])).toBe(true);
-    expect(displayNameTaken("My_Notes", ["My Notes"])).toBe(true);
-    expect(displayNameTaken("São Paulo", ["Sao-Paulo"])).toBe(true);
-    expect(displayNameTaken("!!!", ["vault"])).toBe(true);
-    expect(displayNameTaken("My Notes 2", ["My Notes"])).toBe(false);
-    expect(displayNameTaken("  ", ["My Notes"])).toBe(false);
-  });
-});
-
-describe("uniqueDisplayName", () => {
-  it("keeps a free name and suffixes a taken one", () => {
-    expect(uniqueDisplayName("example", [])).toBe("example");
-    expect(uniqueDisplayName("example", ["Example"])).toBe("example 2");
-    expect(uniqueDisplayName("My-Notes", ["My Notes"])).toBe("My-Notes 2");
-    expect(uniqueDisplayName("example", ["example", "example 2"])).toBe("example 3");
-  });
-});
-
-describe("backupVaultDisplayName", () => {
-  it("appends backup, then a number when that name exists", () => {
-    expect(backupVaultDisplayName("example", [])).toBe("example backup");
-    expect(backupVaultDisplayName("example", ["example backup"])).toBe("example backup 2");
-    expect(backupVaultDisplayName("example", ["example backup", "Example backup 2"])).toBe(
-      "example backup 3",
-    );
   });
 });

@@ -3,6 +3,7 @@ export type {
   BackupDestination,
   BackupNameRoom,
   BackupSectionKind,
+  BackupsInFolder,
   VaultBackupDeleting,
   VaultBackupEntry,
   VaultBackupExported,
@@ -17,11 +18,13 @@ export {
   parseBackupExported,
   parseBackupListing,
   parseBackupWritten,
+  parseBackupsFollowed,
 } from "./parse";
 export { backupDestinationLabels, backupMoveDestinations, backupsMovedInto } from "./destinations";
 export {
   backupListSections,
   backupSectionSelection,
+  backupsNotOnRecord,
   toggleBackupSection,
   type BackupListSection,
   type BackupSectionSelection,
@@ -35,6 +38,7 @@ export {
   formatBackupDate,
 } from "./format";
 export { backupExportedToast } from "./exportedToast";
+export { backupsFollowLaterText } from "./followLater";
 export { backupDeleteConfirmPhrase, matchesBackupDeleteConfirmation } from "./deleteConfirm";
 export {
   BACKUP_EXPORT_PROGRESS_COPY,

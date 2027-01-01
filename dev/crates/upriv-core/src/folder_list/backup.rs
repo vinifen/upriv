@@ -1,38 +1,36 @@
-//! The backup folder lists: the app's (`[backups]` in `app_settings.toml`) and
+//! The backup folder lists: the app's (`[backup_folders]` in `app_settings.toml`) and
 //! each vault's (`[backup]` in its `vault_settings.toml`), and the folder a vault's
 //! zips go to in each choice.
 //!
-//! The default path keeps them in `upriv-backups/<id>/` beside its `.upriv`.
-//! An app row keeps them in `{row}/upriv-backups/{folder id}/`, a vault row in
-//! `{row}/upriv-{folder id}-backups/`; each holds `rotating/` and `saves/`,
-//! where the zips are ([`super::backup_dirs`]).
-//! `{folder id}` is the vault id at the first backup there, kept in
-//! `persistence.json`, so a rename keeps finding it. The folder Upriv makes
-//! in a row holds its ID file ([`super::folder_id`]).
+//! Each choice keeps them in `upriv-backups/{vault id}/`: beside the data
+//! folder's `.upriv` for the default folder, inside the row for a row, whichever
+//! list holds it. That folder holds `rotating/` and `saves/`, where the zips
+//! are ([`super::backup_dirs`]). Each `upriv-backups` holds its
+//! `.upriv-folder.toml` ([`super::folder_file`]).
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
-use super::backup_dirs::{remove_empty_backup_folders, remove_empty_zips_dirs};
 use super::chain::ChoiceName;
-use super::folder_id::{remove_if_only_id, IdFile};
-use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
-use super::path_rules::{ListKind, SHARED_BACKUPS_CONTAINER};
-use crate::device::ThisDevice;
+use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, PlacedRow, Row};
+use super::path_rules::{same_path, ListKind, BACKUPS_FOLDER_NAME};
+use crate::device::{DeviceSystem, ThisDevice};
+use crate::host_fs::{is_tree_root, path_text};
 
 /// The app list's fixed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppBackupChoice {
-    DefaultPath,
+    Default,
 }
 
 impl FixedChoice for AppBackupChoice {
-    const LIST: ListKind = ListKind::Backup;
-    const ALL: &'static [Self] = &[Self::DefaultPath];
+    const LIST: ListKind = ListKind::BackupFolder;
+    const ALL: &'static [Self] = &[Self::Default];
 
     fn as_str(self) -> &'static str {
-        "default_path"
+        "default"
     }
 }
 
@@ -41,22 +39,22 @@ impl FixedChoice for AppBackupChoice {
 pub enum VaultBackupChoice {
     /// As App settings: the app's list.
     Inherit,
-    DefaultPath,
+    Default,
 }
 
 impl FixedChoice for VaultBackupChoice {
-    const LIST: ListKind = ListKind::Backup;
-    const ALL: &'static [Self] = &[Self::Inherit, Self::DefaultPath];
+    const LIST: ListKind = ListKind::BackupFolder;
+    const ALL: &'static [Self] = &[Self::Inherit, Self::Default];
 
     fn as_str(self) -> &'static str {
         match self {
             Self::Inherit => "inherit",
-            Self::DefaultPath => "default_path",
+            Self::Default => "default",
         }
     }
 }
 
-/// `[backups]` in `app_settings.toml`.
+/// `[backup_folders]` in `app_settings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppBackupFolders {
@@ -67,46 +65,30 @@ pub struct AppBackupFolders {
 /// Where a vault's backups go on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupPlace {
-    DefaultPath,
-    AppRow(Row),
-    VaultRow(Row),
+    Default,
+    AppRow(PlacedRow),
+    VaultRow(PlacedRow),
 }
 
 impl BackupPlace {
-    /// The folder Upriv makes in a row, which holds its ID file. A row that
-    /// already is that folder is used as it is. `None` for the default path.
-    pub fn container(&self, folder_id: &str) -> Option<PathBuf> {
-        let (row, name) = match self {
-            Self::DefaultPath => return None,
-            Self::AppRow(row) => (row, SHARED_BACKUPS_CONTAINER.to_string()),
-            Self::VaultRow(row) => (row, own_backups_name(folder_id)),
-        };
-        let base = super::row_folder(&row.path);
-        Some(if super::names_folder(&base, &name) {
-            base
-        } else {
-            base.join(name)
-        })
+    /// The `upriv-backups` of a row. `None` for the default folder, whose
+    /// place the data folder gives.
+    pub fn upriv_folder(&self) -> Option<PathBuf> {
+        self.row().map(upriv_folder_of_row)
     }
 
-    /// The folder that holds `rotating/` and `saves/`, for the folder Upriv
-    /// makes in a row at `container`.
-    pub fn dir_in(&self, container: PathBuf, folder_id: &str) -> PathBuf {
-        match self {
-            Self::AppRow(_) => container.join(folder_id),
-            Self::DefaultPath | Self::VaultRow(_) => container,
-        }
-    }
-
-    /// Remove `container`, the folder Upriv made in this row, once no zip and
-    /// nothing of the person's is in it. A folder that holds either stays.
-    pub(crate) fn remove_idle_container(&self, container: &Path) {
-        match self {
-            Self::VaultRow(_) => remove_empty_zips_dirs(container),
-            Self::AppRow(_) => remove_empty_backup_folders(container),
-            Self::DefaultPath => return,
-        }
-        remove_if_only_id(container, IdFile::Backups);
+    /// Whether both keep the zips in one folder. `beside` is the
+    /// `upriv-backups` of the default folder.
+    fn is_the_folder_of(&self, other: &Self, beside: &Path) -> bool {
+        let system = DeviceSystem::current();
+        let folder = |place: &Self| place.upriv_folder().unwrap_or_else(|| beside.into());
+        let same = |a: &str, b: &str| same_path(system, a, b);
+        let (a, b) = (folder(self), folder(other));
+        // A phone's row is told by its address: each has a root of its own here.
+        let rows = self.row().zip(other.row());
+        a == b
+            || same(&path_text(&a), &path_text(&b))
+            || rows.is_some_and(|(a, b)| same(&a.path, &b.path))
     }
 
     pub fn row(&self) -> Option<&Row> {
@@ -115,7 +97,7 @@ impl BackupPlace {
 
     pub fn listed(&self) -> Option<ListedRow<'_>> {
         match self {
-            Self::DefaultPath => None,
+            Self::Default => None,
             Self::AppRow(row) => Some(ListedRow::App(row)),
             Self::VaultRow(row) => Some(ListedRow::Vault(row)),
         }
@@ -125,13 +107,13 @@ impl BackupPlace {
     /// ([`ListedRow::key`]).
     pub fn key(&self) -> String {
         self.listed().map_or_else(
-            || AppBackupChoice::DefaultPath.as_str().to_string(),
+            || AppBackupChoice::Default.as_str().to_string(),
             ListedRow::key,
         )
     }
 
     /// The folder the person added, which must exist: a drive that is not
-    /// there is never made. `None` for the default path.
+    /// there is never made. `None` for the default folder.
     pub fn row_folder(&self) -> Option<PathBuf> {
         self.row().map(|row| super::row_folder(&row.path))
     }
@@ -139,103 +121,99 @@ impl BackupPlace {
     /// The choice as the UI names it. Each list numbers its own rows, so an
     /// app row and a vault row can have the same name.
     pub fn choice_name(&self) -> ChoiceName {
-        self.row().map_or(
+        self.listed().map_or(
             ChoiceName::Fixed {
-                choice: AppBackupChoice::DefaultPath.as_str(),
+                choice: AppBackupChoice::Default.as_str(),
             },
-            ChoiceName::of_row,
+            ListedRow::choice_name,
         )
     }
 }
 
-/// The folders the app list's fixed choice names here: a row may not repeat
-/// the data folder, whose `upriv-backups/` holds each vault's zips, nor that
-/// folder, where an app row would write beside them.
-pub fn app_fixed_backup_folders(data_folder: &Path) -> Vec<String> {
+/// The `upriv-backups` in the row's folder, or the row itself when it already
+/// is one.
+pub(crate) fn upriv_folder_of_row(row: &Row) -> PathBuf {
+    super::upriv_folder_in(&row.path, BACKUPS_FOLDER_NAME)
+}
+
+/// The folders Default folder names here, in both lists: a row may not repeat
+/// the data folder, nor its `upriv-backups/`.
+pub fn fixed_backup_folders(data_folder: &Path) -> Vec<String> {
     [
         data_folder.to_path_buf(),
-        data_folder.join(SHARED_BACKUPS_CONTAINER),
+        data_folder.join(BACKUPS_FOLDER_NAME),
     ]
     .iter()
-    .map(|path| crate::host_fs::path_text(path))
+    .map(|path| path_text(path))
     .collect()
 }
 
-/// `upriv-<folder id>-backups`.
-pub fn own_backups_name(folder_id: &str) -> String {
-    format!("upriv-{folder_id}-backups")
-}
-
-/// The folder with the ID file, for a folder `dir` that holds a vault's zips
-/// outside the data folder ([`is_backup_folder`]): itself when it is a
-/// vault's own, else the `upriv-backups` around it.
-pub(crate) fn container_of(dir: &Path) -> &Path {
-    dir.parent()
-        .filter(|parent| super::names_folder(parent, SHARED_BACKUPS_CONTAINER))
-        .unwrap_or(dir)
+/// The `upriv-backups` around `dir`, a folder that holds a vault's zips
+/// ([`is_backup_folder`]).
+pub(crate) fn upriv_folder_of(dir: &Path) -> &Path {
+    dir.parent().unwrap_or(dir)
 }
 
 /// Whether `dir` is a folder Upriv keeps a vault's zips in outside the data
-/// folder, for any vault: `upriv-<folder id>-backups` (a vault's row), or
-/// `<folder id>` inside `upriv-backups` (the app's row). Names compare the
-/// way [`super::names_folder`] compares them.
+/// folder, for any vault: `{vault id}` inside an `upriv-backups`, or inside a
+/// folder picked on a phone, whose root here does not tell its name. Names
+/// compare the way [`super::names_folder`] compares them.
 pub(crate) fn is_backup_folder(dir: &Path) -> bool {
     let Some(last) = dir.file_name().and_then(|last| last.to_str()) else {
         return false;
     };
-    let last = if cfg!(any(windows, target_os = "macos", target_os = "ios")) {
-        last.to_ascii_lowercase()
+    let last: String = if cfg!(any(windows, target_os = "macos", target_os = "ios")) {
+        last.to_lowercase().nfc().collect()
     } else {
-        last.to_string()
+        last.nfc().collect()
     };
-    let own = last
-        .strip_prefix("upriv-")
-        .and_then(|rest| rest.strip_suffix("-backups"));
-    if own.is_some_and(crate::paths::slug_id_is_valid) {
-        return true;
-    }
-    crate::paths::slug_id_is_valid(&last)
-        && dir
-            .parent()
-            .is_some_and(|parent| super::names_folder(parent, SHARED_BACKUPS_CONTAINER))
+    crate::paths::vault_id_is_valid(&last)
+        && dir.parent().is_some_and(|parent| {
+            super::names_folder(parent, BACKUPS_FOLDER_NAME) || is_tree_root(parent)
+        })
 }
 
-/// The folders a vault's backups may go to on this device, first to last,
-/// each once: the vault's own order, with the app's in the place of As System
-/// settings. Never empty: the default path always has a place.
+/// The folders a vault's backups may go to on this device, first to last: the
+/// vault's own order, with the app's in the place of As App settings. Two
+/// choices that keep the zips in one folder are one, the first. `beside` is
+/// the default folder's `upriv-backups`, which always has a place.
 pub fn chain(
+    beside: &Path,
     app: &AppBackupFolders,
     vault: &DeviceGroups<VaultBackupChoice>,
     device: &ThisDevice,
 ) -> Vec<BackupPlace> {
-    let mut chain = Vec::new();
+    let mut chain: Vec<BackupPlace> = Vec::new();
     let mut push = |place: BackupPlace| {
-        if !chain.contains(&place) {
+        if !chain
+            .iter()
+            .any(|kept| kept.is_the_folder_of(&place, beside))
+        {
             chain.push(place);
         }
     };
     for choice in vault.order_here(device) {
         match choice {
             Choice::Row(number) => {
-                if let Some(row) = vault.row_here(device, number) {
-                    push(BackupPlace::VaultRow(row.clone()));
+                if let Some(row) = vault.placed_here(device, number) {
+                    push(BackupPlace::VaultRow(row));
                 }
             }
             Choice::Fixed(VaultBackupChoice::Inherit) => {
                 for choice in app.devices.order_here(device) {
                     match choice {
                         Choice::Row(number) => {
-                            if let Some(row) = app.devices.row_here(device, number) {
-                                push(BackupPlace::AppRow(row.clone()));
+                            if let Some(row) = app.devices.placed_here(device, number) {
+                                push(BackupPlace::AppRow(row));
                             }
                         }
-                        Choice::Fixed(AppBackupChoice::DefaultPath) => {
-                            push(BackupPlace::DefaultPath);
+                        Choice::Fixed(AppBackupChoice::Default) => {
+                            push(BackupPlace::Default);
                         }
                     }
                 }
             }
-            Choice::Fixed(VaultBackupChoice::DefaultPath) => push(BackupPlace::DefaultPath),
+            Choice::Fixed(VaultBackupChoice::Default) => push(BackupPlace::Default),
         }
     }
     chain
@@ -256,12 +234,18 @@ mod tests {
         }
     }
 
+    /// The row `number`, at `place` of its list.
+    fn placed(place: u32, number: u32, path: &str) -> PlacedRow {
+        let row = row(number, path);
+        PlacedRow { row, place }
+    }
+
     #[cfg(unix)]
     #[test]
-    fn an_app_row_may_not_be_the_data_folder_nor_its_backups() {
+    fn a_row_may_not_be_the_data_folder_nor_its_backups() {
         use crate::folder_list::{apply_changes, GroupChange, ListChanges};
         let here = device(b"desk");
-        let fixed = app_fixed_backup_folders(Path::new("/data"));
+        let fixed = fixed_backup_folders(Path::new("/data"));
         for path in ["/data", "/data/upriv-backups/", "/data/other"] {
             let mut changes = ListChanges::<AppBackupChoice>::default();
             changes.groups.insert(
@@ -317,14 +301,15 @@ mod tests {
         vault
     }
 
-    const DEFAULT_PATH: Choice<AppBackupChoice> = Choice::Fixed(AppBackupChoice::DefaultPath);
+    /// The `upriv-backups` of the data folder.
+    const BESIDE: &str = "/data/upriv-backups";
+    const DEFAULT_CHOICE: Choice<AppBackupChoice> = Choice::Fixed(AppBackupChoice::Default);
     const INHERIT: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Inherit);
-    const OWN_DEFAULT_PATH: Choice<VaultBackupChoice> =
-        Choice::Fixed(VaultBackupChoice::DefaultPath);
+    const OWN_DEFAULT_PATH: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Default);
 
     #[test]
     fn session_priority_preserves_the_remaining_order_and_is_scoped_to_the_list() {
-        use crate::folder_list::session::{list_pick, prioritize, Member, Pick};
+        use crate::folder_list::session::{prioritize, set_list_pick, Member, Pick};
         let here = crate::device::this_device();
         let root = tempfile::tempdir().unwrap();
         let mut app = app_with(
@@ -332,21 +317,16 @@ mod tests {
             vec![row(1, "/one"), row(2, "/two")],
             vec![
                 Choice::Row(1),
-                Choice::Fixed(AppBackupChoice::DefaultPath),
+                Choice::Fixed(AppBackupChoice::Default),
                 Choice::Row(2),
             ],
         );
         let original = app.devices.order_here(here);
-        let mut pick = Pick {
+        let set = |pick| set_list_pick(root.path(), ListKind::BackupFolder, None, pick);
+        set(Some(Pick {
             choice: Member::Row(2),
-            order: vec![
-                Member::Row(1),
-                Member::Fixed("default_path".into()),
-                Member::Row(2),
-            ],
             path: Some("/two".into()),
-        };
-        list_pick(root.path(), ListKind::Backup, None, Some(pick.clone()));
+        }));
         prioritize(root.path(), Some("vault"), &mut app.devices);
         assert_eq!(app.devices.order_here(here), original);
         let mut runtime = app.clone();
@@ -355,8 +335,17 @@ mod tests {
             runtime.devices.order_here(here),
             [original[2], original[0], original[1]]
         );
-        pick.choice = Member::Row(1);
-        list_pick(root.path(), ListKind::Backup, None, Some(pick));
+        // Each row keeps the place the saved order gives it.
+        let own = DeviceGroups::default();
+        assert_eq!(
+            chain(Path::new(BESIDE), &runtime, &own, here),
+            [
+                BackupPlace::AppRow(placed(3, 2, "/two")),
+                BackupPlace::AppRow(placed(1, 1, "/one")),
+                BackupPlace::Default,
+            ]
+        );
+        set(None);
         prioritize(root.path(), None, &mut app.devices);
         assert_eq!(app.devices.order_here(here), original);
     }
@@ -365,62 +354,35 @@ mod tests {
     fn a_device_with_no_group_backs_up_into_the_data_folder() {
         assert_eq!(
             chain(
+                Path::new(BESIDE),
                 &AppBackupFolders::default(),
                 &DeviceGroups::default(),
                 &device(b"desk"),
             ),
-            [BackupPlace::DefaultPath]
+            [BackupPlace::Default]
         );
     }
 
     #[test]
-    fn the_folder_of_each_choice_holds_the_zips() {
-        let dir = |place: BackupPlace, id: &str| {
-            let container = place.container(id).unwrap();
-            place.dir_in(container, id)
-        };
-        assert_eq!(BackupPlace::DefaultPath.container("notes"), None);
-        assert_eq!(
-            dir(BackupPlace::AppRow(row(1, "/mnt/b")), "notes"),
-            PathBuf::from("/mnt/b/upriv-backups/notes")
-        );
-        assert_eq!(
-            dir(BackupPlace::AppRow(row(1, "/mnt/b/upriv-backups")), "notes"),
-            PathBuf::from("/mnt/b/upriv-backups/notes")
-        );
-        assert_eq!(
-            dir(BackupPlace::VaultRow(row(1, "/mnt/b")), "old-id"),
-            PathBuf::from("/mnt/b/upriv-old-id-backups")
-        );
-        assert_eq!(
-            dir(
-                BackupPlace::VaultRow(row(1, "/mnt/b/upriv-notes-backups")),
-                "notes"
-            ),
-            PathBuf::from("/mnt/b/upriv-notes-backups")
-        );
-    }
-
-    #[test]
-    fn a_backup_folder_is_one_a_row_choice_makes_for_any_vault() {
-        for place in [
-            BackupPlace::AppRow(row(1, "/mnt/b")),
-            BackupPlace::AppRow(row(1, "/mnt/b/upriv-backups")),
-            BackupPlace::VaultRow(row(1, "/mnt/b")),
-            BackupPlace::VaultRow(row(1, "/mnt/b/upriv-old-id-backups")),
-        ] {
-            let container = place.container("old-id").unwrap();
-            assert!(
-                is_backup_folder(&place.dir_in(container, "old-id")),
-                "{place:?}"
-            );
+    fn both_lists_keep_a_vaults_zips_in_the_same_folder_of_a_row() {
+        assert_eq!(BackupPlace::Default.upriv_folder(), None);
+        for path in ["/mnt/b", "/mnt/b/upriv-backups"] {
+            for place in [
+                BackupPlace::AppRow(placed(1, 1, path)),
+                BackupPlace::VaultRow(placed(1, 1, path)),
+            ] {
+                let upriv_folder = place.upriv_folder().unwrap();
+                assert_eq!(upriv_folder, Path::new("/mnt/b/upriv-backups"));
+                assert!(is_backup_folder(&upriv_folder.join("notes")));
+                assert_eq!(upriv_folder_of(&upriv_folder.join("notes")), upriv_folder);
+            }
         }
         for dir in [
             "/home/alice",
             "/home/alice/.ssh",
             "/mnt/b/upriv-backups",
-            "/mnt/b/upriv--backups",
-            "/mnt/b/upriv-Notes Trip-backups",
+            "/mnt/b/upriv-notes-backups",
+            "/mnt/b/upriv-backups/Notes Trip",
             "/mnt/b/other/notes",
             "/",
             "",
@@ -435,16 +397,16 @@ mod tests {
         let app = app_with(
             &here,
             vec![row(2, "/mnt/b"), row(1, "/mnt/a")],
-            vec![Choice::Row(2), DEFAULT_PATH, Choice::Row(1)],
+            vec![Choice::Row(2), DEFAULT_CHOICE, Choice::Row(1)],
         );
         let own = || vec![row(1, "/mnt/v")];
-        let vault_row = || BackupPlace::VaultRow(row(1, "/mnt/v"));
-        let app_row = |number, path| BackupPlace::AppRow(row(number, path));
+        let vault_row = |place| BackupPlace::VaultRow(placed(place, 1, "/mnt/v"));
+        let app_row = |place, number, path| BackupPlace::AppRow(placed(place, number, path));
         let through_app = || {
             vec![
-                app_row(2, "/mnt/b"),
-                BackupPlace::DefaultPath,
-                app_row(1, "/mnt/a"),
+                app_row(1, 2, "/mnt/b"),
+                BackupPlace::Default,
+                app_row(3, 1, "/mnt/a"),
             ]
         };
 
@@ -453,9 +415,9 @@ mod tests {
             own(),
             vec![Choice::Row(1), INHERIT, OWN_DEFAULT_PATH],
         );
-        let mut expected = vec![vault_row()];
+        let mut expected = vec![vault_row(1)];
         expected.extend(through_app());
-        assert_eq!(chain(&app, &first, &here), expected);
+        assert_eq!(chain(Path::new(BESIDE), &app, &first, &here), expected);
 
         let last = vault_with(
             &here,
@@ -463,8 +425,8 @@ mod tests {
             vec![INHERIT, Choice::Row(1), OWN_DEFAULT_PATH],
         );
         let mut expected = through_app();
-        expected.push(vault_row());
-        assert_eq!(chain(&app, &last, &here), expected);
+        expected.push(vault_row(2));
+        assert_eq!(chain(Path::new(BESIDE), &app, &last, &here), expected);
 
         let default_first = vault_with(
             &here,
@@ -472,12 +434,81 @@ mod tests {
             vec![OWN_DEFAULT_PATH, Choice::Row(1), INHERIT],
         );
         assert_eq!(
-            chain(&app, &default_first, &here),
+            chain(Path::new(BESIDE), &app, &default_first, &here),
             [
-                BackupPlace::DefaultPath,
-                vault_row(),
-                app_row(2, "/mnt/b"),
-                app_row(1, "/mnt/a"),
+                BackupPlace::Default,
+                vault_row(2),
+                app_row(1, 2, "/mnt/b"),
+                app_row(3, 1, "/mnt/a"),
+            ]
+        );
+    }
+
+    /// A phone's folder is reached at a root that does not tell its name: the
+    /// address does.
+    #[test]
+    fn an_upriv_backups_picked_on_a_phone_is_used_as_it_is() {
+        let tree = |id: &str| {
+            format!("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3A{id}")
+        };
+        for (id, holder) in [
+            ("upriv-backups", true),
+            ("Copies%2Fupriv-backups", true),
+            ("Copies", false),
+        ] {
+            let root = crate::host_fs::tree_root(&tree(id));
+            let upriv_folder = BackupPlace::VaultRow(placed(1, 1, &tree(id)))
+                .upriv_folder()
+                .unwrap();
+            let expected = if holder {
+                root
+            } else {
+                root.join("upriv-backups")
+            };
+            assert_eq!(upriv_folder, expected, "{id}");
+            assert!(is_backup_folder(&upriv_folder.join("notes")), "{id}");
+        }
+    }
+
+    #[test]
+    fn two_choices_that_lead_to_one_folder_are_one() {
+        let here = device(b"desk");
+        let app = app_with(
+            &here,
+            vec![
+                row(1, "/mnt/b"),
+                row(2, "/mnt/b/upriv-backups"),
+                row(3, "/data"),
+            ],
+            vec![
+                Choice::Row(3),
+                Choice::Row(2),
+                Choice::Row(1),
+                DEFAULT_CHOICE,
+            ],
+        );
+        let vault = vault_with(
+            &here,
+            vec![row(1, "/mnt/b/")],
+            vec![INHERIT, Choice::Row(1), OWN_DEFAULT_PATH],
+        );
+        assert_eq!(
+            chain(Path::new(BESIDE), &app, &vault, &here),
+            [
+                BackupPlace::AppRow(placed(1, 3, "/data")),
+                BackupPlace::AppRow(placed(2, 2, "/mnt/b/upriv-backups")),
+            ]
+        );
+        let first = vault_with(
+            &here,
+            vec![row(1, "/mnt/b/")],
+            vec![Choice::Row(1), OWN_DEFAULT_PATH, INHERIT],
+        );
+        assert_eq!(
+            chain(Path::new(BESIDE), &app, &first, &here),
+            [
+                BackupPlace::VaultRow(placed(1, 1, "/mnt/b/")),
+                BackupPlace::Default,
             ]
         );
     }
@@ -488,32 +519,24 @@ mod tests {
         let app = app_with(
             &here,
             vec![row(1, "/mnt/a")],
-            vec![Choice::Row(1), DEFAULT_PATH],
+            vec![Choice::Row(1), DEFAULT_CHOICE],
         );
         let text = toml::to_string(&app).unwrap();
-        assert!(text.contains("order = [1, \"default_path\"]"), "{text}");
+        assert!(text.contains("order = [1, \"default\"]"), "{text}");
         assert_eq!(toml::from_str::<AppBackupFolders>(&text).unwrap(), app);
     }
 
     #[test]
     fn a_choice_is_named_apart_in_each_list() {
-        assert_eq!(BackupPlace::DefaultPath.key(), "default_path");
+        assert_eq!(BackupPlace::Default.key(), "default");
         for (place, key) in [
-            (BackupPlace::AppRow(row(2, "/a")), "app-2"),
-            (BackupPlace::VaultRow(row(2, "/a")), "vault-2"),
+            (BackupPlace::AppRow(placed(1, 2, "/a")), "app-2"),
+            (BackupPlace::VaultRow(placed(1, 2, "/a")), "vault-2"),
         ] {
             assert_eq!(place.key(), key);
             assert!(ListedRow::is_key(key));
         }
-        for other in [
-            "app-",
-            "app-02",
-            "app-x",
-            "vault",
-            "data",
-            "f1",
-            "default_path",
-        ] {
+        for other in ["app-", "app-02", "app-x", "vault", "data", "f1", "default"] {
             assert!(!ListedRow::is_key(other), "{other}");
         }
     }

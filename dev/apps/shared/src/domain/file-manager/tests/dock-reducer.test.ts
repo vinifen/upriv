@@ -30,8 +30,8 @@ describe("fileManagerReducer", () => {
     expect(state.order).toEqual(["notes"]);
     expect(state.maximizedVaultId).toBe("notes");
     expect(state.focusedVaultId).toBe("notes");
-    expect(state.entries.notes?.surface).toBe("maximized");
-    expect(state.entries.notes?.displayName).toBe("Notes");
+    expect(state.entries.get("notes")?.surface).toBe("maximized");
+    expect(state.entries.get("notes")?.displayName).toBe("Notes");
   });
 
   it("ignores vaults that are not open", () => {
@@ -48,7 +48,7 @@ describe("fileManagerReducer", () => {
       vault: openNotes,
     });
     state = fileManagerReducer(state, { type: "open_from_vault", vault: openWork });
-    expect(state.entries.notes?.surface).toBe("minimized");
+    expect(state.entries.get("notes")?.surface).toBe("minimized");
     expect(state.maximizedVaultId).toBe("work");
     expect(state.order).toEqual(["notes", "work"]);
   });
@@ -61,7 +61,7 @@ describe("fileManagerReducer", () => {
     state = fileManagerReducer(state, { type: "minimize", vaultId: "notes" });
     expect(state.maximizedVaultId).toBeNull();
     state = fileManagerReducer(state, { type: "maximize", vaultId: "notes" });
-    expect(state.entries.notes?.surface).toBe("maximized");
+    expect(state.entries.get("notes")?.surface).toBe("maximized");
     expect(state.maximizedVaultId).toBe("notes");
     expect(state.focusedVaultId).toBe("notes");
   });
@@ -72,7 +72,7 @@ describe("fileManagerReducer", () => {
       vault: openNotes,
     });
     state = fileManagerReducer(state, { type: "dismiss", vaultId: "notes" });
-    expect(state.entries.notes).toBeUndefined();
+    expect(state.entries.get("notes")).toBeUndefined();
     expect(state.order).toEqual([]);
 
     state = fileManagerReducer(state, { type: "open_from_vault", vault: openNotes });
@@ -94,7 +94,7 @@ describe("fileManagerReducer", () => {
       ],
     });
     expect(state.order).toEqual(["notes"]);
-    expect(state.entries.work).toBeUndefined();
+    expect(state.entries.get("work")).toBeUndefined();
   });
 
   it("forwards workspace actions to the nested reducer", () => {
@@ -107,8 +107,8 @@ describe("fileManagerReducer", () => {
       vaultId: "notes",
       action: { type: "open_file", path: "/a.md" },
     });
-    expect(state.entries.notes?.workspace.openTabs).toEqual(["/a.md"]);
-    expect(state.entries.notes?.workspace.activeTabPath).toBe("/a.md");
+    expect(state.entries.get("notes")?.workspace.openTabs).toEqual(["/a.md"]);
+    expect(state.entries.get("notes")?.workspace.activeTabPath).toBe("/a.md");
   });
 
   it("tracks import-in-flight independently of minimize and opening another vault", () => {
@@ -121,15 +121,15 @@ describe("fileManagerReducer", () => {
       vaultId: "notes",
       inFlight: true,
     });
-    expect(state.entries.notes?.importInFlight).toBe(true);
+    expect(state.entries.get("notes")?.importInFlight).toBe(true);
 
     state = fileManagerReducer(state, { type: "minimize", vaultId: "notes" });
-    expect(state.entries.notes?.surface).toBe("minimized");
-    expect(state.entries.notes?.importInFlight).toBe(true);
+    expect(state.entries.get("notes")?.surface).toBe("minimized");
+    expect(state.entries.get("notes")?.importInFlight).toBe(true);
 
     state = fileManagerReducer(state, { type: "open_from_vault", vault: openWork });
-    expect(state.entries.notes?.importInFlight).toBe(true);
-    expect(state.entries.work?.importInFlight).toBe(false);
+    expect(state.entries.get("notes")?.importInFlight).toBe(true);
+    expect(state.entries.get("work")?.importInFlight).toBe(false);
     expect(state.maximizedVaultId).toBe("work");
   });
 
@@ -186,14 +186,14 @@ describe("fileManagerReducer", () => {
     });
     state = fileManagerReducer(state, { type: "minimize", vaultId: "notes" });
 
-    const beforeReset = state.entries.notes!;
+    const beforeReset = state.entries.get("notes")!;
     expect(beforeReset.layoutGeneration).toBe(0);
     expect(beforeReset.surface).toBe("minimized");
     expect(beforeReset.workspace.openTabs).toEqual(["/a.md"]);
     expect(beforeReset.workspace.dirtyPaths).toEqual(["/a.md"]);
 
     state = fileManagerReducer(state, { type: "reset_workspace", vaultId: "notes" });
-    const afterReset = state.entries.notes!;
+    const afterReset = state.entries.get("notes")!;
     expect(afterReset.surface).toBe("minimized");
     expect(afterReset.layoutGeneration).toBe(1);
     expect(afterReset.workspace.openTabs).toEqual([]);

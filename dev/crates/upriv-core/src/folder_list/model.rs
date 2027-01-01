@@ -21,7 +21,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::chain::ChoiceName;
-use super::folder_id::is_folder_id;
+use super::folder_file::is_folder_id;
 use super::path_rules::{path_issue, same_path, ListKind};
 use crate::device::{this_device, DeviceId, DeviceSystem, ThisDevice};
 use crate::error::{Result, UprivError};
@@ -153,7 +153,7 @@ pub struct Row {
     #[serde(default)]
     pub name: String,
     pub path: String,
-    /// The ID of the folder Upriv made in it ([`super::folder_id`]), kept
+    /// The ID of the folder Upriv made in it ([`super::folder_file`]), kept
     /// from its first use: it finds the folder again when its drive has
     /// another letter or mount point. Core's alone: a save never sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,30 +167,54 @@ impl Row {
     }
 }
 
+/// A row as its list holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedRow {
+    pub row: Row,
+    /// Its place in the order the list saves, from 1.
+    pub place: u32,
+}
+
+impl PlacedRow {
+    /// `row` for its folder alone, apart from any order.
+    pub fn unplaced(row: Row) -> Self {
+        Self { row, place: 0 }
+    }
+}
+
 /// A row of this device's, in the app's list of a feature or in a vault's own.
 /// Each list numbers its own rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListedRow<'a> {
-    App(&'a Row),
-    Vault(&'a Row),
+    App(&'a PlacedRow),
+    Vault(&'a PlacedRow),
 }
 
 const APP_ROW_KEY: &str = "app-";
 const VAULT_ROW_KEY: &str = "vault-";
 
 impl<'a> ListedRow<'a> {
-    pub fn row(self) -> &'a Row {
+    fn placed(self) -> &'a PlacedRow {
         match self {
             Self::App(row) | Self::Vault(row) => row,
         }
+    }
+
+    pub fn row(self) -> &'a Row {
+        &self.placed().row
+    }
+
+    /// The row as the UI names it.
+    pub fn choice_name(self) -> ChoiceName {
+        ChoiceName::of_row(self.placed())
     }
 
     /// Names the row across the two lists: in a record ([`super::StandIn`]),
     /// and in the key of a zip in a folder no record names.
     pub fn key(self) -> String {
         match self {
-            Self::App(row) => format!("{APP_ROW_KEY}{}", row.number),
-            Self::Vault(row) => format!("{VAULT_ROW_KEY}{}", row.number),
+            Self::App(PlacedRow { row, .. }) => format!("{APP_ROW_KEY}{}", row.number),
+            Self::Vault(PlacedRow { row, .. }) => format!("{VAULT_ROW_KEY}{}", row.number),
         }
     }
 
@@ -219,6 +243,10 @@ pub struct DeviceGroup<F: FixedChoice> {
     /// choice that always has a place ([`DeviceGroup::settle`]).
     #[serde(default)]
     pub order: Vec<Choice<F>>,
+    /// The choice this run uses before the order, in a copy of the list in
+    /// RAM ([`super::session::prioritize`]). The order keeps every place.
+    #[serde(skip)]
+    pub(crate) first: Option<Choice<F>>,
     #[serde(default)]
     pub next_number: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -232,6 +260,7 @@ impl<F: FixedChoice> DeviceGroup<F> {
             membership: (F::LIST != ListKind::DataFolder).then(uuid::Uuid::new_v4),
             system: device.system,
             order: settled_order(&[], &[]),
+            first: None,
             next_number: 1,
             rows: Vec::new(),
         }
@@ -275,6 +304,15 @@ impl<F: FixedChoice> DeviceGroup<F> {
 
     pub fn row(&self, number: u32) -> Option<&Row> {
         self.rows.iter().find(|row| row.number == number)
+    }
+
+    /// The choices this run uses, first to last.
+    fn order_now(&self) -> Vec<Choice<F>> {
+        let mut order = self.order.clone();
+        if let Some(at) = order.iter().position(|choice| Some(*choice) == self.first) {
+            order[..=at].rotate_right(1);
+        }
+        order
     }
 
     /// A group holds something while it has rows or another order than the
@@ -322,27 +360,21 @@ impl<F: FixedChoice> DeviceGroups<F> {
         self.here(device)?.row(number)
     }
 
-    /// `choice` as the UI and the log name it on this device.
-    pub fn choice_name(&self, device: &ThisDevice, choice: Choice<F>) -> ChoiceName {
-        match choice {
-            Choice::Row(number) => ChoiceName::Row {
-                number,
-                name: self
-                    .row_here(device, number)
-                    .map(|row| row.name.clone())
-                    .unwrap_or_default(),
-            },
-            Choice::Fixed(choice) => ChoiceName::Fixed {
-                choice: choice.as_str(),
-            },
-        }
+    /// This device's row `number`, with its place.
+    pub fn placed_here(&self, device: &ThisDevice, number: u32) -> Option<PlacedRow> {
+        let group = self.here(device)?;
+        let above = |choice: &&Choice<F>| **choice != Choice::Row(number);
+        Some(PlacedRow {
+            row: group.row(number)?.clone(),
+            place: group.order.iter().take_while(above).count() as u32 + 1,
+        })
     }
 
     /// The choices this device may use, first to last: its group's order, or
     /// the list's default.
     pub fn order_here(&self, device: &ThisDevice) -> Vec<Choice<F>> {
         self.here(device)
-            .map_or_else(|| settled_order(&[], &[]), |group| group.order.clone())
+            .map_or_else(|| settled_order(&[], &[]), DeviceGroup::order_now)
     }
 
     /// Put `choice` at the top of this device's order, as Use always does,
@@ -371,12 +403,6 @@ impl<F: FixedChoice> DeviceGroups<F> {
         group.rows.iter_mut().find(|row| row.number == number)
     }
 
-    /// Forget the ID of every row's folder: the next use of each makes one.
-    pub(crate) fn forget_row_ids(&mut self) {
-        let rows = self.0.values_mut().flat_map(|group| &mut group.rows);
-        rows.for_each(|row| row.id = None);
-    }
-
     /// The groups of the other devices.
     pub fn others<'a>(
         &'a self,
@@ -403,8 +429,8 @@ impl<F: FixedChoice> DeviceGroups<F> {
     }
 
     /// Fix a list read from a file, whose table is `field` there: a row
-    /// number that is zero or used again takes the next free number, a name
-    /// past [`ROW_NAME_MAX_CHARS`] is cut, every choice takes its place in
+    /// number that is zero or used again takes the next free number, a name is
+    /// cleaned ([`row_name`]), every choice takes its place in
     /// the order, and the next number rises above every row. A path the rules
     /// refuse stays: its row shows the problem.
     pub fn sanitize(&mut self, field: &str, fixes: &mut Fixes) {
@@ -456,8 +482,9 @@ impl<F: FixedChoice> DeviceGroups<F> {
                     next += 1;
                     fixes.fixed(&format!("{field}.*.rows.*.number"));
                 }
-                if row.name.trim().chars().count() > ROW_NAME_MAX_CHARS {
-                    row.name = row.name.trim().chars().take(ROW_NAME_MAX_CHARS).collect();
+                let name = row_name(&row.name);
+                if name != row.name.trim() {
+                    row.name = name;
                     fixes.fixed(&format!("{field}.*.rows.*.name"));
                 }
                 if row.id.as_deref().is_some_and(|id| !is_folder_id(id)) {
@@ -522,6 +549,14 @@ fn highest_number(rows: &[Row]) -> u32 {
     rows.iter().map(|row| row.number).max().unwrap_or(0)
 }
 
+/// A name as a list and its folder keep it: one line, with no space around
+/// it, of at most [`ROW_NAME_MAX_CHARS`] characters.
+pub(crate) fn row_name(name: &str) -> String {
+    let line: String = name.chars().filter(|c| !c.is_control()).collect();
+    let cut: String = line.trim().chars().take(ROW_NAME_MAX_CHARS).collect();
+    cut.trim_end().to_string()
+}
+
 fn check_rows(rows: &[Row]) -> std::result::Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
     for row in rows {
@@ -554,15 +589,15 @@ pub struct GroupChange<F: FixedChoice> {
     /// Every row of the group. The group's next number follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<Row>>,
+    /// The rows the person gave a name. A row saved before and not named here
+    /// keeps the name it has: the one sent with it may be an old copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamed: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_number: Option<u32>,
     /// Every choice of the group, first to last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<Vec<Choice<F>>>,
-    /// Rows whose folder the person says is gone for good: its ID is
-    /// forgotten, so the next use makes a new folder there.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub start_over: Vec<u32>,
 }
 
 impl<F: FixedChoice> Default for GroupChange<F> {
@@ -571,9 +606,9 @@ impl<F: FixedChoice> Default for GroupChange<F> {
             membership: None,
             remove: false,
             rows: None,
+            renamed: Vec::new(),
             next_number: None,
             order: None,
-            start_over: Vec::new(),
         }
     }
 }
@@ -608,6 +643,12 @@ impl<F: FixedChoice> ListChanges<F> {
             .id
             .as_ref()
             .is_some_and(|id| self.groups.contains_key(id))
+    }
+
+    /// True when the person gave a row of the current device a name.
+    pub(crate) fn names_here(&self, device: &ThisDevice) -> bool {
+        let change = device.id.as_ref().and_then(|id| self.groups.get(id));
+        change.is_some_and(|change| !change.renamed.is_empty())
     }
 }
 
@@ -689,14 +730,17 @@ fn apply_group_change<F: FixedChoice>(
         check_rows(rows).map_err(invalid)?;
         let rows: Vec<Row> = rows
             .iter()
-            .map(|row| Row {
-                number: row.number,
-                name: row.name.trim().to_string(),
-                path: row.path.trim().to_string(),
-                id: group
-                    .row(row.number)
-                    .filter(|before| before.path == row.path.trim())
-                    .and_then(|before| before.id.clone()),
+            .map(|row| {
+                let saved = group.row(row.number);
+                let kept = saved.filter(|_| !change.renamed.contains(&row.number));
+                Row {
+                    number: row.number,
+                    name: kept.map_or_else(|| row_name(&row.name), |saved| saved.name.clone()),
+                    path: row.path.trim().to_string(),
+                    id: saved
+                        .filter(|saved| saved.path == row.path.trim())
+                        .and_then(|saved| saved.id.clone()),
+                }
             })
             .collect();
         for row in &rows {
@@ -731,11 +775,6 @@ fn apply_group_change<F: FixedChoice>(
             return Err(invalid("the order names no row of the group"));
         }
         group.order.clone_from(order);
-    }
-    for row in &mut group.rows {
-        if change.start_over.contains(&row.number) {
-            row.id = None;
-        }
     }
     group.settle();
     Ok(())
@@ -774,7 +813,7 @@ pub(crate) mod tests {
     }
 
     impl FixedChoice for Spot {
-        const LIST: ListKind = ListKind::Unlocked;
+        const LIST: ListKind = ListKind::UnlockedFolder;
         const ALL: &'static [Self] = &[Self::Usual, Self::Beside];
 
         fn optional(self) -> bool {
@@ -996,16 +1035,21 @@ pub(crate) mod tests {
             "another path is another folder"
         );
 
-        let mut over = rows_change(Vec::new(), None);
-        over.rows = None;
-        over.start_over = vec![1];
-        apply_changes(&mut groups, &changes_for(&here, over), &here, &[]).unwrap();
-        assert_eq!(groups.row_here(&here, 1).unwrap().id, None);
+        // Taken off and added again, the same path is another row.
+        let again = vec![row(3, "/mnt/a"), row(2, "/mnt/c")];
+        apply_changes(
+            &mut groups,
+            &changes_for(&here, rows_change(again, None)),
+            &here,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(groups.row_here(&here, 3).unwrap().id, None);
 
-        groups.row_here_mut(&here, 1).unwrap().id = Some("not an id".into());
+        groups.row_here_mut(&here, 3).unwrap().id = Some("not an id".into());
         let mut fixes = Fixes::default();
         groups.sanitize("devices", &mut fixes);
-        assert_eq!(groups.row_here(&here, 1).unwrap().id, None);
+        assert_eq!(groups.row_here(&here, 3).unwrap().id, None);
         assert!(!fixes.is_empty());
     }
 

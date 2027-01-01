@@ -13,17 +13,19 @@ import {
   otherGroups,
   phoneFolderAddress,
   phoneFolderInput,
+  putFirst,
   removeDeviceLine,
   removeGroup,
   removeOptional,
   removeRow,
+  renameRow,
   restoreGroup,
   restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
+  setRowPath,
   unlistedChoice,
-  updateRow,
   type Choice,
   type DeviceGroup,
   type DeviceGroups,
@@ -31,6 +33,7 @@ import {
   type FolderListPolicy,
   type FolderRow,
   type HereDevice,
+  rowProblemText,
 } from "@upriv/shared";
 import { useDeviceEditor, useDeviceRegistry, useToast } from "@upriv/shared/react";
 import { Button, Collapse, DisclosureChevron, Toast, type DropdownMenuItem } from "@/components/ui";
@@ -39,9 +42,16 @@ import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 import { DeviceNameInput } from "./DeviceName";
-import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
-import { CARD_PADDING, ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
-import { problemKey } from "./problems";
+import { FolderGrip, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
+import {
+  CARD_PADDING,
+  ListBadge,
+  ListOverline,
+  PlaceMark,
+  RowMenu,
+  RowText,
+  UseAlwaysButton,
+} from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
@@ -231,6 +241,10 @@ function OtherDevice<F extends string>({
 
   const drag = useRowDrag();
   const count = group.order.length;
+  const lead = (choice: Choice<F>) => {
+    drag.follow(1);
+    onChange(putFirst(groups, device, choice, policy));
+  };
   const editItem = (choice: Choice<F>): DropdownMenuItem => ({
     id: "edit",
     label: t("folder_list.action.edit"),
@@ -334,14 +348,12 @@ function OtherDevice<F extends string>({
         <View style={[styles.deviceBody, divider]}>
           {visible.length > 0 ? (
             <View style={styles.rows}>
-              {visible.map(({ choice, row, removed }) => {
-                const place = removed ? null : group.order.indexOf(choice) + 1;
+              {visible.map(({ choice, row, removed, place }) => {
                 const position = drag.position(place, count, (by) =>
                   onChange(moveChoice(groups, device, choice, by, policy)),
                 );
                 const badge =
                   markUnsaved &&
-                  place !== null &&
                   (saved[id]?.order[place - 1] !== choice ||
                     (row && rowUnsaved(saved[id], row))) ? (
                     <ListBadge kind="unsaved" />
@@ -355,18 +367,23 @@ function OtherDevice<F extends string>({
                       collapsable={false}
                       key={choice}
                       style={[
-                        drag.target === place && { borderWidth: 2, borderColor: colors.accent },
                         styles.row,
                         { backgroundColor: colors.surfaceContainerHigh },
+                        rowDragStyle(drag, place, colors),
                       ]}
                     >
                       <View style={styles.top}>
                         <FolderGrip drag={drag} position={position} />
                         <PlaceMark place={place} />
                         <RowText title={title} badges={badge} />
+                        <UseAlwaysButton
+                          name={title}
+                          position={position}
+                          onUse={() => lead(choice)}
+                        />
                         {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                       </View>
-                      <Collapse open={editing === choice && count > 1}>
+                      <Collapse open={editing === choice && count > 1} reveal>
                         <PositionEditor position={position} />
                       </Collapse>
                     </View>
@@ -385,9 +402,9 @@ function OtherDevice<F extends string>({
                       ]}
                     >
                       <GripRoom count={count} />
-                      <PlaceMark place={place} />
+                      <PlaceMark place={null} />
                       <RowText
-                        title={rowLabel(row, t)}
+                        title={rowLabel(row.name, place, t)}
                         strikethrough
                         badges={<ListBadge kind="removing" />}
                         folder={shownPath(row.path) || t("folder_list.row.no_path")}
@@ -401,7 +418,7 @@ function OtherDevice<F extends string>({
                     </View>
                   );
                 const problem = problems.get(row.number) ?? null;
-                const rowName = rowLabel(row, t);
+                const rowName = rowLabel(row.name, place, t);
                 const shown = shownPath(row.path);
                 return (
                   <View
@@ -409,9 +426,9 @@ function OtherDevice<F extends string>({
                     collapsable={false}
                     key={row.number}
                     style={[
-                      drag.target === place && { borderWidth: 2, borderColor: colors.accent },
                       styles.row,
                       { backgroundColor: colors.surfaceContainerHigh },
+                      rowDragStyle(drag, place, colors),
                       problem ? { borderWidth: 2, borderColor: colors.vaultStatusRecovery } : null,
                     ]}
                   >
@@ -437,18 +454,27 @@ function OtherDevice<F extends string>({
                             accessibilityRole="alert"
                             style={[typography.caption, { color: colors.onErrorContainer }]}
                           >
-                            {t(problemKey(problem))}
+                            {rowProblemText(problem, policy.kind, t)}
                           </Text>
                         ) : null}
                       </RowText>
+                      <UseAlwaysButton
+                        name={rowName}
+                        position={position}
+                        onUse={() => lead(choice)}
+                      />
                       <RowMenu name={rowName} items={rowItems(row)} />
                     </View>
-                    <Collapse open={editing === row.number}>
+                    <Collapse open={editing === row.number} reveal>
                       <RowEditor
                         position={position}
                         name={row.name}
+                        // The folder holds the name, and only a device that reaches it can change it.
+                        nameHeld={
+                          row.id ? t("folder_list.name.other_device", { device: name }) : null
+                        }
                         onName={(value) =>
-                          onChange(updateRow(groups, id, row.number, { name: value }, policy))
+                          onChange(renameRow(groups, saved, id, row.number, value, policy))
                         }
                         folder={{
                           kind: "typed",
@@ -456,13 +482,11 @@ function OtherDevice<F extends string>({
                           storedAs: phone ? row.path : undefined,
                           onPath: (path) =>
                             onChange(
-                              updateRow(
+                              setRowPath(
                                 groups,
                                 id,
                                 row.number,
-                                {
-                                  path: phone ? phoneFolderAddress(path) : path,
-                                },
+                                phone ? phoneFolderAddress(path) : path,
                                 policy,
                               ),
                             ),

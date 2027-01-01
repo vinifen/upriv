@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::device::DeviceSystem;
 use crate::folder_list::PathIssue;
 
 #[derive(Debug, Error)]
@@ -87,9 +88,19 @@ pub enum UprivError {
     #[error("vault group not found: {0}")]
     VaultGroupNotFound(String),
 
-    /// Registry folder already exists (`vaults/<id>/`).
+    /// Something that is no vault stands where `vaults/<id>/` goes.
     #[error("vault already exists: {0}")]
     VaultAlreadyExists(PathBuf),
+
+    /// The name's folder would be one something else already holds, on this
+    /// system or on another a data folder goes to.
+    #[error("vault name taken: {}", .0.id)]
+    VaultNameTaken(Box<TakenName>),
+
+    /// The data folder's drive was mounted without the letters of the vault's
+    /// id: it would give the folder back under another name.
+    #[error("the drive was mounted without the letters of this name")]
+    VaultNameNotOnDrive,
 
     /// Unlock / wrap AEAD failed — treat as wrong password (do not distinguish tamper).
     #[error("wrong password")]
@@ -559,16 +570,51 @@ impl DataFolderDeleteRefusal {
 pub enum PlainDestinationReason {
     /// Inside `.upriv`, or the folder would contain the data folder.
     Reserved,
-    /// A drive root or the home folder itself.
-    SystemFolder,
-    /// Inside, around, or the same as another vault's folder.
-    Overlap,
+    /// Another vault's: one of the same name, in another data folder.
+    AnotherVault,
     /// The folder already holds files that are not this vault's.
     Occupied,
     /// The path is a file, a link, or not a real folder.
     NotAFolder,
     /// App-private storage on a phone. Other apps could not open the files.
     PrivateStorage,
+}
+
+/// A name no new vault takes, by the id it gives. Wire: an entry of
+/// `takenNames`, and the details of `vault_name_taken`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenName {
+    pub id: String,
+    pub by: NameHolder,
+}
+
+/// What holds a taken name. Wire `reason`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameHolder {
+    /// Another vault, of this name.
+    Vault { name: String },
+    /// An entry of `upriv-backups/`, beside `.upriv`, that is no vault's.
+    BackupsFolder,
+    /// The folder of the backups of another vault, of the name `vault`, that
+    /// had this name before.
+    WaitingBackups {
+        vault: String,
+        folder: String,
+        why: FolderWait,
+    },
+}
+
+/// Why a folder of a renamed vault's backups still has the name of an earlier
+/// id of it. Wire `details.why`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderWait {
+    /// Its drive is away, or stuck.
+    Away,
+    /// It answers, and could not take the new name.
+    NotRenamed,
+    /// Another device wrote there, and only that one renames it: its record
+    /// key ([`crate::device::ThisDevice::record_key`]) and its system.
+    OtherDevice { id: String, system: DeviceSystem },
 }
 
 /// One line of an import's list: an item that cannot be imported, found
@@ -637,8 +683,7 @@ impl PlainDestinationReason {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Reserved => "reserved",
-            Self::SystemFolder => "system_folder",
-            Self::Overlap => "overlap",
+            Self::AnotherVault => "another_vault",
             Self::Occupied => "occupied",
             Self::NotAFolder => "not_a_folder",
             Self::PrivateStorage => "private_storage",

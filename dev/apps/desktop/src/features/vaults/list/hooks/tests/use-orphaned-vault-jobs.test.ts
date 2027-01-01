@@ -37,15 +37,15 @@ describe("useOrphanedVaultJobs", () => {
       useOrphanedVaultJobs([row("downloads", "importing", "job-1")], [], jobs),
     );
 
-    expect(result.current.rowWork.downloads?.stop).toBe("ready");
+    expect(result.current.rowWork.get("downloads")?.stop).toBe("ready");
 
     await act(async () => {
       await Promise.resolve();
     });
 
     expect(jobs.status).toHaveBeenCalledWith("job-1");
-    expect(result.current.rowWork.downloads?.startedAt).toEqual(expect.any(Number));
-    expect(result.current.rowWork.downloads?.stop).toBe("ready");
+    expect(result.current.rowWork.get("downloads")?.startedAt).toEqual(expect.any(Number));
+    expect(result.current.rowWork.get("downloads")?.stop).toBe("ready");
   });
 
   it("ignores vaults owned by the current window", async () => {
@@ -58,7 +58,7 @@ describe("useOrphanedVaultJobs", () => {
       await Promise.resolve();
     });
 
-    expect(result.current.rowWork).toEqual({});
+    expect(result.current.rowWork).toEqual(new Map());
     expect(jobs.status).not.toHaveBeenCalled();
   });
 
@@ -82,7 +82,7 @@ describe("useOrphanedVaultJobs", () => {
       expect(result.current.stop("downloads")).toBe(true);
     });
     expect(jobs.stop).toHaveBeenCalledWith("job-1", "user");
-    expect(result.current.rowWork.downloads?.stop).toBe("stopping");
+    expect(result.current.rowWork.get("downloads")?.stop).toBe("stopping");
 
     await act(async () => {
       vi.advanceTimersByTime(JOB_PROGRESS_POLL_MS);
@@ -112,6 +112,6 @@ describe("useOrphanedVaultJobs", () => {
     });
 
     expect(onStopRefused).toHaveBeenCalledWith(error);
-    expect(result.current.rowWork.downloads?.stop).toBe("ready");
+    expect(result.current.rowWork.get("downloads")?.stop).toBe("ready");
   });
 });

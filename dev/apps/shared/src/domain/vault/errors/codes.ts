@@ -24,6 +24,10 @@ export const VAULT_ERROR_CODES = {
   VAULT_ALREADY_OPEN: "vault_already_open",
   VAULT_NOT_OPEN: "vault_not_open",
   VAULT_ALREADY_EXISTS: "vault_already_exists",
+  /** Something holds the name, or one with its folder form (`details`: `parseTakenVaultName`). */
+  VAULT_NAME_TAKEN: "vault_name_taken",
+  /** The data folder's drive was mounted without the letters of the name. */
+  VAULT_NAME_NOT_ON_DRIVE: "vault_name_not_on_drive",
   VAULT_UNLOCK_BLOCKED: "vault_unlock_blocked",
   INSUFFICIENT_RAM: "insufficient_ram",
   /**
@@ -180,6 +184,8 @@ export const VAULT_ERROR_CODES = {
   FOLDER_PATH_DUPLICATE: "folder_path_duplicate",
   /** A row inside a folder Upriv makes for another list (`details.path`). */
   FOLDER_OVERLAP: "folder_overlap",
+  /** A row inside a folder Upriv makes for this same list (`details.path`). */
+  FOLDER_INSIDE_UPRIV_FOLDER: "folder_inside_upriv_folder",
   /** An unlocked folder row a vault is open in cannot be deleted (`details.path`). */
   FOLDER_IN_USE: "folder_in_use",
   /**

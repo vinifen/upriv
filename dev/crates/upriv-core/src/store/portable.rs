@@ -7,7 +7,7 @@
 use std::ffi::OsStr;
 
 use super::tree::LOGICAL_NAME_MAX;
-use crate::paths::is_windows_reserved_device_name;
+use crate::paths::{is_refused_in_a_name, is_windows_reserved_device_name};
 
 /// The longest extension, its dot included, that a name cut to
 /// [`LOGICAL_NAME_MAX`] keeps at its end. A longer "extension" is part of
@@ -31,7 +31,7 @@ const KEPT_EXTENSION_MAX: usize = 32;
 pub fn portable_name(raw: &str) -> String {
     let replaced: String = raw
         .chars()
-        .map(|c| if forbidden(c) { '_' } else { c })
+        .map(|c| if is_refused_in_a_name(c) { '_' } else { c })
         .collect();
     let mut name = mark_reserved(strip_trailing(&replaced));
     if name.len() > LOGICAL_NAME_MAX {
@@ -69,12 +69,6 @@ pub(crate) fn utf8_prefix(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// A character no system holds in a name: a separator, one Windows refuses,
-/// or a control character (Unicode `Cc`).
-fn forbidden(c: char) -> bool {
-    matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
-}
-
 /// `name` without the whitespace and dots at its end, which Windows drops.
 fn strip_trailing(name: &str) -> &str {
     name.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
@@ -99,6 +93,17 @@ fn cut_keeping_extension(name: &str) -> String {
         }
     }
     utf8_prefix(name, LOGICAL_NAME_MAX).to_string()
+}
+
+/// The longest start of `text` that holds at most `max` UTF-16 units, cut
+/// between characters.
+pub(crate) fn utf16_prefix(text: &str, max: usize) -> &str {
+    let mut units = 0;
+    let end = text.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > max
+    });
+    end.map_or(text, |(at, _)| &text[..at])
 }
 
 /// `raw` as text, and whether a part of it was not Unicode.

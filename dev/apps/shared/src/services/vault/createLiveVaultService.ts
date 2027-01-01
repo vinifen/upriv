@@ -17,7 +17,12 @@ import type {
   VaultRenameResult,
   VaultService,
 } from "./VaultService";
-import type { VaultExportRequest, VaultExportResult, VaultListItem } from "../../domain/vault-list";
+import type {
+  VaultExportRequest,
+  VaultExportResult,
+  VaultList,
+  VaultListItem,
+} from "../../domain/vault-list";
 import type { VaultDeleteOutcome, VaultRow } from "../../domain/vault";
 import type { VaultDiskUsage } from "../../domain/vault-info";
 
@@ -26,10 +31,8 @@ function notImplemented(what: string): never {
 }
 
 export interface LiveVaultRpc {
-  listVaults: () => Promise<VaultListItem[]>;
+  listVaults: () => Promise<VaultList>;
   endedSessions: () => Promise<EndedVault[]>;
-  /** The taken ids of the last `listVaults` answer; omitted adapters take none. */
-  takenIds?: () => readonly string[];
   createVault: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
   getSettings: (vaultId: string) => Promise<VaultSettings | undefined>;
   /**
@@ -94,7 +97,6 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
 
     listVaults: () => rpc.listVaults(),
     endedSessions: () => rpc.endedSessions(),
-    takenIds: () => rpc.takenIds?.() ?? [],
     async createVault(input, job) {
       if (input.importPackage?.kind === "store") {
         if (!rpc.importStore) notImplemented("Vault copy import");

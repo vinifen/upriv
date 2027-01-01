@@ -27,30 +27,45 @@ use upriv_core::{
     hurry_close, known_vault_ids, list_vaults, load_app_settings, load_vault_groups,
     load_vault_settings, open_import_session, rebuild_vault, rename_vault,
     reorder_vault_group_vaults, reorder_vault_groups, resolve_data_folder,
-    save_app_settings_session, suggested_data_folder, update_blobs, update_vault_group,
-    vault_disk_usage, vault_key_status, vault_list_item, vault_quarantined_files, AppSettings,
-    CloseState, DataFolderContent, ImportEnd, InitialAppSettings, KdfCost, ResolveDataFolder,
-    ResolveDataFolderOptions, UpdateVaultGroupParams, VaultGroup, VaultListItem, VaultPlainFiles,
-    VaultSettings, VaultStorage, VaultStorageMode, VaultWelcome,
+    save_app_settings_session, suggested_data_folder, taken_names, update_blobs,
+    update_vault_group, vault_disk_usage, vault_key_status, vault_list_item,
+    vault_quarantined_files, vaults_lost_to_letters, AppSettings, CloseState, DataFolderContent,
+    FolderWait, ImportEnd, InitialAppSettings, KdfCost, NameHolder, ResolveDataFolder,
+    ResolveDataFolderOptions, TakenName, UpdateVaultGroupParams, VaultGroup, VaultListItem,
+    VaultPlainFiles, VaultSettings, VaultStorage, VaultStorageMode, VaultWelcome,
 };
 
 mod data_folder_ops;
 mod device_ops;
 mod folder_ops;
 mod job_ops;
+mod lanes;
 mod plain_ops;
 mod secret;
 mod vault_ops;
 
-pub use plain_ops::{vault_open_must_wait, vault_open_wait};
+pub use lanes::{lane_of, Lane, SHUTDOWN_METHOD};
+pub use plain_ops::vault_open_wait;
 use secret::SecretString;
 pub use vault_ops::{hurry_shutdown, ingest_content_fd, shutdown_is_now};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct RpcRequest {
     pub method: String,
-    #[serde(default)]
     pub params: Value,
+    /// [`upriv_core::give_ups`] when the app sent it: it may wait in its lane.
+    pub sent: u64,
+}
+
+impl RpcRequest {
+    /// A request sent now.
+    pub fn new(method: impl Into<String>, params: Value) -> Self {
+        Self {
+            method: method.into(),
+            params,
+            sent: upriv_core::give_ups(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -131,7 +146,28 @@ struct InitialAppSettingsParams {
     locale: Option<String>,
 }
 
+/// Run one call. A call of the light lane answers that its data folder does
+/// not respond once the person gives that data folder up, whatever its drive
+/// does. One that opens a data folder does not start when they did while it
+/// waited.
 pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
+    if lane_of(&req.method) != Lane::Light {
+        return dispatch(req);
+    }
+    let answer = match req.method.as_str() {
+        "data_folder_resolve" | "data_folder_apply" => {
+            upriv_core::run_opening(req.sent, move || dispatch(req))
+        }
+        _ => upriv_core::run_call(move || dispatch(req)),
+    };
+    answer.unwrap_or_else(|| {
+        map_core_err(upriv_core::UprivError::DataFolderUnavailable(
+            upriv_core::folder_probe::FolderState::NotResponding,
+        ))
+    })
+}
+
+fn dispatch(req: RpcRequest) -> RpcResponse {
     match req.method.as_str() {
         "app_version" => ok(json!({
             "version": upriv_core::app_version(),
@@ -153,6 +189,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "data_folder_apply" => data_folder_ops::apply(req.params),
         "data_folder_search" => data_folder_ops::search(req.params),
         "data_folder_returned" => data_folder_ops::returned(),
+        "data_folder_give_up" => data_folder_ops::give_up(),
         "log_list" => log_list(),
         "log_get" => log_get(req.params),
         "log_delete" => log_delete(req.params),
@@ -242,6 +279,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "backup_preview" => vault_ops::backup_preview(req.params),
         "backup_destinations" => vault_ops::backup_destinations(req.params),
         "backup_move" => vault_ops::backup_move(req.params),
+        "backup_follow_rename" => vault_ops::backup_follow_rename(req.params),
         "backup_save" => vault_ops::backup_save(req.params),
         "backup_write" => vault_ops::backup_write(req.params),
         "backup_export" => vault_ops::backup_export(req.params),
@@ -329,6 +367,7 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "status": "found",
                 "rootPath": root_path,
                 "source": source,
+                "choice": place.as_ref().map(|place| place.choice_name()),
                 "switch": switch,
                 "awaiting": upriv_core::waits_for_data_folder(),
                 "fileNotices": file_notices(),
@@ -957,36 +996,65 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
     })
 }
 
-/// The vaults of the data folder in use, with `takenIds`: the names of the
-/// entries of `upriv-backups/` beside `.upriv` that are vault ids no listed
-/// vault holds, which a new vault's id skips.
+/// The vaults of the data folder in use, with `takenNames`: the names no new
+/// vault takes beyond those of the vaults listed, and what holds each.
+/// `lettersLost`: a vault of it cannot be listed, because its drive was
+/// mounted without the letters of its name.
 fn vault_list() -> RpcResponse {
     let root = match optional_data_folder() {
         Ok(Some(root)) => root,
         Ok(None) => {
             return ok(json!({
                 "vaults": [],
-                "takenIds": [],
+                "takenNames": [],
+                "lettersLost": false,
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
             }));
         }
         Err(response) => return response,
     };
-    match list_vaults(&root) {
-        Ok(items) => {
-            let taken: Vec<String> = upriv_core::settings::backups_folder_ids(&root)
-                .into_iter()
-                .filter(|id| !items.iter().any(|item| &item.id == id))
-                .collect();
-            ok(json!({
-                "vaults": items.iter().map(vault_list_item_json).collect::<Vec<_>>(),
-                "takenIds": taken,
-                "fileNotices": file_notices(),
-                "tooNew": too_new(Some(root.root())),
-            }))
-        }
+    let listed = list_vaults(&root).and_then(|items| {
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        let taken = taken_names(&root, &ids)?;
+        Ok((items, taken))
+    });
+    match listed {
+        Ok((items, taken)) => ok(json!({
+            "vaults": items.iter().map(vault_list_item_json).collect::<Vec<_>>(),
+            "takenNames": taken.iter().map(taken_name_json).collect::<Vec<_>>(),
+            "lettersLost": vaults_lost_to_letters(&root),
+            "fileNotices": file_notices(),
+            "tooNew": too_new(Some(root.root())),
+        })),
         Err(error) => map_core_err(error),
+    }
+}
+
+fn taken_name_json(taken: &TakenName) -> Value {
+    match &taken.by {
+        NameHolder::Vault { name } => {
+            json!({ "id": taken.id, "reason": "vault", "vault": name })
+        }
+        NameHolder::BackupsFolder => json!({ "id": taken.id, "reason": "backups_folder" }),
+        NameHolder::WaitingBackups { vault, folder, why } => {
+            let (why, device) = match why {
+                FolderWait::Away => ("away", None),
+                FolderWait::NotRenamed => ("not_renamed", None),
+                FolderWait::OtherDevice { id, system } => {
+                    let device = json!({ "id": id, "system": system });
+                    ("other_device", Some(device))
+                }
+            };
+            json!({
+                "id": taken.id,
+                "reason": "waiting_backups",
+                "vault": vault,
+                "folder": folder,
+                "why": why,
+                "device": device,
+            })
+        }
     }
 }
 
@@ -1052,9 +1120,7 @@ fn vault_create(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    // Same trim `create_vault` persists — padded request ids still resolve via
-    // `vault_dir`, but the returned row must be looked up with that folder id.
-    let id = parsed.settings.vault.id.trim().to_string();
+    let id = parsed.settings.vault.id.clone();
     match create_vault_as_job(
         &root,
         parsed.settings,
@@ -1572,9 +1638,11 @@ fn vault_settings_save(params: Value) -> RpcResponse {
         return map_core_err(upriv_core::UprivError::VaultNotFound(dir));
     }
     match upriv_core::save_vault_settings_checked(&root, id, &parsed.settings, &parsed.lists) {
-        Ok(saved) => ok(
-            json!({ "id": id, "deviceRegistryPending": saved.device_registry_pending, "keptFolders": saved.kept_folders }),
-        ),
+        Ok(saved) => ok(json!({
+            "id": id,
+            "deviceRegistryPending": saved.device_registry_pending,
+            "unchangedNames": saved.unchanged_names,
+        })),
         Err(error) => map_core_err(error),
     }
 }
@@ -1601,6 +1669,7 @@ fn vault_rename(params: Value) -> RpcResponse {
             "previousId": result.previous_id,
             "displayName": result.display_name,
             "idChanged": result.id_changed,
+            "backupsWaiting": result.backups_waiting,
         })),
         Err(error) => map_core_err(error),
     }
@@ -1650,7 +1719,7 @@ fn app_settings_save(params: Value) -> RpcResponse {
                 "wrote": wrote,
                 "deviceRegistryPending": saved.device_registry_pending,
                 "unchangedVaults": saved.unchanged_vaults,
-                "keptFolders": saved.kept_folders,
+                "unchangedNames": saved.unchanged_names,
             }))
         }
         Err(error) => {
@@ -1790,6 +1859,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultAlreadyExists(p) => {
             ("vault_already_exists", Some(p.as_path()))
         }
+        upriv_core::UprivError::VaultNameTaken(_) => ("vault_name_taken", None),
+        upriv_core::UprivError::VaultNameNotOnDrive => ("vault_name_not_on_drive", None),
         upriv_core::UprivError::WrongPassword => ("wrong_password", None),
         upriv_core::UprivError::VaultAlreadyOpen(_) => ("vault_already_open", None),
         upriv_core::UprivError::VaultNotOpen(_) => ("vault_not_open", None),
@@ -1822,6 +1893,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             match issue {
                 upriv_core::folder_list::PathIssue::Reserved => "folder_path_reserved",
                 upriv_core::folder_list::PathIssue::Overlap => "folder_overlap",
+                upriv_core::folder_list::PathIssue::InsideUprivFolder => {
+                    "folder_inside_upriv_folder"
+                }
                 upriv_core::folder_list::PathIssue::Empty
                 | upriv_core::folder_list::PathIssue::NotAbsolute => "folder_path_invalid",
             },
@@ -1951,6 +2025,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultFileUnreadable { problem, .. } => {
             Some(json!({ "problem": problem.as_str() }))
         }
+        upriv_core::UprivError::VaultNameTaken(taken) => Some(taken_name_json(taken)),
         upriv_core::UprivError::PasswordChangeFileUnread { path } => Some(json!({ "path": path })),
         upriv_core::UprivError::PlainDestinationInvalid { reason, .. } => {
             let path = path.map(path_text).unwrap_or_default();
@@ -2111,6 +2186,22 @@ mod error_mapping_tests {
     }
 
     #[test]
+    fn a_folder_inside_upriv_backups_has_its_own_code_and_names_the_path() {
+        use upriv_core::folder_list::PathIssue;
+        let path = "/mnt/usb/upriv-backups/notes";
+        let refused = |issue| {
+            let path = path.into();
+            let error = upriv_core::UprivError::FolderPathRefused { path, issue };
+            super::map_core_err_response(error, false).error.unwrap()
+        };
+        let own = refused(PathIssue::InsideUprivFolder);
+        assert_eq!(own.code, "folder_inside_upriv_folder");
+        let details = serde_json::json!({ "path": path, "issue": "inside_upriv_folder" });
+        assert_eq!(own.details, Some(details));
+        assert_eq!(refused(PathIssue::Overlap).code, "folder_overlap");
+    }
+
+    #[test]
     fn a_file_another_program_holds_has_its_own_code() {
         let code = |error| {
             super::map_core_err_response(error, false)
@@ -2228,6 +2319,63 @@ mod error_mapping_tests {
         );
     }
 
+    /// A refused name says what holds it, as an entry of `takenNames` does.
+    #[test]
+    fn a_taken_name_says_what_holds_it_in_details() {
+        for (by, details) in [
+            (
+                upriv_core::NameHolder::Vault {
+                    name: "Fotos".into(),
+                },
+                json!({ "id": "fotos", "reason": "vault", "vault": "Fotos" }),
+            ),
+            (
+                upriv_core::NameHolder::BackupsFolder,
+                json!({ "id": "fotos", "reason": "backups_folder" }),
+            ),
+            (
+                upriv_core::NameHolder::WaitingBackups {
+                    vault: "Viagem".into(),
+                    folder: "/usb/upriv-backups/fotos".into(),
+                    why: upriv_core::FolderWait::Away,
+                },
+                json!({
+                    "id": "fotos",
+                    "reason": "waiting_backups",
+                    "vault": "Viagem",
+                    "folder": "/usb/upriv-backups/fotos",
+                    "why": "away",
+                    "device": null,
+                }),
+            ),
+            (
+                upriv_core::NameHolder::WaitingBackups {
+                    vault: "Viagem".into(),
+                    folder: "E:\\upriv-backups\\fotos".into(),
+                    why: upriv_core::FolderWait::OtherDevice {
+                        id: "a1b2".into(),
+                        system: upriv_core::DeviceSystem::Windows,
+                    },
+                },
+                json!({
+                    "id": "fotos",
+                    "reason": "waiting_backups",
+                    "vault": "Viagem",
+                    "folder": "E:\\upriv-backups\\fotos",
+                    "why": "other_device",
+                    "device": { "id": "a1b2", "system": "windows" },
+                }),
+            ),
+        ] {
+            let id = "fotos".to_string();
+            let taken = upriv_core::TakenName { id, by };
+            let refused = upriv_core::UprivError::VaultNameTaken(Box::new(taken));
+            let error = super::map_core_err_response(refused, false).error.unwrap();
+            assert_eq!(error.code, "vault_name_taken");
+            assert_eq!(error.details, Some(details));
+        }
+    }
+
     #[test]
     fn an_import_that_does_not_fit_says_how_much_it_needs() {
         let response = super::map_core_err_response(
@@ -2335,10 +2483,8 @@ mod error_mapping_tests {
             json!({ "id": "notes" }),
             json!({ "id": "notes", "text": "copied-secret" }),
         ] {
-            let response = super::handle_rpc(super::RpcRequest {
-                method: "vault_fs_clipboard_write".into(),
-                params,
-            });
+            let response =
+                super::handle_rpc(super::RpcRequest::new("vault_fs_clipboard_write", params));
             let error = response.error.expect("refused");
             assert!(
                 !error.message.contains("copied-secret"),
@@ -2353,10 +2499,10 @@ mod error_mapping_tests {
     fn unclaimed_calls_need_names() {
         crate::isolate_app_home();
         for method in ["vault_fs_unclaimed_put_back", "vault_fs_unclaimed_delete"] {
-            let response = super::handle_rpc(super::RpcRequest {
-                method: method.into(),
-                params: json!({ "id": "notes", "names": [] }),
-            });
+            let response = super::handle_rpc(super::RpcRequest::new(
+                method,
+                json!({ "id": "notes", "names": [] }),
+            ));
             assert_eq!(response.error.unwrap().code, "invalid_request", "{method}");
         }
     }
@@ -2403,6 +2549,7 @@ mod contract_tests {
         "data_folder_apply",
         "data_folder_search",
         "data_folder_returned",
+        "data_folder_give_up",
         "log_list",
         "log_get",
         "log_delete",
@@ -2492,6 +2639,7 @@ mod contract_tests {
         "backup_preview",
         "backup_destinations",
         "backup_move",
+        "backup_follow_rename",
         "backup_save",
         "backup_write",
         "backup_export",
@@ -2508,10 +2656,11 @@ mod contract_tests {
     #[test]
     fn registered_methods_are_not_unknown() {
         for method in REGISTERED_METHODS {
-            let response = handle_rpc(RpcRequest {
-                method: (*method).to_string(),
-                params: json!({}),
-            });
+            // It would end the calls of the tests beside this one. The daemon's tests make it.
+            if *method == "data_folder_give_up" {
+                continue;
+            }
+            let response = handle_rpc(RpcRequest::new(*method, json!({})));
             let code = response.error.as_ref().map(|e| e.code.as_str());
             assert_ne!(
                 code,
@@ -2522,10 +2671,7 @@ mod contract_tests {
     }
 
     fn call(method: &str, params: Value) -> RpcResponse {
-        handle_rpc(RpcRequest {
-            method: method.into(),
-            params,
-        })
+        handle_rpc(RpcRequest::new(method, params))
     }
 
     fn error_code(response: &RpcResponse) -> Option<&str> {
@@ -2816,10 +2962,7 @@ mod contract_tests {
 
     #[test]
     fn typo_method_is_unknown() {
-        let response = handle_rpc(RpcRequest {
-            method: "data_folder_clear_alias".into(),
-            params: json!({}),
-        });
+        let response = handle_rpc(RpcRequest::new("data_folder_clear_alias", json!({})));
         assert_eq!(
             response.error.as_ref().map(|e| e.code.as_str()),
             Some("unknown_method")
@@ -2829,10 +2972,10 @@ mod contract_tests {
     #[test]
     fn data_folder_export_needs_a_zip_name() {
         let dest = std::env::temp_dir();
-        let response = handle_rpc(RpcRequest {
-            method: "data_folder_export".into(),
-            params: json!({ "destDir": dest.to_str().expect("utf-8 temp dir") }),
-        });
+        let response = handle_rpc(RpcRequest::new(
+            "data_folder_export",
+            json!({ "destDir": dest.to_str().expect("utf-8 temp dir") }),
+        ));
         assert_eq!(
             response.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
@@ -2867,52 +3010,49 @@ mod contract_tests {
 
     #[test]
     fn log_event_vault_hidden_has_no_name_fields() {
-        let ok_response = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "vault_hidden" }),
-        });
+        let ok_response = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "vault_hidden" }),
+        ));
         assert!(ok_response.ok, "{ok_response:?}");
 
-        let other = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "app_started" }),
-        });
+        let other = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "app_started" }),
+        ));
         assert_eq!(
             other.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
         );
 
-        let crash = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "ui_crash" }),
-        });
+        let crash = handle_rpc(RpcRequest::new("log_event", json!({ "event": "ui_crash" })));
         assert!(crash.ok, "{crash:?}");
 
-        let group_hidden = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "vault_group_hidden" }),
-        });
+        let group_hidden = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "vault_group_hidden" }),
+        ));
         assert!(group_hidden.ok, "{group_hidden:?}");
 
-        let wipe_failed = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "import_cache_wipe_failed" }),
-        });
+        let wipe_failed = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "import_cache_wipe_failed" }),
+        ));
         assert!(wipe_failed.ok, "{wipe_failed:?}");
 
-        let wipe_with_path = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "import_cache_wipe_failed", "path": "/tmp/x" }),
-        });
+        let wipe_with_path = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "import_cache_wipe_failed", "path": "/tmp/x" }),
+        ));
         assert_eq!(
             wipe_with_path.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
         );
 
-        let with_name = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "vault_hidden", "name": "Secret" }),
-        });
+        let with_name = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "vault_hidden", "name": "Secret" }),
+        ));
         assert_eq!(
             with_name.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
@@ -2986,7 +3126,7 @@ mod contract_tests {
             json!({ "list": "data_folder", "path": "relative" }),
         );
         assert_eq!(refused.result.expect("result")["state"], "refused");
-        let no_path = call("folder_status", json!({ "list": "backup" }));
+        let no_path = call("folder_status", json!({ "list": "backup_folder" }));
         assert_eq!(error_code(&no_path), Some("invalid_request"));
     }
 

@@ -7,7 +7,7 @@ pub mod backup;
 pub(crate) mod backup_dirs;
 pub mod chain;
 pub mod data_folder;
-pub mod folder_id;
+pub mod folder_file;
 pub mod model;
 pub(crate) mod moved;
 pub mod path_rules;
@@ -16,15 +16,15 @@ pub mod unlocked;
 
 use std::path::PathBuf;
 
-pub use chain::{first_that_works, ChoiceName, ListName, Skipped, StandIn, Switch, Try, Walk};
-pub use folder_id::IdFile;
+pub use chain::{first_that_works, ChoiceName, Skipped, StandIn, Switch, Try, Walk};
+pub use folder_file::FOLDER_FILE_NAME;
 pub use model::{
     apply_changes, Choice, DeviceGroup, DeviceGroups, FixedChoice, GroupChange, ListChanges,
-    ListedRow, Row, ROW_NAME_MAX_CHARS,
+    ListedRow, PlacedRow, Row, ROW_NAME_MAX_CHARS,
 };
 pub use path_rules::{
     address_folder_name, is_within, path_issue, same_path, ListKind, PathIssue,
-    SHARED_BACKUPS_CONTAINER, UNLOCKED_CONTAINER,
+    BACKUPS_FOLDER_NAME, UNLOCKED_FOLDER_NAME,
 };
 
 /// The folder a row names on this device: its path, taken as it is
@@ -36,6 +36,22 @@ pub fn row_folder(path: &str) -> PathBuf {
         crate::host_fs::tree_root(path)
     } else {
         crate::host_fs::exact_path(std::path::Path::new(path))
+    }
+}
+
+/// The folder `name` Upriv makes in the row at `path`, or the row itself when
+/// it already is one. A phone's address tells the name of the folder picked,
+/// which its root here does not.
+fn upriv_folder_in(path: &str, name: &str) -> PathBuf {
+    let base = row_folder(path);
+    let is_one = match path_rules::address_folder_name(path) {
+        Some(picked) => picked == name,
+        None => names_folder(&base, name),
+    };
+    if is_one {
+        base
+    } else {
+        base.join(name)
     }
 }
 

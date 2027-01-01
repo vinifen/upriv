@@ -8,13 +8,15 @@ import {
   type Choice,
   type DataFolderApplyRequest,
   type DataFolderChoice,
+  type DataFolderGivenUp,
   type DataFolderListView,
   type FolderRow,
 } from "@upriv/shared";
-import { rpcDataFolderList, rpcDeviceInfo } from "@/lib/rpc";
+import { rpcDataFolderGiveUp, rpcDataFolderList, rpcDeviceInfo } from "@/lib/rpc";
 import { isAndroidDocumentsDefaultGrant } from "./documentsGrant";
 import { pickPhoneFolder } from "./pickPhoneFolder";
 import {
+  checkSafRoot,
   mountSafRoot,
   mountTree,
   safDocumentsGrant,
@@ -117,19 +119,39 @@ export function dataFolderAfter(
   return targetOf(after, stays ? inUse : first);
 }
 
-function mountAt(next: DataFolderMount): void {
+/** Serve `next` at the root, with no look at its drive. */
+function bindAt(next: DataFolderMount): void {
+  mountSafRoot(next.tree);
+  mounted = next;
+}
+
+/**
+ * Serve `next` at the root once its drive answers and can hold vaults. One
+ * that cannot leaves the root empty. When the person gave the data folder up
+ * meanwhile, or the root serves another by then, it stays as it is, and the
+ * caller must not go on: `isOvertaken`.
+ */
+async function mountAt(next: DataFolderMount): Promise<void> {
+  bindAt(next);
+  let failure: unknown = null;
   try {
-    mountSafRoot(next.tree);
-    mounted = next;
+    await checkSafRoot(next.tree);
   } catch (error) {
-    // A drive that is away leaves the root empty: core reports the choice failed.
-    try {
-      unmountDataFolder();
-    } catch {
-      // A removal still writes there: the root keeps what it served.
-    }
-    throw error;
+    failure = error;
   }
+  if (mounted !== next) {
+    throw new RpcError(DATA_FOLDER_ERROR_CODES.UNAVAILABLE, "the data folder was given up", {
+      reason: "not_responding",
+    });
+  }
+  if (failure === null) return;
+  emptyRoot();
+  throw failure;
+}
+
+/** A mount ended by {@link giveUpDataFolder}, or by another mount: as core answers a call given up. */
+export function isOvertaken(error: unknown): boolean {
+  return error instanceof RpcError && error.code === DATA_FOLDER_ERROR_CODES.UNAVAILABLE;
 }
 
 export function unmountDataFolder(): void {
@@ -137,11 +159,31 @@ export function unmountDataFolder(): void {
   mounted = null;
 }
 
+/** {@link unmountDataFolder}, unless a removal still writes there: the root keeps what it served. */
+function emptyRoot(): void {
+  try {
+    unmountDataFolder();
+  } catch {
+    // The next resolve mounts the one in use.
+  }
+}
+
+/**
+ * The person gave up the opening under way. Core first, so nothing waits for
+ * the drive; then the root lets go of it, and a mount still checking that
+ * drive changes nothing.
+ */
+export async function giveUpDataFolder(): Promise<DataFolderGivenUp> {
+  const given = await rpcDataFolderGiveUp();
+  emptyRoot();
+  return given;
+}
+
 /**
  * Mount the data folder this run is on, as the next resolve or settings read
- * needs it. A tree that is away, or Default with no Documents grant, leaves
- * the root empty: core then reports that choice as not answering, or the
- * first run.
+ * needs it. It asks nothing of the drive: core does, which knows the choice
+ * to name when the drive is away or the person gives it up. Default with no
+ * Documents grant leaves the root empty, which core reads as the first run.
  */
 export async function mountDataFolder(): Promise<void> {
   let list: DataFolderListView;
@@ -160,9 +202,9 @@ export async function mountDataFolder(): Promise<void> {
   }
   if (mounted?.tree === tree) return;
   try {
-    mountAt({ kind: now.kind, tree });
+    bindAt({ kind: now.kind, tree });
   } catch {
-    // Unmounted already; core reports the folder that does not answer.
+    // A removal still writes there: the root keeps what it serves.
   }
 }
 
@@ -185,14 +227,13 @@ export async function mountDefaultDataFolder(): Promise<void> {
     safPersist(picked);
     grant = picked;
   }
-  mountAt({ kind: "default", tree: grant });
+  await mountAt({ kind: "default", tree: grant });
 }
 
 /**
  * Serve Default's Documents grant at the data folder root, where a search
- * checks Default; with no grant held, or one that does not answer, the root
- * stays empty and core reports Default as not answering. The next resolve
- * mounts the one the search found.
+ * checks Default; with no grant held the root stays empty and core reports
+ * Default as not answering. The next resolve mounts the one the search found.
  */
 export function mountDefaultForSearch(): void {
   const grant = safDocumentsGrant();
@@ -201,16 +242,16 @@ export function mountDefaultForSearch(): void {
     return;
   }
   try {
-    mountAt({ kind: "default", tree: grant });
+    bindAt({ kind: "default", tree: grant });
   } catch {
-    // Unmounted already.
+    // A removal still writes there: the root keeps what it serves.
   }
 }
 
 /** Mount a row's picked tree at the data folder root. */
-export function mountRowDataFolder(tree: string): void {
+export async function mountRowDataFolder(tree: string): Promise<void> {
   safPersist(tree);
-  mountAt({ kind: "row", tree });
+  await mountAt({ kind: "row", tree });
 }
 
 /**
@@ -293,8 +334,8 @@ export function restoreDataFolder(previous: DataFolderMount | null): void {
     return;
   }
   try {
-    mountAt(previous);
+    bindAt(previous);
   } catch {
-    // The previous folder went away meanwhile; the next resolve reports it.
+    // A removal still writes there: the next resolve mounts the one in use.
   }
 }

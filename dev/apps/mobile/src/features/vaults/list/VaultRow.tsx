@@ -29,6 +29,7 @@ import { radii, spacing, vaultRowBoxShadow } from "@/theme/tokens";
 import { useVaultRowChrome } from "@/hooks/useVaultRowChrome";
 import { vaultToneIconColors, vaultToneRowSurface } from "@/theme/vault-status";
 import { DropOverRing } from "./DropOverRing";
+import { VaultBackupsFollowLine } from "./VaultBackupsFollowLine";
 import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
 import { VaultLastOpenedIndicator } from "./VaultLastOpenedIndicator";
@@ -77,6 +78,8 @@ interface VaultRowProps {
    * that did not finish, or the delete of the vault or of its backups that runs.
    */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
+  /** Stop the move of a renamed vault's folders of backups. */
+  onStopBackupsFollow: (vaultId: string) => void;
   onExport: (vault: VaultListItem) => void;
   onOpenDataFolder: () => void;
   /** Import, from More options: the Import into vault window. */
@@ -114,6 +117,7 @@ export function VaultRow({
   onCloseNow,
   onStopWork,
   onDeleteWork,
+  onStopBackupsFollow,
   onExport,
   onOpenDataFolder,
   onOpenImportInto,
@@ -283,6 +287,10 @@ export function VaultRow({
           {whenOrElapsed}
         </View>
       </View>
+      <VaultBackupsFollowLine
+        work={pipelineListStatus.backupsFollowing?.get(vault.id)}
+        onStop={() => onStopBackupsFollow(vault.id)}
+      />
       <VaultPlainRecordLine
         vault={vault}
         onRetry={onPlainRecordRetry}
@@ -314,6 +322,10 @@ export function VaultRow({
           {whenOrElapsed}
         </View>
       </View>
+      <VaultBackupsFollowLine
+        work={pipelineListStatus.backupsFollowing?.get(vault.id)}
+        onStop={() => onStopBackupsFollow(vault.id)}
+      />
       <VaultPlainRecordLine
         vault={vault}
         onRetry={onPlainRecordRetry}

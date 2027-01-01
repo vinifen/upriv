@@ -31,6 +31,7 @@ import {
   groupAssignmentClearOption,
   NO_VAULT_GROUPS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
+  vaultNameMessage,
   vaultPublicText,
   type CreateVaultDraft,
   type CreateVaultImportShape,
@@ -42,6 +43,7 @@ import {
   type I18nKey,
   type ImportLine,
   type PasswordWeakness,
+  type TakenVaultName,
   type VaultGroup,
 } from "@upriv/shared";
 import { releasePendingImport } from "@/platform/native/contentTreeImport";
@@ -75,6 +77,7 @@ import {
   ThemedInput,
   Warning,
   DisplayNameFieldError,
+  FieldProblem,
 } from "@/components/settings/settingsFields";
 import {
   KdfSection,
@@ -102,6 +105,8 @@ export function invalidateImportPicks(): void {
 
 interface StepProps extends Partial<CreateVaultStepFocusProps> {
   draft: CreateVaultDraft;
+  /** The names the vault cannot take. */
+  takenNames: readonly TakenVaultName[];
   /** What the step still misses, shown or not: a section with one of these opens by itself. */
   problems: readonly CreateVaultValidationCode[];
   /** The problems to show. */
@@ -463,6 +468,7 @@ function CreateVaultSourceStep({
 
 function CreateVaultNameStep({
   draft,
+  takenNames,
   errors,
   onChange,
   bindFieldRef,
@@ -472,6 +478,10 @@ function CreateVaultNameStep({
   const { t } = useTranslation();
   const { typography } = useTheme();
   const locked = createVaultSettingsLocked(draft);
+  // Until the person moves on, a blank name is one they have not typed yet.
+  const nameProblem = draft.displayName.trim()
+    ? vaultNameMessage(draft.displayName, takenNames)
+    : null;
   return (
     <View style={styles.fields}>
       <Text style={typography.bodyMuted}>{t("vault.create.name_intro")}</Text>
@@ -493,12 +503,8 @@ function CreateVaultNameStep({
             submitBehavior="submit"
             onSubmitEditing={() => onFieldSubmit?.("displayName")}
           />
-          <DisplayNameFieldError name={draft.displayName} allowEmpty />
-          <FieldErrors
-            errors={createVaultErrorsForField(errors, "displayName").filter(
-              (code) => code === "empty" || code === "duplicate",
-            )}
-          />
+          <FieldProblem problem={nameProblem} />
+          <FieldErrors errors={errors.filter((code) => code === "empty")} />
         </View>
       </SettingsLockedFields>
     </View>

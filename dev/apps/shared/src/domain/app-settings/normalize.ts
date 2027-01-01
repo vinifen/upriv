@@ -1,4 +1,4 @@
-import { APP_BACKUP_LIST, APP_UNLOCKED_LIST, parseDeviceGroups } from "../folder-lists";
+import { APP_BACKUP_LIST, APP_UNLOCKED_LIST, parseDeviceGroups, sentGroups } from "../folder-lists";
 import {
   LOG_ENTRIES_PER_FILE,
   LOG_KEEP_LAST_DEFAULT,
@@ -65,7 +65,7 @@ export function createDefaultAppSettings(): AppSettings {
       keep_last_entries: LOG_KEEP_LAST_DEFAULT,
     },
     unlocked_folders: { when_encrypted: false, devices: {} },
-    backups: { devices: {} },
+    backup_folders: { devices: {} },
   };
 }
 
@@ -120,7 +120,19 @@ export function normalizeAppSettings(settings: AppSettings): AppSettings {
       when_encrypted: settings.unlocked_folders?.when_encrypted === true,
       devices: parseDeviceGroups(settings.unlocked_folders?.devices, APP_UNLOCKED_LIST),
     },
-    backups: { devices: parseDeviceGroups(settings.backups?.devices, APP_BACKUP_LIST) },
+    backup_folders: {
+      devices: parseDeviceGroups(settings.backup_folders?.devices, APP_BACKUP_LIST),
+    },
   };
   return normalized;
+}
+
+/** `settings` as core reads them, without what only a draft of the lists holds. */
+export function sentAppSettings(settings: AppSettings): AppSettings {
+  const { unlocked_folders, backup_folders } = settings;
+  return {
+    ...settings,
+    unlocked_folders: { ...unlocked_folders, devices: sentGroups(unlocked_folders.devices) },
+    backup_folders: { devices: sentGroups(backup_folders.devices) },
+  };
 }

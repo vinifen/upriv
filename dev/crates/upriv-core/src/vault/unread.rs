@@ -152,7 +152,7 @@ mod tests {
     /// `b.bin`, and where its second chunk starts there.
     fn vault_with_a_wide_file(id: &str) -> (tempfile::TempDir, DataFolder, PathBuf, u64) {
         let (tmp, root) = data_folder_with(&[]);
-        create_vault(&root, quiet_settings(id, "Notes"), PASSWORD, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings(id, id), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, id, PASSWORD).unwrap();
         fs_write_file(&root, id, "/a.txt", b"first").unwrap();
         fs_write_file(&root, id, "/b.bin", &wide()).unwrap();
@@ -332,7 +332,7 @@ mod tests {
         let file = std::fs::File::open(&export.path).unwrap();
         let mut zip = zip::ZipArchive::new(file).unwrap();
         let mut body = Vec::new();
-        zip.by_name("Notes-plain-text/notes/b.bin")
+        zip.by_name("notes-plain-text/notes/b.bin")
             .unwrap()
             .read_to_end(&mut body)
             .unwrap();

@@ -17,8 +17,9 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 - The presence of `.upriv/deleting.json` blocks entry even when its body is damaged. Continue reads `overwrite` (default `keys`), `outside_backups` (default `false`), and `identities` (each vault's identity; an entry that does not read is absent, and that vault's identity is read again from its store). A newer or unreadable body uses the defaults and no identity. Never quarantine this mark.
 - For other records, invalid JSON, including invalid UTF-8 or a wrong file shape, is quarantined with its bytes intact before anything writes it. The file starts empty and a toast says so.
 
-**Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/upriv-backup.json`, `.upriv-plain`, `.upriv-unlocked-id`, locks.
+**Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/upriv-backup.json`, `.upriv-plain`, `.upriv-folder.toml`, locks.
 - Read strictly: their strictness is the protection (tokens, keys, hashes). Each failure lands on the safe side.
+- `.upriv-folder.toml` holds a proof and a label. Its `id` reads strictly, and a file with no ID Upriv writes says nothing. Its `name` never makes the ID invalid: it is trimmed, cut at 80 characters, and loses its control characters. The next use of the folder writes a file that says nothing again.
 
 ## Rules for every class
 
@@ -50,7 +51,7 @@ The `vault_settings.toml` a copy of a vault carries (in a store `.zip`, a backup
 
 A comment inside a file sits right above the section it explains: the two folder lists of `app_settings.toml`, and `[storage]` of a vault's own `vault_settings.toml` (never a copy's). That section is written on its own, after its comment (`SettingsBody`); nothing looks for a section's title in finished text.
 
-Titles: `# Upriv settings of this data folder.` (`app_settings.toml`), `# Upriv settings of this vault.` (`vault_settings.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them.
+Titles: `# Upriv settings of this data folder.` (`app_settings.toml`), `# Upriv settings of this vault.` (`vault_settings.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them. `.upriv-folder.toml` has one line of its own: `# Written by Upriv. The ID and name of this backups folder.` (or `data folder`, or `unlocked folder`).
 
 ## `format_version`
 
@@ -58,7 +59,7 @@ Titles: `# Upriv settings of this data folder.` (`app_settings.toml`), `# Upriv 
 - A missing number reads as 1. A number no Upriv writes (0, a fraction, a negative number, text) reads as 1 in a settings or records file. A proof with one does not read.
 - A number says what its file holds. A later Upriv raises it only when it writes something new into that file, and writes the lowest number that holds what the file holds.
 - An Upriv reads a number up to its own. It stops reading at a higher number and protects the file from writes, renames, moves, quarantine and deletion (`file_too_new`), and every save checks its file's number first, under the file's lock where it has one.
-- Only an explicit Delete data folder may remove newer files inside the chosen `.upriv` and its vaults' zips in `upriv-backups/` beside it. Both overwrite modes cover those files in full. The list file and outside backups remain protected. Overwrite files erases any file the person chose there, a newer one too.
+- Only an explicit Delete data folder may remove newer files inside the chosen `.upriv`, its vaults' zips in `upriv-backups/` beside it, and the `.upriv-folder.toml` of each Upriv folder it removes. Both overwrite modes cover those files in full. The list file and outside backups remain protected. Overwrite files erases any file the person chose there, a newer one too.
 - A newer file stops only what needs it, and the UI says "Needs a newer Upriv".
 - The store has one number, the header's, raised first. The index files, the key copies, and `positions.json` carry it, and every AAD binds it under the header's names. Another store file whose number is not its header's is damage.
 - A file keeps its name, its syntax, and the place of its number; a change of syntax takes a new file name.

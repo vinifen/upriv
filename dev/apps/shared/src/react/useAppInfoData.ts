@@ -164,7 +164,7 @@ export function useAppInfoData({
             passwords: settings.passwords,
             logging: settings.logging,
             unlockedFolders: settings.unlocked_folders,
-            backups: settings.backups,
+            backups: settings.backup_folders,
             lastOpenedVault,
           }
         : null,
@@ -181,7 +181,7 @@ export function useAppInfoData({
       settings.passwords,
       settings.logging,
       settings.unlocked_folders,
-      settings.backups,
+      settings.backup_folders,
       lastOpenedVault,
     ],
   );

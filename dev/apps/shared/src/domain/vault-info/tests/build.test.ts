@@ -23,6 +23,7 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    onRecord: true,
     nameRoom: null,
   };
 }
@@ -33,7 +34,7 @@ function dataFolder(
 ): VaultBackupSection {
   return {
     folder: "data",
-    kind: "default_path",
+    kind: "default",
     path: "/data/upriv-backups/notes",
     device: null,
     status: "ok",
@@ -68,7 +69,7 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
       erasing: { items: 0, bytes: 0 },
     },
     unlockedFolder: {
-      choice: { kind: "row", number: 1, name: "SSD" },
+      choice: { kind: "row", number: 1, place: 1, name: "SSD", path: "/mnt/SSD" },
       path: "/mnt/ssd/upriv-unlocked/Notes",
       mounted: true,
     },
@@ -479,12 +480,12 @@ describe("buildVaultInfoSections", () => {
 
   it("names the backup folder in use and each folder that holds zips", () => {
     expect(field(buildVaultInfoSections(snapshot(), t), "backup_folder_in_use")).toBe(
-      "folder_list.choice.default_path",
+      "folder_list.choice.default",
     );
     const usb: VaultBackupSection = {
       folder: "f1",
       kind: "in_use",
-      path: "/mnt/usb/upriv-notes-backups",
+      path: "/mnt/usb/upriv-backups/notes",
       device: { id: "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d", system: "linux" },
       status: "ok",
       entries: [entry("20260530120000-notes.zip", "2026-05-30T12:00:00.000Z", 5)],
@@ -502,14 +503,14 @@ describe("buildVaultInfoSections", () => {
       t,
     );
     const device = "Office";
-    const named = `/mnt/usb/upriv-notes-backups · ${t("device.name", { device, tag: "3f9c2" })}`;
+    const named = `/mnt/usb/upriv-backups/notes · ${t("device.name", { device, tag: "3f9c2" })}`;
     expect(field(sections, "backup_folder_in_use")).toBe(named);
     expect(field(sections, "backup_folder_f1")).toBe(named);
     expect(field(sections, "backup_folder_data")).toBeUndefined();
     const row = sections
       .flatMap((section) => section.fields)
       .find((one) => one.id === "backup_folder_f1");
-    expect(row?.openPath).toBe("/mnt/usb/upriv-notes-backups");
+    expect(row?.openPath).toBe("/mnt/usb/upriv-backups/notes");
   });
 
   it("names the paths core answers as the app names them, and opens them as they are", () => {

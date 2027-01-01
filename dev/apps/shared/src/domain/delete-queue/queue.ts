@@ -103,18 +103,18 @@ export function deleteQueuePipeline(
   waiting: readonly QueuedDelete[],
 ): DeleteQueuePipeline {
   const items: DeleteItem[] = running ? [running.item, ...waiting] : [...waiting];
-  const rowWork: Record<string, VaultRowWork> = {};
+  const rowWork = new Map<string, VaultRowWork>();
   for (const item of waiting) {
     if (item.kind !== "vault") continue;
-    rowWork[item.vaultId] = { startedAt: null, timed: true, stop: "ready", stoppingSince: null };
+    rowWork.set(item.vaultId, { startedAt: null, timed: true, stop: "ready", stoppingSince: null });
   }
   if (running?.item.kind === "vault") {
-    rowWork[running.item.vaultId] = {
+    rowWork.set(running.item.vaultId, {
       startedAt: running.startedAt,
       timed: true,
       stop: null,
       stoppingSince: null,
-    };
+    });
   }
   const runningVault = running?.item.kind === "vault" ? [running.item.vaultId] : [];
   const hurried = running !== null && (running.deleteNowAsked || running.item.now);

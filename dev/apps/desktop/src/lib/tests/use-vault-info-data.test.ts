@@ -43,6 +43,7 @@ const FOUND: DataFolderResolveResult = {
   status: "found",
   rootPath: "/data",
   source: "default",
+  choice: { kind: "fixed", choice: "default" },
   switch: null,
   awaiting: false,
   fileNotices: [],
@@ -122,7 +123,7 @@ describe("useVaultInfoData", () => {
     await act(async () =>
       root.resolve({
         status: "choice_failed",
-        choice: { kind: "row", number: 1, name: "USB" },
+        choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
         reason: "missing",
         ended: [],
         fileNotices: [],

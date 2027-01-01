@@ -11,6 +11,7 @@ export type {
   InitialAppSettings,
   DataFolderResolveResult,
   DataFolderResolveSource,
+  DataFolderGivenUp,
   DataFolderReturned,
   DataFolderSwitch,
 } from "./types";
@@ -32,13 +33,20 @@ export {
 } from "./errors";
 export type { DataFolderErrorCode } from "./errors";
 export {
+  LAUNCH_OPENING,
+  dataFolderNewsToast,
   dataFolderNoticeOffer,
   dataFolderNoticeText,
   dataFolderSwitchMessage,
   lastDataFolder,
   sessionsEndedMessage,
 } from "./change";
-export type { DataFolderNotice } from "./change";
+export type {
+  DataFolderNews,
+  DataFolderNotice,
+  DataFolderOpening,
+  DataFolderSetupScreen,
+} from "./change";
 export {
   DATA_FOLDER_ERROR_I18N_KEYS,
   formatDataFolderDeletedToast,
@@ -56,6 +64,7 @@ export {
   parseDataFolderSize,
   parseQuarantinedFiles,
   parseDataFolderResolve,
+  parseDataFolderGivenUp,
   parseDataFolderReturned,
 } from "./parse";
 export { DATA_FOLDER_CHOICE_GATE_IDLE, dataFolderGate } from "./dataFolderIntent";

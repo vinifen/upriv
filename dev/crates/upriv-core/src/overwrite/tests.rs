@@ -452,20 +452,19 @@ fn while_a_data_folder_is_copied_only_the_upriv_folder_stays() {
 }
 
 #[test]
-fn the_backup_folder_of_a_vaults_own_list_says_so() {
+fn a_folder_with_an_upriv_backups_in_it_says_so() {
     let dir = tempdir().unwrap();
-    let backups = dir.path().join("upriv-photos-backups");
-    fs::create_dir(&backups).unwrap();
-    fs::write(backups.join("backup.zip"), b"zip").unwrap();
-    let preview = run("own-list", vec![backups], None).unwrap();
-    assert_eq!(preview.upriv.len(), 1);
     for (name, holds) in [
         ("Upriv-Backups", true),
         ("upriv-backups", true),
         ("my-upriv-backups", false),
-        ("upriv-notes", false),
+        ("upriv-photos-backups", false),
     ] {
-        assert_eq!(is_backups(OsStr::new(name)), holds, "{name}");
+        let drive = dir.path().join(format!("drive-{name}"));
+        fs::create_dir_all(drive.join(name).join("photos")).unwrap();
+        fs::write(drive.join(name).join("photos/backup.zip"), b"zip").unwrap();
+        let preview = run(&format!("holds-{name}"), vec![drive], None).unwrap();
+        assert_eq!(preview.upriv.len(), usize::from(holds), "{name}");
     }
 }
 

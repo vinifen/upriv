@@ -4,18 +4,23 @@ import { backupDestinationLabels, backupMoveDestinations, backupsMovedInto } fro
 import type { BackupDestination, VaultBackupEntry, VaultBackupSection } from "../types";
 
 const t: ListTranslate = (key, params) => {
-  if (key === "folder_list.row.unnamed") return `Folder ${params?.number}`;
-  if (key === "folder_list.choice.default_path") return "Default path";
+  if (key === "folder_list.row.unnamed_at") return `Folder ${params?.place} (${params?.path})`;
+  if (key === "folder_list.choice.default") return "Default folder";
   throw new Error(`unexpected ${key}`);
 };
 
-function row(number: number, folder: string, name = ""): BackupDestination {
-  return { path: `${folder}/upriv-backups/notes`, choice: { kind: "row", number, name }, folder };
+/** The first row of a list. */
+function row(folder: string, name = ""): BackupDestination {
+  return {
+    path: `${folder}/upriv-backups/notes`,
+    choice: { kind: "row", number: 1, place: 1, name, path: folder },
+    folder,
+  };
 }
 
 const DEFAULT_PATH: BackupDestination = {
   path: "/home/ana/Upriv/upriv-backups/notes",
-  choice: { kind: "fixed", choice: "default_path" },
+  choice: { kind: "fixed", choice: "default" },
   folder: null,
 };
 
@@ -23,7 +28,7 @@ const DEFAULT_PATH: BackupDestination = {
 function section(path: string, keys: string[]): VaultBackupSection {
   return {
     folder: "data",
-    kind: "default_path",
+    kind: "default",
     path,
     device: null,
     status: "ok",
@@ -35,7 +40,7 @@ function section(path: string, keys: string[]): VaultBackupSection {
 }
 
 describe("backupMoveDestinations", () => {
-  const drive = row(1, "/media/~/USB");
+  const drive = row("/media/~/USB");
   const sections = [
     section(DEFAULT_PATH.path, ["data/rotating/a.zip", "data/saves/b.zip"]),
     section(drive.path, ["f2/rotating/c.zip"]),
@@ -71,38 +76,42 @@ describe("backupMoveDestinations", () => {
 });
 
 describe("backupDestinationLabels", () => {
-  it("names each folder as the lists do", () => {
+  it("names each folder by its name, or by its place and path while it has none", () => {
+    // The vault's list and the app's each have a first row.
     expect(
       backupDestinationLabels(
-        [row(1, "/media/~/USB"), row(2, "/mnt/nas", "Office NAS"), DEFAULT_PATH],
+        [row("/media/~/USB"), row("/mnt/a"), row("/mnt/nas", "Office NAS"), DEFAULT_PATH],
         t,
       ),
-    ).toEqual(["Folder 1", "Office NAS", "Default path"]);
+    ).toEqual(["Folder 1 (/media/~/USB)", "Folder 1 (/mnt/a)", "Office NAS", "Default folder"]);
   });
 
   it("tells folders of the same name apart by the end of the folder the person added", () => {
     expect(
       backupDestinationLabels(
-        [row(1, "/media/~/USB disk/"), row(1, "E:\\Backups"), row(2, "/mnt/nas"), DEFAULT_PATH],
+        [row("/media/~/USB disk/", "Copies"), row("E:\\Backups", "Copies"), DEFAULT_PATH],
         t,
       ),
-    ).toEqual(["Folder 1 · USB disk", "Folder 1 · Backups", "Folder 2", "Default path"]);
+    ).toEqual(["Copies · USB disk", "Copies · Backups", "Default folder"]);
   });
 
   it("shows a phone's folder by its name, never its address", () => {
     const tree = "content://com.android.externalstorage.documents/tree";
     expect(
       backupDestinationLabels(
-        [row(1, `${tree}/primary%3ADownload%2FCopies`), row(1, `${tree}/1234-5678%3A`)],
+        [
+          row(`${tree}/primary%3ADownload%2FCopies`, "Copies"),
+          row(`${tree}/1234-5678%3A`, "Copies"),
+        ],
         t,
       ),
-    ).toEqual(["Folder 1 · Copies", "Folder 1 · 1234-5678"]);
+    ).toEqual(["Copies · Copies", "Copies · 1234-5678"]);
   });
 
-  it("keeps the default path's name beside a folder the person named the same", () => {
-    expect(backupDestinationLabels([row(1, "/mnt/nas", "Default path"), DEFAULT_PATH], t)).toEqual([
-      "Default path · nas",
-      "Default path",
+  it("keeps the default folder's name beside a folder the person named the same", () => {
+    expect(backupDestinationLabels([row("/mnt/nas", "Default folder"), DEFAULT_PATH], t)).toEqual([
+      "Default folder · nas",
+      "Default folder",
     ]);
   });
 });

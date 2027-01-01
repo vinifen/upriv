@@ -48,7 +48,8 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
 ) {
   const inputRef = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => inputRef.current as HTMLInputElement, []);
-  useLayoutEffect(() => showPathEnd(inputRef.current), [value]);
+  // At every draw: Chromium also takes the text back to its start when a list moves the field.
+  useLayoutEffect(() => showPathEnd(inputRef.current));
   const locked = readOnly || disabled || !onChange;
   return (
     <div

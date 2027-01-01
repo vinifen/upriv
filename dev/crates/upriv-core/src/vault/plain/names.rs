@@ -11,14 +11,8 @@ use std::collections::{BTreeSet, HashMap};
 use unicode_normalization::UnicodeNormalization;
 
 use super::volume::FsFamily;
+use crate::paths::{is_refused_in_a_name, is_windows_reserved_device_name};
 use crate::store::{is_reserved_logical, VaultIndex};
-
-/// Windows treats these stems as devices on every volume, with any extension.
-const DEVICE_STEMS: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
-    "LPT9", "LPT¹", "LPT²", "LPT³",
-];
 
 /// Longest name outside Windows (`NAME_MAX`), in bytes of UTF-8.
 const MAX_NAME_BYTES: usize = 255;
@@ -54,17 +48,14 @@ impl NameRules {
             if name.encode_utf16().count() > MAX_NAME_UNITS {
                 return false;
             }
-            if name
-                .chars()
-                .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
-            {
+            if name.contains(is_refused_in_a_name) {
                 return false;
             }
             if name.ends_with('.') || name.ends_with(' ') {
                 return false;
             }
         }
-        !(self.device_names && is_device_name(name))
+        !(self.device_names && is_windows_reserved_device_name(name))
     }
 
     /// True when every component of a store path is allowed.
@@ -92,11 +83,6 @@ impl NameRules {
                 .join("/"),
         }
     }
-}
-
-fn is_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
-    DEVICE_STEMS.contains(&stem.to_uppercase().as_str())
 }
 
 /// Store paths this folder cannot hold: a refused name, or a name that is the

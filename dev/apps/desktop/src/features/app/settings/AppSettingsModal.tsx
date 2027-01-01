@@ -19,14 +19,20 @@ import {
   useOperationLimit,
   useDataFolderIntegrityClose,
 } from "@upriv/shared/react";
-import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
+import {
+  useDeviceService,
+  useFolderListService,
+  useTooNew,
+  useDataFolderService,
+} from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import {
   APP_BACKUP_LIST,
   APP_SETTINGS_SECTIONS,
   APP_UNLOCKED_LIST,
+  appFolderLists,
   appListChanges,
-  appBackupFixedFolders,
+  fixedBackupFolders,
   appSettingsEqual,
   appUnlockedFixedFolders,
   catalogTranslator,
@@ -127,15 +133,26 @@ export function AppSettingsModal({
   const pendingSaveRef = useRef(pendingSave);
   pendingSaveRef.current = pendingSave;
 
-  const sessionDraft = useFolderSessionDraft(open ? "app" : null, () => {
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
+  const formSettings = draft ?? settings;
+  const listBase = baseline ?? settings;
+  const hereId = here?.id ?? null;
+  const sessionDraft = useFolderSessionDraft({
+    service: useFolderListService(),
+    open,
+    vault: null,
+    hereId,
+    saved: appFolderLists(listBase),
+    draft: appFolderLists(formSettings),
+    onEdit: () => {
+      setSaveConfirmOpen(false);
+      setDiscardConfirmOpen(false);
+    },
   });
   const settingsDirty = useMemo(
     () =>
-      Boolean(draft && !appSettingsEqual(draft, baseline ?? settings)) ||
+      Boolean(draft && !appSettingsEqual(draft, listBase)) ||
       draftShowHiddenVaultsSession !== showHiddenVaultsSession,
-    [baseline, draft, draftShowHiddenVaultsSession, settings, showHiddenVaultsSession],
+    [draft, draftShowHiddenVaultsSession, listBase, showHiddenVaultsSession],
   );
   const isDirty = settingsDirty || sessionDraft.dirty;
 
@@ -307,9 +324,6 @@ export function AppSettingsModal({
     handleClose();
   };
 
-  const formSettings = draft ?? settings;
-  const listBase = baseline ?? settings;
-  const hereId = here?.id ?? null;
   // Save waits only when this draft leaves encrypted vaults with no folder here, so
   // a switch another device turned on never holds an unrelated save.
   const unlockedUnchosen =
@@ -330,11 +344,11 @@ export function AppSettingsModal({
     ) ||
     // A row may not repeat the data folder nor its upriv-backups.
     listDraftBlocks(
-      listBase.backups.devices,
-      formSettings.backups.devices,
+      listBase.backup_folders.devices,
+      formSettings.backup_folders.devices,
       APP_BACKUP_LIST,
       hereId,
-      here ? appBackupFixedFolders(here.system, resolvedRootPath) : [],
+      here ? fixedBackupFolders(here.system, resolvedRootPath) : [],
     );
 
   const handleSaveClick = () => {
@@ -506,7 +520,9 @@ export function AppSettingsModal({
       </div>
     </Modal>
   );
-  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
+  return (
+    <FolderSessionDraft.Provider value={sessionDraft.drafts}>{modal}</FolderSessionDraft.Provider>
+  );
 }
 
 interface SectionContext {
@@ -563,14 +579,14 @@ function renderAppSettingsSection(
           onChange={(patch) => patchDraft("unlocked_folders", patch)}
         />
       );
-    case "backups":
+    case "backup_folders":
       return (
         <AppSettingsBackupsSection
-          settings={draft.backups}
-          saved={context.saved.backups}
+          settings={draft.backup_folders}
+          saved={context.saved.backup_folders}
           here={context.here}
           dataFolderPath={context.dataFolderPath}
-          onChange={(patch) => patchDraft("backups", patch)}
+          onChange={(patch) => patchDraft("backup_folders", patch)}
         />
       );
     case "vault_list":

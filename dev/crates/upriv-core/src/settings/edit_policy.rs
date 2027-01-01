@@ -18,7 +18,7 @@ use crate::session::{
     is_unlock_in_flight, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     try_with_vault_dir_lock,
 };
-use crate::settings::list_saves::{apply_vault_lists, release_rows, ListsSaved, VaultListChanges};
+use crate::settings::list_saves::{apply_vault_lists, ListsSaved, VaultListChanges};
 use crate::settings::VaultSettings;
 
 /// Targets refused while the vault session is open, mid-close, or Argon2 is in flight.
@@ -82,6 +82,9 @@ pub fn refuse_settings_save_if_busy(
 ///
 /// A plaintext folder left by an earlier session blocks a change of this
 /// device's unlocked folder.
+///
+/// A folder the person named takes its name first, once the save is known to
+/// be a valid one, and with no lock of the vault held.
 pub fn save_vault_settings_checked(
     root: &DataFolder,
     vault_id: &str,
@@ -93,49 +96,17 @@ pub fn save_vault_settings_checked(
     if is_vault_preparing_at(vault_dir) {
         return Err(UprivError::VaultBusy);
     }
-    let leaving = try_with_vault_dir_lock(vault_dir, || {
-        if is_vault_preparing_at(vault_dir) {
-            return Err(UprivError::VaultBusy);
-        }
-        let before = crate::settings::load_vault_settings(vault_dir)?;
-        crate::vault::refuse_newer_vault_files(root, vault_dir)?;
-        if before.deleting.is_some() {
-            return Err(UprivError::VaultDeleting);
-        }
-        // Id / display_name are never a live `vault_settings_save` — always
-        // `vault_rename` first, even when the session is busy (do not mask as
-        // `vault_settings_busy`).
-        if after.vault.id != before.vault.id {
-            return Err(UprivError::VaultSettingsInvalid {
-                path: crate::settings::vault_settings_path(vault_dir),
-                detail:
-                    "changing [vault].id requires a migration flow; close vault and rename folder"
-                        .into(),
-            });
-        }
-        if after.vault.display_name != before.vault.display_name {
-            return Err(UprivError::VaultSettingsInvalid {
-                path: crate::settings::vault_settings_path(vault_dir),
-                detail: "changing [vault].display_name requires vault_rename".into(),
-            });
-        }
-        refuse_settings_save_if_busy(vault_dir, &before, after, lists)?;
-        if !quiet_targets_changed(&before, after, lists, this_device()).is_empty() {
-            crate::vault::ensure_no_leftover(root, vault_id)?;
-        }
-        let confirm_changed =
-            after.unlocked_folder.confirm_changes != before.unlocked_folder.confirm_changes;
-        if confirm_changed && (!is_vault_open_at(vault_dir) || is_vault_closing_at(vault_dir)) {
-            return Err(UprivError::VaultSettingsBusy {
-                target: "unlocked_folder.confirm_changes".into(),
-            });
-        }
-        let mut stored = after.clone();
-        stored.security.password_changed_at = before.security.password_changed_at.clone();
-        stored.storage = before.storage;
-        stored.deleting = before.deleting;
-        stored.importing = before.importing.clone();
-        let leaving = apply_vault_lists(root, &before, &mut stored, lists)?;
+    let mut lists = lists.clone();
+    let mut unchanged_names = Vec::new();
+    if lists.names_here() {
+        try_with_vault_dir_lock(vault_dir, || {
+            settings_to_store(root, vault_id, vault_dir, after, &lists).map(drop)
+        })?;
+        unchanged_names = crate::vault::name_vault_folders(root, vault_id, &mut lists);
+    }
+    try_with_vault_dir_lock(vault_dir, || {
+        let (stored, confirm_changed) =
+            settings_to_store(root, vault_id, vault_dir, after, &lists)?;
         if confirm_changed {
             crate::session::with_open_session(vault_dir, |session| {
                 let prev = session.index.confirm_changes;
@@ -149,16 +120,69 @@ pub fn save_vault_settings_checked(
         }
         crate::settings::save_vault_settings(vault_dir, &stored)?;
         crate::clipboard::reconfigure_for_vault(vault_dir, &stored.clipboard);
-        Ok(leaving)
+        Ok(())
     })?;
     let device_registry_pending = (!lists.backup.is_empty() || !lists.unlocked_folder.is_empty())
         && !super::app_settings::reconcile_devices(root);
-    let folder_id = crate::vault::backup_folder_id(vault_dir, vault_id);
     Ok(ListsSaved {
         device_registry_pending,
-        unchanged_vaults: Vec::new(),
-        kept_folders: release_rows(root, &leaving, &folder_id),
+        unchanged_names,
+        ..ListsSaved::default()
     })
+}
+
+/// What a save of `after` with `lists` stores for the vault, and whether
+/// Confirm new or changed folders changes with it; or why it cannot be saved.
+/// The caller holds the vault's directory lock.
+fn settings_to_store(
+    root: &DataFolder,
+    vault_id: &str,
+    vault_dir: &Path,
+    after: &VaultSettings,
+    lists: &VaultListChanges,
+) -> Result<(VaultSettings, bool)> {
+    if is_vault_preparing_at(vault_dir) {
+        return Err(UprivError::VaultBusy);
+    }
+    let before = crate::settings::load_vault_settings(vault_dir)?;
+    crate::vault::refuse_newer_vault_files(root, vault_dir)?;
+    if before.deleting.is_some() {
+        return Err(UprivError::VaultDeleting);
+    }
+    // Id / display_name are never a live `vault_settings_save` — always
+    // `vault_rename` first, even when the session is busy (do not mask as
+    // `vault_settings_busy`).
+    if after.vault.id != before.vault.id {
+        return Err(UprivError::VaultSettingsInvalid {
+            path: crate::settings::vault_settings_path(vault_dir),
+            detail: "changing [vault].id requires a migration flow; close vault and rename folder"
+                .into(),
+        });
+    }
+    if after.vault.display_name != before.vault.display_name {
+        return Err(UprivError::VaultSettingsInvalid {
+            path: crate::settings::vault_settings_path(vault_dir),
+            detail: "changing [vault].display_name requires vault_rename".into(),
+        });
+    }
+    refuse_settings_save_if_busy(vault_dir, &before, after, lists)?;
+    if !quiet_targets_changed(&before, after, lists, this_device()).is_empty() {
+        crate::vault::ensure_no_leftover(root, vault_id)?;
+    }
+    let confirm_changed =
+        after.unlocked_folder.confirm_changes != before.unlocked_folder.confirm_changes;
+    if confirm_changed && (!is_vault_open_at(vault_dir) || is_vault_closing_at(vault_dir)) {
+        return Err(UprivError::VaultSettingsBusy {
+            target: "unlocked_folder.confirm_changes".into(),
+        });
+    }
+    let mut stored = after.clone();
+    stored.security.password_changed_at = before.security.password_changed_at.clone();
+    stored.storage = before.storage;
+    stored.deleting = before.deleting;
+    stored.importing = before.importing.clone();
+    apply_vault_lists(root, &before, &mut stored, lists)?;
+    Ok((stored, confirm_changed))
 }
 
 #[cfg(test)]

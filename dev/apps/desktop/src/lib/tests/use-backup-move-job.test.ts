@@ -6,7 +6,7 @@ import { useBackupMoveJob } from "@upriv/shared/react";
 import { backupServiceStub } from "./backupStubs";
 
 const KEYS = ["data/rotating/20260101000000-notes.zip", "data/rotating/20260102000000-notes.zip"];
-const DEST = "/media/usb/upriv-notes-backups";
+const DEST = "/media/usb/upriv-backups/notes";
 
 /** The hook over a move this test settles. */
 function setup() {

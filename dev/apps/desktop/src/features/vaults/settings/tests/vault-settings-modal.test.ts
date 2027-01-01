@@ -4,10 +4,17 @@ import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ROW_ARM_CONFIRM_AFTER_MS,
+  RpcError,
+  VAULT_ERROR_CODES,
   createDefaultAppSettings,
+  type BackupService,
+  type TakenVaultName,
   type VaultListItem,
+  type VaultRenameResult,
+  type VaultService,
   type VaultSettings,
 } from "@upriv/shared";
+import { backupEntry } from "@/lib/tests/backupStubs";
 import { VaultSettingsModal } from "../VaultSettingsModal";
 
 const fuseInstall = vi.fn<() => Promise<boolean>>();
@@ -21,7 +28,31 @@ vi.mock("@/lib/rpc", async (original) => ({
   rpcFuseInstall: () => fuseInstall(),
 }));
 
-const rename = vi.fn<(id: string, name: string) => Promise<{ id: string; displayName: string }>>();
+const DEVICE = "a".repeat(32);
+const USB = "/media/usb/upriv-backups/notes";
+const RENAMED: VaultRenameResult = {
+  id: "work",
+  previousId: "notes",
+  displayName: "Work",
+  idChanged: true,
+  backupsWaiting: [USB],
+};
+const rename = vi.fn<VaultService["rename"]>();
+const listBackups = vi.fn<BackupService["listBackups"]>(async () => ({
+  sections: [
+    {
+      folder: "f1",
+      kind: "in_use",
+      path: USB,
+      device: { id: DEVICE, system: "linux" },
+      status: "ok",
+      entries: [backupEntry("20260101000000"), backupEntry("20260102000000", { onRecord: false })],
+      deleting: [],
+      tooNewCount: 0,
+      unreadableCount: 0,
+    },
+  ],
+}));
 const context = {
   settings: createDefaultAppSettings(),
   showHiddenVaultsSession: false,
@@ -46,8 +77,9 @@ vi.mock("@/platform/services", () => {
     registerSettings: vi.fn(),
     rename: (id: string, name: string) => rename(id, name),
   };
-  const device = { info: async () => ({ id: "a".repeat(32), system: "linux" }) };
-  const none = { resolve: async () => ({ status: "found", rootPath: "/data/Upriv/.upriv" }) };
+  const device = { info: async () => ({ id: DEVICE, system: "linux" }) };
+  const backups = { listBackups: (id: string) => listBackups(id) };
+  const none = { resolve: async () => ({ status: "found", rootPath: "/data/Upriv" }) };
   const folders = {
     session: async () => null,
     status: async () => ({ state: "ok", details: null }),
@@ -55,6 +87,7 @@ vi.mock("@/platform/services", () => {
   return {
     useFolderListService: () => folders,
     useVaultService: () => vault,
+    useBackupService: () => backups,
     useDeviceService: () => device,
     useDataFolderService: () => none,
     useOptionalClipboardService: () => null,
@@ -94,27 +127,30 @@ const press = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 const nameInput = () => screen.getByDisplayValue(/^(Notes|Work)$/) as HTMLInputElement;
 
 /** Open the window, name the vault Work, and confirm Save; the rename answers when the test says. */
-async function saveNewName() {
+async function saveNewName(beforeSave?: () => Promise<void>) {
   let resolve!: () => void;
   let reject!: (error: unknown) => void;
   rename.mockReturnValueOnce(
     new Promise((done, fail) => {
-      resolve = () => done({ id: "work", displayName: "Work" });
+      resolve = () => done(RENAMED);
       reject = fail;
     }),
   );
   const props = {
     vault: NOTES,
+    takenNames: [],
     area: "general" as const,
     open: true,
     onClose: vi.fn(),
     onNotice: vi.fn(),
+    onRenamed: vi.fn(),
   };
   const view = render(createElement(VaultSettingsModal, props));
   fireEvent.click(
     await screen.findByRole("button", { name: "modal.vault_settings.section.vault" }),
   );
   fireEvent.change(nameInput(), { target: { value: "Work" } });
+  await beforeSave?.();
   press("modal.vault_settings.save");
   press("modal.vault_settings.save_confirm_action");
   await waitFor(() => expect(rename).toHaveBeenCalledWith("notes", "Work"));
@@ -123,7 +159,7 @@ async function saveNewName() {
     hide: () => view.rerender(createElement(VaultSettingsModal, { ...props, open: false })),
     show: () => view.rerender(createElement(VaultSettingsModal, props)),
     resolve: () => act(async () => resolve()),
-    reject: () => act(async () => reject(new Error("no"))),
+    reject: (error: unknown = new Error("no")) => act(async () => reject(error)),
   };
 }
 
@@ -147,6 +183,7 @@ describe("VaultSettingsModal", () => {
       render(
         createElement(VaultSettingsModal, {
           vault: NOTES,
+          takenNames: [],
           area: "general",
           open: true,
           onClose: vi.fn(),
@@ -174,6 +211,7 @@ describe("VaultSettingsModal", () => {
     render(
       createElement(VaultSettingsModal, {
         vault: NOTES,
+        takenNames: [],
         area: "general",
         open: true,
         onClose: vi.fn(),
@@ -202,6 +240,35 @@ describe("VaultSettingsModal", () => {
     expect(onNotice).toHaveBeenCalledExactlyOnceWith("toast.settings_saved_for:Work");
   });
 
+  it("hands the rename over once it lands, and leaves the other backups by default", async () => {
+    const { onRenamed, resolve } = await saveNewName();
+    expect(onRenamed).not.toHaveBeenCalled();
+    await resolve();
+    expect(onRenamed).toHaveBeenCalledExactlyOnceWith(RENAMED, false);
+  });
+
+  it("takes the backups not on record here too when the person says so", async () => {
+    const { onRenamed, resolve } = await saveNewName(async () => {
+      const field = "modal.vault_settings.field.vault";
+      fireEvent.click(await screen.findByRole("switch", { name: `${field}.take_others` }));
+    });
+    await resolve();
+    expect(onRenamed).toHaveBeenCalledExactlyOnceWith(RENAMED, true);
+  });
+
+  it("looks for other backups only once the name is another folder's", async () => {
+    listBackups.mockClear();
+    const props = { takenNames: [], open: true, onClose: vi.fn(), onNotice: vi.fn() };
+    render(createElement(VaultSettingsModal, { ...props, vault: NOTES, area: "general" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "modal.vault_settings.section.vault" }),
+    );
+    fireEvent.change(nameInput(), { target: { value: "NOTES" } });
+    expect(listBackups).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByDisplayValue("NOTES"), { target: { value: "Work" } });
+    await waitFor(() => expect(listBackups).toHaveBeenCalledExactlyOnceWith("notes"));
+  });
+
   it("stays with the reason and what was typed when it fails, until an edit", async () => {
     const { onClose, onNotice, reject } = await saveNewName();
     await reject();
@@ -211,6 +278,33 @@ describe("VaultSettingsModal", () => {
     expect(onNotice).not.toHaveBeenCalled();
     fireEvent.change(nameInput(), { target: { value: "Notes" } });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says as it is typed why the vault cannot take the name, and does not save", async () => {
+    const takenNames: TakenVaultName[] = [
+      { id: "notes", reason: "vault", vault: "Notes" },
+      { id: "work", reason: "backups_folder" },
+    ];
+    const props = { takenNames, open: true, onClose: vi.fn(), onNotice: vi.fn() };
+    render(createElement(VaultSettingsModal, { ...props, vault: NOTES, area: "general" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "modal.vault_settings.section.vault" }),
+    );
+    const field = nameInput();
+    fireEvent.change(field, { target: { value: "Work" } });
+    expect(screen.getByRole("alert").textContent).toBe("vault.name.taken_by_backups_folder:work");
+    press("modal.vault_settings.save");
+    expect(screen.queryByText("modal.vault_settings.save_confirm_action")).toBeNull();
+    // Its own name, written another way, is no other vault's.
+    fireEvent.change(field, { target: { value: "NOTES" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says what core found holding the name when the list had not said it", async () => {
+    const { reject } = await saveNewName();
+    const holder: TakenVaultName = { id: "work", reason: "backups_folder" };
+    await reject(new RpcError(VAULT_ERROR_CODES.VAULT_NAME_TAKEN, "taken", holder));
+    expect(screen.getByRole("alert").textContent).toBe("vault.name.taken_by_backups_folder:work");
   });
 
   it("closes while it saves, and the toast says how it ended", async () => {
@@ -239,6 +333,7 @@ describe("VaultSettingsModal", () => {
     render(
       createElement(VaultSettingsModal, {
         vault: NOTES,
+        takenNames: [],
         area: "password" as const,
         open: true,
         onClose: vi.fn(),
@@ -289,6 +384,7 @@ describe("VaultSettingsModal", () => {
     render(
       createElement(VaultSettingsModal, {
         vault: { ...NOTES, kdf: { memoryMib: 256, passes: 8 } },
+        takenNames: [],
         area: "kdf" as const,
         open: true,
         onClose: vi.fn(),
@@ -320,10 +416,44 @@ describe("VaultSettingsModal", () => {
     now.mockRestore();
   });
 
+  it("holds Save for a backup folder that is the data folder, or inside its upriv-backups", async () => {
+    render(
+      createElement(VaultSettingsModal, {
+        vault: NOTES,
+        takenNames: [],
+        area: "general",
+        open: true,
+        onClose: vi.fn(),
+        onNotice: vi.fn(),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "modal.vault_settings.section.backup" }),
+    );
+    press("folder_list.action.add");
+    const path = screen.getByLabelText("folder_list.field.path");
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "modal.vault_settings.save",
+    });
+    const refused = [
+      ["/data/Upriv", "duplicate"],
+      ["/data/Upriv/upriv-backups", "duplicate"],
+      ["/data/Upriv/upriv-backups/notes", "inside_upriv_folder:upriv-backups"],
+    ];
+    for (const [typed, problem] of refused) {
+      fireEvent.change(path, { target: { value: typed } });
+      expect(await screen.findByText(`folder_list.problem.${problem}`), typed).toBeDefined();
+      expect(save.disabled, typed).toBe(true);
+    }
+    fireEvent.change(path, { target: { value: "/mnt/usb" } });
+    expect(save.disabled).toBe(false);
+  });
+
   it("goes from field to field with Enter, then to the change", async () => {
     render(
       createElement(VaultSettingsModal, {
         vault: NOTES,
+        takenNames: [],
         area: "password" as const,
         open: true,
         onClose: vi.fn(),

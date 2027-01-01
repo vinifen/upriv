@@ -10,13 +10,19 @@ describe("parseUnlockedDestination", () => {
         outcome: "folder",
         path: "/media/usb/upriv-unlocked/Notes",
         class: "removable",
-        skipped: { choice: { kind: "row", number: 1, name: "Disk A" }, reason: "missing" },
+        skipped: {
+          choice: { kind: "row", number: 1, place: 1, name: "Disk A", path: "/mnt/Disk-A" },
+          reason: "missing",
+        },
       }),
     ).toEqual({
       outcome: "folder",
       path: "/media/usb/upriv-unlocked/Notes",
       class: "removable",
-      skipped: { choice: { kind: "row", number: 1, name: "Disk A" }, reason: "missing" },
+      skipped: {
+        choice: { kind: "row", number: 1, place: 1, name: "Disk A", path: "/mnt/Disk-A" },
+        reason: "missing",
+      },
     });
     expect(
       parseUnlockedDestination({

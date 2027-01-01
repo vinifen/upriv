@@ -17,18 +17,19 @@ import {
   type ImportClassification,
 } from "..";
 import type { ErrorMessage } from "../../vault/errors/insufficientRam";
+import type { TakenVaultName } from "../../vault/vaultName";
 import { createVaultDraftFixture, vaultSettingsFixture } from "./fixtures";
 
-const EMPTY_CONTEXT: CreateVaultWizardContext = { existingDisplayNames: [], knownGroupIds: [] };
+const EMPTY_CONTEXT: CreateVaultWizardContext = { takenNames: [], knownGroupIds: [] };
 
 /** Core looked into the chosen file or folder, and this is what it found. */
 const classified = (
   found: Partial<ImportClassification> = {},
-  existingDisplayNames: readonly string[] = [],
+  takenNames: readonly TakenVaultName[] = [],
 ): CreateVaultWizardAction => ({
   type: "importClassified",
   found: { ...ORDINARY_FILES, ...found },
-  existingDisplayNames,
+  takenNames,
 });
 
 /** `password` opens the `.7z`, and this is what it holds. */
@@ -39,7 +40,7 @@ const passed = (
   type: "importPasswordTestPassed",
   password,
   found: { ...ORDINARY_FILES, ...found },
-  existingDisplayNames: [],
+  takenNames: [],
 });
 
 function reduce(
@@ -352,7 +353,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   it("gives a re-import a free name beside the vault it came from", () => {
     const state = reduce(
       openedAt("source", pickedZip()),
-      classified({ vaultName: "Carried" }, ["Carried"]),
+      classified({ vaultName: "Carried" }, [{ id: "carried", reason: "vault", vault: "Carried" }]),
     );
     expect(state.draft.displayName).toBe("Carried 2");
   });
@@ -579,16 +580,19 @@ describe("selectCreateVaultWizardView", () => {
     expect(selectCreateVaultWizardView(attempted, EMPTY_CONTEXT).inlineErrors).toContain("empty");
   });
 
-  it("says a name is taken as it is typed", () => {
-    const context = { ...EMPTY_CONTEXT, existingDisplayNames: ["test3"] };
-    const typed = (displayName: string) =>
+  it("holds the name step while the name is taken", () => {
+    const context: CreateVaultWizardContext = {
+      ...EMPTY_CONTEXT,
+      takenNames: [{ id: "test3", reason: "vault", vault: "test3" }],
+    };
+    const status = (displayName: string) =>
       selectCreateVaultWizardView(
         reduce(openedAt("name"), { type: "draftPatched", patch: { displayName } }),
         context,
-      ).inlineErrors;
-    expect(typed("test")).toEqual([]);
-    expect(typed("test3")).toEqual(["duplicate"]);
-    expect(typed("test34")).toEqual([]);
+      ).stepStatuses.name;
+    expect(status("test")).toBe("ready");
+    expect(status("test3")).toBe("incomplete");
+    expect(status("test34")).toBe("ready");
   });
 
   it("says how a .7z password test ended before the step is left", () => {

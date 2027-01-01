@@ -31,7 +31,11 @@ export function DeviceNameInput({
     t("folder_list.hint") +
     (edit.first
       ? " " +
-        t(device.kind === "backup" ? "folder_list.first_backup" : "folder_list.first_unlocked")
+        t(
+          device.kind === "backup_folder"
+            ? "folder_list.first_backup"
+            : "folder_list.first_unlocked",
+        )
       : "");
   return (
     <View style={styles.editor}>

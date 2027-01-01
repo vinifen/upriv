@@ -594,7 +594,7 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
-            sample_settings("notes", "My notes"),
+            sample_settings("notes", "Notes"),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -623,7 +623,7 @@ mod tests {
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(zip.path, out.path().join("My notes-upriv.zip"));
+        assert_eq!(zip.path, out.path().join("Notes-upriv.zip"));
         assert_eq!(zip.number, 1);
         let seven = export_logical_seven_zip(
             &root,
@@ -636,7 +636,7 @@ mod tests {
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(seven.path, out.path().join("My notes-sevenzip.7z"));
+        assert_eq!(seven.path, out.path().join("Notes-sevenzip.7z"));
         // An id with spaces around it names the same vault folder.
         let padded = export_store_zip(
             &root,
@@ -647,10 +647,7 @@ mod tests {
         )
         .unwrap();
         let members = zip_members(&padded.path);
-        assert_eq!(
-            &members[..2],
-            ["My notes-upriv_2/", "My notes-upriv_2/notes/"]
-        );
+        assert_eq!(&members[..2], ["Notes-upriv_2/", "Notes-upriv_2/notes/"]);
         crate::host_fs::remove_file(&padded.path).unwrap();
         let plain = export_plain_zip(
             &root,
@@ -661,13 +658,13 @@ mod tests {
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(plain.path, out.path().join("My notes-plain-text.zip"));
+        assert_eq!(plain.path, out.path().join("Notes-plain-text.zip"));
         assert_eq!(
             entry_names(out.path()),
             [
-                "My notes-plain-text.zip",
-                "My notes-sevenzip.7z",
-                "My notes-upriv.zip"
+                "Notes-plain-text.zip",
+                "Notes-sevenzip.7z",
+                "Notes-upriv.zip"
             ]
         );
     }
@@ -684,7 +681,7 @@ mod tests {
     fn a_taken_name_gets_the_next_free_number_and_nothing_is_replaced() {
         let (_tmp, root) = notes_root();
         let out = tempfile::tempdir().unwrap();
-        let older = out.path().join("My notes-upriv.zip");
+        let older = out.path().join("Notes-upriv.zip");
         crate::host_fs::write(&older, b"older export").unwrap();
         let zip = export_store_zip(
             &root,
@@ -694,19 +691,16 @@ mod tests {
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(zip.path, out.path().join("My notes-upriv_2.zip"));
+        assert_eq!(zip.path, out.path().join("Notes-upriv_2.zip"));
         assert_eq!(zip.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older export");
         // The outer package folder matches the numbered file name and holds the vault folder.
         let members = zip_members(&zip.path);
-        assert_eq!(
-            &members[..2],
-            ["My notes-upriv_2/", "My notes-upriv_2/notes/"]
-        );
-        assert!(members.contains(&"My notes-upriv_2/notes/store/header/vault.header".into()));
+        assert_eq!(&members[..2], ["Notes-upriv_2/", "Notes-upriv_2/notes/"]);
+        assert!(members.contains(&"Notes-upriv_2/notes/store/header/vault.header".into()));
 
         // A .7z still being written under the name holds it too.
-        let writing = out.path().join("My notes-sevenzip.7z.upriv-part");
+        let writing = out.path().join("Notes-sevenzip.7z.upriv-part");
         crate::host_fs::write(&writing, b"another export").unwrap();
         let seven = export_logical_seven_zip(
             &root,
@@ -719,15 +713,15 @@ mod tests {
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(seven.path, out.path().join("My notes-sevenzip_2.7z"));
+        assert_eq!(seven.path, out.path().join("Notes-sevenzip_2.7z"));
         assert_eq!(crate::host_fs::read(&writing).unwrap(), b"another export");
         assert_eq!(
             entry_names(out.path()),
             [
-                "My notes-sevenzip.7z.upriv-part",
-                "My notes-sevenzip_2.7z",
-                "My notes-upriv.zip",
-                "My notes-upriv_2.zip"
+                "Notes-sevenzip.7z.upriv-part",
+                "Notes-sevenzip_2.7z",
+                "Notes-upriv.zip",
+                "Notes-upriv_2.zip"
             ]
         );
     }
@@ -1171,7 +1165,7 @@ mode = "encrypted"
         close_vault(&root, &imported).unwrap();
     }
 
-    /// A closed vault `notes` ("My notes") with a file, an empty folder, and a layout.
+    /// A closed vault `notes` ("Notes") with a file, an empty folder, and a layout.
     fn vault_with_a_layout() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = notes_root();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -1209,10 +1203,7 @@ mode = "encrypted"
     fn a_plain_text_zip_is_one_folder_of_readable_files() {
         let (_tmp, root) = vault_with_a_layout();
         let zip = plain_zip(&root, "notes", EVERYTHING).unwrap();
-        assert_eq!(
-            zip_package(&zip),
-            Package::new("My notes-plain-text", "notes")
-        );
+        assert_eq!(zip_package(&zip), Package::new("Notes-plain-text", "notes"));
         // The vault folder holds the vault's files; what the export carries
         // about the vault sits beside it inside the package folder.
         assert_eq!(zip_names(&zip), ["docs/", "docs/hi.txt", "empty/"]);
@@ -1230,7 +1221,7 @@ mode = "encrypted"
             .file_names()
             .map(str::to_string)
             .collect();
-        assert!(names.contains(&"My notes-plain-text/.upriv-meta/vault_settings.toml".to_string()));
+        assert!(names.contains(&"Notes-plain-text/.upriv-meta/vault_settings.toml".to_string()));
         let bodies = zip_bodies(&zip);
         let meta_files = meta_bodies(&zip);
         let body = |name: &str| {
@@ -1245,7 +1236,7 @@ mode = "encrypted"
         let settings = body("vault_settings.toml");
         let parsed =
             crate::vault::carried_settings::parse_carried_vault_settings(&settings).unwrap();
-        assert_eq!(parsed.settings.vault.display_name, "My notes");
+        assert_eq!(parsed.settings.vault.display_name, "Notes");
         let effort = body("export.json");
         assert_eq!(
             crate::vault::meta_folder::read_carried_effort(&mut effort.as_slice()).unwrap(),
@@ -1336,10 +1327,7 @@ mode = "encrypted"
         // An empty vault is its package's two folders.
         let zip = plain_zip(&root, "notes", only_layout).unwrap();
         assert_eq!(zip_names(&zip), Vec::<String>::new());
-        assert_eq!(
-            zip_package(&zip),
-            Package::new("My notes-plain-text", "notes")
-        );
+        assert_eq!(zip_package(&zip), Package::new("Notes-plain-text", "notes"));
     }
 
     #[test]
@@ -1358,11 +1346,11 @@ mode = "encrypted"
             .unwrap()
         };
         let first = export();
-        assert_eq!(first.path, out.path().join("My notes-plain-text.zip"));
+        assert_eq!(first.path, out.path().join("Notes-plain-text.zip"));
         let second = export();
-        assert_eq!(second.path, out.path().join("My notes-plain-text_2.zip"));
+        assert_eq!(second.path, out.path().join("Notes-plain-text_2.zip"));
         let package = zip_package(&crate::host_fs::read(&second.path).unwrap());
-        assert_eq!(package, Package::new("My notes-plain-text_2", "notes"));
+        assert_eq!(package, Package::new("Notes-plain-text_2", "notes"));
         // The encrypted export has a name of its own.
         let encrypted = export_store_zip(
             &root,
@@ -1372,7 +1360,7 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(encrypted.path, out.path().join("My notes-upriv.zip"));
+        assert_eq!(encrypted.path, out.path().join("Notes-upriv.zip"));
     }
 
     /// Export `notes` as a `.7z` with no password, unlocked with `password`.
@@ -1414,7 +1402,7 @@ mode = "encrypted"
         let (_tmp, root) = vault_with_a_layout();
         let out = tempfile::tempdir().unwrap();
         let file = open_seven_zip(&root, b"pass-word-ok", out.path(), &test_job_id()).unwrap();
-        assert_eq!(file.path, out.path().join("My notes-sevenzip.7z"));
+        assert_eq!(file.path, out.path().join("Notes-sevenzip.7z"));
         assert!(crate::runtime_state::load_runtime_state(&root)
             .unwrap()
             .unfinished_files
@@ -1429,7 +1417,7 @@ mode = "encrypted"
         .unwrap();
         assert_eq!(
             reader
-                .read_file("My notes-sevenzip/notes/docs/hi.txt")
+                .read_file("Notes-sevenzip/notes/docs/hi.txt")
                 .unwrap(),
             b"hello-export"
         );
@@ -1987,11 +1975,11 @@ mode = "encrypted"
                 .settings
                 .read()
                 .map(|found| found.settings.vault.display_name.as_str()),
-            Some("My notes")
+            Some("Notes")
         );
         assert!(probe.workspace);
         // The new vault takes the name as it was typed, which the settings hold.
-        assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probe.vault_name.as_deref(), Some("Notes"));
         let bare = probe_import_zip_bytes(&plain_zip(&root, "notes", VAULT_FILES_ONLY).unwrap());
         let bare = bare.unwrap();
         assert!(bare.settings.read().is_none());
@@ -2132,9 +2120,9 @@ mode = "encrypted"
         let probe =
             probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).unwrap();
         // The settings it carries name the vault.
-        assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probe.vault_name.as_deref(), Some("Notes"));
         let carried = probe.settings.read().expect("settings");
-        assert_eq!(carried.settings.vault.display_name, "My notes");
+        assert_eq!(carried.settings.vault.display_name, "Notes");
         assert_eq!(carried.kdf, Some(FAST_KDF));
         assert!(matches!(
             probe_logical_seven_zip(&root, &bytes, b"not-the-password", &test_job_id()),
@@ -2189,7 +2177,7 @@ mode = "encrypted"
         let probe = |path: &Path| {
             let probed = crate::vault::probe_import_zip(&root, path.to_str().unwrap()).unwrap();
             // Its settings name the vault, whatever the file is called.
-            assert_eq!(probed.vault_name.as_deref(), Some("My notes"));
+            assert_eq!(probed.vault_name.as_deref(), Some("Notes"));
             probed
         };
 
@@ -2315,17 +2303,17 @@ mode = "encrypted"
                 .map(|entry| entry.name())
                 .collect();
             assert!(
-                raw_names.contains(&"My notes-sevenzip/.upriv-meta/vault_settings.toml"),
+                raw_names.contains(&"Notes-sevenzip/.upriv-meta/vault_settings.toml"),
                 "{raw_names:?}"
             );
             assert!(
-                raw_names.contains(&"My notes-sevenzip/notes/docs/hi.txt"),
+                raw_names.contains(&"Notes-sevenzip/notes/docs/hi.txt"),
                 "{raw_names:?}"
             );
             assert!(
                 raw_names
                     .iter()
-                    .all(|name| name.starts_with("My notes-sevenzip/")),
+                    .all(|name| name.starts_with("Notes-sevenzip/")),
                 "{raw_names:?}"
             );
         }
@@ -2336,7 +2324,7 @@ mode = "encrypted"
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(probed_seven.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probed_seven.vault_name.as_deref(), Some("Notes"));
         let imported_seven = crate::vault::import_logical_seven_zip_path(
             &root,
             sample_settings("imp-seven", "Imp seven"),
@@ -2367,7 +2355,7 @@ mode = "encrypted"
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
         let probe =
             probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).unwrap();
-        assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probe.vault_name.as_deref(), Some("Notes"));
         assert!(probe.settings.read().is_some());
     }
 
@@ -2790,7 +2778,7 @@ mode = "encrypted"
         assert!(probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).is_err());
         let probed =
             probe_logical_seven_zip(&root, &bytes, b"separate-7z-pass", &test_job_id()).unwrap();
-        assert_eq!(probed.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probed.vault_name.as_deref(), Some("Notes"));
         import_logical_seven_zip(
             &root,
             sample_settings("notes-copy", "Notes copy"),
@@ -2836,7 +2824,7 @@ mode = "encrypted"
         let single_store = single_store_path.to_str().unwrap();
         let probed_store = crate::vault::probe_import_zip(&root, single_store).unwrap();
         assert_eq!(probed_store.kind, ImportProbeKind::Store);
-        assert_eq!(probed_store.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probed_store.vault_name.as_deref(), Some("Notes"));
         // A store zip carries no effort of its own: its header names it.
         let effort = probed_store.settings.read().and_then(|read| read.kdf);
         assert_eq!(effort, Some(FAST_KDF));
@@ -2867,7 +2855,7 @@ mode = "encrypted"
         let repacked_plain = repacked_plain.into_inner();
         let probed_plain = probe_import_zip_bytes(&repacked_plain).unwrap();
         assert_eq!(probed_plain.kind, ImportProbeKind::FilesZip);
-        assert_eq!(probed_plain.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probed_plain.vault_name.as_deref(), Some("Notes"));
         assert!(probed_plain.workspace);
         let imported_plain = import_logical_files_zip(
             &root,
@@ -2917,7 +2905,7 @@ mode = "encrypted"
         let repacked_7z = repacked_7z.into_inner();
         let probed_repacked_7z =
             probe_logical_seven_zip(&root, &repacked_7z, b"archive-pw", &test_job_id()).unwrap();
-        assert_eq!(probed_repacked_7z.vault_name.as_deref(), Some("My notes"));
+        assert_eq!(probed_repacked_7z.vault_name.as_deref(), Some("Notes"));
         let imported_repacked_7z = import_logical_seven_zip(
             &root,
             sample_settings("repacked-7z", "Repacked 7z"),

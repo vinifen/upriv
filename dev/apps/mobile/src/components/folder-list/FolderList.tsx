@@ -7,24 +7,27 @@ import {
   type DeviceGroups,
   type FolderListPolicy,
   type FolderRow,
+  type FolderState,
   type HereDevice,
+  type NameOf,
+  rowProblemText,
 } from "@upriv/shared";
 import {
   useDeviceRegistry,
   useFolderListEditor,
   type FolderListCard,
+  type FolderListSession,
   type FolderPosition,
-  type NeutralEdit,
 } from "@upriv/shared/react";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import { ConfirmFolder } from "./ConfirmFolder";
+import { ConfirmFolder, useGrantMissing } from "./ConfirmFolder";
 import { DeviceHeading } from "./DeviceName";
-import { FolderGrip, GRIP_ROOM, GripRoom, useRowDrag } from "./FolderGrip";
+import { FolderGrip, GRIP_ROOM, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
 import { OtherDevices } from "./OtherDevices";
 import {
   CARD_PADDING,
@@ -36,8 +39,8 @@ import {
   RowText,
   looseCardStyle,
   rowCardStyle,
+  UseAlwaysButton,
 } from "./parts";
-import { problemKey } from "./problems";
 import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
@@ -69,13 +72,19 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** A row's status line, by its path and row. */
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
-  /** The row's folder answers without the one Upriv made in it: it may start over. */
-  folderGone?: (path: string) => boolean;
+  /** What a row's folder can do now; `null` while that is not known, or not to be said. */
+  rowState?: (row: FolderRow) => FolderState | null;
+  /** What a row's folder says of its name. */
+  nameOf?: NameOf;
+  /** Check a row's folder again, or every folder when it takes none. */
+  onCheckAgain?: (path?: string) => void;
   /** The first choice misses a step the caller checks (a data folder that does not answer). */
   firstAttention?: boolean;
+  /** The first choice's problem may be gone by now, so its card offers Check again too. */
+  firstCheckAgain?: boolean;
   /**
-   * The step the first choice still needs, inside its card under its status
-   * (a Retry), so the card that wears attention holds what clears it.
+   * The step the first choice still needs, inside its card under its status,
+   * so the card that wears attention holds what clears it.
    */
   firstFooter?: ReactNode;
   /** The saved choice Upriv uses now: it wears a badge. */
@@ -101,18 +110,16 @@ export interface FolderListProps<F extends string> {
    * yet (a vault being created).
    */
   markUnsaved?: boolean;
-  /** Use always waits on a choice (marked for deletion, or deleting). */
-  choiceDisabled?: (choice: Choice<F>) => boolean;
+  /** Why Use always waits on a choice (a data folder being deleted); `null` when it does not. */
+  choiceBlocked?: (choice: Choice<F>) => string | null;
   /** Extra badge rendered beside a choice's title. */
   choiceBadge?: (choice: Choice<F>) => ReactNode;
   /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
   choiceFooter?: (choice: Choice<F>) => ReactNode;
-  sessionOnly?: boolean;
-  pendingSession?: Choice<F> | null;
-  sessionFailed?: boolean;
-  canSelectSession?: (choice: Choice<F>) => boolean;
-  onReorder?: (next: DeviceGroups<F>, restored: boolean) => void;
-  onSession?: (choice: Choice<F>) => void;
+  /** The choice of this run of Upriv, which a press on a card makes. Absent where none can be made. */
+  session?: FolderListSession<F>;
+  /** Why a choice cannot be the one of this run, besides a path the rules refuse; `null` when it can. */
+  chooseBlocked?: (choice: Choice<F>) => string | null;
   /** Extra ⋯ menu items for this device's choices, after the list's own. */
   choiceActions?: (choice: Choice<F>) => DropdownMenuItem[];
   /** Choice currently showing the caller's inline panel under its card (`null` when none). */
@@ -125,8 +132,7 @@ export interface FolderListProps<F extends string> {
   pickFolder: (initial?: string) => Promise<string | null>;
   /** A picked folder that is a fixed choice's own folder puts that choice first. */
   pickedChoice?: (picked: string) => F | null;
-  /** `edit` names an edit that leaves the folder of this session as it is. */
-  onChange: (groups: DeviceGroups<F>, edit?: NeutralEdit) => void;
+  onChange: (groups: DeviceGroups<F>) => void;
 }
 
 /** Opens the storage picker on `initial`, then hands the folder picked to `apply`. */
@@ -174,13 +180,16 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     saved,
     here,
     locked,
+    readOnly: lockedHint !== null,
+    rowState: props.rowState,
+    nameOf: props.nameOf,
     rowInUse: props.rowInUse,
     rowEditBlocked: props.rowEditBlocked,
-    choiceDisabled: props.choiceDisabled,
+    choiceBlocked: props.choiceBlocked,
     confirmRemove: props.confirmRemove,
     otherPanelOpen: openChoicePanel !== null,
     onPanelOpen: onRowPanelOpen,
-    onReorder: props.onReorder,
+    session: props.session,
     onChange,
   });
   const unlisted = fixed.find((option) => option.choice === editor.unlisted) ?? null;
@@ -268,7 +277,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 
   return (
     <View style={styles.list}>
-      {props.sessionFailed ? (
+      {props.session?.failed ? (
         <Text
           accessibilityRole="alert"
           style={[typography.caption, { color: colors.onErrorContainer }]}
@@ -316,8 +325,10 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
               <RemovedRow
                 key={card.choice}
                 row={card.row}
+                place={card.place}
                 count={editor.count}
                 locked={locked}
+                choosing={props.session !== undefined}
                 onUndo={editor.restore}
               />
             ) : (
@@ -375,14 +386,20 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 /** A saved row the draft took off the list: Save drops it, Undo keeps it. */
 function RemovedRow({
   row,
+  place,
   count,
   locked,
+  choosing,
   onUndo,
 }: {
   row: FolderRow;
+  /** The place it is saved with. */
+  place: number;
   /** How many choices have a place: with one, no card has a grip. */
   count: number;
   locked: boolean;
+  /** The list's other cards can be the choice of this run, so this one says why it cannot. */
+  choosing: boolean;
   onUndo: (row: FolderRow) => void;
 }) {
   const { t } = useTranslation();
@@ -394,9 +411,10 @@ function RemovedRow({
         <View style={[styles.choice, styles.fill, styles.dimmed]}>
           <PlaceMark place={null} />
           <RowText
-            title={rowLabel(row, t)}
+            title={rowLabel(row.name, place, t)}
             strikethrough
-            badges={<ListBadge kind="removing" />}
+            badges={choosing ? null : <ListBadge kind="removing" />}
+            description={choosing ? t("folder_list.row.removed") : undefined}
             folder={shownPath(row.path) || t("folder_list.row.no_path")}
           />
         </View>
@@ -439,51 +457,43 @@ function ChoiceCard<F extends string>({
   const position = drag.position(card.place, editor.count, (by) => editor.move(choice, by));
   const inset = { paddingLeft: MARK_ROOM + (editor.count > 1 ? GRIP_ROOM : 0) };
   const { firstFooter, renderChoicePanel, usedBadge = "in_use" } = list;
-  const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
+  const confirmable = row !== null && !locked && !card.held && card.blocked === null;
+  const [unconfirmed, setConfirmed] = useGrantMissing(confirmable ? row.path : null);
+  const title = row ? rowLabel(row.name, card.place, t) : (option?.title ?? String(choice));
   const shown = row ? shownPath(row.path) : null;
   const used = list.used === choice && !card.newFolder;
-  const selected = (list.pendingSession ?? list.leads ?? list.used) === choice;
-  const sessionHint =
-    selected && !card.first && (list.pendingSession === choice || list.sessionOnly)
-      ? t("folder_list.session_only")
-      : undefined;
+  const { session } = list;
+  const selected = (session?.pending ?? list.leads ?? list.used) === choice;
+  const chosen = session?.chosen === choice;
+  const sessionHint = chosen ? t("folder_list.session_only") : undefined;
+  const offered = session !== undefined && !selected && !chosen && session.triedFirst !== choice;
+  const refusal = problem
+    ? rowProblemText(problem, list.policy.kind, t)
+    : (card.waits ?? list.chooseBlocked?.(choice) ?? null);
+  const choose = offered && !locked && refusal === null ? () => session.choose(choice) : undefined;
   const footer = list.choiceFooter?.(choice) ?? null;
   const menu: DropdownMenuItem[] = [];
-  if (!card.first)
+  const chooseLabel = t("folder_list.action.use_this_time");
+  if (chosen) {
     menu.push({
-      id: "use_always",
-      icon: "star",
-      label: t("folder_list.action.use_always"),
-      disabled: !card.canLead,
-      onSelect: () => {
-        drag.follow(1);
-        editor.lead(choice);
-      },
+      id: "not_this_time",
+      label: t("folder_list.action.not_this_time"),
+      icon: "close",
+      disabled: locked,
+      onSelect: session.release,
     });
-  const { onSession } = list;
-  const target = selected ? editor.cards.find((item) => item.first) : card;
-  const action =
-    onSession &&
-    target &&
-    target.canLead &&
-    !target.problem &&
-    target.canSelect &&
-    (list.canSelectSession?.(target.choice) ?? true)
-      ? () => onSession(target.choice)
-      : undefined;
-  const select = selected ? undefined : action;
-  const selectLabel = t("folder_list.action.select");
-  if (onSession && (!selected || !card.first)) {
+  } else if (offered) {
     menu.push({
-      id: selected ? "deselect" : "select",
-      label: selected ? t("folder_list.action.deselect") : selectLabel,
-      icon: selected ? "close" : "check",
-      disabled: !action,
-      onSelect: () => action?.(),
+      id: "use_this_time",
+      label: chooseLabel,
+      icon: "check",
+      disabled: !choose,
+      description: refusal ?? undefined,
+      onSelect: () => choose?.(),
     });
   }
   menu.push(...items, ...(list.choiceActions?.(choice) ?? []));
-  const label = select ? `${selectLabel}: ${title}` : undefined;
+  const label = choose ? `${chooseLabel}: ${title}` : undefined;
   const attention = problem !== null || (card.first && list.firstAttention === true);
   return (
     <View
@@ -491,16 +501,16 @@ function ChoiceCard<F extends string>({
       collapsable={false}
       style={[
         rowCardStyle(colors, selected, attention, locked),
-        drag.target === card.place && { borderColor: colors.accent, borderWidth: 2 },
+        rowDragStyle(drag, card.place, colors),
       ]}
     >
       <View style={styles.top}>
         <FolderGrip drag={drag} position={position} disabled={locked || card.blocked !== null} />
         <Pressable
           style={[styles.choice, styles.fill]}
-          disabled={!select}
-          onPress={select}
-          accessibilityState={{ selected, disabled: !select }}
+          disabled={!choose}
+          onPress={choose}
+          accessibilityState={{ selected, disabled: !choose }}
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityHint={sessionHint}
@@ -511,7 +521,7 @@ function ChoiceCard<F extends string>({
             badges={
               <>
                 {used ? <ListBadge kind={usedBadge} /> : null}
-                {list.pendingSession === choice || (list.markUnsaved !== false && card.unsaved) ? (
+                {session?.pending === choice || (list.markUnsaved !== false && card.unsaved) ? (
                   <ListBadge kind="unsaved" />
                 ) : null}
                 {list.choiceBadge?.(choice)}
@@ -525,7 +535,7 @@ function ChoiceCard<F extends string>({
                 accessibilityRole="alert"
                 style={[typography.caption, { color: colors.onErrorContainer }]}
               >
-                {t(problemKey(problem))}
+                {refusal}
               </Text>
             ) : row ? (
               shown ? (
@@ -546,26 +556,40 @@ function ChoiceCard<F extends string>({
             ) : null}
           </RowText>
         </Pressable>
+        <UseAlwaysButton
+          name={title}
+          position={position}
+          disabled={!card.canLead}
+          reason={card.waits}
+          onUse={() => {
+            drag.follow(1);
+            editor.lead(choice);
+          }}
+        />
         {menu.length > 0 ? <RowMenu name={title} items={menu} /> : null}
       </View>
-      {row && !problem && (card.startsOver || list.folderGone?.(row.path)) ? (
-        <StartOver
+      {!unconfirmed && (card.away || (card.first && list.firstCheckAgain && !problem)) ? (
+        <CheckAgain
           inset={inset}
-          marked={card.startsOver}
-          locked={locked || card.blocked !== null}
-          onMark={(marked) => editor.setStartOver(row, marked)}
+          hint={card.away?.hint ?? null}
+          disabled={list.disabled === true}
+          onCheck={() => list.onCheckAgain?.(row?.path)}
         />
       ) : null}
       {card.first && firstFooter && !problem ? (
-        <View style={[inset, styles.firstFooter]}>{firstFooter}</View>
+        <View style={[inset, styles.under]}>{firstFooter}</View>
       ) : null}
       {footer ? <View style={styles.choiceFooter}>{footer}</View> : null}
-      {row && !locked && !card.held && card.blocked === null ? (
+      {row && unconfirmed ? (
         <ConfirmFolder
           key={row.path}
           path={row.path}
           pick={pick}
-          accept={(path) => editor.setPath(row, path)}
+          accept={(path) => {
+            setConfirmed();
+            if (path === row.path) list.onCheckAgain?.(path);
+            else editor.setPath(row, path);
+          }}
         />
       ) : null}
       {row ? (
@@ -573,47 +597,50 @@ function ChoiceCard<F extends string>({
           position={position}
           row={row}
           held={card.held}
+          nameLocked={card.nameLocked}
           question={list.confirmRemove?.(row) ?? ""}
           editor={editor}
           pick={pick}
         />
       ) : (
-        <Collapse open={editor.isEditing(choice) && position.count > 1}>
+        <Collapse open={editor.isEditing(choice) && position.count > 1} reveal>
           <PositionEditor position={position} />
         </Collapse>
       )}
       {renderChoicePanel ? (
-        <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
+        <Collapse open={list.openChoicePanel === choice} reveal>
+          {renderChoicePanel(choice)}
+        </Collapse>
       ) : null}
     </View>
   );
 }
 
-/** What the folder Upriv made there being gone leaves to do: start over, once Save says so. */
-function StartOver({
+/** A folder that cannot be used now: what the person can do, and a look at it again. */
+function CheckAgain({
   inset,
-  marked,
-  locked,
-  onMark,
+  hint,
+  disabled,
+  onCheck,
 }: {
   inset: { paddingLeft: number };
-  marked: boolean;
-  locked: boolean;
-  onMark: (marked: boolean) => void;
+  hint: I18nKey | null;
+  disabled: boolean;
+  onCheck: () => void;
 }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   return (
-    <View style={[inset, styles.firstFooter]}>
-      <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
-        {t(marked ? "folder_list.row.start_over_marked" : "folder_list.row.start_over")}
-      </Text>
+    <View style={[inset, styles.under]}>
+      {hint ? (
+        <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>{t(hint)}</Text>
+      ) : null}
       <Button
-        label={t(marked ? "folder_list.action.undo_remove" : "folder_list.action.start_over")}
+        label={t("folder_list.action.check_again")}
         size="sm"
-        variant={marked ? "ghost" : "secondary"}
-        disabled={locked}
-        onPress={() => onMark(!marked)}
+        variant="secondary"
+        disabled={disabled}
+        onPress={onCheck}
         style={styles.end}
       />
     </View>
@@ -625,6 +652,7 @@ function RowPanels<F extends string>({
   row,
   position,
   held,
+  nameLocked,
   question,
   editor,
   pick,
@@ -632,6 +660,7 @@ function RowPanels<F extends string>({
   row: FolderRow;
   position: FolderPosition;
   held: boolean;
+  nameLocked: FolderListCard<F>["nameLocked"];
   question: string;
   editor: ReturnType<typeof useFolderListEditor<F>>;
   pick: Pick;
@@ -639,7 +668,7 @@ function RowPanels<F extends string>({
   const { t } = useTranslation();
   return (
     <>
-      <Collapse open={editor.isAsking(row.number)}>
+      <Collapse open={editor.isAsking(row.number)} reveal>
         <RowConfirm
           question={question}
           confirmLabel={t("folder_list.action.remove")}
@@ -647,10 +676,11 @@ function RowPanels<F extends string>({
           onCancel={editor.cancelRemove}
         />
       </Collapse>
-      <Collapse open={editor.isEditing(row.number)}>
+      <Collapse open={editor.isEditing(row.number)} reveal>
         <RowEditor
           position={position}
           name={row.name}
+          nameHeld={nameLocked && t(`folder_list.name.${nameLocked}`)}
           onName={(name) => editor.rename(row, name)}
           folder={{
             kind: "picked",
@@ -672,7 +702,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   dimmed: { opacity: 0.6 },
   unlisted: { gap: spacing.sm },
-  firstFooter: { paddingTop: CARD_PADDING, gap: spacing.sm },
+  under: { paddingTop: CARD_PADDING, gap: spacing.sm },
   choiceFooter: { paddingTop: CARD_PADDING },
   end: { alignSelf: "flex-end" },
 });

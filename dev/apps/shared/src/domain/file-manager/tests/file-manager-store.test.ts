@@ -70,8 +70,8 @@ describe("fileManagerReducer workspace", () => {
       vaultId: "work",
       action: { type: "set_editor_draft", path: "/a.md", content: "a", base: "" },
     });
-    expect(next.entries.notes).toBe(state.entries.notes);
-    expect(next.entries.work).not.toBe(state.entries.work);
+    expect(next.entries.get("notes")).toBe(state.entries.get("notes"));
+    expect(next.entries.get("work")).not.toBe(state.entries.get("work"));
   });
 });
 

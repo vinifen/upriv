@@ -10,8 +10,8 @@
 //!   ([`crate::paths::land`]) lands from the folder beside the app for a
 //!   portable copy, or the per-user app folder for an installed one: its
 //!   `.upriv` first, then its Upriv folder. No `.upriv` there is the first
-//!   run, or, while this device has rows to try, `ChoiceFailed`. Default is
-//!   worked out at each launch and never saved.
+//!   run, or, while this device has rows to try, `ChoiceFailed`, as one that
+//!   does not read is. Default is worked out at each launch and never saved.
 //! - A row: the folder it saved, as it is: the rule ran when it was saved.
 //!   One that does not answer is `ChoiceFailed`.
 //!
@@ -45,8 +45,11 @@ use crate::paths::fs_env::{
     cleanup_stale_write_probes, dir_is_writable, env_appimage_dir, env_default_data_folder_anchor,
     is_inside_macos_app_bundle, same_dir,
 };
-use crate::paths::opened::opened_choice;
-use crate::paths::{content_of, is_data_folder_marker, DataFolder, DataFolderContent, LandMode};
+use crate::paths::opened::{is_given_up, opened_choice, set_found, set_trying};
+use crate::paths::{
+    content_of, inspect_data_folder_at, is_data_folder_marker, DataFolder, DataFolderContent,
+    LandMode,
+};
 
 /// Max parent levels walked upward by [`discover_data_folder_upward`].
 /// Caps the walk so a misplaced install under `$HOME` does not scan the whole tree
@@ -278,17 +281,28 @@ pub fn explicit_data_folder() -> Option<PathBuf> {
 }
 
 /// Resolve the data folder: explicit, then the choice this run opened, or the
-/// first of this device's list. A data folder found whose `app_settings.toml` is missing,
-/// or does not parse, gets its defaults written, seeded from
-/// `options.initial_settings`; nothing else is written.
+/// first of this device's list. One whose vaults or settings cannot be read
+/// does not open: its choice failed, and an explicit path is an error. A data
+/// folder found whose `app_settings.toml` is missing, or does not parse, gets
+/// its defaults written, seeded from `options.initial_settings`; nothing else
+/// is written.
 pub fn resolve_data_folder(options: ResolveDataFolderOptions) -> Result<ResolveDataFolder> {
     let resolved = resolve_place(&options)?;
-    if let ResolveDataFolder::Found { root, .. } = &resolved {
-        crate::settings::write_missing_app_settings(
-            root.root(),
-            options.initial_settings.as_ref(),
-        )?;
+    let ResolveDataFolder::Found { root, place, .. } = &resolved else {
+        return Ok(resolved);
+    };
+    if inspect_data_folder_at(root.root()) == DataFolderContent::Unreadable {
+        let reason = FolderState::Unreadable;
+        return match place {
+            Some(place) => Ok(ResolveDataFolder::ChoiceFailed {
+                place: place.clone(),
+                reason,
+            }),
+            None => Err(UprivError::DataFolderUnavailable(reason)),
+        };
     }
+    crate::settings::write_missing_app_settings(root.root(), options.initial_settings.as_ref())?;
+    set_found();
     Ok(resolved)
 }
 
@@ -308,7 +322,11 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
     let device = this_device();
     let opened = opened_choice(&app_home);
     let found_at = opened.as_ref().and_then(|opened| opened.found_at.clone());
-    let place = opened.map_or_else(|| first_place(&list, device), |opened| opened.place);
+    let place = opened.map_or_else(
+        || first_place(&list, device),
+        |opened| opened.place.in_list(&list, device),
+    );
+    set_trying(&place);
     match place {
         DataFolderPlace::Default => {
             let (anchor, landed) = match options.binary_dir.as_deref() {
@@ -335,6 +353,10 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                     place: DataFolderPlace::Default,
                     reason: FolderState::Deleting,
                 }),
+                Err(UprivError::Io(error)) => Ok(ResolveDataFolder::ChoiceFailed {
+                    place: DataFolderPlace::Default,
+                    reason: FolderState::of_read(&error),
+                }),
                 Err(error) => Err(error),
                 // A row may hold the data folder Default lost: search before Setup.
                 Ok(None) if !list.devices.rows_here(device).is_empty() => {
@@ -348,7 +370,8 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 }),
             }
         }
-        DataFolderPlace::Row(row) => {
+        DataFolderPlace::Row(placed) => {
+            let row = &placed.row;
             let system = list
                 .devices
                 .here(device)
@@ -357,16 +380,15 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 || crate::paths::stored::marker(system, &row.path).is_some()
             {
                 return Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Refused,
                 });
             }
-            let folder = found_at.unwrap_or_else(|| data_folder_of_row(&row));
+            let folder = found_at.unwrap_or_else(|| data_folder_of_row(row));
             if crate::host_fs::is_unmounted_saf_root(&folder) {
-                // The platform could not mount the row's tree: its drive is
-                // away or its grant is gone.
+                // The platform serves no tree for the row.
                 return Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Missing,
                 });
             }
@@ -374,19 +396,19 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 Ok(Some(root)) => Ok(ResolveDataFolder::Found {
                     root,
                     source: DataFolderSource::Row,
-                    place: Some(DataFolderPlace::Row(row)),
+                    place: Some(DataFolderPlace::Row(placed)),
                 }),
                 Ok(None) => Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Missing,
                 }),
                 Err(UprivError::DataFolderDeleting(_)) => Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Deleting,
                 }),
                 Err(UprivError::Io(error)) => Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
-                    reason: FolderState::of_io(&error),
+                    place: DataFolderPlace::Row(placed),
+                    reason: FolderState::of_read(&error),
                 }),
                 Err(error) => Err(error),
             }
@@ -406,11 +428,15 @@ pub(crate) fn data_folder_of_row(row: &Row) -> PathBuf {
 }
 
 /// The data folder this device uses now: `None` when its choice holds no
-/// data folder yet. It writes nothing: every request and every log line looks
+/// data folder yet, and, with no look at any disk, once the person gave its
+/// opening up. It writes nothing: every request and every log line looks
 /// the data folder up this way, and a log line may come from a read made
 /// under the settings lock, so only the Gate's resolve and an apply write a
 /// missing `app_settings.toml`.
 pub fn chosen_data_folder() -> Result<Option<DataFolder>> {
+    if is_given_up() {
+        return Ok(None);
+    }
     if let Some(explicit) = env_data_folder_explicit() {
         return open_or_classify(&explicit).map(Some);
     }
@@ -452,7 +478,7 @@ pub(crate) fn choice_folder() -> Result<PathBuf> {
         None => first_place(&data_folder_list_in_use(&home)?, this_device()),
     };
     match place {
-        DataFolderPlace::Row(row) => Ok(PathBuf::from(row.path)),
+        DataFolderPlace::Row(placed) => Ok(PathBuf::from(placed.row.path)),
         DataFolderPlace::Default => default_data_folder(),
     }
 }
@@ -677,12 +703,39 @@ mod tests {
         list_with(bin.path(), &[&gone]);
         match resolve_data_folder(bin_options(bin.path())).unwrap() {
             ResolveDataFolder::ChoiceFailed { place, reason } => {
-                assert!(matches!(place, DataFolderPlace::Row(row) if row.number == 1));
+                assert!(matches!(place, DataFolderPlace::Row(placed) if placed.row.number == 1));
                 assert_eq!(reason, FolderState::Missing);
             }
             other => panic!("expected the row to fail, got {other:?}"),
         }
         assert!(!gone.exists());
+    }
+
+    /// A phone binds the tree at a launch without asking its drive, so what
+    /// does not answer there is a folder that is away, never the first run.
+    #[test]
+    fn a_phone_tree_that_does_not_answer_is_away() {
+        use crate::host_fs::test_bridge::{TempBridge, MOUNT_LOCK};
+
+        let _mount = crate::session::lock_table(&MOUNT_LOCK);
+        let dir = tempfile::tempdir().unwrap();
+        initialize_data_folder(dir.path()).unwrap();
+        let bridge = std::sync::Arc::new(TempBridge::new(dir.path()));
+        crate::host_fs::mount_bridge(bridge.clone());
+        let root = Path::new(crate::host_fs::SAF_DATA_FOLDER);
+        let answers = open_default_root_candidate(root);
+        bridge
+            .unreachable
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let away = open_default_root_candidate(root);
+        crate::host_fs::unmount();
+        assert!(matches!(answers, Ok(Some(_))), "{answers:?}");
+        match away {
+            Err(UprivError::Io(error)) => {
+                assert_eq!(FolderState::of_read(&error), FolderState::Missing);
+            }
+            other => panic!("expected a folder that is away, got {other:?}"),
+        }
     }
 
     #[test]

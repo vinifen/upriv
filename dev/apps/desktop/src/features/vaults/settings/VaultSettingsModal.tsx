@@ -21,8 +21,21 @@ import {
   type StorageChangeJob,
   type StorageChangeOutcome,
 } from "@upriv/shared/react";
-import { hereDevice, useDeviceInfo } from "@upriv/shared/react";
-import { useDeviceService, useVaultService } from "@/platform/services";
+import {
+  hereDevice,
+  useDataFolderPath,
+  useDeviceInfo,
+  useDeviceRegistry,
+  useOtherBackups,
+  type OtherBackups,
+} from "@upriv/shared/react";
+import {
+  useBackupService,
+  useDataFolderService,
+  useDeviceService,
+  useFolderListService,
+  useVaultService,
+} from "@/platform/services";
 import {
   SettingsField,
   VaultChangeKdfFields,
@@ -47,6 +60,7 @@ import type {
   VaultEditHold,
   VaultGroup,
   VaultListItem,
+  VaultRenameResult,
   VaultSettingsAreaId,
   VaultSettings,
   VaultSettingsListPatch,
@@ -54,14 +68,16 @@ import type {
   VaultPipelineListStatus,
   KdfCost,
   AppSettings,
+  ErrorMessage,
+  TakenVaultName,
   HereDevice,
   VaultStorage,
 } from "@upriv/shared";
 import {
   PASSWORD_WEAKNESS_I18N_KEYS,
+  fixedBackupFolders,
   ROW_ARM_CONFIRM_AFTER_MS,
   VAULT_BACKUP_LIST,
-  VAULT_DISPLAY_NAME_MAX_LENGTH,
   VAULT_UNLOCKED_LIST,
   isEmptyVaultListChanges,
   encryptedFolderOn,
@@ -70,10 +86,9 @@ import {
   listsSavedNotice,
   storageModeIsPlaintext,
   requireVaultEditLockedI18nKey,
+  vaultFolderLists,
   vaultListChanges,
   vaultPublicText,
-  displayNameErrorI18nKey,
-  displayNameTaken,
   NO_VAULT_GROUPS,
   isVaultInHiddenGroup,
   resolveVaultListStatus,
@@ -81,7 +96,6 @@ import {
   peekVaultSettings,
   vaultSettingsEqual,
   vaultSettingsEqualIgnoringIdentity,
-  validateDisplayName,
   vaultSettingsAreaTitleKey,
   VAULT_SETTINGS_MENU_ICON,
   VAULT_SETTINGS_SECTIONS,
@@ -89,6 +103,9 @@ import {
   vaultSettingsIdentityListPatch,
   vaultEditAllowed,
   vaultEditHold,
+  validateDisplayName,
+  vaultNameTakenMessage,
+  vaultRenameMessage,
   vaultRowControls,
   rebaseQuietLockedVaultSettings,
   normalizeStoredName,
@@ -116,9 +133,11 @@ interface VaultSettingsModalProps {
   /** List pipeline — gates quiet vs closed edits (see edit-policy). */
   pipelineListStatus?: VaultPipelineListStatus;
   groups?: readonly VaultGroup[];
-  /** Display names of the other vaults. A rename that slugs to one of them is refused. */
-  otherDisplayNames?: readonly string[];
+  /** The names a vault cannot take, those of the list included. */
+  takenNames: readonly TakenVaultName[];
   onVaultSettingsSaved?: (vaultId: string, patch: VaultSettingsListPatch) => void;
+  /** A rename landed; `takeOthers` takes the backups that are not on record here too. */
+  onRenamed?: (renamed: VaultRenameResult, takeOthers: boolean) => void;
   /** Block Open/Unlock for these vault ids while a save of their settings runs. */
   onPersistBusyChange?: (vaultIds: readonly string[] | null) => void;
   onCommitGroupAssignment?: (
@@ -156,8 +175,9 @@ export function VaultSettingsModal({
   onClose,
   pipelineListStatus = {},
   groups = NO_VAULT_GROUPS,
-  otherDisplayNames = [],
+  takenNames,
   onVaultSettingsSaved,
+  onRenamed,
   onPersistBusyChange,
   onCommitGroupAssignment,
   onNotice: notice,
@@ -175,18 +195,20 @@ export function VaultSettingsModal({
   onChangeStorage,
   onStopStorageChange,
 }: VaultSettingsModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const {
     settings: appSettings,
     showHiddenVaultsSession,
     reloadSettings,
   } = useAppSettingsContext();
   const vaultService = useVaultService();
+  const deviceRegistry = useDeviceRegistry();
   const deviceInfo = useDeviceInfo(useDeviceService());
   const here = hereDevice(deviceInfo);
   const driver = useUnlockedFolderDriver(open, deviceInfo);
   const hereIdRef = useRef(here?.id ?? null);
   hereIdRef.current = here?.id ?? null;
+  const dataFolderPath = useDataFolderPath(useDataFolderService(), locale, open);
   const vaultId = vault?.id ?? null;
   const activeArea = open ? area : null;
   const { settings, loading, loadError, replaceSettings, invalidateLoad, retryLoad } =
@@ -266,22 +288,32 @@ export function VaultSettingsModal({
   const pendingGroupName = normalizeStoredName(newGroupName);
   const groupDirty = pendingGroupName.length > 0 || selectedGroupId !== baselineGroupId;
 
-  const sessionDraft = useFolderSessionDraft(activeArea === "general" ? vaultId : null, () => {
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
+  const sessionDraft = useFolderSessionDraft({
+    service: useFolderListService(),
+    open: activeArea === "general" && vaultId !== null,
+    vault: vaultId,
+    hereId: here?.id ?? null,
+    saved: vaultFolderLists(baseline),
+    draft: vaultFolderLists(draft ?? baseline),
+    onEdit: () => {
+      setSaveConfirmOpen(false);
+      setDiscardConfirmOpen(false);
+    },
   });
   const settingsDirty = useMemo(
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
     [draft, baseline],
   );
   const generalDirty = settingsDirty || sessionDraft.dirty;
-  const displayNameTakenByAnother = Boolean(
-    draft &&
-    baseline &&
-    normalizeStoredName(draft.vault.display_name) !==
-      normalizeStoredName(baseline.vault.display_name) &&
-    displayNameTaken(draft.vault.display_name, otherDisplayNames),
-  );
+  const displayNameProblem =
+    draft && baseline
+      ? vaultRenameMessage(baseline.vault, draft.vault.display_name, takenNames)
+      : null;
+
+  const newName =
+    draft && !displayNameLocked && !displayNameProblem ? draft.vault.display_name : null;
+  const otherBackups = useOtherBackups(useBackupService(), vaultId, here?.id ?? null, newName);
+  const takesOthers = otherBackups.taken;
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -417,18 +449,9 @@ export function VaultSettingsModal({
         const nameDirty =
           toSave.vault.display_name !== normalizeStoredName(baseline.vault.display_name);
         if (nameDirty) {
-          if (displayNameTaken(toSave.vault.display_name, otherDisplayNames)) {
-            failure = t("vault.create.error.duplicate");
-            return;
-          }
-          const validation = validateDisplayName(toSave.vault.display_name);
-          if (validation) {
-            failure = t(
-              displayNameErrorI18nKey(validation),
-              validation === "too_long"
-                ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) }
-                : undefined,
-            );
+          const problem = vaultRenameMessage(baseline.vault, toSave.vault.display_name, takenNames);
+          if (problem) {
+            failure = t(problem.key, problem.params);
             return;
           }
           const renamed = await vaultService.rename(fromId, toSave.vault.display_name);
@@ -442,6 +465,7 @@ export function VaultSettingsModal({
           };
           renamedIdentity = { id: renamed.id, displayName: renamed.displayName };
           renameCommittedRef.current = true;
+          onRenamed?.(renamed, takesOthers);
           if (renamed.id !== fromId) {
             identityMigratingRef.current = true;
             identityMigratingToRef.current = renamed.id;
@@ -506,7 +530,11 @@ export function VaultSettingsModal({
           );
         }
         if (generation !== sectionBusyGenRef.current) return;
-        failure = t(desktopErrorI18nKey(error, "error.settings_save_failed"));
+        const name = toSave.vault.display_name;
+        const taken = vaultNameTakenMessage(error, name, deviceRegistry, t);
+        failure = taken
+          ? t(taken.key, taken.params)
+          : t(desktopErrorI18nKey(error, "error.settings_save_failed"));
         if (!showing()) notice(failure);
       } finally {
         onPersistBusyChange?.(null);
@@ -530,12 +558,15 @@ export function VaultSettingsModal({
       pipelineListStatus,
       replaceSettings,
       onVaultSettingsSaved,
+      onRenamed,
+      takesOthers,
       onPersistBusyChange,
       notice,
       onClose,
       t,
-      otherDisplayNames,
+      takenNames,
       vaultService,
+      deviceRegistry,
       unlockedLocked,
     ],
   );
@@ -734,17 +765,21 @@ export function VaultSettingsModal({
         VAULT_UNLOCKED_LIST,
         hereId,
       ) ||
-      listDraftBlocks(baseline.backup.devices, draft.backup.devices, VAULT_BACKUP_LIST, hereId)),
+      // A row may not repeat the data folder nor its upriv-backups.
+      listDraftBlocks(
+        baseline.backup.devices,
+        draft.backup.devices,
+        VAULT_BACKUP_LIST,
+        hereId,
+        here ? fixedBackupFolders(here.system, dataFolderPath) : [],
+      )),
   );
 
   const handleSaveClick = () => {
     if (settingsSaveBlocked) return;
     if (!activeArea || !areaDirty || sectionBusy || listsBlocked) return;
 
-    if (activeArea === "general" && draft) {
-      const validation = validateDisplayName(draft.vault.display_name);
-      if (validation || displayNameTakenByAnother) return;
-    }
+    if (activeArea === "general" && displayNameProblem) return;
     if (activeArea === "group" && pendingGroupName) {
       const validation = validateDisplayName(pendingGroupName);
       if (validation) return;
@@ -993,7 +1028,8 @@ export function VaultSettingsModal({
                       patchDraft,
                       {
                         displayNameLocked,
-                        displayNameTaken: displayNameTakenByAnother,
+                        displayNameProblem,
+                        otherBackups,
                         hiddenLocked,
                         editHold,
                         unlockedLockedHint: unlockedLocked
@@ -1121,7 +1157,9 @@ export function VaultSettingsModal({
       </div>
     </Modal>
   );
-  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
+  return (
+    <FolderSessionDraft.Provider value={sessionDraft.drafts}>{modal}</FolderSessionDraft.Provider>
+  );
 }
 
 function renderGeneralSection(
@@ -1130,7 +1168,8 @@ function renderGeneralSection(
   patchDraft: <S extends keyof VaultSettings>(section: S, patch: Partial<VaultSettings[S]>) => void,
   locks: {
     displayNameLocked: boolean;
-    displayNameTaken: boolean;
+    displayNameProblem: ErrorMessage | null;
+    otherBackups: OtherBackups;
     hiddenLocked: boolean;
     editHold: VaultEditHold;
     /** Why this device's unlocked folder group cannot change now. */
@@ -1154,7 +1193,8 @@ function renderGeneralSection(
           settings={draft.vault}
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
-          displayNameTaken={locks.displayNameTaken}
+          displayNameProblem={locks.displayNameProblem}
+          otherBackups={locks.otherBackups}
           editHold={locks.editHold}
           onChange={(patch) => patchDraft("vault", patch)}
           fileManager={draft.file_manager}
@@ -1197,7 +1237,7 @@ function renderGeneralSection(
           saved={lists.saved.backup.devices}
           here={lists.here}
           vaultId={lists.vaultId}
-          appBackups={lists.app.backups}
+          appBackups={lists.app.backup_folders}
           onChange={(patch) => patchDraft("backup", patch)}
         />
       );

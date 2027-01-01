@@ -6,15 +6,16 @@
 //! value the file can do without that does not read is none. A file that
 //! does not parse is quarantined, and the next write starts a new record.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::calls::{CallGuard, CallLock};
 use crate::device::{this_device, DeviceId, DeviceSystem};
 use crate::error::Result;
-use crate::folder_list::folder_id::is_folder_id;
+use crate::folder_list::folder_file::is_folder_id;
 use crate::folder_list::StandIn;
 use crate::paths;
 use crate::settings::file_notices::NoticeVault;
@@ -32,7 +33,7 @@ pub(crate) const PERSISTENCE_FORMAT_VERSION: u32 = 1;
 
 /// The reference of the data folder's backups: the same folder on every
 /// device, so it names no device.
-pub const DEFAULT_PATH_REF: &str = "data";
+pub const DEFAULT_FOLDER_REF: &str = "data";
 
 /// A folder outside the data folder that holds zips of this vault.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -48,7 +49,7 @@ pub struct BackupFolderRef {
     /// The backup folder, which holds `rotating/` and `saves/`.
     pub path: String,
     /// The ID of the folder Upriv made there
-    /// ([`crate::folder_list::folder_id`]): it finds the zips again when
+    /// ([`crate::folder_list::folder_file`]): it finds the zips again when
     /// their drive has another letter or mount point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -77,6 +78,55 @@ impl BackupFolderRef {
     pub(super) fn is_at(&self, dir: &Path, id: Option<&str>) -> bool {
         let another = matches!((self.id.as_deref(), id), (Some(own), Some(id)) if own != id);
         !another && self.candidate().as_deref() == Some(dir)
+    }
+
+    /// This device wrote there.
+    pub(super) fn is_this_devices(&self) -> bool {
+        self.device == this_device().record_key()
+    }
+
+    /// The vault's own folder in the `upriv-backups` there, by name.
+    pub(super) fn vault_folder_name(&self) -> &str {
+        let separators = self.separators();
+        let path = self.path.trim_end_matches(separators);
+        path.rsplit(separators).next().unwrap_or(path)
+    }
+
+    /// What separates two names in `path`, on the system that wrote it.
+    fn separators(&self) -> &'static [char] {
+        match self.system {
+            DeviceSystem::Windows => &['/', '\\'],
+            _ => &['/'],
+        }
+    }
+
+    /// The folder as the app shows it.
+    pub(super) fn shown_path(&self) -> String {
+        self.candidate()
+            .map_or_else(|| self.path.clone(), |dir| crate::host_fs::path_text(&dir))
+    }
+
+    /// The vault, whose id is `vault_id`, was renamed, and its folder there
+    /// still has the name of its earlier id.
+    pub(super) fn waits_for(&self, vault_id: &str) -> bool {
+        self.vault_folder_name() != vault_id
+    }
+
+    /// The vault's folder there has the name `vault_id`.
+    pub(super) fn follow_rename(&mut self, vault_id: &str) {
+        let kept = self.path.trim_end_matches(self.separators()).len();
+        self.path.truncate(kept - self.vault_folder_name().len());
+        self.path.push_str(vault_id);
+    }
+
+    /// Whether this names the folder `other` names. The ID tells so whichever
+    /// device wrote each path; without it only the same path does.
+    pub(super) fn is_folder_of(&self, other: &Self) -> bool {
+        let same_id = self.id.is_some() && self.id == other.id;
+        (same_id && self.vault_folder_name() == other.vault_folder_name())
+            || other
+                .candidate()
+                .is_some_and(|dir| self.is_at(&dir, other.id.as_deref()))
     }
 
     fn valid_layout(&self) -> bool {
@@ -125,7 +175,7 @@ pub struct WrittenZip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<crate::runtime_state::PartialIdentity>,
     pub name: String,
-    /// [`DEFAULT_PATH_REF`] or a [`BackupFolderRef::reference`].
+    /// [`DEFAULT_FOLDER_REF`] or a [`BackupFolderRef::reference`].
     pub folder: String,
     /// The tree it holds, as [`VaultPersistence::index_hash`] names one.
     /// `None` for a tree not known when it was written, and for a zip from
@@ -163,7 +213,7 @@ pub struct DeletingZip {
     pub written_at: Option<String>,
     /// The zip's file name: `<stamp>-<id>.zip`, or `<name>.zip` once named.
     pub name: String,
-    /// [`DEFAULT_PATH_REF`] or a [`BackupFolderRef::reference`].
+    /// [`DEFAULT_FOLDER_REF`] or a [`BackupFolderRef::reference`].
     pub folder: String,
     /// In the folder's `saves/`: a zip of the same name can sit in its
     /// `rotating/`, and that one is another backup.
@@ -202,16 +252,16 @@ pub struct BackupDeviceRecord {
 #[serde(deny_unknown_fields)]
 pub struct StandIns {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup: Option<StandIn>,
+    pub backup_folder: Option<StandIn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unlocked: Option<StandIn>,
+    pub unlocked_folder: Option<StandIn>,
 }
 
 /// A folder list of a vault, for [`note_folder_in_use`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum VaultList {
-    Backup,
-    Unlocked,
+    BackupFolder,
+    UnlockedFolder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -244,11 +294,6 @@ pub struct VaultPersistence {
     /// tree empties its rewritten list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spans_overwritten_save: Option<u64>,
-    /// The vault id at its first backup outside the data folder, which names
-    /// this vault's folder there. A rename keeps it while a backup is
-    /// recorded outside the data folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup_folder_id: Option<String>,
     /// The folders outside the data folder that hold zips Upriv wrote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backup_folders: Vec<BackupFolderRef>,
@@ -288,7 +333,6 @@ impl VaultPersistence {
             index_hash: None,
             files_bytes: None,
             spans_overwritten_save: None,
-            backup_folder_id: None,
             backup_folders: Vec::new(),
             backups_written: Vec::new(),
             backups_deleting: Vec::new(),
@@ -324,8 +368,8 @@ impl VaultPersistence {
     pub(super) fn this_device_stand_in(&self, list: VaultList) -> Option<&StandIn> {
         let kept = self.stand_ins.get(this_device().id.as_ref()?)?;
         match list {
-            VaultList::Backup => kept.backup.as_ref(),
-            VaultList::Unlocked => kept.unlocked.as_ref(),
+            VaultList::BackupFolder => kept.backup_folder.as_ref(),
+            VaultList::UnlockedFolder => kept.unlocked_folder.as_ref(),
         }
     }
 
@@ -351,7 +395,7 @@ impl VaultPersistence {
     pub fn has_outside_backups(&self) -> bool {
         self.backups_written
             .iter()
-            .any(|written| written.folder != DEFAULT_PATH_REF && written.pending.is_none())
+            .any(|written| written.folder != DEFAULT_FOLDER_REF && written.pending.is_none())
     }
 
     /// The folder `reference` names, outside the data folder.
@@ -359,6 +403,26 @@ impl VaultPersistence {
         self.backup_folders
             .iter()
             .find(|folder| folder.reference == reference)
+    }
+
+    /// The folders this device wrote to that still have the name of an earlier
+    /// id of the vault `vault_id` ([`BackupFolderRef::waits_for`]).
+    pub(super) fn waiting_here<'a>(
+        &'a self,
+        vault_id: &'a str,
+    ) -> impl Iterator<Item = &'a BackupFolderRef> + 'a {
+        self.backup_folders
+            .iter()
+            .filter(move |folder| folder.is_this_devices() && folder.waits_for(vault_id))
+    }
+
+    /// The references that name the folder `folder` names.
+    pub(super) fn refs_of(&self, folder: &BackupFolderRef) -> HashSet<String> {
+        self.backup_folders
+            .iter()
+            .filter(|other| other.is_folder_of(folder))
+            .map(|other| other.reference.clone())
+            .collect()
     }
 
     /// The reference this device writes to the folder `dir` under, whose ID
@@ -431,7 +495,7 @@ impl VaultPersistence {
     /// Drop the references that no written zip and no unfinished delete
     /// names.
     pub(super) fn drop_empty_folders(&mut self) {
-        let named: std::collections::HashSet<&str> = self
+        let named: HashSet<&str> = self
             .backups_written
             .iter()
             .map(|written| written.folder.as_str())
@@ -471,11 +535,11 @@ impl VaultPersistence {
             fixes,
             BackupFolderRef::valid_layout,
         );
-        let known: std::collections::HashSet<String> = self
+        let known: HashSet<String> = self
             .backup_folders
             .iter()
             .map(|folder| folder.reference.clone())
-            .chain([DEFAULT_PATH_REF.to_string()])
+            .chain([DEFAULT_FOLDER_REF.to_string()])
             .collect();
         keep(
             &mut self.backups_written,
@@ -668,13 +732,13 @@ pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
 /// Held from the read of a record to its write ([`hold_records`]), so a
 /// close's records and those of a move of the vault's backups never undo one
 /// another.
-static UPDATE_GATE: Mutex<()> = Mutex::new(());
+static UPDATE_GATE: CallLock = CallLock::new();
 
 /// Hold every record for a read and the write that follows it. No
 /// [`update_vault_persistence`] runs until the guard goes, so its holder calls
 /// none.
-pub(super) fn hold_records() -> MutexGuard<'static, ()> {
-    crate::session::lock_table(&UPDATE_GATE)
+pub(super) fn hold_records() -> CallGuard<'static> {
+    UPDATE_GATE.lock()
 }
 
 /// Read this vault's record, change it, and write it back. A vault with no
@@ -685,19 +749,25 @@ pub(super) fn update_vault_persistence(
     change: impl FnOnce(&mut VaultPersistence),
 ) -> Result<()> {
     let _held = hold_records();
-    let mut persistence =
-        load_vault_persistence(vault_dir)?.unwrap_or_else(|| fresh_record(vault_dir, vault_id));
+    let mut persistence = load_or_new_record(vault_dir, vault_id)?;
     change(&mut persistence);
     write_vault_persistence(&persistence_path(vault_dir), &persistence)
 }
 
-/// A closed record for a vault with none, named as its `vault_settings.toml` names
-/// it, or by its id.
-fn fresh_record(vault_dir: &Path, vault_id: &str) -> VaultPersistence {
+/// The vault's record. For a vault with none, a closed one named as its
+/// `vault_settings.toml` names it, or by its id.
+pub(super) fn load_or_new_record(vault_dir: &Path, vault_id: &str) -> Result<VaultPersistence> {
+    if let Some(saved) = load_vault_persistence(vault_dir)? {
+        return Ok(saved);
+    }
     let display_name = crate::settings::load_vault_settings(vault_dir)
         .map(|settings| settings.vault.display_name)
         .unwrap_or_else(|_| vault_id.to_string());
-    VaultPersistence::closed(vault_id.to_string(), display_name, None)
+    Ok(VaultPersistence::closed(
+        vault_id.to_string(),
+        display_name,
+        None,
+    ))
 }
 
 /// Why a close left the vault's record as it was, and wrote no backup.
@@ -886,8 +956,8 @@ pub(super) fn note_folder_in_use(
     let _ = update_vault_persistence(vault_dir, vault_id, |saved| {
         let kept = saved.stand_ins.entry(device).or_default();
         match list {
-            VaultList::Backup => kept.backup = now,
-            VaultList::Unlocked => kept.unlocked = now,
+            VaultList::BackupFolder => kept.backup_folder = now,
+            VaultList::UnlockedFolder => kept.unlocked_folder = now,
         }
         saved
             .stand_ins
@@ -928,7 +998,7 @@ mod tests {
         let password = b"pass-word-ok";
         let (_tmp, root) = data_folder_with(&[]);
         let id = "records-held";
-        create_vault(&root, quiet_settings(id, "Notes"), password, FAST_KDF).unwrap();
+        create_vault(&root, quiet_settings(id, id), password, FAST_KDF).unwrap();
         open_vault(&root, id, password).unwrap();
         let dir = root.vault_dir(id).unwrap();
         let held = hold_records();
@@ -939,7 +1009,7 @@ mod tests {
             let mut saved = load_vault_persistence(&dir)
                 .unwrap()
                 .unwrap_or_else(|| VaultPersistence::closed(id.into(), "Notes".into(), None));
-            saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
+            saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_FOLDER_REF)];
             save_vault_persistence(&dir, &saved).unwrap();
             drop(held);
             close.join().unwrap().unwrap();
@@ -954,7 +1024,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = notes_dir(&tmp);
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), Some("h".into()));
-        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
+        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_FOLDER_REF)];
         save_vault_persistence(&dir, &saved).unwrap();
         let text = crate::host_fs::read_to_string(persistence_path(&dir)).unwrap();
         assert!(text.starts_with("{\n  \"format_version\": 1,"), "{text}");
@@ -1078,8 +1148,8 @@ mod tests {
         assert_eq!(
             read.backups_written,
             vec![
-                written("20260101000000-notes.zip", DEFAULT_PATH_REF),
-                written("20260103000000-notes.zip", DEFAULT_PATH_REF),
+                written("20260101000000-notes.zip", DEFAULT_FOLDER_REF),
+                written("20260103000000-notes.zip", DEFAULT_FOLDER_REF),
             ]
         );
         assert!(read.backups_deleting.is_empty(), "never continued");
@@ -1103,8 +1173,7 @@ mod tests {
     fn an_update_keeps_what_it_does_not_change() {
         let dir = tempfile::tempdir().unwrap();
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
-        saved.backup_folder_id = Some("notes".into());
+        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_FOLDER_REF)];
         save_vault_persistence(dir.path(), &saved).unwrap();
 
         update_vault_persistence(dir.path(), "notes", |persistence| {
@@ -1115,7 +1184,6 @@ mod tests {
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
         assert_eq!(loaded.content_hash.as_deref(), Some("hash"));
         assert_eq!(loaded.backups_written, saved.backups_written);
-        assert_eq!(loaded.backup_folder_id, saved.backup_folder_id);
     }
 
     /// A vault whose one zip holds `tree`, as two devices last backed it up.
@@ -1123,7 +1191,7 @@ mod tests {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backups_written = vec![WrittenZip {
             index_hash: Some(tree.into()),
-            ..written("20260101000000-notes.zip", DEFAULT_PATH_REF)
+            ..written("20260101000000-notes.zip", DEFAULT_FOLDER_REF)
         }];
         for machine in [b"laptop".as_slice(), b"desk"] {
             saved.last_backups.insert(
@@ -1153,7 +1221,7 @@ mod tests {
         // The zip stays recorded, and holds the store as it is no more.
         assert_eq!(
             loaded.backups_written,
-            vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)]
+            vec![written("20260101000000-notes.zip", DEFAULT_FOLDER_REF)]
         );
         assert_eq!(loaded.last_backups.len(), 2);
         for record in loaded.last_backups.values() {
@@ -1176,9 +1244,9 @@ mod tests {
         let mut saved = backed_up_by_two_devices("old");
         let other = WrittenZip {
             index_hash: Some("other".into()),
-            ..written("20260102000000-notes.zip", DEFAULT_PATH_REF)
+            ..written("20260102000000-notes.zip", DEFAULT_FOLDER_REF)
         };
-        let unknown = written("20260103000000-notes.zip", DEFAULT_PATH_REF);
+        let unknown = written("20260103000000-notes.zip", DEFAULT_FOLDER_REF);
         saved
             .backups_written
             .extend([other.clone(), unknown.clone()]);
@@ -1196,7 +1264,7 @@ mod tests {
     #[test]
     fn a_folder_gets_one_reference_per_device_and_goes_with_its_last_zip() {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let (b, c) = ("/mnt/b/upriv-backups/notes", "/mnt/c/upriv-notes-backups");
+        let (b, c) = ("/mnt/b/upriv-backups/notes", "/mnt/c/upriv-backups/notes");
         let mut reference = |dir: &str, id| saved.folder_ref_for(Path::new(dir), id);
         assert_eq!(reference(b, None), "f1");
         assert_eq!(reference(b, None), "f1");
@@ -1214,7 +1282,7 @@ mod tests {
     #[test]
     fn a_zip_whose_delete_did_not_finish_keeps_its_folder_and_shows_no_outside_backup() {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let reference = saved.folder_ref_for(Path::new("/mnt/b/upriv-notes-backups"), None);
+        let reference = saved.folder_ref_for(Path::new("/mnt/b/upriv-backups/notes"), None);
         saved.backups_deleting = vec![DeletingZip {
             written_at: None,
             name: "20260101000000-notes.zip".into(),
@@ -1243,7 +1311,7 @@ mod tests {
         assert!(!saved.has_outside_backups(), "a pending write is no backup");
         saved.backups_written = vec![written("20260102000000-notes.zip", &reference)];
         assert!(saved.has_outside_backups());
-        saved.backups_written = vec![written("20260102000000-notes.zip", DEFAULT_PATH_REF)];
+        saved.backups_written = vec![written("20260102000000-notes.zip", DEFAULT_FOLDER_REF)];
         assert!(!saved.has_outside_backups());
     }
 
@@ -1254,7 +1322,7 @@ mod tests {
         saved.backups_deleting = vec![DeletingZip {
             written_at: None,
             name: "20260101000000-notes.zip".into(),
-            folder: DEFAULT_PATH_REF.into(),
+            folder: DEFAULT_FOLDER_REF.into(),
             saved: true,
             overwrite: DeleteMode::None,
         }];
@@ -1303,37 +1371,37 @@ mod tests {
         };
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backup_folders = vec![
-            folder("f1", "/mnt/b/upriv-notes-backups"),
+            folder("f1", "/mnt/b/upriv-backups/notes"),
             folder("f2", "/home/alice"),
         ];
         saved.backups_written = vec![
             written("20260101000000-notes.zip", "f1"),
             written("20260102000000-notes.zip", "f2"),
-            written("/home/alice/.ssh/id_ed25519", DEFAULT_PATH_REF),
+            written("/home/alice/.ssh/id_ed25519", DEFAULT_FOLDER_REF),
         ];
         saved.backups_deleting = vec![
-            deleting("Trip.zip", DEFAULT_PATH_REF),
+            deleting("Trip.zip", DEFAULT_FOLDER_REF),
             deleting(
                 "20260104000000-notes x/../../../etc/passwd.zip",
-                DEFAULT_PATH_REF,
+                DEFAULT_FOLDER_REF,
             ),
-            deleting("../../20260105000000-notes.zip", DEFAULT_PATH_REF),
+            deleting("../../20260105000000-notes.zip", DEFAULT_FOLDER_REF),
             deleting("20260106000000-notes.zip", "f9"),
             // On Windows a drive-relative name drops the folder it is joined
             // to, a colon names a stream of another file, and a device name
             // is no file at all.
-            deleting("C:x.zip", DEFAULT_PATH_REF),
-            deleting("a.zip:b.zip", DEFAULT_PATH_REF),
-            deleting("CON.zip", DEFAULT_PATH_REF),
-            deleting(".zip", DEFAULT_PATH_REF),
-            deleting("notes.txt", DEFAULT_PATH_REF),
+            deleting("C:x.zip", DEFAULT_FOLDER_REF),
+            deleting("a.zip:b.zip", DEFAULT_FOLDER_REF),
+            deleting("CON.zip", DEFAULT_FOLDER_REF),
+            deleting(".zip", DEFAULT_FOLDER_REF),
+            deleting("notes.txt", DEFAULT_FOLDER_REF),
         ];
         save_vault_persistence(dir.path(), &saved).unwrap();
 
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
         assert_eq!(
             loaded.backup_folders,
-            vec![folder("f1", "/mnt/b/upriv-notes-backups")]
+            vec![folder("f1", "/mnt/b/upriv-backups/notes")]
         );
         assert_eq!(
             loaded.backups_written,
@@ -1341,7 +1409,7 @@ mod tests {
         );
         assert_eq!(
             loaded.backups_deleting,
-            vec![deleting("Trip.zip", DEFAULT_PATH_REF)]
+            vec![deleting("Trip.zip", DEFAULT_FOLDER_REF)]
         );
 
         // The next write of the file holds none of them.

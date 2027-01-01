@@ -95,6 +95,7 @@ pub use listing::{
 pub use locked::harden_process_memory;
 pub(crate) use padme::padme;
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
+pub(crate) use portable::utf16_prefix;
 pub use portable::{portable_name, portable_os_name};
 #[cfg(all(test, unix))]
 pub(crate) use record::fail_record_writes;

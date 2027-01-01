@@ -44,5 +44,6 @@ export {
   VAULT_LIST_SEARCH_PERSIST_MS,
   createDefaultAppSettings,
   normalizeAppSettings,
+  sentAppSettings,
   normalizeVaultListSearch,
 } from "./normalize";

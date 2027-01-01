@@ -41,7 +41,7 @@ function scratchDraft(password: string, overrides: Partial<CreateVaultDraft> = {
 function options(overrides: Partial<UseCreateVaultWizardOptions> = {}) {
   return {
     open: true,
-    existingVaultIds: [],
+    takenNames: [],
     existingOrders: [],
     onCreate: vi.fn(),
     onClose: vi.fn(),

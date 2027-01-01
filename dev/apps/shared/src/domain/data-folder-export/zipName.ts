@@ -1,24 +1,13 @@
 import type { I18nKey } from "../../i18n/catalog";
+import { hasRefusedCharacter } from "../format/nameCharacters";
 import { utf8ByteLength } from "../format/utf8";
+import { isWindowsReservedName } from "../format/windowsReserved";
 
 /**
  * Longest zip name, in bytes of UTF-8. Same limit as core
  * `DATA_FOLDER_ZIP_NAME_MAX_BYTES`, so `<name>.zip.upriv-part` fits every system.
  */
 export const DATA_FOLDER_ZIP_NAME_MAX_BYTES = 200;
-
-/** Windows treats these as devices whatever follows the first dot. Same list as core. */
-const DEVICE_NAMES = new Set([
-  "CON",
-  "PRN",
-  "AUX",
-  "NUL",
-  ...Array.from({ length: 9 }, (_, index) => `COM${index + 1}`),
-  ...Array.from({ length: 9 }, (_, index) => `LPT${index + 1}`),
-]);
-
-/** Refused by some system the copy may unzip on, as in core. */
-const REFUSED_CHARACTERS = '<>:"/\\|?*';
 
 /** Why a zip name cannot be sent. Empty only turns Export off. */
 export type DataFolderZipNameIssue = "empty" | "invalid" | "too_long";
@@ -54,26 +43,11 @@ export function dataFolderZipNameIssue(name: string): DataFolderZipNameIssue | n
     name.startsWith(".") ||
     name.endsWith(".") ||
     hasRefusedCharacter(name) ||
-    DEVICE_NAMES.has(asciiUpper(name.split(".")[0] ?? ""));
+    isWindowsReservedName(name);
   return refused ? "invalid" : null;
 }
 
 /** Message under the name field. Empty has none: Export is simply off. */
 export function dataFolderZipNameIssueI18nKey(issue: DataFolderZipNameIssue): I18nKey | null {
   return issue === "empty" ? null : ISSUE_I18N_KEYS[issue];
-}
-
-function hasRefusedCharacter(name: string): boolean {
-  for (const char of name) {
-    const code = char.codePointAt(0) ?? 0;
-    const control = code <= 0x1f || (code >= 0x7f && code <= 0x9f);
-    // A lone surrogate is not text core can receive.
-    const loneSurrogate = code >= 0xd800 && code <= 0xdfff;
-    if (control || loneSurrogate || REFUSED_CHARACTERS.includes(char)) return true;
-  }
-  return false;
-}
-
-function asciiUpper(value: string): string {
-  return value.replace(/[a-z]/g, (letter) => letter.toUpperCase());
 }

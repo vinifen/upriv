@@ -34,7 +34,7 @@ export function useOrphanedVaultJobs(
   jobs: JobService,
   events: OrphanedVaultJobsEvents = {},
 ): {
-  rowWork: Readonly<Record<string, VaultRowWork>>;
+  rowWork: ReadonlyMap<string, VaultRowWork>;
   stop: (vaultId: string) => boolean;
 } {
   const orphans = useMemo<OrphanEntry[]>(() => {
@@ -158,14 +158,17 @@ export function useOrphanedVaultJobs(
   );
 
   const rowWork = useMemo(() => {
-    const work: Record<string, VaultRowWork> = {};
+    const work = new Map<string, VaultRowWork>();
     for (const { vaultId, jobId } of orphans) {
       const entry = tracked[jobId];
-      work[vaultId] = vaultRowJobWork({
-        startedAt: entry?.startedAt ?? null,
-        stoppable: entry?.progress?.stoppable ?? true,
-        stoppingSince: entry?.stoppingSince ?? null,
-      });
+      work.set(
+        vaultId,
+        vaultRowJobWork({
+          startedAt: entry?.startedAt ?? null,
+          stoppable: entry?.progress?.stoppable ?? true,
+          stoppingSince: entry?.stoppingSince ?? null,
+        }),
+      );
     }
     return work;
   }, [orphans, tracked]);

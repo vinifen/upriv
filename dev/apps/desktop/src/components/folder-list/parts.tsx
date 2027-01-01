@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import type { FolderPosition } from "@upriv/shared/react";
+import type { MouseEvent, ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { Button, DropdownMenu, IconButton, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
@@ -12,7 +13,7 @@ export function rowCardClass(chosen: boolean, attention: boolean): string {
       ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
       : "border-outline-variant";
   return [
-    "scroll-my-2 rounded-xl border bg-surface-container px-2.5 py-2 transition-colors",
+    "scroll-my-2 rounded-xl border bg-surface-container px-2.5 py-2 transition-colors motion-reduce:transition-none",
     border,
   ].join(" ");
 }
@@ -172,6 +173,50 @@ export function RowMenu({ name, items }: { name: string; items: DropdownMenuItem
       }
       items={items}
     />
+  );
+}
+
+/** Where a card's Use always sits: right before its ⋯. */
+const USE_ALWAYS_CLASS = "-my-2 -mr-2 w-9 shrink-0";
+
+/**
+ * Use always: puts the choice called `name` first. The first card keeps the
+ * button's room empty, so every ⋯ lines up; a list with one choice has neither.
+ */
+export function UseAlwaysButton({
+  name,
+  position,
+  disabled = false,
+  reason = null,
+  onUse,
+}: {
+  name: string;
+  position: FolderPosition;
+  disabled?: boolean;
+  /** Why it is disabled, when there is something to say. */
+  reason?: string | null;
+  onUse: () => void;
+}) {
+  const { t } = useTranslation();
+  if (position.count < 2) return null;
+  if (position.place === 1) return <span aria-hidden className={USE_ALWAYS_CLASS} />;
+  const action = `${t("folder_list.action.use_always")}: ${name}`;
+  const label = reason ? `${action}. ${reason}` : action;
+  const use = (event: MouseEvent<HTMLButtonElement>) => {
+    // The button goes once its card is first, so the focus stays on that card.
+    event.currentTarget
+      .closest("li")
+      ?.querySelector<HTMLButtonElement>("button[data-row-menu-trigger]")
+      ?.focus({ preventScroll: true });
+    onUse();
+  };
+  return (
+    // A disabled button takes no mouse, so its tooltip sits around it.
+    <span title={label} className={USE_ALWAYS_CLASS}>
+      <IconButton label={label} variant="ghost" disabled={disabled} onClick={use}>
+        <Icon name="to-top" size={16} />
+      </IconButton>
+    </span>
   );
 }
 

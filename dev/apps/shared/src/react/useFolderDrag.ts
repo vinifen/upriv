@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { edgeScrollBy } from "../domain";
-import { scheduleAnimationFrame } from "./schedule";
+import { scheduleAnimationFrame, scheduleTimeout } from "./schedule";
 
 /** A choice's place in its list, from 1, and its move to another one. */
 export interface FolderPosition {
@@ -36,13 +36,20 @@ export interface DragPane {
 /** The first frame of a drag, and one after a pause, scroll as one of this many ms at most. */
 const FRAME_MS_MAX = 32;
 
+/** A typed Position scrolls once the typing rests, so "12" does not go by place 1. */
+const TYPING_REST_MS = 400;
+
+/** How long a card that moved stays marked. */
+const MOVED_MARK_MS = 1_200;
+
 /**
  * The moves of one list: its cards by place, the one a drag is over, and the
- * card its grip or Use always just moved, which `reveal` keeps on screen. `measure` reports
- * where a card is now, on every move of the pointer, since the page may scroll
- * meanwhile and an open editor makes its card taller. A drag held near an edge
- * of the pane around a card (`paneOf`) scrolls it while the list goes on
- * beyond that edge.
+ * card that just moved, which `reveal` brings into sight and which stays
+ * marked for a moment. `reveal` keeps its identity between renders. `measure`
+ * reports where a card is now, on every move of the pointer, since the page
+ * may scroll meanwhile and an open editor makes its card taller. A drag held
+ * near an edge of the pane around a card (`paneOf`) scrolls it while the list
+ * goes on beyond that edge.
  */
 export function useFolderDrag<T>(
   measure: (element: T, report: (top: number, bottom: number) => void) => void,
@@ -51,18 +58,25 @@ export function useFolderDrag<T>(
 ) {
   const nodes = useRef(new Map<number, T>());
   const bounds = useRef(new Map<number, [number, number]>());
-  const moved = useRef<number | null>(null);
   const pointer = useRef<number | null>(null);
   /** Ends the wait for the next frame of a drag. */
   const endFrame = useRef(() => {});
   const [target, setTarget] = useState<number | null>(null);
+  const [moved, setMoved] = useState<{ place: number; typed: boolean } | null>(null);
 
-  // After the commit that moved it, the card sits at its new place.
+  // This runs after the commit that moved the card, which sits at its new place.
   useEffect(() => {
-    const node = moved.current === null ? undefined : nodes.current.get(moved.current);
-    moved.current = null;
-    if (node) reveal(node);
-  });
+    if (!moved) return;
+    let end = () => {};
+    const show = () => {
+      const node = nodes.current.get(moved.place);
+      if (node) reveal(node);
+      end = scheduleTimeout(() => setMoved(null), MOVED_MARK_MS);
+    };
+    if (moved.typed) end = scheduleTimeout(show, TYPING_REST_MS);
+    else show();
+    return () => end();
+  }, [moved, reveal]);
 
   const measureAll = () => {
     const rects = new Map<number, [number, number]>();
@@ -115,36 +129,37 @@ export function useFolderDrag<T>(
     setTarget(null);
   };
   useEffect(() => () => endFrame.current(), []);
-  /** Moves the choice with its grip, and its card stays on screen. */
+  const follow = (place: number) => setMoved({ place, typed: false });
+  /** Moves the choice with its grip. */
   const carry = (position: FolderPosition, to: number) => {
     if (to === position.place || to < 1 || to > position.count) return;
-    moved.current = to;
     position.move(to);
+    follow(to);
   };
 
   return {
-    row: (place: number | null) => (node: T | null) => {
-      if (!place) return;
+    row: (place: number) => (node: T | null) => {
       if (node) nodes.current.set(place, node);
       else nodes.current.delete(place);
     },
-    /** The card about to go to `place` stays on screen. */
-    follow: (place: number) => {
-      moved.current = place;
-    },
-    /** What a card's grip and Position field work on. `moveBy` moves the choice that many places. */
-    position: (
-      place: number | null,
-      count: number,
-      moveBy: (by: number) => void,
-    ): FolderPosition => ({
-      place: place ?? 0,
+    /** The card about to go to `place` comes into sight there. */
+    follow,
+    /**
+     * What a card's grip and Position field work on; `move` is the typed one.
+     * `moveBy` moves the choice that many places.
+     */
+    position: (place: number, count: number, moveBy: (by: number) => void): FolderPosition => ({
+      place,
       count,
       move: (to) => {
-        if (place && to !== place) moveBy(to - place);
+        if (to === place) return;
+        setMoved({ place: to, typed: true });
+        moveBy(to - place);
       },
     }),
     target,
+    /** The place of the card that just moved. */
+    moved: moved?.place ?? null,
     start: () => {
       const [card] = nodes.current.values();
       if (card) scrollAtEdge(paneOf(card), -Infinity);

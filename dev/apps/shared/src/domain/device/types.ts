@@ -35,7 +35,7 @@ export interface DeviceEdit {
   id: string;
   expected: DeviceLabel | null;
   name: string;
-  feature: "backups" | "unlocked" | null;
+  feature: "backup_folders" | "unlocked_folders" | null;
 }
 
 /**

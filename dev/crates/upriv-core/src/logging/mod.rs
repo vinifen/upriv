@@ -16,6 +16,7 @@ mod writer;
 pub use format::format_log_line;
 pub use level::LogLevel;
 pub use options::LoggerOptions;
+pub(crate) use session::give_up_logging;
 pub use session::{
     clear_logging_session, data_folder_was_ready, delete_session_log_files, ensure_logging_session,
     flush_logging_session, install_logging_at, list_session_log_files, log_app_started,

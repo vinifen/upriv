@@ -99,6 +99,11 @@ pub fn tree_root(tree_uri: &str) -> PathBuf {
     Path::new(SAF_TREE_PREFIX).join(tree_key(tree_uri))
 }
 
+/// Whether `path` is the [`tree_root`] of some tree, mounted or not.
+pub(crate) fn is_tree_root(path: &Path) -> bool {
+    path.parent() == Some(Path::new(SAF_TREE_PREFIX))
+}
+
 /// Serve later I/O under [`tree_root`] of `tree_uri` with `bridge`. A mount
 /// only registers the bridge: it does no I/O.
 pub fn mount_tree(tree_uri: &str, bridge: Arc<dyn SafBridge>) -> PathBuf {
@@ -379,6 +384,7 @@ enum Route {
 }
 
 fn route(path: &Path) -> io::Result<Route> {
+    crate::calls::still_wanted()?;
     let (root, logical) = match classify_saf(path)? {
         SafPath::Outside => return Ok(Route::Local),
         SafPath::Inside(root, logical) => (root, logical),
@@ -3069,6 +3075,7 @@ mod tests {
                     id: None,
                 }],
                 order: vec![Choice::Row(1)],
+                first: None,
                 next_number: 2,
                 system: crate::device::DeviceSystem::Android,
             },

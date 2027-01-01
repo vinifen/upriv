@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { NO_LISTS_SAVED } from "../../domain/folder-lists";
 import { parseCreateEnding } from "../../domain/vault-create/importBlocked";
 import { createLiveVaultService } from "./createLiveVaultService";
 import { parseImportedInto, type ImportedInto } from "./importInto";
@@ -9,10 +10,12 @@ import {
   rememberVaultSettings,
 } from "./vaultSettingsMemory";
 
+const NO_VAULTS = { vaults: [], takenNames: [], lettersLost: false };
+
 describe("createLiveVaultService", () => {
   it("starts without settings persist until saveSettings is wired", () => {
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(),
       getSettings: vi.fn(),
@@ -20,23 +23,10 @@ describe("createLiveVaultService", () => {
     expect(service.canPersistSettings).toBe(false);
   });
 
-  it("answers the taken ids its adapter keeps, and none without one", () => {
-    const rpc = {
-      listVaults: vi.fn(async () => []),
-      endedSessions: vi.fn(async () => []),
-      createVault: vi.fn(),
-      getSettings: vi.fn(),
-    };
-    expect(createLiveVaultService(rpc).takenIds()).toEqual([]);
-    expect(createLiveVaultService({ ...rpc, takenIds: () => ["work"] }).takenIds()).toEqual([
-      "work",
-    ]);
-  });
-
   it("enables persist when saveSettings is wired", async () => {
-    const saveSettings = vi.fn(async () => ({ unchangedVaults: [], keptFolders: [] }));
+    const saveSettings = vi.fn(async () => NO_LISTS_SAVED);
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(),
       getSettings: vi.fn(),
@@ -54,9 +44,10 @@ describe("createLiveVaultService", () => {
       previousId: "notes",
       displayName: "Work Docs",
       idChanged: true,
+      backupsWaiting: [],
     }));
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(),
       getSettings: vi.fn(),
@@ -68,6 +59,7 @@ describe("createLiveVaultService", () => {
       previousId: "notes",
       displayName: "Work Docs",
       idChanged: true,
+      backupsWaiting: [],
     });
     expect(rename).toHaveBeenCalledWith("notes", "Work Docs");
   });
@@ -81,7 +73,7 @@ describe("createLiveVaultService", () => {
     };
     const createVault = vi.fn();
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault,
       getSettings: vi.fn(),
@@ -105,7 +97,7 @@ describe("createLiveVaultService", () => {
   it("answers a create from scratch as one that left nothing out", async () => {
     const vault = { id: "notes" } as never;
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(async () => vault),
       getSettings: vi.fn(),
@@ -132,7 +124,7 @@ describe("createLiveVaultService", () => {
       progress,
     }));
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(),
       getSettings: vi.fn(),
@@ -153,7 +145,7 @@ describe("createLiveVaultService", () => {
 
   it("offers no import into a vault until both of its calls are wired", async () => {
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(),
       getSettings: vi.fn(),
@@ -173,10 +165,10 @@ describe("createLiveVaultService", () => {
   it("keeps the last read so vault settings open without waiting", async () => {
     forgetVaultSettings("notes");
     const settings = { vault: { id: "notes", display_name: "Notes" } } as never;
-    const saveSettings = vi.fn(async () => ({ unchangedVaults: [], keptFolders: [] }));
+    const saveSettings = vi.fn(async () => NO_LISTS_SAVED);
     const deleteVault = vi.fn(async () => ({ outside: "none" as const, folder: null }));
     const service = createLiveVaultService({
-      listVaults: vi.fn(async () => []),
+      listVaults: vi.fn(async () => NO_VAULTS),
       endedSessions: vi.fn(async () => []),
       createVault: vi.fn(),
       getSettings: vi.fn(async () => settings),

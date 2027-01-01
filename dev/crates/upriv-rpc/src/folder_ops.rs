@@ -1,10 +1,12 @@
 //! Folder list RPCs: the status of a row of any list, where an unlock would
 //! put a vault's files, an encrypted vault's unlocked folder after its open,
 //! the phone trees this device's rows name, a plain-text record the person
-//! forgets, and a backup's name and folder.
+//! forgets, a backup's name and folder, and a list's choice for this run.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
+use upriv_core::folder_list::session::{list_pick, set_list_pick, Pick};
+use upriv_core::folder_list::ListKind;
 use upriv_core::{
     attach_unlocked_folder_with_decision, data_folder_status, device_trees, folder_status,
     forget_backup_folder, plain_record_forget, rename_backup, unlocked_destination,
@@ -14,17 +16,9 @@ use upriv_core::{
 use super::{err, map_core_err, ok, require_data_folder, RpcResponse};
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum StatusListParam {
-    DataFolder,
-    Unlocked,
-    Backup,
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FolderStatusParams {
-    list: StatusListParam,
+    list: ListKind,
     /// The row's path. Absent for the data folder list's Default.
     #[serde(default)]
     path: Option<String>,
@@ -43,14 +37,14 @@ pub(super) fn folder_status_rpc(params: Value) -> RpcResponse {
     };
     let path = parsed.path.as_deref().map(str::trim);
     let list = match parsed.list {
-        StatusListParam::DataFolder => {
+        ListKind::DataFolder => {
             return match data_folder_status(path) {
                 Ok(status) => ok(serde_json::to_value(status).unwrap_or(json!(null))),
                 Err(error) => map_core_err(error),
             };
         }
-        StatusListParam::Unlocked => StatusList::Unlocked,
-        StatusListParam::Backup => StatusList::Backup,
+        ListKind::UnlockedFolder => StatusList::UnlockedFolder,
+        ListKind::BackupFolder => StatusList::BackupFolder,
     };
     let Some(path) = path else {
         return err("invalid_request", "path is required".into());
@@ -237,37 +231,70 @@ pub(super) fn backup_folder_forget(params: Value) -> RpcResponse {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderSessionParams {
+    list: ListKind,
+    vault: Option<String>,
+    /// Absent reads the choice, and `null` clears it.
+    #[serde(default, deserialize_with = "given")]
+    set: Option<Option<Pick>>,
+}
+
+/// A field that is there, `null` included.
+fn given<'de, D, T>(value: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(value).map(Some)
+}
+
+/// The choice of an unlocked folder or backup list for this run.
 pub(super) fn folder_session(params: Value) -> RpcResponse {
-    use upriv_core::folder_list::{
-        session::{list_pick, Pick},
-        ListKind,
+    let parsed: FolderSessionParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
     };
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Params {
-        list: StatusListParam,
-        vault: Option<String>,
-        set: Option<Pick>,
+    if parsed.list == ListKind::DataFolder {
+        return err(
+            "invalid_request",
+            "expected unlocked_folder or backup_folder".into(),
+        );
     }
-    let p: Params = match serde_json::from_value(params) {
-        Ok(p) => p,
-        Err(e) => return err("invalid_request", e.to_string()),
-    };
-    let kind = match p.list {
-        StatusListParam::Unlocked => ListKind::Unlocked,
-        StatusListParam::Backup => ListKind::Backup,
-        StatusListParam::DataFolder => {
-            return err("invalid_request", "expected unlocked or backup".into())
-        }
-    };
     let root = match require_data_folder() {
-        Ok(r) => r,
-        Err(e) => return e,
+        Ok(root) => root,
+        Err(response) => return response,
     };
-    ok(json!(list_pick(
-        root.root(),
-        kind,
-        p.vault.as_deref(),
-        p.set
-    )))
+    let (root, vault) = (root.root(), parsed.vault.as_deref());
+    if let Some(pick) = parsed.set {
+        set_list_pick(root, parsed.list, vault, pick);
+    }
+    ok(json!(list_pick(root, parsed.list, vault)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use upriv_core::folder_list::session::Member;
+
+    #[test]
+    fn a_folder_choice_for_this_run_is_read_set_or_cleared() {
+        let set = |params: Value| serde_json::from_value::<FolderSessionParams>(params).unwrap();
+        let pick = |choice: Member, path: Option<&str>| {
+            let path = path.map(str::to_owned);
+            Some(Some(Pick { choice, path }))
+        };
+        let list = "backup_folder";
+        assert_eq!(set(json!({ "list": list })).set, None);
+        assert_eq!(set(json!({ "list": list, "set": null })).set, Some(None));
+        assert_eq!(
+            set(json!({ "list": list, "set": { "choice": 2, "path": "/two" } })).set,
+            pick(Member::Row(2), Some("/two"))
+        );
+        assert_eq!(
+            set(json!({ "list": list, "set": { "choice": "default", "path": null } })).set,
+            pick(Member::Fixed("default".into()), None)
+        );
+    }
 }

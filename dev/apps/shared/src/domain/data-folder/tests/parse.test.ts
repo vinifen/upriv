@@ -12,12 +12,17 @@ import {
 } from "../parse";
 
 describe("parseDataFolderResolve", () => {
-  it("reads a data folder found by each source", () => {
+  it("reads a data folder found by each source, with its choice of the list", () => {
+    const choices = {
+      explicit: null,
+      default: { kind: "fixed", choice: "default" },
+      row: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+    } as const;
     for (const source of ["explicit", "default", "row"] as const) {
-      expect(parseDataFolderResolve({ status: "found", rootPath: "/data", source })).toEqual({
-        status: "found",
-        rootPath: "/data",
-        source,
+      const choice = choices[source];
+      const answer = { status: "found", rootPath: "/data", source, choice };
+      expect(parseDataFolderResolve(answer)).toEqual({
+        ...answer,
         switch: null,
         awaiting: false,
         fileNotices: [],
@@ -27,7 +32,7 @@ describe("parseDataFolderResolve", () => {
   });
 
   it("carries the switch to another data folder, with the one used last time", () => {
-    const usb = { kind: "row", number: 1, name: "USB" };
+    const usb = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" };
     const answer = parseDataFolderResolve({
       status: "found",
       rootPath: "/app/Upriv",
@@ -88,13 +93,13 @@ describe("parseDataFolderResolve", () => {
     expect(
       parseDataFolderResolve({
         status: "choice_failed",
-        choice: { kind: "row", number: 2, name: "USB" },
+        choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
         reason: "missing",
         ended: ["Notes", 7],
       }),
     ).toEqual({
       status: "choice_failed",
-      choice: { kind: "row", number: 2, name: "USB" },
+      choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
       reason: "missing",
       ended: ["Notes"],
       fileNotices: [],
@@ -137,7 +142,7 @@ describe("data folder list results", () => {
           },
         },
       },
-      inUse: { kind: "row", number: 1, name: "" },
+      inUse: { kind: "row", number: 1, place: 1, name: "", path: "/mnt/1" },
       defaultFolder: "/app",
       explicit: null,
     });
@@ -157,6 +162,7 @@ describe("data folder list results", () => {
         source: "row",
         switched: true,
         ended: ["Notes"],
+        unchangedNames: [{ path: "/media/usb", reason: "no_permission" }, { path: 7 }],
       }),
     ).toEqual({
       rootPath: "/media/usb",
@@ -164,8 +170,9 @@ describe("data folder list results", () => {
       switched: true,
       firstAway: null,
       ended: ["Notes"],
+      unchangedNames: [{ path: "/media/usb", reason: "no_permission" }],
     });
-    const usb = { kind: "row", number: 1, name: "USB" };
+    const usb = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" };
     expect(
       parseDataFolderApplied({
         rootPath: "/app/Upriv",
@@ -183,7 +190,7 @@ describe("data folder list results", () => {
   });
 
   it("reads the data folder that is back, and whether another is still awaited", () => {
-    const usb = { kind: "row", number: 1, name: "USB" };
+    const usb = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" };
     expect(parseDataFolderReturned({ choice: usb, waiting: true })).toEqual({
       choice: usb,
       waiting: true,

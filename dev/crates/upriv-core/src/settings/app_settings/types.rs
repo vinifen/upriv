@@ -37,9 +37,9 @@ pub struct AppSettings {
     /// `[unlocked_folders]`: the app's unlocked folder list, per device.
     #[serde(default)]
     pub unlocked_folders: AppUnlockedFolders,
-    /// `[backups]`: the app's backup folder list, per device.
+    /// `[backup_folders]`: the app's backup folder list, per device.
     #[serde(default)]
-    pub backups: AppBackupFolders,
+    pub backup_folders: AppBackupFolders,
     /// Display metadata belongs to the active data folder.
     #[serde(skip)]
     pub devices: DeviceRegistry,
@@ -230,7 +230,7 @@ impl Default for AppSettings {
                 keep_last_entries: default_keep(),
             },
             unlocked_folders: AppUnlockedFolders::default(),
-            backups: AppBackupFolders::default(),
+            backup_folders: AppBackupFolders::default(),
             devices: DeviceRegistry::default(),
         }
     }

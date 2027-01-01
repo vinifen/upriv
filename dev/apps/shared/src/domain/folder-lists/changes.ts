@@ -1,4 +1,5 @@
-import { holdsSomething, sameOrder } from "./edits";
+import { holdsSomething } from "./edits";
+import { sameOrder } from "./order";
 import { folderPathIssue, sameFolderPath } from "./paths";
 import type {
   DeviceGroup,
@@ -46,32 +47,50 @@ function groupChange<F extends string>(
   // A group this draft made and emptied again was never saved.
   if (!before && !holdsSomething(after, policy)) return null;
   const change: GroupChange<F> = {};
-  if (!before || !sameRows(before.rows, after.rows)) change.rows = after.rows;
+  if (!before || !sameRows(before.rows, after.rows)) {
+    change.rows = after.rows.map(sentRow);
+    const named = after.rows.filter((row) => row.renamed || (row.name && isNew(before, row)));
+    if (named.length > 0) change.renamed = named.map((row) => row.number);
+  }
   if (!before || before.next_number !== after.next_number) change.next_number = after.next_number;
   if (!before || !sameOrder(before.order, after.order)) change.order = after.order;
-  if (after.start_over) change.start_over = after.start_over;
   return Object.keys(change).length > 0 ? change : null;
 }
 
-/** The same rows, in any order, once core trims their names and paths: nothing of them to save. */
+/** A row as core reads it: which names the person typed goes beside the rows. */
+function sentRow(row: FolderRow): FolderRow {
+  const sent = { ...row };
+  delete sent.renamed;
+  return sent;
+}
+
+/** Whole device groups as core reads them, for settings that are sent with their lists. */
+export function sentGroups<F extends string>(groups: DeviceGroups<F>): DeviceGroups<F> {
+  return Object.fromEntries(
+    Object.entries(groups).map(([id, group]) => [id, { ...group, rows: group.rows.map(sentRow) }]),
+  );
+}
+
+/** The same rows, in any order, once core trims their paths: nothing of them to save. */
 function sameRows(a: readonly FolderRow[], b: readonly FolderRow[]): boolean {
   return a.length === b.length && b.every((row) => !rowUnsaved({ rows: a }, row));
 }
 
+/** The rows of a group as it was loaded; none for a group the draft made. */
+type LoadedRows = { rows: readonly FolderRow[] } | undefined;
+
+function isNew(before: LoadedRows, row: FolderRow): boolean {
+  return !before?.rows.some((old) => old.number === row.number);
+}
+
 /**
- * A row a save would write: new, or with another name or path once core
- * trims them. A move alone leaves the row as it was saved.
+ * A row a save would write: new, named by the person, or with another path
+ * once core trims it. A move alone leaves the row as it was saved, and so
+ * does a folder that says another name than the list's copy.
  */
-export function rowUnsaved(
-  before: { rows: readonly FolderRow[] } | undefined,
-  row: FolderRow,
-): boolean {
-  return !before?.rows.some(
-    (old) =>
-      old.number === row.number &&
-      old.name.trim() === row.name.trim() &&
-      old.path.trim() === row.path.trim(),
-  );
+export function rowUnsaved(before: LoadedRows, row: FolderRow): boolean {
+  const old = before?.rows.find((candidate) => candidate.number === row.number);
+  return !old || row.renamed === true || old.path.trim() !== row.path.trim();
 }
 
 /** What is wrong with a row of a draft. */

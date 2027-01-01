@@ -20,9 +20,29 @@ describe("slugIdIsValid", () => {
 });
 
 describe("displayNameToGroupId", () => {
-  it("slugifies like vault ids and avoids collisions", () => {
+  it("keeps plain letters and numbers, with a hyphen for the rest", () => {
     expect(displayNameToGroupId("Work Notes", [])).toBe("work-notes");
+    expect(displayNameToGroupId("São Paulo", [])).toBe("sao-paulo");
+    expect(displayNameToGroupId("Work_Notes!", [])).toBe("work-notes");
+    expect(displayNameToGroupId("Straße", [])).toBe("stra-e");
+    expect(displayNameToGroupId("Łódź", [])).toBe("odz");
+  });
+
+  it("numbers a taken id, and one a system refuses", () => {
     expect(displayNameToGroupId("Work Notes", ["work-notes"])).toBe("work-notes-2");
+    expect(displayNameToGroupId("Work Notes", ["work-notes", "work-notes-2"])).toBe("work-notes-3");
+    expect(displayNameToGroupId("CON", [])).toBe("con-2");
+  });
+
+  it("is vault when nothing of the name is left", () => {
+    expect(displayNameToGroupId("写真", [])).toBe("vault");
+    expect(displayNameToGroupId("!!!", ["vault"])).toBe("vault-2");
+  });
+
+  it("stops at the limit, its number included, and never ends in a hyphen", () => {
+    const stem = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH - 1);
+    expect(displayNameToGroupId(`${stem} b`, [])).toBe(stem);
+    expect(displayNameToGroupId(`${stem} b`, [stem])).toBe(`${stem.slice(1)}-2`);
   });
 });
 

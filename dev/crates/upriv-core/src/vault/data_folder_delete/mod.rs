@@ -36,10 +36,11 @@
 //! 7. Once `left` is empty, `deleting.json` and `.upriv` are removed (through
 //!    a `.upriv` link its contents go and the link goes, leaving the target
 //!    folder empty). Then, each only when it is Upriv's and empty: the
-//!    folder's `README.md`, `upriv-unlocked` (holding only its ID file; the
-//!    ones in this device's rows go too), each vault's folder of
-//!    `upriv-backups/` with its `rotating/` and `saves/`, `upriv-backups/`,
-//!    and the folder itself when it is named Upriv. The target row leaves
+//!    folder's `README.md`, `upriv-unlocked` (holding only its folder file;
+//!    the ones in this device's rows go too), each vault's folder of
+//!    `upriv-backups/` with its `rotating/` and `saves/`, `upriv-backups/`
+//!    (holding only its folder file), and the folder itself when it is named
+//!    Upriv. The target row leaves
 //!    `.upriv-data-folders.toml`, and an in-use folder leaves via
 //!    `leave_lost_data_folder`.
 
@@ -57,13 +58,14 @@ use crate::folder_list::backup_dirs::remove_empty_backup_folders;
 use crate::folder_list::data_folder::{
     load_data_folder_list, lock_data_folder_list, save_data_folder_list, DataFolderChoice,
 };
-use crate::folder_list::folder_id::{remove_if_only_id, IdFile};
-use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
-use crate::folder_list::{Choice, UNLOCKED_CONTAINER};
+use crate::folder_list::folder_file::{remove_if_only_file, NewerFile};
+use crate::folder_list::unlocked::upriv_folder_of_row;
+use crate::folder_list::{Choice, UNLOCKED_FOLDER_NAME};
 use crate::folder_probe::{within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, VaultLock};
 use crate::logging::{clear_logging_session, log_event, reset_data_folder_ready, LogLevel};
+use crate::paths::listing::folders_in;
 use crate::paths::opened::forget_opened_choice;
 use crate::paths::{app_home_dir, DataFolder, DATA_FOLDER_README, STORE_DIR_NAME};
 use crate::runtime_state::{load_runtime_state_readonly, release_recorded_mount};
@@ -71,7 +73,9 @@ use crate::session::{record_unlock_success, with_vault_dir_lock, DataFolderJob, 
 use crate::settings::app_settings::{read_app_settings_readonly, DeviceRegistry};
 use crate::settings::tolerant::read_toml_readonly;
 use crate::settings::vault_settings::load_vault_settings_readonly;
-use crate::settings::{vault_groups_path, vault_settings_path, AppSettings, VaultGroupsFile};
+use crate::settings::{
+    vault_groups_path, vault_settings_path, AppSettings, VaultGroupsFile, VaultSettings,
+};
 
 use super::backup::{
     data_folder_zips, has_written_outside_backups, outside_zips_for_data_folder_delete,
@@ -138,10 +142,10 @@ fn delete_target(row: Option<u32>) -> Result<DataFolderTarget> {
     data_folder_target(row, || UprivError::DataFolderDeleteBusy)
 }
 
-/// Real directories under `vaults/` (symlinks and stray files excluded), sorted
-/// by folder name for deterministic inspection and lock order.
+/// Real directories under `vaults/` (symlinks and stray files excluded), by
+/// folder name, sorted for deterministic inspection and lock order.
 fn real_vault_dirs(vaults_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let mut dirs = super::data_folder_export::vault_dirs(vaults_dir)?
+    Ok(folders_in(vaults_dir)?
         .into_iter()
         .map(|path| {
             let name = path
@@ -151,9 +155,7 @@ fn real_vault_dirs(vaults_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
                 .into_owned();
             (name, path)
         })
-        .collect::<Vec<_>>();
-    dirs.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(dirs)
+        .collect())
 }
 
 /// True when any of the vault's own files (other than `vault_settings.toml`, checked
@@ -286,9 +288,9 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
             }
             Err(_) => None,
         };
-        if vault_store_or_backups_too_new(vault_dir) {
-            too_new = true;
-        }
+        // The store of a newer Upriv names no identity this one reads.
+        let newer_store = vault_store_or_backups_too_new(vault_dir);
+        too_new |= newer_store;
         if has_written_outside_backups(vault_dir) {
             has_outside_backups = true;
         }
@@ -297,10 +299,17 @@ fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
             .map(|c| c.vault.display_name.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| folder_name.clone());
+        let mark = recorded_mark.as_ref();
+        let identity = if newer_store {
+            None
+        } else {
+            vault_identity_of(folder_name, vault_dir, settings.as_ref(), mark)
+        };
         plain_vaults.push(PlainVaultInfo {
             id: folder_name.clone(),
             display_name,
             settings,
+            identity,
         });
     }
 
@@ -344,7 +353,7 @@ pub fn data_folder_backup_trees(row: Option<u32>) -> Result<Vec<String>> {
         }
     };
     if let Ok(Some(app_settings)) = read_app_settings_readonly(root.root()) {
-        take(app_settings.backups.devices.rows_here(device));
+        take(app_settings.backup_folders.devices.rows_here(device));
     }
     for (_, vault_dir) in real_vault_dirs(&root.vaults_dir()).unwrap_or_default() {
         if let Ok(Some(settings)) = load_vault_settings_readonly(&vault_dir) {
@@ -369,7 +378,7 @@ impl VaultDeletePlan {
     fn reach<'a>(&'a self) -> impl Fn(&Path) -> Reach<'a> {
         let inner = vault_reach(&self.dir, self.positions.as_ref());
         let store = self.dir.join(STORE_DIR_NAME);
-        let backups = crate::paths::default_backup_path(&self.dir);
+        let backups = crate::paths::default_backup_folder(&self.dir);
         move |path| {
             if self.is_newer || !(path.starts_with(&store) || path.starts_with(&backups)) {
                 Reach::Whole
@@ -467,14 +476,12 @@ fn delete_as(
         let vault_deleting = settings.as_ref().and_then(|c| c.deleting);
         let vault_deleting_outside =
             vault_deleting.is_some_and(|deleting| deleting.outside_backups);
-        // The identity the data folder's mark recorded, else the one the
-        // vault's own delete recorded, else what its store says now.
-        let identity = effective_mark
-            .identities
-            .get(&folder_name)
-            .copied()
-            .or_else(|| vault_deleting.and_then(|deleting| deleting.identity))
-            .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
+        let identity = vault_identity_of(
+            &folder_name,
+            &vault_dir,
+            settings.as_ref(),
+            Some(&effective_mark),
+        );
         if let Some(identity) = identity {
             effective_mark
                 .identities
@@ -490,6 +497,7 @@ fn delete_as(
             id: folder_name.clone(),
             display_name: display_name.clone(),
             settings,
+            identity,
         });
         vault_plans.push(VaultDeletePlan {
             id: folder_name,
@@ -503,7 +511,7 @@ fn delete_as(
         });
     }
 
-    let unlocked_containers = row_unlocked_containers(&root, app_settings.as_ref(), &plain_vaults);
+    let unlocked_upriv_folders = row_unlocked_upriv_folders(app_settings.as_ref(), &plain_vaults);
     let plain_plan = inspect_plain_for_data_folder_delete(
         &root,
         &plain_vaults,
@@ -707,13 +715,13 @@ fn delete_as(
 
     remove_upriv_folder_leftovers(&target.folder);
 
-    for container in unlocked_containers {
-        let at = container.clone();
+    for upriv_folder in unlocked_upriv_folders {
+        let at = upriv_folder.clone();
         within_limit(
-            &container,
+            &upriv_folder,
             "release",
             FOLDER_STATUS_CHECK_LIMIT,
-            move || remove_if_only_id(&at, IdFile::Unlocked),
+            move || remove_if_only_file(&at, NewerFile::Keep),
         );
     }
 
@@ -753,24 +761,24 @@ fn delete_as(
 }
 
 /// Step 7's folders of Upriv's beside the gone `.upriv`, in `folder`, each
-/// only when it is Upriv's and empty, best effort: the README, the unlocked
-/// folders' container, each vault's folder of `upriv-backups/` (walked, so a
-/// folder an earlier pass emptied goes too) and the container, then `folder`
+/// only when it is Upriv's and empty, best effort: the README,
+/// `upriv-unlocked/`, each vault's folder of `upriv-backups/` (walked, so a
+/// folder an earlier pass emptied goes too) and that folder, then `folder`
 /// itself when it is named Upriv. A phone's folder is the storage-access
 /// folder the data folder is bound to, and stays. A removal that fails
 /// leaves its entry and is logged with no path.
 fn remove_upriv_folder_leftovers(folder: &Path) {
     leave_if_failed("readme", DATA_FOLDER_README.remove_from(folder));
-    remove_if_only_id(&folder.join(UNLOCKED_CONTAINER), IdFile::Unlocked);
-    let container = folder.join(crate::folder_list::SHARED_BACKUPS_CONTAINER);
+    remove_if_only_file(&folder.join(UNLOCKED_FOLDER_NAME), NewerFile::Remove);
+    let upriv_folder = folder.join(crate::folder_list::BACKUPS_FOLDER_NAME);
     if matches!(
-        crate::host_fs::entry_kind(&container),
+        crate::host_fs::entry_kind(&upriv_folder),
         Ok(crate::host_fs::EntryKind::Symlink)
     ) {
         return;
     }
-    remove_empty_backup_folders(&container);
-    let _ = crate::host_fs::remove_dir(&container);
+    remove_empty_backup_folders(&upriv_folder);
+    remove_if_only_file(&upriv_folder, NewerFile::Remove);
     let upriv_named = crate::paths::folder_name(folder).is_some_and(crate::paths::is_upriv_name);
     if upriv_named && !crate::host_fs::is_bridge_path(folder) {
         leave_if_failed("folder", crate::host_fs::remove_dir(folder));
@@ -869,10 +877,22 @@ fn forget_in_list(target: &DataFolderTarget) {
     }
 }
 
+/// The identity `mark` recorded for a vault, else the one the vault's own
+/// delete recorded, else what its store says now.
+fn vault_identity_of(
+    id: &str,
+    vault_dir: &Path,
+    settings: Option<&VaultSettings>,
+    mark: Option<&DataFolderDeleteMark>,
+) -> Option<uuid::Uuid> {
+    mark.and_then(|mark| mark.identities.get(id).copied())
+        .or_else(|| settings?.deleting?.identity)
+        .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)))
+}
+
 /// The `upriv-unlocked` folders of this device's rows, the app's and each
 /// vault's.
-fn row_unlocked_containers(
-    root: &DataFolder,
+fn row_unlocked_upriv_folders(
     app_settings: Option<&AppSettings>,
     vaults: &[PlainVaultInfo],
 ) -> Vec<PathBuf> {
@@ -886,8 +906,7 @@ fn row_unlocked_containers(
     app.into_iter()
         .chain(own)
         .flatten()
-        .map(|row| UnlockedPlace::AppRow(UnlockedRow::new(row.clone(), None)))
-        .map(|place| place.container(root.root()))
+        .map(upriv_folder_of_row)
         .collect()
 }
 
@@ -1117,8 +1136,9 @@ mod tests {
         assert!(crate::settings::too_new::too_new_files(Some(root.root()), None).is_empty());
     }
 
-    #[test]
-    fn continue_rediscovers_plain_folders_known_only_in_memory() {
+    /// Whether Continue leaves a plain-text folder no record names, whose
+    /// marker holds the identity `marked`, for a vault of the identity `named`.
+    fn folder_stays_on_continue(marked: uuid::Uuid, named: uuid::Uuid) -> bool {
         let home = TestHome::new();
         let root = initialize_data_folder(home.path()).unwrap();
         make_vault(&root, "notes", "Notes", false);
@@ -1127,17 +1147,32 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         crate::test_support::unlocked_rows(&mut settings, &[outside.path()]);
         crate::settings::save_vault_settings(&dir, &settings).unwrap();
-        let container = outside.path().join(UNLOCKED_CONTAINER);
-        crate::folder_list::unlocked::ensure_container(&container).unwrap();
-        let folder = container.join("Notes");
+        let upriv_folder = outside.path().join(UNLOCKED_FOLDER_NAME);
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
+        let folder = upriv_folder.join("notes");
         std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join(".upriv-plain"), br#"{"format_version":1,"vault_id":"notes","token":"t9","helper_files":[],"made_folder":true}"#).unwrap();
+        let marker = format!(
+            r#"{{"vault_id":"notes","identity":"{marked}","token":"t9","helper_files":[],"made_folder":true}}"#
+        );
+        std::fs::write(folder.join(".upriv-plain"), marker).unwrap();
         std::fs::write(folder.join("sample"), b"fixture").unwrap();
-        write_mark(&root.upriv_dir(), &DataFolderDeleteMark::default()).unwrap();
+        let mark = DataFolderDeleteMark {
+            identities: [("notes".to_string(), named)].into(),
+            ..Default::default()
+        };
+        write_mark(&root.upriv_dir(), &mark).unwrap();
         let result =
             delete_confirmed(None, DeleteMode::None, false, false, &test_job_id()).unwrap();
         assert_eq!(result.plain_kept, 0);
-        assert!(!folder.exists());
+        folder.exists()
+    }
+
+    #[test]
+    fn continue_rediscovers_plain_folders_known_only_in_memory() {
+        let identity = uuid::Uuid::new_v4();
+        assert!(!folder_stays_on_continue(identity, identity));
+        // A vault of the same name, of another data folder.
+        assert!(folder_stays_on_continue(identity, uuid::Uuid::new_v4()));
     }
 
     #[cfg(unix)]
@@ -1167,8 +1202,8 @@ mod tests {
     }
 
     /// Once `.upriv` is gone, so are its README, the vaults' backups folders
-    /// beside it, and the Upriv folder that held them; a file not Upriv's
-    /// keeps the folder.
+    /// beside it, each folder's own file, and the Upriv folder that held them;
+    /// a file not Upriv's keeps the folder.
     #[test]
     fn an_upriv_folder_goes_with_its_data_folder_unless_it_holds_something_else() {
         for foreign in [false, true] {
@@ -1180,6 +1215,10 @@ mod tests {
             DATA_FOLDER_README.write_in(&folder);
             make_vault(&target, "notes", "Notes", false);
             crate::vault::save_backup_now(&target, "notes", &test_job_id()).unwrap();
+            for made in [target.upriv_dir(), target.backups_folder()] {
+                let file = made.join(crate::folder_list::FOLDER_FILE_NAME);
+                std::fs::write(file, b"format_version = 1").unwrap();
+            }
             let stray = target.backups_dir("gone").unwrap();
             for (dir, _) in crate::folder_list::backup_dirs::zips_dirs(&stray) {
                 std::fs::create_dir_all(dir).unwrap();
@@ -1302,7 +1341,7 @@ mod tests {
         let mut settings = crate::settings::load_vault_settings(&vault_dir).unwrap();
         crate::test_support::unlocked_rows(&mut settings, &[&drive]);
         crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
-        crate::folder_list::unlocked::ensure_container(&drive.join(UNLOCKED_CONTAINER)).unwrap();
+        crate::test_support::made_upriv_unlocked(&drive.join(UNLOCKED_FOLDER_NAME));
 
         delete_confirmed(Some(1), DeleteMode::None, false, false, &test_job_id()).unwrap();
         assert_eq!(std::fs::read_dir(&drive).unwrap().count(), 0);
@@ -1393,10 +1432,10 @@ mod tests {
         save_row(home.path(), target_dir.path());
         match resolve_data_folder(ResolveDataFolderOptions::default()).unwrap() {
             ResolveDataFolder::ChoiceFailed {
-                place: DataFolderPlace::Row(row),
+                place: DataFolderPlace::Row(placed),
                 reason,
             } => {
-                assert_eq!(row.number, 1);
+                assert_eq!(placed.row.number, 1);
                 assert_eq!(reason, FolderState::Deleting);
             }
             other => panic!("expected ChoiceFailed(Deleting), got {other:?}"),
@@ -1461,13 +1500,13 @@ mod tests {
         let home = TestHome::new();
         let target_dir = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(target_dir.path()).unwrap();
-        make_vault(&target, "alpha", "Alpha Vault", false);
+        make_vault(&target, "alpha", "Alpha", false);
 
         save_row_below_default(home.path(), target_dir.path());
 
-        let container = target.root().join(UNLOCKED_CONTAINER);
-        crate::folder_list::unlocked::ensure_container(&container).unwrap();
-        let mount = container.join("Alpha");
+        let upriv_folder = target.root().join(UNLOCKED_FOLDER_NAME);
+        crate::test_support::made_upriv_unlocked(&upriv_folder);
+        let mount = upriv_folder.join("Alpha");
         std::fs::create_dir(&mount).unwrap();
         crate::runtime_state::mark_session_open(
             &target,
@@ -1482,7 +1521,7 @@ mod tests {
             delete_confirmed(Some(1), DeleteMode::Keys, false, false, &test_job_id()).unwrap_err();
         match err {
             UprivError::DataFolderDeleteRefused { vault, reason } => {
-                assert_eq!(vault, "Alpha Vault");
+                assert_eq!(vault, "Alpha");
                 assert_eq!(reason, DataFolderDeleteRefusal::VaultOpenElsewhere);
             }
             other => panic!("expected DataFolderDeleteRefused, got {other:?}"),
@@ -1501,8 +1540,8 @@ mod tests {
         let home = TestHome::new();
         let target_dir = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(target_dir.path()).unwrap();
-        make_vault(&target, "newer", "Newer Vault", false);
-        make_vault(&target, "broken", "Broken Vault", false);
+        make_vault(&target, "newer", "Newer", false);
+        make_vault(&target, "broken", "Broken", false);
 
         // Make `app_settings.toml` and `newer/vault_settings.toml` look written by a newer Upriv.
         std::fs::write(target.root().join(APP_SETTINGS_REL), "format_version = 9\n").unwrap();
@@ -1683,7 +1722,7 @@ mod tests {
         let home = TestHome::new();
         let target_dir = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(target_dir.path()).unwrap();
-        make_vault(&target, "plain-v", "Plain Vault", false);
+        make_vault(&target, "plain-v", "Plain V", false);
 
         let device_key = this_device().record_key();
         // Write a `state.json` containing one record on another device, one on
@@ -1697,19 +1736,19 @@ mod tests {
                         {
                             "device": "deadbeef12345678",
                             "system": "windows",
-                            "path": "C:\\away\\upriv-unlocked\\Plain Vault",
+                            "path": "C:\\away\\upriv-unlocked\\Plain V",
                             "in_data_folder": false,
                             "token": "tok-other",
-                            "unlocked_id": "id-other",
+                            "folder_id": "id-other",
                             "created_at": "2026-01-01T00:00:00Z"
                         },
                         {
                             "device": device_key,
                             "system": DeviceSystem::current(),
-                            "path": "/nonexistent-upriv-drive-xyz/upriv-unlocked/Plain Vault",
+                            "path": "/nonexistent-upriv-drive-xyz/upriv-unlocked/Plain V",
                             "in_data_folder": false,
                             "token": "tok-away",
-                            "unlocked_id": "id-away",
+                            "folder_id": "id-away",
                             "created_at": "2026-01-01T00:00:00Z"
                         },
                         { "broken": 123 }

@@ -20,7 +20,15 @@ const FIELD_CODES: Record<CreateVaultErrorField, readonly CreateVaultValidationC
     "import_unreadable",
     "import_file_too_new",
   ],
-  displayName: ["empty", "invalid_chars", "trailing", "reserved", "too_long", "duplicate"],
+  displayName: [
+    "empty",
+    "invalid_chars",
+    "trailing",
+    "reserved",
+    "too_long",
+    "reserved_by_upriv",
+    "taken",
+  ],
   archivePassword: [
     "archive_password_empty",
     "archive_password_untested",

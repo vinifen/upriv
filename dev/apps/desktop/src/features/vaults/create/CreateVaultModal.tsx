@@ -4,7 +4,12 @@ import { Button, FooterNotice, Modal } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
-import { useCreateVaultService, useDeviceService, useJobService } from "@/platform/services";
+import {
+  useCreateVaultService,
+  useDataFolderService,
+  useDeviceService,
+  useJobService,
+} from "@/platform/services";
 import {
   NO_VAULT_GROUPS,
   encryptedFolderOn,
@@ -14,11 +19,13 @@ import {
   type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
+  type TakenVaultName,
   type VaultGroup,
 } from "@upriv/shared";
 import {
   hereDevice,
   useCreateVaultWizard,
+  useDataFolderPath,
   useDeviceInfo,
   useOnRefusedCreate,
 } from "@upriv/shared/react";
@@ -27,9 +34,9 @@ import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps
 
 interface CreateVaultModalProps {
   open: boolean;
-  existingVaultIds: readonly string[];
+  /** The names no new vault takes. */
+  takenNames: readonly TakenVaultName[];
   existingOrders: readonly number[];
-  existingDisplayNames?: readonly string[];
   groups?: readonly VaultGroup[];
   /** The groups did not load: the group fields stay off. */
   groupsUnavailable?: boolean;
@@ -41,9 +48,8 @@ interface CreateVaultModalProps {
 
 export function CreateVaultModal({
   open,
-  existingVaultIds,
+  takenNames,
   existingOrders,
-  existingDisplayNames = [],
   groups = NO_VAULT_GROUPS,
   groupsUnavailable = false,
   initialDraft = null,
@@ -51,7 +57,7 @@ export function CreateVaultModal({
   onClose,
   onCreate,
 }: CreateVaultModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const createVaultService = useCreateVaultService();
   const jobService = useJobService();
   const {
@@ -63,9 +69,10 @@ export function CreateVaultModal({
   const here = useMemo(() => hereDevice(deviceInfo), [deviceInfo]);
   const driver = useUnlockedFolderDriver(open, deviceInfo);
   const [folderSwitchEdited, setFolderSwitchEdited] = useState(false);
+  const dataFolder = useDataFolderPath(useDataFolderService(), locale, open);
   const lists = useMemo<CreateVaultLists>(
-    () => ({ here, appUnlocked: appSettings.unlocked_folders }),
-    [here, appSettings.unlocked_folders],
+    () => ({ here, appUnlocked: appSettings.unlocked_folders, dataFolder }),
+    [here, appSettings.unlocked_folders, dataFolder],
   );
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -80,9 +87,8 @@ export function CreateVaultModal({
 
   const wizard = useCreateVaultWizard({
     open,
-    existingVaultIds,
+    takenNames,
     existingOrders,
-    existingDisplayNames,
     groups,
     lists,
     initialDraft,
@@ -241,6 +247,7 @@ export function CreateVaultModal({
         >
           {renderCreateVaultStep(currentStep, {
             draft,
+            takenNames,
             problems,
             errors: inlineErrors,
             refusedCreates,
@@ -260,7 +267,7 @@ export function CreateVaultModal({
             includeHidden,
             here,
             appUnlocked: appSettings.unlocked_folders,
-            appBackups: appSettings.backups,
+            appBackups: appSettings.backup_folders,
             onTestImportPassword: handleTestImportPassword,
             onStopTestImportPassword: stopTestImportPassword,
             testingPassword,

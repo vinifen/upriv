@@ -28,7 +28,7 @@ export function vaultStatusTone(
   pipeline: VaultPipelineListStatus,
   row: VaultStatusRowFlags,
 ): VaultStatusTone {
-  const work = pipeline.rowWork?.[id];
+  const work = pipeline.rowWork?.get(id);
   if (work?.startedAt === null) return "waiting";
   if (status === "deleting" && row.deleteUnfinished && !pipeline.deletingVaultIds?.includes(id))
     return "recovery";
@@ -86,7 +86,7 @@ export function vaultStatusLabelKey(
   pipeline: VaultPipelineListStatus = {},
   row: VaultStatusRowFlags = {},
 ): I18nKey {
-  const work = pipeline.rowWork?.[vaultId];
+  const work = pipeline.rowWork?.get(vaultId);
   if (work?.stop === "stopping") return "vault.status.stopping";
   // A job waiting for its lane has not started: it says so, and counts nothing.
   if (work && work.startedAt === null) return "vault.status.queued";

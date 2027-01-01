@@ -1,5 +1,5 @@
 //! App settings: load and save `.upriv/app_settings.toml` (`[ui]`, `[passwords]`,
-//! `[logging]`, `[devices]`, `[unlocked_folders]`, `[backups]`).
+//! `[logging]`, `[devices]`, `[unlocked_folders]`, `[backup_folders]`).
 //!
 //! This is **not** per-vault `vault_settings.toml` (see [`crate::settings::vault_settings`]).
 //! Which data folder a device uses is not in it either: that is the data
@@ -12,7 +12,9 @@ pub use registry::{rename_device, DeviceEdit, DeviceRegistry};
 mod toml;
 mod types;
 
-pub(crate) use load_save::{clean_app_settings, update_app_settings, write_missing_app_settings};
+pub(crate) use load_save::{
+    clean_app_settings, read_app_settings_at, update_app_settings, write_missing_app_settings,
+};
 pub use load_save::{
     current_password_settings, load_app_settings, load_app_settings_at, save_app_settings_at,
     save_app_settings_session,

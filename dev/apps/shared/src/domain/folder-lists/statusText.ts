@@ -3,7 +3,10 @@ import { formatBytes } from "../format/bytes";
 import type { AttachAnswer } from "./attach";
 import { choiceNameLabel, type ListTranslate } from "./labels";
 import type { DataFolderStatus, FolderStatus } from "./status";
-import type { FolderSwitch } from "./switches";
+import { uprivFolderName } from "./paths";
+import { isAway, type FolderState, type FolderSwitch } from "./switches";
+import type { FolderListKind } from "./types";
+import type { RowProblem } from "./changes";
 
 /** A row's status line: what to say, and whether it is a problem. */
 export interface StatusLine {
@@ -16,10 +19,20 @@ const CHECKING = (t: ListTranslate): StatusLine => ({
   text: t("folder_list.status.checking"),
 });
 
+/** What is wrong with the path of a row of a `list` list, for the line under it. */
+export function rowProblemText(
+  problem: RowProblem,
+  list: FolderListKind,
+  t: ListTranslate,
+): string {
+  const name = problem === "inside_upriv_folder" ? uprivFolderName(list) : null;
+  return t(`folder_list.problem.${problem}`, name ? { name } : undefined);
+}
+
 /** The status line of an unlocked folder or backup row. `null` while its check runs. */
 export function folderStatusLine(
   status: FolderStatus | null,
-  list: "unlocked" | "backup",
+  list: "unlocked_folder" | "backup_folder",
   t: ListTranslate,
 ): StatusLine {
   if (!status) return CHECKING(t);
@@ -31,7 +44,7 @@ export function folderStatusLine(
   if (details.freeBytes !== null) {
     parts.push(t("folder_list.details.free", { size: formatBytes(details.freeBytes) }));
   }
-  if (list === "unlocked") {
+  if (list === "unlocked_folder") {
     if (details.openVaults.length > 0) {
       parts.push(t("folder_list.details.open_vaults", { names: details.openVaults.join(", ") }));
     }
@@ -64,6 +77,17 @@ export function folderStatusLine(
     if (details.cloud) parts.push(t("folder_list.details.cloud"));
   }
   return okLine(parts, t);
+}
+
+/**
+ * What a person can do about a saved row whose folder does not answer: `null`
+ * for any other state, which connecting its drive does not solve.
+ */
+export function awayHintKey(state: FolderState): I18nKey | null {
+  if (!isAway(state)) return null;
+  return state === "upriv_folder_gone"
+    ? "folder_list.row.upriv_folder_gone"
+    : "folder_list.row.away";
 }
 
 /** Where the folder is, when it is not at the row's path. */
@@ -154,9 +178,9 @@ const SWITCH_KEYS = {
     away: "folder_list.switch.unlocked_folder_away",
     back: "folder_list.switch.unlocked_folder_back",
   },
-  backup: {
-    away: "folder_list.switch.backup_away",
-    back: "folder_list.switch.backup_back",
+  backup_folder: {
+    away: "folder_list.switch.backup_folder_away",
+    back: "folder_list.switch.backup_folder_back",
   },
 } as const satisfies Record<FolderSwitch["list"], Record<"away" | "back", I18nKey>>;
 

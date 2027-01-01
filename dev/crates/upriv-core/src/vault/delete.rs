@@ -47,17 +47,20 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::device::this_device;
 use crate::error::{Result, UprivError};
+use crate::folder_list::backup;
+use crate::folder_list::unlocked;
+use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    default_backup_path, DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME,
+    default_backup_folder, DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME,
     STORE_DIR_NAME, UNCLAIMED_DIR_NAME,
 };
 use crate::session::{
-    is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
+    are_vault_backups_in_use_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     record_unlock_success, with_vault_dir_lock, ClosingGuard, Job, JobKind,
 };
-use crate::settings::list_saves::{release_rows, LeavingRows};
 use crate::settings::vault_settings::VaultDeletingSection;
 use crate::settings::{
     load_app_settings_at, load_vault_settings, remove_vault_from_groups, save_vault_settings,
@@ -70,7 +73,9 @@ use super::backup::{
     backup_file_reach, data_folder_zips, outside_zips, refuse_newer_data_folder_backups,
     DataFolderZips, OutsideZips,
 };
+use super::backup_folder::remove_if_empty;
 use super::erase::{DeleteMode, Eraser, Reach};
+use super::named_folders::NamedFolders;
 use super::persistence::persistence_path;
 use super::positions::PositionsList;
 use super::wipe::{CopyPart, PreviousCopies};
@@ -79,7 +84,7 @@ fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
     if is_vault_open_at(vault_dir)
         || is_vault_closing_at(vault_dir)
         || is_vault_preparing_at(vault_dir)
-        || is_vault_backup_read_at(vault_dir)
+        || are_vault_backups_in_use_at(vault_dir)
     {
         return Err(UprivError::VaultSettingsBusy {
             target: "action.delete".into(),
@@ -207,7 +212,7 @@ fn delete_as(
     with_vault_dir_lock(&vault_dir, || {
         if is_vault_open_at(&vault_dir)
             || is_vault_preparing_at(&vault_dir)
-            || is_vault_backup_read_at(&vault_dir)
+            || are_vault_backups_in_use_at(&vault_dir)
         {
             return Err(UprivError::VaultSettingsBusy {
                 target: "action.delete".into(),
@@ -231,8 +236,7 @@ fn delete_as(
             .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
         refuse_newer_data_folder_backups(&vault_dir)?;
         let mut outside = outside_zips(root, &vault_dir, choice.outside_backups)?;
-        let rows = LeavingRows::of_vault(&settings);
-        let folder_id = super::backup_folder::backup_folder_id(&vault_dir, vault_id);
+        let row_folders = RowFolders::of(&settings);
         mark_deleting(&vault_dir, settings, choice)?;
         super::plain::clear_for_delete(root, vault_id)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
@@ -250,7 +254,7 @@ fn delete_as(
         let _ = remove_vault_from_groups(root, vault_id);
         let _ = clear_last_opened(root, vault_id);
         crate::folder_list::session::vault_gone(root.root(), vault_id);
-        release_rows(root, &rows, &folder_id);
+        row_folders.release(root, vault_id);
         log_event(
             LogLevel::Info,
             "vault_deleted",
@@ -263,6 +267,46 @@ fn delete_as(
         crate::settings::app_settings::reconcile_devices(root);
         Ok(outcome)
     })
+}
+
+/// The folders Upriv made in this device's rows of the vault's own lists,
+/// read before the delete takes the lists away.
+struct RowFolders {
+    unlocked: Vec<PathBuf>,
+    backups: Vec<PathBuf>,
+}
+
+impl RowFolders {
+    fn of(settings: &VaultSettings) -> Self {
+        let device = this_device();
+        let unlocked = settings.unlocked_folder.devices.rows_here(device).iter();
+        let backups = settings.backup.devices.rows_here(device).iter();
+        Self {
+            unlocked: unlocked.map(unlocked::upriv_folder_of_row).collect(),
+            backups: backups
+                .map(|row| backup::upriv_folder_of_row(row).join(&settings.vault.id))
+                .collect(),
+        }
+    }
+
+    /// Once the vault is gone, remove each folder that holds nothing of the
+    /// person's and that no row of another list names. A folder that does not
+    /// answer stays.
+    fn release(self, root: &DataFolder, vault_id: &str) {
+        for upriv_folder in self.unlocked {
+            super::release_unlocked_upriv_folder(root, &upriv_folder);
+        }
+        let named = NamedFolders::backups(root, vault_id);
+        for dir in self.backups {
+            let named = named.clone();
+            within_limit(
+                &dir.clone(),
+                "release",
+                FOLDER_STATUS_CHECK_LIMIT,
+                move || remove_if_empty(&dir, &named),
+            );
+        }
+    }
 }
 
 /// Record the delete in `vault_settings.toml` and flush it, unless a delete that did
@@ -355,7 +399,7 @@ pub(crate) fn vault_reach<'a>(
         .file_name()
         .map(|name| format!("{}{ASIDE_MARK}", name.to_string_lossy()))
         .unwrap_or_default();
-    let backups = default_backup_path(vault_dir);
+    let backups = default_backup_folder(vault_dir);
     move |path: &Path| {
         if path == settings {
             Reach::Name
@@ -974,6 +1018,7 @@ mod tests {
                     membership: None,
                     system: crate::device::DeviceSystem::Linux,
                     order: vec![crate::folder_list::Choice::Row(1)],
+                    first: None,
                     next_number: 2,
                     rows: vec![crate::folder_list::Row {
                         number: 1,
@@ -1036,7 +1081,7 @@ mod tests {
         let waiting = dir
             .join(ERASING_DIR_NAME)
             .join(format!("{}.blob", uuid::Uuid::new_v4()));
-        let broken = default_backup_path(&dir).join("rotating/20260101000000-notes.zip.partial");
+        let broken = default_backup_folder(&dir).join("rotating/20260101000000-notes.zip.partial");
         let files = [unplaced, unclaimed, waiting, broken];
         for file in &files {
             crate::host_fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1057,7 +1102,7 @@ mod tests {
                 let (_tmp, root) = notes();
                 let outside = tempfile::tempdir().unwrap();
                 let dir = root.backups_dir("notes").unwrap();
-                let paths = [root.backups_container(), dir.clone(), dir.join(zips)];
+                let paths = [root.backups_folder(), dir.clone(), dir.join(zips)];
                 let link = &paths[depth];
                 let _ = std::fs::remove_dir_all(link);
                 std::fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -1073,7 +1118,7 @@ mod tests {
 
     #[test]
     fn pending_partial_follows_the_reserved_file_and_never_a_replacement() {
-        use crate::vault::persistence::{update_vault_persistence, WrittenZip, DEFAULT_PATH_REF};
+        use crate::vault::persistence::{update_vault_persistence, WrittenZip, DEFAULT_FOLDER_REF};
         let (_tmp, root, completed) = notes_with_backup();
         let vault = root.vault_dir("notes").unwrap();
         let backups = root.backups_dir("notes").unwrap();
@@ -1091,7 +1136,7 @@ mod tests {
             state.backups_written.push(WrittenZip {
                 written_at: "2026-01-01T00:00:00.000Z".into(),
                 name: name.into(),
-                folder: DEFAULT_PATH_REF.into(),
+                folder: DEFAULT_FOLDER_REF.into(),
                 pending: Some(proof),
                 index_hash: None,
                 damaged: Vec::new(),
@@ -1109,7 +1154,9 @@ mod tests {
 
     #[test]
     fn a_named_backup_partly_erased_is_still_owned_by_its_delete_record() {
-        use crate::vault::persistence::{update_vault_persistence, DeletingZip, DEFAULT_PATH_REF};
+        use crate::vault::persistence::{
+            update_vault_persistence, DeletingZip, DEFAULT_FOLDER_REF,
+        };
         let (_tmp, root, _zip) = notes_with_backup();
         let dir = root.backups_dir("notes").unwrap();
         let name = "holiday.zip.deleting";
@@ -1122,7 +1169,7 @@ mod tests {
             state.backups_deleting.push(DeletingZip {
                 written_at: None,
                 name: "holiday.zip".into(),
-                folder: DEFAULT_PATH_REF.into(),
+                folder: DEFAULT_FOLDER_REF.into(),
                 saved: true,
                 overwrite: DeleteMode::Keys,
             });
@@ -1253,31 +1300,83 @@ mod tests {
             let long = zip.with_file_name(format!("{}.zip", "a".repeat(250)));
             std::fs::rename(&zip, &long).unwrap();
             delete(&root, mode, false).unwrap();
-            assert!(!root.backups_container().host_exists(), "{mode:?}");
+            assert!(!root.backups_folder().host_exists(), "{mode:?}");
         }
     }
 
     /// The folder Upriv made in a row of the vault's own goes with it, once
-    /// nothing but its ID is in it and no other row leads there.
+    /// nothing but its file is in it and no other row leads there. While the
+    /// settings of another vault do not read, a row of theirs may.
     #[test]
     fn the_empty_folders_of_the_vaults_own_rows_go_with_it() {
-        let (tmp, root) = notes();
-        let (own, shared) = (tmp.path().join("own"), tmp.path().join("shared"));
-        let vault_dir = root.vault_dir("notes").unwrap();
-        let mut settings = load_vault_settings(&vault_dir).unwrap();
-        crate::test_support::unlocked_rows(&mut settings, &[&own, &shared]);
-        save_vault_settings(&vault_dir, &settings).unwrap();
-        let container = |row: &Path| row.join(crate::folder_list::UNLOCKED_CONTAINER);
-        for row in [&own, &shared] {
-            std::fs::create_dir(row).unwrap();
-            crate::folder_list::unlocked::ensure_container(&container(row)).unwrap();
+        use crate::folder_list::folder_file::{ensure, Kept};
+        use crate::folder_list::ListKind;
+        for other_reads in [true, false] {
+            let (tmp, root) = notes();
+            let (own, shared) = (tmp.path().join("own"), tmp.path().join("shared"));
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let mut settings = load_vault_settings(&vault_dir).unwrap();
+            crate::test_support::unlocked_rows(&mut settings, &[&own, &shared]);
+            crate::test_support::backup_rows(&mut settings, &[&own]);
+            save_vault_settings(&vault_dir, &settings).unwrap();
+            let unlocked = |row: &Path| row.join(crate::folder_list::UNLOCKED_FOLDER_NAME);
+            for row in [&own, &shared] {
+                std::fs::create_dir(row).unwrap();
+                crate::test_support::made_upriv_unlocked(&unlocked(row));
+            }
+            let backups = own.join("upriv-backups");
+            let zips = backups.join("notes");
+            crate::folder_list::backup_dirs::make_zips_dir(&zips, false).unwrap();
+            ensure(&backups, ListKind::BackupFolder, Kept::default()).unwrap();
+            let mut other = crate::test_support::quiet_settings("other", "Other");
+            crate::test_support::unlocked_rows(&mut other, &[&shared]);
+            create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
+            if !other_reads {
+                let settings = vault_settings_path(root.vault_dir("other").unwrap());
+                crate::host_fs::write(settings, b"format_version = 9\n").unwrap();
+            }
+
+            delete(&root, DeleteMode::Keys, false).unwrap();
+            assert_eq!(unlocked(&own).exists(), !other_reads);
+            assert_eq!(backups.exists(), !other_reads);
+            assert!(unlocked(&shared).is_dir());
         }
-        let mut other = crate::test_support::quiet_settings("other", "Other");
-        crate::test_support::unlocked_rows(&mut other, &[&shared]);
-        create_vault(&root, other, b"pass-word-ok", FAST_KDF).unwrap();
-        delete(&root, DeleteMode::Keys, false).unwrap();
-        assert!(own.is_dir() && !container(&own).exists());
-        assert!(container(&shared).is_dir());
+    }
+
+    /// The app's list leads to the same `upriv-backups`, so it stays when the
+    /// vault goes, empty or with the backups the person kept.
+    #[test]
+    fn the_backups_folder_the_apps_list_shares_stays() {
+        for takes_backups in [true, false] {
+            let (tmp, root) = notes();
+            let drive = tmp.path().join("drive");
+            std::fs::create_dir(&drive).unwrap();
+            crate::settings::update_app_settings(root.root(), |app| {
+                let group = crate::folder_list::DeviceGroup::with_rows(&[&drive]);
+                app.backup_folders.devices.set_here(group);
+            })
+            .unwrap();
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let mut settings = load_vault_settings(&vault_dir).unwrap();
+            crate::test_support::backup_rows(&mut settings, &[&drive]);
+            save_vault_settings(&vault_dir, &settings).unwrap();
+            crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
+            let listing = crate::vault::backup_listing(&root, "notes").unwrap();
+            let on_drive = listing.sections.iter();
+            let on_drive = on_drive.filter(|section| section.path.starts_with(&drive));
+            assert_eq!(on_drive.count(), 1, "one folder, whichever list names it");
+
+            let choice = VaultDeletingSection {
+                outside_backups: takes_backups,
+                ..choice(DeleteMode::Keys)
+            };
+            delete_vault(&root, "notes", choice, false, &test_job_id()).unwrap();
+            let upriv_folder = drive.join("upriv-backups");
+            assert!(upriv_folder
+                .join(crate::folder_list::FOLDER_FILE_NAME)
+                .is_file());
+            assert_eq!(upriv_folder.join("notes").exists(), !takes_backups);
+        }
     }
 
     /// The mark records the vault's identity, read before anything is
@@ -1356,7 +1455,7 @@ mod tests {
         delete(&root, DeleteMode::None, false).unwrap();
         assert!(!zip.host_exists());
         assert!(!dir.host_exists());
-        assert!(!root.backups_container().host_exists());
+        assert!(!root.backups_folder().host_exists());
     }
 
     #[cfg(unix)]
@@ -1448,7 +1547,7 @@ mod tests {
         let elsewhere = crate::runtime_state::PlainRecord {
             device: laptop.clone(),
             ..crate::runtime_state::PlainRecord::written_here(
-                "/media/usb/upriv-unlocked/Notes".into(),
+                "/media/usb/upriv-unlocked/notes".into(),
                 false,
                 "token".into(),
                 "0123456789abcdef0123456789abcdef".into(),
@@ -1460,7 +1559,7 @@ mod tests {
         assert!(matches!(
             err,
             UprivError::VaultPlainElsewhere { ref device, ref path, .. }
-                if *device == laptop && path == "/media/usb/upriv-unlocked/Notes"
+                if *device == laptop && path == "/media/usb/upriv-unlocked/notes"
         ));
         assert!(root.vault_dir("notes").unwrap().host_is_dir());
         assert_eq!(

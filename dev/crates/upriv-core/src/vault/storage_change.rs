@@ -125,8 +125,8 @@ mod tests {
         unlocked_rows(&mut settings, &[&places]);
         create_vault(&root, settings, PW, FAST_KDF).unwrap();
         let folder = places
-            .join(crate::folder_list::UNLOCKED_CONTAINER)
-            .join("Notes");
+            .join(crate::folder_list::UNLOCKED_FOLDER_NAME)
+            .join("notes");
         (tmp, root, folder)
     }
 

@@ -21,7 +21,7 @@ import { DataFolderModal } from "../DataFolderModal";
 const HERE = "a".repeat(32);
 const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<string | null>>();
 const apply = vi.fn<(request: DataFolderApplyRequest) => Promise<DataFolderApplied>>();
-const adoptDataFolder = vi.fn(async () => undefined);
+const adoptDataFolder = vi.fn();
 
 /** This device keeps Default and one row, `Other`; `first` leads and is the one in use. */
 function view(first: 1 | "default"): DataFolderListView {
@@ -42,6 +42,7 @@ function view(first: 1 | "default"): DataFolderListView {
 let listed = view("default");
 let tooNew: TooNewFile[] = [];
 const VALID: DataFolderStatus = { state: "ok", content: "valid", details: null };
+const status = vi.fn(async (_path: string | null): Promise<DataFolderStatus> => VALID);
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/lib/appVersion", () => ({
@@ -56,7 +57,7 @@ vi.mock("@/platform/services", () => {
   const service = {
     pickFolder: (initial: string | null, title: string) => pickFolder(initial, title),
     list: async () => listed,
-    status: async () => VALID,
+    status: (path: string | null) => status(path),
     apply: (request: DataFolderApplyRequest) => apply(request),
     deleteProbe: async () => ({
       name: "Upriv",
@@ -92,7 +93,7 @@ vi.mock("@/platform/services", () => {
 
 const ROW_TITLE = "Other";
 const EXPORT = "modal.data_folder_export.action";
-const SELECT = "folder_list.action.select";
+const USE_THIS_TIME = "folder_list.action.use_this_time";
 const NAME_LABEL = "modal.data_folder_export.name_label";
 
 function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExportControls {
@@ -127,6 +128,7 @@ function DeleteProviderWrapper({ children }: { children: ReactNode }) {
     apply: (request: DataFolderApplyRequest) => apply(request),
     search: async () => ({ found: null, switch: null, ended: [] }),
     returned: async () => ({ choice: null, waiting: false }),
+    giveUp: async () => ({ choice: null, ended: [] }),
     deleteProbe: async () => ({
       name: "Upriv",
       vaults: 0,
@@ -218,9 +220,14 @@ const OTHER: DataFolderExportTarget = { row: 1, inUse: false };
 const ALL: DataFolderExportInclude = { backups: "none" as const, logs: false };
 
 /** Opens a choice's ⋯ menu, by its place in the list. */
-async function openChoiceMenu(index: 0 | 1) {
+/** Both folders are checked, so either card can be chosen. */
+async function foldersChecked() {
   await screen.findByText(ROW_TITLE);
   await waitFor(() => expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2));
+}
+
+async function openChoiceMenu(index: 0 | 1) {
+  await foldersChecked();
   fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[index]);
 }
 
@@ -232,6 +239,11 @@ async function openExport(index: 0 | 1) {
 /** An item of the open ⋯ menu. */
 function menuItem(label: string): HTMLButtonElement {
   return screen.getByText(label).closest("button") as HTMLButtonElement;
+}
+
+/** Use always on the card of `title`. */
+function alwaysButton(title = ROW_TITLE): HTMLElement {
+  return screen.getByRole("button", { name: `folder_list.action.use_always: ${title}` });
 }
 
 function exportButton(): HTMLButtonElement {
@@ -247,13 +259,7 @@ describe("the ⋯ menu of a data folder", () => {
   it("keeps what takes a row away, Copy path, and what it cannot do under More options", async () => {
     show(controls());
     await openChoiceMenu(1);
-    const inSight = [
-      "folder_list.action.use_always",
-      SELECT,
-      "folder_list.action.edit",
-      "action.open_folder",
-      EXPORT,
-    ];
+    const inSight = [USE_THIS_TIME, "folder_list.action.edit", "action.open_folder", EXPORT];
     expect(entries()).toEqual([...inSight, "app.menu.more"]);
     pressMoreOptions();
     expect(entries()).toEqual([
@@ -288,8 +294,7 @@ describe("DataFolderModal export", () => {
   it("keeps a pending change of the list through an independent export", async () => {
     const view = show(controls());
     await screen.findByText(ROW_TITLE);
-    fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
-    fireEvent.click(menuItem("folder_list.action.use_always"));
+    fireEvent.click(alwaysButton());
     await waitFor(() => expect(footerButton("action.apply")).toHaveProperty("disabled", false));
     const props = { open: true, onClose: () => {} };
     view.rerender(
@@ -471,9 +476,7 @@ describe("DataFolderModal export", () => {
 
     const stop = await screen.findByRole("button", { name: "modal.data_folder_export.stop" });
     expect(screen.getByText("modal.data_folder_export.hold_note_other")).toBeDefined();
-    fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
-    pressMoreOptions();
-    expect(menuItem("folder_list.action.use_always")).toHaveProperty("disabled", true);
+    expect(alwaysButton()).toHaveProperty("disabled", true);
     act(() => pressStop(stop));
     expect(exportControls.onStop).toHaveBeenCalledTimes(1);
   });
@@ -512,6 +515,7 @@ describe("DataFolderModal apply", () => {
     onClose: () => void,
     onNotice: (message: string) => void,
     firstAway: DataFolderApplied["firstAway"] = null,
+    unchangedNames: DataFolderApplied["unchangedNames"] = [],
   ) {
     listed = view(1);
     let finish: () => void = () => undefined;
@@ -525,6 +529,7 @@ describe("DataFolderModal apply", () => {
               switched: firstAway === null,
               firstAway,
               ended: [],
+              unchangedNames,
             });
         }),
     );
@@ -533,8 +538,7 @@ describe("DataFolderModal apply", () => {
       wrapper: DeleteProviderWrapper,
     });
     await screen.findByText(ROW_TITLE);
-    fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
-    fireEvent.click(menuItem("folder_list.action.use_always"));
+    fireEvent.click(alwaysButton("folder_list.choice.default"));
     await waitFor(() => expect(footerButton("action.apply")).toHaveProperty("disabled", false));
     fireEvent.click(footerButton("action.apply")!);
     expect(footerButton("modal.data_folder.apply_confirm_action")).toBeNull();
@@ -542,30 +546,52 @@ describe("DataFolderModal apply", () => {
     return { rendered, props, finish: () => finish() };
   }
 
-  it("closes at once when Apply ends, with the list toast, before the new settings load", async () => {
+  it("closes at once when Apply ends, and only then starts the new data folder's opening", async () => {
     const order: string[] = [];
     const onClose = vi.fn(() => void order.push("close"));
-    const onNotice = vi.fn((message: string) => void order.push(message));
-    adoptDataFolder.mockImplementationOnce(async () => void order.push("adopt"));
+    const onNotice = vi.fn();
+    adoptDataFolder.mockImplementationOnce(() => void order.push("adopt"));
     const { finish } = await applyDefault(onClose, onNotice);
     expect(onClose).not.toHaveBeenCalled();
 
     await act(async () => finish());
-    expect(order).toEqual(["close", "toast.data_folder_applied", "adopt"]);
+    expect(order).toEqual(["close", "adopt"]);
+    // The Gate says it, once the new data folder is in.
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "applied", unchangedNames: [] });
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
-  it("closes while Apply runs, and the list toast reports how it ended", async () => {
+  it("closes while Apply runs, and the opening still starts when it ends", async () => {
     const onClose = vi.fn();
-    const onNotice = vi.fn();
-    const { rendered, props, finish } = await applyDefault(onClose, onNotice);
+    const { rendered, props, finish } = await applyDefault(onClose, vi.fn());
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     rendered.rerender(createElement(DataFolderModal, { ...props, open: false }));
 
     await act(async () => finish());
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("toast.data_folder_applied"));
-    expect(adoptDataFolder).toHaveBeenCalled();
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "applied", unchangedNames: [] });
+  });
+
+  it("checks a saved folder that does not answer from its own card, once it is back", async () => {
+    listed = { ...view(1), inUse: "default" };
+    status.mockImplementation(async (path) =>
+      path === "/data/other" ? { state: "missing", content: null, details: null } : VALID,
+    );
+    show(controls());
+    await screen.findByText("folder_list.row.away");
+    // The first card has one check, whatever asks for it.
+    const check = screen.getByRole("button", { name: "folder_list.action.check_again" });
+
+    status.mockClear();
+    status.mockResolvedValue(VALID);
+    fireEvent.click(check);
+    await waitFor(() => expect(status.mock.calls).toEqual([["/data/other"]]));
+    await waitFor(() =>
+      expect(screen.getAllByText(/^folder_list\.data_folder\.valid/)).toHaveLength(2),
+    );
+    expect(screen.queryByText("folder_list.row.away")).toBeNull();
+    expect(screen.queryByRole("button", { name: "folder_list.action.check_again" })).toBeNull();
   });
 
   it("says why the first folder is not open yet, once the list is saved", async () => {
@@ -580,6 +606,13 @@ describe("DataFolderModal apply", () => {
     expect(adoptDataFolder).not.toHaveBeenCalled();
   });
 
+  it("says which folder did not take its new name, beside what the Apply did", async () => {
+    const unchanged = { path: "/data/other", reason: "no_permission" } as const;
+    const { finish } = await applyDefault(vi.fn(), vi.fn(), null, [unchanged]);
+    await act(async () => finish());
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "applied", unchangedNames: [unchanged] });
+  });
+
   it("moves a folder to first place without opening it", async () => {
     apply.mockResolvedValueOnce({
       rootPath: "/app",
@@ -587,6 +620,7 @@ describe("DataFolderModal apply", () => {
       switched: false,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     show(controls());
     await screen.findByText(ROW_TITLE);
@@ -608,6 +642,7 @@ describe("DataFolderModal apply", () => {
       switched: false,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     show(controls());
     await openChoiceMenu(1);
@@ -649,6 +684,7 @@ describe("DataFolderModal apply", () => {
       switched,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
 
     it("marks a new folder, which Apply opens", async () => {
@@ -663,8 +699,8 @@ describe("DataFolderModal apply", () => {
     it("marks the folder of Use always, and keeps the one in use open once that is picked", async () => {
       apply.mockResolvedValueOnce(applied(false));
       await openList();
-      await openChoiceMenu(1);
-      fireEvent.click(menuItem("folder_list.action.use_always"));
+      await foldersChecked();
+      fireEvent.click(alwaysButton());
       expect(chosenCard()).toContain(ROW_TITLE);
       fireEvent.click(screen.getByText("folder_list.badge.in_use"));
       expect(chosenCard()).toContain("folder_list.badge.in_use");
@@ -687,12 +723,12 @@ describe("DataFolderModal apply", () => {
 
   it("keeps the pending selection on a second click and returns to first through Deselect", async () => {
     show(controls());
-    const row = await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
+    const row = await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
     fireEvent.click(row);
     fireEvent.click(row);
     expect(row.getAttribute("aria-pressed")).toBe("true");
     await openChoiceMenu(1);
-    fireEvent.click(menuItem("folder_list.action.deselect"));
+    fireEvent.click(menuItem("folder_list.action.not_this_time"));
     expect(row.getAttribute("aria-pressed")).toBe("false");
     expect(footerButton("action.apply")).toHaveProperty("disabled", true);
     expect(apply).not.toHaveBeenCalled();
@@ -706,10 +742,11 @@ describe("DataFolderModal apply", () => {
       switched: true,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     show(controls());
     await openChoiceMenu(1);
-    fireEvent.click(menuItem("folder_list.action.deselect"));
+    fireEvent.click(menuItem("folder_list.action.not_this_time"));
     expect(apply).not.toHaveBeenCalled();
     await act(async () => footerButton("action.apply")!.click());
     expect(apply).toHaveBeenCalledWith(
@@ -719,7 +756,7 @@ describe("DataFolderModal apply", () => {
 
   it("cancels a pending choice when clicking the folder in use", async () => {
     show(controls());
-    fireEvent.click(await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` }));
+    fireEvent.click(await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` }));
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     expect(screen.getByText("folder_list.session_only")).toBeDefined();
     fireEvent.click(screen.getByText("folder_list.badge.in_use"));
@@ -732,10 +769,10 @@ describe("DataFolderModal apply", () => {
   it("stages and cancels the data folder selection through the same menu action", async () => {
     show(controls());
     await openChoiceMenu(1);
-    fireEvent.click(menuItem(SELECT));
+    fireEvent.click(menuItem(USE_THIS_TIME));
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     await openChoiceMenu(0);
-    fireEvent.click(menuItem(SELECT));
+    fireEvent.click(menuItem(USE_THIS_TIME));
     expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
     expect(apply).not.toHaveBeenCalled();
   });
@@ -745,7 +782,7 @@ describe("DataFolderModal apply", () => {
     render(createElement(DataFolderModal, { open: true, onClose, exportControls: controls() }), {
       wrapper: DeleteProviderWrapper,
     });
-    const row = await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
+    const row = await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
     fireEvent.click(row);
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "action.close" }));
@@ -764,6 +801,7 @@ describe("DataFolderModal apply", () => {
       switched: true,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
     const onClose = vi.fn();
     const onNotice = vi.fn();
@@ -776,7 +814,7 @@ describe("DataFolderModal apply", () => {
       }),
       { wrapper: DeleteProviderWrapper },
     );
-    const row = await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
+    const row = await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
     fireEvent.click(row);
     expect(apply).not.toHaveBeenCalled();
     expect(adoptDataFolder).not.toHaveBeenCalled();
@@ -788,8 +826,8 @@ describe("DataFolderModal apply", () => {
       initialSettings: { locale: createDefaultAppSettings().ui.locale },
     });
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onNotice).toHaveBeenCalledWith("folder_list.switch.data_folder_opened");
-    expect(adoptDataFolder).toHaveBeenCalledTimes(1);
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "opened", unchangedNames: [] });
   });
 
   it("keeps Select in the main menu after reordering saved choices", async () => {
@@ -799,9 +837,9 @@ describe("DataFolderModal apply", () => {
       key: "ArrowUp",
     });
     await openChoiceMenu(0);
-    expect(menuItem(SELECT).disabled).toBe(false);
-    const row = screen.getByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
-    fireEvent.click(menuItem(SELECT));
+    expect(menuItem(USE_THIS_TIME).disabled).toBe(false);
+    const row = screen.getByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
+    fireEvent.click(menuItem(USE_THIS_TIME));
     expect(row.getAttribute("aria-pressed")).toBe("true");
     expect(apply).not.toHaveBeenCalled();
   });

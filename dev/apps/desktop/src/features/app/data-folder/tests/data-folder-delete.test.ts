@@ -61,7 +61,7 @@ vi.mock("@/lib/appVersion", () => ({
 const appSettingsStub = {
   settings: createDefaultAppSettings(),
   patchSettings: vi.fn(async () => true),
-  adoptDataFolder: vi.fn(async () => undefined),
+  adoptDataFolder: vi.fn(),
 };
 
 vi.mock("../../settings/AppSettingsContext", () => ({
@@ -571,9 +571,9 @@ describe("DataFolderModal staged delete + Apply queue", () => {
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(3),
     );
 
-    // Mark NAS for list removal -> stays visible with Will be removed badge.
+    // Mark NAS for list removal -> stays visible and says it will be removed.
     chooseMore("NAS", "folder_list.action.remove");
-    expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
+    expect(screen.getByText("folder_list.row.removed")).toBeDefined();
 
     // Mark USB for disk deletion.
     chooseMore("USB", "modal.data_folder_delete.action");
@@ -595,6 +595,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
         switched: false,
         firstAway: null,
         ended: [],
+        unchangedNames: [],
       });
     });
 
@@ -711,8 +712,7 @@ describe("DataFolderModal with the first folder marked for deletion", () => {
     await waitFor(() =>
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
-    fireEvent.click(screen.getByText("folder_list.action.use_always"));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.use_always: USB" }));
     const applyButton = () => screen.getByRole("button", { name: "action.apply" });
     await waitFor(() => expect(applyButton()).toHaveProperty("disabled", false));
 
@@ -726,10 +726,9 @@ describe("DataFolderModal with the first folder marked for deletion", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: 'action.row_options:{"name":"folder_list.choice.default"}',
+        name: "folder_list.action.use_always: folder_list.choice.default",
       }),
     );
-    fireEvent.click(screen.getByText("folder_list.action.use_always"));
     expect(screen.queryByText("modal.data_folder.staged_first")).toBeNull();
     expect(applyButton()).toHaveProperty("disabled", false);
   });
@@ -769,14 +768,15 @@ describe("DataFolderSetupModal inline staged delete", () => {
 
     makeProviderHarness(
       createElement(DataFolderSetupModal, {
-        open: true,
-        screen: {
-          kind: "choice_failed",
-          choice: { kind: "row", number: 1, name: "USB" },
-          reason: "deleting",
+        setup: {
+          screen: {
+            kind: "choice_failed",
+            choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+            reason: "deleting",
+          },
+          ended: [],
         },
-        ended: [],
-        onConfigured: vi.fn(),
+        onOpened: vi.fn(),
       }),
     );
 
@@ -829,18 +829,20 @@ describe("DataFolderSetupModal inline staged delete", () => {
       switched: true,
       firstAway: null,
       ended: [],
+      unchangedNames: [],
     });
-    const onConfigured = vi.fn();
+    const onOpened = vi.fn();
     makeProviderHarness(
       createElement(DataFolderSetupModal, {
-        open: true,
-        screen: {
-          kind: "choice_failed",
-          choice: { kind: "row", number: 1, name: "USB" },
-          reason: "missing",
+        setup: {
+          screen: {
+            kind: "choice_failed",
+            choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+            reason: "missing",
+          },
+          ended: [],
         },
-        ended: [],
-        onConfigured,
+        onOpened,
       }),
     );
     await waitFor(() =>
@@ -850,7 +852,9 @@ describe("DataFolderSetupModal inline staged delete", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "modal.data_folder_gate.continue_confirm_action" }),
     );
-    await waitFor(() => expect(onConfigured).toHaveBeenCalledWith(null, []));
+    await waitFor(() =>
+      expect(onOpened).toHaveBeenCalledWith(null, { ended: [], unchangedNames: [] }),
+    );
     expect(mocks.apply).toHaveBeenCalledWith(
       expect.objectContaining({ changes: { groups: {} }, open: 1 }),
     );
@@ -875,10 +879,8 @@ describe("DataFolderSetupModal inline staged delete", () => {
 
     makeProviderHarness(
       createElement(DataFolderSetupModal, {
-        open: true,
-        screen: { kind: "first_run", distribution: "portable" },
-        ended: [],
-        onConfigured: vi.fn(),
+        setup: { screen: { kind: "first_run", distribution: "portable" }, ended: [] },
+        onOpened: vi.fn(),
       }),
     );
 
@@ -892,13 +894,13 @@ describe("DataFolderSetupModal inline staged delete", () => {
     fireEvent.click(defaultMenu);
     pressMoreOptions();
     expect(screen.getByText("modal.data_folder_delete.action")).toBeDefined();
-    expect(screen.queryByText("folder_list.action.select")).toBeNull();
+    expect(screen.queryByText("folder_list.action.use_this_time")).toBeNull();
     expect(screen.queryByText("modal.data_folder_export.action")).toBeNull();
     fireEvent.click(defaultMenu);
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
     const rowMenu = screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' });
     fireEvent.click(rowMenu);
-    expect(screen.getByText("folder_list.action.select")).toBeDefined();
+    expect(screen.getByText("folder_list.action.use_this_time")).toBeDefined();
     fireEvent.click(rowMenu);
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
 

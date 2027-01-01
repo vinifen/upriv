@@ -46,9 +46,9 @@ export { useFolderStatuses } from "./useFolderStatuses";
 export {
   useFolderListEditor,
   type FolderListCard,
-  type NeutralEdit,
   type UseFolderListEditorOptions,
 } from "./useFolderListEditor";
+export type { FolderListSession } from "./folderListSession";
 export {
   useFolderListUse,
   type FolderListUse,
@@ -71,9 +71,18 @@ export {
   DATA_FOLDER_RETURNED_POLL_MS,
   DataFolderNoticeProvider,
   useDataFolderNotice,
-  useDataFolderNotices,
   type DataFolderNoticeView,
 } from "./DataFolderNotice";
+export {
+  DataFolderListingProvider,
+  useDataFolderListing,
+  type DataFolderListing,
+} from "./DataFolderListing";
+export {
+  useDataFolderGate,
+  type DataFolderGateView,
+  type DataFolderSetup,
+} from "./useDataFolderGate";
 export {
   opensStagedDelete,
   useDataFolderList,
@@ -242,6 +251,8 @@ export { useOpenOnProblem } from "./useOpenOnProblem";
 export { useWindowSave } from "./useWindowSave";
 export type { CoreJob, JobFailure } from "./useCoreJob";
 export { useBackupMoveJob, type BackupMoveJob, type BackupMoveJobEvents } from "./useBackupMoveJob";
+export { useBackupsFollowJob } from "./useBackupsFollowJob";
+export { useOtherBackups, type OtherBackups } from "./useOtherBackups";
 export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep";
 export { useBackupScopeOptions } from "./useBackupPreview";
 

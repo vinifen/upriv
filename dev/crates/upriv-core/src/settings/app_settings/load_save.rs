@@ -1,25 +1,21 @@
 //! Load and save `app_settings.toml` of the data folder this device uses.
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
 
+use crate::calls::{CallGuard, CallLock};
 use crate::error::{Result, UprivError};
 use crate::paths::{chosen_data_folder, DataFolder, APP_SETTINGS_REL};
 
 use super::toml::{read_app_settings_or_quarantine, write_app_settings_toml};
 use super::types::{AppSettings, LoadedAppSettings, PasswordSettings};
-use crate::settings::list_saves::{
-    apply_app_lists, release_rows, AppListChanges, DeviceRemovals, ListsSaved,
-};
+use crate::settings::list_saves::{apply_app_lists, AppListChanges, DeviceRemovals, ListsSaved};
 use crate::settings::tolerant::FileKind;
 
 /// Serializes load-modify-save of `app_settings.toml` (UniFFI may dispatch RPCs concurrently).
-static APP_SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static APP_SETTINGS_WRITE_LOCK: CallLock = CallLock::new();
 
-pub(super) fn lock_app_settings_write() -> MutexGuard<'static, ()> {
-    APP_SETTINGS_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+pub(super) fn lock_app_settings_write() -> CallGuard<'static> {
+    APP_SETTINGS_WRITE_LOCK.lock()
 }
 
 pub(crate) fn clean_app_settings(root: &Path) {
@@ -89,7 +85,7 @@ pub fn load_app_settings_at(root: &Path) -> Result<LoadedAppSettings> {
 
 /// The settings of `app_settings.toml` at `root`, as a writer reads them before
 /// it writes: [`UprivError::FileTooNew`] for a file a newer Upriv wrote.
-pub(super) fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
+pub(crate) fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
     crate::paths::validate_data_folder(root)?;
     Ok(read_app_settings_or_quarantine(&root.join(APP_SETTINGS_REL))?.unwrap_or_default())
 }
@@ -131,9 +127,10 @@ pub(crate) fn update_app_settings(
 }
 
 /// Write app_settings.toml at `root` from `settings`, with `lists` applied to the
-/// lists as the file holds them now. The settings lock is let go before any
-/// vault's file is written, so a vault that keeps a folder's ID meanwhile
-/// never waits on this save.
+/// lists as the file holds them now. A folder the person named takes its name
+/// first, once the save is known to be a valid one. The settings lock is let
+/// go before any vault's file is written, and while a folder takes its name,
+/// so a vault that keeps a folder's ID meanwhile never waits on this save.
 pub fn save_app_settings_at(
     root: &Path,
     settings: &AppSettings,
@@ -141,24 +138,32 @@ pub fn save_app_settings_at(
 ) -> Result<ListsSaved> {
     let data_folder = DataFolder::new(root);
     let removals = DeviceRemovals::prepare(&data_folder, lists)?;
-    let leaving = {
-        let _guard = lock_app_settings_write();
+    let with_lists = |lists: &AppListChanges| -> Result<AppSettings> {
         let saved = read_app_settings_at(root)?;
         let mut after = settings.clone();
         after.passwords = after.passwords.clamped();
         after.devices = saved.devices.clone();
-        let leaving = apply_app_lists(&data_folder, &saved, &mut after, lists)?;
-        write_app_settings_toml(root, &after)?;
-        leaving
+        apply_app_lists(&data_folder, &saved, &mut after, lists)?;
+        Ok(after)
     };
+    let mut lists = lists.clone();
+    let mut unchanged_names = Vec::new();
+    if lists.names_here() {
+        with_lists(&lists)?;
+        unchanged_names = crate::vault::name_app_folders(&data_folder, &mut lists);
+    }
+    {
+        let _guard = lock_app_settings_write();
+        write_app_settings_toml(root, &with_lists(&lists)?)?;
+    }
     let unchanged_vaults = removals.carry();
-    let device_registry_pending = (!lists.backups.is_empty() || !lists.unlocked_folders.is_empty())
+    let device_registry_pending = (!lists.backup_folders.is_empty()
+        || !lists.unlocked_folders.is_empty())
         && !super::reconcile_devices(&data_folder);
     Ok(ListsSaved {
         device_registry_pending,
         unchanged_vaults,
-        // An app row's folder is the same for every vault.
-        kept_folders: release_rows(&data_folder, &leaving, ""),
+        unchanged_names,
     })
 }
 
@@ -462,7 +467,7 @@ mod tests {
             return;
         };
         let mut lists = AppListChanges::default();
-        lists.backups.groups.insert(
+        lists.backup_folders.groups.insert(
             id,
             crate::folder_list::GroupChange {
                 rows: Some(vec![crate::folder_list::Row {

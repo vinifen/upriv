@@ -7,6 +7,7 @@ export {
   SwitchRow,
   ThemedInput,
   DisplayNameFieldError,
+  FieldProblem,
 } from "./settingsFields";
 export { IntegerInput } from "./IntegerInput";
 export { KdfCostFields } from "./KdfCostFields";

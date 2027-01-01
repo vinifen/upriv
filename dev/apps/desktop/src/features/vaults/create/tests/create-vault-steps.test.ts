@@ -10,6 +10,7 @@ import {
   type CreateVaultStepId,
   type CreateVaultValidationCode,
   type PasswordWeakness,
+  type TakenVaultName,
 } from "@upriv/shared";
 import { renderCreateVaultStep } from "../createVaultSteps";
 
@@ -57,7 +58,9 @@ function vaultFolder(overrides: Partial<CreateVaultDraft> = {}): CreateVaultDraf
 
 function show(step: CreateVaultStepId, draft: CreateVaultDraft) {
   const onChange = vi.fn<(patch: Partial<CreateVaultDraft>) => void>();
-  render(renderCreateVaultStep(step, { draft, problems: [], errors: [], onChange }));
+  render(
+    renderCreateVaultStep(step, { draft, takenNames: [], problems: [], errors: [], onChange }),
+  );
   return onChange;
 }
 
@@ -210,6 +213,7 @@ describe("the vault password of a .7z", () => {
     const step = (archivePasswordWeakness: PasswordWeakness | null) =>
       renderCreateVaultStep("password", {
         draft,
+        takenNames: [],
         problems: [],
         errors: [],
         onChange: () => undefined,
@@ -232,6 +236,7 @@ describe("the vault password of a .7z", () => {
     render(
       renderCreateVaultStep("password", {
         draft,
+        takenNames: [],
         problems: [],
         errors: [],
         onChange: () => undefined,
@@ -276,6 +281,40 @@ describe("the vault password of a .7z", () => {
   });
 });
 
+describe("the name step", () => {
+  afterEach(cleanup);
+
+  const TAKEN: TakenVaultName[] = [{ id: "ferias", reason: "vault", vault: "Férias" }];
+  const alerts = (displayName: string, errors: readonly CreateVaultValidationCode[] = []) => {
+    render(
+      renderCreateVaultStep("name", {
+        draft: { ...createEmptyCreateVaultDraft([]), displayName },
+        takenNames: TAKEN,
+        problems: errors,
+        errors,
+        onChange: () => undefined,
+      }),
+    );
+    return screen.queryAllByRole("alert").map((alert) => alert.textContent);
+  };
+
+  it("says as it is typed why the vault cannot take the name, and says it once", () => {
+    expect(alerts("Férias", ["taken"])).toEqual(["vault.create.error.duplicate"]);
+    cleanup();
+    expect(alerts("Ferias", ["taken"])).toEqual(["vault.name.same_folder"]);
+    cleanup();
+    expect(alerts("a/b", ["invalid_chars"])).toEqual(["vault.name.invalid_chars"]);
+    cleanup();
+    expect(alerts("Trip")).toEqual([]);
+  });
+
+  it("says a name is missing only once the person tried to go on", () => {
+    expect(alerts("")).toEqual([]);
+    cleanup();
+    expect(alerts("", ["empty"])).toEqual(["vault.name.empty"]);
+  });
+});
+
 describe("a problem in a section", () => {
   afterEach(cleanup);
 
@@ -285,6 +324,7 @@ describe("a problem in a section", () => {
     const problemRef = createRef<HTMLDivElement>();
     const element = renderCreateVaultStep("settings", {
       draft: createEmptyCreateVaultDraft([]),
+      takenNames: [],
       problems: codes,
       errors: refusedCreates > 0 ? codes : [],
       refusedCreates,

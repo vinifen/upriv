@@ -8,7 +8,7 @@ afterEach(cleanup);
 
 describe("PathLine", () => {
   it("cuts a path at its start and keeps the whole path in the text and the tooltip", () => {
-    const path = "E:\\Backups\\upriv-notes-backups";
+    const path = "E:\\Backups\\upriv-backups\\notes";
     const { container } = render(createElement(PathLine, { path, className: "text-xs" }));
     const line = container.querySelector("p");
     expect(line?.textContent).toBe(path);

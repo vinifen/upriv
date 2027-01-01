@@ -27,9 +27,8 @@ export function backupMoveDestinations(
 
 /**
  * What Move calls each of the folders it shows: its name in the folder lists.
- * The vault's list and the app's each number their own rows, so folders that
- * share a name also show the last part of the folder the person added
- * ("Folder 1 · USB"). The end of the full path would not tell them apart:
+ * Folders the person gave one name also show the last part of the folder they
+ * added ("Backups · USB"). The end of the full path would not tell them apart:
  * Upriv's own folder there has the same name in every one.
  */
 export function backupDestinationLabels(

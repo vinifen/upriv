@@ -362,7 +362,7 @@ mod tests {
 
     use super::*;
     use crate::folder_list::unlocked::EncryptedSwitch;
-    use crate::folder_list::UNLOCKED_CONTAINER;
+    use crate::folder_list::UNLOCKED_FOLDER_NAME;
     use crate::settings::VaultSettings;
     use crate::store::{is_reserved_logical, VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::FAST_KDF;
@@ -780,7 +780,7 @@ mod tests {
             attach_unlocked_folder(&root, "notes", &test_job_id()).unwrap(),
             AttachAnswer::Off
         );
-        assert!(!places.join(UNLOCKED_CONTAINER).host_exists());
+        assert!(!places.join(UNLOCKED_FOLDER_NAME).host_exists());
 
         let job = Job::untracked();
         let whole = end_import(&root, "notes", album_landed(), finished(), false, &job).unwrap();
@@ -1017,7 +1017,7 @@ mod tests {
         create_vault_with_welcome(&root, settings, PW, FAST_KDF, None, NewVault::Complete).unwrap();
 
         staged(&root, &["a.txt"]);
-        let unlocked = places.join(UNLOCKED_CONTAINER);
+        let unlocked = places.join(UNLOCKED_FOLDER_NAME);
         assert!(!unlocked.host_exists());
         let dir = root.vault_dir("notes").unwrap();
         assert!(with_open_session(&dir, |session| Ok(session.plain.is_none())).unwrap());

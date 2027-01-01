@@ -5,22 +5,22 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{display_name_to_vault_id, DataFolder};
+use crate::paths::{vault_id_of, DataFolder};
 use crate::renames::{rename_durable, RenameError};
 use crate::runtime_state::{hold_vault, move_vault_records, MovedRecords};
 use crate::session::{
-    is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
+    are_vault_backups_in_use_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_dir_locks, with_vault_registry_lock,
 };
 use crate::settings::vault_settings::normalize_and_validate_display_name;
 use crate::settings::{
     load_app_settings_at, load_vault_settings, remap_grouped_vault_id, save_vault_settings,
-    taken_vault_ids, update_app_settings, VaultSettings,
+    update_app_settings, VaultSettings,
 };
 
-use super::backup::MovedBackups;
-use super::backup_folder::remove_idle_containers;
+use super::backup::{folders_waiting, MovedBackups};
 use super::persistence::{load_vault_persistence, save_vault_persistence, VaultPersistence};
+use super::taken_names::{free_waiting_name, refuse_taken};
 
 /// Result of [`rename_vault`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,9 @@ pub struct VaultRenameResult {
     pub id: String,
     pub display_name: String,
     pub id_changed: bool,
+    /// The folders of the vault's backups on this device that wait for the new
+    /// name ([`super::backup::follow_vault_rename`]).
+    pub backups_waiting: Vec<String>,
 }
 
 #[cfg(test)]
@@ -75,7 +78,7 @@ fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
     if is_vault_open_at(vault_dir)
         || is_vault_closing_at(vault_dir)
         || is_vault_preparing_at(vault_dir)
-        || is_vault_backup_read_at(vault_dir)
+        || are_vault_backups_in_use_at(vault_dir)
     {
         return Err(UprivError::VaultSettingsBusy {
             target: "vault.display_name".into(),
@@ -98,15 +101,6 @@ fn log_vault_renamed(previous_id: &str, id: &str, from: &str, to: &str) {
             ("to", to),
         ],
     );
-}
-
-fn allocate_id(root: &DataFolder, old_id: &str, display_name: &str) -> Result<String> {
-    let mut existing: Vec<String> = taken_vault_ids(root)?
-        .into_iter()
-        .filter(|id| id.as_str() != old_id)
-        .collect();
-    existing.sort();
-    Ok(display_name_to_vault_id(display_name, &existing))
 }
 
 pub(super) fn patch_last_opened(root: &DataFolder, old_id: &str, new_id: &str) -> Result<bool> {
@@ -211,11 +205,11 @@ fn combine_migrate_and_rollback(
     }
 }
 
-/// Rename a closed vault's display name; migrate folder/`id` when the slug changes.
-///
-/// Its folder in a backup row keeps the id it was made with while the vault
-/// has a backup recorded outside the data folder. With none there, the
-/// next backup makes one under the new id.
+/// Rename a closed vault: its name, and its folder and id when the name gives
+/// another one. A name something else holds is refused ([`refuse_taken`]).
+/// Its backups beside the data folder go along. Outside it, its folders keep
+/// their name until [`super::backup::follow_vault_rename`] or its next backup
+/// renames them, and hold its backups meanwhile.
 pub fn rename_vault(
     root: &DataFolder,
     old_id: &str,
@@ -229,21 +223,23 @@ pub fn rename_vault(
         return Err(UprivError::VaultNotFound(old_dir));
     }
 
+    free_waiting_name(root, &vault_id_of(&display_name), Some(&old_dir))?;
     with_vault_registry_lock(|| {
         refuse_if_busy(&old_dir)?;
         super::refuse_newer_vault_files(root, &old_dir)?;
         super::delete::refuse_deleting(&old_dir)?;
-        let new_id = allocate_id(root, old_id, &display_name)?;
+        let new_id = vault_id_of(&display_name);
         if new_id == old_id {
             return rename_display_name_only(root, &old_dir, old_id, &display_name, new_id);
         }
 
+        refuse_taken(root, &new_id, Some(&old_dir))?;
         let new_dir = root.vault_dir(&new_id)?;
         if new_dir.host_exists() {
             return Err(UprivError::VaultAlreadyExists(new_dir));
         }
 
-        let idle = with_vault_dir_locks(&old_dir, &new_dir, || {
+        with_vault_dir_locks(&old_dir, &new_dir, || {
             refuse_if_busy(&old_dir)?;
             // Another Upriv opens the vault under neither id meanwhile.
             let _held = (hold_vault(root, old_id)?, hold_vault(root, &new_id)?);
@@ -264,16 +260,6 @@ pub fn rename_vault(
             let mut next_settings = prior_settings.clone();
             next_settings.vault.id = new_id.clone();
             next_settings.vault.display_name = display_name.clone();
-            let folder_id = prior_persistence
-                .as_ref()
-                .and_then(|saved| saved.backup_folder_id.clone())
-                .unwrap_or_else(|| old_id.to_string());
-            let outside = prior_persistence
-                .as_ref()
-                .is_some_and(|saved| !saved.backup_folders.is_empty());
-            if !outside {
-                next_settings.backup.devices.forget_row_ids();
-            }
 
             let renamed = match rename_durable(&old_dir, &new_dir) {
                 Ok(()) => Ok(()),
@@ -298,9 +284,6 @@ pub fn rename_vault(
                 if let Some(mut persistence) = prior_persistence.clone() {
                     persistence.vault_id = new_id.clone();
                     persistence.display_name = display_name.clone();
-                    if !outside {
-                        persistence.backup_folder_id = None;
-                    }
                     save_vault_persistence(&new_dir, &persistence)?;
                 } else if let Some(mut persistence) = load_vault_persistence(&new_dir)? {
                     persistence.vault_id = new_id.clone();
@@ -337,14 +320,12 @@ pub fn rename_vault(
             super::persistence::move_skipped_hash(&old_dir, &new_dir);
             crate::folder_list::session::vault_renamed(root.root(), old_id, &new_id);
             log_vault_renamed(old_id, &new_id, &prior_display, &display_name);
-            Ok((!outside).then_some((prior_settings.backup.devices, folder_id)))
+            Ok(())
         })?;
-        if let Some((rows, folder_id)) = idle {
-            remove_idle_containers(&rows, &folder_id);
-        }
 
         Ok(VaultRenameResult {
             previous_id: old_id.to_string(),
+            backups_waiting: folders_waiting(&new_dir, &new_id),
             id: new_id,
             display_name: display_name.clone(),
             id_changed: true,
@@ -375,6 +356,7 @@ fn rename_display_name_only(
         if settings.vault.display_name == display_name {
             return Ok(VaultRenameResult {
                 previous_id: old_id.to_string(),
+                backups_waiting: folders_waiting(old_dir, &new_id),
                 id: new_id.clone(),
                 display_name: display_name.to_string(),
                 id_changed: false,
@@ -391,6 +373,7 @@ fn rename_display_name_only(
         log_vault_renamed(old_id, old_id, &prior_display, display_name);
         Ok(VaultRenameResult {
             previous_id: old_id.to_string(),
+            backups_waiting: folders_waiting(old_dir, &new_id),
             id: new_id,
             display_name: display_name.to_string(),
             id_changed: false,
@@ -435,16 +418,19 @@ mode = "encrypted"
     }
 
     #[test]
-    fn rename_slug_matches_typescript_for_non_nfd_letters() {
+    fn the_id_of_a_vault_is_always_the_one_of_its_name() {
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let result = rename_vault(&root, "notes", "Øresund").expect("rename");
-        assert_eq!(result.id, "resund");
-        assert!(root.vault_dir("resund").unwrap().host_is_dir());
-        assert!(!root.vault_dir("oresund").unwrap().host_exists());
+        assert_eq!(result.id, "øresund");
+        assert!(root.vault_dir("øresund").unwrap().host_is_dir());
 
-        let again = rename_vault(&root, "resund", "Øresund").expect("same title");
+        // A name with the same id moves nothing.
+        let again = rename_vault(&root, "øresund", "ØRESUND").expect("same id");
         assert!(!again.id_changed);
-        assert_eq!(again.id, "resund");
+        assert_eq!(
+            (again.id.as_str(), again.display_name.as_str()),
+            ("øresund", "ØRESUND")
+        );
     }
 
     #[test]
@@ -566,67 +552,19 @@ mode = "encrypted"
         assert_eq!(crate::vault::list_backups(&root, "work").unwrap().len(), 2);
     }
 
-    /// A vault keeps the folder of its own row through a rename while its
-    /// backups are there. With none, the empty folder goes and the next
-    /// backup makes one under the new id.
-    #[test]
-    fn a_row_folder_keeps_its_name_only_while_it_holds_backups() {
-        let drive = tempfile::tempdir().unwrap();
-        let (_tmp, root) = data_folder_with(&[]);
-        let mut settings = sample_settings("notes", "Notes");
-        crate::test_support::backup_rows(&mut settings, &[drive.path()]);
-        settings.backup.skip_unchanged = false;
-        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
-        let close = |id: &str| {
-            open_vault(&root, id, b"pass-word-ok").unwrap();
-            let closed = close_vault(&root, id).unwrap();
-            assert_eq!(closed.backup_switched, None);
-            closed.backup_folder.unwrap()
-        };
-        let first = drive.path().join("upriv-notes-backups");
-        assert_eq!(close("notes"), first.display().to_string());
-        rename_vault(&root, "notes", "Work").unwrap();
-        assert_eq!(close("work"), first.display().to_string());
-
-        let listed = crate::vault::list_backups(&root, "work").unwrap();
-        let keys: Vec<String> = listed.into_iter().map(|entry| entry.key).collect();
-        let job = crate::test_support::test_job_id();
-        crate::vault::delete_backups(&root, "work", &keys, false, &job).unwrap();
-        rename_vault(&root, "work", "Travel").unwrap();
-        assert!(!first.host_exists());
-        let next = drive.path().join("upriv-travel-backups");
-        assert_eq!(close("travel"), next.display().to_string());
-    }
-
-    #[test]
-    fn a_new_id_skips_backups_another_vault_left() {
-        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
-        let left = root.backups_dir("work-docs").unwrap().join("rotating");
-        crate::host_fs::create_dir_all(&left).unwrap();
-        crate::host_fs::write(left.join("theirs.zip"), "zip").unwrap();
-        let result = rename_vault(&root, "notes", "Work Docs").unwrap();
-        assert_eq!(result.id, "work-docs-2");
-        assert_eq!(
-            crate::host_fs::read(left.join("theirs.zip")).unwrap(),
-            b"zip"
-        );
-    }
-
     /// The folder picked for this run belongs to the vault: a new vault that
     /// takes the id of a renamed or deleted one starts with none.
     #[test]
     fn the_folder_picked_for_this_run_follows_the_vault() {
-        use crate::folder_list::session::{list_pick, Member, Pick};
-        use crate::folder_list::ListKind::Backup;
+        use crate::folder_list::session::{list_pick, set_list_pick, Member, Pick};
+        use crate::folder_list::ListKind::BackupFolder;
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
-        let order = ["inherit", "default_path"].map(|choice| Member::Fixed(choice.into()));
         let pick = Pick {
-            choice: order[1].clone(),
-            order: order.to_vec(),
+            choice: Member::Fixed("default".into()),
             path: None,
         };
-        let picked = |id: &str| list_pick(root.root(), Backup, Some(id), None);
-        list_pick(root.root(), Backup, Some("notes"), Some(pick.clone()));
+        let picked = |id: &str| list_pick(root.root(), BackupFolder, Some(id));
+        set_list_pick(root.root(), BackupFolder, Some("notes"), Some(pick.clone()));
         rename_vault(&root, "notes", "Diary").unwrap();
         assert_eq!((picked("notes"), picked("diary")), (None, Some(pick)));
         let choice = crate::settings::vault_settings::VaultDeletingSection {
@@ -647,16 +585,6 @@ mode = "encrypted"
         assert_eq!(result.id, "work-docs");
         let settings = load_vault_settings(root.vault_dir("work-docs").unwrap()).unwrap();
         assert_eq!(settings.vault.display_name, "Work Docs");
-    }
-
-    #[test]
-    fn rename_collision_gets_suffix() {
-        let (_tmp, root) = data_folder_with(&[
-            VaultSpec::encrypted("notes", "Notes", 1),
-            VaultSpec::encrypted("work-docs", "Work Docs", 2),
-        ]);
-        let result = rename_vault(&root, "notes", "Work Docs").expect("rename");
-        assert_eq!(result.id, "work-docs-2");
     }
 
     #[test]
@@ -717,7 +645,7 @@ mode = "encrypted"
         crate::host_fs::create_dir_all(backups.join("saves")).unwrap();
         crate::host_fs::write(backups.join("saves/kept.zip"), "zip").unwrap();
         // The folder of the vaults, then the one of their backups.
-        for folder in [root.vaults_dir(), root.backups_container()] {
+        for folder in [root.vaults_dir(), root.backups_folder()] {
             crate::paths::fail_next_name_flush_of(&folder);
             assert!(rename_vault(&root, "notes", "Work Docs").is_err());
             assert!(root.vault_dir("notes").unwrap().host_is_dir());
@@ -731,17 +659,12 @@ mode = "encrypted"
     #[cfg(target_os = "linux")]
     #[test]
     fn a_vault_is_renamed_in_a_folder_with_plain_renames_only() {
-        let (_tmp, root) = data_folder_with(&[
-            VaultSpec::encrypted("notes", "Notes", 1),
-            VaultSpec::encrypted("work-docs", "Other", 2),
-        ]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         crate::host_fs::with_plain_renames_only(|| {
             rename_vault(&root, "notes", "Work Docs").unwrap();
         });
         assert!(!root.vault_dir("notes").unwrap().host_exists());
-        for id in ["work-docs", "work-docs-2"] {
-            assert!(root.vault_dir(id).unwrap().host_is_dir(), "{id}");
-        }
+        assert!(root.vault_dir("work-docs").unwrap().host_is_dir());
     }
 
     /// The entry of a vault whose last session ended with a crash, and whose
@@ -752,7 +675,7 @@ mode = "encrypted"
         let record = PlainRecord {
             device: laptop.as_str().to_string(),
             ..PlainRecord::written_here(
-                "/media/usb/upriv-unlocked/Notes".into(),
+                "/media/usb/upriv-unlocked/notes".into(),
                 false,
                 format!("token of {id}"),
                 "0123456789abcdef0123456789abcdef".into(),

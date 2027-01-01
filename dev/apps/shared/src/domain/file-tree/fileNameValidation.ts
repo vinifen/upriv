@@ -1,3 +1,4 @@
+import { hasRefusedCharacter } from "../format/nameCharacters";
 import { utf8ByteLength } from "../format/utf8";
 import { isWindowsReservedName } from "../format/windowsReserved";
 
@@ -8,9 +9,6 @@ import { isWindowsReservedName } from "../format/windowsReserved";
  * own limit (`VAULT_DISPLAY_NAME_MAX_LENGTH`).
  */
 export const LOGICAL_FILE_NAME_MAX_BYTES = 255;
-
-// eslint-disable-next-line no-control-regex -- OS-forbidden on Windows; Linux/macOS also reject NUL/`/`.
-const FORBIDDEN_CHARS = /[\\/:*?"<>|\x00-\x1f\x7f-\x9f]/;
 
 /** File/folder names never flag `trailing` — persist strips trailing space/dot. */
 export type FileNameValidationResult = "empty" | "invalid_chars" | "reserved" | "too_long" | null;
@@ -27,7 +25,7 @@ export function validateFileName(name: string): FileNameValidationResult {
   const persisted = persistLogicalFileName(name);
   if (!persisted) return "empty";
   if (utf8ByteLength(persisted) > LOGICAL_FILE_NAME_MAX_BYTES) return "too_long";
-  if (FORBIDDEN_CHARS.test(persisted)) return "invalid_chars";
+  if (hasRefusedCharacter(persisted)) return "invalid_chars";
   if (isWindowsReservedName(persisted)) return "reserved";
   return null;
 }

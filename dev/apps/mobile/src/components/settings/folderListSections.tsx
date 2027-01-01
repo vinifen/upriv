@@ -40,7 +40,7 @@ import { spacing } from "@/theme/tokens";
 /**
  * An unlocked folder or backup list as this phone sees it now
  * (`useFolderListUse`), with what its `FolderList` shows of it: each row's
- * status line, and the rows whose Upriv folder is gone.
+ * status line.
  */
 function useListOnScreen<F extends string, A extends string = never>(
   options: Omit<UseFolderListUseOptions<F, A>, "service">,
@@ -57,7 +57,6 @@ function useListOnScreen<F extends string, A extends string = never>(
         <StatusLine line={folderStatusLine(status, options.list, t)} />
       );
     },
-    folderGone: (path: string) => use.statusOf(path)?.state === "upriv_folder_gone",
   };
 }
 
@@ -126,7 +125,7 @@ export function AppUnlockedFoldersSection({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "unlocked",
+    list: "unlocked_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: APP_UNLOCKED_LIST,
@@ -177,12 +176,10 @@ export function AppUnlockedFoldersSection({
             },
           ]}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          rowState={list.rowState}
+          nameOf={list.nameOf}
+          onCheckAgain={list.checkAgain}
+          session={list.session}
           used={list.used}
           leads={list.leads}
           usedBadge="next_unlock"
@@ -208,7 +205,7 @@ export function AppBackupsSection({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "backup",
+    list: "backup_folder",
     groups: settings.devices,
     saved: saved.devices,
     policy: APP_BACKUP_LIST,
@@ -219,28 +216,26 @@ export function AppBackupsSection({
   const folders = useFixedFolders(here, null);
   return (
     <View style={styles.fields}>
-      <FieldHint>{t("modal.app_settings.section.backups_intro")}</FieldHint>
+      <FieldHint>{t("modal.app_settings.section.backup_folders_intro")}</FieldHint>
       <FolderList
-        label={t("modal.app_settings.section.backups")}
+        label={t("modal.app_settings.section.backup_folders")}
         policy={APP_BACKUP_LIST}
         groups={settings.devices}
         saved={saved.devices}
         here={here}
         fixed={[
           {
-            choice: "default_path",
-            title: t("folder_list.choice.default_path"),
+            choice: "default",
+            title: t("folder_list.choice.default"),
             description: t("modal.vault_settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },
         ]}
         renderStatus={list.renderStatus}
-        folderGone={list.folderGone}
-        sessionOnly={list.sessionOnly}
-        pendingSession={list.pendingSession}
-        sessionFailed={list.sessionFailed}
-        onReorder={list.preserveSession}
-        onSession={list.selectSession}
+        rowState={list.rowState}
+        nameOf={list.nameOf}
+        onCheckAgain={list.checkAgain}
+        session={list.session}
         used={list.used}
         leads={list.leads}
         pickFolder={pickFolder}
@@ -281,7 +276,7 @@ export function VaultUnlockedFolderSection({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "unlocked",
+    list: "unlocked_folder",
     groups: settings.devices,
     saved,
     policy: VAULT_UNLOCKED_LIST,
@@ -299,7 +294,7 @@ export function VaultUnlockedFolderSection({
     list.openIn(row.path).length > 0;
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appUnlocked.devices, policy: APP_UNLOCKED_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_UNLOCKED_LIST, used: list.appUsed },
     hereId,
     () => folders.beside,
     t,
@@ -357,13 +352,11 @@ export function VaultUnlockedFolderSection({
           lockedHint={lockedHint}
           fixed={[inheritOption(t("folder_list.choice.inherit"), inherited)]}
           renderStatus={list.renderStatus}
-          folderGone={list.folderGone}
+          rowState={list.rowState}
+          nameOf={list.nameOf}
+          onCheckAgain={list.checkAgain}
           // A phone mounts no encrypted vault's folder, so only a plain-text vault uses one.
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          session={list.session}
           used={plaintext ? list.used : null}
           leads={plaintext ? list.leads : null}
           usedBadge="next_unlock"
@@ -408,7 +401,7 @@ export function VaultBackupFolderField({
 }) {
   const { t } = useTranslation();
   const list = useListOnScreen({
-    list: "backup",
+    list: "backup_folder",
     groups: devices,
     saved,
     policy: VAULT_BACKUP_LIST,
@@ -419,7 +412,7 @@ export function VaultBackupFolderField({
   const pickFolder = usePickFolder();
   const folders = useFixedFolders(here, vaultId);
   const inherited = inheritedUse(
-    { groups: appBackups.devices, policy: APP_BACKUP_LIST, used: list.appUsed },
+    { groups: list.appGroups, policy: APP_BACKUP_LIST, used: list.appUsed },
     here?.id ?? null,
     () => folders.dataFolderBackups,
     t,
@@ -437,19 +430,17 @@ export function VaultBackupFolderField({
         fixed={[
           inheritOption(t("folder_list.choice.inherit"), inherited),
           {
-            choice: "default_path",
-            title: t("folder_list.choice.default_path"),
+            choice: "default",
+            title: t("folder_list.choice.default"),
             description: t("modal.vault_settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },
         ]}
         renderStatus={list.renderStatus}
-        folderGone={list.folderGone}
-        sessionOnly={list.sessionOnly}
-        pendingSession={list.pendingSession}
-        sessionFailed={list.sessionFailed}
-        onReorder={list.preserveSession}
-        onSession={list.selectSession}
+        rowState={list.rowState}
+        nameOf={list.nameOf}
+        onCheckAgain={list.checkAgain}
+        session={list.session}
         used={list.used}
         leads={list.leads}
         markUnsaved={vaultId !== null}

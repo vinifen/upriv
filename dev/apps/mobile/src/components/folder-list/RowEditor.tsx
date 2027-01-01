@@ -1,5 +1,13 @@
 import { useFolderPosition, type FolderPosition, usePathPreview } from "@upriv/shared/react";
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { useRef, useState } from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type TextInput,
+  type ViewStyle,
+} from "react-native";
 import { ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
 import { ThemedInput } from "@/components/settings/settingsFields";
@@ -28,7 +36,15 @@ export type RowFolderEdit =
       onPath: (path: string) => void;
     };
 
-/** A choice's place in the order, as a number the person types. */
+/** How soon after a typed move a field that loses the focus lost it to the move. */
+const MOVE_BLUR_MS = 500;
+
+/**
+ * A choice's place in the order, as a number the person types. React Native
+ * moves a card up by taking it out of the screen and putting it back, and
+ * Android then takes the focus from its field and closes the keyboard, so the
+ * field takes the focus again and goes on from the digit just typed.
+ */
 function PositionField({
   position,
   style,
@@ -38,7 +54,17 @@ function PositionField({
 }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const field = useFolderPosition(position);
+  const input = useRef<TextInput>(null);
+  const movedAt = useRef(-Infinity);
+  /** The focus stays from one digit to the next, which then joins the number. */
+  const [typing, setTyping] = useState(false);
+  const field = useFolderPosition({
+    ...position,
+    move: (place) => {
+      movedAt.current = Date.now();
+      position.move(place);
+    },
+  });
   return (
     <View style={style}>
       <Text style={[typography.caption, styles.label, { color: colors.onSurfaceVariant }]}>
@@ -46,11 +72,23 @@ function PositionField({
       </Text>
       <ThemedInput
         accessibilityLabel={t("folder_list.field.position")}
+        ref={input}
         keyboardType="number-pad"
-        selectTextOnFocus
+        selectTextOnFocus={!typing}
         value={field.value}
-        onChangeText={field.change}
-        onBlur={field.onBlur}
+        onChangeText={(text) => {
+          setTyping(true);
+          field.change(text);
+        }}
+        onBlur={() => {
+          if (Date.now() - movedAt.current < MOVE_BLUR_MS) {
+            movedAt.current = -Infinity;
+            input.current?.focus();
+            return;
+          }
+          setTyping(false);
+          field.onBlur();
+        }}
       />
     </View>
   );
@@ -68,21 +106,26 @@ export function PositionEditor({ position }: { position: FolderPosition }) {
 
 /**
  * A row's name, place, and folder, edited in place under its text (desktop
- * `RowEditor` parity). This phone's folder is a storage-access grant, so it
- * is picked, never typed: its field shows the folder it holds, read-only
- * with its open button, and Choose folder beside it. Another device's folder
- * is text checked against that device's system. Each edit goes to the
- * window's draft at once, and the window's own Save, Apply, or Continue
- * writes it; Edit in the row's menu closes the fields again.
+ * `RowEditor` parity). The folder itself holds the name, so a name that
+ * cannot change now (`nameHeld`) is read only, with why. This phone's folder
+ * is a storage-access grant, so it is picked, never typed: its field shows
+ * the folder it holds, read-only with its open button, and Choose folder
+ * beside it. Another device's folder is text checked against that device's
+ * system. Each edit goes to the window's draft at once, and the window's own
+ * Save, Apply, or Continue writes it; Edit in the row's menu closes the
+ * fields again.
  */
 export function RowEditor({
   position,
   name,
+  nameHeld,
   onName,
   folder,
 }: {
   position: FolderPosition;
   name: string;
+  /** Why the name cannot change now; `null` when it can. */
+  nameHeld: string | null;
   onName: (name: string) => void;
   folder: RowFolderEdit;
 }) {
@@ -100,12 +143,16 @@ export function RowEditor({
           <ThemedInput
             value={name}
             maxLength={ROW_NAME_MAX_CHARS}
+            editable={nameHeld === null}
             placeholder={t("folder_list.field.name_placeholder")}
             accessibilityLabel={t("folder_list.field.name")}
             returnKeyType="done"
             blurOnSubmit
             onChangeText={onName}
           />
+          <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
+            {nameHeld ?? t("folder_list.name.shared")}
+          </Text>
         </View>
         {position.count > 1 ? (
           <PositionField position={position} style={styles.placeField} />

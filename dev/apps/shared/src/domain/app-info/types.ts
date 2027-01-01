@@ -42,7 +42,7 @@ export interface AppInfoSnapshot {
   passwords: AppSettings["passwords"];
   logging: AppSettings["logging"];
   unlockedFolders: AppSettings["unlocked_folders"];
-  backups: AppSettings["backups"];
+  backups: AppSettings["backup_folders"];
   /** `[ui].last_opened_vault` from app_settings.toml (may be empty). */
   lastOpenedVault: string;
 }

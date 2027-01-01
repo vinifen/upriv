@@ -38,6 +38,6 @@ describe("createVaultVisibility", () => {
 
   it("is what the new vault is created with", () => {
     const joins = draft({ displayName: "Notes", groupMode: "existing", groupId: "secret" });
-    expect(buildCreateVaultResult(joins, [], GROUPS).settings.vault.hidden).toBe(true);
+    expect(buildCreateVaultResult(joins, GROUPS).settings.vault.hidden).toBe(true);
   });
 });

@@ -483,10 +483,8 @@ fn is_upriv(name: &OsStr) -> bool {
     name.eq_ignore_ascii_case(crate::paths::UPRIV_DIR_NAME)
 }
 
-/// `upriv-backups`, or the `upriv-<folder id>-backups` of a vault's own list.
 fn is_backups(name: &OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_lowercase();
-    name == "upriv-backups" || (name.starts_with("upriv-") && name.ends_with("-backups"))
+    name.eq_ignore_ascii_case(crate::folder_list::BACKUPS_FOLDER_NAME)
 }
 
 /// Whether another Upriv has a vault of the `.upriv` at `tree` open.

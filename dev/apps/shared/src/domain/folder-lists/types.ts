@@ -12,15 +12,21 @@ import type { DeviceSystem } from "../device";
 export type DeviceId = string;
 
 /** Which list a row belongs to: each keeps out of the folders Upriv makes for the others. */
-export type FolderListKind = "data_folder" | "unlocked" | "backup";
+export type FolderListKind = "data_folder" | "unlocked_folder" | "backup_folder";
 
 /** Why a row's path is refused (core `PathIssue`). */
-export type FolderPathIssue = "empty" | "not_absolute" | "reserved" | "overlap";
+export type FolderPathIssue =
+  | "empty"
+  | "not_absolute"
+  | "reserved"
+  | "overlap"
+  /** Inside the folder Upriv makes for this same list. */
+  | "inside_upriv_folder";
 
 /** The folder Upriv makes for unlocked folders inside a row. */
-export const UNLOCKED_CONTAINER = "upriv-unlocked";
-/** The folder Upriv makes for the app's backups inside a row. */
-export const SHARED_BACKUPS_CONTAINER = "upriv-backups";
+export const UNLOCKED_FOLDER_NAME = "upriv-unlocked";
+/** The folder Upriv makes for backups inside a row, of the app's list and of a vault's. */
+export const BACKUPS_FOLDER_NAME = "upriv-backups";
 /** Longest row name, in characters. */
 export const ROW_NAME_MAX_CHARS = 80;
 
@@ -34,6 +40,10 @@ export interface FolderRow {
   /** Up to `ROW_NAME_MAX_CHARS`; empty shows "Folder N". */
   name: string;
   path: string;
+  /** The folder Upriv made there, once the row used it. Core's alone: a save never sets it. */
+  id?: string;
+  /** The draft's alone: the person typed `name`, so a save gives it to the folder. */
+  renamed?: true;
 }
 
 /** What one list keeps for one device. */
@@ -45,11 +55,6 @@ export interface DeviceGroup<F extends string> {
   next_number: number;
   /** The rows, in the order's own order. */
   rows: FolderRow[];
-  /**
-   * Of a draft alone: rows whose folder the person said is gone for good, so
-   * Upriv may make a new one there.
-   */
-  start_over?: number[];
 }
 
 /** One list's device groups, keyed by device ID. */
@@ -67,29 +72,29 @@ export interface FolderListPolicy<F extends string> {
 export type DataFolderChoice = "default";
 export type AppUnlockedChoice = "beside_data_folder";
 export type VaultUnlockedChoice = "inherit";
-export type AppBackupChoice = "default_path";
-export type VaultBackupChoice = "inherit" | "default_path";
+export type AppBackupChoice = "default";
+export type VaultBackupChoice = "inherit" | "default";
 
 export const DATA_FOLDER_LIST: FolderListPolicy<DataFolderChoice> = {
   kind: "data_folder",
   fixed: ["default"],
 };
 export const APP_UNLOCKED_LIST: FolderListPolicy<AppUnlockedChoice> = {
-  kind: "unlocked",
+  kind: "unlocked_folder",
   fixed: ["beside_data_folder"],
   optional: "beside_data_folder",
 };
 export const VAULT_UNLOCKED_LIST: FolderListPolicy<VaultUnlockedChoice> = {
-  kind: "unlocked",
+  kind: "unlocked_folder",
   fixed: ["inherit"],
 };
 export const APP_BACKUP_LIST: FolderListPolicy<AppBackupChoice> = {
-  kind: "backup",
-  fixed: ["default_path"],
+  kind: "backup_folder",
+  fixed: ["default"],
 };
 export const VAULT_BACKUP_LIST: FolderListPolicy<VaultBackupChoice> = {
-  kind: "backup",
-  fixed: ["inherit", "default_path"],
+  kind: "backup_folder",
+  fixed: ["inherit", "default"],
 };
 
 /** An encrypted vault's own choice for its unlocked folder, on every device, in screen order. */
@@ -112,7 +117,7 @@ export interface VaultUnlockedFolder {
   devices: DeviceGroups<VaultUnlockedChoice>;
 }
 
-/** `[backups]` of `app_settings.toml`. */
+/** `[backup_folders]` of `app_settings.toml`. */
 export interface AppBackupFolders {
   devices: DeviceGroups<AppBackupChoice>;
 }
@@ -124,11 +129,11 @@ export interface GroupChange<F extends string> {
   remove?: true;
   /** Every row of the group; `next_number` comes with it. */
   rows?: FolderRow[];
+  /** The rows the person named. The others keep the name their folder has. */
+  renamed?: number[];
   next_number?: number;
   /** Every choice of the group, first to last. */
   order?: Choice<F>[];
-  /** Rows that start over (`DeviceGroup.start_over`). */
-  start_over?: number[];
 }
 
 /** What a save changes in one list, per device group. */

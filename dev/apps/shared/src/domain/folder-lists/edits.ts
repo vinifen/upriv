@@ -1,5 +1,7 @@
 import type { DeviceSystem } from "../device";
-import { settledOrder, settleGroup } from "./order";
+import { offeredName, typedName, type NameOf } from "./names";
+import { sameOrder, settledOrder, settleGroup } from "./order";
+import type { FolderNameStatus } from "./status";
 import {
   ROW_NAME_MAX_CHARS,
   type Choice,
@@ -98,14 +100,6 @@ export function holdsSomething<F extends string>(
   return group.rows.length > 0 || !sameOrder(group.order, settledOrder([], [], policy));
 }
 
-/** The same choices in the same places. */
-export function sameOrder<F extends string>(
-  a: readonly Choice<F>[],
-  b: readonly Choice<F>[],
-): boolean {
-  return a.length === b.length && a.every((choice, index) => choice === b[index]);
-}
-
 function withGroup<F extends string>(
   groups: DeviceGroups<F>,
   id: DeviceId,
@@ -182,31 +176,71 @@ export function appendRow<F extends string>(
   };
 }
 
-/**
- * Rename a row, or change its path. Never changes the order. Another path is
- * another folder, so a mark to start over goes with the old one.
- */
-export function updateRow<F extends string>(
+/** Change one row of a group, which keeps its place in the order. */
+function editRow<F extends string>(
   groups: DeviceGroups<F>,
   id: DeviceId,
   number: number,
-  patch: { name?: string; path?: string },
+  policy: FolderListPolicy<F>,
+  edit: (row: FolderRow) => FolderRow,
+): DeviceGroups<F> {
+  return editGroup(groups, id, policy, (group) => ({
+    ...group,
+    rows: group.rows.map((row) => (row.number === number ? edit(row) : row)),
+  }));
+}
+
+/**
+ * Name a row, as typed, so a space typed between words stays. `status` is
+ * what its folder says of the name, when this device can ask.
+ */
+export function renameRow<F extends string>(
+  groups: DeviceGroups<F>,
+  saved: DeviceGroups<F>,
+  id: DeviceId,
+  number: number,
+  name: string,
+  policy: FolderListPolicy<F>,
+  status?: FolderNameStatus | null,
+): DeviceGroups<F> {
+  const old = saved[id]?.rows.find((row) => row.number === number);
+  return editRow(groups, id, number, policy, (row) =>
+    typedName(row, old, status, limitRowName(name)),
+  );
+}
+
+/** Point a row at another folder. */
+export function setRowPath<F extends string>(
+  groups: DeviceGroups<F>,
+  id: DeviceId,
+  number: number,
+  path: string,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  const edited = patch.path === undefined ? groups : startOver(groups, id, number, false, policy);
-  return editGroup(edited, id, policy, (group) => ({
-    ...group,
-    rows: group.rows.map((row) =>
-      row.number === number
-        ? {
-            ...row,
-            // Kept as typed, so a space typed between words stays.
-            ...(patch.name !== undefined ? { name: limitRowName(patch.name) } : {}),
-            ...(patch.path !== undefined ? { path: patch.path } : {}),
-          }
-        : row,
-    ),
-  }));
+  return editRow(groups, id, number, policy, (row) => ({ ...row, path }));
+}
+
+/**
+ * Give each folder just added to this device's group the name it has, or the
+ * one suggested, once its check answered. What the person typed stays.
+ * Answers `groups` itself when nothing changes.
+ */
+export function nameNewRows<F extends string>(
+  groups: DeviceGroups<F>,
+  saved: DeviceGroups<F>,
+  hereId: DeviceId,
+  nameOf: NameOf,
+  policy: FolderListPolicy<F>,
+): DeviceGroups<F> {
+  const loaded = saved[hereId]?.rows ?? [];
+  let next = groups;
+  for (const row of groups[hereId]?.rows ?? []) {
+    if (row.renamed || loaded.some((old) => old.number === row.number)) continue;
+    const name = offeredName(nameOf(row.path));
+    if (name === null || name === row.name) continue;
+    next = editRow(next, hereId, row.number, policy, (current) => ({ ...current, name }));
+  }
+  return next;
 }
 
 /** Move a choice of a device by a signed offset, preserving the order of its neighbors. */
@@ -228,16 +262,16 @@ export function moveChoice<F extends string>(
   return withGroup(groups, device.id, { ...group, order }, policy);
 }
 
-/** Use always: put a choice first, also an optional one the list does not hold yet. */
+/** Use always: put a choice of a device first, also an optional one its list does not hold yet. */
 export function putFirst<F extends string>(
   groups: DeviceGroups<F>,
-  here: HereDevice,
+  device: HereDevice,
   choice: Choice<F>,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  const group = groupHere(groups, here, policy);
+  const group = groupHere(groups, device, policy);
   const order = [choice, ...group.order.filter((other) => other !== choice)];
-  return withGroup(groups, here.id, { ...group, order }, policy);
+  return withGroup(groups, device.id, { ...group, order }, policy);
 }
 
 /** The list's optional fixed choice while `order` leaves it out; `null` otherwise. */
@@ -272,24 +306,6 @@ export function removeOptional<F extends string>(
   }));
 }
 
-/**
- * Mark a row to start over once saved: the person says the folder Upriv made
- * there is gone for good. `false` takes the mark back.
- */
-export function startOver<F extends string>(
-  groups: DeviceGroups<F>,
-  id: DeviceId,
-  number: number,
-  marked: boolean,
-  policy: FolderListPolicy<F>,
-): DeviceGroups<F> {
-  return editGroup(groups, id, policy, ({ start_over = [], ...group }) => {
-    const others = start_over.filter((other) => other !== number);
-    const next = marked ? [...others, number] : others;
-    return next.length > 0 ? { ...group, start_over: next } : group;
-  });
-}
-
 /** Take a row off the list; its folder stays. */
 export function removeRow<F extends string>(
   groups: DeviceGroups<F>,
@@ -297,8 +313,7 @@ export function removeRow<F extends string>(
   number: number,
   policy: FolderListPolicy<F>,
 ): DeviceGroups<F> {
-  const without = startOver(groups, id, number, false, policy);
-  return editGroup(without, id, policy, (group) => ({
+  return editGroup(groups, id, policy, (group) => ({
     ...group,
     rows: group.rows.filter((row) => row.number !== number),
   }));
@@ -311,6 +326,8 @@ export interface DisplayChoice<F extends string> {
   row: FolderRow | null;
   /** A saved row the draft removed: it goes with Save, and Undo brings it back. */
   removed: boolean;
+  /** Its place in the order, from 1; a removed row's is the one it is saved with. */
+  place: number;
 }
 
 /**
@@ -334,20 +351,23 @@ export function displayChoices<F extends string>(
   saved: DeviceGroup<F> | undefined,
   draft: Pick<DeviceGroup<F>, "order" | "rows">,
 ): DisplayChoice<F>[] {
-  const shown: DisplayChoice<F>[] = draft.order.map((choice) => ({
+  const shown: DisplayChoice<F>[] = draft.order.map((choice, index) => ({
     choice,
     row: draft.rows.find((row) => row.number === choice) ?? null,
     removed: false,
+    place: index + 1,
   }));
+  const savedOrder = saved?.order ?? [];
   // Last to first, so removed rows next to each other keep their order.
   for (const row of [...(saved?.rows ?? [])].reverse()) {
     if (draft.rows.some((other) => other.number === row.number)) continue;
     const at = savedPlace<F>(
       row.number,
-      saved?.order ?? [],
+      savedOrder,
       shown.map(({ choice }) => choice),
     );
-    shown.splice(at, 0, { choice: row.number, row, removed: true });
+    const place = savedOrder.indexOf(row.number) + 1;
+    shown.splice(at, 0, { choice: row.number, row, removed: true, place });
   }
   return shown;
 }

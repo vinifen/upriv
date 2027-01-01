@@ -41,6 +41,20 @@ export interface BackupService {
    * stop (`job_stopped`) leaves the ones before it moved.
    */
   move(id: string, keys: readonly string[], destDir: string, job: string): Promise<void>;
+  /**
+   * After the vault `previousId` became `vaultId`: its folders of backups
+   * outside the data folder take the new name, as the job `job`
+   * (`backup_follow_rename`). `takeOthers` takes the backups of it that are
+   * not on record here too. Answers the folders that still wait, which follow
+   * at the vault's next backup; a stop puts back what moved of one and
+   * answers them too.
+   */
+  followRename(
+    vaultId: string,
+    previousId: string,
+    takeOthers: boolean,
+    job: string,
+  ): Promise<string[]>;
   /** Pin a rotating backup: it moves into Saves (`backup_save`). */
   save(vaultId: string, key: string): Promise<void>;
   /** Name a backup, which pins it, or take its name away (`""`). Returns it as it is now. */

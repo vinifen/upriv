@@ -10,6 +10,7 @@ import type {
   FolderState,
   FolderSwitch,
   SkippedChoice,
+  UnchangedName,
 } from "../folder-lists";
 
 /** How resolve found the data folder this launch (wire `source`). */
@@ -43,6 +44,8 @@ export type DataFolderResolveResult =
       status: "found";
       rootPath: string;
       source: DataFolderResolveSource;
+      /** The choice of the list it is. `null` when the environment sets the data folder. */
+      choice: ChoiceName | null;
       switch: DataFolderSwitch | null;
       /** One above it in the list did not answer: `data_folder_returned` says when it does. */
       awaiting: boolean;
@@ -94,6 +97,8 @@ export interface DataFolderApplied {
   firstAway: SkippedChoice | null;
   /** The vaults that ended with the lost data folder it replaced. */
   ended: string[];
+  /** The folders that kept their name. The rest of the change went through. */
+  unchangedNames: UnchangedName[];
 }
 
 /** `data_folder_returned`: a look at those above the one in use that did not answer. */
@@ -102,6 +107,14 @@ export interface DataFolderReturned {
   choice: ChoiceName | null;
   /** Another one is still away: worth asking again. */
   waiting: boolean;
+}
+
+/** What `data_folder_give_up` left. */
+export interface DataFolderGivenUp {
+  /** The choice that was opening; `null` for the data folder the environment sets. */
+  choice: ChoiceName | null;
+  /** The vaults that ended with it. */
+  ended: string[];
 }
 
 /** What `data_folder_search` found. */

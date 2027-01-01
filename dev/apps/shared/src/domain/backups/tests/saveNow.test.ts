@@ -44,9 +44,9 @@ const t = (key: string, params?: I18nParams) =>
   params ? `${key} ${Object.values(params).join(" ")}` : key;
 
 const SWITCHED: FolderSwitch = {
-  list: "backup",
+  list: "backup_folder",
   vault: "notes",
-  to: { kind: "row", number: 1, name: "USB" },
+  to: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
   skipped: null,
 };
 

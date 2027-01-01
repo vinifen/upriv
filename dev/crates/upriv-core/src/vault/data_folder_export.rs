@@ -31,17 +31,19 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 use crate::device::DeviceSystem;
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup_dirs::zips_dirs;
-use crate::folder_list::{IdFile, SHARED_BACKUPS_CONTAINER};
+use crate::folder_list::{BACKUPS_FOLDER_NAME, FOLDER_FILE_NAME};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata};
 use crate::lockfile::VaultLock;
 use crate::logging::{log_event, LogLevel};
+use crate::paths::listing::folders_in;
 use crate::paths::{
+    is_refused_in_a_name, is_windows_reserved_device_name, text_for_file_name, vault_id_is_valid,
     DataFolder, DATA_FOLDER_README, ERASING_DIR_NAME, README_NAME, UPRIV_DIR_NAME, UPRIV_FOLDER,
 };
 use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
-    any_backup_read_under, any_preparing_under, any_session_under, is_vault_closing_at,
+    any_backups_in_use_under, any_preparing_under, any_session_under, is_vault_closing_at,
     is_vault_open_at, vault_activity_blocks_root_switch, with_vault_dir_lock,
     with_vault_registry_lock, DataFolderJob, DataFolderJobGuard, Job, JobKind, PreparingGuard,
 };
@@ -114,14 +116,13 @@ pub fn export_data_folder(
 pub fn data_folder_backup_preview(row: Option<u32>) -> Result<Vec<super::BackupPreview>> {
     let target = data_folder_target(row, || UprivError::DataFolderExportBusy)?;
     let root = DataFolder::new(&target.folder);
-    let mut dirs = vault_dirs(&root.vaults_dir())?;
-    dirs.sort();
+    let dirs = folders_in(&root.vaults_dir())?;
     let mut result = Vec::new();
     for dir in dirs {
         let Some(id) = dir.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if crate::paths::slug_id_is_valid(id) {
+        if vault_id_is_valid(id) {
             result.extend(super::backup_preview(&root, id)?);
         }
     }
@@ -154,6 +155,7 @@ fn export_in(
     include: DataFolderExportInclude,
     job: &Job,
 ) -> Result<DataFolderExport> {
+    let name = &text_for_file_name(name);
     validate_data_folder_zip_name(name)?;
     crate::paths::validate_data_folder(root.root())?;
     check_export_folder(root, dest_dir)?;
@@ -182,10 +184,8 @@ fn validate_data_folder_zip_name(name: &str) -> Result<()> {
         || name.trim() != name
         || name.starts_with('.')
         || name.ends_with('.')
-        || name
-            .chars()
-            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
-        || crate::paths::is_windows_reserved_device_name(name);
+        || name.contains(is_refused_in_a_name)
+        || is_windows_reserved_device_name(name);
     if refused {
         return Err(UprivError::DataFolderExportNameInvalid);
     }
@@ -301,13 +301,13 @@ pub(crate) fn hold_data_folder_for(
         let running = DataFolderJobGuard::enter(root.root(), options.kind)?;
         if any_session_under(&vaults_dir)
             || any_preparing_under(&vaults_dir)
-            || any_backup_read_under(&vaults_dir)
+            || any_backups_in_use_under(&vaults_dir)
         {
             return Err((options.busy_error)());
         }
         let mut vaults = Vec::new();
         let mut locks = Vec::new();
-        for dir in vault_dirs(&vaults_dir)? {
+        for dir in folders_in(&vaults_dir)? {
             match PreparingGuard::enter_exclusive(&dir) {
                 Ok(hold) => vaults.push(hold),
                 Err(UprivError::VaultBusy) => return Err((options.busy_error)()),
@@ -316,7 +316,7 @@ pub(crate) fn hold_data_folder_for(
             // The core of an app that went away may still be closing it. A
             // folder whose name is no vault id has no lock.
             let id = dir.file_name().and_then(|name| name.to_str());
-            let id = id.filter(|id| options.hold_locks && crate::paths::slug_id_is_valid(id));
+            let id = id.filter(|id| options.hold_locks && vault_id_is_valid(id));
             match id.map(|id| hold_vault(root, id)) {
                 Some(Ok(lock)) => locks.extend(lock),
                 Some(Err(_)) => return Err((options.busy_error)()),
@@ -324,7 +324,7 @@ pub(crate) fn hold_data_folder_for(
             }
         }
         // An open that finished between the check and its hold is a session now.
-        if any_session_under(&vaults_dir) || any_backup_read_under(&vaults_dir) {
+        if any_session_under(&vaults_dir) || any_backups_in_use_under(&vaults_dir) {
             return Err((options.busy_error)());
         }
         Ok(HeldDataFolder {
@@ -333,28 +333,6 @@ pub(crate) fn hold_data_folder_for(
             vaults,
         })
     })
-}
-
-pub(crate) fn vault_dirs(vaults_dir: &Path) -> Result<Vec<PathBuf>> {
-    match crate::host_fs::symlink_metadata(vaults_dir) {
-        Ok(meta) if meta.host_is_dir() => {}
-        Ok(_) => return Ok(Vec::new()),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    }
-    let entries = match crate::host_fs::read_dir(vaults_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let mut dirs = Vec::new();
-    for entry in entries {
-        let entry = entry?;
-        if entry.file_type()?.host_is_dir() {
-            dirs.push(entry.path());
-        }
-    }
-    Ok(dirs)
 }
 
 fn write_data_folder_zip(
@@ -375,18 +353,17 @@ fn write_data_folder_zip(
     let mut held = Vec::new();
     let mut backups = Vec::new();
     if include.backups != super::BackupScope::None {
-        let mut dirs = vault_dirs(&root.vaults_dir())?;
-        dirs.sort();
+        let dirs = folders_in(&root.vaults_dir())?;
         for dir in dirs {
             job.ensure_running()?;
             let Some(id) = dir.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if !crate::paths::slug_id_is_valid(id) {
+            if !vault_id_is_valid(id) {
                 continue;
             }
             let base = root.backups_dir(id)?;
-            if backups_folder_meta(&root.backups_container())?.is_some()
+            if backups_folder_meta(&root.backups_folder())?.is_some()
                 && backups_folder_meta(&base)?.is_some()
             {
                 for (dir, _) in zips_dirs(&base) {
@@ -554,7 +531,7 @@ trait Sink {
 /// changes between this read and the walks.
 fn persistence_copies(vaults_dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut copies = BTreeMap::new();
-    for dir in vault_dirs(vaults_dir)? {
+    for dir in folders_in(vaults_dir)? {
         if let Some(bytes) = export_copy(&dir)? {
             copies.insert(persistence_path(&dir), bytes);
         }
@@ -575,10 +552,10 @@ struct DataFolderTree<'a> {
 }
 
 impl DataFolderTree<'_> {
-    /// `leaf` of `dir` stays out of the zip: a file no copy keeps, or the ID
+    /// `leaf` of `dir` stays out of the zip: a file no copy keeps, or the one
     /// that tells this data folder from its copies.
     fn leaves_out_file(&self, dir: &Path, leaf: &str) -> bool {
-        is_transient_file(leaf) || (dir == self.upriv && leaf == IdFile::DataFolder.name())
+        is_transient_file(leaf) || (dir == self.upriv && leaf == FOLDER_FILE_NAME)
     }
 
     /// `dir` goes into the zip with nothing in it.
@@ -604,7 +581,7 @@ impl DataFolderTree<'_> {
         sink.text(&package.member(README_NAME), DATA_FOLDER_README.bytes())?;
         let upriv = format!("{}/", package.member(UPRIV_DIR_NAME));
         self.walk_dir(self.upriv, &upriv, &meta, sink)?;
-        let base = package.member(SHARED_BACKUPS_CONTAINER);
+        let base = package.member(BACKUPS_FOLDER_NAME);
         let mut previous = None;
         for (id, file) in &self.backups {
             if previous != Some(id) {
@@ -1001,6 +978,31 @@ mod tests {
         close_vault(&copy, "notes").unwrap();
     }
 
+    /// The copy is another folder: its `upriv-backups` has no ID until Upriv
+    /// writes a backup there, and then one of its own.
+    #[test]
+    fn the_backups_folder_of_the_unzipped_copy_gets_an_id_of_its_own() {
+        use crate::folder_list::folder_file::folder_id;
+        let _job_slot = crate::test_support::data_folder_job_lock();
+        let (_tmp, root) = notes_root();
+        let save = |root: &DataFolder| crate::vault::save_backup_now(root, "notes", &test_job_id());
+        save(&root).unwrap();
+        let original = folder_id(&root.backups_folder()).unwrap();
+        assert!(original.is_some());
+        let dest = tempfile::tempdir().unwrap();
+        let (to, with) = (dest.path(), include(true));
+        let export = export_data_folder_at(&root, false, to, NAME, with, &test_job_id()).unwrap();
+        let mut archive = ZipArchive::new(File::open(&export.path).unwrap()).unwrap();
+        let unzipped = tempfile::tempdir().unwrap();
+        archive.extract(unzipped.path()).unwrap();
+
+        let copy = DataFolder::discover(unzipped.path().join(NAME).join("Upriv")).unwrap();
+        assert_eq!(folder_id(&copy.backups_folder()).unwrap(), None);
+        save(&copy).unwrap();
+        let own = folder_id(&copy.backups_folder()).unwrap();
+        assert!(own.is_some() && own != original);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_blob_the_disk_does_not_read_stays_a_problem_of_its_vault() {
@@ -1186,7 +1188,8 @@ mod tests {
             (upriv.join("runtime/notes.lock"), "lock"),
             (upriv.join("logs/session.log"), "private"),
             (upriv.join("state.json"), "{\"format_version\":1}"),
-            (upriv.join(IdFile::DataFolder.name()), "its own ID"),
+            (upriv.join(FOLDER_FILE_NAME), "its own ID"),
+            (root.backups_folder().join(FOLDER_FILE_NAME), "its own ID"),
             (upriv.join("app_settings.toml.tmp.41.7"), "half"),
             (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
             (upriv.join("other/kept.txt"), "kept"),
@@ -1238,7 +1241,7 @@ mod tests {
         for name in &names {
             assert!(!name.ends_with(".log"));
             assert!(!name.ends_with(".lock"), "{name}");
-            assert!(!name.ends_with(IdFile::DataFolder.name()), "{name}");
+            assert!(!name.ends_with(FOLDER_FILE_NAME), "{name}");
             assert!(!name.contains(".tmp"), "{name}");
             assert!(!name.ends_with(".partial"), "{name}");
             assert!(!name.ends_with(".deleting"), "{name}");
@@ -1252,7 +1255,7 @@ mod tests {
         use crate::vault::erase::DeleteMode;
         use crate::vault::persistence::{
             save_vault_persistence, BackupFolderRef, DeletingZip, VaultPersistence, WrittenZip,
-            DEFAULT_PATH_REF,
+            DEFAULT_FOLDER_REF,
         };
         let (_tmp, root) = notes_root();
         let dir = root.vault_dir("notes").unwrap();
@@ -1273,11 +1276,11 @@ mod tests {
         };
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backup_folders = vec![
-            folder("f1", "/mnt/b/upriv-notes-backups"),
-            folder("f2", "/mnt/c/upriv-notes-backups"),
+            folder("f1", "/mnt/b/upriv-backups/notes"),
+            folder("f2", "/mnt/c/upriv-backups/notes"),
         ];
         saved.backups_written = vec![
-            written("20260101000000-notes.zip", DEFAULT_PATH_REF),
+            written("20260101000000-notes.zip", DEFAULT_FOLDER_REF),
             written("20260102000000-notes.zip", "f1"),
             written("20260103000000-notes.zip", "f2"),
         ];
@@ -1733,6 +1736,20 @@ mod tests {
         ));
         assert_eq!(entry_count(dest.path()), 0);
         assert!(job_status(&job).is_none());
+    }
+
+    #[test]
+    fn an_emoji_of_the_name_is_an_underscore_in_the_zip() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
+        let (_tmp, root) = notes_root();
+        let dest = tempfile::tempdir().unwrap();
+        let job = test_job_id();
+        let export =
+            export_data_folder_at(&root, false, dest.path(), "❤️ Casa", include(true), &job)
+                .unwrap();
+        assert_eq!(export.path, dest.path().join("_ Casa.zip"));
+        let names = zip_names(&export.path);
+        assert!(names.iter().all(|name| name.starts_with("_ Casa/")));
     }
 
     #[test]

@@ -69,7 +69,6 @@ export function useVaultListState(
   const vaultListAllowDragIntoGroup =
     options?.vaultListAllowDragIntoGroup !== false && !searchLocked;
   const onVaultAssignedToGroup = options?.onVaultAssignedToGroup;
-  const [isReady, setIsReady] = useState(initialVaults.length > 0);
   const [vaults, setVaults] = useState(() => sortVaultsByOrder(initialVaults));
   const [groups, setGroups] = useState<VaultGroup[]>(() =>
     (options?.initialGroups ?? []).map((g) => normalizeVaultGroup({ ...g, vaults: [...g.vaults] })),
@@ -130,9 +129,13 @@ export function useVaultListState(
     [groups, onRootGroupsReordered, onRootVaultsReordered, vaults],
   );
 
-  const resetSessionWrites = useCallback(() => {
+  /** The data folder changed: nothing of the one before stays. */
+  const clearList = useCallback(() => {
     sessionWritesRef.current.clear();
-  }, []);
+    setVaults([]);
+    setGroups([]);
+    endDrag();
+  }, [endDrag]);
 
   const initializeVaults = useCallback(
     (rows: VaultListItem[], fetchStartedAt: number) => {
@@ -141,7 +144,6 @@ export function useVaultListState(
           mergeVaultListSnapshot(current, rows, sessionWritesRef.current, fetchStartedAt),
         ),
       );
-      setIsReady(true);
       endDrag();
     },
     [endDrag],
@@ -428,9 +430,8 @@ export function useVaultListState(
   }, [endDrag]);
 
   return {
-    isReady,
     initializeVaults,
-    resetSessionWrites,
+    clearList,
     initializeGroups,
     vaults,
     groups,

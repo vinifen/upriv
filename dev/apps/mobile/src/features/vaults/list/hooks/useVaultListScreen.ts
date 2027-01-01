@@ -33,6 +33,7 @@ import {
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
   vaultGroupsUnavailable,
+  vaultNamesTaken,
   dataFolderCanDeleteInUse,
   dataFolderCanExport,
   fileNameOfPath,
@@ -45,10 +46,7 @@ import {
   vaultCanExport,
   vaultCanSaveBackupNow,
   RpcError,
-  isRpcError,
   shouldBumpDataFolderEpoch,
-  isDataFolderGoneError,
-  DATA_FOLDER_ERROR_CODES,
   shouldRecordVaultHidden,
   VAULT_ERROR_CODES,
   VAULT_ROW_DENSITY,
@@ -80,6 +78,7 @@ import {
   type ImportBlockedReport,
   type ImportIntoChoice,
   leftOutReport,
+  type VaultList,
   type VaultListItem,
   type VaultRuntimePatch,
   type DeleteMode,
@@ -90,6 +89,7 @@ import {
   vaultEditAllowed,
   vaultRebuiltToast,
   backupExportedToast,
+  backupsFollowLaterText,
   backupSavedToast,
   vaultRowJobWork,
   windowFailure,
@@ -114,6 +114,7 @@ import { mobileErrorI18nKey, mobileErrorText } from "@/lib/errorMessages";
 import {
   useBackupExportJob,
   useBackupMoveJob,
+  useBackupsFollowJob,
   useDataFolderExportJob,
   useFileManagerSelector,
   useImportIntoJob,
@@ -137,6 +138,7 @@ import {
   type StorageChangeOutcome,
   type StorageChangeTarget,
   useOverwrite,
+  useDataFolderListing,
 } from "@upriv/shared/react";
 import { overwriteService } from "@/lib/rpc";
 import { CONTROL_HEIGHT_MD, MAX_WIDTH_VAULT_LIST, spacing } from "@/theme/tokens";
@@ -157,6 +159,7 @@ import { useVaultListState } from "./useVaultListState";
 import { flattenHierarchyRows, packRowsForBlocks } from "../lib/hierarchyRows";
 
 const PAGE_PAD_H = spacing.md;
+const NOTHING_BEYOND_ROWS: Omit<VaultList, "vaults"> = { takenNames: [], lettersLost: false };
 
 /** A finished wizard's create, with what the person answered to its import so far. */
 interface AskedCreate {
@@ -181,7 +184,6 @@ export function useVaultListScreen() {
     showHiddenVaultsSession,
     reportDataFolderIntegrityFailure,
     settingsOnDisk,
-    settingsReady,
     dataFolderEpoch,
   } = useAppSettingsContext();
   useEffect(() => flushListSearch, [flushListSearch]);
@@ -303,13 +305,14 @@ export function useVaultListScreen() {
   const canReorder =
     vaultListShowDrag && canReorderVaultList({ mode: sortMode, direction: sortDirection });
 
-  // The rows' ids, and those a list answer names as taken with no row.
-  const existingVaultIds = useMemo(
-    () => [...vaults.map((vault) => vault.id), ...vaultService.takenIds()],
-    [vaultService, vaults],
+  /** What the last list answer says besides its rows. */
+  const [{ takenNames: otherTakenNames, lettersLost }, setBeyondRows] =
+    useState<Omit<VaultList, "vaults">>(NOTHING_BEYOND_ROWS);
+  const takenNames = useMemo(
+    () => [...vaultNamesTaken(vaults), ...otherTakenNames],
+    [otherTakenNames, vaults],
   );
   const existingOrders = useMemo(() => vaults.map((vault) => vault.order ?? 0), [vaults]);
-  const existingDisplayNames = useMemo(() => vaults.map((vault) => vault.displayName), [vaults]);
 
   const dataFolderExportService = useDataFolderExportService();
   const {
@@ -445,81 +448,90 @@ export function useVaultListScreen() {
   /** Reloads in flight: `refreshing` stays on until the last one settles. */
   const reloadsInFlightRef = useRef(0);
 
+  /**
+   * Read the rows and the groups, and show them while their data folder is
+   * the one in use and they are still `wanted`.
+   */
+  const load = useCallback(
+    async (wanted: () => boolean = () => true): Promise<VaultListItem[]> => {
+      reloadsInFlightRef.current += 1;
+      setRefreshing(true);
+      const fetchStartedAt = Date.now();
+      const epochAtStart = dataFolderEpochRef.current;
+      try {
+        // The groups load on their own: a failure there never stops the vault list.
+        const groupsRead = vaultGroupService.list().then(
+          (listed) => ({ listed }),
+          (error: unknown) => ({ error }),
+        );
+        const { vaults: list, ...beyondRows } = await vaultService.listVaults();
+        const groupsAnswer = await groupsRead;
+        if (dataFolderEpochRef.current !== epochAtStart || !wanted()) return [];
+        for (const row of list) {
+          pendingCreatesRef.current.delete(row.id);
+        }
+        setBeyondRows(beyondRows);
+        setVaults((current) =>
+          mergeVaultListSnapshot(
+            current,
+            mergePendingCreatingVaults(list, [...pendingCreatesRef.current.values()]),
+            sessionWritesRef.current,
+            fetchStartedAt,
+          ),
+        );
+        if ("error" in groupsAnswer) {
+          // Every vault shows without its group, and the list says why: a newer
+          // Upriv's file has its own line; another error toasts.
+          setGroups(mergePendingCreatingGroups([], pendingCreateGroupsRef.current.values()));
+          const why = vaultGroupsUnavailable(groupsAnswer.error);
+          setGroupsUnavailable(why);
+          if (why === "failed") {
+            show(t(mobileErrorI18nKey(groupsAnswer.error, "toast.refresh_failed")));
+          }
+        } else if (settingsGroupOpenRef.current) {
+          show(t("toast.groups_refresh_blocked_settings"));
+        } else {
+          setGroups(
+            mergePendingCreatingGroups(
+              groupsAnswer.listed,
+              pendingCreateGroupsRef.current.values(),
+            ),
+          );
+          setGroupsUnavailable(null);
+        }
+        return list;
+      } finally {
+        reloadsInFlightRef.current -= 1;
+        if (reloadsInFlightRef.current === 0) setRefreshing(false);
+      }
+    },
+    [
+      setGroups,
+      setRefreshing,
+      setVaults,
+      settingsGroupOpenRef,
+      show,
+      t,
+      vaultGroupService,
+      vaultService,
+    ],
+  );
+
   const reload = useCallback(async (): Promise<VaultListItem[]> => {
-    reloadsInFlightRef.current += 1;
-    setRefreshing(true);
-    const fetchStartedAt = Date.now();
     const epochAtStart = dataFolderEpochRef.current;
     try {
-      // The groups load on their own: a failure there never stops the vault list.
-      const groupsRead = vaultGroupService.list().then(
-        (listed) => ({ listed }),
-        (error: unknown) => ({ error }),
-      );
-      const list = await vaultService.listVaults();
-      const groupsAnswer = await groupsRead;
-      if (dataFolderEpochRef.current !== epochAtStart) return [];
-      for (const row of list) {
-        pendingCreatesRef.current.delete(row.id);
-      }
-      setVaults((current) =>
-        mergeVaultListSnapshot(
-          current,
-          mergePendingCreatingVaults(list, [...pendingCreatesRef.current.values()]),
-          sessionWritesRef.current,
-          fetchStartedAt,
-        ),
-      );
-      if ("error" in groupsAnswer) {
-        // Every vault shows without its group, and the list says why: a newer
-        // Upriv's file has its own line; another error toasts.
-        setGroups(mergePendingCreatingGroups([], pendingCreateGroupsRef.current.values()));
-        const why = vaultGroupsUnavailable(groupsAnswer.error);
-        setGroupsUnavailable(why);
-        if (why === "failed") {
-          show(t(mobileErrorI18nKey(groupsAnswer.error, "toast.refresh_failed")));
-        }
-      } else if (settingsGroupOpenRef.current) {
-        show(t("toast.groups_refresh_blocked_settings"));
-      } else {
-        setGroups(
-          mergePendingCreatingGroups(groupsAnswer.listed, pendingCreateGroupsRef.current.values()),
-        );
-        setGroupsUnavailable(null);
-      }
-      return list;
+      return await load();
     } catch (error) {
       if (dataFolderEpochRef.current !== epochAtStart) {
         // The data folder changed under this reload; the new one loads on its own.
-      } else if (
-        !settingsOnDisk &&
-        (isDataFolderGoneError(error) ||
-          (isRpcError(error) && error.code === DATA_FOLDER_ERROR_CODES.UNREACHABLE))
-      ) {
-        // Children stay mounted under Gate. First-run and an already-unplugged
-        // folder are not a new integrity failure (that would loop the epoch).
       } else if (shouldBumpDataFolderEpoch(error)) {
         void reportDataFolderIntegrityFailure(error);
       } else {
         show(t(mobileErrorI18nKey(error, "toast.refresh_failed")));
       }
       return [];
-    } finally {
-      reloadsInFlightRef.current -= 1;
-      if (reloadsInFlightRef.current === 0) setRefreshing(false);
     }
-  }, [
-    reportDataFolderIntegrityFailure,
-    setGroups,
-    setRefreshing,
-    setVaults,
-    settingsGroupOpenRef,
-    settingsOnDisk,
-    show,
-    t,
-    vaultGroupService,
-    vaultService,
-  ]);
+  }, [load, reportDataFolderIntegrityFailure, show, t]);
 
   /** Read the rows again from core: a change, a delete, or a close moved a row's keys, state, or session. */
   const reloadVaults = useCallback(() => void reload(), [reload]);
@@ -593,11 +605,6 @@ export function useVaultListScreen() {
   );
 
   useEffect(() => {
-    if (!settingsReady) return;
-    void reload();
-  }, [reload, settingsReady]);
-
-  useEffect(() => {
     if (prevDataFolderEpochRef.current === dataFolderEpoch) return;
     prevDataFolderEpochRef.current = dataFolderEpoch;
     sessionWritesRef.current.clear();
@@ -606,9 +613,20 @@ export function useVaultListScreen() {
     setVaults([]);
     setGroups([]);
     setGroupsUnavailable(null);
-    if (!settingsReady) return;
-    void reload();
-  }, [reload, setGroups, setVaults, settingsReady, dataFolderEpoch]);
+    setBeyondRows(NOTHING_BEYOND_ROWS);
+  }, [dataFolderEpoch, setGroups, setVaults]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const listing = useDataFolderListing();
+  useEffect(() => {
+    if (!listing) return;
+    let current = true;
+    loadRef.current(() => current).then(listing.done, listing.failed);
+    return () => {
+      current = false;
+    };
+  }, [listing]);
 
   useEffect(() => {
     syncWithVaultList(vaults);
@@ -1006,6 +1024,24 @@ export function useVaultListScreen() {
     onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
     onEnded: backupsChanged,
   });
+  const backupsFollowEnded = (waiting: readonly string[]) => {
+    backupsChanged();
+    const later = backupsFollowLaterText(waiting, t, shownPath);
+    if (later) show(later, 8000);
+  };
+  const backupsFollow = useBackupsFollowJob(
+    backupService,
+    jobs,
+    {
+      onEnded: backupsFollowEnded,
+      onFailed: (error, waiting) => {
+        if (shouldBumpDataFolderEpoch(error)) void reportDataFolderIntegrityFailure(error);
+        else backupsFollowEnded(waiting);
+      },
+      onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
+    },
+    { paused: false, dataFolderEpoch },
+  );
 
   const backupNowJob = backupJob.job;
   const importIntoCloseBackup = importInto.closeBackup;
@@ -1030,7 +1066,7 @@ export function useVaultListScreen() {
     onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
   });
   const pipelineStatus = useMemo(() => {
-    const rowWork = { ...orphanedJobs.rowWork, ...lifecycle.rowWork };
+    const rowWork = new Map([...orphanedJobs.rowWork, ...lifecycle.rowWork]);
     for (const job of [
       exportJob,
       passwordJob,
@@ -1041,40 +1077,54 @@ export function useVaultListScreen() {
       importIntoJob,
     ]) {
       if (!job) continue;
-      rowWork[job.vaultId] = vaultRowJobWork({
-        startedAt: job.startedAt,
-        stoppable: job.progress?.stoppable ?? true,
-        stoppingSince: job.stoppingSince,
-      });
+      rowWork.set(
+        job.vaultId,
+        vaultRowJobWork({
+          startedAt: job.startedAt,
+          stoppable: job.progress?.stoppable ?? true,
+          stoppingSince: job.stoppingSince,
+        }),
+      );
     }
     for (const item of waitingBackups) {
-      rowWork[item.vaultId] = { startedAt: null, timed: true, stop: "cancel", stoppingSince: null };
-    }
-    if (changeBackup) {
-      rowWork[changeBackup.vaultId] = vaultRowJobWork({
-        startedAt: changeBackup.startedAt,
-        stoppable: changeBackup.progress.stoppable,
-        stoppingSince: changeBackup.stoppingSince,
+      rowWork.set(item.vaultId, {
+        startedAt: null,
+        timed: true,
+        stop: "cancel",
+        stoppingSince: null,
       });
     }
+    if (changeBackup) {
+      rowWork.set(
+        changeBackup.vaultId,
+        vaultRowJobWork({
+          startedAt: changeBackup.startedAt,
+          stoppable: changeBackup.progress.stoppable,
+          stoppingSince: changeBackup.stoppingSince,
+        }),
+      );
+    }
     if (importInto.rotatingId) {
-      rowWork[importInto.rotatingId] = {
+      rowWork.set(importInto.rotatingId, {
         startedAt: importIntoJob?.startedAt ?? null,
         timed: true,
         stop: null,
         stoppingSince: null,
-      };
+      });
     }
     if (importIntoCloseBackup) {
-      rowWork[importIntoCloseBackup.vaultId] = vaultRowJobWork({
-        startedAt: importIntoCloseBackup.startedAt,
-        stoppable: importIntoCloseBackup.progress?.stoppable ?? true,
-        stoppingSince: importIntoCloseBackup.stoppingSince,
-      });
+      rowWork.set(
+        importIntoCloseBackup.vaultId,
+        vaultRowJobWork({
+          startedAt: importIntoCloseBackup.startedAt,
+          stoppable: importIntoCloseBackup.progress?.stoppable ?? true,
+          stoppingSince: importIntoCloseBackup.stoppingSince,
+        }),
+      );
     }
     // A waiting delete's row cancels it; the running one has no row Stop:
     // Delete now, in More options, ends it early.
-    Object.assign(rowWork, deletePipeline.rowWork);
+    for (const [vaultId, work] of deletePipeline.rowWork) rowWork.set(vaultId, work);
     return {
       openingVaultIds: [...lifecycle.openingVaultIds],
       closingVaultIds: [...lifecycle.closingVaultIds],
@@ -1093,9 +1143,11 @@ export function useVaultListScreen() {
         ...(changeBackupVaultId !== null ? [changeBackupVaultId] : []),
         ...(importIntoCloseBackup ? [importIntoCloseBackup.vaultId] : []),
       ],
-      backupCopyVaultIds: [backupExport.job, backupMove.job].flatMap((job) =>
-        job ? [job.vaultId] : [],
-      ),
+      backupCopyVaultIds: [
+        ...[backupExport.job, backupMove.job].flatMap((job) => (job ? [job.vaultId] : [])),
+        ...backupsFollow.work.keys(),
+      ],
+      backupsFollowing: backupsFollow.work,
       recoveringVaultIds: [lifecycle.plainLeftoverRemoveJob, rebuildJob].flatMap((job) =>
         job ? [job.vaultId] : [],
       ),
@@ -1142,6 +1194,7 @@ export function useVaultListScreen() {
     askedImports,
     backupExport.job,
     backupMove.job,
+    backupsFollow.work,
     backupNowJob,
     waitingBackups,
     changeBackup,
@@ -1168,7 +1221,7 @@ export function useVaultListScreen() {
     (vaultId: string) => {
       const queuedBackup = waitingBackups.find((item) => item.vaultId === vaultId);
       if (queuedBackup) return backupJob.cancel(queuedBackup.id);
-      const deleteWork = deletePipeline.rowWork[vaultId];
+      const deleteWork = deletePipeline.rowWork.get(vaultId);
       if (deleteWork) {
         // A running delete has no row Stop. A row whose deletes all wait
         // cancels every one of them: nothing was touched for them.
@@ -1242,10 +1295,11 @@ export function useVaultListScreen() {
   // Jobs, closes, and imports keep the phone awake until the last one ends.
   useKeepAwakeWhile(
     overwrite.job !== null ||
-      Object.keys(pipelineStatus.rowWork).length > 0 ||
+      pipelineStatus.rowWork.size > 0 ||
       pipelineStatus.closingVaultIds.length > 0 ||
       backupExport.job !== null ||
       backupMove.job !== null ||
+      backupsFollow.work.size > 0 ||
       dataFolderExportJob !== null ||
       importingFiles,
     "upriv-vault-work",
@@ -2114,9 +2168,9 @@ export function useVaultListScreen() {
     showGroupSettings,
     vaultListAllowDragIntoGroup,
     canReorder,
-    existingVaultIds,
+    takenNames,
+    lettersLost,
     existingOrders,
-    existingDisplayNames,
     vaultInfoVault,
     settingsVault,
     backupsVault,
@@ -2133,6 +2187,8 @@ export function useVaultListScreen() {
     backupMoveJob: backupMove.job,
     handleBackupMove,
     handleBackupMoveStop: backupMove.stop,
+    followBackups: backupsFollow.follow,
+    stopBackupsFollow: backupsFollow.stop,
     dataFolderExportControls,
     displayRowsRef,
     searchNoMatches,

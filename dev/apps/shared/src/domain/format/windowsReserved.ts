@@ -1,14 +1,11 @@
-/**
- * True when `name` resolves to a Windows reserved device name
- * (`con`, `prn`, `aux`, `nul`, `com1..9`, `lpt1..9`), case-insensitive.
- * Extensions are ignored (`nul.txt` is reserved).
- */
+/** The names Windows keeps for devices on every volume, as core `DEVICE_STEMS`. */
+const DEVICE_STEMS: ReadonlySet<string> = new Set([
+  ...["CON", "PRN", "AUX", "NUL"],
+  ...["COM", "LPT"].flatMap((port) => [..."123456789¹²³"].map((number) => port + number)),
+]);
+
+/** Whether Windows reads `name` as a device, whatever follows its first dot (`nul.txt`). */
 export function isWindowsReservedName(name: string): boolean {
-  const trimmed = name.trim();
-  if (!trimmed) return false;
-  const leaf = trimmed.split(/[\\/]/).pop() ?? trimmed;
-  const withoutTrailing = leaf.replace(/[ .]+$/, "");
-  if (!withoutTrailing) return false;
-  const stem = withoutTrailing.split(".")[0]?.toUpperCase() ?? "";
-  return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem);
+  const [stem = ""] = name.split(".");
+  return DEVICE_STEMS.has(stem.replace(/ +$/, "").toUpperCase());
 }

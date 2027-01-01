@@ -16,7 +16,7 @@ See `dev/docs/ARCHITECTURE.md` and `dev/docs/sdd.md` §4.
 | `settings/` | App `.upriv/app_settings.toml`, per-vault `vaults/<id>/vault_settings.toml`, vault groups, edit policy, list saves |
 | `device` | This device's ID and system; it reads no name of the computer or phone |
 | `paths/stored` | Account-relative paths and owner-side expansion |
-| `folder_list/` | Per-device folder lists: model and order, path rules, the walk to the first folder that works, folder IDs and the look on other drives, the data folder list file, unlocked folder and backup layouts |
+| `folder_list/` | Per-device folder lists: model and order, path rules, the walk to the first folder that works, the file with a folder's ID and name, the look on other drives, the data folder list file, unlocked folder and backup layouts |
 | `volumes` | The other drives mounted now, and which of them can hold a caller up |
 | `folder_probe` | Time-limited folder checks, one thread per stuck folder |
 | `held_folder` | A folder held open, told apart from any other that takes its path |
@@ -64,8 +64,8 @@ Order (see `paths/resolve.rs`):
 
 | Distribution | Behavior |
 |--------------|----------|
-| `installed` | Exact Default path only |
-| `portable` / `dev` with `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` | Exact Default path only |
+| `installed` | Exact Default folder only |
+| `portable` / `dev` with `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` | Exact Default folder only |
 | Env unset (daemon only) | `discover_data_folder_upward` (walk parents upward) |
 
 ### `.upriv-data-folders.toml` (app home)

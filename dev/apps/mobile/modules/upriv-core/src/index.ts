@@ -68,10 +68,15 @@ export type UprivCoreNativeModule = {
   safHasDocuments(): boolean;
   /**
    * Mount Rust `/upriv-saf-root` on this persisted tree: the data folder the
-   * list selects (a row, or Default's Documents grant). Throws
-   * `saf_unreachable` when the tree's volume is gone while the grant is held.
+   * list selects (a row, or Default's Documents grant). Binds only: no I/O.
    */
   mountSafRoot(treeUri: string): void;
+  /**
+   * Whether the tree mounted there answers and can hold vaults. Rejects with
+   * `saf_unauthorized`, `saf_unreachable` (its volume is gone while the grant
+   * is held), or `saf_not_ready`. A drive that hangs leaves it pending.
+   */
+  checkSafRoot(treeUri: string): Promise<void>;
   /** Drop that mount. */
   unmountSafRoot(): void;
   /**

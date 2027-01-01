@@ -10,7 +10,11 @@ function toast(answer: Record<string, unknown>, inCloseAll = false) {
   return closeToast("Notes", parseCloseVaultOutcome(answer), t, { inCloseAll });
 }
 
-const SWITCHED = { list: "backup", vault: "notes", to: { kind: "row", number: 1, name: "USB" } };
+const SWITCHED = {
+  list: "backup_folder",
+  vault: "notes",
+  to: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+};
 
 describe("closeToast", () => {
   it("says nothing after an ordinary close", () => {
@@ -39,7 +43,7 @@ describe("closeToast", () => {
       "toast.backup_on_lock_failed.permission",
       "toast.lock_backup_stopped",
       "toast.backup_on_lock.kept_lost_data",
-      "folder_list.switch.backup_back",
+      "folder_list.switch.backup_folder_back",
       "toast.backup_on_lock.first",
     ]);
   });

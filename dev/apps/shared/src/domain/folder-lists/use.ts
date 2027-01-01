@@ -36,7 +36,7 @@ export function folderWorks(
 
 /**
  * The choice an unlocked folder or backup list leads to. `works` answers for
- * a row's path, and `app` is what the app's list leads to, behind As System
+ * a row's path, and `app` is what the app's list leads to, behind As App
  * settings. The folders of the other fixed choices sit with the data folder
  * in use, so they answer.
  */
