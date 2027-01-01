@@ -5,10 +5,11 @@
 //! once, so nothing uses it again, and a thread of its own lets it go: the
 //! call that found it lost may be the plain-text sync's or the mount's, and
 //! neither can wait for itself to end. Nothing is written. The vault counts as
-//! busy until that thread is done, and stays in the list of ended vaults until
-//! the screen asks for it ([`take_ended_vaults`]) or the vault opens again.
+//! busy until that thread is done, or until the person gives its data folder
+//! up ([`leave_behind`]), and stays in the list of ended vaults until the
+//! screen asks for it ([`take_ended_vaults`]) or the vault opens again.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError, Weak};
@@ -43,8 +44,11 @@ pub struct EndedVault {
 
 static ENDED: Mutex<Vec<EndedVault>> = Mutex::new(Vec::new());
 
-/// The vault folders whose ended session a thread still lets go of.
-static LETTING_GO: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+/// The vault folders whose ended session a thread still lets go of, each with
+/// what keeps the vault busy meanwhile: `None` once nobody waits for it
+/// ([`leave_behind`]).
+static LETTING_GO: LazyLock<Mutex<HashMap<PathBuf, Option<PreparingGuard>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// One thread of [`LETTING_GO`], from before it starts.
 struct LettingGo {
@@ -53,7 +57,8 @@ struct LettingGo {
 
 impl LettingGo {
     fn enter(vault_dir: &Path) -> Self {
-        lock_table(&LETTING_GO).insert(vault_dir.to_path_buf());
+        let busy = PreparingGuard::enter(vault_dir);
+        lock_table(&LETTING_GO).insert(vault_dir.to_path_buf(), Some(busy));
         Self {
             vault_dir: vault_dir.to_path_buf(),
         }
@@ -62,13 +67,31 @@ impl LettingGo {
 
 impl Drop for LettingGo {
     fn drop(&mut self) {
+        let busy = lock_table(&LETTING_GO)
+            .get_mut(&self.vault_dir)
+            .and_then(Option::take);
+        // Whoever waits for this thread finds the vault free.
+        drop(busy);
         lock_table(&LETTING_GO).remove(&self.vault_dir);
     }
 }
 
+/// The person gave up the data folder of `vaults_dir`, whose drive may hang
+/// with the lock file of each vault on it: the threads that let go of its
+/// vaults go on by themselves. Only an unlock of one of those vaults still
+/// waits for its own.
+pub(crate) fn leave_behind(vaults_dir: &Path) {
+    let busy: Vec<PreparingGuard> = lock_table(&LETTING_GO)
+        .iter_mut()
+        .filter(|(dir, _)| dir.starts_with(vaults_dir))
+        .filter_map(|(_, busy)| busy.take())
+        .collect();
+    drop(busy);
+}
+
 /// Core ended this vault's session, and its lock goes in a moment.
 pub(crate) fn is_letting_go(vault_dir: &Path) -> bool {
-    lock_table(&LETTING_GO).contains(vault_dir)
+    lock_table(&LETTING_GO).contains_key(vault_dir)
 }
 
 /// Core ended this vault's session, and no screen asked for it yet.
@@ -102,7 +125,7 @@ fn log_lost(id: &str) {
 /// End the session open at `vault_dir`, if one is. `anchor` names the one
 /// meant when a vault opened again meanwhile must stay open.
 pub(super) fn end_session(vault_dir: &Path, anchor: Option<&Arc<StoreAnchor>>) {
-    let (entry, letting_go, busy) = {
+    let (entry, letting_go) = {
         let mut sessions = lock_sessions();
         let is_the_one =
             |open: &SessionEntry| anchor.is_none_or(|anchor| Arc::ptr_eq(anchor, &open.anchor));
@@ -114,11 +137,7 @@ pub(super) fn end_session(vault_dir: &Path, anchor: Option<&Arc<StoreAnchor>>) {
         };
         // Before anyone finds the vault with no session.
         note(vault_dir, &entry.vault_id, &entry.display_name);
-        (
-            entry,
-            LettingGo::enter(vault_dir),
-            PreparingGuard::enter(vault_dir),
-        )
+        (entry, LettingGo::enter(vault_dir))
     };
     log_lost(&entry.vault_id);
     // With no thread to be had the session goes here, once the work that
@@ -127,8 +146,6 @@ pub(super) fn end_session(vault_dir: &Path, anchor: Option<&Arc<StoreAnchor>>) {
         .name("upriv-end-session".into())
         .spawn(move || {
             let_go(&letting_go.vault_dir, entry);
-            // Whoever waits for this thread finds the vault free.
-            drop(busy);
             drop(letting_go);
         });
 }
@@ -185,21 +202,37 @@ fn let_go(vault_dir: &Path, entry: SessionEntry) {
     }
 }
 
-/// Wait until no thread still lets go of an ended session of a vault under
-/// `folder`, a vault's own or the folder of them all. Fails with
-/// [`UprivError::VaultBusy`] when the work that holds one does not end.
-pub(crate) fn wait_let_go(folder: &Path) -> Result<()> {
+/// Wait until no thread still lets go of the last session of the vault at
+/// `vault_dir`. Fails with [`UprivError::VaultBusy`] when the work that holds
+/// it does not end.
+pub(crate) fn wait_let_go(vault_dir: &Path) -> Result<()> {
+    if wait_while(|letting_go| letting_go.contains_key(vault_dir)) {
+        Ok(())
+    } else {
+        Err(UprivError::VaultBusy)
+    }
+}
+
+/// Wait until the ended sessions under `vaults_dir` keep no vault busy, for as
+/// long as [`wait_let_go`] does.
+pub(crate) fn wait_all_let_go(vaults_dir: &Path) {
+    wait_while(|letting_go| {
+        letting_go
+            .iter()
+            .any(|(dir, busy)| busy.is_some() && dir.starts_with(vaults_dir))
+    });
+}
+
+/// Wait while `held` says so. False once [`LET_GO_LIMIT`] passed.
+fn wait_while(held: impl Fn(&HashMap<PathBuf, Option<PreparingGuard>>) -> bool) -> bool {
     let deadline = Instant::now() + LET_GO_LIMIT;
-    while lock_table(&LETTING_GO)
-        .iter()
-        .any(|dir| dir.starts_with(folder))
-    {
+    while held(&lock_table(&LETTING_GO)) {
         if Instant::now() >= deadline {
-            return Err(UprivError::VaultBusy);
+            return false;
         }
         std::thread::sleep(LET_GO_POLL);
     }
-    Ok(())
+    true
 }
 
 /// End every session open under `vaults_dir`. Answers the names of the vaults

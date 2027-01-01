@@ -17,7 +17,9 @@ use crate::folder_list::ChoiceName;
 use crate::logging::give_up_logging;
 use crate::paths::opened::give_up_opening;
 use crate::paths::DataFolder;
-use crate::session::{busy_vault_dirs, end_sessions_under, lock_table, wait_let_go};
+use crate::session::{
+    busy_vault_dirs, end_sessions_under, leave_behind, lock_table, wait_all_let_go,
+};
 
 /// The data folder in use, as its sessions name it.
 struct InUse {
@@ -122,8 +124,8 @@ pub struct DataFolderGivenUp {
 /// The person gives up a data folder whose opening does not end. Nobody waits
 /// for the calls that were running any longer, and this run has no data folder
 /// until another opening finds one. Vaults still open there (it was lost while
-/// Upriv ran) end as in [`leave_lost_data_folder`]. Works in memory alone, so
-/// it answers whatever the drive does.
+/// Upriv ran) end as in [`leave_lost_data_folder`], and no switch waits for
+/// them. Works in memory alone, so it answers whatever the drive does.
 pub fn give_up_data_folder() -> DataFolderGivenUp {
     let (place, logger) = give_up_calls(|| {
         mark_lost();
@@ -133,7 +135,10 @@ pub fn give_up_data_folder() -> DataFolderGivenUp {
     let _ = std::thread::Builder::new()
         .name("upriv-end-log".into())
         .spawn(move || drop(logger));
-    let ended = end_lost().map_or_else(Vec::new, |(_, ended)| ended);
+    let ended = end_lost().map_or_else(Vec::new, |(vaults, ended)| {
+        leave_behind(&vaults);
+        ended
+    });
     DataFolderGivenUp {
         choice: place.map(|place| place.choice_name()),
         ended,
@@ -160,7 +165,7 @@ pub fn end_lost_sessions() -> Vec<String> {
         return Vec::new();
     };
     // One still held keeps its vault busy, which a switch away waits for.
-    let _ = wait_let_go(&vaults);
+    wait_all_let_go(&vaults);
     ended
 }
 
@@ -338,6 +343,43 @@ mod tests {
         assert!(crate::paths::chosen_data_folder().unwrap().is_none());
 
         set_found();
+        forget_data_folder_in_use();
+    }
+
+    /// A drive that hangs also holds the thread that lets go of a vault
+    /// open there, whose lock file is on it. Another data folder opens all
+    /// the same.
+    #[test]
+    fn a_vault_a_hung_drive_holds_keeps_no_switch_once_given_up() {
+        let _calls = crate::calls::one_test_at_a_time();
+        let _turn = one_data_folder_at_a_time();
+        let (_folder, root, vault_dir) = open_in_own_data_folder("held-notes", "Held notes");
+        data_folder_entered(&root);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (at, arrived) = std::sync::mpsc::channel();
+        let held = vault_dir.clone();
+        let holder = std::thread::spawn(move || {
+            crate::session::with_open_session(&held, |_| {
+                at.send(()).unwrap();
+                let _ = wait.recv();
+                Ok(())
+            })
+        });
+        arrived.recv().unwrap();
+
+        let given = give_up_data_folder();
+        assert_eq!(given.ended, vec!["Held notes".to_string()]);
+        let asked = std::time::Instant::now();
+        assert_eq!(end_lost_sessions(), vec!["Held notes".to_string()]);
+        assert!(asked.elapsed() < std::time::Duration::from_secs(5));
+        assert!(!lost_work_runs());
+        // Only an unlock of that same vault still waits for the thread.
+        assert!(crate::session::is_letting_go(&vault_dir));
+
+        go.send(()).unwrap();
+        holder.join().unwrap().unwrap();
+        crate::session::wait_let_go(&vault_dir).unwrap();
+        crate::paths::opened::set_found();
         forget_data_folder_in_use();
     }
 

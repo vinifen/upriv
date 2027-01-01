@@ -19,7 +19,8 @@ mod jobs;
 
 use ended::{end_session, is_ended};
 pub(crate) use ended::{
-    end_sessions_under, end_taken_session, is_letting_go, vault_gone, wait_let_go,
+    end_sessions_under, end_taken_session, is_letting_go, leave_behind, vault_gone,
+    wait_all_let_go, wait_let_go,
 };
 pub use ended::{take_ended_vaults, EndedVault};
 pub(crate) use jobs::{
