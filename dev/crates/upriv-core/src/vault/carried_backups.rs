@@ -667,6 +667,25 @@ mod tests {
         assert!(!root.backups_dir("bare").unwrap().host_exists());
     }
 
+    /// The export leaves the folder's file out, and the new vault's default
+    /// folder gets one of its own.
+    #[test]
+    fn the_backups_an_import_brings_make_a_folder_with_an_id_of_its_own() {
+        use crate::folder_list::{folder_file::folder_id, FOLDER_FILE_NAME};
+        let (_tmp, root) = data_folder_with(&[]);
+        let out = tempfile::tempdir().unwrap();
+        let zip = exported_with_backups(&root, out.path());
+        let names = entry_names(&zip);
+        assert!(!names.iter().any(|name| name.ends_with(FOLDER_FILE_NAME)));
+
+        let (_other_tmp, other) = data_folder_with(&[]);
+        import(&other, "copy", &zip, true);
+        assert_eq!(list_backups(&other, "copy").unwrap().len(), 2);
+        let [first, second] =
+            [&root, &other].map(|root| folder_id(&root.backups_folder()).unwrap().unwrap());
+        assert_ne!(first, second);
+    }
+
     #[cfg(unix)]
     #[test]
     fn import_never_writes_through_a_staging_link() {

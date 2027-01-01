@@ -36,10 +36,11 @@
 //! 7. Once `left` is empty, `deleting.json` and `.upriv` are removed (through
 //!    a `.upriv` link its contents go and the link goes, leaving the target
 //!    folder empty). Then, each only when it is Upriv's and empty: the
-//!    folder's `README.md`, `upriv-unlocked` (holding only its ID file; the
-//!    ones in this device's rows go too), each vault's folder of
-//!    `upriv-backups/` with its `rotating/` and `saves/`, `upriv-backups/`,
-//!    and the folder itself when it is named Upriv. The target row leaves
+//!    folder's `README.md`, `upriv-unlocked` (holding only its folder file;
+//!    the ones in this device's rows go too), each vault's folder of
+//!    `upriv-backups/` with its `rotating/` and `saves/`, `upriv-backups/`
+//!    (holding only its folder file), and the folder itself when it is named
+//!    Upriv. The target row leaves
 //!    `.upriv-data-folders.toml`, and an in-use folder leaves via
 //!    `leave_lost_data_folder`.
 
@@ -778,7 +779,7 @@ fn remove_upriv_folder_leftovers(folder: &Path) {
         return;
     }
     remove_empty_backup_folders(&upriv_folder);
-    let _ = crate::host_fs::remove_dir(&upriv_folder);
+    remove_if_only_file(&upriv_folder, NewerFile::Remove);
     let upriv_named = crate::paths::folder_name(folder).is_some_and(crate::paths::is_upriv_name);
     if upriv_named && !crate::host_fs::is_bridge_path(folder) {
         leave_if_failed("folder", crate::host_fs::remove_dir(folder));
@@ -1204,8 +1205,8 @@ mod tests {
     }
 
     /// Once `.upriv` is gone, so are its README, the vaults' backups folders
-    /// beside it, and the Upriv folder that held them; a file not Upriv's
-    /// keeps the folder.
+    /// beside it, each folder's own file, and the Upriv folder that held them;
+    /// a file not Upriv's keeps the folder.
     #[test]
     fn an_upriv_folder_goes_with_its_data_folder_unless_it_holds_something_else() {
         for foreign in [false, true] {
@@ -1217,6 +1218,10 @@ mod tests {
             DATA_FOLDER_README.write_in(&folder);
             make_vault(&target, "notes", "Notes", false);
             crate::vault::save_backup_now(&target, "notes", &test_job_id()).unwrap();
+            for made in [target.upriv_dir(), target.backups_folder()] {
+                let file = made.join(crate::folder_list::FOLDER_FILE_NAME);
+                std::fs::write(file, b"format_version = 1").unwrap();
+            }
             let stray = target.backups_dir("gone").unwrap();
             for (dir, _) in crate::folder_list::backup_dirs::zips_dirs(&stray) {
                 std::fs::create_dir_all(dir).unwrap();

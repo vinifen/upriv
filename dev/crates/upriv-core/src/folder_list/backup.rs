@@ -5,7 +5,7 @@
 //! Each choice keeps them in `upriv-backups/{vault id}/`: beside the data
 //! folder's `.upriv` for the default folder, inside the row for a row, whichever
 //! list holds it. That folder holds `rotating/` and `saves/`, where the zips
-//! are ([`super::backup_dirs`]). The `upriv-backups` of a row holds its
+//! are ([`super::backup_dirs`]). Each `upriv-backups` holds its
 //! `.upriv-folder.toml` ([`super::folder_file`]).
 
 use std::path::{Path, PathBuf};
@@ -71,8 +71,8 @@ pub enum BackupPlace {
 }
 
 impl BackupPlace {
-    /// The `upriv-backups` of a row, which holds its folder file. A row that
-    /// already is one is used as it is. `None` for the default folder.
+    /// The `upriv-backups` of a row. A row that already is one is used as it
+    /// is. `None` for the default folder, whose place the data folder gives.
     pub fn upriv_folder(&self) -> Option<PathBuf> {
         let row = self.row()?;
         Some(super::upriv_folder_in(&row.path, BACKUPS_FOLDER_NAME))

@@ -488,15 +488,15 @@ impl BackupPlace {
             if !state.is_ok() {
                 continue;
             }
+            let folder_id = ready_upriv_folder(&target, &chain).map(|file| file.id);
             if target.is_default() {
                 return Ok(Self {
-                    backups: root.backups_dir(id)?,
+                    backups: target.dir,
                     staging: staging_dir(root, id)?,
                     external: false,
                     folder_id: None,
                 });
             }
-            let folder_id = ready_upriv_folder(&target, &chain).map(|file| file.id);
             let backups = target.dir;
             check_backup_dirs(&backups)?;
             crate::host_fs::create_dir_all_private(&backups)?;

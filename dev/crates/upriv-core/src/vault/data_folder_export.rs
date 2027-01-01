@@ -978,6 +978,31 @@ mod tests {
         close_vault(&copy, "notes").unwrap();
     }
 
+    /// The copy is another folder: its `upriv-backups` has no ID until Upriv
+    /// writes a backup there, and then one of its own.
+    #[test]
+    fn the_backups_folder_of_the_unzipped_copy_gets_an_id_of_its_own() {
+        use crate::folder_list::folder_file::folder_id;
+        let _job_slot = crate::test_support::data_folder_job_lock();
+        let (_tmp, root) = notes_root();
+        let save = |root: &DataFolder| crate::vault::save_backup_now(root, "notes", &test_job_id());
+        save(&root).unwrap();
+        let original = folder_id(&root.backups_folder()).unwrap();
+        assert!(original.is_some());
+        let dest = tempfile::tempdir().unwrap();
+        let (to, with) = (dest.path(), include(true));
+        let export = export_data_folder_at(&root, false, to, NAME, with, &test_job_id()).unwrap();
+        let mut archive = ZipArchive::new(File::open(&export.path).unwrap()).unwrap();
+        let unzipped = tempfile::tempdir().unwrap();
+        archive.extract(unzipped.path()).unwrap();
+
+        let copy = DataFolder::discover(unzipped.path().join(NAME).join("Upriv")).unwrap();
+        assert_eq!(folder_id(&copy.backups_folder()).unwrap(), None);
+        save(&copy).unwrap();
+        let own = folder_id(&copy.backups_folder()).unwrap();
+        assert!(own.is_some() && own != original);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_blob_the_disk_does_not_read_stays_a_problem_of_its_vault() {
@@ -1164,6 +1189,7 @@ mod tests {
             (upriv.join("logs/session.log"), "private"),
             (upriv.join("state.json"), "{\"format_version\":1}"),
             (upriv.join(FOLDER_FILE_NAME), "its own ID"),
+            (root.backups_folder().join(FOLDER_FILE_NAME), "its own ID"),
             (upriv.join("app_settings.toml.tmp.41.7"), "half"),
             (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
             (upriv.join("other/kept.txt"), "kept"),

@@ -35,6 +35,7 @@ use super::carried_backups::CARRIED_BACKUPS_DIR;
 use super::carried_settings::ZIP_README_ENTRY;
 use super::package::Package;
 use super::persistence::PERSISTENCE_FILE_NAME;
+use crate::folder_list::FOLDER_FILE_NAME;
 use crate::settings::VAULT_SETTINGS_FILE_NAME;
 
 /// Zip comment of a plain-text export. Its package's vault folder is the
@@ -261,14 +262,16 @@ fn is_in_vault_folder(part: &str) -> bool {
 }
 
 /// Whether `part`, beside the vault's folder, is `.upriv-meta/`, or an
-/// `upriv-backups/` whose member at `rest` is a backup zip.
+/// `upriv-backups/` whose member at `rest` is a backup zip or the folder's own
+/// file.
 fn is_beside_vault_folder(part: &str, mut rest: Split<'_, char>, is_dir: bool) -> bool {
     match (part, rest.next()) {
         (META_DIR, _) => true,
         (CARRIED_BACKUPS_DIR, None) => is_dir,
         (CARRIED_BACKUPS_DIR, Some(file)) => {
             let direct = rest.next().is_none() && !is_dir;
-            is_left_by_system(file) || (direct && is_zip_file_name(file))
+            let upriv_wrote = file == FOLDER_FILE_NAME || is_zip_file_name(file);
+            is_left_by_system(file) || (direct && upriv_wrote)
         }
         _ => false,
     }
@@ -404,6 +407,7 @@ mod tests {
                 &[
                     "Notes-upriv/.upriv-meta/vault_settings.toml",
                     "Notes-upriv/.upriv-meta/upriv-backup.json",
+                    "Notes-upriv/upriv-backups/.upriv-folder.toml",
                     "Notes-upriv/notes/README.md",
                     "Notes-upriv/notes/vault_settings.toml",
                     "Notes-upriv/notes/vault_settings.toml.corrupt.20260611120000",
@@ -486,6 +490,7 @@ mod tests {
         for other in [
             "Notes-upriv/upriv-backups/saves/a.zip",
             "Notes-upriv/upriv-backups/a.txt",
+            "Notes-upriv/upriv-backups/.upriv-folder.toml",
             "Notes-upriv/upriv-backups/CON.zip",
             "Notes-upriv/notes/upriv-backups/a.zip",
             "upriv-backups/a.zip",

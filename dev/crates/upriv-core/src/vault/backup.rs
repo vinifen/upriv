@@ -66,7 +66,7 @@ use crate::folder_list::backup_dirs::{
     backups_of, make_zips_dir, remove_empty_backup_folder, remove_empty_zips_dirs, zips_dir,
     zips_dir_name, zips_dirs,
 };
-use crate::folder_list::folder_file::FolderFile;
+use crate::folder_list::folder_file::{remove_if_only_file, FolderFile, NewerFile};
 use crate::folder_list::{first_that_works, ListKind, ListedRow, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
     flush_is_unsupported, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
@@ -3747,18 +3747,16 @@ impl DataFolderZips {
         eraser.holds_left(&self.dir)
     }
 
-    /// Remove `rotating/`, `saves/`, the vault's folder, and `upriv-backups/`,
-    /// each once empty: a folder that holds anything else (another vault's
-    /// zips, a file that is no backup) stays.
+    /// Remove `rotating/`, `saves/`, the vault's folder, and `upriv-backups/`
+    /// with its file, each once empty: a folder that holds anything else
+    /// (another vault's zips, a file that is no backup) stays.
     pub(crate) fn remove_folders(&self) {
         if check_backup_dirs(&self.dir).is_err() {
             return;
         }
         remove_empty_zips_dirs(&self.dir);
         let _ = crate::host_fs::remove_dir(&self.dir);
-        if let Some(upriv_folder) = self.dir.parent() {
-            let _ = crate::host_fs::remove_dir(upriv_folder);
-        }
+        remove_if_only_file(upriv_folder_of(&self.dir), NewerFile::Keep);
     }
 }
 
@@ -6225,6 +6223,49 @@ mode = "encrypted"
             (row.id.as_ref(), row.name.as_str()),
             (Some(&"0".repeat(32)), "HD")
         );
+    }
+
+    /// The default folder has an ID in its file, and no name. No list and no
+    /// record keeps that ID.
+    #[test]
+    fn the_default_folder_gets_its_file_with_the_first_backup() {
+        let (_tmp, root) = vault_with_rows(&[], 9);
+        assert!(!root.backups_folder().host_exists());
+        close_backup(&root);
+        let file = folder_file::read(&root.backups_folder()).unwrap().unwrap();
+        assert_eq!(file.name, "");
+        close_backup(&root);
+        let after = folder_file::read(&root.backups_folder()).unwrap();
+        assert_eq!(after, Some(file));
+        assert_eq!(list_backups(&root, "notes").unwrap().len(), 2);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let saved = load_vault_persistence(vault_dir).unwrap().unwrap();
+        assert!(saved.backup_folders.is_empty());
+    }
+
+    /// A row on a folder that holds a copy of the default one: the ID tells
+    /// them apart only while each has its own.
+    #[test]
+    fn a_copy_of_the_default_folder_in_a_row_gets_an_id_of_its_own() {
+        let drive = exact_tempdir();
+        let (_tmp, root) = vault_with_rows(&[], 9);
+        close_backup(&root);
+        let default = folder_file::folder_id(&root.backups_folder()).unwrap();
+        let copy = drive.path().join("upriv-backups");
+        std::fs::create_dir(&copy).unwrap();
+        let file = root.backups_folder().join(FOLDER_FILE_NAME);
+        std::fs::copy(file, copy.join(FOLDER_FILE_NAME)).unwrap();
+
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut settings = load_vault_settings(&vault_dir).unwrap();
+        backup_rows(&mut settings, &[drive.path()]);
+        crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
+        let written = close_backup(&root);
+        assert!(written.path.starts_with(&copy));
+        let row = folder_file::folder_id(&copy).unwrap();
+        assert!(row.is_some() && row != default);
+        let kept = folder_file::folder_id(&root.backups_folder()).unwrap();
+        assert_eq!(kept, default);
     }
 
     /// Backups moved by hand from another folder of Upriv's, with its folder

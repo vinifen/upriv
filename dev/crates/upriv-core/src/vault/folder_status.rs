@@ -195,10 +195,10 @@ impl NamedFolder {
         }
     }
 
-    /// `None` for the default folder.
+    /// `None` for the default folder, which has no name.
     fn backups(target: &BackupTarget, state: FolderState) -> Option<Self> {
-        Some(Self {
-            upriv_folder: target.upriv_folder.clone()?,
+        (!target.is_default()).then(|| Self {
+            upriv_folder: target.upriv_folder.clone(),
             state,
             used: target.id().is_some(),
         })

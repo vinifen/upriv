@@ -205,7 +205,10 @@ fn folder_not_on_record(
         stopped,
     );
     let target = in_use.target;
-    let dir = target.upriv_folder.as_ref()?.join(previous_id);
+    if target.is_default() {
+        return None;
+    }
+    let dir = target.upriv_folder.join(previous_id);
     let mut saved = load_or_new_record(vault_dir, vault_id).ok()?;
     let is_there = |folder: &BackupFolderRef| folder.is_at(&dir, target.id());
     if previous_id == vault_id || saved.backup_folders.iter().any(is_there) {

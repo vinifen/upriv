@@ -562,10 +562,12 @@ The password string stays in the app after a successful unlock, until lock or qu
     ├── README.md                           # what the data folder holds and how to move it
     ├── upriv-unlocked/                     # unlocked folders while open (Beside the data folder)
     │   ├── .upriv-folder.toml              # this folder's ID and name
-    │   └── <display name>/
-    ├── upriv-backups/<id>/                 # a vault's backups: Stored zips of store/ in <id>/ + .upriv-meta/
-    │   ├── rotating/                       # each close's; the oldest are deleted, as its README.md says
-    │   └── saves/                          # pinned and named; never deleted on their own
+    │   └── <id>/
+    ├── upriv-backups/
+    │   ├── .upriv-folder.toml              # this folder's ID
+    │   └── <id>/                           # a vault's backups: Stored zips of store/ in <id>/ + .upriv-meta/
+    │       ├── rotating/                   # each close's; the oldest are deleted, as its README.md says
+    │       └── saves/                      # pinned and named; never deleted on their own
     └── .upriv/
         ├── .upriv-folder.toml              # this data folder's ID and name
         ├── app_settings.toml                   # app settings (format_version = 1)
