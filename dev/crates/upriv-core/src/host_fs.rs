@@ -1741,6 +1741,22 @@ pub fn canonicalize<P: AsRef<Path>>(path: P) -> io::Result<PathBuf> {
     }
 }
 
+/// `path` with every link in the part of it that exists resolved: where it
+/// really is, or will be. Itself where the system resolves none of it, and on
+/// a phone's tree, which has no links.
+pub(crate) fn real_place(path: &Path) -> PathBuf {
+    if is_bridge_path(path) {
+        return path.to_path_buf();
+    }
+    path.ancestors()
+        .find_map(|existing| {
+            let real = std::fs::canonicalize(existing).ok()?;
+            let rest = path.strip_prefix(existing).ok()?;
+            Some(rest.components().fold(real, |place, part| place.join(part)))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 pub struct ReadDir {
     inner: ReadDirInner,
 }

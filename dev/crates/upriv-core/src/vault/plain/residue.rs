@@ -97,13 +97,15 @@ pub(super) fn purge_after_close(folder: &Path, previews: ExplorerPreviews) {
         .name("upriv-plain-residue".into())
         .spawn(move || {
             let _work = work;
-            #[cfg(target_os = "linux")]
-            linux::purge(&folder);
-            #[cfg(windows)]
-            windows::purge_recycle_bin(&folder);
+            for folder in crate::mount::names_of(&folder) {
+                #[cfg(target_os = "linux")]
+                linux::purge(&folder);
+                #[cfg(windows)]
+                windows::purge_recycle_bin(&folder);
+                #[cfg(not(any(target_os = "linux", windows)))]
+                let _ = folder;
+            }
             previews.overwrite();
-            #[cfg(not(any(target_os = "linux", windows)))]
-            let _ = &folder;
         });
     if spawned.is_err() {
         crate::logging::log_event(
@@ -129,7 +131,8 @@ pub(crate) fn purge_recent_async(folder: &Path) {
             .name("upriv-mount-recent".into())
             .spawn(move || {
                 let _work = work;
-                let dropped = linux::purge_recent(&folder);
+                let names = crate::mount::names_of(&folder);
+                let dropped: u32 = names.iter().map(|name| linux::purge_recent(name)).sum();
                 if dropped > 0 {
                     crate::logging::log_event(
                         crate::logging::LogLevel::Info,

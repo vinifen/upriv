@@ -171,7 +171,11 @@ fn worker_loop() {
             return;
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            purge_thumbnail_caches(&path, &thumbnail_cache_roots(), &ScanLimit::product())
+            purge_thumbnail_caches(
+                &super::names_of(&path),
+                &thumbnail_cache_roots(),
+                &ScanLimit::product(),
+            )
         }));
         match outcome {
             Ok(scan) => {
@@ -367,12 +371,13 @@ struct ThumbnailScan {
     fault: Option<PurgeFault>,
 }
 
+/// Delete the previews of a folder that goes by any of `names`.
 fn purge_thumbnail_caches(
-    mount_point: &Path,
+    names: &[PathBuf],
     caches: &[PathBuf],
     limit: &ScanLimit,
 ) -> ThumbnailScan {
-    if !folder_is_specific(mount_point) {
+    if !names.iter().all(|name| folder_is_specific(name)) {
         return ThumbnailScan {
             removed: 0,
             fault: None,
@@ -383,7 +388,7 @@ fn purge_thumbnail_caches(
     let mut seen = 0u32;
     for cache in caches {
         for dir in thumbnail_dirs(cache) {
-            let scan = purge_thumbnail_dir(&dir, mount_point, limit, &mut seen);
+            let scan = purge_thumbnail_dir(&dir, names, limit, &mut seen);
             removed = removed.saturating_add(scan.removed);
             if fault.is_none() {
                 fault = scan.fault;
@@ -429,7 +434,7 @@ fn folder_is_specific(folder: &Path) -> bool {
 
 fn purge_thumbnail_dir(
     dir: &Path,
-    mount_point: &Path,
+    names: &[PathBuf],
     limit: &ScanLimit,
     seen: &mut u32,
 ) -> ThumbnailScan {
@@ -485,7 +490,7 @@ fn purge_thumbnail_dir(
         let Some(uri) = png_thumb_uri(&mut file) else {
             continue;
         };
-        if !uri_is_under_folder(&uri, mount_point) {
+        if !names.iter().any(|name| uri_is_under_folder(&uri, name)) {
             continue;
         }
         match discard_thumbnail_file(&path) {
@@ -840,7 +845,7 @@ pub(super) mod tests {
         .unwrap();
 
         let removed = finished(purge_thumbnail_caches(
-            mount,
+            &[mount.to_path_buf()],
             std::slice::from_ref(&cache),
             &ScanLimit::product(),
         ));
@@ -856,6 +861,27 @@ pub(super) mod tests {
         assert!(cache.join("large/note.txt").exists());
         assert!(cache.join("normal/bad-crc.png").exists());
         assert!(cache.join("other/ignored.png").exists());
+    }
+
+    #[test]
+    fn a_folder_with_two_names_loses_the_previews_of_both() {
+        let tmp = tempfile::tempdir().unwrap();
+        let large = tmp.path().join("large");
+        std::fs::create_dir(&large).unwrap();
+        for (file, uri) in [
+            ("real.png", "file:///mnt/vault/a.png"),
+            ("link.png", "file:///home/a/link/a.png"),
+            ("other.png", "file:///home/a/other/a.png"),
+        ] {
+            std::fs::write(large.join(file), thumb_png(uri)).unwrap();
+        }
+        let removed = finished(purge_thumbnail_caches(
+            &["/home/a/link".into(), "/mnt/vault".into()],
+            &[tmp.path().to_path_buf()],
+            &ScanLimit::product(),
+        ));
+        assert_eq!(removed, 2);
+        assert!(large.join("other.png").exists());
     }
 
     fn deflate(text: &[u8]) -> Vec<u8> {
@@ -909,7 +935,7 @@ pub(super) mod tests {
         let kept = crate::test_support::keep_file(&png);
 
         let removed = finished(purge_thumbnail_caches(
-            Path::new("/mnt/vault"),
+            &["/mnt/vault".into()],
             &[cache],
             &ScanLimit::product(),
         ));
@@ -937,7 +963,7 @@ pub(super) mod tests {
         )
         .unwrap();
         let removed = finished(purge_thumbnail_caches(
-            Path::new("/"),
+            &["/".into()],
             std::slice::from_ref(&cache),
             &ScanLimit::product(),
         ));
@@ -960,7 +986,7 @@ pub(super) mod tests {
             deadline: Instant::now() + Duration::from_secs(20),
         };
         let removed = finished(purge_thumbnail_caches(
-            mount,
+            &[mount.to_path_buf()],
             std::slice::from_ref(&cache),
             &skipped,
         ));
@@ -972,7 +998,11 @@ pub(super) mod tests {
             max_file_len: MAX_PNG_LEN,
             deadline: Instant::now() + Duration::from_secs(20),
         };
-        let scan = purge_thumbnail_caches(mount, std::slice::from_ref(&cache), &stopped);
+        let scan = purge_thumbnail_caches(
+            &[mount.to_path_buf()],
+            std::slice::from_ref(&cache),
+            &stopped,
+        );
         assert_eq!(scan.removed, 0);
         assert_eq!(scan.fault, Some(PurgeFault::Stopped));
         assert!(png.exists());
@@ -998,7 +1028,7 @@ pub(super) mod tests {
         let path = cache.join("normal/late.png");
         std::fs::write(&path, png).unwrap();
         let removed = finished(purge_thumbnail_caches(
-            Path::new("/mnt/vault"),
+            &["/mnt/vault".into()],
             std::slice::from_ref(&cache),
             &ScanLimit::product(),
         ));
@@ -1013,7 +1043,7 @@ pub(super) mod tests {
         let cache = tmp.path().join("thumbnails");
         std::fs::create_dir_all(&cache).unwrap();
         std::fs::write(cache.join("large"), b"not-a-directory").unwrap();
-        let scan = purge_thumbnail_caches(Path::new("/mnt/vault"), &[cache], &ScanLimit::product());
+        let scan = purge_thumbnail_caches(&["/mnt/vault".into()], &[cache], &ScanLimit::product());
         assert_eq!(scan.removed, 0);
         assert_eq!(scan.fault, Some(PurgeFault::Unreadable));
     }
