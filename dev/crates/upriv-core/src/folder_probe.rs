@@ -178,14 +178,25 @@ pub(crate) fn flush_is_unsupported(error: &std::io::Error) -> bool {
     }
 }
 
+/// Whether `dir` is a folder that answers, or a link to one.
+pub(crate) fn folder_answers(dir: &Path) -> FolderState {
+    if crate::host_fs::is_unmounted_saf_root(dir) {
+        return FolderState::Missing;
+    }
+    match crate::host_fs::metadata(dir) {
+        Ok(meta) if meta.is_dir() => FolderState::Ok,
+        Ok(_) => FolderState::Missing,
+        Err(error) => FolderState::of_io(&error),
+    }
+}
+
 /// Whether `dir` is a folder that takes a write. A permission check alone is
 /// not enough: this makes, writes, flushes, renames, and deletes a small
 /// file, the steps Upriv's own writes take.
 pub fn probe_writable(dir: &Path) -> FolderState {
-    match crate::host_fs::entry_kind(dir) {
-        Ok(crate::host_fs::EntryKind::Dir) => {}
-        Ok(_) => return FolderState::Missing,
-        Err(error) => return FolderState::of_io(&error),
+    let answer = folder_answers(dir);
+    if !answer.is_ok() {
+        return answer;
     }
     match write_probe_file(dir) {
         Ok(()) => {
@@ -835,6 +846,26 @@ mod tests {
         let file = tmp.path().join("file");
         std::fs::write(&file, b"x").unwrap();
         assert_eq!(probe_writable(&file), FolderState::Missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_answers_as_the_folder_it_leads_to() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (folder, file) = (tmp.path().join("folder"), tmp.path().join("file"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        for (target, state) in [
+            (&folder, FolderState::Ok),
+            (&file, FolderState::Missing),
+            (&tmp.path().join("gone"), FolderState::Missing),
+        ] {
+            let link = tmp.path().join("link");
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(probe_writable(&link), state, "{target:?}");
+            std::fs::remove_file(&link).unwrap();
+        }
+        assert_eq!(crate::host_fs::read_dir(&folder).unwrap().count(), 0);
     }
 
     #[cfg(unix)]

@@ -14,7 +14,7 @@ pub mod path_rules;
 pub mod session;
 pub mod unlocked;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use chain::{first_that_works, ChoiceName, Skipped, StandIn, Switch, Try, Walk};
 pub use folder_file::FOLDER_FILE_NAME;
@@ -35,8 +35,19 @@ pub fn row_folder(path: &str) -> PathBuf {
     if crate::paths::is_content_uri(path) {
         crate::host_fs::tree_root(path)
     } else {
-        crate::host_fs::exact_path(std::path::Path::new(path))
+        crate::host_fs::exact_path(Path::new(path))
     }
+}
+
+/// Why no path of a `kind` list goes where `folder` really is, once its links
+/// are followed. This asks its drive, so within a limit.
+pub(crate) fn real_path_issue(kind: ListKind, folder: &Path) -> Option<PathIssue> {
+    let real = crate::host_fs::real_place(folder);
+    if real == folder {
+        return None;
+    }
+    let system = crate::device::DeviceSystem::current();
+    path_issue(system, kind, &crate::host_fs::path_text(&real))
 }
 
 /// The folder `name` Upriv makes in the row at `path`, or the row itself when
@@ -57,7 +68,7 @@ fn upriv_folder_in(path: &str, name: &str) -> PathBuf {
 
 /// Whether a folder's name is `name`, the way the current system compares
 /// names: Windows and macOS ignore case.
-pub(crate) fn names_folder(folder: &std::path::Path, name: &str) -> bool {
+pub(crate) fn names_folder(folder: &Path, name: &str) -> bool {
     let Some(last) = folder.file_name().and_then(|last| last.to_str()) else {
         return false;
     };

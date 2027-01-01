@@ -20,12 +20,14 @@ use crate::folder_list::folder_file::{
     claim, folder_id, remove_if_only_file, FolderFile, Kept, NewerFile, OtherFolder,
 };
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
-use crate::folder_list::{DeviceGroups, ListKind, PlacedRow, Row};
+use crate::folder_list::{
+    real_path_issue, DeviceGroups, ListKind, PlacedRow, Row, BACKUPS_FOLDER_NAME,
+};
 use crate::folder_probe::{
     can_hold_name, probe_writable, room_for, within_limit, within_limit_unless, CheckKind,
     FolderState, FOLDER_STATUS_CHECK_LIMIT,
 };
-use crate::host_fs::{entry_kind, HostFsQuery};
+use crate::host_fs::{entry_kind, real_place, HostFsQuery};
 use crate::paths::DataFolder;
 use crate::settings::{load_app_settings_at, load_vault_settings};
 
@@ -71,6 +73,8 @@ pub(super) struct BackupTarget {
     pub dir: PathBuf,
     /// The `upriv-backups` that holds `dir`, with its folder file.
     pub upriv_folder: PathBuf,
+    /// The data folder's own `upriv-backups`, Default folder's.
+    default_folder: PathBuf,
     /// The row's drive has another letter or mount point: `base`, `dir`, and
     /// `upriv_folder` are where it is now.
     pub moved: bool,
@@ -78,26 +82,26 @@ pub(super) struct BackupTarget {
 
 impl BackupTarget {
     pub(super) fn of(place: BackupPlace, vault_dir: &Path, vault_id: &str) -> Self {
-        match (place.upriv_folder(), place.row_folder()) {
-            (Some(upriv_folder), Some(base)) => Self {
-                dir: upriv_folder.join(vault_id),
-                upriv_folder,
-                base,
-                place,
-                moved: false,
-            },
-            _ => {
-                let dir = crate::paths::default_backup_folder(vault_dir);
-                let upriv_folder = backup::upriv_folder_of(&dir).to_path_buf();
-                Self {
-                    // The folder that holds `.upriv`.
-                    base: upriv_folder.parent().unwrap_or(&dir).to_path_buf(),
-                    dir,
-                    upriv_folder,
-                    place,
-                    moved: false,
-                }
+        let default = crate::paths::default_backup_folder(vault_dir);
+        let default_folder = backup::upriv_folder_of(&default).to_path_buf();
+        let (upriv_folder, base, dir) = match (place.upriv_folder(), place.row_folder()) {
+            (Some(upriv_folder), Some(base)) => {
+                let dir = upriv_folder.join(vault_id);
+                (upriv_folder, base, dir)
             }
+            _ => {
+                // The folder that holds `.upriv`.
+                let base = default_folder.parent().unwrap_or(&default).to_path_buf();
+                (default_folder.clone(), base, default)
+            }
+        };
+        Self {
+            place,
+            base,
+            dir,
+            upriv_folder,
+            default_folder,
+            moved: false,
         }
     }
 
@@ -123,13 +127,14 @@ impl BackupTarget {
     }
 
     /// An app row for every vault: its whole `upriv-backups`.
-    pub(super) fn of_every_vault(row: Row) -> Self {
+    pub(super) fn of_every_vault(row: Row, root: &DataFolder) -> Self {
         let place = BackupPlace::AppRow(PlacedRow::unplaced(row));
         let upriv_folder = place.upriv_folder().unwrap_or_default();
         Self {
             base: place.row_folder().unwrap_or_default(),
             dir: upriv_folder.clone(),
             upriv_folder,
+            default_folder: root.root().join(BACKUPS_FOLDER_NAME),
             place,
             moved: false,
         }
@@ -161,6 +166,7 @@ impl BackupTarget {
             dir: name.map_or_else(|| upriv_folder.clone(), |name| upriv_folder.join(name)),
             base: base.unwrap_or(&upriv_folder).to_path_buf(),
             upriv_folder,
+            default_folder: self.default_folder.clone(),
             place: self.place.clone(),
             moved: true,
         }
@@ -315,6 +321,7 @@ pub(super) fn folder_in_use(
 /// until it is there, the folder that will hold it is checked. A row whose
 /// folder Upriv used before and that is gone is a drive that is away, or was
 /// deleted: Upriv makes none in its place until the person starts over there.
+/// A row's folder may be a link, to where the list's rules let one be.
 pub(super) fn check_target(
     target: &BackupTarget,
     needed: Option<u64>,
@@ -327,6 +334,7 @@ pub(super) fn check_target(
     }
     let made_before = target.id().map(|_| target.upriv_folder.clone());
     let (base, dir) = (target.base.clone(), target.dir.clone());
+    let of_row = row.map(|_| (target.upriv_folder.clone(), target.default_folder.clone()));
     let name = target.vault_folder_name().map(str::to_owned);
     // One row takes the zips of several vaults, each of its own size.
     let kind = CheckKind::of(
@@ -340,6 +348,12 @@ pub(super) fn check_target(
         }
         if !base.host_is_dir() {
             return FolderState::Missing;
+        }
+        if of_row.is_some_and(|(upriv_folder, default_folder)| {
+            real_path_issue(ListKind::BackupFolder, &upriv_folder).is_some()
+                || real_place(&upriv_folder) == real_place(&default_folder)
+        }) {
+            return FolderState::Refused;
         }
         if made_before.is_some_and(|upriv_folder| !upriv_folder.host_is_dir()) {
             return FolderState::UprivFolderGone;
@@ -571,8 +585,7 @@ mod tests {
     #[test]
     fn a_writable_row_is_ok_and_keeps_no_probe_file() {
         let tmp = tempfile::tempdir().unwrap();
-        let vault_dir = tmp.path().join("vault");
-        let target = row_target(tmp.path(), &vault_dir);
+        let target = row_target(tmp.path(), tmp.path());
         assert_eq!(check(&target, None), FolderState::Ok);
         assert_eq!(crate::host_fs::read_dir(tmp.path()).unwrap().count(), 0);
         assert!(!target.dir.host_exists());
@@ -666,5 +679,51 @@ mod tests {
         let inside = tmp.path().join("upriv-unlocked").join("Notes");
         let target = row_target(&inside, tmp.path());
         assert_eq!(check(&target, None), FolderState::Refused);
+    }
+
+    /// `row_target` of a link to `folder`, which is made, in a data folder.
+    #[cfg(unix)]
+    fn linked_target(root: &DataFolder, folder: &Path) -> (tempfile::TempDir, BackupTarget) {
+        let links = tempfile::tempdir().unwrap();
+        crate::host_fs::create_dir_all(folder).unwrap();
+        let link = links.path().join("link");
+        std::os::unix::fs::symlink(folder, &link).unwrap();
+        let target = row_target(&link, &root.vault_dir("notes").unwrap());
+        (links, target)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_row_that_is_a_link_takes_backups_where_it_leads() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        let drive = tempfile::tempdir().unwrap();
+        let (_links, target) = linked_target(&root, &drive.path().join("Backups"));
+        assert_eq!(check(&target, None), FolderState::Ok);
+        ready_upriv_folder(&target, &[]).unwrap();
+        assert!(drive.path().join("Backups/upriv-backups").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_where_no_backup_goes_is_refused() {
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
+        let drive = tempfile::tempdir().unwrap();
+        for folder in [
+            root.vaults_dir(),
+            drive.path().join("upriv-unlocked/notes"),
+            drive.path().join("upriv-backups/notes"),
+            // What Default folder names.
+            root.root().to_path_buf(),
+            root.root().join("upriv-backups"),
+        ] {
+            let (links, target) = linked_target(&root, &folder);
+            assert_eq!(check(&target, None), FolderState::Refused, "{folder:?}");
+            // Nor by a folder above it.
+            let above = links.path().join("above");
+            std::os::unix::fs::symlink(folder.parent().unwrap(), &above).unwrap();
+            let row = above.join(folder.file_name().unwrap());
+            let target = row_target(&row, &root.vault_dir("notes").unwrap());
+            assert_eq!(check(&target, None), FolderState::Refused, "{row:?}");
+        }
     }
 }
