@@ -766,11 +766,7 @@ export function useVaultListScreen() {
   });
   /** Start the import the window chose. False, with a toast, while another runs. */
   const startImportInto = (vault: VaultListItem, choice: ImportIntoChoice, password: string) => {
-    const target = {
-      vaultId: vault.id,
-      vaultName: vault.displayName,
-      sourceName: choice.source.name,
-    };
+    const target = { vaultId: vault.id, vaultName: vault.displayName };
     if (!importInto.importInto(target, choice, password)) {
       showToast(t("toast.import_into_busy"));
       return false;

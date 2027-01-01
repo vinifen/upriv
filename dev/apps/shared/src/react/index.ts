@@ -150,6 +150,7 @@ export {
   type StorageChangeTarget,
 } from "./useStorageChangeJob";
 export { useImportIntoBackup } from "./useImportIntoBackup";
+export { useImportIntoItems } from "./useImportIntoItems";
 export {
   useImportIntoJob,
   type ImportIntoCloseBackup,

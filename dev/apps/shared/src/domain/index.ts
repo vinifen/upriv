@@ -3,6 +3,7 @@ export * from "./core-rpc";
 export * from "./errors";
 export * from "./app-settings";
 export * from "./backups";
+export * from "./chosen-items";
 export * from "./data-folder-export";
 export * from "./delete-mode";
 export * from "./delete-queue";

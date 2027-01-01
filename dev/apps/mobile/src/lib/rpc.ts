@@ -78,6 +78,7 @@ import {
   type AttachDecision,
   type BlobsUpdate,
   type ChangeVaultPasswordInput,
+  type ChosenKind,
   type CloseVaultOutcome,
   type ImportClassification,
   type ImportedFile,
@@ -1113,16 +1114,23 @@ export async function rpcVaultImportFilesZip(
 }
 
 /**
- * A chosen folder into the closed vault `id`, as the job `job`. `input.source`
- * is where Rust reaches it: a picked tree's root, with its picker's name as
- * `input.name`.
+ * What was chosen into the closed vault `id`, as the job `job`. `paths` is
+ * where Rust reads each of `input.items`, whose names its pickers told: a
+ * root says none.
  */
 export async function rpcVaultImportInto(
   id: string,
   input: ImportIntoInput,
+  paths: readonly string[],
   job: string,
 ): Promise<ImportedInto> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_INTO, { id, ...input, job });
+  const items = input.items.map(({ name }, index) => ({ path: paths[index], name }));
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_INTO, {
+    id,
+    ...input,
+    items,
+    job,
+  });
   return parseImportedInto(requireRecord(raw, "vault_import_into"));
 }
 
@@ -1621,13 +1629,14 @@ export const rpcFolderSession: import("@upriv/shared").FolderListService["sessio
     import("@upriv/shared").SessionPick | null;
 
 export const overwriteService = {
-  async pick(folder: boolean) {
+  async pick(kind: ChosenKind) {
     const native = getUprivCoreNative();
     if (!native) throw new Error("Missing native picker");
-    const picked = await native.pickOriginals(folder);
+    const picked = await native.pickOriginals(kind === "folder");
     return picked.map(({ path, label, key }) => ({
       path,
       label,
+      kind,
       release: () => native.releaseOriginal(key),
     }));
   },

@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  chosenItemShown,
   errorDisplayI18nKey,
   formatBytes,
   isRpcError,
   OVERWRITE_REASON_I18N,
+  sameChosenAddress,
+  type ChosenItemRow,
+  type ChosenKind,
   type ListTranslate,
   type Original,
   type OverwriteFailure,
@@ -16,7 +20,7 @@ const FAILURE_PAGE = 50;
 
 interface OverwriteService {
   retain?(paths: string[]): void;
-  pick(folder: boolean): Promise<Original[]>;
+  pick(kind: ChosenKind): Promise<Original[]>;
   run(job: string, paths: string[], confirmation?: string): Promise<OverwriteReport>;
 }
 
@@ -194,7 +198,7 @@ export function useOverwrite(
       setRefused(picked.filter(({ path }) => !path).map(({ label }) => label));
       const next = [...selection.current];
       for (const original of reached) {
-        if (next.some((item) => item.path === original.path || item.label === original.label))
+        if (next.some((item) => sameChosenAddress(item.label, original.label)))
           original.release?.();
         else next.push(original);
       }
@@ -218,7 +222,14 @@ export function useOverwrite(
       visible.current = true;
       setOpen(true);
     },
-    items,
+    /** The selection's lines, each with its size once the preview measured it. */
+    rows: items.map(({ path, label, kind }, index): ChosenItemRow => {
+      const measured = preview?.items[index];
+      const { name, place } = chosenItemShown(label);
+      if (!measured) return { key: path, name, place, kind };
+      const found: ChosenKind = measured.folder ? "folder" : "file";
+      return { key: path, name, place, kind: found, detail: formatBytes(measured.bytes) };
+    }),
     preview,
     confirmed,
     setConfirmed,
@@ -254,7 +265,7 @@ export function useOverwrite(
       job?.writing && preview
         ? t("overwrite.count", { done: job.progress?.filesDone ?? 0, total: preview.files })
         : "",
-    pick: (folder: boolean) => add(() => service.pick(folder)),
+    pick: (kind: ChosenKind) => add(() => service.pick(kind)),
     remove(index: number) {
       if (active.current || picking) return;
       items[index]?.release?.();

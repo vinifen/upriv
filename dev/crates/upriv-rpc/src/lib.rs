@@ -2713,6 +2713,15 @@ mod contract_tests {
             "archivePath": "  ",
             "job": "rpc-import",
         });
+        let import_into = |items: Value| {
+            json!({
+                "id": "notes",
+                "password": "pass-word-ok",
+                "items": items,
+                "backup": false,
+                "job": "rpc-import",
+            })
+        };
         for (method, params) in [
             (
                 "vault_import_store",
@@ -2721,15 +2730,10 @@ mod contract_tests {
             ("vault_import_7z", new_vault.clone()),
             ("vault_import_files_zip", new_vault.clone()),
             ("vault_import_os_path", new_vault),
+            ("vault_import_into", import_into(json!([]))),
             (
                 "vault_import_into",
-                json!({
-                    "id": "notes",
-                    "password": "pass-word-ok",
-                    "source": "  ",
-                    "backup": false,
-                    "job": "rpc-import",
-                }),
+                import_into(json!([{ "path": "/media/usb/Album" }, { "path": "  " }])),
             ),
             (
                 "vault_import_probe",

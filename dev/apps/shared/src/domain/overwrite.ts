@@ -1,10 +1,12 @@
 import type { I18nKey } from "../i18n/catalog";
+import type { ChosenKind } from "./chosen-items";
 import type { JobProgressCopy } from "./jobs";
 
 export interface Original {
   /** Empty when Upriv cannot reach what was picked: only its `label` is known. */
   path: string;
   label: string;
+  kind: ChosenKind;
   release?: () => void;
 }
 

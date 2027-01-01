@@ -1,5 +1,7 @@
-import { createLiveVaultService, type CreateVaultInput } from "@upriv/shared";
+import { createLiveVaultService, fileNameOfPath, type CreateVaultInput } from "@upriv/shared";
 import {
+  rpcPickDirectory,
+  rpcPickFiles,
   rpcVaultClosePhase,
   rpcVaultSettingsGet,
   rpcVaultSettingsSave,
@@ -49,5 +51,13 @@ export const desktopVaultService = createLiveVaultService({
   importFilesZip: (input, job) => rpcVaultImportFilesZip(input, job),
   importOsPath: (input, job) => rpcVaultImportOsPath(input, job),
   importInto: (vaultId, input, job) => rpcVaultImportInto(vaultId, input, job),
+  async pickImportItems(kind, title) {
+    const folder = async () => {
+      const path = await rpcPickDirectory(null, title);
+      return path ? [path] : [];
+    };
+    const paths = kind === "folder" ? await folder() : await rpcPickFiles({ title });
+    return paths.map((path) => ({ path, name: fileNameOfPath(path), kind }));
+  },
   closePhase: (vaultId) => rpcVaultClosePhase(vaultId),
 });

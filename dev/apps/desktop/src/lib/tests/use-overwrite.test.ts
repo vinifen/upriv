@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   parseOverwriteReport,
@@ -32,7 +32,7 @@ function setup() {
   const release = vi.fn();
   const pick = vi
     .fn<() => Promise<Original[]>>()
-    .mockResolvedValue([{ path: "/doc", label: "doc", release }]);
+    .mockResolvedValue([{ path: "/doc", label: "doc", kind: "file", release }]);
   const run = vi
     .fn<(job: string, paths: string[], confirmation?: string) => Promise<OverwriteReport>>()
     .mockResolvedValue(report);
@@ -59,7 +59,7 @@ function setup() {
 describe("overwriting originals", () => {
   it("measures without writing and resets consent on each selection change", async () => {
     const { result, run, release } = setup();
-    await act(() => result.current.pick(false));
+    await act(() => result.current.pick("file"));
     expect(run.mock.calls[0]).toEqual([expect.any(String), ["/doc"]]);
     act(() => result.current.submit());
     expect(run).toHaveBeenCalledOnce();
@@ -69,9 +69,42 @@ describe("overwriting originals", () => {
     expect(result.current.ready).toBe(false);
     expect(release).toHaveBeenCalledOnce();
   });
+  it("lists each original once, with its kind and size once the check measured it", async () => {
+    const { result, pick, run } = setup();
+    let answer!: (report: OverwriteReport) => void;
+    run.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const again = vi.fn();
+    pick.mockResolvedValueOnce([
+      { path: "/home/a/Photos", label: "/home/a/Photos", kind: "file" },
+      { path: "/mount/k2", label: "primary:Download/b.pdf", kind: "file" },
+      { path: "/mount/k3", label: "primary:Download/b.pdf", kind: "file", release: again },
+    ]);
+    let picked!: Promise<void>;
+    act(() => {
+      picked = result.current.pick("file");
+    });
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    expect(again).toHaveBeenCalledOnce();
+    expect(result.current.rows).toEqual([
+      { key: "/home/a/Photos", name: "Photos", place: "/home/a", kind: "file" },
+      { key: "/mount/k2", name: "b.pdf", place: "Download", kind: "file" },
+    ]);
+    const items = [
+      { folder: true, bytes: 7_000 },
+      { folder: false, bytes: 3_000 },
+    ];
+    await act(async () => {
+      answer({ ...report, items });
+      await picked;
+    });
+    expect(result.current.rows.map(({ kind, detail }) => [kind, detail])).toEqual([
+      ["folder", "7.0 kB"],
+      ["file", "3.0 kB"],
+    ]);
+  });
   it("keeps grants through a background write and reports a partial stop", async () => {
     const { result, run, release, notify } = setup();
-    await act(() => result.current.pick(false));
+    await act(() => result.current.pick("file"));
     act(() => result.current.setConfirmed(true));
     let finish!: (report: OverwriteReport) => void;
     run.mockReturnValueOnce(
@@ -93,7 +126,7 @@ describe("overwriting originals", () => {
   });
   it("keeps partial results available without leaking names into notifications", async () => {
     const { result, run, release, notify } = setup();
-    await act(() => result.current.pick(true));
+    await act(() => result.current.pick("folder"));
     act(() => result.current.setConfirmed(true));
     run.mockResolvedValueOnce({
       ...report,
@@ -116,10 +149,10 @@ describe("overwriting originals", () => {
   it("revokes deselected roots before rechecking what remains", async () => {
     const { result, pick, retain } = setup();
     pick.mockResolvedValueOnce([
-      { path: "/one", label: "one" },
-      { path: "/two", label: "two" },
+      { path: "/one", label: "one", kind: "file" },
+      { path: "/two", label: "two", kind: "file" },
     ]);
-    await act(() => result.current.pick(false));
+    await act(() => result.current.pick("file"));
     expect(retain).toHaveBeenLastCalledWith(["/one", "/two"]);
     await act(async () => result.current.remove(0));
     expect(retain).toHaveBeenLastCalledWith(["/two"]);
@@ -128,8 +161,10 @@ describe("overwriting originals", () => {
   });
   it("shows the retained location and pages large failure reports", async () => {
     const { result, pick, run } = setup();
-    pick.mockResolvedValueOnce([{ path: "/mount/key", label: "primary:Documents/photos" }]);
-    await act(() => result.current.pick(true));
+    pick.mockResolvedValueOnce([
+      { path: "/mount/key", label: "primary:Documents/photos", kind: "file" },
+    ]);
+    await act(() => result.current.pick("folder"));
     act(() => result.current.setConfirmed(true));
     run.mockResolvedValueOnce({
       ...report,
@@ -157,7 +192,7 @@ describe("overwriting originals", () => {
         { root: 0, relative: "old/upriv-backups" },
       ],
     });
-    await act(() => result.current.pick(true));
+    await act(() => result.current.pick("folder"));
     expect(result.current.warning).toBe("overwrite.upriv_warning");
     expect(result.current.places).toEqual(["doc/old/.upriv", "doc/old/upriv-backups"]);
     expect(result.current.ready).toBe(false);
@@ -168,7 +203,7 @@ describe("overwriting originals", () => {
   it("names what stays after the check and still takes consent for the rest", async () => {
     const { result, run } = setup();
     run.mockResolvedValueOnce({ ...report, names: 2, linked: 1, failures: [stays("kept")] });
-    await act(() => result.current.pick(true));
+    await act(() => result.current.pick("folder"));
     expect(result.current.error).toBe("overwrite.blocked");
     expect(result.current.failures).toEqual(["doc/kept — overwrite.reason.permission"]);
     expect(result.current.notes).toEqual(["overwrite.names", "overwrite.linked"]);
@@ -179,7 +214,7 @@ describe("overwriting originals", () => {
   it("takes no consent when nothing can go", async () => {
     const { result, run } = setup();
     run.mockResolvedValueOnce({ ...report, entries: 0, files: 0, failures: [stays("")] });
-    await act(() => result.current.pick(false));
+    await act(() => result.current.pick("file"));
     act(() => result.current.setConfirmed(true));
     expect(result.current.error).toBe("overwrite.blocked_all");
     expect(result.current.confirmable).toBe(false);
@@ -192,7 +227,7 @@ describe("overwriting originals", () => {
     ["io_error", "overwrite.failed"],
   ])("says why a pass did not start: %s", async (code, text) => {
     const { result, run } = setup();
-    await act(() => result.current.pick(false));
+    await act(() => result.current.pick("file"));
     act(() => result.current.setConfirmed(true));
     run.mockRejectedValueOnce(new RpcError(code, code));
     await act(async () => result.current.submit());
@@ -202,23 +237,23 @@ describe("overwriting originals", () => {
   it("names what the picker gave no access to and checks the rest", async () => {
     const { result, pick, run } = setup();
     pick.mockResolvedValueOnce([
-      { path: "", label: "photo.jpg" },
-      { path: "/doc", label: "doc" },
+      { path: "", label: "photo.jpg", kind: "file" },
+      { path: "/doc", label: "doc", kind: "file" },
     ]);
-    await act(() => result.current.pick(false));
+    await act(() => result.current.pick("file"));
     expect(run.mock.calls[0]![1]).toEqual(["/doc"]);
     expect(result.current.notes).toEqual(["overwrite.not_added"]);
-    pick.mockResolvedValueOnce([{ path: "", label: "photo.jpg" }]);
-    await act(() => result.current.pick(false));
+    pick.mockResolvedValueOnce([{ path: "", label: "photo.jpg", kind: "file" }]);
+    await act(() => result.current.pick("file"));
     expect(run).toHaveBeenCalledOnce();
-    expect(result.current.items).toHaveLength(1);
+    expect(result.current.rows).toHaveLength(1);
     act(() => result.current.close());
     expect(result.current.notes).toEqual([]);
   });
   it("discards a picker answer after close", async () => {
     const { result, run, release } = setup();
     await act(async () => {
-      const picked = result.current.pick(true);
+      const picked = result.current.pick("folder");
       result.current.close();
       await picked;
     });

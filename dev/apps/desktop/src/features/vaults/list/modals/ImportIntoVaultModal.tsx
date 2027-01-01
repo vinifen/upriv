@@ -1,17 +1,16 @@
 import { useId, useState } from "react";
 import {
   IMPORT_INTO_PROGRESS_COPY,
-  importIntoLanding,
-  vaultEditAllowed,
+  chosenItemRows,
+  fileNameOfPath,
   requireVaultEditLockedI18nKey,
+  vaultEditAllowed,
   type ImportIntoChoice,
-  type ImportIntoSource,
   type VaultListItem,
   type VaultPipelineListStatus,
   type WindowFailure,
 } from "@upriv/shared";
-import { useImportIntoBackup, type ImportIntoJob } from "@upriv/shared/react";
-import { PathField } from "@/components/PathField";
+import { useImportIntoBackup, useImportIntoItems, type ImportIntoJob } from "@upriv/shared/react";
 import { SettingsField } from "@/components/settings";
 import {
   Button,
@@ -22,9 +21,11 @@ import {
   PasswordInput,
   SwitchRow,
 } from "@/components/ui";
-import { useTranslation, type I18nKey } from "@/i18n";
+import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
-import { useCreateVaultService, useVaultService } from "@/platform/services";
+import { useVaultService } from "@/platform/services";
+import { droppedItems } from "../lib/vaultImportDrop";
+import { ChosenItemList, ChosenItemsPicker } from "./ChosenItems";
 
 interface ImportIntoVaultModalProps {
   /** The vault whose window is open; `null` keeps the window closed. */
@@ -54,7 +55,7 @@ export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalPr
 }
 
 /**
- * The vault's password, above the choice, what to import, where it lands,
+ * The vault's password, above the choice, the files and folders to import,
  * and Back up when it ends. Import starts the job, which the list owns: the
  * window shows it with Stop, which keeps what got in, and the list closes the
  * window when it ends. A failure brings back what was typed and chosen, with a
@@ -75,44 +76,30 @@ function ImportIntoVaultWindow({
 }: Omit<ImportIntoVaultModalProps, "vault"> & { vault: VaultListItem }) {
   const { t } = useTranslation();
   const vaultService = useVaultService();
-  const createVaultService = useCreateVaultService();
   const passwordId = useId();
-  const sourceId = useId();
-  /** Why the last pick failed; `null` once a pick answers. */
-  const [pickError, setPickError] = useState<I18nKey | null>(null);
+  const itemsId = useId();
   const [password, setPassword] = useState("");
-  const [source, setSource] = useState<ImportIntoSource | null>(null);
   const [backup, setBackup] = useImportIntoBackup(vaultService, vault.id);
 
   const { passwordError, reason } = failure;
-  /** The source or the backup changed: a refused password still waits for its own edit. */
+  /** The items or the backup changed: a refused password still waits for its own edit. */
   const clearReason = () => {
     if (reason !== null) onClearFailure();
   };
+  const { items, picking, pickError, add, remove } = useImportIntoItems({ onChange: clearReason });
   const running = job?.vaultId === vault.id ? job : null;
   const blocked = !vaultEditAllowed("action.import_into", vault, pipelineListStatus);
   const ready =
-    !blocked && password.length > 0 && source !== null && backup !== null && passwordError === null;
-
-  const choose = (kind: ImportIntoSource["kind"]) => {
-    setPickError(null);
-    const picked =
-      kind === "file"
-        ? createVaultService.selectImportPackageForProbe(t("vault.import.pick_file_title"))
-        : createVaultService.selectImportFolder?.(t("vault.import.pick_folder_title"));
-    void picked?.then(
-      (answer) => {
-        if (!answer) return;
-        setSource({ path: answer.path, name: answer.fileName, kind });
-        clearReason();
-      },
-      (error: unknown) => setPickError(desktopErrorI18nKey(error, "error.unexpected")),
-    );
-  };
+    !blocked &&
+    !picking &&
+    password.length > 0 &&
+    items.length > 0 &&
+    backup !== null &&
+    passwordError === null;
 
   const submit = () => {
-    if (!ready || source === null || backup === null) return;
-    onImport(vault, { source, backup }, password);
+    if (!ready || backup === null) return;
+    onImport(vault, { items, backup }, password);
   };
 
   const footer = running ? (
@@ -136,8 +123,6 @@ function ImportIntoVaultWindow({
     </div>
   );
 
-  const landing = source ? importIntoLanding(source) : null;
-
   return (
     <Modal
       open={!asideForQuestion}
@@ -157,8 +142,9 @@ function ImportIntoVaultWindow({
             copy={IMPORT_INTO_PROGRESS_COPY}
           />
           <p className="text-xs leading-relaxed text-on-surface-variant">
-            {t("modal.import_into.running", { source: running.sourceName })}
+            {t("modal.import_into.running")}
           </p>
+          <ChosenItemList items={chosenItemRows(running.items)} />
         </div>
       ) : (
         <fieldset disabled={blocked} className="min-w-0 space-y-4">
@@ -197,39 +183,48 @@ function ImportIntoVaultWindow({
               </p>
             ) : null}
           </SettingsField>
-          <SettingsField
-            label={t("modal.import_into.source")}
-            htmlFor={sourceId}
-            disabled={blocked}
-          >
-            <PathField
-              id={sourceId}
-              value={source?.name ?? ""}
-              openPath={source?.path ?? ""}
-              readOnly
-              placeholder={t("modal.import_into.source_none")}
+          <div role="group" aria-labelledby={itemsId} className="space-y-2">
+            <p id={itemsId} className="text-sm font-medium text-on-surface">
+              {t("modal.import_into.source")}
+            </p>
+            <ChosenItemsPicker
+              disabled={blocked || picking}
+              onPick={(kind) =>
+                add(() =>
+                  vaultService.pickImportItems(
+                    kind,
+                    t(
+                      kind === "folder"
+                        ? "vault.import.pick_folder_title"
+                        : "vault.import.pick_files_title",
+                    ),
+                  ),
+                )
+              }
+              onDrop={(snapshot) =>
+                add(async () =>
+                  (await droppedItems(snapshot)).map(({ path, kind }) => ({
+                    path,
+                    name: fileNameOfPath(path),
+                    kind,
+                  })),
+                )
+              }
             />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="secondary" size="md" onClick={() => choose("file")}>
-                {t("modal.import_into.choose_file")}
-              </Button>
-              {createVaultService.selectImportFolder ? (
-                <Button type="button" variant="ghost" size="md" onClick={() => choose("folder")}>
-                  {t("modal.import_into.choose_folder")}
-                </Button>
-              ) : null}
-            </div>
             {pickError ? (
               <p role="alert" className="text-xs text-on-error-container">
-                {t(pickError)}
+                {t(desktopErrorI18nKey(pickError, "error.unexpected"))}
               </p>
             ) : null}
-            {landing ? (
-              <p className="text-xs leading-relaxed text-on-surface-variant">
-                {t("modal.import_into.lands", landing)}
-              </p>
-            ) : null}
-          </SettingsField>
+            <ChosenItemList
+              items={chosenItemRows(items)}
+              disabled={blocked || picking}
+              onRemove={remove}
+            />
+            <p className="text-xs leading-relaxed text-on-surface-variant">
+              {t("modal.import_into.lands")}
+            </p>
+          </div>
           <SwitchRow
             checked={backup ?? false}
             disabled={backup === null}

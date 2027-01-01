@@ -1,22 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { vaultRowFixture } from "../../vault/tests/fixtures.shared";
 import { vaultImportIntoMenuShown } from "../menu";
-import { importIntoLanding } from "../source";
-
-describe("importIntoLanding", () => {
-  it("names a folder and its first numbered form", () => {
-    expect(importIntoLanding({ path: "/home/a/Photos", name: "Photos", kind: "folder" })).toEqual({
-      name: "Photos",
-      numbered: "Photos_2",
-    });
-  });
-
-  it("numbers a file before its extension", () => {
-    expect(
-      importIntoLanding({ path: "/home/a/photo.jpg", name: "photo.jpg", kind: "file" }),
-    ).toEqual({ name: "photo.jpg", numbered: "photo_2.jpg" });
-  });
-});
 
 describe("vaultImportIntoMenuShown", () => {
   it("offers the import on a closed vault only", () => {

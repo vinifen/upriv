@@ -86,8 +86,14 @@ export type UprivCoreNativeModule = {
    */
   mountTree(treeUri: string): string;
   /**
-   * Drop a tree's mount. Its grant stays until it is released. `false` while
-   * a removal of a stopped export's file still writes there: the mount stays.
+   * Let Rust read one file the person picked, and return its root, which is
+   * the file itself. Binds only.
+   */
+  mountDocument(uri: string): string;
+  /**
+   * Drop a tree's or a file's mount. A tree's grant stays until it is
+   * released. `false` while a removal of a stopped export's file still writes
+   * there: the mount stays.
    */
   unmountTree(treeUri: string): boolean;
   /** The trees Rust reaches now. */

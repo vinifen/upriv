@@ -248,8 +248,19 @@ class UprivCoreModule : Module() {
     }
 
     /**
-     * Drop a tree's mount. Its grant stays until it is released. `false` while
-     * a removal of a stopped export's file still writes there: the mount stays.
+     * Let Rust read one file the person picked, and return its root: the root
+     * is the file. Binds only, and lasts until `unmountTree`.
+     */
+    Function("mountDocument") { uri: String ->
+      ensureRuntimeConfigured()
+      val context = requireContext().applicationContext
+      mountSafTreeFs(uri, PickedDocument(context, Uri.parse(uri)))
+    }
+
+    /**
+     * Drop a tree's or a file's mount. A tree's grant stays until it is
+     * released. `false` while a removal of a stopped export's file still
+     * writes there: the mount stays.
      */
     Function("unmountTree") { uri: String ->
       if (safCleanupPending(uri.trim())) {

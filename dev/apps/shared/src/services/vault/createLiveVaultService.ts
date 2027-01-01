@@ -71,8 +71,10 @@ export interface LiveVaultRpc {
    * its copy could not read.
    */
   importOsPath?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
-  /** `vault_import_into`: a chosen file or folder into a closed vault. */
+  /** `vault_import_into`: what was chosen into a closed vault. */
   importInto?: (vaultId: string, input: ImportIntoInput, job: string) => Promise<ImportedInto>;
+  /** The system's file or folder screen, for {@link VaultService.pickImportItems}. */
+  pickImportItems?: VaultService["pickImportItems"];
   /** `vault_close_phase`, read while an import into a vault runs, for its close's backup. */
   closePhase?: (vaultId: string) => Promise<VaultCloseState | null>;
 }
@@ -125,6 +127,10 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
         events,
         IMPORT_CLOSE_PHASE_POLL_MS,
       );
+    },
+    async pickImportItems(kind, title) {
+      if (!rpc.pickImportItems) notImplemented("Import into a vault");
+      return rpc.pickImportItems(kind, title);
     },
     async getSettings(vaultId) {
       const settings = await rpc.getSettings(vaultId);

@@ -200,7 +200,7 @@ const NOTES: VaultListItem = {
 };
 
 const CHOICE: ImportIntoChoice = {
-  source: { path: "/home/a/Photos", name: "Photos", kind: "folder" },
+  items: [{ path: "/home/a/Photos", name: "Photos", kind: "folder" }],
   backup: true,
 };
 
@@ -707,7 +707,7 @@ describe("useVaultListScreen: an import into a vault", () => {
     expect(hook.result.current.importInto.asideForQuestion).toBe(false);
     expect(mocks.vaultService.importInto).toHaveBeenLastCalledWith(
       "notes",
-      { password: "secret", source: "/home/a/Photos", leaveOut: true, backup: true },
+      { password: "secret", items: CHOICE.items, leaveOut: true, backup: true },
       expect.any(String),
       expect.anything(),
     );

@@ -170,6 +170,15 @@ export function mountTree(treeUri: string): string {
   }
 }
 
+/** Let Rust read one file the person picked, and return its root, which is the file itself. */
+export function mountDocument(uri: string): string {
+  try {
+    return requireNative().mountDocument(uri.trim());
+  } catch (error) {
+    throw toSafRpcError(error, uri);
+  }
+}
+
 /**
  * The tree a path Rust uses is in, and the rest of the path: the data folder
  * at `/upriv-saf-root`, or a picked tree at its own root. `null` for any

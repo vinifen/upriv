@@ -528,19 +528,22 @@ describe("import into a vault rpc", () => {
   });
 
   const input = {
-    password: "pw",
-    source: "/upriv-saf-tree/3f2a",
-    name: "Camera",
+    password: "secret",
+    items: [
+      { path: "content://camera", name: "Camera", kind: "folder" as const },
+      { path: "content://cloud/9", name: "Trip.pdf", kind: "file" as const },
+    ],
     leaveOut: false,
     backup: true,
   };
+  const paths = ["/upriv-saf-tree/k1", "/upriv-saf-tree/k2"];
 
-  it("sends the picked tree's root with its picker's name as one job, and reads where it landed", async () => {
+  it("sends where each item is read with its picker's name as one job, and reads where they landed", async () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({
         ok: true,
         result: {
-          name: "Camera_2",
+          names: ["Camera_2", "Trip.pdf"],
           imported: 3,
           leftOut: 0,
           unreadable: { count: 0, items: [] },
@@ -550,17 +553,29 @@ describe("import into a vault rpc", () => {
       }),
     );
     const { rpcVaultImportInto } = await import("../rpc");
-    const result = await rpcVaultImportInto("notes", input, "job-5");
+    const result = await rpcVaultImportInto("notes", input, paths, "job-5");
     const [method, params] = native.invoke.mock.calls[0];
     expect(method).toBe("vault_import_into");
-    expect(JSON.parse(params)).toEqual({ id: "notes", ...input, job: "job-5" });
-    expect(result).toMatchObject({ name: "Camera_2", imported: 3, stopped: false });
+    expect(JSON.parse(params)).toEqual({
+      id: "notes",
+      password: "secret",
+      items: [
+        { path: "/upriv-saf-tree/k1", name: "Camera" },
+        { path: "/upriv-saf-tree/k2", name: "Trip.pdf" },
+      ],
+      leaveOut: false,
+      backup: true,
+      job: "job-5",
+    });
+    expect(result).toMatchObject({ names: ["Camera_2", "Trip.pdf"], imported: 3, stopped: false });
   });
 
   it("refuses an answer that is not one", async () => {
     native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: "done" }));
     const { rpcVaultImportInto } = await import("../rpc");
-    await expect(rpcVaultImportInto("notes", input, "job-5")).rejects.toBeInstanceOf(RpcError);
+    await expect(rpcVaultImportInto("notes", input, paths, "job-5")).rejects.toBeInstanceOf(
+      RpcError,
+    );
   });
 });
 

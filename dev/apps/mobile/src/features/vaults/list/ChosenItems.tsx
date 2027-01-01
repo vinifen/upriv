@@ -1,0 +1,94 @@
+import { StyleSheet, Text, View } from "react-native";
+import type { ChosenItemRow, ChosenKind } from "@upriv/shared";
+import { Icon } from "@/components/icons";
+import { Button, IconButton } from "@/components/ui";
+import { useTranslation } from "@/i18n";
+import { useTheme } from "@/theme";
+import { radii, spacing } from "@/theme/tokens";
+
+interface ChosenItemsPickerProps {
+  disabled: boolean;
+  /** Opens the system's file or folder screen. */
+  onPick: (kind: ChosenKind) => void;
+}
+
+/** Where a window that takes several files and folders is given them. */
+export function ChosenItemsPicker({ disabled, onPick }: ChosenItemsPickerProps) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.buttons}>
+      <Button
+        variant="secondary"
+        disabled={disabled}
+        onPress={() => onPick("file")}
+        label={t("chosen_items.files")}
+      />
+      <Button
+        variant="secondary"
+        disabled={disabled}
+        onPress={() => onPick("folder")}
+        label={t("chosen_items.folder")}
+      />
+    </View>
+  );
+}
+
+interface ChosenItemListProps {
+  items: readonly ChosenItemRow[];
+  disabled?: boolean;
+  /** Takes an item off the list. Left out while the list cannot change. */
+  onRemove?: (index: number) => void;
+}
+
+/** What was chosen so far: each item's kind, name, and folder, and what takes it off the list. */
+export function ChosenItemList({ items, disabled = false, onRemove }: ChosenItemListProps) {
+  const { t } = useTranslation();
+  const { colors, typography } = useTheme();
+  if (items.length === 0) return null;
+  const detailText = [typography.caption, { color: colors.onSurfaceVariant }];
+  return (
+    <View style={[styles.list, { borderColor: colors.outlineVariant }]}>
+      {items.map(({ key, name, place, kind, detail }, index) => (
+        <View
+          key={key}
+          style={[
+            styles.row,
+            index > 0 && { borderTopWidth: 1, borderTopColor: colors.outlineVariant },
+          ]}
+        >
+          <Icon name={kind} size={18} color={colors.onSurfaceVariant} />
+          <View style={styles.name}>
+            <Text style={[typography.body, { color: colors.onSurface }]}>{name}</Text>
+            {place ? (
+              <Text numberOfLines={1} ellipsizeMode="head" style={detailText}>
+                {place}
+              </Text>
+            ) : null}
+          </View>
+          {detail ? <Text style={detailText}>{detail}</Text> : null}
+          {onRemove ? (
+            <IconButton
+              icon="remove"
+              label={t("chosen_items.remove", { name })}
+              disabled={disabled}
+              onPress={() => onRemove(index)}
+            />
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  buttons: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  list: { borderWidth: 1, borderRadius: radii.lg },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  name: { flex: 1 },
+});

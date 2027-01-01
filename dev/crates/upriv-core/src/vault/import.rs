@@ -44,9 +44,7 @@ use super::folder_vault::{look_into, ChosenFolder};
 use super::found_vault::{in_zip, Found};
 use super::meta_folder::SETTINGS_MAX_BYTES;
 use super::new_files::{flush_folders, NewFiles};
-use super::os_import::{
-    drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem, ChosenName,
-};
+use super::os_import::{drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem};
 use super::persistence::{backup_written_at, save_vault_persistence, VaultPersistence, WrittenZip};
 use super::taken_names::settle_identity;
 use super::unfinished::{forget_import, record_import};
@@ -206,7 +204,7 @@ fn copy_from_folder(
         // that takes it later finds the mark.
         with_held_vault(hold, || Ok(()))?;
     }
-    let (name, ..) = ChosenName::Kept(chosen.name).of(chosen.path);
+    let (name, ..) = chosen.names();
     copy_vault(root, settings, &mut vault, &name, keep_backups, job)
 }
 

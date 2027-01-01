@@ -42,7 +42,7 @@ A panel that opens inside a window (a confirmation, a row's editor) scrolls into
 
 ## When a picker opens
 
-1. **Only from the button that names it:** Choose folder, Choose file, Browse…, Import files, Import folder, Add folder, and a phone row's Confirm.
+1. **Only from the button that names it:** Choose folder, Choose file, Choose files, Browse…, Import files, Import folder, Add folder, and a phone row's Confirm.
 2. Never from Enter, from choosing an option, or from Export. With the folder missing, Enter puts the cursor in the folder field on desktop and closes the keyboard on a phone, so the field and its button show.
 3. A picked folder fills its field and starts nothing. The primary action starts the work.
 

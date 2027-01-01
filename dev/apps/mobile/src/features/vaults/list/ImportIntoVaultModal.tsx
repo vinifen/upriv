@@ -1,18 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   IMPORT_INTO_PROGRESS_COPY,
-  importIntoLanding,
+  chosenItemRows,
   requireVaultEditLockedI18nKey,
   vaultEditAllowed,
   type ImportIntoChoice,
-  type ImportIntoSource,
   type VaultListItem,
   type VaultPipelineListStatus,
   type WindowFailure,
 } from "@upriv/shared";
-import { useImportIntoBackup, type ImportIntoJob } from "@upriv/shared/react";
-import { PathField } from "@/components/PathField";
+import { useImportIntoBackup, useImportIntoItems, type ImportIntoJob } from "@upriv/shared/react";
 import { FieldLabel, PasswordInput, SwitchRow } from "@/components/settings";
 import {
   Button,
@@ -22,13 +20,14 @@ import {
   Modal,
   ModalFooterActions,
 } from "@/components/ui";
-import { pickImportFolderGrant } from "@/features/vaults/file-manager/lib/osFileImport";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
-import { createPickedFolderHold } from "@/lib/pickedFolderHold";
+import { mobileErrorI18nKey } from "@/lib/errorMessages";
+import { chosenFolders, createPickedFolderHold } from "@/lib/pickedFolderHold";
 import { usePickedFolderGrants, useVaultService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
+import { ChosenItemList, ChosenItemsPicker } from "./ChosenItems";
 
 interface ImportIntoVaultModalProps {
   /** The vault whose window is open; `null` keeps the window closed. */
@@ -58,11 +57,11 @@ export function ImportIntoVaultModal({ vault, ...props }: ImportIntoVaultModalPr
 }
 
 /**
- * The vault's password, above the choice, the folder to import (a picked
- * storage-access folder: a phone imports a folder), where it lands, and Back
- * up when it ends. The window holds the grant of the folder it shows until it
- * closes. Import starts the job, which the list owns: the window shows it with
- * Stop, which keeps what got in, and the list closes the window when it ends.
+ * The vault's password, above the choice, the files and folders to import,
+ * and Back up when it ends. The window holds the grants of the folders it
+ * shows until it closes. Import starts the job, which the list owns: the
+ * window shows it with Stop, which keeps what got in, and the list closes the
+ * window when it ends.
  * A failure brings back what was typed and chosen, with a refused password
  * marked on its field and any other reason above the buttons, and so does the
  * answer to a question about items that cannot be imported. Closed meanwhile,
@@ -86,73 +85,34 @@ function ImportIntoVaultWindow({
   const [hold] = useState(() => createPickedFolderHold(grants));
   const [password, setPassword] = useState("");
   const passwordRef = useOpeningFocus(password);
-  const [source, setSource] = useState<ImportIntoSource | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [pickFailed, setPickFailed] = useState(false);
   const [backup, setBackup] = useImportIntoBackup(vaultService, vault.id);
-  const mounted = useRef(true);
-
-  // The folder shown keeps its grant until the window closes.
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      hold.clear();
-    };
-  }, [hold]);
-  useEffect(() => {
-    if (source) hold.pick(source.path);
-  }, [hold, source]);
 
   const { passwordError, reason } = failure;
-  /** The source or the backup changed: a refused password still waits for its own edit. */
+  /** The items or the backup changed: a refused password still waits for its own edit. */
   const clearReason = () => {
     if (reason !== null) onClearFailure();
   };
+  const { items, picking, pickError, add, remove } = useImportIntoItems({
+    onChange: clearReason,
+    onLate: (late) => chosenFolders(late).forEach(hold.drop),
+  });
+  // The folders shown keep their grants until the window closes.
+  useEffect(() => hold.keep(chosenFolders(items)), [hold, items]);
+  useEffect(() => () => hold.keep([]), [hold]);
   const running = job?.vaultId === vault.id ? job : null;
   const blocked = !vaultEditAllowed("action.import_into", vault, pipelineListStatus);
   const ready =
     !blocked &&
     !picking &&
     password.length > 0 &&
-    source !== null &&
+    items.length > 0 &&
     backup !== null &&
     passwordError === null;
 
-  const chooseFolder = () => {
-    if (picking) return;
-    setPicking(true);
-    setPickFailed(false);
-    void pickImportFolderGrant()
-      .then((grant) => {
-        if (!grant) return;
-        // A pick that answers after the window closed is not kept.
-        if (!mounted.current) {
-          hold.drop(grant.directoryUri);
-          return;
-        }
-        setSource({
-          path: grant.directoryUri,
-          name: grant.folderName,
-          kind: "folder",
-          namedByPicker: true,
-        });
-        clearReason();
-      })
-      .catch(() => {
-        if (mounted.current) setPickFailed(true);
-      })
-      .finally(() => {
-        if (mounted.current) setPicking(false);
-      });
-  };
-
   const submit = () => {
-    if (!ready || source === null || backup === null) return;
-    onImport(vault, { source, backup }, password);
+    if (!ready || backup === null) return;
+    onImport(vault, { items, backup }, password);
   };
-
-  const landing = source ? importIntoLanding(source) : null;
 
   return (
     <Modal
@@ -196,8 +156,9 @@ function ImportIntoVaultWindow({
             copy={IMPORT_INTO_PROGRESS_COPY}
           />
           <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
-            {t("modal.import_into.running", { source: running.sourceName })}
+            {t("modal.import_into.running")}
           </Text>
+          <ChosenItemList items={chosenItemRows(running.items)} />
         </View>
       ) : (
         <View style={styles.body}>
@@ -234,33 +195,37 @@ function ImportIntoVaultWindow({
           </View>
           <View style={styles.group}>
             <FieldLabel>{t("modal.import_into.source")}</FieldLabel>
-            <PathField
-              value={source?.name ?? ""}
-              openPath={source?.path ?? ""}
-              editable={false}
-              placeholder={t("modal.import_into.source_none")}
-            />
-            <Button
-              size="sm"
-              variant="ghost"
-              label={t("modal.import_into.choose_folder")}
+            <ChosenItemsPicker
               disabled={blocked || picking}
-              busy={picking}
-              onPress={chooseFolder}
+              onPick={(kind) =>
+                add(() =>
+                  vaultService.pickImportItems(
+                    kind,
+                    t(
+                      kind === "folder"
+                        ? "vault.import.pick_folder_title"
+                        : "vault.import.pick_files_title",
+                    ),
+                  ),
+                )
+              }
             />
-            {pickFailed ? (
+            {pickError ? (
               <Text
                 accessibilityRole="alert"
                 style={[typography.caption, { color: colors.onErrorContainer }]}
               >
-                {t("error.unexpected")}
+                {t(mobileErrorI18nKey(pickError, "error.unexpected"))}
               </Text>
             ) : null}
-            {landing ? (
-              <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
-                {t("modal.import_into.lands", landing)}
-              </Text>
-            ) : null}
+            <ChosenItemList
+              items={chosenItemRows(items)}
+              disabled={blocked || picking}
+              onRemove={remove}
+            />
+            <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
+              {t("modal.import_into.lands")}
+            </Text>
           </View>
           <SwitchRow
             label={t("modal.import_into.backup")}

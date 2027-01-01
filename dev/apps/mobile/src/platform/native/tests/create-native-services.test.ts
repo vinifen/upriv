@@ -65,6 +65,7 @@ const rpc = vi.hoisted(() => ({
   rpcVaultExportToFolder: vi.fn(),
   rpcVaultImportProbe: vi.fn(),
   rpcVaultImportStore: vi.fn(),
+  rpcVaultImportInto: vi.fn(),
   rpcVaultUnfinishedSweep: vi.fn(),
   rpcDataFolderExport: vi.fn(),
   rpcJobStatus: vi.fn(async () => null),
@@ -75,6 +76,7 @@ const bridge = vi.hoisted(() => ({
   checkSafRoot: vi.fn<(uri: string) => Promise<void>>(),
   unmountSafRoot: vi.fn(),
   mountTree: vi.fn((uri: string) => `/upriv-saf-tree/${uri.length}`),
+  mountDocument: vi.fn(() => "/upriv-saf-tree/file"),
   unmountTree: vi.fn(() => true),
   checkTree: vi.fn(),
   safPersist: vi.fn(),
@@ -111,6 +113,7 @@ vi.mock("@/platform/native/safDataFolder", () => ({
     state.root = null;
   },
   mountTree: bridge.mountTree,
+  mountDocument: bridge.mountDocument,
   unmountTree: bridge.unmountTree,
   checkTree: bridge.checkTree,
 }));
@@ -684,6 +687,60 @@ describe("a new vault from what was picked", () => {
     await vault.createVault(copyOf(zip), "job-copy");
     expect(rpc.rpcVaultImportStore).toHaveBeenCalledWith(copyOf(zip), "job-copy");
     expect(bridge.mountTree).not.toHaveBeenCalled();
+  });
+});
+
+describe("an import into a vault from what was picked", () => {
+  const FILE = "content://com.cloud.docs/document/9";
+
+  it("lists several picked files where they are, with nothing copied, and a folder by its name", async () => {
+    bridge.pickPhoneFiles.mockResolvedValueOnce([
+      { uri: FILE, name: "Trip.pdf", size: -1 },
+      { uri: `${FILE}0`, name: "b.pdf", size: 3 },
+    ]);
+    const { vault } = await services();
+    await expect(vault.pickImportItems("file", "Import files")).resolves.toEqual([
+      { path: FILE, name: "Trip.pdf", kind: "file" },
+      { path: `${FILE}0`, name: "b.pdf", kind: "file" },
+    ]);
+    expect(bridge.pickPhoneFiles).toHaveBeenCalledWith({ multiple: true, copy: false });
+
+    bridge.pickPhoneFolder.mockResolvedValueOnce(PICKED);
+    const [folder, ...rest] = await vault.pickImportItems("folder", "Import folder");
+    expect(folder).toMatchObject({ path: PICKED, kind: "folder" });
+    expect(rest).toEqual([]);
+
+    bridge.pickPhoneFiles.mockResolvedValueOnce(null);
+    await expect(vault.pickImportItems("file", "Import files")).resolves.toEqual([]);
+    bridge.pickPhoneFolder.mockResolvedValueOnce(null);
+    await expect(vault.pickImportItems("folder", "Import folder")).resolves.toEqual([]);
+  });
+
+  it("gives core each item where it is read, and lets go of both once the import ends", async () => {
+    const answer = { names: ["Trip.pdf", "Camera"] };
+    rpc.rpcVaultImportInto.mockResolvedValueOnce(answer);
+    const { vault } = await services();
+    const input = {
+      password: "pw",
+      items: [
+        { path: FILE, name: "Trip.pdf", kind: "file" as const },
+        { path: PICKED, name: "Camera", kind: "folder" as const },
+      ],
+      leaveOut: false,
+      backup: false,
+    };
+    const events = { onBackup: vi.fn() };
+    await expect(vault.importInto("notes", input, "job-1", events)).resolves.toBe(answer);
+    expect(rpc.rpcVaultImportInto).toHaveBeenCalledWith(
+      "notes",
+      input,
+      ["/upriv-saf-tree/file", `/upriv-saf-tree/${PICKED.length}`],
+      "job-1",
+    );
+    // What does not answer is for core to name: nothing is looked at first.
+    expect(bridge.checkTree).not.toHaveBeenCalled();
+    expect(bridge.unmountTree.mock.calls).toEqual([[FILE], [PICKED]]);
+    expect(bridge.safReleaseImportTree).toHaveBeenCalledExactlyOnceWith(PICKED);
   });
 });
 

@@ -403,6 +403,9 @@ export function createMobileMockServices(): AppServices {
       async importInto() {
         throw new RpcError("not_implemented", "mock: import into a vault is not implemented");
       },
+      async pickImportItems() {
+        throw new RpcError("not_implemented", "mock: import into a vault is not implemented");
+      },
       async diskUsage() {
         return null;
       },

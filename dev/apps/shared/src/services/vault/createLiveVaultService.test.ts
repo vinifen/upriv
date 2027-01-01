@@ -12,6 +12,8 @@ import {
 
 const NO_VAULTS = { vaults: [], takenNames: [], lettersLost: false };
 
+const PHOTOS = { path: "/home/a/Photos", name: "Photos", kind: "folder" } as const;
+
 describe("createLiveVaultService", () => {
   it("starts without settings persist until saveSettings is wired", () => {
     const service = createLiveVaultService({
@@ -133,10 +135,10 @@ describe("createLiveVaultService", () => {
     });
     expect(service.canImportInto).toBe(true);
     const onBackup = vi.fn();
-    const input = { password: "secret", source: "/home/a/Photos", leaveOut: false, backup: true };
+    const input = { password: "secret", items: [PHOTOS], leaveOut: false, backup: true };
     const imported = service.importInto("notes", input, "job-1", { onBackup });
     await vi.waitFor(() => expect(onBackup).toHaveBeenCalledWith(progress));
-    const result = parseImportedInto({ name: "Photos", imported: 3 });
+    const result = parseImportedInto({ names: ["Photos"], imported: 3 });
     finish(result);
     await expect(imported).resolves.toBe(result);
     expect(importInto).toHaveBeenCalledWith("notes", input, "job-1");
@@ -155,7 +157,7 @@ describe("createLiveVaultService", () => {
     await expect(
       service.importInto(
         "notes",
-        { password: "secret", source: "/a", leaveOut: false, backup: false },
+        { password: "secret", items: [PHOTOS], leaveOut: false, backup: false },
         "job-1",
         { onBackup: vi.fn() },
       ),

@@ -409,9 +409,13 @@ enum VaultImportProbeParams {
 /// The path of what was chosen, as the picker gave it: a name may end in a space.
 fn chosen_path(path: &str) -> Result<&str, RpcResponse> {
     if path.trim().is_empty() {
-        return Err(err("invalid_request", "source path is required".into()));
+        return Err(source_required());
     }
     Ok(path)
+}
+
+fn source_required() -> RpcResponse {
+    err("invalid_request", "source path is required".into())
 }
 
 /// What the person said about the items that cannot be imported (`leaveOut`).
@@ -1410,16 +1414,23 @@ pub(super) fn import_room_rpc(params: Value) -> RpcResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImportItemParam {
+    /// The chosen file or folder.
+    path: String,
+    /// The name it lands under when `path` does not end in it: a phone's
+    /// picked folder or file, mounted at `/upriv-saf-tree/<key>`, sends its
+    /// picker's name. Left out, the path's own name is used.
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultImportIntoParams {
     id: String,
     password: SecretString,
-    /// The chosen file or folder.
-    source: String,
-    /// The name it lands under when `source` does not end in it: a phone's
-    /// picked folder, mounted at `/upriv-saf-tree/<key>`, sends its picker's
-    /// name. Left out, the path's own name is used.
-    #[serde(default)]
-    name: Option<String>,
+    /// The chosen files and folders, in the order they were chosen.
+    items: Vec<ImportItemParam>,
     /// The person chose to import without the items that cannot be imported.
     #[serde(default)]
     leave_out: bool,
@@ -1429,10 +1440,26 @@ struct VaultImportIntoParams {
     job: String,
 }
 
-/// Import a chosen file or folder into a closed vault. Answers where it
-/// landed, the files that went in, those left out (counted, or named as
-/// `unreadable`), `stopped`, the open's `storageReset`, and the close as
-/// `vault_close` answers it (`close`).
+/// Everything that was chosen, as core takes it: at least one file or folder.
+fn chosen_items(items: &[ImportItemParam]) -> Result<Vec<ChosenItem<'_>>, RpcResponse> {
+    if items.is_empty() {
+        return Err(source_required());
+    }
+    items
+        .iter()
+        .map(|item| {
+            Ok(ChosenItem {
+                path: Path::new(chosen_path(&item.path)?),
+                name: item.name.as_deref(),
+            })
+        })
+        .collect()
+}
+
+/// Import the chosen files and folders into a closed vault. Answers the
+/// `names` they landed under, the files that went in, those left out (counted,
+/// or named as `unreadable`), `stopped`, the open's `storageReset`, and the
+/// close as `vault_close` answers it (`close`).
 pub(super) fn vault_import_into(params: Value) -> RpcResponse {
     let parsed: VaultImportIntoParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -1441,30 +1468,26 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
-    let source = match chosen_path(&parsed.source) {
-        Ok(path) => path,
+    let chosen = match chosen_items(&parsed.items) {
+        Ok(chosen) => chosen,
         Err(response) => return response,
     };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let chosen = ChosenItem {
-        path: Path::new(source),
-        name: parsed.name.as_deref(),
-    };
     match import_into_vault(
         &root,
         &parsed.id,
         parsed.password.as_bytes(),
-        chosen,
+        &chosen,
         blocked_items(parsed.leave_out),
         parsed.backup,
         &parsed.job,
     ) {
         Ok(imported) => {
             let mut answer = json!({
-                "name": imported.name,
+                "names": imported.names,
                 "imported": imported.imported,
                 "leftOut": imported.left_out,
                 "renamed": imported.renamed,

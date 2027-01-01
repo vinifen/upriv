@@ -35,7 +35,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
   /** Bumped by `cancelPick`, so a pick still open when the window closed is not kept. */
   const pickGen = useRef(0);
 
-  useEffect(() => () => hold.clear(), [hold]);
+  useEffect(() => () => hold.keep([]), [hold]);
 
   const choose = useCallback(() => {
     if (pickOpen.current) return;
@@ -44,7 +44,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
     setPicking(true);
     setPickFailed(false);
     void dataFolder
-      .pickFolder(hold.held(), pickerTitle)
+      .pickFolder(path || null, pickerTitle)
       .then((picked) => {
         const folder = picked?.trim();
         if (!folder) return;
@@ -52,7 +52,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
           hold.drop(folder);
           return;
         }
-        hold.pick(folder);
+        hold.keep([folder]);
         setPath(folder);
       })
       .catch(() => {
@@ -62,7 +62,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
         pickOpen.current = false;
         setPicking(false);
       });
-  }, [hold, pickerTitle, dataFolder]);
+  }, [hold, path, pickerTitle, dataFolder]);
 
   const cancelPick = useCallback(() => {
     pickGen.current += 1;
