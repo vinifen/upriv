@@ -1,5 +1,13 @@
 import { useFolderPosition, type FolderPosition, usePathPreview } from "@upriv/shared/react";
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { useRef, useState } from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type TextInput,
+  type ViewStyle,
+} from "react-native";
 import { ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
 import { ThemedInput } from "@/components/settings/settingsFields";
@@ -28,7 +36,15 @@ export type RowFolderEdit =
       onPath: (path: string) => void;
     };
 
-/** A choice's place in the order, as a number the person types. */
+/** How soon after a typed move a field that loses the focus lost it to the move. */
+const MOVE_BLUR_MS = 500;
+
+/**
+ * A choice's place in the order, as a number the person types. React Native
+ * moves a card up by taking it out of the screen and putting it back, and
+ * Android then takes the focus from its field and closes the keyboard, so the
+ * field takes the focus again and goes on from the digit just typed.
+ */
 function PositionField({
   position,
   style,
@@ -38,7 +54,17 @@ function PositionField({
 }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const field = useFolderPosition(position);
+  const input = useRef<TextInput>(null);
+  const movedAt = useRef(-Infinity);
+  /** The focus stays from one digit to the next, which then joins the number. */
+  const [typing, setTyping] = useState(false);
+  const field = useFolderPosition({
+    ...position,
+    move: (place) => {
+      movedAt.current = Date.now();
+      position.move(place);
+    },
+  });
   return (
     <View style={style}>
       <Text style={[typography.caption, styles.label, { color: colors.onSurfaceVariant }]}>
@@ -46,11 +72,23 @@ function PositionField({
       </Text>
       <ThemedInput
         accessibilityLabel={t("folder_list.field.position")}
+        ref={input}
         keyboardType="number-pad"
-        selectTextOnFocus
+        selectTextOnFocus={!typing}
         value={field.value}
-        onChangeText={field.change}
-        onBlur={field.onBlur}
+        onChangeText={(text) => {
+          setTyping(true);
+          field.change(text);
+        }}
+        onBlur={() => {
+          if (Date.now() - movedAt.current < MOVE_BLUR_MS) {
+            movedAt.current = -Infinity;
+            input.current?.focus();
+            return;
+          }
+          setTyping(false);
+          field.onBlur();
+        }}
       />
     </View>
   );

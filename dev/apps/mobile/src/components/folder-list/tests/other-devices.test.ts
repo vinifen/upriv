@@ -30,6 +30,7 @@ vi.mock("../RowEditor", () => ({ PositionEditor: "position-editor", RowEditor: "
 vi.mock("../FolderGrip", () => ({
   FolderGrip: "grip",
   GripRoom: "grip-room",
+  rowDragStyle: () => null,
   useRowDrag: () =>
     useFolderDrag(
       () => undefined,

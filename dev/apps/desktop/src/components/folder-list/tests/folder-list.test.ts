@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
@@ -379,29 +379,101 @@ describe("FolderList", () => {
     expect(screen.queryByRole("button", { name: "action.row_options Data folder" })).toBeNull();
   });
 
-  it("keeps a card moved by its grip or Use always on screen, and leaves the page alone for a Position", () => {
-    const seen: HTMLElement[] = [];
-    Element.prototype.scrollIntoView = function (this: HTMLElement) {
-      seen.push(this);
-    };
-    try {
+  describe("a card that moves", () => {
+    let seen: HTMLElement[];
+    beforeEach(() => {
+      vi.useFakeTimers();
+      seen = [];
+      Element.prototype.scrollIntoView = function (this: HTMLElement) {
+        seen.push(this);
+      };
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+    const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    /** The names of the cards that wear the mark of a move. */
+    const marked = () => cards().filter((item) => item.style.backgroundColor !== "");
+
+    /** Fourteen folders, Folder 1 to Folder 14, above the default folder. */
+    function renderLong() {
+      const rows = Array.from({ length: 14 }, (_, index) => ({
+        number: index + 1,
+        name: `Folder ${index + 1}`,
+        path: `/media/${index + 1}`,
+      }));
+      const order = [...rows.map((row) => row.number), "default" as const];
+      const initial = { [HERE.id]: { system: "linux" as const, order, next_number: 15, rows } };
+      render(createElement(Harness, { initial }));
+    }
+    const placeOf = (label: string) => cards().indexOf(card(label)) + 1;
+    /** Opens the Position field of `label`, as a person who clicks into it. */
+    function openPosition(label: string) {
+      choose(label, "folder_list.action.edit");
+      wait(1_000);
+      const field = within(card(label)).getByRole<HTMLInputElement>("spinbutton");
+      field.focus();
+      return field;
+    }
+    const type = (field: HTMLInputElement, value: string) =>
+      fireEvent.change(field, { target: { value } });
+
+    it("comes into sight at once by its grip or Use always, and stays marked for a moment", () => {
       render(createElement(Harness, { initial: HERE_ONLY }));
-      choose("First", "folder_list.action.edit");
-      expect(seen).toEqual([]);
-      fireEvent.change(within(card("First")).getByRole("spinbutton"), { target: { value: "3" } });
-      expect(order()).toEqual(["Second", "Data folder", "First"]);
-      expect(seen).toEqual([]);
       fireEvent.keyDown(
         within(card("First")).getByRole("button", { name: "action.drag_reorder" }),
-        { key: "ArrowUp" },
+        { key: "ArrowDown" },
       );
+      expect(order()).toEqual(["Second", "First", "Data folder"]);
       expect(seen).toEqual([card("First")]);
+      expect(marked()).toEqual([card("First")]);
       choose("First", "folder_list.action.use_always");
       expect(seen).toEqual([card("First"), card("First")]);
-      expect(order()).toEqual(["First", "Second", "Data folder"]);
-    } finally {
-      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
-    }
+      expect(marked()).toEqual([card("First")]);
+      wait(2_000);
+      expect(marked()).toEqual([]);
+    });
+
+    it.each([
+      ["Folder 2", "8"],
+      ["Folder 8", "2"],
+    ])("comes into sight from %s to the Position %s, whose field keeps the focus", (name, to) => {
+      renderLong();
+      const field = openPosition(name);
+      type(field, to);
+      expect(placeOf(name)).toBe(Number(to));
+      expect(document.activeElement).toBe(field);
+      wait(1_000);
+      expect(seen).toEqual([card(name)]);
+      expect(marked()).toEqual([card(name)]);
+      expect(document.activeElement).toBe(field);
+    });
+
+    it("goes by place 1 to place 12 as 12 is typed, and the page follows once", () => {
+      renderLong();
+      const field = openPosition("Folder 5");
+      type(field, "1");
+      expect(placeOf("Folder 5")).toBe(1);
+      wait(200);
+      expect(seen).toEqual([]);
+      type(field, "12");
+      expect(placeOf("Folder 5")).toBe(12);
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("12");
+      wait(1_000);
+      expect(seen).toEqual([card("Folder 5")]);
+    });
+
+    it("stays where it is while the Position is empty", () => {
+      renderLong();
+      const field = openPosition("Folder 5");
+      type(field, "");
+      wait(1_000);
+      expect([field.value, placeOf("Folder 5"), seen]).toEqual(["", 5, []]);
+      fireEvent.blur(field);
+      expect(field.value).toBe("5");
+    });
   });
 
   it("drops a dragged card on the closest one, also between two cards and after a scroll", () => {

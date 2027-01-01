@@ -27,7 +27,7 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { ConfirmFolder, useGrantMissing } from "./ConfirmFolder";
 import { DeviceHeading } from "./DeviceName";
-import { FolderGrip, GRIP_ROOM, GripRoom, useRowDrag } from "./FolderGrip";
+import { FolderGrip, GRIP_ROOM, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
 import { OtherDevices } from "./OtherDevices";
 import {
   CARD_PADDING,
@@ -508,7 +508,7 @@ function ChoiceCard<F extends string>({
       collapsable={false}
       style={[
         rowCardStyle(colors, selected, attention, locked),
-        drag.target === card.place && { borderColor: colors.accent, borderWidth: 2 },
+        rowDragStyle(drag, card.place, colors),
       ]}
     >
       <View style={styles.top}>

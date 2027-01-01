@@ -12,7 +12,7 @@ export function rowCardClass(chosen: boolean, attention: boolean): string {
       ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
       : "border-outline-variant";
   return [
-    "scroll-my-2 rounded-xl border bg-surface-container px-2.5 py-2 transition-colors",
+    "scroll-my-2 rounded-xl border bg-surface-container px-2.5 py-2 transition-colors motion-reduce:transition-none",
     border,
   ].join(" ");
 }

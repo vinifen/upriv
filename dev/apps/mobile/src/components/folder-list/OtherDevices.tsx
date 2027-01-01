@@ -41,7 +41,7 @@ import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
 import { DeviceNameInput } from "./DeviceName";
-import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
+import { FolderGrip, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
 import { CARD_PADDING, ListBadge, ListOverline, PlaceMark, RowMenu, RowText } from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
@@ -356,9 +356,9 @@ function OtherDevice<F extends string>({
                       collapsable={false}
                       key={choice}
                       style={[
-                        drag.target === place && { borderWidth: 2, borderColor: colors.accent },
                         styles.row,
                         { backgroundColor: colors.surfaceContainerHigh },
+                        rowDragStyle(drag, place, colors),
                       ]}
                     >
                       <View style={styles.top}>
@@ -410,9 +410,9 @@ function OtherDevice<F extends string>({
                     collapsable={false}
                     key={row.number}
                     style={[
-                      drag.target === place && { borderWidth: 2, borderColor: colors.accent },
                       styles.row,
                       { backgroundColor: colors.surfaceContainerHigh },
+                      rowDragStyle(drag, place, colors),
                       problem ? { borderWidth: 2, borderColor: colors.vaultStatusRecovery } : null,
                     ]}
                   >

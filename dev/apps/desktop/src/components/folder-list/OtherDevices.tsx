@@ -46,7 +46,7 @@ import {
 } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { DeviceNameInput } from "./DeviceName";
-import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
+import { FolderGrip, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
 import { ListBadge, PlaceMark, RowMenu, RowText } from "./parts";
 import { PositionEditor, RowEditor } from "./RowEditor";
 
@@ -115,6 +115,10 @@ export function OtherDevices<F extends string>({
     </section>
   );
 }
+
+/** A choice's card inside another device's. */
+const DEVICE_CARD_CLASS =
+  "scroll-my-2 rounded-lg bg-surface-container-high px-2.5 py-2 transition-colors motion-reduce:transition-none";
 
 /** A device Remove device marked: Save drops this list's setting for it, Undo keeps it. */
 function RemovedDevice<F extends string>({
@@ -325,12 +329,10 @@ function OtherDevice<F extends string>({
                 return (
                   <li
                     ref={drag.row(place)}
-                    style={
-                      drag.target === place ? { outline: "2px solid var(--accent)" } : undefined
-                    }
+                    style={rowDragStyle(drag, place)}
                     {...rowMenuEvents}
                     key={choice}
-                    className="scroll-my-2 rounded-lg bg-surface-container-high px-2.5 py-2"
+                    className={DEVICE_CARD_CLASS}
                   >
                     <div className="flex items-center gap-2">
                       <FolderGrip drag={drag} position={position} />
@@ -373,11 +375,11 @@ function OtherDevice<F extends string>({
               return (
                 <li
                   ref={drag.row(place)}
-                  style={drag.target === place ? { outline: "2px solid var(--accent)" } : undefined}
+                  style={rowDragStyle(drag, place)}
                   key={row.number}
                   {...rowMenuEvents}
                   className={[
-                    "scroll-my-2 rounded-lg bg-surface-container-high px-2.5 py-2",
+                    DEVICE_CARD_CLASS,
                     problem ? "ring-2 ring-inset ring-[var(--vault-status-recovery)]" : "",
                   ].join(" ")}
                 >

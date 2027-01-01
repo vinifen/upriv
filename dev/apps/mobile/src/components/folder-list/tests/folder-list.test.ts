@@ -43,6 +43,7 @@ vi.mock("../FolderGrip", () => ({
   FolderGrip: "grip",
   GRIP_ROOM: 20,
   GripRoom: "grip-room",
+  rowDragStyle: () => null,
   useRowDrag: () => ({
     target: null,
     row: () => undefined,

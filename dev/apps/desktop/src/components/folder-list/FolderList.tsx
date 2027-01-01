@@ -26,7 +26,7 @@ import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, rowMenuEvents, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { DeviceHeading } from "./DeviceName";
-import { FolderGrip, GripRoom, useRowDrag } from "./FolderGrip";
+import { FolderGrip, GripRoom, rowDragStyle, useRowDrag } from "./FolderGrip";
 import {
   ListBadge,
   LOOSE_CARD_CLASS,
@@ -488,7 +488,7 @@ function ChoiceCard<F extends string>({
   return (
     <li
       ref={drag.row(card.place)}
-      style={drag.target === card.place ? { outline: "2px solid var(--accent)" } : undefined}
+      style={rowDragStyle(drag, card.place)}
       {...rowMenuEvents}
       className={rowCardClass(selected, attention)}
     >

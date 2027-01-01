@@ -1,9 +1,10 @@
 import { useFolderDrag, type FolderPosition } from "@upriv/shared/react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { useScrollPane } from "@/components/ui/RevealScrollView";
 import { VaultDragHandle } from "@/features/vaults/list/VaultDragHandle";
 import { useTranslation } from "@/i18n";
-import { spacing } from "@/theme/tokens";
+import type { ThemeColors } from "@/theme";
+import { mixHex, spacing } from "@/theme/tokens";
 import { CARD_PADDING } from "./parts";
 
 const GRIP_WIDTH = 28;
@@ -12,17 +13,31 @@ const GRIP_OVERLAP = 6;
 /** What a grip and its gap add before the mark. */
 export const GRIP_ROOM = GRIP_WIDTH - CARD_PADDING - GRIP_OVERLAP + spacing.sm;
 
+function measure(card: View, report: (top: number, bottom: number) => void) {
+  card.measureInWindow((_x, y, _width, height) => report(y, y + height));
+}
+
+type RowDrag = ReturnType<typeof useRowDrag>;
+
 /**
  * The moves of one list, whose moved card scrolls into sight, and whose pane
  * scrolls while a card is dragged near its edge.
  */
 export function useRowDrag() {
   const { reveal, dragPane } = useScrollPane();
-  return useFolderDrag<View>(
-    (node, report) => node.measureInWindow((_x, y, _width, height) => report(y, y + height)),
-    reveal,
-    dragPane,
-  );
+  return useFolderDrag<View>(measure, reveal, dragPane);
+}
+
+/** What the card at `place` wears while a drag is over it, and for a moment after it moved. */
+export function rowDragStyle(
+  drag: RowDrag,
+  place: number | null,
+  colors: ThemeColors,
+): StyleProp<ViewStyle> {
+  if (place === null) return null;
+  if (drag.target === place) return { borderColor: colors.accent, borderWidth: 2 };
+  if (drag.moved !== place) return null;
+  return { backgroundColor: mixHex(colors.surfaceContainer, colors.accent, 0.18) };
 }
 
 /** Drags a choice to another place (desktop `FolderGrip` parity); a screen reader steps it. */
@@ -31,7 +46,7 @@ export function FolderGrip({
   position,
   disabled = false,
 }: {
-  drag: ReturnType<typeof useRowDrag>;
+  drag: RowDrag;
   position: FolderPosition;
   disabled?: boolean;
 }) {

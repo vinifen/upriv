@@ -1,4 +1,5 @@
 import { useFolderDrag, type DragPane, type FolderPosition } from "@upriv/shared/react";
+import type { CSSProperties } from "react";
 import { VaultDragHandle } from "@/features/vaults/list/row/VaultDragHandle";
 
 /** Where a grip sits: just inside its card's border, with the same room around it in a short card. */
@@ -25,22 +26,32 @@ function paneOf(card: HTMLElement): DragPane {
   };
 }
 
+function measure(card: HTMLLIElement, report: (top: number, bottom: number) => void) {
+  const { top, bottom } = card.getBoundingClientRect();
+  report(top, bottom);
+}
+
+function reveal(card: HTMLLIElement) {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+}
+
+type RowDrag = ReturnType<typeof useRowDrag>;
+
 /**
  * The moves of one list, whose moved card scrolls into sight, and whose pane
  * scrolls while a card is dragged near its edge.
  */
 export function useRowDrag() {
-  return useFolderDrag<HTMLLIElement>(
-    (node, report) => {
-      const { top, bottom } = node.getBoundingClientRect();
-      report(top, bottom);
-    },
-    (node) => {
-      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      node.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
-    },
-    paneOf,
-  );
+  return useFolderDrag<HTMLLIElement>(measure, reveal, paneOf);
+}
+
+/** What the card at `place` wears while a drag is over it, and for a moment after it moved. */
+export function rowDragStyle(drag: RowDrag, place: number | null): CSSProperties | undefined {
+  if (place === null) return undefined;
+  if (drag.target === place) return { outline: "2px solid var(--accent)" };
+  if (drag.moved !== place) return undefined;
+  return { backgroundColor: "color-mix(in srgb, var(--accent) 18%, var(--surface-container))" };
 }
 
 /** Drags a choice to another place; the up and down keys move it one place. */
@@ -49,7 +60,7 @@ export function FolderGrip({
   position,
   disabled = false,
 }: {
-  drag: ReturnType<typeof useRowDrag>;
+  drag: RowDrag;
   position: FolderPosition;
   disabled?: boolean;
 }) {

@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { expect, it, vi } from "vitest";
-import { RowEditor, type RowFolderEdit } from "../RowEditor";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PositionEditor, RowEditor, type RowFolderEdit } from "../RowEditor";
 
 vi.mock("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
@@ -78,4 +78,54 @@ it("locks a name that cannot change now, with why, and else says who sees it", (
   expect(held.editable).toBe(false);
   expect(held.texts).toContain("The card is away.");
   expect(held.texts).not.toContain("folder_list.name.shared");
+});
+
+describe("the Position", () => {
+  const focus = vi.fn();
+  /** The field of a card at place 5 of 14, and what it asks for. */
+  function open() {
+    const move = vi.fn();
+    let view!: ReactTestRenderer;
+    act(() => {
+      view = create(createElement(PositionEditor, { position: { place: 5, count: 14, move } }), {
+        createNodeMock: () => ({ focus }),
+      });
+    });
+    const props = () =>
+      view.root.find((node) => String(node.type) === "input").props as {
+        value: string;
+        selectTextOnFocus: boolean;
+        onChangeText: (text: string) => void;
+        onBlur: () => void;
+      };
+    return { move, props };
+  }
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focus.mockClear();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("takes the focus back when the move took it, and joins the next digit", () => {
+    const { move, props } = open();
+    expect(props().selectTextOnFocus).toBe(true);
+    act(() => props().onChangeText("1"));
+    act(() => props().onBlur());
+    expect(focus).toHaveBeenCalledOnce();
+    expect(props().selectTextOnFocus).toBe(false);
+    act(() => props().onChangeText("12"));
+    expect(move.mock.calls).toEqual([[1], [12]]);
+  });
+
+  it("lets go of the focus when the person leaves it", () => {
+    const { move, props } = open();
+    act(() => props().onChangeText(""));
+    act(() => props().onBlur());
+    expect([props().value, move.mock.calls, focus.mock.calls]).toEqual(["5", [], []]);
+    act(() => props().onChangeText("3"));
+    vi.advanceTimersByTime(1_000);
+    act(() => props().onBlur());
+    expect(focus).not.toHaveBeenCalled();
+    expect(props().selectTextOnFocus).toBe(true);
+  });
 });
