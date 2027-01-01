@@ -9,6 +9,7 @@ export const HELP_SECTIONS = [
   { id: "logs", defaultOpen: false },
   { id: "security", defaultOpen: false },
   { id: "recovery", defaultOpen: false },
+  { id: "updates", defaultOpen: false },
   { id: "licenses", defaultOpen: false },
 ] as const;
 
@@ -58,6 +59,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.security.7",
   ],
   recovery: ["modal.help.body.recovery.1", "modal.help.body.recovery.2"],
+  updates: ["modal.help.body.updates.1"],
   licenses: ["modal.help.body.licenses.1"],
 };
 

@@ -170,6 +170,19 @@ describe("buildAppInfoSections", () => {
     });
   });
 
+  it("links to the page on GitHub right after the version, also before the version is read", () => {
+    for (const app of [snapshot().app, null]) {
+      const [first] = buildAppInfoSections(snapshot({ app }), t);
+      expect(first.fields.slice(0, 2).map((field) => field.id)).toEqual(["version", "repository"]);
+      expect(first.fields[1]).toEqual({
+        id: "repository",
+        label: "modal.info.field.repository",
+        value: "github.com/vinifen/upriv",
+        href: "https://github.com/vinifen/upriv",
+      });
+    }
+  });
+
   it("opens the third-party notices from the app section on every system", () => {
     for (const system of ["linux", "windows", "android"] as const) {
       const app = buildAppInfoSections(snapshot({ device: { id: HERE, system } }), t).find(

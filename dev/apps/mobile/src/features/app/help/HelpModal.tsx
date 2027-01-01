@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import {
   defaultOpenHelpSections,
   HELP_SECTION_BODY_KEYS,
   HELP_SECTIONS,
   helpSectionTitleKey,
   sectionMatchesQuery,
+  UPRIV_REPOSITORY,
   type AppDistribution,
   type HelpSectionId,
 } from "@upriv/shared";
@@ -120,6 +121,15 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                       {t(bodyKey as I18nKey)}
                     </Text>
                   ))}
+                  {section.id === "updates" ? (
+                    <Text
+                      accessibilityRole="link"
+                      onPress={() => void Linking.openURL(UPRIV_REPOSITORY.href)}
+                      style={[typography.mono, styles.link, { color: colors.onSurface }]}
+                    >
+                      {UPRIV_REPOSITORY.shown}
+                    </Text>
+                  ) : null}
                   {section.id === "licenses" ? (
                     <Text
                       accessibilityRole="link"

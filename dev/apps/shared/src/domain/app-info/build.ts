@@ -21,6 +21,7 @@ import {
   type InfoTranslate,
 } from "../info";
 import { formatBytes } from "../format/bytes";
+import { UPRIV_REPOSITORY } from "./repository";
 import type { AppInfoSnapshot } from "./types";
 
 const DISTRIBUTION_KEYS: Record<AppDistribution, I18nKey> = {
@@ -153,9 +154,16 @@ export function buildAppInfoSections(snapshot: AppInfoSnapshot, t: InfoTranslate
         }
       : loadingField("rows_here", rowsHereLabel);
 
+  const repositoryField: InfoField = {
+    id: "repository",
+    label: t("modal.info.field.repository"),
+    value: UPRIV_REPOSITORY.shown,
+    href: UPRIV_REPOSITORY.href,
+  };
   const appFields: InfoField[] = app
     ? [
         { id: "version", label: t("modal.info.field.version"), value: app.version },
+        repositoryField,
         {
           id: "distribution",
           label: t("modal.info.field.distribution"),
@@ -169,6 +177,7 @@ export function buildAppInfoSections(snapshot: AppInfoSnapshot, t: InfoTranslate
       ]
     : [
         loadingField("version", t("modal.info.field.version")),
+        repositoryField,
         loadingField("distribution", t("modal.info.field.distribution")),
         loadingField("version_source", t("modal.info.field.version_source")),
       ];

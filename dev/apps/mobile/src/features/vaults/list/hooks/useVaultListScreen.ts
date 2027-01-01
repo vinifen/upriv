@@ -1960,7 +1960,7 @@ export function useVaultListScreen() {
 
   /** Run the create of a vault whose row is listed. */
   const runCreate = ({ result, passwords, answers }: AskedCreate) => {
-    const welcome = buildVaultWelcomeFiles(result, { t, dateFormat });
+    const welcome = buildVaultWelcomeFiles(result, { t, dateFormat, onPhone: true });
     const importPackage = createVaultImportPackage(result, passwords.archive);
     lifecycle.startCreatePipeline(
       result.vaultId,
