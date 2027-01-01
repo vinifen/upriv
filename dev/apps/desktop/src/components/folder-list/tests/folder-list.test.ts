@@ -244,7 +244,7 @@ describe("FolderList", () => {
     render(createElement(Harness, { initial: HERE_ONLY, session }));
     fireEvent.click(screen.getByText("/media/second"));
     fireEvent.click(screen.getByText("Data folder"));
-    choose("First", "folder_list.action.select");
+    choose("First", "folder_list.action.use_this_time");
     expect(session.choose.mock.calls).toEqual([[2], ["default"], [1]]);
     expect(order()).toEqual(["First", "Second", "Data folder"]);
   });
@@ -270,7 +270,7 @@ describe("FolderList", () => {
     expect(chosen.getByText("folder_list.badge.unsaved")).toBeDefined();
     fireEvent.click(screen.getByText("Data folder"));
     expect(session.choose).not.toHaveBeenCalled();
-    choose("Data folder", "folder_list.action.deselect");
+    choose("Data folder", "folder_list.action.not_this_time");
     expect(session.release).toHaveBeenCalledOnce();
     // The first card takes the list back to its order.
     fireEvent.click(screen.getByText("First"));
@@ -284,10 +284,26 @@ describe("FolderList", () => {
       fireEvent.click(screen.getByText(name));
       const menu = openMenu(name);
       pressMoreOptions(menu);
-      expect(entries(menu)).not.toContain("folder_list.action.select");
-      expect(entries(menu)).not.toContain("folder_list.action.deselect");
+      expect(entries(menu)).not.toContain("folder_list.action.use_this_time");
+      expect(entries(menu)).not.toContain("folder_list.action.not_this_time");
     }
     expect(session.choose).not.toHaveBeenCalled();
+  });
+
+  it("shows on hover what a press on a card does, or why it cannot", () => {
+    render(
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        used: 1,
+        session: sessionOf(),
+        chooseBlocked: (choice) => (choice === "default" ? "It does not answer" : null),
+      }),
+    );
+    const hint = (name: string) =>
+      card(name).querySelector<HTMLElement>("button[aria-pressed]")?.title;
+    expect(hint("Second")).toBe("folder_list.action.use_this_time");
+    expect(hint("Data folder")).toBe("It does not answer");
+    expect(hint("First")).toBe("");
   });
 
   it("says why a card cannot be chosen", () => {
@@ -302,7 +318,7 @@ describe("FolderList", () => {
     fireEvent.click(screen.getByText("Data folder"));
     const menu = openMenu("Data folder");
     pressMoreOptions(menu);
-    const entry = item(menu, "folder_list.action.select");
+    const entry = item(menu, "folder_list.action.use_this_time");
     expect(entry.disabled).toBe(true);
     expect(entry.textContent).toContain("It does not answer");
 

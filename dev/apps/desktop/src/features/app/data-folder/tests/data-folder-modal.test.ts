@@ -93,7 +93,7 @@ vi.mock("@/platform/services", () => {
 
 const ROW_TITLE = "Other";
 const EXPORT = "modal.data_folder_export.action";
-const SELECT = "folder_list.action.select";
+const USE_THIS_TIME = "folder_list.action.use_this_time";
 const NAME_LABEL = "modal.data_folder_export.name_label";
 
 function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExportControls {
@@ -250,7 +250,7 @@ describe("the ⋯ menu of a data folder", () => {
     await openChoiceMenu(1);
     const inSight = [
       "folder_list.action.use_always",
-      SELECT,
+      USE_THIS_TIME,
       "folder_list.action.edit",
       "action.open_folder",
       EXPORT,
@@ -726,12 +726,12 @@ describe("DataFolderModal apply", () => {
 
   it("keeps the pending selection on a second click and returns to first through Deselect", async () => {
     show(controls());
-    const row = await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
+    const row = await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
     fireEvent.click(row);
     fireEvent.click(row);
     expect(row.getAttribute("aria-pressed")).toBe("true");
     await openChoiceMenu(1);
-    fireEvent.click(menuItem("folder_list.action.deselect"));
+    fireEvent.click(menuItem("folder_list.action.not_this_time"));
     expect(row.getAttribute("aria-pressed")).toBe("false");
     expect(footerButton("action.apply")).toHaveProperty("disabled", true);
     expect(apply).not.toHaveBeenCalled();
@@ -749,7 +749,7 @@ describe("DataFolderModal apply", () => {
     });
     show(controls());
     await openChoiceMenu(1);
-    fireEvent.click(menuItem("folder_list.action.deselect"));
+    fireEvent.click(menuItem("folder_list.action.not_this_time"));
     expect(apply).not.toHaveBeenCalled();
     await act(async () => footerButton("action.apply")!.click());
     expect(apply).toHaveBeenCalledWith(
@@ -759,7 +759,7 @@ describe("DataFolderModal apply", () => {
 
   it("cancels a pending choice when clicking the folder in use", async () => {
     show(controls());
-    fireEvent.click(await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` }));
+    fireEvent.click(await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` }));
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     expect(screen.getByText("folder_list.session_only")).toBeDefined();
     fireEvent.click(screen.getByText("folder_list.badge.in_use"));
@@ -772,10 +772,10 @@ describe("DataFolderModal apply", () => {
   it("stages and cancels the data folder selection through the same menu action", async () => {
     show(controls());
     await openChoiceMenu(1);
-    fireEvent.click(menuItem(SELECT));
+    fireEvent.click(menuItem(USE_THIS_TIME));
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     await openChoiceMenu(0);
-    fireEvent.click(menuItem(SELECT));
+    fireEvent.click(menuItem(USE_THIS_TIME));
     expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
     expect(apply).not.toHaveBeenCalled();
   });
@@ -785,7 +785,7 @@ describe("DataFolderModal apply", () => {
     render(createElement(DataFolderModal, { open: true, onClose, exportControls: controls() }), {
       wrapper: DeleteProviderWrapper,
     });
-    const row = await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
+    const row = await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
     fireEvent.click(row);
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "action.close" }));
@@ -817,7 +817,7 @@ describe("DataFolderModal apply", () => {
       }),
       { wrapper: DeleteProviderWrapper },
     );
-    const row = await screen.findByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
+    const row = await screen.findByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
     fireEvent.click(row);
     expect(apply).not.toHaveBeenCalled();
     expect(adoptDataFolder).not.toHaveBeenCalled();
@@ -840,9 +840,9 @@ describe("DataFolderModal apply", () => {
       key: "ArrowUp",
     });
     await openChoiceMenu(0);
-    expect(menuItem(SELECT).disabled).toBe(false);
-    const row = screen.getByRole("button", { name: `${SELECT}: ${ROW_TITLE}` });
-    fireEvent.click(menuItem(SELECT));
+    expect(menuItem(USE_THIS_TIME).disabled).toBe(false);
+    const row = screen.getByRole("button", { name: `${USE_THIS_TIME}: ${ROW_TITLE}` });
+    fireEvent.click(menuItem(USE_THIS_TIME));
     expect(row.getAttribute("aria-pressed")).toBe("true");
     expect(apply).not.toHaveBeenCalled();
   });

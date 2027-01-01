@@ -211,12 +211,12 @@ describe("AppSettingsModal", () => {
           .closest("li")
           ?.classList.contains("border-[var(--accent)]"),
       ).toBe(true);
-      const usb = screen.getByRole("button", { name: "folder_list.action.select: USB" });
+      const usb = screen.getByRole("button", { name: "folder_list.action.use_this_time: USB" });
       const current = screen.getByText("folder_list.choice.default");
       fireEvent.click(usb);
       expect(usb.closest("button")?.getAttribute("aria-pressed")).toBe("true");
       fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[1]);
-      fireEvent.click(screen.getByText("folder_list.action.select"));
+      fireEvent.click(screen.getByText("folder_list.action.use_this_time"));
       expect(current.closest("button")?.getAttribute("aria-pressed")).toBe("true");
       expect(screen.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
       expect(session).not.toHaveBeenCalled();

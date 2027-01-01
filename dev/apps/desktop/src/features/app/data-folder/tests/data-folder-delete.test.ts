@@ -894,13 +894,13 @@ describe("DataFolderSetupModal inline staged delete", () => {
     fireEvent.click(defaultMenu);
     pressMoreOptions();
     expect(screen.getByText("modal.data_folder_delete.action")).toBeDefined();
-    expect(screen.queryByText("folder_list.action.select")).toBeNull();
+    expect(screen.queryByText("folder_list.action.use_this_time")).toBeNull();
     expect(screen.queryByText("modal.data_folder_export.action")).toBeNull();
     fireEvent.click(defaultMenu);
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
     const rowMenu = screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' });
     fireEvent.click(rowMenu);
-    expect(screen.getByText("folder_list.action.select")).toBeDefined();
+    expect(screen.getByText("folder_list.action.use_this_time")).toBeDefined();
     fireEvent.click(rowMenu);
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
 

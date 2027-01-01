@@ -466,18 +466,18 @@ function ChoiceCard<F extends string>({
         editor.lead(choice);
       },
     });
-  const chooseLabel = t("folder_list.action.select");
+  const chooseLabel = t("folder_list.action.use_this_time");
   if (chosen) {
     menu.push({
-      id: "deselect",
-      label: t("folder_list.action.deselect"),
+      id: "not_this_time",
+      label: t("folder_list.action.not_this_time"),
       icon: <Icon name="close" size={16} />,
       disabled: locked,
       onSelect: session.release,
     });
   } else if (offered) {
     menu.push({
-      id: "select",
+      id: "use_this_time",
       label: chooseLabel,
       icon: <Icon name="check" size={16} />,
       disabled: !choose,
@@ -487,6 +487,7 @@ function ChoiceCard<F extends string>({
   }
   menu.push(...items, ...(list.choiceActions?.(choice) ?? []));
   const label = choose ? `${chooseLabel}: ${title}` : undefined;
+  const hint = offered ? (refusal ?? chooseLabel) : undefined;
   const attention =
     problem !== null || missing !== null || (card.first && list.firstAttention === true);
   return (
@@ -504,7 +505,7 @@ function ChoiceCard<F extends string>({
           onClick={choose}
           aria-pressed={selected}
           aria-label={label}
-          title={label}
+          title={hint}
           className="flex min-w-0 flex-1 items-center gap-2 text-left enabled:cursor-pointer"
         >
           <PlaceMark place={card.place} />

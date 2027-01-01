@@ -238,7 +238,7 @@ describe("the choice of this run in a settings window", () => {
   it.each([
     ["its card is removed", () => choose("Second", "folder_list.action.remove", true)],
     ["Use always puts a card first", () => choose("Third", "folder_list.action.use_always")],
-    ["it is given up", () => choose("Second", "folder_list.action.deselect")],
+    ["it is given up", () => choose("Second", "folder_list.action.not_this_time")],
     ["the first card is chosen", () => fireEvent.click(screen.getByText("First"))],
   ])("ends when %s", async (_why, edit) => {
     fireEvent.click(screen.getByText("Second"));
@@ -257,7 +257,7 @@ describe("the choice of this run in a settings window", () => {
     await settle();
     expect(chosen()).toBe("Third");
     // Given up before Save, the one core holds is back.
-    choose("Third", "folder_list.action.deselect");
+    choose("Third", "folder_list.action.not_this_time");
     await settle();
     expect(chosen()).toBe("Second");
     expect(screen.getByText("Save")).toBeDefined();
