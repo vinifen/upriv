@@ -1380,27 +1380,45 @@ mod tests {
         assert!(matches!(job.settle(packed), Err(UprivError::JobStopped)));
     }
 
+    /// A file that stops job `id` at its first write after a byte was packed.
+    struct StopsUnderWay {
+        file: Cursor<Vec<u8>>,
+        id: String,
+    }
+
+    impl Write for StopsUnderWay {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if job_status(&self.id).is_some_and(|status| status.bytes_done > 0) {
+                let _ = stop_job(&self.id);
+            }
+            self.file.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for StopsUnderWay {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
     #[test]
     fn a_stop_after_packing_starts_ends_the_pack() {
         let data = vec![9u8; 1024 * 1024];
         let (_tmp, root) = closed_vault(&[("/a.bin", &data), ("/b.bin", &data), ("/c.bin", &data)]);
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        let id_clone = id.clone();
-        let cancel_thread = std::thread::spawn(move || {
-            for _ in 0..1000 {
-                if let Some(status) = job_status(&id_clone) {
-                    if status.bytes_done > 0 {
-                        stop_job(&id_clone).unwrap();
-                        return;
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-        });
+        let file = StopsUnderWay {
+            file: Cursor::new(Vec::new()),
+            id: id.clone(),
+        };
         let copy = VaultSevenZipSection::default();
-        let packed = pack_into(&root, Cursor::new(Vec::new()), &copy, roomy(1), &job);
-        let _ = cancel_thread.join();
+        let packed = pack_into(&root, file, &copy, roomy(1), &job);
         assert!(matches!(job.settle(packed), Err(UprivError::JobStopped)));
+        let done = job_status(&id).unwrap().bytes_done;
+        assert!(0 < done && done < 3 * 1024 * 1024, "{done}");
     }
 }
