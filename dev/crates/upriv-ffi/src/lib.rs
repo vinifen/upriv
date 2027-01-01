@@ -66,6 +66,19 @@ pub fn configure_runtime(app_home: String, distribution: String) {
  */
 #[uniffi::export]
 pub fn invoke(method: String, params_json: String) -> String {
+    invoke_sent(method, params_json, give_ups())
+}
+
+/// The mark of a call the app sends now, for [`invoke_sent`].
+#[uniffi::export]
+pub fn give_ups() -> u64 {
+    upriv_core::give_ups()
+}
+
+/// [`invoke`] for a call that waited in its lane, sent at the mark `sent`
+/// ([`give_ups`]).
+#[uniffi::export]
+pub fn invoke_sent(method: String, params_json: String, sent: u64) -> String {
     install_panic_hook();
     // Params carry passwords and file bytes; wipe the raw JSON once parsed.
     let params_json = Zeroizing::new(params_json);
@@ -93,7 +106,11 @@ pub fn invoke(method: String, params_json: String) -> String {
     drop(params_json);
     let name = method.clone();
     let mut response = catch_unwind(AssertUnwindSafe(|| {
-        handle_rpc(RpcRequest { method, params })
+        handle_rpc(RpcRequest {
+            method,
+            params,
+            sent,
+        })
     }))
     .unwrap_or_else(|_| {
         upriv_core::session::log_request_panic(&name);

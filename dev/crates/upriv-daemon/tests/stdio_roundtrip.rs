@@ -1552,6 +1552,11 @@ fn resolve_params() -> Value {
 fn stdio_a_data_folder_that_hangs_can_be_given_up() {
     let mut daemon = Hanging::start();
     daemon.send(2, "vault_list", json!({}));
+    // Two openings that wait behind it.
+    daemon.send(13, "data_folder_resolve", resolve_params());
+    let mut again = resolve_params();
+    again["open"] = json!(1);
+    daemon.send(14, "data_folder_apply", again);
     assert!(daemon
         .lines
         .recv_timeout(Duration::from_millis(500))
@@ -1562,13 +1567,16 @@ fn stdio_a_data_folder_that_hangs_can_be_given_up() {
 
     daemon.send(5, "data_folder_give_up", json!({}));
     let mut answers = std::collections::BTreeMap::new();
-    for _ in 0..3 {
+    for _ in 0..5 {
         let answer = next_answer(&daemon.lines);
         answers.insert(answer["id"].as_u64().unwrap(), answer);
     }
     assert_eq!(answers[&5]["result"]["choice"]["number"], 1, "{answers:?}");
     assert_eq!(answers[&5]["result"]["ended"], json!([]));
-    assert_eq!(answers[&1]["error"]["code"], "data_folder_unavailable");
+    for opening in [1, 13, 14] {
+        let code = &answers[&opening]["error"]["code"];
+        assert_eq!(code, "data_folder_unavailable", "{opening}");
+    }
     // It came after: no data folder is in use, and it looked for none.
     assert_eq!(answers[&2]["ok"], true, "{answers:?}");
 

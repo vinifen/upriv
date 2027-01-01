@@ -466,10 +466,26 @@ describe("FolderList", () => {
       wait(1_000);
       const field = within(card(label)).getByRole<HTMLInputElement>("spinbutton");
       field.focus();
+      // The editor itself came into sight as it opened.
+      seen.length = 0;
       return field;
     }
     const type = (field: HTMLInputElement, value: string) =>
       fireEvent.change(field, { target: { value } });
+
+    it("brings a panel that opens in a card into sight, once it is open", () => {
+      render(createElement(Harness, { initial: HERE_ONLY, confirmRemove: () => "Sure?" }));
+      const shown = (part: HTMLElement) => seen.some((panel) => panel.contains(part));
+      choose("Second", "folder_list.action.edit");
+      const name = within(card("Second")).getByLabelText("folder_list.field.name");
+      expect(shown(name)).toBe(false);
+      wait(1_000);
+      expect(shown(name)).toBe(true);
+      seen.length = 0;
+      chooseMore("First", "folder_list.action.remove");
+      wait(1_000);
+      expect(shown(within(card("First")).getByText("Sure?"))).toBe(true);
+    });
 
     it("comes into sight at once by its grip or Use always, and stays marked for a moment", () => {
       render(createElement(Harness, { initial: HERE_ONLY }));

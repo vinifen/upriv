@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useLayoutEffect, type CSSProperties } from "react";
 import {
   DEFAULT_UI_THEME,
   OPENING_COVER_FADE_MS,
@@ -8,6 +8,7 @@ import {
 import type { DataFolderGateView } from "@upriv/shared/react";
 import { UprivAppIcon } from "@/components/brand/UprivAppIcon";
 import { Button } from "@/components/ui";
+import { acquireScrollLock, releaseScrollLock } from "@/components/ui/scrollLock";
 import { useTranslation } from "@/i18n";
 
 const COVER_STYLE = {
@@ -25,6 +26,13 @@ const STATUS_CLASS = "max-w-sm text-sm leading-relaxed text-on-surface-variant";
  */
 export function OpeningCover({ phase, line, stuck, retry, giveUp }: DataFolderGateView["cover"]) {
   const { t } = useTranslation();
+  const up = phase === "up";
+  // The page under it shows no scroll bar beside the icon.
+  useLayoutEffect(() => {
+    if (!up) return;
+    acquireScrollLock();
+    return () => releaseScrollLock();
+  }, [up]);
   if (phase === "gone") return null;
   return (
     <div
@@ -33,7 +41,7 @@ export function OpeningCover({ phase, line, stuck, retry, giveUp }: DataFolderGa
         phase === "fading" ? "pointer-events-none opacity-0" : "opacity-100",
       ].join(" ")}
       style={COVER_STYLE}
-      aria-busy={phase === "up"}
+      aria-busy={up}
     >
       <UprivAppIcon className="absolute left-1/2 top-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2" />
       <div className="absolute inset-x-6 top-[calc(50%+4.5rem)] flex flex-col items-center gap-3 text-center">

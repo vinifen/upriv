@@ -383,7 +383,7 @@ function OtherDevice<F extends string>({
                         />
                         {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                       </View>
-                      <Collapse open={editing === choice && count > 1}>
+                      <Collapse open={editing === choice && count > 1} reveal>
                         <PositionEditor position={position} />
                       </Collapse>
                     </View>
@@ -465,7 +465,7 @@ function OtherDevice<F extends string>({
                       />
                       <RowMenu name={rowName} items={rowItems(row)} />
                     </View>
-                    <Collapse open={editing === row.number}>
+                    <Collapse open={editing === row.number} reveal>
                       <RowEditor
                         position={position}
                         name={row.name}

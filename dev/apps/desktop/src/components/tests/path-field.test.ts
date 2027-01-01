@@ -42,6 +42,14 @@ describe("PathField", () => {
     expect(input().scrollLeft).toBe(scrollEnd(LONGER));
   });
 
+  it("shows the end again once its card moved in a list", () => {
+    const { rerender } = render(field(LONG));
+    // The browser scrolls the text back to its start when the field changes place.
+    input().scrollLeft = 0;
+    rerender(field(LONG));
+    expect(input().scrollLeft).toBe(scrollEnd(LONG));
+  });
+
   it("leaves the text alone while the person is in the field, and shows its end after", () => {
     const { rerender } = render(field(LONG));
     input().focus();

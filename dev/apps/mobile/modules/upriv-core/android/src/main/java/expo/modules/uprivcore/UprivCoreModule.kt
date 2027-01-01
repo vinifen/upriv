@@ -34,8 +34,10 @@ import kotlinx.coroutines.withContext
 import uniffi.upriv_ffi.SafFsCallback
 import uniffi.upriv_ffi.appVersion
 import uniffi.upriv_ffi.configureRuntime
+import uniffi.upriv_ffi.giveUps
 import uniffi.upriv_ffi.importContentFd
 import uniffi.upriv_ffi.invoke
+import uniffi.upriv_ffi.invokeSent
 import uniffi.upriv_ffi.mountSafFs
 import uniffi.upriv_ffi.mountSafTreeFs
 import uniffi.upriv_ffi.mountedSafTrees
@@ -100,7 +102,8 @@ class UprivCoreModule : Module() {
 
     AsyncFunction("invoke") Coroutine { method: String, paramsJson: String ->
       ensureRuntimeConfigured()
-      withContext(CoreLanes.dispatcher(method)) { invoke(method, paramsJson) }
+      val sent = giveUps()
+      withContext(CoreLanes.dispatcher(method)) { invokeSent(method, paramsJson, sent) }
     }
 
     // Long work leaves Expo's async thread. Probes stay on the IO pool so a

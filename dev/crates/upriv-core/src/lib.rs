@@ -39,7 +39,7 @@ mod windows_security;
 #[cfg(test)]
 mod test_support;
 
-pub use calls::run_call;
+pub use calls::{give_ups, run_call, run_opening};
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{
     DataFolderDeleteRefusal, FolderWait, ImportBlockReason, ImportBlockedItem, NameHolder, Result,

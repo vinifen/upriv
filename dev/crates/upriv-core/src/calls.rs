@@ -11,7 +11,9 @@
 //! any disk (`host_fs` asks [`still_wanted`] before each), so what it held
 //! is let go and nothing it reads late reaches the data folder opened after
 //! it. What a call changes in this process about the data folder in use goes
-//! through [`keep`], and a [`CallLock`] it holds counts as free at once.
+//! through [`keep`], and a [`CallLock`] it holds counts as free at once. A
+//! call that opens a data folder and still waits for its turn then does not
+//! start ([`run_opening`]).
 
 use std::cell::RefCell;
 use std::io;
@@ -39,6 +41,9 @@ impl Call {
 /// under this lock.
 static CALLS: Mutex<Vec<Arc<Call>>> = Mutex::new(Vec::new());
 
+/// How many times the calls were given up. Changed under the lock of [`CALLS`].
+static GIVE_UPS: AtomicU64 = AtomicU64::new(0);
+
 /// A call ended or was given up.
 static CHANGED: Condvar = Condvar::new();
 
@@ -64,8 +69,37 @@ struct GivenUp;
 /// Run `work` as a call the person can give up, and wait for its answer.
 /// `None` once it is given up. A panic of `work` goes on in the caller.
 pub fn run_call<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    run(None, work)
+}
+
+/// The mark of a call sent now, for [`run_opening`].
+pub fn give_ups() -> u64 {
+    GIVE_UPS.load(Ordering::SeqCst)
+}
+
+/// [`run_call`] for a call that opens a data folder, sent at the mark `sent`
+/// ([`give_ups`]). `None` also when the person gave the calls up while it
+/// waited for its turn: it would look at the same drive again, and everything
+/// sent after it would wait behind it.
+pub fn run_opening<T: Send + 'static>(
+    sent: u64,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    run(Some(sent), work)
+}
+
+fn run<T: Send + 'static>(
+    opening: Option<u64>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     let call = Arc::new(Call::default());
-    lock_table(&CALLS).push(Arc::clone(&call));
+    {
+        let mut calls = lock_table(&CALLS);
+        if opening.is_some_and(|sent| sent != give_ups()) {
+            return None;
+        }
+        calls.push(Arc::clone(&call));
+    }
     let running = Running(Arc::clone(&call));
     let thread = thread::Builder::new()
         .name("upriv-call".into())
@@ -97,6 +131,7 @@ pub(crate) fn give_up_calls<T>(change: impl FnOnce() -> T) -> T {
     for call in calls.iter() {
         call.given_up.store(true, Ordering::SeqCst);
     }
+    GIVE_UPS.fetch_add(1, Ordering::SeqCst);
     CHANGED.notify_all();
     change()
 }
@@ -256,6 +291,19 @@ mod tests {
         assert!(end.recv().is_err(), "the thread let go of what it held");
         assert!(!late.exists());
         assert_eq!(run_call(|| 7), Some(7), "the next call is not given up");
+    }
+
+    #[test]
+    fn an_opening_that_waited_while_the_calls_were_given_up_does_not_start() {
+        let _turn = one_test_at_a_time();
+        let sent = give_ups();
+        assert_eq!(run_opening(sent, || 7), Some(7));
+        give_up_calls(|| ());
+        assert_eq!(
+            run_opening(sent, || unreachable!("it does not start")),
+            None::<()>
+        );
+        assert_eq!(run_opening(give_ups(), || 7), Some(7), "one sent after");
     }
 
     #[test]

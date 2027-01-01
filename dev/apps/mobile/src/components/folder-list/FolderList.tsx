@@ -603,12 +603,14 @@ function ChoiceCard<F extends string>({
           pick={pick}
         />
       ) : (
-        <Collapse open={editor.isEditing(choice) && position.count > 1}>
+        <Collapse open={editor.isEditing(choice) && position.count > 1} reveal>
           <PositionEditor position={position} />
         </Collapse>
       )}
       {renderChoicePanel ? (
-        <Collapse open={list.openChoicePanel === choice}>{renderChoicePanel(choice)}</Collapse>
+        <Collapse open={list.openChoicePanel === choice} reveal>
+          {renderChoicePanel(choice)}
+        </Collapse>
       ) : null}
     </View>
   );
@@ -666,7 +668,7 @@ function RowPanels<F extends string>({
   const { t } = useTranslation();
   return (
     <>
-      <Collapse open={editor.isAsking(row.number)}>
+      <Collapse open={editor.isAsking(row.number)} reveal>
         <RowConfirm
           question={question}
           confirmLabel={t("folder_list.action.remove")}
@@ -674,7 +676,7 @@ function RowPanels<F extends string>({
           onCancel={editor.cancelRemove}
         />
       </Collapse>
-      <Collapse open={editor.isEditing(row.number)}>
+      <Collapse open={editor.isEditing(row.number)} reveal>
         <RowEditor
           position={position}
           name={row.name}

@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import { GROUP_COLLAPSE_MS, GROUP_EXPAND_MS } from "@upriv/shared";
+import { useScrollPane } from "./RevealScrollView";
 import { settledHeight } from "./settledHeight";
 
 interface CollapseProps {
   open: boolean;
   children: ReactNode;
+  /** A panel that opens inside a window: once open, it scrolls into sight. */
+  reveal?: boolean;
   openMs?: number;
   closeMs?: number;
 }
@@ -19,6 +22,7 @@ interface CollapseProps {
 export function Collapse({
   open,
   children,
+  reveal = false,
   openMs = GROUP_EXPAND_MS,
   closeMs = GROUP_COLLAPSE_MS,
 }: CollapseProps) {
@@ -30,6 +34,8 @@ export function Collapse({
   openRef.current = open;
   const animGen = useRef(0);
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
+  const pane = useScrollPane();
+  const body = useRef<View>(null);
 
   useEffect(() => {
     const gen = ++animGen.current;
@@ -64,6 +70,10 @@ export function Collapse({
     });
   }, [open, openMs, closeMs, contentH, height]);
 
+  useEffect(() => {
+    if (reveal && settledOpen && body.current) pane.reveal(body.current);
+  }, [reveal, settledOpen, pane]);
+
   if (!mounted) return null;
 
   const waitingFirstMeasure = open && contentH <= 0;
@@ -80,6 +90,7 @@ export function Collapse({
       importantForAccessibility={open ? "auto" : "no-hide-descendants"}
     >
       <View
+        ref={body}
         collapsable={false}
         style={styles.body}
         onLayout={(event) => {

@@ -1,6 +1,7 @@
 import { useFolderDrag, type DragPane, type FolderPosition } from "@upriv/shared/react";
 import type { CSSProperties } from "react";
 import { VaultDragHandle } from "@/features/vaults/list/row/VaultDragHandle";
+import { scrollIntoSight } from "@/lib/scrollIntoSight";
 
 /** Where a grip sits: just inside its card's border, with the same room around it in a short card. */
 const GRIP_CLASS = "-mx-1.5 -my-1 w-6 shrink-0";
@@ -31,11 +32,6 @@ function measure(card: HTMLLIElement, report: (top: number, bottom: number) => v
   report(top, bottom);
 }
 
-function reveal(card: HTMLLIElement) {
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  card.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
-}
-
 type RowDrag = ReturnType<typeof useRowDrag>;
 
 /**
@@ -43,7 +39,7 @@ type RowDrag = ReturnType<typeof useRowDrag>;
  * scrolls while a card is dragged near its edge.
  */
 export function useRowDrag() {
-  return useFolderDrag<HTMLLIElement>(measure, reveal, paneOf);
+  return useFolderDrag<HTMLLIElement>(measure, scrollIntoSight, paneOf);
 }
 
 /** What the card at `place` wears while a drag is over it, and for a moment after it moved. */

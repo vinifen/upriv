@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { scrollIntoSight } from "@/lib/scrollIntoSight";
 
 /**
  * When `active` turns true, scrolls the element fully into view and focuses its
@@ -12,8 +13,7 @@ export function useRevealWhen<T extends HTMLElement>(active: boolean) {
     if (!active) return;
     const el = ref.current;
     if (!el) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+    scrollIntoSight(el);
     el.querySelector<HTMLInputElement>("input:not([disabled])")?.focus({ preventScroll: true });
   }, [active]);
 

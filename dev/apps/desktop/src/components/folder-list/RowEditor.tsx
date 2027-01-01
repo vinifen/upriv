@@ -141,7 +141,7 @@ export function RowEditor({
 
   return (
     <div className="mt-2.5 grid gap-3 border-t border-outline-variant pt-2.5">
-      <div className="flex gap-3">
+      <div className="flex items-start gap-3">
         <div className="grid min-w-0 flex-1 gap-1.5">
           <label htmlFor={nameId} className="text-xs font-medium text-on-surface-variant">
             {t("folder_list.field.name")}

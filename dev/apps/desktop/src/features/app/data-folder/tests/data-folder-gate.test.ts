@@ -250,11 +250,14 @@ describe("the icon while a data folder opens", () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(covered()).toBe(true);
     expect(blocked()).toBe(true);
+    // No scroll bar of the page under it shows beside the icon.
+    expect(document.documentElement.style.overflow).toBe("hidden");
 
     await act(async () => vaults.settle());
     await pass(0);
     expect(covered()).toBe(false);
     expect(blocked()).toBe(false);
+    expect(document.documentElement.style.overflow).toBe("");
     await pass(OPENING_COVER_FADE_MS);
     expect(cover()).toBeNull();
   });

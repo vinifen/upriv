@@ -784,6 +784,10 @@ internal open class UniffiVTableCallbackInterfaceSafFsCallback(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -809,9 +813,13 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_upriv_ffi_fn_func_configure_runtime(`appHome`: RustBuffer.ByValue,`distribution`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    fun uniffi_upriv_ffi_fn_func_give_ups(uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     fun uniffi_upriv_ffi_fn_func_import_content_fd(`vaultId`: RustBuffer.ByValue,`parentPath`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`fd`: Int,`job`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_upriv_ffi_fn_func_invoke(`method`: RustBuffer.ByValue,`paramsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    fun uniffi_upriv_ffi_fn_func_invoke_sent(`method`: RustBuffer.ByValue,`paramsJson`: RustBuffer.ByValue,`sent`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_upriv_ffi_fn_func_mount_saf_fs(`callback`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
@@ -945,9 +953,13 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_upriv_ffi_checksum_func_configure_runtime(
     ): Short
+    fun uniffi_upriv_ffi_checksum_func_give_ups(
+    ): Short
     fun uniffi_upriv_ffi_checksum_func_import_content_fd(
     ): Short
     fun uniffi_upriv_ffi_checksum_func_invoke(
+    ): Short
+    fun uniffi_upriv_ffi_checksum_func_invoke_sent(
     ): Short
     fun uniffi_upriv_ffi_checksum_func_mount_saf_fs(
     ): Short
@@ -994,10 +1006,16 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_upriv_ffi_checksum_func_configure_runtime() != 45735.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_upriv_ffi_checksum_func_give_ups() != 12418.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_upriv_ffi_checksum_func_import_content_fd() != 23056.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_func_invoke() != 41611.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_upriv_ffi_checksum_func_invoke_sent() != 62674.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_func_mount_saf_fs() != 24976.toShort()) {
@@ -1100,6 +1118,29 @@ public object FfiConverterInt: FfiConverter<Int, Int> {
 
     override fun write(value: Int, buf: ByteBuffer) {
         buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -1436,6 +1477,18 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 
 
         /**
+         * The mark of a call the app sends now, for [`invoke_sent`].
+         */ fun `giveUps`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_give_ups(
+        _status)
+}
+    )
+    }
+
+
+        /**
          * Stream one Android content file into the open vault, under `name` made
          * portable in the folder `parent_path` or the first free name there, as the
          * job `job` (`job_stop` stops it).
@@ -1464,6 +1517,19 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_invoke(
         FfiConverterString.lower(`method`),FfiConverterString.lower(`paramsJson`),_status)
+}
+    )
+    }
+
+
+        /**
+         * [`invoke`] for a call that waited in its lane, sent at the mark `sent`
+         * ([`give_ups`]).
+         */ fun `invokeSent`(`method`: kotlin.String, `paramsJson`: kotlin.String, `sent`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_invoke_sent(
+        FfiConverterString.lower(`method`),FfiConverterString.lower(`paramsJson`),FfiConverterULong.lower(`sent`),_status)
 }
     )
     }

@@ -348,7 +348,7 @@ function OtherDevice<F extends string>({
                       />
                       {items.length > 0 ? <RowMenu name={title} items={items} /> : null}
                     </div>
-                    <Collapse open={editing === choice && count > 1}>
+                    <Collapse open={editing === choice && count > 1} reveal>
                       <PositionEditor position={position} />
                     </Collapse>
                   </li>
@@ -417,7 +417,7 @@ function OtherDevice<F extends string>({
                     <UseAlwaysButton name={title} position={position} onUse={() => lead(choice)} />
                     <RowMenu name={title} items={rowItems(row)} />
                   </div>
-                  <Collapse open={editing === row.number}>
+                  <Collapse open={editing === row.number} reveal>
                     <RowEditor
                       position={position}
                       name={row.name}

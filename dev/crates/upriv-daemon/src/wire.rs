@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use upriv_rpc::{handle_rpc, zeroize_json_value, RpcErrorBody, RpcRequest};
 
-/// Stdio transport envelope (`type: "request"`). Fields map 1:1 to `RpcRequest` in `upriv-rpc`.
+/// Stdio transport envelope (`type: "request"`). `method` and `params` are those of `RpcRequest` in `upriv-rpc`.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WireIn {
@@ -45,8 +45,8 @@ impl Drop for WireOut {
     }
 }
 
-pub fn handle_request(id: u64, method: String, params: Value) -> WireOut {
-    let mut response = handle_rpc(RpcRequest { method, params });
+pub fn handle_request(id: u64, request: RpcRequest) -> WireOut {
+    let mut response = handle_rpc(request);
     WireOut::Response {
         id,
         ok: response.ok,

@@ -65,7 +65,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use upriv_rpc::{lane_of, Lane, RpcErrorBody, SHUTDOWN_METHOD};
+use upriv_rpc::{lane_of, Lane, RpcErrorBody, RpcRequest, SHUTDOWN_METHOD};
 use wire::{handle_request, WireIn, WireOut};
 use worker_pool::WorkerPool;
 
@@ -90,8 +90,7 @@ const MAX_REQUEST_LINE_BYTES: usize =
 enum LaneJob {
     Request {
         id: u64,
-        method: String,
-        params: serde_json::Value,
+        request: RpcRequest,
     },
     /// Drain the queue and exit the worker (sent once on process shutdown).
     Shutdown,
@@ -147,14 +146,12 @@ fn log_stderr(message: std::fmt::Arguments<'_>) {
     let _ = writeln!(io::stderr(), "[upriv-daemon] {message}");
 }
 
-fn run_request_caught(id: u64, method: String, params: serde_json::Value) -> WireOut {
-    let name = method.clone();
-    panic::catch_unwind(AssertUnwindSafe(|| handle_request(id, method, params))).unwrap_or_else(
-        |_| {
-            upriv_core::session::log_request_panic(&name);
-            internal_error_response(id)
-        },
-    )
+fn run_request_caught(id: u64, request: RpcRequest) -> WireOut {
+    let name = request.method.clone();
+    panic::catch_unwind(AssertUnwindSafe(|| handle_request(id, request))).unwrap_or_else(|_| {
+        upriv_core::session::log_request_panic(&name);
+        internal_error_response(id)
+    })
 }
 
 /// How long the exit waits for the calls of the light lane. One stuck on a
@@ -178,10 +175,10 @@ const IMPORT_LANE_SLOTS: usize = 2 * 64 + 8;
 /// Run one call and send its answer. `false` ends the thread that ran it: at
 /// the quit, or once the app is gone.
 fn answer(job: LaneJob, stdout: &Mutex<io::Stdout>) -> bool {
-    let LaneJob::Request { id, method, params } = job else {
+    let LaneJob::Request { id, request } = job else {
         return false;
     };
-    let response = run_request_caught(id, method, params);
+    let response = run_request_caught(id, request);
     let sent = write_out(stdout, &response);
     if let Err(error) = &sent {
         let worker = thread::current();
@@ -246,7 +243,7 @@ fn run() -> io::Result<()> {
         let (answer, lifecycle_tx) = (answers(), lifecycle_tx.clone());
         move |job| match &job {
             // A quit that came this way goes on to the close lane.
-            LaneJob::Request { method, .. } if method == SHUTDOWN_METHOD => {
+            LaneJob::Request { request, .. } if request.method == SHUTDOWN_METHOD => {
                 lifecycle_tx.send(job).is_ok()
             }
             _ => answer(job),
@@ -321,8 +318,9 @@ fn run() -> io::Result<()> {
         drop(line);
         match inbound {
             WireIn::Request { id, method, params } => {
-                let mut lane = lane_of(&method);
-                if method == SHUTDOWN_METHOD {
+                let request = RpcRequest::new(method, params);
+                let mut lane = lane_of(&request.method);
+                if request.method == SHUTDOWN_METHOD {
                     if shutting_down {
                         // Close now while the quit runs: hurry it, answer now.
                         upriv_rpc::hurry_shutdown();
@@ -341,21 +339,21 @@ fn run() -> io::Result<()> {
                     // Close now straight from the quit dialog: hurry from here
                     // at once. On the close lane it waits behind any close
                     // already running, which would not hurry until then.
-                    if upriv_rpc::shutdown_is_now(&params) {
+                    if upriv_rpc::shutdown_is_now(&request.params) {
                         upriv_rpc::hurry_shutdown();
                     } else if upriv_core::vault_activity_blocks_root_switch() {
                         lane = Lane::Light;
                     }
                 }
-                if method == "vault_open" {
+                if request.method == "vault_open" {
                     let tx = argon2_tx.clone();
                     let out = Arc::clone(&stdout);
                     let waiting =
                         thread::Builder::new()
                             .name("upriv-open-wait".into())
                             .spawn(move || {
-                                upriv_rpc::vault_open_wait(&params);
-                                if tx.send(LaneJob::Request { id, method, params }).is_err() {
+                                upriv_rpc::vault_open_wait(&request.params);
+                                if tx.send(LaneJob::Request { id, request }).is_err() {
                                     let _ = write_out(&out, &internal_error_response(id));
                                 }
                             });
@@ -365,7 +363,7 @@ fn run() -> io::Result<()> {
                     }
                     continue;
                 }
-                let job = LaneJob::Request { id, method, params };
+                let job = LaneJob::Request { id, request };
                 let taken = match lane {
                     Lane::Control => {
                         if !answer(job, &stdout) {
@@ -410,7 +408,7 @@ fn run() -> io::Result<()> {
         upriv_rpc::hurry_shutdown();
     }
     if !shutting_down {
-        let _ = run_request_caught(0, SHUTDOWN_METHOD.to_string(), json!({ "now": now }));
+        let _ = run_request_caught(0, RpcRequest::new(SHUTDOWN_METHOD, json!({ "now": now })));
     }
 
     // Finish in-flight work before flushing logs / exiting.

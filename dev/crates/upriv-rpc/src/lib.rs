@@ -49,11 +49,23 @@ pub use plain_ops::vault_open_wait;
 use secret::SecretString;
 pub use vault_ops::{hurry_shutdown, ingest_content_fd, shutdown_is_now};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct RpcRequest {
     pub method: String,
-    #[serde(default)]
     pub params: Value,
+    /// [`upriv_core::give_ups`] when the app sent it: it may wait in its lane.
+    pub sent: u64,
+}
+
+impl RpcRequest {
+    /// A request sent now.
+    pub fn new(method: impl Into<String>, params: Value) -> Self {
+        Self {
+            method: method.into(),
+            params,
+            sent: upriv_core::give_ups(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -136,12 +148,19 @@ struct InitialAppSettingsParams {
 
 /// Run one call. A call of the light lane answers that its data folder does
 /// not respond once the person gives that data folder up, whatever its drive
-/// does.
+/// does. One that opens a data folder does not start when they did while it
+/// waited.
 pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
     if lane_of(&req.method) != Lane::Light {
         return dispatch(req);
     }
-    upriv_core::run_call(move || dispatch(req)).unwrap_or_else(|| {
+    let answer = match req.method.as_str() {
+        "data_folder_resolve" | "data_folder_apply" => {
+            upriv_core::run_opening(req.sent, move || dispatch(req))
+        }
+        _ => upriv_core::run_call(move || dispatch(req)),
+    };
+    answer.unwrap_or_else(|| {
         map_core_err(upriv_core::UprivError::DataFolderUnavailable(
             upriv_core::folder_probe::FolderState::NotResponding,
         ))
@@ -2464,10 +2483,8 @@ mod error_mapping_tests {
             json!({ "id": "notes" }),
             json!({ "id": "notes", "text": "copied-secret" }),
         ] {
-            let response = super::handle_rpc(super::RpcRequest {
-                method: "vault_fs_clipboard_write".into(),
-                params,
-            });
+            let response =
+                super::handle_rpc(super::RpcRequest::new("vault_fs_clipboard_write", params));
             let error = response.error.expect("refused");
             assert!(
                 !error.message.contains("copied-secret"),
@@ -2482,10 +2499,10 @@ mod error_mapping_tests {
     fn unclaimed_calls_need_names() {
         crate::isolate_app_home();
         for method in ["vault_fs_unclaimed_put_back", "vault_fs_unclaimed_delete"] {
-            let response = super::handle_rpc(super::RpcRequest {
-                method: method.into(),
-                params: json!({ "id": "notes", "names": [] }),
-            });
+            let response = super::handle_rpc(super::RpcRequest::new(
+                method,
+                json!({ "id": "notes", "names": [] }),
+            ));
             assert_eq!(response.error.unwrap().code, "invalid_request", "{method}");
         }
     }
@@ -2643,10 +2660,7 @@ mod contract_tests {
             if *method == "data_folder_give_up" {
                 continue;
             }
-            let response = handle_rpc(RpcRequest {
-                method: (*method).to_string(),
-                params: json!({}),
-            });
+            let response = handle_rpc(RpcRequest::new(*method, json!({})));
             let code = response.error.as_ref().map(|e| e.code.as_str());
             assert_ne!(
                 code,
@@ -2657,10 +2671,7 @@ mod contract_tests {
     }
 
     fn call(method: &str, params: Value) -> RpcResponse {
-        handle_rpc(RpcRequest {
-            method: method.into(),
-            params,
-        })
+        handle_rpc(RpcRequest::new(method, params))
     }
 
     fn error_code(response: &RpcResponse) -> Option<&str> {
@@ -2951,10 +2962,7 @@ mod contract_tests {
 
     #[test]
     fn typo_method_is_unknown() {
-        let response = handle_rpc(RpcRequest {
-            method: "data_folder_clear_alias".into(),
-            params: json!({}),
-        });
+        let response = handle_rpc(RpcRequest::new("data_folder_clear_alias", json!({})));
         assert_eq!(
             response.error.as_ref().map(|e| e.code.as_str()),
             Some("unknown_method")
@@ -2964,10 +2972,10 @@ mod contract_tests {
     #[test]
     fn data_folder_export_needs_a_zip_name() {
         let dest = std::env::temp_dir();
-        let response = handle_rpc(RpcRequest {
-            method: "data_folder_export".into(),
-            params: json!({ "destDir": dest.to_str().expect("utf-8 temp dir") }),
-        });
+        let response = handle_rpc(RpcRequest::new(
+            "data_folder_export",
+            json!({ "destDir": dest.to_str().expect("utf-8 temp dir") }),
+        ));
         assert_eq!(
             response.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
@@ -3002,52 +3010,49 @@ mod contract_tests {
 
     #[test]
     fn log_event_vault_hidden_has_no_name_fields() {
-        let ok_response = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "vault_hidden" }),
-        });
+        let ok_response = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "vault_hidden" }),
+        ));
         assert!(ok_response.ok, "{ok_response:?}");
 
-        let other = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "app_started" }),
-        });
+        let other = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "app_started" }),
+        ));
         assert_eq!(
             other.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
         );
 
-        let crash = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "ui_crash" }),
-        });
+        let crash = handle_rpc(RpcRequest::new("log_event", json!({ "event": "ui_crash" })));
         assert!(crash.ok, "{crash:?}");
 
-        let group_hidden = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "vault_group_hidden" }),
-        });
+        let group_hidden = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "vault_group_hidden" }),
+        ));
         assert!(group_hidden.ok, "{group_hidden:?}");
 
-        let wipe_failed = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "import_cache_wipe_failed" }),
-        });
+        let wipe_failed = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "import_cache_wipe_failed" }),
+        ));
         assert!(wipe_failed.ok, "{wipe_failed:?}");
 
-        let wipe_with_path = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "import_cache_wipe_failed", "path": "/tmp/x" }),
-        });
+        let wipe_with_path = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "import_cache_wipe_failed", "path": "/tmp/x" }),
+        ));
         assert_eq!(
             wipe_with_path.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
         );
 
-        let with_name = handle_rpc(RpcRequest {
-            method: "log_event".into(),
-            params: json!({ "event": "vault_hidden", "name": "Secret" }),
-        });
+        let with_name = handle_rpc(RpcRequest::new(
+            "log_event",
+            json!({ "event": "vault_hidden", "name": "Secret" }),
+        ));
         assert_eq!(
             with_name.error.as_ref().map(|e| e.code.as_str()),
             Some("invalid_request")
