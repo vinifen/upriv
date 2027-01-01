@@ -256,34 +256,46 @@ export function Modal({
                         color={colors.onSurfaceVariant}
                       />
                     ) : null}
-                    <Text
-                      style={[
-                        compact
-                          ? [styles.titleCompact, { color: colors.onSurface }]
-                          : typography.headline,
-                        contextTitle ? styles.titleWithContext : styles.title,
-                        styles.headerType,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {title}
-                    </Text>
-                    {contextTitle ? (
-                      <>
-                        <Text
-                          style={[styles.separator, { color: colors.onSurfaceVariant }]}
-                          accessible={false}
-                        >
-                          —
-                        </Text>
-                        <Text
-                          style={[styles.contextTitle, { color: colors.onSurfaceVariant }]}
-                          numberOfLines={1}
-                        >
-                          {contextTitle}
-                        </Text>
-                      </>
-                    ) : null}
+                    <View style={styles.titles}>
+                      <Text
+                        style={[
+                          compact
+                            ? [styles.titleCompact, { color: colors.onSurface }]
+                            : typography.headline,
+                          styles.headerType,
+                          styles.title,
+                          contextTitle ? styles.titleWithContext : null,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {title}
+                      </Text>
+                      {contextTitle ? (
+                        <View style={styles.context}>
+                          <Text
+                            style={[
+                              styles.headerType,
+                              styles.contextTitle,
+                              styles.separator,
+                              { color: colors.onSurfaceVariant },
+                            ]}
+                            accessible={false}
+                          >
+                            —
+                          </Text>
+                          <Text
+                            style={[
+                              styles.headerType,
+                              styles.contextTitle,
+                              { color: colors.onSurfaceVariant },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {contextTitle}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
                   {dismissible ? (
                     <Pressable
@@ -314,6 +326,9 @@ export function Modal({
     </RnModal>
   );
 }
+
+/** Between a window's title and the name beside it: the dash and the room around it. */
+const TITLE_GAP = 30;
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
@@ -359,25 +374,23 @@ const styles = StyleSheet.create({
     textAlignVertical: "center",
     lineHeight: 18,
   },
-  title: { flex: 1, minWidth: 0 },
-  titleCompact: { fontSize: 16, fontWeight: "600" },
-  titleWithContext: { flexShrink: 0 },
-  separator: {
-    flexShrink: 0,
-    fontSize: 14,
-    lineHeight: 18,
-    includeFontPadding: false,
-    textAlignVertical: "center",
-  },
-  contextTitle: {
-    flexShrink: 1,
+  // The name goes to the next line when it does not fit beside the title. The
+  // dash sits in the gap beside the title, so there it is clipped.
+  titles: {
+    flex: 1,
     minWidth: 0,
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: "400",
-    includeFontPadding: false,
-    textAlignVertical: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    rowGap: spacing.xs,
+    overflow: "hidden",
   },
+  title: { flexShrink: 1 },
+  titleCompact: { fontSize: 16, fontWeight: "600" },
+  titleWithContext: { marginRight: TITLE_GAP },
+  context: { flexShrink: 1 },
+  contextTitle: { fontSize: 14, fontWeight: "400" },
+  separator: { position: "absolute", left: -TITLE_GAP, width: TITLE_GAP, textAlign: "center" },
   closeBtn: {
     alignItems: "center",
     justifyContent: "center",

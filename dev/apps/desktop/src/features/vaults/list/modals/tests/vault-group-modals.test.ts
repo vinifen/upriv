@@ -61,6 +61,7 @@ describe("VaultGroupsModal", () => {
       onNotice: vi.fn(),
     };
     render(createElement(VaultGroupsModal, props));
+    expect(document.activeElement).toBe(nameInput());
     fireEvent.change(nameInput(), { target: { value: "Work" } });
     press("action.save");
     return props;

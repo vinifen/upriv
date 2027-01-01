@@ -14,6 +14,8 @@ A window picks one of five sizes by what it holds (`size` of `Modal`, `MODAL_WID
 | `page` | 768 px | Settings and reading: App settings, vault settings, groups, Create vault, Export copy, Info, Help, the third-party notices |
 | `wide` | 1024 px | Logs |
 
+A window about one vault or group names it beside its title, and the name takes a line of its own when both do not fit.
+
 ## When a window closes
 
 1. **A window that does one thing closes when the thing is done**, and a list toast says what was done (New group, Group settings, Delete group, a vault's Group, a password, Unlock effort, or Storage change, Data folder's Apply, its Export panel, Export copy, Import into vault, Delete vault).

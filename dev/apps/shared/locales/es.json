@@ -1153,7 +1153,7 @@
   "modal.data_folder_setup.body_portable": "Aún no se encontró ninguna carpeta de datos de Upriv. Continuar crea una en una carpeta Upriv junto a la app, o agrega una carpeta para usar otra, como una carpeta de datos que ya existe.",
   "modal.data_folder_setup.body_installed": "Aún no se encontró ninguna carpeta de datos de Upriv. Continuar crea una en tu carpeta de datos de usuario, o agrega una carpeta para usar otra, como una carpeta de datos que ya existe.",
   "modal.data_folder_setup.body_dev": "Aún no se encontró ninguna carpeta de datos de Upriv en la carpeta de desarrollo. Continuar crea una en una carpeta Upriv allí, o agrega una carpeta para usar otra.",
-  "modal.folder_field.placeholder": "Escriba la ruta de una carpeta o elija una",
+  "modal.folder_field.placeholder": "Escribe la ruta de una carpeta o elige una",
   "modal.data_folder_setup.error_init": "No se pudo crear o abrir la carpeta de Upriv.",
   "modal.data_folder_setup.error_saf_not_ready": "Esa carpeta no se puede usar. Elige una carpeta en la que este teléfono deje a Upriv crear y editar bóvedas.",
   "modal.data_folder_setup.error_saf_unauthorized": "Android ya no permite el acceso a esa carpeta. Vuelve a elegirla en el selector del sistema.",

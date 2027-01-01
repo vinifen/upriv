@@ -69,6 +69,7 @@ export function VaultGroupsModal({
               id={nameId}
               type="text"
               value={draft.displayName}
+              autoFocus
               maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
               autoComplete="off"
               spellCheck={false}

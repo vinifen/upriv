@@ -50,7 +50,11 @@ export interface ModalTitleClusterProps {
   compact?: boolean;
 }
 
-/** Icon + action title, then vault/group name on the same baseline. */
+/**
+ * Icon + action title, then the vault or group name beside it, or on the next
+ * line when both do not fit. The dash sits in the gap beside the title, so a
+ * name on its own line leaves it past the left edge, clipped.
+ */
 export function ModalTitleCluster({
   titleId,
   contextId,
@@ -76,26 +80,26 @@ export function ModalTitleCluster({
           aria-hidden
         />
       ) : null}
-      <div className="flex min-w-0 items-baseline gap-2">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-y-1.5 overflow-x-clip">
         <h2
           id={titleId}
           className={[
             typeClass,
-            "font-semibold text-on-surface",
-            contextTitle ? "shrink-0" : "min-w-0 truncate",
+            "min-w-0 truncate font-semibold text-on-surface",
+            contextTitle ? "mr-8" : "",
           ].join(" ")}
         >
           {title}
         </h2>
         {contextTitle ? (
-          <>
-            <span className={["shrink-0", contextClass].join(" ")} aria-hidden>
+          <div className={["relative min-w-0 font-normal", contextClass].join(" ")}>
+            <span className="absolute right-full w-8 text-center" aria-hidden>
               —
             </span>
-            <p id={contextId} className={["min-w-0 truncate font-normal", contextClass].join(" ")}>
+            <p id={contextId} className="truncate">
               {contextTitle}
             </p>
-          </>
+          </div>
         ) : null}
       </div>
     </div>
