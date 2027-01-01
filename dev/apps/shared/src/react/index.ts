@@ -83,6 +83,7 @@ export {
   type DataFolderGateView,
   type DataFolderSetup,
 } from "./useDataFolderGate";
+export { useOpeningCover } from "./useOpeningCover";
 export {
   opensStagedDelete,
   useDataFolderList,

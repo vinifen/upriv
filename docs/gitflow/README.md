@@ -2,8 +2,6 @@
 
 This is the Git workflow for **this** repository. It is GitFlow-shaped (`main` + `develop` + short-lived working branches), with one convention for everyone: maintainer, future contributors, and coding agents.
 
-It is adapted from [vinifen/gitflow-documentation](https://github.com/vinifen/gitflow-documentation) (MIT). There is **no** full/simple split here — Upriv uses a single profile.
-
 | Audience | Start here |
 |----------|------------|
 | Humans (bug report, first PR) | [`CONTRIBUTING.md`](../../CONTRIBUTING.md) |

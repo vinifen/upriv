@@ -13,7 +13,7 @@ interface ExplorerSearchProps {
 export function ExplorerSearch({ inputRef, query, onQueryChange, onClose }: ExplorerSearchProps) {
   const { t } = useTranslation();
   return (
-    <div className="mx-1 mb-1 flex h-6 shrink-0 items-center gap-1 rounded bg-surface-container-highest px-1.5">
+    <div className="flex h-6 items-center gap-1 rounded bg-surface-container-highest px-1.5">
       <Icon name="search" size={12} className="shrink-0 text-on-surface-variant" aria-hidden />
       <input
         ref={inputRef}

@@ -53,8 +53,6 @@ export interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  /** Extra controls beside the close button (e.g. options menu). */
-  headerActions?: ReactNode;
   /** Panel width utility — same tokens as desktop (`max-w-lg` default). */
   panelClassName?: ModalPanelClassName;
   /** When false, hide close control and ignore back / backdrop (blocking flows). */
@@ -81,7 +79,6 @@ export function Modal({
   onClose,
   children,
   footer,
-  headerActions,
   panelClassName = "max-w-lg",
   dismissible = true,
   bodyScroll = true,
@@ -305,20 +302,17 @@ export function Modal({
                       </>
                     ) : null}
                   </View>
-                  <View style={styles.headerTrailing}>
-                    {headerActions}
-                    {dismissible ? (
-                      <Pressable
-                        onPress={onClose}
-                        hitSlop={12}
-                        accessibilityRole="button"
-                        accessibilityLabel={t("action.close")}
-                        style={styles.closeBtn}
-                      >
-                        <Icon name="close" size={16} color={colors.onSurface} />
-                      </Pressable>
-                    ) : null}
-                  </View>
+                  {dismissible ? (
+                    <Pressable
+                      onPress={onClose}
+                      hitSlop={12}
+                      accessibilityRole="button"
+                      accessibilityLabel={t("action.close")}
+                      style={styles.closeBtn}
+                    >
+                      <Icon name="close" size={16} color={colors.onSurface} />
+                    </Pressable>
+                  ) : null}
                 </View>
 
                 {body}
@@ -400,12 +394,6 @@ const styles = StyleSheet.create({
     fontWeight: "400",
     includeFontPadding: false,
     textAlignVertical: "center",
-  },
-  headerTrailing: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    flexShrink: 0,
   },
   closeBtn: {
     alignItems: "center",

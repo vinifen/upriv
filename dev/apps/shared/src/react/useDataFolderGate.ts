@@ -90,14 +90,13 @@ export interface UseDataFolderGateOptions {
 export interface DataFolderGateView {
   cover: {
     phase: OpeningCoverPhase;
-    /** What it says under the icon; `null` while the opening is still quick. */
-    line: string | null;
     /** Why nothing opens, with Retry. */
     stuck: string | null;
     retry: () => void;
     /**
      * Leave the opening for the data folder list, offered once it ran for
-     * `OPENING_GIVE_UP_AFTER_MS`: its drive may hang with no error.
+     * `OPENING_GIVE_UP_AFTER_MS`: its drive may hang with no error. Until
+     * then the icon stands alone.
      */
     giveUp: (() => void) | null;
   };
@@ -131,7 +130,7 @@ export interface DataFolderGateView {
  * its time runs out. Core then stops waiting for it too.
  */
 export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolderGateView {
-  const { service, opening, locale, coreReady = true, sinceLaunch, t } = options;
+  const { service, opening, locale, coreReady = true, sinceLaunch } = options;
   const { epoch } = opening;
   const latest = useRef(options);
   latest.current = options;
@@ -163,7 +162,7 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
   const stage = settled?.epoch === epoch ? settled.stage : null;
   const listing = asked?.epoch === epoch && stage?.kind !== "setup" ? asked.listing : null;
   const covered = !coreReady || stage === null || stage.kind === "stuck";
-  const cover = useOpeningCover(covered, t("loading.opening_data_folder"), sinceLaunch);
+  const phase = useOpeningCover(covered, sinceLaunch);
 
   useEffect(() => {
     let live = true;
@@ -296,7 +295,8 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
 
   const told = useRef<DataFolderOpening | null>(null);
   useEffect(() => {
-    if (cover.phase !== "gone" || stage === null || stage.kind === "stuck") return;
+    // Said while the cover still shows, it waits its turn among the toasts the cover holds back.
+    if (phase === "up" || stage === null || stage.kind === "stuck") return;
     if (told.current === opening) return;
     told.current = opening;
     const { news } = opening;
@@ -305,13 +305,12 @@ export function useDataFolderGate(options: UseDataFolderGateOptions): DataFolder
         ? dataFolderNewsToast(news, stage.choice, latest.current.t)
         : dataFolderNewsToast({ unchangedNames: news.unchangedNames }, null, latest.current.t);
     if (toast) latest.current.showToast(toast.message, toast.durationMs);
-  }, [cover.phase, opening, stage]);
+  }, [opening, phase, stage]);
 
-  const up = cover.phase === "up";
+  const up = phase === "up";
   return {
     cover: {
-      phase: cover.phase,
-      line: cover.line,
+      phase,
       stuck: stage?.kind === "stuck" ? stage.message : null,
       retry: () => {
         setSettled(null);

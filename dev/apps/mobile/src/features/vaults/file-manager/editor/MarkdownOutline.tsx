@@ -47,7 +47,10 @@ export function MarkdownOutlineToggle({
 /** Width cap for a saved width; the default keeps its own share. */
 export const OUTLINE_MAX_WIDTH = `${OUTLINE_MAX_ROW_SHARE * 100}%` as const;
 
-/** Right-hand map of the note's headings, indented by nesting. Tap jumps to the heading. */
+/**
+ * Right-hand map of the note's headings, indented by nesting: a long one is cut
+ * to the panel's width. A tap jumps to the heading.
+ */
 export function MarkdownOutlinePanel({
   outline,
   activeIndex = 0,
@@ -87,8 +90,6 @@ export function MarkdownOutlinePanel({
         { backgroundColor: colors.surfaceContainerHigh, borderLeftColor: colors.outlineVariant },
       ]}
     >
-      {/* Vertical drag is the outer scroller, including the gap under the rows.
-          Sideways drag stays on the row list, which does not grow to fill that gap. */}
       <ScrollView
         style={styles.list}
         contentContainerStyle={styles.listContent}
@@ -103,55 +104,43 @@ export function MarkdownOutlinePanel({
             {t("modal.file_manager.markdown.outline_empty")}
           </Text>
         ) : (
-          <ScrollView
-            horizontal
-            nestedScrollEnabled
-            directionalLockEnabled
-            style={styles.listRowView}
-            contentContainerStyle={styles.listRow}
-          >
-            <View style={styles.listColumn}>
-              {entries.map((entry, index) => {
-                const isActive = activeIndex === index;
-                return (
-                  <Pressable
-                    key={`${index}-${entry.offset}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={entry.text}
-                    accessibilityState={{ selected: isActive }}
-                    onPress={() => onSelect(index, entry)}
-                    style={({ pressed }) => [
-                      styles.entry,
-                      {
-                        paddingLeft: 12 + entry.level * 12,
-                        borderLeftWidth: 2,
-                        borderLeftColor: isActive ? colors.accent : "transparent",
-                        backgroundColor: isActive
-                          ? hexWithAlpha(colors.accent, 0.1)
-                          : "transparent",
-                        opacity: pressed ? 0.6 : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                      style={[
-                        styles.entryText,
-                        isActive
-                          ? { color: colors.onSurface, fontWeight: "600" }
-                          : entry.level === 0
-                            ? { color: colors.onSurface, fontWeight: "600" }
-                            : { color: colors.onSurfaceVariant },
-                      ]}
-                    >
-                      {entry.text || "…"}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </ScrollView>
+          entries.map((entry, index) => {
+            const isActive = activeIndex === index;
+            return (
+              <Pressable
+                key={`${index}-${entry.offset}`}
+                accessibilityRole="button"
+                accessibilityLabel={entry.text}
+                accessibilityState={{ selected: isActive }}
+                onPress={() => onSelect(index, entry)}
+                style={({ pressed }) => [
+                  styles.entry,
+                  {
+                    paddingLeft: 12 + entry.level * 12,
+                    borderLeftWidth: 2,
+                    borderLeftColor: isActive ? colors.accent : "transparent",
+                    backgroundColor: isActive ? hexWithAlpha(colors.accent, 0.1) : "transparent",
+                    opacity: pressed ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={[
+                    styles.entryText,
+                    isActive
+                      ? { color: colors.onSurface, fontWeight: "600" }
+                      : entry.level === 0
+                        ? { color: colors.onSurface, fontWeight: "600" }
+                        : { color: colors.onSurfaceVariant },
+                  ]}
+                >
+                  {entry.text || "…"}
+                </Text>
+              </Pressable>
+            );
+          })
         )}
       </ScrollView>
     </View>
@@ -181,11 +170,6 @@ const styles = StyleSheet.create({
   list: { flex: 1, minHeight: 0 },
   /* flexGrow: content fills the panel, so empty space below the entries still drags. */
   listContent: { flexGrow: 1, paddingVertical: 4 },
-  /* No flexGrow: the empty space under the rows stays on the vertical scroller. */
-  listRowView: { flexGrow: 0 },
-  listRow: { flexGrow: 1 },
-  listColumn: { flexGrow: 1 },
   entry: { paddingRight: 12, paddingVertical: 4 },
-  /* Sideways scroll for indent + normal titles; very long titles still truncate. */
-  entryText: { fontSize: 12, lineHeight: 18, maxWidth: 256 },
+  entryText: { fontSize: 12, lineHeight: 18 },
 });

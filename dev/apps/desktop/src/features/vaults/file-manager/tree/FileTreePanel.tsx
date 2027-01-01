@@ -1194,7 +1194,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
         Refresh (when an unlocked folder is attached) and Search follow the
         label, apart from the actions. The label truncates first; once only its
         icon is left, the actions wrap by group (create, import) and spread
-        evenly across their own rows.
+        evenly across their own rows, under the search field.
       */}
       <div className="flex shrink-0 flex-wrap items-center gap-y-0.5 px-1 pb-0.5 pt-1 [container-type:inline-size]">
         <ExplorerToggle fm={fm} showLabel />
@@ -1219,6 +1219,23 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
             onClick={fm.explorerSearch.toggle}
           />
         </div>
+        {searchOpen ? (
+          <div
+            className={[
+              "order-1 mb-0.5 min-w-0 basis-full",
+              fm.osFolderAvailable
+                ? "[@container(width<11rem)]:order-none"
+                : "[@container(width<9.5rem)]:order-none",
+            ].join(" ")}
+          >
+            <ExplorerSearch
+              inputRef={searchInputRef}
+              query={search}
+              onQueryChange={(query) => fm.dispatch({ type: "set_explorer_search_query", query })}
+              onClose={() => fm.explorerSearch.show(false)}
+            />
+          </div>
+        ) : null}
         <div
           className={[
             "ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end",
@@ -1230,14 +1247,6 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
           <ExplorerActions fm={fm} variant="toolbar" />
         </div>
       </div>
-      {searchOpen ? (
-        <ExplorerSearch
-          inputRef={searchInputRef}
-          query={search}
-          onQueryChange={(query) => fm.dispatch({ type: "set_explorer_search_query", query })}
-          onClose={() => fm.explorerSearch.show(false)}
-        />
-      ) : null}
       {fm.folderPresence?.get("/") === "none" ? (
         <p className="shrink-0 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant">
           {t("modal.file_manager.explorer.folder_empty")}

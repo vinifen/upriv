@@ -566,13 +566,9 @@ export function DataFolderListSection({
         }}
       />
       {volumeWarning ? <Text style={typography.caption}>{t(volumeWarning)}</Text> : null}
-      {list.first === "default" && list.defaultStatus?.content === "empty" ? (
+      {list.first === "default" && list.defaultStatus?.content === "empty" && !safHasDocuments() ? (
         <Text style={typography.caption}>
-          {t(
-            safHasDocuments()
-              ? "modal.data_folder.android_documents_note"
-              : "modal.data_folder.android_documents_missing_note",
-          )}
+          {t("modal.data_folder.android_documents_missing_note")}
         </Text>
       ) : null}
       <DeleteNowModal

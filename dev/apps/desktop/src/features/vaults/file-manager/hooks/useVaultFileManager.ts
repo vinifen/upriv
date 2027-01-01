@@ -802,17 +802,18 @@ export function useVaultFileManager({
   const commitRename = useRenameCommit({ vaultId, fs, dispatch, remapTree, toast: toastKey });
 
   /**
-   * Take `targets` off the tree at once, with any import still on its way
-   * into them, while core deletes them in one seal as one of the file
-   * manager's delete jobs. Their tabs close once core confirms, so a failed
-   * delete keeps their edits; it says so and shows the tree core holds. A
-   * Stop before core started it leaves them where they were; a Stop after
-   * keeps the delete.
+   * Take `targets` off the tree and out of the selection at once, with any
+   * import still on its way into them, while core deletes them in one seal as
+   * one of the file manager's delete jobs. Their tabs close once core confirms,
+   * so a failed delete keeps their edits; it says so and shows the tree core
+   * holds. A Stop before core started it leaves them where they were; a Stop
+   * after keeps the delete.
    */
   const deleteNow = useCallback(
     (targets: readonly FileDeleteTarget[]) => {
       const paths = targets.map((target) => target.path);
       setTree((prev) => removeNodes(prev, paths));
+      dispatch({ type: "deselect_paths", paths });
       setPendingImports((prev) =>
         paths.reduce<PendingImportEntry[]>((left, path) => dropPendingUnder(left, path), prev),
       );

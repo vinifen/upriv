@@ -1003,37 +1003,40 @@ export function useVaultFileManager({
 
   /**
    * Move these rows, the top-most of them, into `toFolderPath` in one seal.
-   * The first that cannot go refuses the whole move: nothing moves, and the
-   * toast says why.
+   * The first that cannot go refuses the whole move: nothing moves, the toast
+   * says why, and the answer is `false`.
    */
   const movePaths = useCallback(
-    (fromPaths: readonly string[], toFolderPath: string) => {
+    async (fromPaths: readonly string[], toFolderPath: string): Promise<boolean> => {
       const moving = topMostPaths(fromPaths).filter((path) => getParentPath(path) !== toFolderPath);
-      if (moving.length === 0) return;
-      void fs.movePaths(vaultId, moving, toFolderPath).then(
-        (moved) => {
-          const changed = moved.filter(({ from, to }) => from !== to);
-          return remapTree(Object.fromEntries(changed.map(({ from, to }) => [from, to])));
-        },
-        (error: unknown) =>
-          showToast(t(mobileErrorI18nKey(error, "modal.file_manager.toast.move_failed"))),
-      );
+      if (moving.length === 0) return false;
+      let moved: Awaited<ReturnType<typeof fs.movePaths>>;
+      try {
+        moved = await fs.movePaths(vaultId, moving, toFolderPath);
+      } catch (error) {
+        showToast(t(mobileErrorI18nKey(error, "modal.file_manager.toast.move_failed")));
+        return false;
+      }
+      const changed = moved.filter(({ from, to }) => from !== to);
+      await remapTree(Object.fromEntries(changed.map(({ from, to }) => [from, to])));
+      return true;
     },
     [fs, remapTree, showToast, t, vaultId],
   );
 
   /**
-   * Take `targets` off the tree at once, with any import still on its way
-   * into them, while core deletes them in one seal as one of the file
-   * manager's delete jobs. Their tabs close once core confirms, so a failed
-   * delete keeps their edits; it says so and shows the tree core holds. A
-   * Stop before core started it leaves them where they were; a Stop after
-   * keeps the delete.
+   * Take `targets` off the tree and out of the selection at once, with any
+   * import still on its way into them, while core deletes them in one seal as
+   * one of the file manager's delete jobs. Their tabs close once core confirms,
+   * so a failed delete keeps their edits; it says so and shows the tree core
+   * holds. A Stop before core started it leaves them where they were; a Stop
+   * after keeps the delete.
    */
   const deleteNow = useCallback(
     (targets: readonly FileDeleteTarget[]) => {
       const paths = targets.map((target) => target.path);
       setTree((prev) => removeNodes(prev, paths));
+      dispatch({ type: "deselect_paths", paths });
       setPendingImports((prev) =>
         paths.reduce<PendingImportEntry[]>((left, path) => dropPendingUnder(left, path), prev),
       );
@@ -1112,8 +1115,8 @@ export function useVaultFileManager({
 
   /**
    * The phone's selection mode: rows show a checkbox and a tap toggles one
-   * (the group itself is the workspace's). RAM only. It ends with Done,
-   * Android Back, or once its group is empty.
+   * (the group itself is the workspace's). RAM only. It ends with the bar's X,
+   * Android Back, a move of its group, or once that group is empty.
    */
   const [selecting, setSelecting] = useState(false);
   const startSelecting = useCallback(
@@ -1125,9 +1128,7 @@ export function useVaultFileManager({
   );
   const stopSelecting = useCallback(() => {
     setSelecting(false);
-    const active = workspaceRef.current.activeTabPath;
-    // The selected look goes back to the file on screen.
-    dispatch(active ? { type: "select_path", path: active } : { type: "clear_selection" });
+    dispatch({ type: "select_shown_file" });
   }, [dispatch]);
   const groupEmpty = workspace.selectedPaths.length === 0;
   useEffect(() => {

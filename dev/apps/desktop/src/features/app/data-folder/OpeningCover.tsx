@@ -22,9 +22,10 @@ const STATUS_CLASS = "max-w-sm text-sm leading-relaxed text-on-surface-variant";
 /**
  * React twin of the `index.html` splash (same color, logo, and position), in
  * the default theme: it covers the app while a data folder opens, so the
- * saved theme, language, and rows of that one never change in sight.
+ * saved theme, language, and rows of that one never change in sight. The icon
+ * stands alone until the opening fails or its drive takes too long.
  */
-export function OpeningCover({ phase, line, stuck, retry, giveUp }: DataFolderGateView["cover"]) {
+export function OpeningCover({ phase, stuck, retry, giveUp }: DataFolderGateView["cover"]) {
   const { t } = useTranslation();
   const up = phase === "up";
   // The page under it shows no scroll bar beside the icon.
@@ -54,22 +55,20 @@ export function OpeningCover({ phase, line, stuck, retry, giveUp }: DataFolderGa
               {t("action.retry")}
             </Button>
           </>
-        ) : line !== null ? (
+        ) : giveUp !== null ? (
           <>
-            <span
-              className="inline-block h-8 w-8 animate-spin rounded-full border-2 border-accent/30 border-t-accent"
-              aria-hidden
-            />
             <p className={STATUS_CLASS} role="status">
-              {line}
+              {t("loading.opening_slow")}
             </p>
-            {giveUp !== null ? (
-              <Button variant="secondary" size="md" onClick={giveUp}>
-                {t("loading.give_up_opening")}
-              </Button>
-            ) : null}
+            <Button variant="secondary" size="md" onClick={giveUp}>
+              {t("loading.give_up_opening")}
+            </Button>
           </>
-        ) : null}
+        ) : (
+          <span className="sr-only" role="status">
+            {t("loading.opening_data_folder")}
+          </span>
+        )}
       </div>
     </div>
   );

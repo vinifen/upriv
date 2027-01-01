@@ -2,7 +2,6 @@ import { createElement, useEffect, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  LOADING_APPEAR_DELAY_MS,
   MODAL_CLOSE_MS,
   OPENING_COVER_FADE_MS,
   OPENING_COVER_MIN_MS,
@@ -199,10 +198,12 @@ describe("the icon while a data folder opens on the phone", () => {
     list.mockReturnValue(new Promise(() => {}));
     await launch();
     await act(async () => all("cover")[0].props.onLayout());
+    await pass(OPENING_GIVE_UP_AFTER_MS - 1);
     expect(splash.visible).toBe(true);
-    await pass(LOADING_APPEAR_DELAY_MS);
+    expect(all("text")).toEqual([]);
+    await pass(1);
     expect(splash.visible).toBe(false);
-    expect(all("text").map((node) => node.props.children)).toEqual(["loading.opening_data_folder"]);
+    expect(all("text").map((node) => node.props.children)).toEqual(["loading.opening_slow"]);
   });
 
   it("offers the list past 30 s, and leaves a data folder that never answers for it", async () => {

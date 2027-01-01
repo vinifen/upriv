@@ -164,6 +164,69 @@ describe("MarkdownPreview", () => {
   });
 });
 
+describe("MarkdownPreview copy places", () => {
+  const TWO_SECRETS = "```*password\nhunter2\n```\n\n```*pin\n1234\n```\n\nCode `abc def`\n";
+
+  function renderCopies() {
+    const copyText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    const view = renderWithI18n(
+      createElement(MarkdownPreview, {
+        markdown: TWO_SECRETS,
+        parser,
+        copyText,
+        onCopyFailed: () => undefined,
+      }),
+    );
+    return { copyText, ...view };
+  }
+
+  it("copies a hidden block from its label too, one block after the other", async () => {
+    const { copyText, container } = renderCopies();
+    for (const label of ["password", "pin"]) {
+      const strip = await screen.findByText(label);
+      fireEvent.click(strip);
+      fireEvent.click(strip);
+    }
+    expect(copyText.mock.calls).toEqual([["hunter2"], ["1234"]]);
+    expect(container.textContent).not.toContain("hunter2");
+  });
+
+  it("never selects text on a fast second press", async () => {
+    renderCopies();
+    const strip = await screen.findByText("password");
+    expect(fireEvent.mouseDown(strip, { detail: 1 })).toBe(true);
+    expect(fireEvent.mouseDown(strip, { detail: 2 })).toBe(false);
+  });
+
+  it("leaves the presses on a block's buttons to them", async () => {
+    const { copyText, container } = renderCopies();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Show" }))[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(container.textContent).not.toContain("hunter2");
+    fireEvent.contextMenu(screen.getAllByRole("button", { name: "Show" })[0]);
+    expect(copyText).not.toHaveBeenCalled();
+  });
+
+  it("copies the whole value on a right click, and only the text selected in it", async () => {
+    const { copyText } = renderCopies();
+    const code = await screen.findByText("abc def");
+    expect(fireEvent.contextMenu(code)).toBe(false);
+    expect(copyText).toHaveBeenLastCalledWith("abc def");
+
+    const range = document.createRange();
+    range.setStart(code.firstChild as Node, 0);
+    range.setEnd(code.firstChild as Node, 3);
+    window.getSelection()?.addRange(range);
+    fireEvent.contextMenu(code);
+    expect(copyText).toHaveBeenLastCalledWith("abc");
+
+    // A selection that only passes over another block is not that block's.
+    fireEvent.contextMenu(screen.getByText("password"));
+    expect(copyText).toHaveBeenLastCalledWith("hunter2");
+    window.getSelection()?.removeAllRanges();
+  });
+});
+
 describe("MarkdownPreview hidden blocks", () => {
   const SECRET_NOTE = "```*senha\nhunter2\n```\n\nhunter in text\n";
 
@@ -326,6 +389,7 @@ describe("MarkdownOutline", () => {
     );
     const child = await screen.findByRole("button", { name: "Child" });
     expect(child.style.paddingLeft).toBe("1.5rem");
+    expect(child.className).toContain("truncate");
     expect(screen.getByRole("button", { name: "Top" }).style.paddingLeft).toBe("0.75rem");
     expect(screen.queryByRole("button", { name: "quoted" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));

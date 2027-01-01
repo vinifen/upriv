@@ -570,13 +570,35 @@ function alignClass(align: MarkdownAlign): string {
   return "text-left";
 }
 
-/** A second click copies the whole value; a fast second press must not select a word first. */
-function secondClickCopyProps(actions: PreviewActions, copyKey: string, text: string) {
+/** The text selected inside `place`, when the whole selection is there. */
+function selectedTextIn(place: HTMLElement): string {
+  const selection = window.getSelection();
+  if (!selection || !place.contains(selection.anchorNode) || !place.contains(selection.focusNode)) {
+    return "";
+  }
+  return selection.toString();
+}
+
+/**
+ * A place that copies its value: whole on a second click, and on a right click
+ * whole or only the text selected in it. Its buttons keep their own clicks. A
+ * fast second press must not select text: on a label nobody can select, the
+ * browser would take the next text of the page.
+ */
+function copyPlaceProps(actions: PreviewActions, copyKey: string, text: string) {
+  const onButton = (event: MouseEvent) => (event.target as Element).closest("button") !== null;
   return {
     onMouseDown: (event: MouseEvent) => {
       if (event.detail > 1) event.preventDefault();
     },
-    onClick: () => actions.copyOnSecondClick(copyKey, text),
+    onClick: (event: MouseEvent) => {
+      if (!onButton(event)) actions.copyOnSecondClick(copyKey, text);
+    },
+    onContextMenu: (event: MouseEvent<HTMLElement>) => {
+      if (onButton(event)) return;
+      event.preventDefault();
+      actions.copy(copyKey, selectedTextIn(event.currentTarget) || text);
+    },
   };
 }
 
@@ -589,8 +611,9 @@ const CODE_BUTTON_CLASS = [
 /**
  * A fenced block with icon-only Copy (and Show / Hide eye on the right for
  * hidden `secret` blocks, matching `PasswordInput`). A hidden block shows the
- * same mask whatever its text until its eye shows it; Copy and the second
- * click copy the text either way, and the explorer's search never looks inside.
+ * same mask whatever its text until its eye shows it; Copy, the second click,
+ * and the right click copy the text either way, and the explorer's search
+ * never looks inside.
  */
 function CodeBlock({
   text,
@@ -647,6 +670,7 @@ function CodeBlock({
   );
   return (
     <div
+      {...copyPlaceProps(actions, copyKey, text)}
       data-secret={secret ? "" : undefined}
       className={[
         "code-block-card mb-3 overflow-hidden rounded-lg bg-surface-container-highest ring-inset transition-shadow",
@@ -665,7 +689,6 @@ function CodeBlock({
         </div>
       ) : null}
       <pre
-        {...secondClickCopyProps(actions, copyKey, text)}
         role={hidden ? "img" : undefined}
         aria-label={hidden ? actions.secretLabels.hidden : undefined}
         className={[
@@ -766,15 +789,13 @@ function Inline({
       const label = copied ? actions.copiedLabel : actions.copyLabel;
       return (
         <span
+          {...copyPlaceProps(actions, copyKey, node.text)}
           className={[
             "inline max-w-full rounded bg-surface-container-highest px-1 align-baseline transition-shadow",
             copied ? "ring-1 ring-accent" : "",
           ].join(" ")}
         >
-          <code
-            {...secondClickCopyProps(actions, copyKey, node.text)}
-            className="break-all font-mono text-[13px] whitespace-pre-wrap text-on-surface"
-          >
+          <code className="break-all font-mono text-[13px] whitespace-pre-wrap text-on-surface">
             {node.text}
           </code>
           <button

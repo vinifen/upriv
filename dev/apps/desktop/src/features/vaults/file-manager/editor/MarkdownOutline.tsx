@@ -6,7 +6,6 @@ import {
 } from "@upriv/shared";
 import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
-import { createSmoothScroller, type SmoothScroller, wheelDeltaPx } from "@/lib/smoothWheelScroll";
 
 /** Path-bar button beside Code / Read: shows or hides the heading outline. */
 export function MarkdownOutlineToggle({
@@ -45,7 +44,10 @@ export const OUTLINE_MAX_WIDTH = `${OUTLINE_MAX_ROW_SHARE * 100}%`;
 /** The default width on most windows (`md:w-[11.5rem]`), where arrow keys start from. */
 export const OUTLINE_DEFAULT_WIDTH_PX = 184;
 
-/** Right-hand map of the note's headings, indented by nesting. Click jumps to the heading. */
+/**
+ * Right-hand map of the note's headings, indented by nesting: a long one is cut
+ * to the panel's width. A click jumps to the heading, and no click selects text.
+ */
 export function MarkdownOutlinePanel({
   outline,
   activeIndex = 0,
@@ -74,43 +76,13 @@ export function MarkdownOutlinePanel({
     activeEl?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [activeIndex]);
 
-  /* Wheel anywhere on the panel (title included) scrolls the list; with nothing to scroll
-     vertically, a plain wheel scrolls sideways (same idea as the tab strip). */
-  useEffect(() => {
-    const aside = asideRef.current;
-    if (!aside) return;
-    let scroller: { nav: HTMLElement; api: SmoothScroller } | null = null;
-    const onWheel = (event: WheelEvent) => {
-      const nav = navRef.current;
-      if (!nav) return;
-      if (scroller?.nav !== nav) {
-        scroller?.api.dispose();
-        scroller = { nav, api: createSmoothScroller(nav) };
-      }
-      const { x, y } = wheelDeltaPx(event, nav);
-      if (nav.scrollHeight > nav.clientHeight) {
-        if (nav.contains(event.target as Node)) return;
-        if (scroller.api.scrollBy(x, y)) event.preventDefault();
-        return;
-      }
-      if (nav.scrollWidth <= nav.clientWidth) return;
-      const delta = Math.abs(x) > Math.abs(y) ? x : y;
-      if (delta !== 0 && scroller.api.scrollBy(delta, 0)) event.preventDefault();
-    };
-    aside.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
-      aside.removeEventListener("wheel", onWheel);
-      scroller?.api.dispose();
-    };
-  }, [asideRef]);
-
   return (
     <aside
       ref={asideRef}
       aria-label={t("modal.file_manager.markdown.outline")}
       style={width === null ? undefined : { width, maxWidth: OUTLINE_MAX_WIDTH }}
       className={[
-        "flex min-w-0 shrink-0 flex-col border-l border-outline-variant/40 bg-surface-container-high",
+        "flex min-w-0 shrink-0 select-none flex-col border-l border-outline-variant/40 bg-surface-container-high",
         width === null ? "w-[10.25rem] md:w-[11.5rem] max-w-[40%]" : "",
       ].join(" ")}
     >
@@ -123,9 +95,8 @@ export function MarkdownOutlinePanel({
           {t("modal.file_manager.markdown.outline_empty")}
         </p>
       ) : (
-        <nav ref={navRef} className="min-h-0 flex-1 overflow-auto py-1">
-          {/* w-max: indented titles widen the list (horizontal scroll); each title truncates at 16rem. */}
-          <ul className="w-max min-w-full">
+        <nav ref={navRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-1">
+          <ul>
             {entries.map((entry, index) => {
               const isActive = activeIndex === index;
               return (
@@ -137,7 +108,7 @@ export function MarkdownOutlinePanel({
                     aria-current={isActive ? "location" : undefined}
                     style={{ paddingLeft: `${0.75 + entry.level * 0.75}rem` }}
                     className={[
-                      "block w-full whitespace-nowrap py-0.5 pr-3 text-left text-xs leading-5 border-l-2 transition-colors",
+                      "block w-full truncate py-0.5 pr-3 text-left text-xs leading-5 border-l-2 transition-colors",
                       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
                       isActive
                         ? "border-accent bg-accent/10 font-medium text-on-surface hover:bg-accent/15"
@@ -149,7 +120,7 @@ export function MarkdownOutlinePanel({
                           ].join(" "),
                     ].join(" ")}
                   >
-                    <span className="block max-w-[16rem] truncate">{entry.text || "…"}</span>
+                    {entry.text || "…"}
                   </button>
                 </li>
               );

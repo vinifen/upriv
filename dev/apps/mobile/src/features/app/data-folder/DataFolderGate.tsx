@@ -47,8 +47,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   const { settings, opening, reloadSettings, detachSettings, adoptDataFolder } =
     useAppSettingsContext();
   const news = useToast();
-  const notices = useToast();
-  useFileNoticeToasts(fileNotices, notices.show, t, shownPath);
+  const notices = useFileNoticeToasts(fileNotices, t, shownPath);
   const gate = useDataFolderGate({
     service: dataFolder,
     opening,

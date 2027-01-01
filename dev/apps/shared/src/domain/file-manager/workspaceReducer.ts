@@ -24,6 +24,10 @@ export type VaultWorkspaceAction =
   | { type: "select_paths"; paths: string[]; focus: string; additive: boolean }
   /** Keep only the focused row (Esc, the end of a phone's selection mode). */
   | { type: "clear_selection" }
+  /** Select the file on screen alone, or the focused row while none is. */
+  | { type: "select_shown_file" }
+  /** Take these paths, and what is under them, out of the selection alone. */
+  | { type: "deselect_paths"; paths: readonly string[] }
   | { type: "open_file"; path: string }
   /** A file the user just made: opens in Code view with the outline hidden. */
   | { type: "open_new_file"; path: string }
@@ -194,6 +198,19 @@ function applyPathMap(
 }
 
 /** Forget each path and everything under it: a deleted folder takes its files with it. */
+/** The selection without the paths `gone` names, or anything under one of them. */
+function selectionWithout(
+  state: VaultWorkspaceState,
+  gone: ReadonlySet<string>,
+): Pick<VaultWorkspaceState, "selectedPath" | "selectedPaths" | "selectionAnchor"> {
+  const left = (path: string | null) => (path !== null && isAtOrUnder(gone, path) ? null : path);
+  return {
+    selectedPath: left(state.selectedPath),
+    selectedPaths: state.selectedPaths.filter((path) => !isAtOrUnder(gone, path)),
+    selectionAnchor: left(state.selectionAnchor),
+  };
+}
+
 function applyPathRemoval(state: VaultWorkspaceState, paths: string[]): VaultWorkspaceState {
   const gone = new Set(paths);
   const removed = (path: string) => isAtOrUnder(gone, path);
@@ -216,10 +233,7 @@ function applyPathRemoval(state: VaultWorkspaceState, paths: string[]): VaultWor
     ...state,
     openTabs,
     activeTabPath,
-    selectedPath: state.selectedPath && removed(state.selectedPath) ? null : state.selectedPath,
-    selectedPaths: keep(state.selectedPaths),
-    selectionAnchor:
-      state.selectionAnchor && removed(state.selectionAnchor) ? null : state.selectionAnchor,
+    ...selectionWithout(state, gone),
     renamingPath: state.renamingPath && removed(state.renamingPath) ? null : state.renamingPath,
     editorDrafts,
     fileStates,
@@ -377,6 +391,10 @@ export function vaultWorkspaceReducer(
       };
     case "clear_selection":
       return { ...state, ...selectOnly(state.selectedPath) };
+    case "select_shown_file":
+      return { ...state, ...selectOnly(state.activeTabPath ?? state.selectedPath) };
+    case "deselect_paths":
+      return { ...state, ...selectionWithout(state, new Set(action.paths)) };
     case "open_file": {
       const openTabs = state.openTabs.includes(action.path)
         ? state.openTabs

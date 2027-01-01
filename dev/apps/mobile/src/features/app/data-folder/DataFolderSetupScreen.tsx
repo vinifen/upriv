@@ -247,18 +247,6 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
       onClose={() => undefined}
       dismissible={false}
       panelClassName="max-w-lg"
-      headerActions={
-        <View style={styles.localeSelect}>
-          <Select<LocaleId>
-            value={settings.ui.locale as LocaleId}
-            options={localeOptions}
-            onChange={handleLocaleChange}
-            disabled={busy}
-            size="sm"
-            accessibilityLabel={t("modal.app_settings.field.locale")}
-          />
-        </View>
-      }
       footer={
         <DataFolderConfirmFooter
           busy={busy}
@@ -288,6 +276,16 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
       }
     >
       <View style={styles.body}>
+        <View style={styles.localeSelect}>
+          <Select<LocaleId>
+            value={settings.ui.locale as LocaleId}
+            options={localeOptions}
+            onChange={handleLocaleChange}
+            disabled={busy}
+            size="sm"
+            accessibilityLabel={t("modal.app_settings.field.locale")}
+          />
+        </View>
         <SetupBody screen={screen} />
         {kind === "choice_failed" && search?.state === "running" ? (
           <View style={styles.searching}>
@@ -371,5 +369,5 @@ function SetupBody({ screen }: { screen: SetupScreenKind }) {
 const styles = StyleSheet.create({
   body: { gap: spacing.md },
   searching: { gap: spacing.xs },
-  localeSelect: { flexShrink: 0, maxWidth: 256 },
+  localeSelect: { alignItems: "flex-end" },
 });

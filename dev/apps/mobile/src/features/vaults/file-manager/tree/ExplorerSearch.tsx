@@ -102,11 +102,10 @@ const styles = StyleSheet.create({
   field: {
     flexDirection: "row",
     alignItems: "center",
-    flexShrink: 0,
+    width: "100%",
     height: FIELD_HEIGHT,
     gap: 4,
-    marginHorizontal: 4,
-    marginBottom: 4,
+    marginBottom: 2,
     paddingHorizontal: 6,
     borderRadius: radii.sm,
   },
