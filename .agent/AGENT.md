@@ -416,7 +416,7 @@ A group is made the first time a device's list differs from the defaults, and al
 
 ### Unlocked folders
 
-The folder of the OS where an open vault's files appear: `{row}/upriv-unlocked/{vault_id}`, or `{data folder}/upriv-unlocked/{vault_id}` for Beside the data folder; a row that already ends in `upriv-unlocked` is used as it is. Upriv writes its `.upriv-folder.toml` the first time it uses an `upriv-unlocked` and never rewrites an ID there (a file that holds none gets a new one, and so does a copy of another row's folder), and removes the folder with that file when its last vault folder goes; when the folder cannot go, its file stays. The list keeps the name, and the folder has it again at the next unlock there. "Workspace" names only the in-app file manager's working area (`.upriv-workspace.json`), never this folder.
+The folder of the OS where an open vault's files appear: `{row}/upriv-unlocked/{vault_id}`, or `{data folder}/upriv-unlocked/{vault_id}` for Beside the data folder; a row that already ends in `upriv-unlocked` is used as it is. Upriv writes its `.upriv-folder.toml` the first time it uses an `upriv-unlocked` and never rewrites an ID there (a file that holds none gets a new one, and so does a copy of another row's folder), and removes the folder with that file once its last vault folder goes and no row of this device leads to it; when the folder cannot go, its file stays. The list keeps the name, and the folder has it again at the next unlock there. "Workspace" names only the in-app file manager's working area (`.upriv-workspace.json`), never this folder.
 
 | Store | Fields | Role |
 |-------|--------|------|
