@@ -60,6 +60,7 @@ export function parseBackupEntry(raw: unknown): VaultBackupEntry {
     weakerUnlock: record.weakerUnlock === true,
     strongerUnlock: record.strongerUnlock === true,
     differentPassword: record.differentPassword === true,
+    onRecord: record.onRecord === true,
     nameRoom: parseNameRoom(record.nameRoom),
   };
 }
@@ -143,6 +144,15 @@ export function parseBackupDeleteOutcome(raw: unknown): BackupDeleteOutcome {
       ? record.keptFolders.filter((folder): folder is string => typeof folder === "string")
       : [],
   };
+}
+
+/** `backup_follow_rename`: the folders that still wait. */
+export function parseBackupsFollowed(raw: unknown): string[] {
+  const { waiting } = asRecord(raw, "backup_follow_rename");
+  if (!Array.isArray(waiting)) {
+    throw new RpcError(INVALID_RESPONSE, "backup_follow_rename: expected waiting", raw);
+  }
+  return waiting.filter((folder): folder is string => typeof folder === "string");
 }
 
 /** `backup_export`. A missing or odd `partsDamaged` is none. */

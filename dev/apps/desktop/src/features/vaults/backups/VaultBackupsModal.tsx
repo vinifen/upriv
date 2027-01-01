@@ -1451,6 +1451,11 @@ function BackupRow({
                 {t("modal.backup.different_password")}
               </p>
             ) : null}
+            {entry.onRecord ? null : (
+              <p className="mt-0.5 text-xs text-on-surface-variant">
+                {t("modal.backup.not_on_record")}
+              </p>
+            )}
             {queued ? (
               <p className="mt-0.5 text-xs text-on-surface-variant">
                 {t(DELETING_STATE_I18N[queued])}

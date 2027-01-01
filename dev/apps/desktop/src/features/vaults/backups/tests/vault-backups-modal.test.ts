@@ -1124,6 +1124,14 @@ describe("VaultBackupsModal rename", () => {
 });
 
 describe("VaultBackupsModal row metadata and notices", () => {
+  it("marks only the backups that are not on record here", async () => {
+    const other = backupEntry("20260405120000", { onRecord: false });
+    listing(dataSection([PLAIN, other]));
+    await show();
+    expect(within(row(PLAIN)).queryByText("modal.backup.not_on_record")).toBeNull();
+    expect(within(row(other)).getByText("modal.backup.not_on_record")).toBeTruthy();
+  });
+
   it("shows each backup's vault id and unlock effort and password notices", async () => {
     const STRONGER = backupEntry("20260405120000", { strongerUnlock: true });
     const WEAKER_AND_PW = backupEntry("20260404120000", {

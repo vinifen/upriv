@@ -30,7 +30,7 @@ use upriv_core::{
     save_app_settings_session, suggested_data_folder, taken_names, update_blobs,
     update_vault_group, vault_disk_usage, vault_key_status, vault_list_item,
     vault_quarantined_files, vaults_lost_to_letters, AppSettings, CloseState, DataFolderContent,
-    ImportEnd, InitialAppSettings, KdfCost, NameHolder, ResolveDataFolder,
+    FolderWait, ImportEnd, InitialAppSettings, KdfCost, NameHolder, ResolveDataFolder,
     ResolveDataFolderOptions, TakenName, UpdateVaultGroupParams, VaultGroup, VaultListItem,
     VaultPlainFiles, VaultSettings, VaultStorage, VaultStorageMode, VaultWelcome,
 };
@@ -243,6 +243,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "backup_preview" => vault_ops::backup_preview(req.params),
         "backup_destinations" => vault_ops::backup_destinations(req.params),
         "backup_move" => vault_ops::backup_move(req.params),
+        "backup_follow_rename" => vault_ops::backup_follow_rename(req.params),
         "backup_save" => vault_ops::backup_save(req.params),
         "backup_write" => vault_ops::backup_write(req.params),
         "backup_export" => vault_ops::backup_export(req.params),
@@ -999,6 +1000,24 @@ fn taken_name_json(taken: &TakenName) -> Value {
             json!({ "id": taken.id, "reason": "vault", "vault": name })
         }
         NameHolder::BackupsFolder => json!({ "id": taken.id, "reason": "backups_folder" }),
+        NameHolder::WaitingBackups { vault, folder, why } => {
+            let (why, device) = match why {
+                FolderWait::Away => ("away", None),
+                FolderWait::NotRenamed => ("not_renamed", None),
+                FolderWait::OtherDevice { id, system } => {
+                    let device = json!({ "id": id, "system": system });
+                    ("other_device", Some(device))
+                }
+            };
+            json!({
+                "id": taken.id,
+                "reason": "waiting_backups",
+                "vault": vault,
+                "folder": folder,
+                "why": why,
+                "device": device,
+            })
+        }
     }
 }
 
@@ -1613,6 +1632,7 @@ fn vault_rename(params: Value) -> RpcResponse {
             "previousId": result.previous_id,
             "displayName": result.display_name,
             "idChanged": result.id_changed,
+            "backupsWaiting": result.backups_waiting,
         })),
         Err(error) => map_core_err(error),
     }
@@ -2276,9 +2296,43 @@ mod error_mapping_tests {
                 upriv_core::NameHolder::BackupsFolder,
                 json!({ "id": "fotos", "reason": "backups_folder" }),
             ),
+            (
+                upriv_core::NameHolder::WaitingBackups {
+                    vault: "Viagem".into(),
+                    folder: "/usb/upriv-backups/fotos".into(),
+                    why: upriv_core::FolderWait::Away,
+                },
+                json!({
+                    "id": "fotos",
+                    "reason": "waiting_backups",
+                    "vault": "Viagem",
+                    "folder": "/usb/upriv-backups/fotos",
+                    "why": "away",
+                    "device": null,
+                }),
+            ),
+            (
+                upriv_core::NameHolder::WaitingBackups {
+                    vault: "Viagem".into(),
+                    folder: "E:\\upriv-backups\\fotos".into(),
+                    why: upriv_core::FolderWait::OtherDevice {
+                        id: "a1b2".into(),
+                        system: upriv_core::DeviceSystem::Windows,
+                    },
+                },
+                json!({
+                    "id": "fotos",
+                    "reason": "waiting_backups",
+                    "vault": "Viagem",
+                    "folder": "E:\\upriv-backups\\fotos",
+                    "why": "other_device",
+                    "device": { "id": "a1b2", "system": "windows" },
+                }),
+            ),
         ] {
             let id = "fotos".to_string();
-            let refused = upriv_core::UprivError::VaultNameTaken(upriv_core::TakenName { id, by });
+            let taken = upriv_core::TakenName { id, by };
+            let refused = upriv_core::UprivError::VaultNameTaken(Box::new(taken));
             let error = super::map_core_err_response(refused, false).error.unwrap();
             assert_eq!(error.code, "vault_name_taken");
             assert_eq!(error.details, Some(details));
@@ -2549,6 +2603,7 @@ mod contract_tests {
         "backup_preview",
         "backup_destinations",
         "backup_move",
+        "backup_follow_rename",
         "backup_save",
         "backup_write",
         "backup_export",

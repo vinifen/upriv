@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   createDefaultAppSettings,
   ROW_ARM_CONFIRM_AFTER_MS,
+  type BackupsFollowWork,
   type VaultListItem,
   type VaultPipelineListStatus,
 } from "@upriv/shared";
@@ -65,6 +66,7 @@ function makeHandlers() {
     onCloseNow: vi.fn(),
     onStopWork: vi.fn(),
     onDeleteWork: vi.fn(),
+    onStopBackupsFollow: vi.fn(),
     onPlainRecordRetry: vi.fn(),
     onPlainRecordForget: vi.fn(),
   };
@@ -129,6 +131,31 @@ beforeEach(() => {
 afterEach(() => {
   disarmRowButton();
   cleanup();
+});
+
+describe("a renamed vault whose folders of backups follow", () => {
+  const following = (patch: Partial<BackupsFollowWork>): VaultPipelineListStatus => ({
+    backupsFollowing: new Map([["notes", { ...STOPPABLE_WORK, askedAt: 1_000, ...patch }]]),
+  });
+
+  it.each(["row", "block"] as const)("shows a line with Stop, the %s still unlocks", (variant) => {
+    const { article, handlers } = renderRow(following({}), variant);
+    expect(screen.getByText("vault.backups_follow.moving")).toBeTruthy();
+    fireEvent.click(screen.getByText("vault.backups_follow.moving"));
+    expect(handlers.onUnlockVault).not.toHaveBeenCalled();
+    fireEvent.click(article);
+    expect(handlers.onUnlockVault).toHaveBeenCalledWith(VAULT);
+    expect(screen.getByRole("button", { name: "action.stop" })).toBeTruthy();
+  });
+
+  it("says it waits its turn, and shows nothing for a moment's work", () => {
+    renderRow(following({ startedAt: null, stop: "cancel" }));
+    expect(screen.getByText("vault.backups_follow.queued")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "action.cancel" })).toBeTruthy();
+    cleanup();
+    renderRow(following({ askedAt: Date.now() }));
+    expect(screen.queryByText("vault.backups_follow.moving")).toBeNull();
+  });
 });
 
 describe("a vault that closed unexpectedly", () => {

@@ -92,6 +92,7 @@ import {
   vaultEditAllowed,
   vaultRebuiltToast,
   backupExportedToast,
+  backupsFollowLaterText,
   backupSavedToast,
   vaultRowJobWork,
   windowFailure,
@@ -116,6 +117,7 @@ import { mobileErrorI18nKey, mobileErrorText } from "@/lib/errorMessages";
 import {
   useBackupExportJob,
   useBackupMoveJob,
+  useBackupsFollowJob,
   useDataFolderExportJob,
   useFileManagerSelector,
   useImportIntoJob,
@@ -1011,6 +1013,24 @@ export function useVaultListScreen() {
     onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
     onEnded: backupsChanged,
   });
+  const backupsFollowEnded = (waiting: readonly string[]) => {
+    backupsChanged();
+    const later = backupsFollowLaterText(waiting, t, shownPath);
+    if (later) show(later, 8000);
+  };
+  const backupsFollow = useBackupsFollowJob(
+    backupService,
+    jobs,
+    {
+      onEnded: backupsFollowEnded,
+      onFailed: (error, waiting) => {
+        if (shouldBumpDataFolderEpoch(error)) void reportDataFolderIntegrityFailure(error);
+        else backupsFollowEnded(waiting);
+      },
+      onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
+    },
+    { paused: false, dataFolderEpoch },
+  );
 
   const backupNowJob = backupJob.job;
   const importIntoCloseBackup = importInto.closeBackup;
@@ -1112,9 +1132,11 @@ export function useVaultListScreen() {
         ...(changeBackupVaultId !== null ? [changeBackupVaultId] : []),
         ...(importIntoCloseBackup ? [importIntoCloseBackup.vaultId] : []),
       ],
-      backupCopyVaultIds: [backupExport.job, backupMove.job].flatMap((job) =>
-        job ? [job.vaultId] : [],
-      ),
+      backupCopyVaultIds: [
+        ...[backupExport.job, backupMove.job].flatMap((job) => (job ? [job.vaultId] : [])),
+        ...backupsFollow.work.keys(),
+      ],
+      backupsFollowing: backupsFollow.work,
       recoveringVaultIds: [lifecycle.plainLeftoverRemoveJob, rebuildJob].flatMap((job) =>
         job ? [job.vaultId] : [],
       ),
@@ -1161,6 +1183,7 @@ export function useVaultListScreen() {
     askedImports,
     backupExport.job,
     backupMove.job,
+    backupsFollow.work,
     backupNowJob,
     waitingBackups,
     changeBackup,
@@ -1265,6 +1288,7 @@ export function useVaultListScreen() {
       pipelineStatus.closingVaultIds.length > 0 ||
       backupExport.job !== null ||
       backupMove.job !== null ||
+      backupsFollow.work.size > 0 ||
       dataFolderExportJob !== null ||
       importingFiles,
     "upriv-vault-work",
@@ -2152,6 +2176,8 @@ export function useVaultListScreen() {
     backupMoveJob: backupMove.job,
     handleBackupMove,
     handleBackupMoveStop: backupMove.stop,
+    followBackups: backupsFollow.follow,
+    stopBackupsFollow: backupsFollow.stop,
     dataFolderExportControls,
     displayRowsRef,
     searchNoMatches,

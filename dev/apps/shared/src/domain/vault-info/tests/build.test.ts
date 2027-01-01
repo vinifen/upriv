@@ -23,6 +23,7 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    onRecord: true,
     nameRoom: null,
   };
 }

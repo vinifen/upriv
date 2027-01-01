@@ -86,10 +86,11 @@ use crate::store::{
 
 pub use archive_import::ArchiveAnswers;
 pub use backup::{
-    backup_destinations, backup_listing, backup_preview, export_backups, forget_backup_folder,
-    list_backups, move_backups, rename_backup, save_backup, save_backup_now, BackupDeletingEntry,
-    BackupDestination, BackupEntry, BackupListing, BackupNameRoom, BackupPreview, BackupSection,
-    BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
+    backup_destinations, backup_listing, backup_preview, export_backups, follow_vault_rename,
+    forget_backup_folder, list_backups, move_backups, rename_backup, save_backup, save_backup_now,
+    BackupDeletingEntry, BackupDestination, BackupEntry, BackupListing, BackupNameRoom,
+    BackupPreview, BackupSection, BackupSkip, FollowedRename, SavedBackup, SectionDevice,
+    SectionKind, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub use carried_settings::CarriedVaultSettings;

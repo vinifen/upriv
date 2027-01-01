@@ -62,6 +62,7 @@ import {
   shouldBumpDataFolderEpoch,
   isDataFolderGoneError,
   backupExportedToast,
+  backupsFollowLaterText,
   backupSavedToast,
   shouldRecordVaultHidden,
   vaultIdsInHiddenGroups,
@@ -103,6 +104,7 @@ import { useErrorToast } from "@/hooks/useErrorToast";
 import {
   useBackupExportJob,
   useBackupMoveJob,
+  useBackupsFollowJob,
   type CoreJob,
   useDataFolderDelete,
   useDataFolderExportJob,
@@ -920,6 +922,28 @@ export function useVaultListScreen() {
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
     onEnded: backupsChanged,
   });
+  const backupsFollowEnded = (waiting: readonly string[]) => {
+    backupsChanged();
+    const later = backupsFollowLaterText(waiting, t);
+    if (later) showToast(later, 8000);
+  };
+  const {
+    work: backupsFollowing,
+    follow: followBackups,
+    stop: stopBackupsFollow,
+  } = useBackupsFollowJob(
+    backupService,
+    jobs,
+    {
+      onEnded: backupsFollowEnded,
+      onFailed: (error, waiting) => {
+        if (shouldBumpDataFolderEpoch(error)) void reportDataFolderIntegrityFailure(error);
+        else backupsFollowEnded(waiting);
+      },
+      onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
+    },
+    { paused: quitClose.quitStarted, dataFolderEpoch },
+  );
   const dataFolderExportService = useDataFolderExportService();
   const dataFolderExport = useDataFolderExportJob(dataFolderExportService, jobs, {
     onExported: (written) => {
@@ -1203,9 +1227,11 @@ export function useVaultListScreen() {
         ...(changeBackupVaultId !== null ? [changeBackupVaultId] : []),
         ...(importCloseBackup ? [importCloseBackup.vaultId] : []),
       ],
-      backupCopyVaultIds: [backupExport.job, backupMove.job].flatMap((job) =>
-        job ? [job.vaultId] : [],
-      ),
+      backupCopyVaultIds: [
+        ...[backupExport.job, backupMove.job].flatMap((job) => (job ? [job.vaultId] : [])),
+        ...backupsFollowing.keys(),
+      ],
+      backupsFollowing,
       dataFolderExporting: dataFolderExportHolds,
       rowWork,
     };
@@ -1213,6 +1239,7 @@ export function useVaultListScreen() {
     askedImports,
     backupExport.job,
     backupMove.job,
+    backupsFollowing,
     backupNowJob,
     waitingBackups,
     changeBackup,
@@ -1340,6 +1367,17 @@ export function useVaultListScreen() {
     listJob("backup_export", backupExport.job, copied, "modal.backup.export", backupExport.stop);
     const moved = nameOf(backupMove.job?.vaultId ?? "");
     listJob("backup_move", backupMove.job, moved, "modal.backup.move", backupMove.stop);
+    for (const [vaultId, work] of backupsFollowing) {
+      if (work.stop === "cancel") continue;
+      items.push({
+        key: `backups_follow:${vaultId}`,
+        label: `${nameOf(vaultId)} · ${t("vault.backups_follow.moving")}`,
+        startedAt: work.startedAt,
+        stoppingSince: work.stoppingSince,
+        stoppable: work.stop !== "final",
+        stop: () => stopBackupsFollow(vaultId),
+      });
+    }
     listJob(
       "data_folder_export",
       dataFolderExport.job,
@@ -1379,6 +1417,8 @@ export function useVaultListScreen() {
     backupExport.stop,
     backupMove.job,
     backupMove.stop,
+    backupsFollowing,
+    stopBackupsFollow,
     cancelImports,
     closingCount,
     dataFolderExport.job,
@@ -2139,6 +2179,7 @@ export function useVaultListScreen() {
       onCloseNow: lifecycle.handleCloseNow,
       onStopWork: (vault: VaultListItem) => stopRowWork(vault.id),
       onDeleteWork: handleDeleteWork,
+      onStopBackupsFollow: stopBackupsFollow,
       deleteNow: {
         open: deleteNowAsk !== null,
         subject: "vault" as const,
@@ -2355,6 +2396,7 @@ export function useVaultListScreen() {
       open: modals.settingsVaultId !== null && modals.settingsArea !== null,
       onClose: closeSettings,
       onVaultSettingsSaved: handleVaultSettingsSaved,
+      onRenamed: followBackups,
       onPersistBusyChange: (vaultIds: readonly string[] | null) => {
         settingsPersistVaultIdsRef.current = new Set(vaultIds ?? []);
       },

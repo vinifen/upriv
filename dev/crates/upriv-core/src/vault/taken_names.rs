@@ -9,8 +9,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use super::backup::follow_now;
+use super::persistence::{load_vault_persistence_readonly, BackupFolderRef};
 use super::vault_folder_is_free;
-use crate::error::{NameHolder, Result, TakenName, UprivError};
+use crate::error::{FolderWait, NameHolder, Result, TakenName, UprivError};
 use crate::folder_list::backup_dirs::holds_nothing_of_the_persons;
 use crate::paths::listing::folders_through;
 use crate::paths::{vault_id_key, vault_id_of, DataFolder};
@@ -23,56 +25,110 @@ use crate::settings::vault_settings::{
 struct Holder {
     id: String,
     key: String,
-    /// The vault's folder; `None` for a folder of `upriv-backups/`.
-    vault_dir: Option<PathBuf>,
+    held_by: HeldBy,
+}
+
+enum HeldBy {
+    /// The folder of a vault.
+    Vault(PathBuf),
+    /// A folder of the backups of a vault, whose own folder comes first, that
+    /// waits for the name the vault has now.
+    WaitingBackups(PathBuf, BackupFolderRef),
+    /// A folder of `upriv-backups/`.
+    BackupsFolder,
 }
 
 impl Holder {
-    fn new(id: String, vault_dir: Option<PathBuf>) -> Self {
+    fn new(id: String, held_by: HeldBy) -> Self {
         Self {
             key: vault_id_key(&id),
             id,
-            vault_dir,
+            held_by,
+        }
+    }
+
+    /// The vault whose folder is `own` holds the name: its folder does, or its
+    /// backups.
+    fn is_of(&self, own: &Path) -> bool {
+        match &self.held_by {
+            HeldBy::Vault(dir) | HeldBy::WaitingBackups(dir, _) => dir == own,
+            HeldBy::BackupsFolder => id_at(own).is_some_and(|id| vault_id_key(id) == self.key),
         }
     }
 
     fn taken(self) -> TakenName {
-        let by = match &self.vault_dir {
-            Some(dir) => NameHolder::Vault {
-                name: name_of(dir, &self.id),
+        let by = match self.held_by {
+            HeldBy::Vault(dir) => NameHolder::Vault {
+                name: name_of(&dir),
             },
-            None => NameHolder::BackupsFolder,
+            HeldBy::WaitingBackups(dir, folder) => {
+                let why = if folder.is_this_devices() {
+                    FolderWait::Away
+                } else {
+                    FolderWait::OtherDevice {
+                        id: folder.device.clone(),
+                        system: folder.system,
+                    }
+                };
+                waiting_backups(&dir, &folder, why)
+            }
+            HeldBy::BackupsFolder => NameHolder::BackupsFolder,
         };
         TakenName { id: self.id, by }
     }
 }
 
+fn waiting_backups(vault_dir: &Path, folder: &BackupFolderRef, why: FolderWait) -> NameHolder {
+    NameHolder::WaitingBackups {
+        vault: name_of(vault_dir),
+        folder: folder.shown_path(),
+        why,
+    }
+}
+
+fn id_at(dir: &Path) -> Option<&str> {
+    dir.file_name()?.to_str()
+}
+
 /// The name of the vault at `dir`, read with nothing written, or its id while
 /// no file of it gives one.
-fn name_of(dir: &Path, id: &str) -> String {
+fn name_of(dir: &Path) -> String {
     load_vault_settings_readonly(dir)
         .ok()
         .flatten()
         .map(|settings| settings.vault.display_name)
-        .unwrap_or_else(|| id.to_string())
+        .unwrap_or_else(|| id_at(dir).unwrap_or_default().to_string())
 }
 
-/// Every vault folder of `root`, then every entry of its `upriv-backups/`. A
-/// folder a create or a delete left with nothing in it holds no name, and
-/// neither does a folder of `upriv-backups/` with nothing of the person's.
+/// Every vault folder of `root`, then each folder of a vault's backups that
+/// waits for its new name, then every entry of its `upriv-backups/`. A folder
+/// a create or a delete left with nothing in it holds no name, and neither
+/// does a folder of `upriv-backups/` with nothing of the person's.
 fn holders(root: &DataFolder) -> Result<Vec<Holder>> {
-    let id_at = |path: &Path| Some(path.file_name()?.to_str()?.to_string());
     let mut holders = Vec::new();
+    let mut waiting = Vec::new();
     for dir in folders_through(&root.vaults_dir())? {
-        if let Some(id) = id_at(&dir).filter(|_| !vault_folder_is_free(&dir)) {
-            holders.push(Holder::new(id, Some(dir)));
+        let Some(id) = id_at(&dir).filter(|_| !vault_folder_is_free(&dir)) else {
+            continue;
+        };
+        let saved = load_vault_persistence_readonly(&dir).ok().flatten();
+        for folder in saved.into_iter().flat_map(|saved| saved.backup_folders) {
+            if folder.waits_for(id) {
+                let earlier = folder.vault_folder_name().to_string();
+                waiting.push(Holder::new(
+                    earlier,
+                    HeldBy::WaitingBackups(dir.clone(), folder),
+                ));
+            }
         }
+        holders.push(Holder::new(id.to_string(), HeldBy::Vault(dir)));
     }
+    holders.append(&mut waiting);
     // One that is missing or cannot be read holds nothing back.
     if let Ok(entries) = crate::host_fs::read_dir(root.backups_folder()) {
         for path in entries.flatten().map(|entry| entry.path()) {
             if let Some(id) = id_at(&path).filter(|_| !holds_nothing_of_the_persons(&path)) {
-                holders.push(Holder::new(id, None));
+                holders.push(Holder::new(id.to_string(), HeldBy::BackupsFolder));
             }
         }
     }
@@ -94,16 +150,38 @@ pub fn taken_names(root: &DataFolder, listed: &[&str]) -> Result<Vec<TakenName>>
 /// backups.
 fn holder_of(root: &DataFolder, id: &str, own: Option<&Path>) -> Result<Option<Holder>> {
     let key = vault_id_key(id);
-    let own_key = own
-        .and_then(|dir| dir.file_name()?.to_str())
-        .map(vault_id_key);
-    Ok(holders(root)?.into_iter().find(|holder| {
-        let is_own = match &holder.vault_dir {
-            Some(dir) => Some(dir.as_path()) == own,
-            None => own_key.as_ref() == Some(&holder.key),
+    Ok(holders(root)?
+        .into_iter()
+        .find(|holder| holder.key == key && !own.is_some_and(|own| holder.is_of(own))))
+}
+
+/// Before the vault whose folder is `own`, or a new one, takes `id`: a folder
+/// of another vault's backups that alone holds the name takes that vault's
+/// own at once ([`follow_now`]). One that cannot is the refusal, with why. No
+/// lock is held here, since a drive may take its time; [`refuse_taken`]
+/// decides under them.
+pub(super) fn free_waiting_name(root: &DataFolder, id: &str, own: Option<&Path>) -> Result<()> {
+    // Two devices, or two drives, can each hold it.
+    let mut asked = HashSet::new();
+    while let Some(holder) = holder_of(root, id, own)? {
+        let HeldBy::WaitingBackups(vault_dir, folder) = &holder.held_by else {
+            return Ok(());
         };
-        holder.key == key && !is_own
-    }))
+        if !folder.is_this_devices() || !asked.insert(folder.shown_path()) {
+            return Err(UprivError::VaultNameTaken(Box::new(holder.taken())));
+        }
+        let vault_id = id_at(vault_dir).unwrap_or_default();
+        let still = follow_now(root, vault_id)
+            .into_iter()
+            .find(|waiting| vault_id_key(waiting.folder.vault_folder_name()) == holder.key);
+        if let Some(waiting) = still {
+            return Err(UprivError::VaultNameTaken(Box::new(TakenName {
+                by: waiting_backups(vault_dir, &waiting.folder, waiting.why),
+                id: holder.id,
+            })));
+        }
+    }
+    Ok(())
 }
 
 /// Refuse `id` for a new vault, or for the one whose folder is `own`, while
@@ -114,7 +192,7 @@ pub(super) fn refuse_taken(root: &DataFolder, id: &str, own: Option<&Path>) -> R
         return Err(UprivError::VaultNameNotOnDrive);
     }
     match holder_of(root, id, own)? {
-        Some(holder) => Err(UprivError::VaultNameTaken(holder.taken())),
+        Some(holder) => Err(UprivError::VaultNameTaken(Box::new(holder.taken()))),
         None => Ok(()),
     }
 }
@@ -172,7 +250,7 @@ mod tests {
 
     fn refusal(result: Result<()>) -> TakenName {
         match result {
-            Err(UprivError::VaultNameTaken(taken)) => taken,
+            Err(UprivError::VaultNameTaken(taken)) => *taken,
             other => panic!("{other:?}"),
         }
     }

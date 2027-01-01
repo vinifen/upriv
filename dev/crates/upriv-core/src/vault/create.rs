@@ -23,7 +23,7 @@ use crate::store::{
 use super::open_close::abandon_failed_import;
 use super::persistence::{recorded_files_bytes, save_vault_persistence, VaultPersistence};
 use super::positions::PositionsList;
-use super::taken_names::{refuse_taken, settle_identity};
+use super::taken_names::{free_waiting_name, refuse_taken, settle_identity};
 use super::unfinished::{forget_import, record_import, CREATING_MARKER_FILE};
 use super::welcome::VaultWelcome;
 
@@ -228,7 +228,9 @@ pub(super) struct ClaimedDir {
 /// section. The registry lock covers only that, so Argon2 does not block
 /// rename. A data-folder export takes the same section: it either sees this
 /// vault on its way in, or this create refuses while the export runs. An id
-/// that something else holds is refused ([`refuse_taken`]).
+/// that something else holds is refused ([`refuse_taken`]), once a folder of
+/// another vault's backups had its chance to let it go
+/// ([`free_waiting_name`]).
 ///
 /// A create that fails removes the folder it holds, never the vault of
 /// another drive that took its place meanwhile ([`HeldFolder::remove`]).
@@ -237,6 +239,7 @@ pub(super) fn claim_new_vault_dir(
     vault_id: &str,
     dest: &Path,
 ) -> Result<ClaimedDir> {
+    free_waiting_name(root, vault_id, None)?;
     with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
         let held = hold_vault(root, vault_id)?;

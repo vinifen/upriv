@@ -55,6 +55,11 @@ export interface VaultRenameResult {
   previousId: string;
   displayName: string;
   idChanged: boolean;
+  /**
+   * The folders of its backups outside the data folder that still have the
+   * name of an earlier id, which `BackupService.followRename` moves.
+   */
+  backupsWaiting: string[];
 }
 
 /** Vault list and per-vault settings access (native or desktop RPC, or in-memory mock). */

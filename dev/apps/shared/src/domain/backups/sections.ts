@@ -1,6 +1,7 @@
 import type {
   BackupSectionKind,
   VaultBackupDeleting,
+  BackupsInFolder,
   VaultBackupEntry,
   VaultBackupListing,
 } from "./types";
@@ -81,6 +82,21 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
         unreadableCount: section.unreadableCount,
       };
     });
+}
+
+/**
+ * The folders outside the data folder where the device `deviceId` keeps the
+ * vault's backups, and how many of it each holds that are not on record here.
+ */
+export function backupsNotOnRecord(
+  listing: VaultBackupListing,
+  deviceId: string,
+): BackupsInFolder[] {
+  return listing.sections.flatMap(({ kind, device, path, entries }) => {
+    if (kind === "default" || device?.id !== deviceId) return [];
+    const count = entries.filter((entry) => !entry.onRecord).length;
+    return count > 0 ? [{ folder: path, count }] : [];
+  });
 }
 
 export function backupSectionSelection(

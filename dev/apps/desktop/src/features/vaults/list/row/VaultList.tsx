@@ -114,6 +114,8 @@ interface VaultListProps {
    * that did not finish, or the delete of the vault or of its backups that runs.
    */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
+  /** Stop the move of a renamed vault's folders of backups. */
+  onStopBackupsFollow: (vaultId: string) => void;
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
   /** Forget a plain-text folder on record. */
@@ -151,6 +153,7 @@ export function VaultList({
   onCloseNow,
   onStopWork,
   onDeleteWork,
+  onStopBackupsFollow,
   onPlainRecordRetry,
   onPlainRecordForget,
 }: VaultListProps) {
@@ -303,6 +306,7 @@ export function VaultList({
         onCloseNow={onCloseNow}
         onStopWork={onStopWork}
         onDeleteWork={onDeleteWork}
+        onStopBackupsFollow={onStopBackupsFollow}
         onPlainRecordRetry={onPlainRecordRetry}
         onPlainRecordForget={onPlainRecordForget}
       />
@@ -428,6 +432,7 @@ export function VaultList({
               onCloseNow={onCloseNow}
               onStopWork={onStopWork}
               onDeleteWork={onDeleteWork}
+              onStopBackupsFollow={onStopBackupsFollow}
               onPlainRecordRetry={onPlainRecordRetry}
               onPlainRecordForget={onPlainRecordForget}
             />
@@ -500,6 +505,7 @@ export function VaultList({
                       onCloseNow={onCloseNow}
                       onStopWork={onStopWork}
                       onDeleteWork={onDeleteWork}
+                      onStopBackupsFollow={onStopBackupsFollow}
                       onPlainRecordRetry={onPlainRecordRetry}
                       onPlainRecordForget={onPlainRecordForget}
                     />

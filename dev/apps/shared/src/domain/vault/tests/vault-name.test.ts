@@ -22,11 +22,30 @@ const vaults = (...names: string[]): TakenVaultName[] =>
 
 const BACKUPS_FOLDER: TakenVaultName = { id: "work", reason: "backups_folder" };
 
+const LAPTOP = "7de42a7d4e1b8c6f0a2d4e6f8a1b3c5d";
+
+/** The folder of the backups of the vault Trip, renamed from Work, that waits for its new name. */
+const WAITING_FOLDER = {
+  id: "work",
+  reason: "waiting_backups",
+  vault: "Trip",
+  folder: "/usb/upriv-backups/work",
+  why: "away",
+  device: null,
+} as const satisfies TakenVaultName;
+
 describe("parseTakenVaultName", () => {
   it("reads what core answers", () => {
     const vault = { id: "work", reason: "vault", vault: "Work" };
     expect(parseTakenVaultName(vault)).toEqual(vault);
     expect(parseTakenVaultName({ id: "work", reason: "backups_folder" })).toEqual(BACKUPS_FOLDER);
+    expect(parseTakenVaultName(WAITING_FOLDER)).toEqual(WAITING_FOLDER);
+    const onLaptop = {
+      ...WAITING_FOLDER,
+      why: "other_device",
+      device: { id: LAPTOP, system: "windows" },
+    };
+    expect(parseTakenVaultName(onLaptop)).toEqual(onLaptop);
   });
 
   it("answers null for anything else", () => {
@@ -37,6 +56,9 @@ describe("parseTakenVaultName", () => {
       { id: 3, reason: "backups_folder" },
       { id: "work", reason: "other" },
       { id: "work", reason: "vault" },
+      { ...WAITING_FOLDER, folder: undefined },
+      { ...WAITING_FOLDER, why: "other" },
+      { ...WAITING_FOLDER, why: "other_device" },
     ]) {
       expect(parseTakenVaultName(raw)).toBeNull();
     }
@@ -54,6 +76,13 @@ describe("vaultNameHolder", () => {
     expect(holderOf("My_Notes")).toBeNull();
     expect(holderOf("My Notes 2")).toBeNull();
     expect(holderOf("  ")).toBeNull();
+  });
+
+  it("leaves a name that a waiting folder of backups has to core", () => {
+    expect(vaultNameHolder("Work", [WAITING_FOLDER])).toBeNull();
+    expect(validateVaultName("Work", [WAITING_FOLDER])).toBeNull();
+    const taken = [WAITING_FOLDER, ...vaults("Work")];
+    expect(vaultNameHolder("Work", taken)?.reason).toBe("vault");
   });
 });
 
@@ -136,19 +165,41 @@ describe("vaultRenameMessage", () => {
 });
 
 describe("vaultNameTakenMessage", () => {
+  const registry = { [LAPTOP]: { system: "windows", number: 1, name: "Laptop" } } as const;
+  const t = (key: string, params?: Record<string, string | number>) =>
+    params ? `${key}(${Object.values(params).join(",")})` : key;
+  const message = (error: RpcError, shownPath?: (path: string) => string) =>
+    vaultNameTakenMessage(error, "Work", registry, t, shownPath);
+  const taken = (details?: unknown) =>
+    new RpcError(VAULT_ERROR_CODES.VAULT_NAME_TAKEN, "taken", details);
+
   it("says what core found holding the name", () => {
-    const error = new RpcError(VAULT_ERROR_CODES.VAULT_NAME_TAKEN, "taken", BACKUPS_FOLDER);
-    expect(vaultNameTakenMessage(error, "Work")).toEqual({
+    expect(message(taken(BACKUPS_FOLDER))).toEqual({
       key: "vault.name.taken_by_backups_folder",
       params: { name: "work" },
     });
   });
 
+  it("names the vault and the folder whose rename waits, and why", () => {
+    const params = { vault: "Trip", folder: "/usb/upriv-backups/work" };
+    expect(message(taken(WAITING_FOLDER))).toEqual({
+      key: "vault.name.taken_by_waiting_backups.away",
+      params,
+    });
+    expect(message(taken({ ...WAITING_FOLDER, why: "not_renamed" }), () => "USB/work")).toEqual({
+      key: "vault.name.taken_by_waiting_backups.not_renamed",
+      params: { vault: "Trip", folder: "USB/work" },
+    });
+    const device = { id: LAPTOP, system: "windows" };
+    expect(message(taken({ ...WAITING_FOLDER, why: "other_device", device }))).toEqual({
+      key: "vault.name.taken_by_waiting_backups.other_device",
+      params: { ...params, device: "device.name(Laptop,7de42)" },
+    });
+  });
+
   it("leaves any other error, and one that does not say, to the app's own texts", () => {
-    expect(vaultNameTakenMessage(new RpcError("io_error", "no"), "Work")).toBeNull();
-    expect(
-      vaultNameTakenMessage(new RpcError(VAULT_ERROR_CODES.VAULT_NAME_TAKEN, "taken"), "Work"),
-    ).toBeNull();
+    expect(message(new RpcError("io_error", "no"))).toBeNull();
+    expect(message(taken())).toBeNull();
   });
 });
 
@@ -158,6 +209,7 @@ describe("freeVaultName", () => {
     expect(freeVaultName("example", vaults("Example"))).toBe("example 2");
     expect(freeVaultName("My-Notes", vaults("My Notes"))).toBe("My-Notes 2");
     expect(freeVaultName("example", vaults("example", "example 2"))).toBe("example 3");
+    expect(freeVaultName("work", [WAITING_FOLDER])).toBe("work 2");
     expect(freeVaultName("Work", [BACKUPS_FOLDER])).toBe("Work 2");
   });
 

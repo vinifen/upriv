@@ -1424,6 +1424,9 @@ function BackupRow({
             {entry.differentPassword ? (
               <Text style={typography.caption}>{t("modal.backup.different_password")}</Text>
             ) : null}
+            {entry.onRecord ? null : (
+              <Text style={typography.caption}>{t("modal.backup.not_on_record")}</Text>
+            )}
             {queued ? (
               <Text style={typography.caption}>{t(DELETING_STATE_I18N[queued])}</Text>
             ) : null}

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::device::DeviceSystem;
 use crate::folder_list::PathIssue;
 
 #[derive(Debug, Error)]
@@ -94,7 +95,7 @@ pub enum UprivError {
     /// The name's folder would be one something else already holds, on this
     /// system or on another a data folder goes to.
     #[error("vault name taken: {}", .0.id)]
-    VaultNameTaken(TakenName),
+    VaultNameTaken(Box<TakenName>),
 
     /// The data folder's drive was mounted without the letters of the vault's
     /// id: it would give the folder back under another name.
@@ -594,6 +595,26 @@ pub enum NameHolder {
     Vault { name: String },
     /// An entry of `upriv-backups/`, beside `.upriv`, that is no vault's.
     BackupsFolder,
+    /// The folder of the backups of another vault, of the name `vault`, that
+    /// had this name before.
+    WaitingBackups {
+        vault: String,
+        folder: String,
+        why: FolderWait,
+    },
+}
+
+/// Why a folder of a renamed vault's backups still has the name of an earlier
+/// id of it. Wire `details.why`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderWait {
+    /// Its drive is away, or stuck.
+    Away,
+    /// It answers, and could not take the new name.
+    NotRenamed,
+    /// Another device wrote there, and only that one renames it: its record
+    /// key ([`crate::device::ThisDevice::record_key`]) and its system.
+    OtherDevice { id: String, system: DeviceSystem },
 }
 
 /// One line of an import's list: an item that cannot be imported, found

@@ -78,6 +78,7 @@ import {
   useBlobsUpdateAfterOpen,
   useClosingDisplayHold,
   useDeviceInfo,
+  useDeviceRegistry,
   useEndedSessions,
   usePlainFolderWatch,
   usePlainLeftoverRemoveJob,
@@ -167,6 +168,7 @@ export function useVaultLifecycleActions({
     reportDataFolderIntegrityFailure,
   } = useAppSettingsContext();
   const device = useDeviceInfo(useDeviceService());
+  const deviceRegistry = useDeviceRegistry();
   const here = hereDevice(device);
   const driverKind = unlockedFolderDriver(device?.system);
   const {
@@ -1026,7 +1028,7 @@ export function useVaultLifecycleActions({
         onError: (errorI18nKey, error) => {
           dismissToast();
           if (hooks.asks(error)) return;
-          const taken = vaultNameTakenMessage(error, vaultName(vaultId));
+          const taken = vaultNameTakenMessage(error, vaultName(vaultId), deviceRegistry, t);
           hooks.onRemoved();
           showToast(
             (taken && t(taken.key, taken.params)) ??
@@ -1043,7 +1045,7 @@ export function useVaultLifecycleActions({
         },
       });
     },
-    [dismissToast, notifyCreated, pipeline, showToast, t, vaultName],
+    [deviceRegistry, dismissToast, notifyCreated, pipeline, showToast, t, vaultName],
   );
 
   const forgetCloseNow = useCallback((vaultId: string): boolean => {

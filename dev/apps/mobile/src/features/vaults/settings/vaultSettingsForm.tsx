@@ -27,6 +27,8 @@ import {
   kdfChoiceFromCost,
   requireVaultEditLockedI18nKey,
 } from "@upriv/shared";
+import type { OtherBackups } from "@upriv/shared/react";
+import { shownPath } from "@/components/folder-list";
 import { useOptionalPasswordSettings } from "@/features/app/settings";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -76,6 +78,8 @@ interface VaultSettingsFormProps {
   displayNameLocked?: boolean;
   /** What stops the vault from taking the typed name. */
   displayNameProblem?: ErrorMessage | null;
+  /** The backups that a new name leaves behind unless the person takes them. */
+  otherBackups: OtherBackups;
   /** Why this device's unlocked folder group cannot change now; `null` when it can. */
   unlockedLockedHint?: string | null;
   /** Why `confirm` cannot change now (only editable while the vault is open); `null` when it can. */
@@ -105,6 +109,7 @@ export function VaultSettingsForm({
   patchDraft,
   displayNameLocked = false,
   displayNameProblem = null,
+  otherBackups,
   unlockedLockedHint = null,
   unlockedConfirmLockedHint = null,
   editHold = {},
@@ -115,6 +120,7 @@ export function VaultSettingsForm({
   const locks = {
     displayNameLocked,
     displayNameProblem,
+    otherBackups,
     unlockedLockedHint,
     unlockedConfirmLockedHint,
     hiddenLocked,
@@ -142,6 +148,7 @@ function renderSection(
   locks: {
     displayNameLocked: boolean;
     displayNameProblem: ErrorMessage | null;
+    otherBackups: OtherBackups;
     unlockedLockedHint: string | null;
     unlockedConfirmLockedHint: string | null;
     hiddenLocked: boolean;
@@ -157,6 +164,7 @@ function renderSection(
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
           displayNameProblem={locks.displayNameProblem}
+          otherBackups={locks.otherBackups}
           editHold={locks.editHold}
           onChange={(patch) => patchDraft("vault", patch)}
           fileManager={draft.file_manager}
@@ -271,12 +279,36 @@ export function VaultFileManagerFields({
   );
 }
 
+/** What a new name leaves in the folder of the old one, and the choice to take it. */
+function OtherBackupsField({ otherBackups }: { otherBackups: OtherBackups }) {
+  const { t } = useTranslation();
+  if (otherBackups.folders.length === 0) return null;
+  return (
+    <View style={styles.fieldGroup}>
+      {otherBackups.folders.map(({ folder, count }) => (
+        <FieldHint key={folder}>
+          {count === 1
+            ? t("modal.vault_settings.field.vault.others_one", { folder: shownPath(folder) })
+            : t("modal.vault_settings.field.vault.others", { folder: shownPath(folder), count })}
+        </FieldHint>
+      ))}
+      <SwitchRow
+        label={t("modal.vault_settings.field.vault.take_others")}
+        hint={t("modal.vault_settings.field.vault.take_others_help")}
+        value={otherBackups.taken}
+        onValueChange={otherBackups.setTaken}
+      />
+    </View>
+  );
+}
+
 function VaultSection({
   settings,
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
   displayNameProblem,
+  otherBackups,
   editHold,
   fileManager,
   onFileManagerChange,
@@ -286,6 +318,7 @@ function VaultSection({
   hiddenLocked?: boolean;
   displayNameLocked?: boolean;
   displayNameProblem: ErrorMessage | null;
+  otherBackups: OtherBackups;
   editHold?: VaultEditHold;
   fileManager: VaultSettings["file_manager"];
   onFileManagerChange: (patch: Partial<VaultSettings["file_manager"]>) => void;
@@ -311,6 +344,7 @@ function VaultSection({
         onChangeText={(display_name) => onChange({ display_name })}
       />
       {displayNameLocked ? null : <FieldProblem problem={displayNameProblem} />}
+      <OtherBackupsField otherBackups={otherBackups} />
       {settings.id ? (
         <View style={styles.fieldGroup}>
           <FieldLabel>{t("modal.vault_settings.field.vault.id")}</FieldLabel>

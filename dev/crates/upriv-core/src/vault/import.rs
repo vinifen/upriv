@@ -477,7 +477,7 @@ impl BackupPlace {
         let app = crate::settings::load_app_settings_at(root.root())?
             .settings
             .backup_folders;
-        let chain = targets_of(&app, &settings.backup.devices, id, vault);
+        let chain = targets_of(&app, &settings.backup.devices, &[], id, vault);
         let mut first = FolderState::Refused;
         for at in 0..chain.len() {
             let limit = FOLDER_STATUS_CHECK_LIMIT;

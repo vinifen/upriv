@@ -1704,6 +1704,36 @@ pub(super) fn backup_move(params: Value) -> RpcResponse {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BackupFollowRenameParams {
+    id: String,
+    previous_id: String,
+    take_others: bool,
+    job: String,
+}
+
+pub(super) fn backup_follow_rename(params: Value) -> RpcResponse {
+    let parsed: BackupFollowRenameParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match upriv_core::follow_vault_rename(
+        &root,
+        parsed.id.trim(),
+        parsed.previous_id.trim(),
+        parsed.take_others,
+        &parsed.job,
+    ) {
+        Ok(followed) => ok(json!(followed)),
+        Err(error) => map_core_err(error),
+    }
+}
+
 pub(super) fn backup_save(params: Value) -> RpcResponse {
     let parsed: BackupKeyParams = match serde_json::from_value(params) {
         Ok(v) => v,

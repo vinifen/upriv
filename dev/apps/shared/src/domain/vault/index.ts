@@ -7,6 +7,7 @@ export type {
   VaultRow,
   VaultRowStop,
   VaultRowWork,
+  BackupsFollowWork,
   VaultSession,
 } from "./types";
 export {

@@ -39,6 +39,12 @@ export interface VaultBackupEntry {
   /** Its header carries a different password generation than the vault's current header. */
   differentPassword: boolean;
   /**
+   * This data folder wrote it there, or recorded it since. One that is not on
+   * record (the same vault in another data folder wrote it, for example) is
+   * never deleted by rotation, and stays when a rename moves the others.
+   */
+  onRecord: boolean;
+  /**
    * How long a name of it can be where naming it puts it; `null` when core
    * gave none, and then only `BACKUP_NAME_MAX_CHARS` caps the field.
    */
@@ -113,6 +119,12 @@ export interface BackupDeleteOutcome {
 /** `backup_list`: one section per folder, the default folder first, then the folder in use. */
 export interface VaultBackupListing {
   sections: VaultBackupSection[];
+}
+
+/** How many backups a folder holds. */
+export interface BackupsInFolder {
+  folder: string;
+  count: number;
 }
 
 /** One folder Move offers (`backup_destinations`). */

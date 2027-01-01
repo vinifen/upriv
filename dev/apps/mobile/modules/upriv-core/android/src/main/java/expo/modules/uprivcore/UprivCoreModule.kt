@@ -613,7 +613,9 @@ internal object CoreLanes {
     "vault_unfinished_sweep",
     "vault_plain_leftover_remove",
     "backup_write",
-    "backup_move", "backup_export" -> pack
+    "backup_move",
+    "backup_follow_rename",
+    "backup_export" -> pack
     "data_folder_export" -> dataFolder
     "folder_status", "data_folder_search", "data_folder_returned", "vault_unlocked_destination",
     "vault_unlocked_folder_attach", "vault_sessions_ended", "backup_list",

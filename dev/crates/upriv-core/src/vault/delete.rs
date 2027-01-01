@@ -58,7 +58,7 @@ use crate::paths::{
     STORE_DIR_NAME, UNCLAIMED_DIR_NAME,
 };
 use crate::session::{
-    is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
+    are_vault_backups_in_use_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     record_unlock_success, with_vault_dir_lock, ClosingGuard, Job, JobKind,
 };
 use crate::settings::vault_settings::VaultDeletingSection;
@@ -84,7 +84,7 @@ fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
     if is_vault_open_at(vault_dir)
         || is_vault_closing_at(vault_dir)
         || is_vault_preparing_at(vault_dir)
-        || is_vault_backup_read_at(vault_dir)
+        || are_vault_backups_in_use_at(vault_dir)
     {
         return Err(UprivError::VaultSettingsBusy {
             target: "action.delete".into(),
@@ -212,7 +212,7 @@ fn delete_as(
     with_vault_dir_lock(&vault_dir, || {
         if is_vault_open_at(&vault_dir)
             || is_vault_preparing_at(&vault_dir)
-            || is_vault_backup_read_at(&vault_dir)
+            || are_vault_backups_in_use_at(&vault_dir)
         {
             return Err(UprivError::VaultSettingsBusy {
                 target: "action.delete".into(),

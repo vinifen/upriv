@@ -10,12 +10,14 @@ describe("parseVaultRenameResult", () => {
         previousId: "notes",
         displayName: "Work Docs",
         idChanged: true,
+        backupsWaiting: ["/mnt/usb/upriv-backups/notes"],
       }),
     ).toEqual({
       id: "work-docs",
       previousId: "notes",
       displayName: "Work Docs",
       idChanged: true,
+      backupsWaiting: ["/mnt/usb/upriv-backups/notes"],
     });
   });
 

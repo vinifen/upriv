@@ -227,6 +227,8 @@ export const CORE_RPC_COMMANDS = {
   BACKUP_PREVIEW: "backup_preview",
   BACKUP_DESTINATIONS: "backup_destinations",
   BACKUP_MOVE: "backup_move",
+  /** A renamed vault's backups outside the data folder go to the folder of its new name. */
+  BACKUP_FOLLOW_RENAME: "backup_follow_rename",
   BACKUP_SAVE: "backup_save",
   /** Zip the closed vault straight into `saves/` where its backups go. */
   BACKUP_WRITE: "backup_write",

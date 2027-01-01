@@ -41,7 +41,7 @@ use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::renames::{refused, Renames};
-use crate::session::{ensure_backups_not_read, ensure_data_folder_idle, Job, JobKind};
+use crate::session::{ensure_backups_free, ensure_data_folder_idle, Job, JobKind};
 
 use super::backup::{
     key_dir, locate_backup_zip, parse_backup_key, record_gone, record_places, set_aside_name,
@@ -228,7 +228,7 @@ fn resolve(
             }
             None => {
                 let zip = locate_backup_zip(root, vault_id, key)?;
-                ensure_backups_not_read(vault_dir, std::slice::from_ref(&zip))?;
+                ensure_backups_free(vault_dir, std::slice::from_ref(&zip))?;
                 (mode, true, backup_written_at(&zip)?)
             }
         };

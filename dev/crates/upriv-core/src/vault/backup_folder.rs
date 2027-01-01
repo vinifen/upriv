@@ -8,6 +8,7 @@
 //! backup: a drive that was away takes the next backup once it is back.
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,27 +25,37 @@ use crate::folder_probe::{
     can_hold_name, probe_writable, room_for, within_limit, within_limit_unless, CheckKind,
     FolderState, FOLDER_STATUS_CHECK_LIMIT,
 };
-use crate::host_fs::HostFsQuery;
+use crate::host_fs::{entry_kind, HostFsQuery};
 use crate::paths::DataFolder;
 use crate::settings::{load_app_settings_at, load_vault_settings};
 
 use super::named_folders::NamedFolders;
-use super::persistence::{load_vault_persistence, update_vault_persistence, VaultPersistence};
+use super::persistence::{
+    load_vault_persistence, load_vault_persistence_readonly, update_vault_persistence,
+    BackupFolderRef, VaultPersistence,
+};
 
-/// The lists that decide where a vault's backups go. A file that cannot be
+/// What decides where a vault's backups go. A settings file that cannot be
 /// read means the data folder, the one place that always exists.
 struct BackupLists {
     app: AppBackupFolders,
     vault: DeviceGroups<VaultBackupChoice>,
+    /// The folders that still have the name of an earlier id of the vault.
+    waiting: Vec<BackupFolderRef>,
 }
 
-fn backup_lists(root: &DataFolder, vault_dir: &Path) -> BackupLists {
+fn backup_lists(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> BackupLists {
     BackupLists {
         app: load_app_settings_at(root.root())
             .map(|loaded| loaded.settings.backup_folders)
             .unwrap_or_default(),
         vault: load_vault_settings(vault_dir)
             .map(|settings| settings.backup.devices)
+            .unwrap_or_default(),
+        waiting: load_vault_persistence_readonly(vault_dir)
+            .ok()
+            .flatten()
+            .map(|saved| saved.waiting_here(vault_id).cloned().collect())
             .unwrap_or_default(),
     }
 }
@@ -88,6 +99,26 @@ impl BackupTarget {
                 }
             }
         }
+    }
+
+    /// This target while its folder is one of `waiting`: a renamed vault's
+    /// backups stay where they are, also the next one, until the folder takes
+    /// the name of the vault's id. So no second folder is made beside it.
+    fn or_waiting(mut self, waiting: &[BackupFolderRef]) -> Self {
+        let Some(upriv_folder) = &self.upriv_folder else {
+            return self;
+        };
+        let at = |folder: &BackupFolderRef| upriv_folder.join(folder.vault_folder_name());
+        let same_id =
+            |folder: &BackupFolderRef| self.id().is_some() && self.id() == folder.id.as_deref();
+        let there = waiting
+            .iter()
+            .find(|folder| same_id(folder) || folder.is_at(&at(folder), self.id()))
+            .map(at);
+        if let Some(dir) = there {
+            self.dir = dir;
+        }
+        self
     }
 
     /// An app row for every vault: its whole `upriv-backups`.
@@ -160,22 +191,31 @@ impl BackupTarget {
 
 /// The folders this vault's backups may go to on this device, first to last.
 pub(super) fn targets(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Vec<BackupTarget> {
-    let mut lists = backup_lists(root, vault_dir);
+    let mut lists = backup_lists(root, vault_id, vault_dir);
     crate::folder_list::session::prioritize(root.root(), None, &mut lists.app.devices);
     crate::folder_list::session::prioritize(root.root(), Some(vault_id), &mut lists.vault);
-    targets_of(&lists.app, &lists.vault, vault_id, vault_dir)
+    targets_of(
+        &lists.app,
+        &lists.vault,
+        &lists.waiting,
+        vault_id,
+        vault_dir,
+    )
 }
 
+/// [`targets`] by lists already read, and the folders of the vault that are
+/// `waiting` for a rename.
 pub(super) fn targets_of(
     app: &AppBackupFolders,
     vault: &DeviceGroups<VaultBackupChoice>,
+    waiting: &[BackupFolderRef],
     vault_id: &str,
     vault_dir: &Path,
 ) -> Vec<BackupTarget> {
     let default = crate::paths::default_backup_folder(vault_dir);
     backup::chain(backup::upriv_folder_of(&default), app, vault, this_device())
         .into_iter()
-        .map(|place| BackupTarget::of(place, vault_dir, vault_id))
+        .map(|place| BackupTarget::of(place, vault_dir, vault_id).or_waiting(waiting))
         .collect()
 }
 
@@ -340,39 +380,91 @@ pub(super) fn ready_upriv_folder(
     claim(upriv_folder, ListKind::BackupFolder, kept, &others)
 }
 
-/// Point each folder this device recorded in `saved` at where it is now, when
-/// its drive has another letter or mount point. Returns the new path of each
-/// one that moved, by reference. A folder that is at its recorded path stays
-/// there, unless another folder with an ID of its own took that path and the
-/// recorded one is found elsewhere.
-pub(super) fn follow_moved_folders(saved: &mut VaultPersistence) -> HashMap<String, String> {
+/// Point each folder this device recorded in `saved`, the record of the vault
+/// at `vault_dir`, at where it is now: its drive has another letter or mount
+/// point, or it already has the name of a rename it was waiting for. Returns
+/// the new path of each one that moved, by reference. A folder that is at its
+/// recorded path stays there, unless another folder with an ID of its own
+/// took that path and the recorded one is found elsewhere.
+pub(super) fn follow_moved_folders(
+    saved: &mut VaultPersistence,
+    vault_dir: &Path,
+) -> HashMap<String, String> {
     let mut moved = HashMap::new();
+    let Some(vault_id) = vault_dir.file_name().and_then(|id| id.to_str()) else {
+        return moved;
+    };
     for folder in &mut saved.backup_folders {
-        let (Some(dir), Some(id)) = (folder.candidate(), folder.id.clone()) else {
-            continue;
-        };
-        if folder.device != this_device().record_key() || crate::host_fs::is_bridge_path(&dir) {
+        if !folder.is_this_devices() {
             continue;
         }
-        let upriv_folder = backup::upriv_folder_of(&dir);
-        if !away_or_another(upriv_folder, &id) {
+        let Some(dir) = folder.candidate() else {
             continue;
-        }
-        let sought = Sought {
-            path: &crate::host_fs::path_text(upriv_folder),
-            system: DeviceSystem::current(),
-            id: &id,
         };
-        if let Some(found) = find_moved(&sought, &[], SlowDrives::Later) {
-            let now = match dir.strip_prefix(upriv_folder) {
-                Ok(rest) if !rest.as_os_str().is_empty() => found.join(rest),
-                _ => found,
-            };
+        let elsewhere = found_on_another_drive(&dir, folder.id.as_deref());
+        let now = elsewhere.as_deref().unwrap_or(&dir);
+        let renamed = folder
+            .waits_for(vault_id)
+            .then(|| renamed_already(now, folder.id.as_deref(), vault_id))
+            .flatten();
+        if let Some(now) = renamed.or(elsewhere) {
             folder.path = crate::host_fs::path_text(&now);
             moved.insert(folder.reference.clone(), folder.path.clone());
         }
     }
     moved
+}
+
+/// Where the vault's folder `dir` is, when its drive has another letter or
+/// mount point and `id`, the ID of the folder Upriv made there, finds it.
+fn found_on_another_drive(dir: &Path, id: Option<&str>) -> Option<PathBuf> {
+    let id = id.filter(|_| !crate::host_fs::is_bridge_path(dir))?;
+    let upriv_folder = backup::upriv_folder_of(dir);
+    if !away_or_another(upriv_folder, id) {
+        return None;
+    }
+    let sought = Sought {
+        path: &crate::host_fs::path_text(upriv_folder),
+        system: DeviceSystem::current(),
+        id,
+    };
+    let found = find_moved(&sought, &[], SlowDrives::Later)?;
+    Some(match dir.strip_prefix(upriv_folder) {
+        Ok(rest) if !rest.as_os_str().is_empty() => found.join(rest),
+        _ => found,
+    })
+}
+
+/// The folder of the vault `vault_id` beside `dir`, the one of an earlier id
+/// of it, when `dir` is gone and nothing waits for a rename there: another
+/// device renamed it, or this one did and ended before its record said so, or
+/// somebody deleted it. The last is told from a drive that is away by the ID
+/// of the folder that holds both.
+fn renamed_already(dir: &Path, id: Option<&str>, vault_id: &str) -> Option<PathBuf> {
+    let upriv_folder = backup::upriv_folder_of(dir).to_path_buf();
+    let renamed = upriv_folder.join(vault_id);
+    let (from, to) = (dir.to_path_buf(), renamed.clone());
+    let recorded = id.map(str::to_string);
+    let kind = CheckKind::of("backup_folder_renamed", format!("{from:?} {to:?}"));
+    let check = move || {
+        let is_gone = entry_kind(&from).is_err_and(|error| error.kind() == ErrorKind::NotFound);
+        if !is_gone {
+            return false;
+        }
+        let found = folder_id(&upriv_folder).ok().flatten();
+        match (&recorded, &found) {
+            (Some(recorded), Some(found)) => recorded == found,
+            _ => to.host_is_dir(),
+        }
+    };
+    within_limit(
+        backup::upriv_folder_of(dir),
+        kind,
+        FOLDER_STATUS_CHECK_LIMIT,
+        check,
+    )
+    .unwrap_or(false)
+    .then_some(renamed)
 }
 
 /// `upriv_folder` is gone, or holds the ID of another folder. One that does not
@@ -392,13 +484,14 @@ pub(super) fn away_or_another(upriv_folder: &Path, id: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// The vault's record, with each folder this device wrote to at its path of
-/// now, kept in the record on the disk too.
+/// The record of the vault at `vault_dir`, with each folder this device wrote
+/// to at its path of now ([`follow_moved_folders`]), kept in the record on the
+/// disk too.
 pub(super) fn load_persistence_following(vault_dir: &Path) -> Result<Option<VaultPersistence>> {
     let Some(mut saved) = load_vault_persistence(vault_dir)? else {
         return Ok(None);
     };
-    let moved = follow_moved_folders(&mut saved);
+    let moved = follow_moved_folders(&mut saved, vault_dir);
     if !moved.is_empty() {
         let _ = update_vault_persistence(vault_dir, &saved.vault_id, |saved| {
             for folder in &mut saved.backup_folders {

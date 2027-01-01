@@ -6,7 +6,7 @@
 //! value the file can do without that does not read is none. A file that
 //! does not parse is quarantined, and the next write starts a new record.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -77,6 +77,55 @@ impl BackupFolderRef {
     pub(super) fn is_at(&self, dir: &Path, id: Option<&str>) -> bool {
         let another = matches!((self.id.as_deref(), id), (Some(own), Some(id)) if own != id);
         !another && self.candidate().as_deref() == Some(dir)
+    }
+
+    /// This device wrote there.
+    pub(super) fn is_this_devices(&self) -> bool {
+        self.device == this_device().record_key()
+    }
+
+    /// The vault's own folder in the `upriv-backups` there, by name.
+    pub(super) fn vault_folder_name(&self) -> &str {
+        let separators = self.separators();
+        let path = self.path.trim_end_matches(separators);
+        path.rsplit(separators).next().unwrap_or(path)
+    }
+
+    /// What separates two names in `path`, on the system that wrote it.
+    fn separators(&self) -> &'static [char] {
+        match self.system {
+            DeviceSystem::Windows => &['/', '\\'],
+            _ => &['/'],
+        }
+    }
+
+    /// The folder as the app shows it.
+    pub(super) fn shown_path(&self) -> String {
+        self.candidate()
+            .map_or_else(|| self.path.clone(), |dir| crate::host_fs::path_text(&dir))
+    }
+
+    /// The vault, whose id is `vault_id`, was renamed, and its folder there
+    /// still has the name of its earlier id.
+    pub(super) fn waits_for(&self, vault_id: &str) -> bool {
+        self.vault_folder_name() != vault_id
+    }
+
+    /// The vault's folder there has the name `vault_id`.
+    pub(super) fn follow_rename(&mut self, vault_id: &str) {
+        let kept = self.path.trim_end_matches(self.separators()).len();
+        self.path.truncate(kept - self.vault_folder_name().len());
+        self.path.push_str(vault_id);
+    }
+
+    /// Whether this names the folder `other` names. The ID tells so whichever
+    /// device wrote each path; without it only the same path does.
+    pub(super) fn is_folder_of(&self, other: &Self) -> bool {
+        let same_id = self.id.is_some() && self.id == other.id;
+        (same_id && self.vault_folder_name() == other.vault_folder_name())
+            || other
+                .candidate()
+                .is_some_and(|dir| self.is_at(&dir, other.id.as_deref()))
     }
 
     fn valid_layout(&self) -> bool {
@@ -355,6 +404,26 @@ impl VaultPersistence {
             .find(|folder| folder.reference == reference)
     }
 
+    /// The folders this device wrote to that still have the name of an earlier
+    /// id of the vault `vault_id` ([`BackupFolderRef::waits_for`]).
+    pub(super) fn waiting_here<'a>(
+        &'a self,
+        vault_id: &'a str,
+    ) -> impl Iterator<Item = &'a BackupFolderRef> + 'a {
+        self.backup_folders
+            .iter()
+            .filter(move |folder| folder.is_this_devices() && folder.waits_for(vault_id))
+    }
+
+    /// The references that name the folder `folder` names.
+    pub(super) fn refs_of(&self, folder: &BackupFolderRef) -> HashSet<String> {
+        self.backup_folders
+            .iter()
+            .filter(|other| other.is_folder_of(folder))
+            .map(|other| other.reference.clone())
+            .collect()
+    }
+
     /// The reference this device writes to the folder `dir` under, whose ID
     /// is `id` where it is known, made when missing. The ID leads to the
     /// reference of that folder at another path, which `dir` is now.
@@ -425,7 +494,7 @@ impl VaultPersistence {
     /// Drop the references that no written zip and no unfinished delete
     /// names.
     pub(super) fn drop_empty_folders(&mut self) {
-        let named: std::collections::HashSet<&str> = self
+        let named: HashSet<&str> = self
             .backups_written
             .iter()
             .map(|written| written.folder.as_str())
@@ -465,7 +534,7 @@ impl VaultPersistence {
             fixes,
             BackupFolderRef::valid_layout,
         );
-        let known: std::collections::HashSet<String> = self
+        let known: HashSet<String> = self
             .backup_folders
             .iter()
             .map(|folder| folder.reference.clone())
@@ -679,19 +748,25 @@ pub(super) fn update_vault_persistence(
     change: impl FnOnce(&mut VaultPersistence),
 ) -> Result<()> {
     let _held = hold_records();
-    let mut persistence =
-        load_vault_persistence(vault_dir)?.unwrap_or_else(|| fresh_record(vault_dir, vault_id));
+    let mut persistence = load_or_new_record(vault_dir, vault_id)?;
     change(&mut persistence);
     write_vault_persistence(&persistence_path(vault_dir), &persistence)
 }
 
-/// A closed record for a vault with none, named as its `vault_settings.toml` names
-/// it, or by its id.
-fn fresh_record(vault_dir: &Path, vault_id: &str) -> VaultPersistence {
+/// The vault's record. For a vault with none, a closed one named as its
+/// `vault_settings.toml` names it, or by its id.
+pub(super) fn load_or_new_record(vault_dir: &Path, vault_id: &str) -> Result<VaultPersistence> {
+    if let Some(saved) = load_vault_persistence(vault_dir)? {
+        return Ok(saved);
+    }
     let display_name = crate::settings::load_vault_settings(vault_dir)
         .map(|settings| settings.vault.display_name)
         .unwrap_or_else(|_| vault_id.to_string());
-    VaultPersistence::closed(vault_id.to_string(), display_name, None)
+    Ok(VaultPersistence::closed(
+        vault_id.to_string(),
+        display_name,
+        None,
+    ))
 }
 
 /// Why a close left the vault's record as it was, and wrote no backup.

@@ -9,7 +9,7 @@ use crate::paths::{vault_id_of, DataFolder};
 use crate::renames::{rename_durable, RenameError};
 use crate::runtime_state::{hold_vault, move_vault_records, MovedRecords};
 use crate::session::{
-    is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
+    are_vault_backups_in_use_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_dir_locks, with_vault_registry_lock,
 };
 use crate::settings::vault_settings::normalize_and_validate_display_name;
@@ -18,9 +18,9 @@ use crate::settings::{
     update_app_settings, VaultSettings,
 };
 
-use super::backup::MovedBackups;
+use super::backup::{folders_waiting, MovedBackups};
 use super::persistence::{load_vault_persistence, save_vault_persistence, VaultPersistence};
-use super::taken_names::refuse_taken;
+use super::taken_names::{free_waiting_name, refuse_taken};
 
 /// Result of [`rename_vault`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,9 @@ pub struct VaultRenameResult {
     pub id: String,
     pub display_name: String,
     pub id_changed: bool,
+    /// The folders of the vault's backups on this device that wait for the new
+    /// name ([`super::backup::follow_vault_rename`]).
+    pub backups_waiting: Vec<String>,
 }
 
 #[cfg(test)]
@@ -75,7 +78,7 @@ fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
     if is_vault_open_at(vault_dir)
         || is_vault_closing_at(vault_dir)
         || is_vault_preparing_at(vault_dir)
-        || is_vault_backup_read_at(vault_dir)
+        || are_vault_backups_in_use_at(vault_dir)
     {
         return Err(UprivError::VaultSettingsBusy {
             target: "vault.display_name".into(),
@@ -204,9 +207,9 @@ fn combine_migrate_and_rollback(
 
 /// Rename a closed vault: its name, and its folder and id when the name gives
 /// another one. A name something else holds is refused ([`refuse_taken`]).
-/// Its backups beside the data folder go along. Outside it, the next backup
-/// makes a folder of the new id, and the zips in the one of the old id stay
-/// listed.
+/// Its backups beside the data folder go along. Outside it, its folders keep
+/// their name until [`super::backup::follow_vault_rename`] or its next backup
+/// renames them, and hold its backups meanwhile.
 pub fn rename_vault(
     root: &DataFolder,
     old_id: &str,
@@ -220,6 +223,7 @@ pub fn rename_vault(
         return Err(UprivError::VaultNotFound(old_dir));
     }
 
+    free_waiting_name(root, &vault_id_of(&display_name), Some(&old_dir))?;
     with_vault_registry_lock(|| {
         refuse_if_busy(&old_dir)?;
         super::refuse_newer_vault_files(root, &old_dir)?;
@@ -321,6 +325,7 @@ pub fn rename_vault(
 
         Ok(VaultRenameResult {
             previous_id: old_id.to_string(),
+            backups_waiting: folders_waiting(&new_dir, &new_id),
             id: new_id,
             display_name: display_name.clone(),
             id_changed: true,
@@ -351,6 +356,7 @@ fn rename_display_name_only(
         if settings.vault.display_name == display_name {
             return Ok(VaultRenameResult {
                 previous_id: old_id.to_string(),
+                backups_waiting: folders_waiting(old_dir, &new_id),
                 id: new_id.clone(),
                 display_name: display_name.to_string(),
                 id_changed: false,
@@ -367,6 +373,7 @@ fn rename_display_name_only(
         log_vault_renamed(old_id, old_id, &prior_display, display_name);
         Ok(VaultRenameResult {
             previous_id: old_id.to_string(),
+            backups_waiting: folders_waiting(old_dir, &new_id),
             id: new_id,
             display_name: display_name.to_string(),
             id_changed: false,
@@ -543,33 +550,6 @@ mode = "encrypted"
         assert_eq!(left(&old), ["rotating"], "the empty `saves/` goes");
         assert_eq!(left(&old.join("rotating")), ["README.md", "Theirs.zip"]);
         assert_eq!(crate::vault::list_backups(&root, "work").unwrap().len(), 2);
-    }
-
-    /// The next backup of a renamed vault makes a folder of its new id in the
-    /// row. The backups in the one of the old id stay listed.
-    #[test]
-    fn a_renamed_vault_backs_up_into_a_folder_of_its_new_name() {
-        let drive = tempfile::tempdir().unwrap();
-        let (_tmp, root) = data_folder_with(&[]);
-        let mut settings = sample_settings("notes", "Notes");
-        crate::test_support::backup_rows(&mut settings, &[drive.path()]);
-        settings.backup.skip_unchanged = false;
-        create_vault(&root, settings, b"pass-word-ok", FAST_KDF).unwrap();
-        let close = |id: &str| {
-            open_vault(&root, id, b"pass-word-ok").unwrap();
-            let closed = close_vault(&root, id).unwrap();
-            assert_eq!(closed.backup_switched, None);
-            closed.backup_folder.unwrap()
-        };
-        let folder = |id: &str| {
-            let upriv_folder = drive.path().join("upriv-backups");
-            upriv_folder.join(id).display().to_string()
-        };
-        assert_eq!(close("notes"), folder("notes"));
-        rename_vault(&root, "notes", "Work").unwrap();
-        assert_eq!(close("work"), folder("work"));
-        let listed = crate::vault::list_backups(&root, "work").unwrap();
-        assert_eq!(listed.len(), 2);
     }
 
     /// The folder picked for this run belongs to the vault: a new vault that

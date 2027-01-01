@@ -79,6 +79,7 @@ function entry(key: string, path: string): VaultBackupEntry {
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    onRecord: true,
     nameRoom: null,
   };
 }
@@ -186,6 +187,21 @@ async function press(type: string, label: string) {
 }
 
 describe("Backups on Android", () => {
+  it("marks only the backups that are not on record here", async () => {
+    const marks = () =>
+      all("text").filter((line) => line.children === "modal.backup.not_on_record");
+    await show();
+    expect(marks()).toHaveLength(0);
+    act(() => tree.unmount());
+    ON_DRIVE.onRecord = false;
+    try {
+      await show();
+      expect(marks()).toHaveLength(1);
+    } finally {
+      ON_DRIVE.onRecord = true;
+    }
+  });
+
   it("shows Cancel for the waiting backup and Stop when it starts", async () => {
     await show();
     const props = tree.root.props as ComponentProps<typeof VaultBackupsModal>;

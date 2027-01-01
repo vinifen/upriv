@@ -2,7 +2,8 @@
 //! once: a settings file or a record renamed aside, a missing settings file
 //! written again with its defaults, a record of unfinished work left as it is,
 //! a vault's encrypted files copied without the parts the disk cannot read, a
-//! change that was gone from the disk before it was saved.
+//! change that was gone from the disk before it was saved, backups that stayed
+//! where a renamed vault's were.
 //!
 //! The notices since launch wait in one list. The first answer that carries
 //! them (`data_folder_resolve`, `vault_list`, `vault_sessions_ended`) empties
@@ -32,6 +33,9 @@ pub enum FileNoticeKind {
     /// before they were saved, and the vault keeps those files as they were
     /// at their last save.
     ChangesLost,
+    /// A folder of a renamed vault's backups took its new name, and backups of
+    /// it that are not on record stayed under the old one.
+    BackupsStayed,
 }
 
 /// One notice.
@@ -48,6 +52,12 @@ pub struct FileNotice {
     /// For [`FileNoticeKind::Quarantined`]: the name the file took.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub renamed_to: Option<String>,
+    /// For [`FileNoticeKind::BackupsStayed`]: the folder they are in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// For [`FileNoticeKind::BackupsStayed`]: how many.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
 }
 
 /// The vault a file belongs to.
@@ -88,6 +98,8 @@ fn notice(
         vault_id: vault.map(|vault| vault.id.to_string()),
         vault_name: vault.and_then(|vault| vault.name).map(str::to_string),
         renamed_to,
+        folder: None,
+        count: None,
     }
 }
 
@@ -168,6 +180,24 @@ pub(crate) fn note_changes_lost(vault: NoticeVault<'_>) {
     if !notices.waiting.contains(&lost) {
         notices.waiting.push(lost);
     }
+}
+
+/// `count` backups of `vault` that are not on record stayed in `folder`, which
+/// has the name of an earlier id of it.
+pub(crate) fn note_backups_stayed(vault: NoticeVault<'_>, folder: String, count: usize) {
+    let stayed = notice(
+        FileNoticeKind::BackupsStayed,
+        FileKind::Backup,
+        Some(vault),
+        None,
+    );
+    crate::session::lock_table(&NOTICES)
+        .waiting
+        .push(FileNotice {
+            folder: Some(folder),
+            count: Some(count),
+            ..stayed
+        });
 }
 
 /// The notices waiting, oldest first. The list is then empty.

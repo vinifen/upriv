@@ -334,6 +334,8 @@ export function VaultListScreen() {
     enqueueVaultDelete,
     cancelDelete,
     handleDeleteWork,
+    followBackups,
+    stopBackupsFollow,
     deleteNow,
     backupDeleteAllowed,
     deleteBackups,
@@ -689,6 +691,7 @@ export function VaultListScreen() {
         onCloseNow={(rowVault) => lifecycle.handleCloseNow(rowVault.id)}
         onStopWork={(rowVault) => stopRowWork(rowVault.id)}
         onDeleteWork={handleDeleteWork}
+        onStopBackupsFollow={stopBackupsFollow}
         onExport={handleRowExport}
         onOpenDataFolder={() => setDataFolderOpen(true)}
         onOpenImportInto={openImportInto}
@@ -1458,6 +1461,7 @@ export function VaultListScreen() {
         onCommitGroupAssignment={handleCommitGroupAssignment}
         onPersistBusyChange={handlePersistBusyChange}
         onSaved={handleVaultSettingsSaved}
+        onRenamed={followBackups}
       />
 
       <ResetWorkspaceModal

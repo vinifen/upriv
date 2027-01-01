@@ -116,11 +116,14 @@ export type VaultPipelineListStatus = {
   /** Closed vault whose Back up now zip is in flight. Displays `backing_up`. */
   backupJobVaultIds?: readonly string[];
   /**
-   * Vaults whose backups an export or a move is copying. Not a display status:
-   * the vault stays free, and only its rename and delete wait (`vaultDeleteHold`,
-   * edit-policy `backupCopyLocked`).
+   * Vaults whose backups an export or a move is copying, or whose folders of
+   * backups follow a rename. Not a display status: the vault stays free, and
+   * only its rename and delete wait (`vaultDeleteHold`, edit-policy
+   * `backupCopyLocked`).
    */
   backupCopyVaultIds?: readonly string[];
+  /** The move of a renamed vault's folders of backups, by vault id: a line of its row. */
+  backupsFollowing?: ReadonlyMap<string, BackupsFollowWork>;
   /**
    * Vault whose leftover plain-text folder is being wiped, or whose lost
    * index is being rebuilt. Displays `recovering`.
@@ -172,6 +175,12 @@ export interface VaultRowWork {
   stop: VaultRowStop | null;
   /** When Stop was asked for; the row counts "Stopping…" from here. */
   stoppingSince: number | null;
+}
+
+/** The move of a renamed vault's folders of backups, beside the row's own status. */
+export interface BackupsFollowWork extends VaultRowWork {
+  /** When it was asked for: the line shows once it takes longer than a moment. */
+  askedAt: number;
 }
 
 /** Work for a row from a core job's state. */

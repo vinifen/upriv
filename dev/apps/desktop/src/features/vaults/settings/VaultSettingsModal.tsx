@@ -21,8 +21,20 @@ import {
   type StorageChangeJob,
   type StorageChangeOutcome,
 } from "@upriv/shared/react";
-import { hereDevice, useDataFolderPath, useDeviceInfo } from "@upriv/shared/react";
-import { useDataFolderService, useDeviceService, useVaultService } from "@/platform/services";
+import {
+  hereDevice,
+  useDataFolderPath,
+  useDeviceInfo,
+  useDeviceRegistry,
+  useOtherBackups,
+  type OtherBackups,
+} from "@upriv/shared/react";
+import {
+  useBackupService,
+  useDataFolderService,
+  useDeviceService,
+  useVaultService,
+} from "@/platform/services";
 import {
   SettingsField,
   VaultChangeKdfFields,
@@ -47,6 +59,7 @@ import type {
   VaultEditHold,
   VaultGroup,
   VaultListItem,
+  VaultRenameResult,
   VaultSettingsAreaId,
   VaultSettings,
   VaultSettingsListPatch,
@@ -121,6 +134,8 @@ interface VaultSettingsModalProps {
   /** The names a vault cannot take, those of the list included. */
   takenNames: readonly TakenVaultName[];
   onVaultSettingsSaved?: (vaultId: string, patch: VaultSettingsListPatch) => void;
+  /** A rename landed; `takeOthers` takes the backups that are not on record here too. */
+  onRenamed?: (renamed: VaultRenameResult, takeOthers: boolean) => void;
   /** Block Open/Unlock for these vault ids while a save of their settings runs. */
   onPersistBusyChange?: (vaultIds: readonly string[] | null) => void;
   onCommitGroupAssignment?: (
@@ -160,6 +175,7 @@ export function VaultSettingsModal({
   groups = NO_VAULT_GROUPS,
   takenNames,
   onVaultSettingsSaved,
+  onRenamed,
   onPersistBusyChange,
   onCommitGroupAssignment,
   onNotice: notice,
@@ -184,6 +200,7 @@ export function VaultSettingsModal({
     reloadSettings,
   } = useAppSettingsContext();
   const vaultService = useVaultService();
+  const deviceRegistry = useDeviceRegistry();
   const deviceInfo = useDeviceInfo(useDeviceService());
   const here = hereDevice(deviceInfo);
   const driver = useUnlockedFolderDriver(open, deviceInfo);
@@ -282,6 +299,11 @@ export function VaultSettingsModal({
     draft && baseline
       ? vaultRenameMessage(baseline.vault, draft.vault.display_name, takenNames)
       : null;
+
+  const newName =
+    draft && !displayNameLocked && !displayNameProblem ? draft.vault.display_name : null;
+  const otherBackups = useOtherBackups(useBackupService(), vaultId, here?.id ?? null, newName);
+  const takesOthers = otherBackups.taken;
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -433,6 +455,7 @@ export function VaultSettingsModal({
           };
           renamedIdentity = { id: renamed.id, displayName: renamed.displayName };
           renameCommittedRef.current = true;
+          onRenamed?.(renamed, takesOthers);
           if (renamed.id !== fromId) {
             identityMigratingRef.current = true;
             identityMigratingToRef.current = renamed.id;
@@ -497,7 +520,8 @@ export function VaultSettingsModal({
           );
         }
         if (generation !== sectionBusyGenRef.current) return;
-        const taken = vaultNameTakenMessage(error, toSave.vault.display_name);
+        const name = toSave.vault.display_name;
+        const taken = vaultNameTakenMessage(error, name, deviceRegistry, t);
         failure = taken
           ? t(taken.key, taken.params)
           : t(desktopErrorI18nKey(error, "error.settings_save_failed"));
@@ -524,12 +548,15 @@ export function VaultSettingsModal({
       pipelineListStatus,
       replaceSettings,
       onVaultSettingsSaved,
+      onRenamed,
+      takesOthers,
       onPersistBusyChange,
       notice,
       onClose,
       t,
       takenNames,
       vaultService,
+      deviceRegistry,
       unlockedLocked,
     ],
   );
@@ -992,6 +1019,7 @@ export function VaultSettingsModal({
                       {
                         displayNameLocked,
                         displayNameProblem,
+                        otherBackups,
                         hiddenLocked,
                         editHold,
                         unlockedLockedHint: unlockedLocked
@@ -1129,6 +1157,7 @@ function renderGeneralSection(
   locks: {
     displayNameLocked: boolean;
     displayNameProblem: ErrorMessage | null;
+    otherBackups: OtherBackups;
     hiddenLocked: boolean;
     editHold: VaultEditHold;
     /** Why this device's unlocked folder group cannot change now. */
@@ -1153,6 +1182,7 @@ function renderGeneralSection(
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
           displayNameProblem={locks.displayNameProblem}
+          otherBackups={locks.otherBackups}
           editHold={locks.editHold}
           onChange={(patch) => patchDraft("vault", patch)}
           fileManager={draft.file_manager}

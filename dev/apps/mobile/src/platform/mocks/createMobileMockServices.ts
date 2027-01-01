@@ -177,6 +177,7 @@ function mockBackup(
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    onRecord: true,
     nameRoom: null,
   };
 }
@@ -343,6 +344,7 @@ export function createMobileMockServices(): AppServices {
       previousId: vaultId,
       displayName: trimmed,
       idChanged,
+      backupsWaiting: [],
     };
   }
 
@@ -792,6 +794,9 @@ export function createMobileMockServices(): AppServices {
         return [];
       },
       async move() {},
+      async followRename() {
+        return [];
+      },
       async forgetFolder() {},
       async saveNow(vaultId) {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, "");

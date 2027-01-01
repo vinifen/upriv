@@ -6,6 +6,7 @@ import {
   type DataFolderSwitch,
   type UnchangedName,
 } from "@upriv/shared";
+import { shownPath } from "@/components/folder-list";
 import { useServices } from "@/platform/services";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
@@ -78,7 +79,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
       showToast(t(mobileErrorI18nKey(error, "modal.data_folder_setup.error_init"))),
   });
   const notices = useToast();
-  useFileNoticeToasts(fileNotices, notices.show, t);
+  useFileNoticeToasts(fileNotices, notices.show, t, shownPath);
   const [ready, setReady] = useState(false);
   /** Starts true so the launch resolve runs under `OPERATION_LIMIT_MS`. */
   const [applying, setApplying] = useState(true);

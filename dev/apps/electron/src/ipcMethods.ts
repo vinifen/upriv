@@ -118,6 +118,7 @@ export const ELECTRON_IPC_METHODS = [
   "backup_preview",
   "backup_destinations",
   "backup_move",
+  "backup_follow_rename",
   "backup_save",
   "backup_write",
   "backup_export",

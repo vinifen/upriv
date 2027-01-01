@@ -37,8 +37,8 @@ use crate::store::{
 };
 
 use super::backup::{
-    backup_on_close, discard_unfinished_backups, list_backups, note_last_backup, save_backup,
-    CopiedStore, SealedVault, ZipsOfTree,
+    backup_on_close, discard_unfinished_backups, follow_before_backup, list_backups,
+    note_last_backup, save_backup, CopiedStore, SealedVault, ZipsOfTree,
 };
 use super::closed_store::{steady, unlock_counted, ClosedStore};
 use super::erase::{erase_dead_spans, erase_waiting, DeleteMode};
@@ -753,6 +753,7 @@ fn write_close_backup(
     }
     let job = closing.backup_job();
     let stopped = || job.is_stopped() || job.backup_skipped();
+    follow_before_backup(vault_dir, vault_id, &stopped);
     let CloseBackupNeed::Write(reason) =
         close_backup_need(root, vault_id, vault_dir, &due, &stopped)
     else {

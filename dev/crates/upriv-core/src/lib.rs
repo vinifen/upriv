@@ -40,8 +40,8 @@ mod test_support;
 
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{
-    DataFolderDeleteRefusal, ImportBlockReason, ImportBlockedItem, NameHolder, Result, TakenName,
-    UprivError,
+    DataFolderDeleteRefusal, FolderWait, ImportBlockReason, ImportBlockedItem, NameHolder, Result,
+    TakenName, UprivError,
 };
 pub use settings::{
     create_vault_group_with_sort, current_password_settings, delete_vault_group, known_vault_ids,
@@ -93,8 +93,8 @@ pub use vault::{
     data_folder_view, delete_backups, delete_data_folder, delete_vault, device_trees,
     end_lost_sessions, enter_choice, export_backups, export_data_folder, export_logical_seven_zip,
     export_plain_zip, export_store_zip, finish_import_session, finish_password_change,
-    folder_status, forget_backup_folder, fs_create_file, fs_create_folder, fs_delete,
-    fs_ensure_folder, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
+    folder_status, follow_vault_rename, forget_backup_folder, fs_create_file, fs_create_folder,
+    fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
     fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat,
     fs_tree_revision, fs_truncate, fs_unclaimed_delete, fs_unclaimed_list, fs_unclaimed_put_back,
     fs_write_file, fs_write_from_reader, fs_write_range, hurry_close, hurry_partials, hurry_quit,
@@ -115,18 +115,18 @@ pub use vault::{
     CloseState, CloseVaultOutcome, DataFolderApplied, DataFolderApply, DataFolderDeleteOutcome,
     DataFolderDeleteProbe, DataFolderDetails, DataFolderExport, DataFolderExportInclude,
     DataFolderReturned, DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode,
-    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, ImportEnd,
-    ImportExtras, ImportNote, ImportProbe, ImportProbeKind, ImportUnreadable, ImportedInto,
-    ImportedStore, ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups,
-    PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary, PlainFolderClass,
-    PlainHeldFiles, PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver,
-    PlainRecordState, PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport,
-    PlainTotals, PlainUnsend, PlainWipe, PreviewFit, PreviewKind, SavedBackup, SectionDevice,
-    SectionKind, Sizes, StatusList, StorageChangeResult, StorageReset, StoreExportInclude,
-    UnclaimedFile, UnclaimedItem, UnlockedDestination, UnlockedFolderConfirm, UnlockedFolderInfo,
-    VaultDeleteOutcome, VaultDiskUsage, VaultListItem, VaultOpened, VaultPersistence, VaultRebuild,
-    VaultRenameResult, VaultWelcome, BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES,
-    WELCOME_README_LOGICAL_PATH,
+    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FollowedRename, FsDeleted, FsMoved,
+    ImportEnd, ImportExtras, ImportNote, ImportProbe, ImportProbeKind, ImportUnreadable,
+    ImportedInto, ImportedStore, ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder,
+    OutsideBackups, PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary,
+    PlainFolderClass, PlainHeldFiles, PlainKeptReason, PlainKeptWarning, PlainLeftover,
+    PlainObserver, PlainRecordState, PlainRecordTarget, PlainRecordView, PlainStatus,
+    PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe, PreviewFit, PreviewKind, SavedBackup,
+    SectionDevice, SectionKind, Sizes, StatusList, StorageChangeResult, StorageReset,
+    StoreExportInclude, UnclaimedFile, UnclaimedItem, UnlockedDestination, UnlockedFolderConfirm,
+    UnlockedFolderInfo, VaultDeleteOutcome, VaultDiskUsage, VaultListItem, VaultOpened,
+    VaultPersistence, VaultRebuild, VaultRenameResult, VaultWelcome, BACKUP_NAME_MAX_CHARS,
+    WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH,
 };
 
 /// Application version (from repo-root `VERSION`, set in build.rs).

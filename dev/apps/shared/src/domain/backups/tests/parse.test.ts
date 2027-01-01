@@ -7,6 +7,7 @@ import {
   parseBackupListing,
   parseBackupExported,
   parseBackupWritten,
+  parseBackupsFollowed,
 } from "../parse";
 
 const DESK = "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d";
@@ -24,8 +25,18 @@ const WIRE_ENTRY = {
   weakerUnlock: true,
   strongerUnlock: false,
   differentPassword: true,
+  onRecord: true,
   nameRoom: { units: 202, bytes: 230 },
 };
+
+describe("parseBackupsFollowed", () => {
+  it("names the folders that still wait for the new name", () => {
+    expect(parseBackupsFollowed({ waiting: ["/mnt/usb/upriv-backups/notes", 3] })).toEqual([
+      "/mnt/usb/upriv-backups/notes",
+    ]);
+    expect(() => parseBackupsFollowed({})).toThrow(RpcError);
+  });
+});
 
 describe("parseBackupListing", () => {
   it("keeps each folder with its state and its zips", () => {

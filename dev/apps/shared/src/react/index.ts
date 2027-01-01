@@ -242,6 +242,8 @@ export { useOpenOnProblem } from "./useOpenOnProblem";
 export { useWindowSave } from "./useWindowSave";
 export type { CoreJob, JobFailure } from "./useCoreJob";
 export { useBackupMoveJob, type BackupMoveJob, type BackupMoveJobEvents } from "./useBackupMoveJob";
+export { useBackupsFollowJob } from "./useBackupsFollowJob";
+export { useOtherBackups, type OtherBackups } from "./useOtherBackups";
 export { useBackupMoveStep, type BackupMoveStepProps } from "./useBackupMoveStep";
 export { useBackupScopeOptions } from "./useBackupPreview";
 

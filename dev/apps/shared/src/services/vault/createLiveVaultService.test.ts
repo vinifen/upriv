@@ -44,6 +44,7 @@ describe("createLiveVaultService", () => {
       previousId: "notes",
       displayName: "Work Docs",
       idChanged: true,
+      backupsWaiting: [],
     }));
     const service = createLiveVaultService({
       listVaults: vi.fn(async () => NO_VAULTS),
@@ -58,6 +59,7 @@ describe("createLiveVaultService", () => {
       previousId: "notes",
       displayName: "Work Docs",
       idChanged: true,
+      backupsWaiting: [],
     });
     expect(rename).toHaveBeenCalledWith("notes", "Work Docs");
   });

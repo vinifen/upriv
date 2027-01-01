@@ -51,6 +51,7 @@ import {
   parseBackupListing,
   parseBackupExported,
   parseBackupWritten,
+  parseBackupsFollowed,
   parseBackupDeleteOutcome,
   parseVaultDeleteOutcome,
   parsePathWriteResult,
@@ -1482,6 +1483,18 @@ export async function rpcBackupMove(
   job: string,
 ): Promise<void> {
   await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, destDir, job });
+}
+
+export async function rpcBackupFollowRename(
+  id: string,
+  previousId: string,
+  takeOthers: boolean,
+  job: string,
+): Promise<string[]> {
+  const params = { id, previousId, takeOthers, job };
+  return parseBackupsFollowed(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLLOW_RENAME, params),
+  );
 }
 
 export async function rpcBackupSave(id: string, key: string): Promise<void> {

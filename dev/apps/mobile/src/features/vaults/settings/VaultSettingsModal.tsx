@@ -37,14 +37,15 @@ import {
   type TakenVaultName,
   type VaultGroup,
   type VaultListItem,
+  type VaultRenameResult,
   type VaultPipelineListStatus,
   type VaultSettingsAreaId,
   type VaultSettings,
   type VaultStorage,
   type KdfCost,
 } from "@upriv/shared";
-import { hereDevice, useDeviceInfo } from "@upriv/shared/react";
-import { useDeviceService, useVaultService } from "@/platform/services";
+import { hereDevice, useDeviceInfo, useDeviceRegistry, useOtherBackups } from "@upriv/shared/react";
+import { useBackupService, useDeviceService, useVaultService } from "@/platform/services";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import {
@@ -75,6 +76,7 @@ import {
   VaultChangeKdfFields,
   VaultChangePasswordFields,
 } from "@/components/settings";
+import { shownPath } from "@/components/folder-list";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { VaultChangeStorageFields } from "./VaultChangeStorageFields";
@@ -104,6 +106,8 @@ interface VaultSettingsModalProps {
   /** List pipeline — blocks KDF/password/storage changes while open/opening/closing. */
   pipelineListStatus?: VaultPipelineListStatus;
   onSaved: (vaultId: string, patch: ReturnType<typeof vaultSettingsToListPatch>) => void;
+  /** A rename landed; `takeOthers` takes the backups that are not on record here too. */
+  onRenamed?: (renamed: VaultRenameResult, takeOthers: boolean) => void;
   onPersistBusyChange?: (vaultIds: readonly string[] | null) => void;
   /** List toast: what a save did, and why one failed after this window closed. */
   showToast: (message: string, durationMs?: number) => void;
@@ -143,6 +147,7 @@ export function VaultSettingsModal({
   onClose,
   pipelineListStatus = {},
   onSaved,
+  onRenamed,
   onPersistBusyChange,
   showToast,
   passwordJob = null,
@@ -165,6 +170,7 @@ export function VaultSettingsModal({
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const vaultService = useVaultService();
+  const deviceRegistry = useDeviceRegistry();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const hereIdRef = useRef(here?.id ?? null);
   hereIdRef.current = here?.id ?? null;
@@ -293,6 +299,11 @@ export function VaultSettingsModal({
     draft && baseline
       ? vaultRenameMessage(baseline.vault, draft.vault.display_name, takenNames)
       : null;
+
+  const newName =
+    draft && !displayNameLocked && !displayNameProblem ? draft.vault.display_name : null;
+  const otherBackups = useOtherBackups(useBackupService(), vaultId, here?.id ?? null, newName);
+  const takesOthers = otherBackups.taken;
 
   const dismissFooterConfirm = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -534,6 +545,7 @@ export function VaultSettingsModal({
         };
         renamedIdentity = { id: renamed.id, displayName: renamed.displayName };
         renameCommittedRef.current = true;
+        onRenamed?.(renamed, takesOthers);
         const stale = generation !== busyGenRef.current;
         if (stale) {
           onSaved(
@@ -593,7 +605,8 @@ export function VaultSettingsModal({
         );
       }
       if (generation !== busyGenRef.current) return;
-      const taken = vaultNameTakenMessage(caught, toSave.vault.display_name);
+      const name = toSave.vault.display_name;
+      const taken = vaultNameTakenMessage(caught, name, deviceRegistry, t, shownPath);
       failure = taken
         ? t(taken.key, taken.params)
         : t(mobileErrorI18nKey(caught, "error.settings_save_failed"));
@@ -620,7 +633,10 @@ export function VaultSettingsModal({
     baseline,
     pipelineListStatus,
     vaultService,
+    deviceRegistry,
     onSaved,
+    onRenamed,
+    takesOthers,
     onPersistBusyChange,
     onClose,
     showToast,
@@ -968,6 +984,7 @@ export function VaultSettingsModal({
               patchDraft={patchDraft}
               displayNameLocked={displayNameLocked}
               displayNameProblem={displayNameProblem}
+              otherBackups={otherBackups}
               unlockedLockedHint={
                 unlockedLocked
                   ? t(requireVaultEditLockedI18nKey("unlocked_folder", editHold))

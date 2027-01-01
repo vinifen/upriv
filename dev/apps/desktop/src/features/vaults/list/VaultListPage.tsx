@@ -124,6 +124,7 @@ export function VaultListPage() {
           onCloseNow={list.onCloseNow}
           onStopWork={list.onStopWork}
           onDeleteWork={list.onDeleteWork}
+          onStopBackupsFollow={list.onStopBackupsFollow}
           onPlainRecordRetry={list.onPlainRecordRetry}
           onPlainRecordForget={list.onPlainRecordForget}
         />
@@ -213,6 +214,7 @@ export function VaultListPage() {
         onClose={settings.onClose}
         pipelineListStatus={list.pipelineListStatus}
         onVaultSettingsSaved={settings.onVaultSettingsSaved}
+        onRenamed={settings.onRenamed}
         onPersistBusyChange={settings.onPersistBusyChange}
         onNotice={settings.onNotice}
         passwordJob={settings.passwordJob}

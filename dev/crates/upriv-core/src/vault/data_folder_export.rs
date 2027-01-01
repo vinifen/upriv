@@ -43,7 +43,7 @@ use crate::paths::{
 };
 use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
-    any_backup_read_under, any_preparing_under, any_session_under, is_vault_closing_at,
+    any_backups_in_use_under, any_preparing_under, any_session_under, is_vault_closing_at,
     is_vault_open_at, vault_activity_blocks_root_switch, with_vault_dir_lock,
     with_vault_registry_lock, DataFolderJob, DataFolderJobGuard, Job, JobKind, PreparingGuard,
 };
@@ -301,7 +301,7 @@ pub(crate) fn hold_data_folder_for(
         let running = DataFolderJobGuard::enter(root.root(), options.kind)?;
         if any_session_under(&vaults_dir)
             || any_preparing_under(&vaults_dir)
-            || any_backup_read_under(&vaults_dir)
+            || any_backups_in_use_under(&vaults_dir)
         {
             return Err((options.busy_error)());
         }
@@ -324,7 +324,7 @@ pub(crate) fn hold_data_folder_for(
             }
         }
         // An open that finished between the check and its hold is a session now.
-        if any_session_under(&vaults_dir) || any_backup_read_under(&vaults_dir) {
+        if any_session_under(&vaults_dir) || any_backups_in_use_under(&vaults_dir) {
             return Err((options.busy_error)());
         }
         Ok(HeldDataFolder {

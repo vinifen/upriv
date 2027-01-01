@@ -79,8 +79,8 @@ use crate::paths::{
 use crate::renames::{refused, rename_durable, RenameError, Renames};
 use crate::runtime_state::{hold_vault, UnfinishedWork};
 use crate::session::{
-    ensure_backups_not_read, ensure_data_folder_idle, try_with_vault_dir_lock, with_vault_dir_lock,
-    BackupReadGuard, Job, JobKind,
+    are_vault_backups_in_use_at, ensure_backups_free, ensure_data_folder_idle, is_backup_read,
+    try_with_vault_dir_lock, with_vault_dir_lock, BackupReadGuard, Job, JobKind,
 };
 use crate::settings::list_saves::keep_folder_file;
 use crate::settings::{load_vault_settings, VaultBackupRetention, VaultSettings};
@@ -131,6 +131,10 @@ pub struct BackupEntry {
     /// Its header carries a different password generation (`since`) than the
     /// vault's current header (for example, from before a password change).
     pub different_password: bool,
+    /// The vault's record names it, or it is in the default folder. One that is
+    /// not was written by another data folder, or put there by hand: Upriv
+    /// never rotates it, and a rename leaves it unless the person takes it.
+    pub on_record: bool,
     /// How long a name of this backup can be where naming it puts it.
     pub name_room: BackupNameRoom,
 }
@@ -625,6 +629,24 @@ impl BackupSection {
             ExportAvailability::Skippable
         }
     }
+
+    /// Say which of the backups `saved`, the vault's record, names.
+    fn mark_record(&mut self, vault_dir: &Path, saved: Option<&VaultPersistence>) {
+        if self.kind == SectionKind::Default {
+            return;
+        }
+        let refs = folder_refs(vault_dir, saved, &self.folder, &self.path);
+        for entry in &mut self.entries {
+            let written_at = crate::time::filename_stamp_to_iso_millis(&entry.stamp);
+            entry.on_record = saved.is_some_and(|saved| {
+                saved.backups_written.iter().any(|zip| {
+                    zip.name == entry.file_name
+                        && Some(&zip.written_at) == written_at.as_ref()
+                        && refs.contains(&zip.folder)
+                })
+            });
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -679,7 +701,7 @@ fn scoped_listing(
     } else {
         let mut saved = load_vault_persistence(&vault_dir)?;
         saved.iter_mut().for_each(|saved| {
-            follow_moved_folders(saved);
+            follow_moved_folders(saved, &vault_dir);
         });
         saved
     };
@@ -695,7 +717,9 @@ fn scoped_listing(
             .flat_map(|saved| saved.deleting_in(&folder))
             .cloned()
             .collect();
-        section(folder, kind, dir, device, status, vault, records, &mut gone)
+        let mut section = section(folder, kind, dir, device, status, vault, records, &mut gone);
+        section.mark_record(&vault_dir, saved.as_ref());
+        section
     };
     let InUse {
         target: in_use,
@@ -1164,6 +1188,7 @@ fn backup_entry(
         weaker_unlock: weaker_unlock(header, vault.kdf),
         stronger_unlock: stronger_unlock(header, vault.kdf),
         different_password: different_password(header, vault),
+        on_record: true,
     }
 }
 
@@ -1262,37 +1287,67 @@ fn forget_zips_gone(
     let Some(saved) = saved else {
         return;
     };
-    let gone: Vec<&WrittenZip> = saved
+    let gone: Vec<(&WrittenZip, &Path)> = saved
         .backups_written
         .iter()
-        .filter(|written| {
-            written.pending.is_none()
-                && !another_folder(saved, &written.folder)
-                && sections.iter().any(|section| {
-                    section.folder == written.folder
-                        && section.status == FolderState::Ok
-                        // A zip whose read failed may be the one recorded.
-                        && section.unreadable_count == 0
-                        && section.path.host_is_dir()
-                        && !section
-                            .entries
-                            .iter()
-                            .any(|entry| entry.file_name == written.name)
-                })
+        .filter(|written| written.pending.is_none() && !another_folder(saved, &written.folder))
+        .filter_map(|written| {
+            let section = sections.iter().find(|section| {
+                section.folder == written.folder
+                    && section.status == FolderState::Ok
+                    // A zip whose read failed may be the one recorded.
+                    && section.unreadable_count == 0
+                    && section.path.host_is_dir()
+                    && !section
+                        .entries
+                        .iter()
+                        .any(|entry| entry.file_name == written.name)
+            });
+            section.map(|section| (written, section.path.as_path()))
         })
         .collect();
     if gone.is_empty() {
         return;
     }
-    let gone: Vec<WrittenZip> = gone.into_iter().cloned().collect();
     let _ = try_with_vault_dir_lock(vault_dir, || {
         update_vault_persistence(vault_dir, vault_id, |persistence| {
+            let folders = &persistence.backup_folders;
+            let is_at = |reference: &str, dir: &Path| {
+                reference == DEFAULT_FOLDER_REF
+                    || folders.iter().any(|folder| {
+                        folder.reference == reference && folder.candidate().as_deref() == Some(dir)
+                    })
+            };
+            let gone: Vec<&WrittenZip> = gone
+                .into_iter()
+                .filter(|(zip, dir)| {
+                    // A move cut off before its record leaves zips in the
+                    // folder of the vault's new name.
+                    let renamed = upriv_folder_of(dir).join(vault_id);
+                    is_at(&zip.folder, dir) && is_gone(dir, zip) && is_gone(&renamed, zip)
+                })
+                .map(|(zip, _)| zip)
+                .collect();
+            // Asked last: backups that went to the folder of the vault's new
+            // name are held until the record says so.
+            if are_vault_backups_in_use_at(vault_dir) {
+                return;
+            }
             persistence
                 .backups_written
-                .retain(|written| !gone.contains(written));
+                .retain(|written| !gone.contains(&written));
             persistence.drop_empty_folders();
         })
     });
+}
+
+/// Neither place of `dir` for the zip `written` holds it.
+fn is_gone(dir: &Path, written: &WrittenZip) -> bool {
+    zip_places(dir, &written.name).iter().all(|path| {
+        crate::host_fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            || holds_another(path, &written.written_at)
+    })
 }
 
 /// Another folder is at the path of the one `reference` names: its drive is
@@ -1647,6 +1702,7 @@ pub fn save_backup_now(root: &DataFolder, vault_id: &str, job_id: &str) -> Resul
         let hold =
             super::export::hold_closed_vault(root, vault_id, super::export::ClosedVaultUse::Store)?;
         super::export::with_held_vault(&hold, || {
+            follow_before_backup(&hold.vault_dir, vault_id, &|| job.is_stopped());
             let written = job.settle(write_backup(
                 root,
                 vault_id,
@@ -1678,6 +1734,7 @@ pub fn save_backup_now(root: &DataFolder, vault_id: &str, job_id: &str) -> Resul
                     weaker_unlock: false,
                     stronger_unlock: false,
                     different_password: false,
+                    on_record: true,
                 },
                 switched: written.switched,
                 outside_backups,
@@ -1926,6 +1983,7 @@ fn save_zip_before_change(
     job: &Job,
 ) -> std::result::Result<PathBuf, BackupSkip> {
     load_vault_settings(vault_dir).map_err(|_| BackupSkip::Failed)?;
+    follow_before_backup(vault_dir, vault_id, &|| job.halted());
     let needed = zip_bytes_of(vault_dir, vault_id).unwrap_or(0);
     let target = start_backup_place(root, vault_id, vault_dir, needed, reserve, job)
         .ok_or(BackupSkip::NoRoom)?;
@@ -2061,7 +2119,7 @@ fn discard_listed_partials(vault_dir: &Path, place: &Path, id: Option<&str>) {
             match crate::host_fs::symlink_metadata(&partial) {
                 Err(error) => error.kind() == std::io::ErrorKind::NotFound,
                 Ok(_) => {
-                    ensure_backups_not_read(vault_dir, std::slice::from_ref(&partial)).is_ok()
+                    !is_backup_read(vault_dir, &partial)
                         && !super::partial::is_leaving(&partial)
                         && proof.matches(&partial)
                         && discard_partial(&partial, work)
@@ -2629,7 +2687,7 @@ fn rotation_targets(
             remaining.push(written.clone());
             continue;
         }
-        if ensure_backups_not_read(vault_dir, std::slice::from_ref(&zip)).is_err() {
+        if ensure_backups_free(vault_dir, std::slice::from_ref(&zip)).is_err() {
             remaining.push(written.clone());
             continue;
         }
@@ -2706,7 +2764,10 @@ pub(super) fn with_backups_settled<T>(
     })
 }
 
+mod follow;
 mod movement;
+pub(super) use follow::{folders_waiting, follow_before_backup, follow_now, MovedBackups};
+pub use follow::{follow_vault_rename, FollowedRename};
 #[cfg(test)]
 pub(super) use movement::with_other_drives;
 pub use movement::{backup_destinations, move_backups, BackupDestination};
@@ -3028,7 +3089,7 @@ impl RenameMoves<'_> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| UprivError::VaultPathNotFound(crate::host_fs::path_text(from)))?;
-        ensure_backups_not_read(self.vault_dir, &[from.to_path_buf()])?;
+        ensure_backups_free(self.vault_dir, &[from.to_path_buf()])?;
         crate::host_fs::create_dir_all_private(self.saves)?;
         let mut renames = Renames::default();
         renames.name_changed(self.saves);
@@ -3185,7 +3246,7 @@ pub(crate) fn outside_zips_for_data_folder_delete(
 ) -> (OutsideZips, bool) {
     let saved = match super::persistence::load_vault_persistence_readonly(vault_dir) {
         Ok(Some(mut saved)) => {
-            follow_moved_folders(&mut saved);
+            follow_moved_folders(&mut saved, vault_dir);
             saved
         }
         Err(UprivError::FileTooNew { .. }) => {
@@ -3501,7 +3562,7 @@ pub(crate) fn data_folder_zips(
     identity: Option<uuid::Uuid>,
     continued: bool,
 ) -> Result<DataFolderZips> {
-    zips_of_vault_in(
+    data_folder_zips_in(
         default_backup_folder(vault_dir),
         vault_dir,
         identity,
@@ -3509,8 +3570,9 @@ pub(crate) fn data_folder_zips(
     )
 }
 
-/// [`data_folder_zips`] for the vault's backups in `dir`, `upriv-backups/<id>/`.
-fn zips_of_vault_in(
+/// [`data_folder_zips`] in `dir`, the folder of the vault's id or, during its
+/// rename, of the earlier one.
+fn data_folder_zips_in(
     dir: PathBuf,
     vault_dir: &Path,
     identity: Option<uuid::Uuid>,
@@ -3697,109 +3759,6 @@ impl DataFolderZips {
         if let Some(upriv_folder) = self.dir.parent() {
             let _ = crate::host_fs::remove_dir(upriv_folder);
         }
-    }
-}
-
-/// A vault's backups, taken from `from`, the folder beside `.upriv` of its
-/// earlier id, to `to`, the folder of its new one.
-pub(super) struct MovedBackups {
-    from: PathBuf,
-    to: PathBuf,
-    went: Went,
-}
-
-/// What a [`MovedBackups`] moved.
-enum Went {
-    /// `from` itself.
-    Folder,
-    /// Files out of it, each with whether it is in `saves/`.
-    Zips(Vec<(bool, OsString)>),
-}
-
-/// Move `file` out of `saves/` or `rotating/` of `from` to the same place in
-/// `to`, made when it is missing, through `renames`.
-fn move_zip(
-    from: &Path,
-    to: &Path,
-    saved: bool,
-    file: &OsStr,
-    renames: &mut Renames,
-) -> Result<()> {
-    let into = make_zips_dir(to, saved)?;
-    renames.name_changed(to);
-    renames.name_changed(&into);
-    renames
-        .rename(&zips_dir(from, saved).join(file), &into.join(file))
-        .map_err(refused)
-}
-
-impl MovedBackups {
-    /// Take the vault's backups from `from` to `to`, where at most a folder
-    /// with nothing of the person's is ([`holds_nothing_of_the_persons`]). The
-    /// folder goes whole, except while it holds a backup of another vault
-    /// too: then only this vault's files go. A move that fails is undone.
-    pub(super) fn follow(vault_dir: &Path, from: &Path, to: &Path) -> Result<Self> {
-        let moved = |went| Self {
-            from: from.to_path_buf(),
-            to: to.to_path_buf(),
-            went,
-        };
-        if !from.host_is_dir() {
-            return Ok(moved(Went::Zips(Vec::new())));
-        }
-        remove_empty_backup_folder(to);
-        let identity = crate::store::vault_identity(&vault_dir.join(crate::paths::STORE_DIR_NAME));
-        let targets = match zips_of_vault_in(from.to_path_buf(), vault_dir, identity, false) {
-            Ok(zips) if zips.shared => zips.targets,
-            _ => {
-                return match rename_durable(from, to) {
-                    Ok(()) => Ok(moved(Went::Folder)),
-                    Err(error) => {
-                        if matches!(error, RenameError::Unflushed(_)) {
-                            let _ = moved(Went::Folder).undo();
-                        }
-                        Err(error.into())
-                    }
-                }
-            }
-        };
-        let saves = zips_dir(from, true);
-        let mut renames = Renames::default();
-        let mut went = Vec::with_capacity(targets.len());
-        let gone = targets
-            .iter()
-            .filter_map(|zip| Some((zip.parent() == Some(saves.as_path()), zip.file_name()?)))
-            .try_for_each(|(saved, file)| {
-                move_zip(from, to, saved, file, &mut renames)?;
-                went.push((saved, file.to_os_string()));
-                Ok(())
-            })
-            .and_then(|()| renames.flush());
-        if let Err(error) = gone {
-            let _ = moved(Went::Zips(went)).undo();
-            return Err(error);
-        }
-        remove_empty_zips_dirs(from);
-        Ok(moved(Went::Zips(went)))
-    }
-
-    /// Put everything back, the last file first. The first failure is the
-    /// answer, and the rest still go back.
-    pub(super) fn undo(self) -> Result<()> {
-        let Self { from, to, went } = self;
-        let zips = match went {
-            Went::Folder => return Ok(rename_durable(&to, &from)?),
-            Went::Zips(zips) => zips,
-        };
-        let mut renames = Renames::default();
-        let mut result = Ok(());
-        for (saved, file) in zips.into_iter().rev() {
-            result = result.and(move_zip(&to, &from, saved, &file, &mut renames));
-        }
-        result = result.and(renames.flush());
-        remove_empty_zips_dirs(&to);
-        let _ = crate::host_fs::remove_dir(&to);
-        result
     }
 }
 
@@ -5782,7 +5741,7 @@ mode = "encrypted"
             BackupReadGuard::enter(&vault_dir, vec![zip]),
             Err(UprivError::VaultPathNotFound(_))
         ));
-        assert!(!crate::session::is_vault_backup_read_at(&vault_dir));
+        assert!(!crate::session::are_vault_backups_in_use_at(&vault_dir));
     }
 
     #[test]
@@ -7927,16 +7886,6 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_renamed_vault_keeps_finding_the_backups_of_its_old_name() {
-        let drive = tempfile::tempdir().unwrap();
-        let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
-        close_backup(&root);
-        crate::vault::rename_vault(&root, "notes", "Journal").unwrap();
-        close_backup_zip(&root, "journal", &Job::untracked()).unwrap();
-        assert_eq!(list_backups(&root, "journal").unwrap().len(), 2);
-    }
-
-    #[test]
     fn importing_backups_uses_the_new_vaults_chosen_folder() {
         let (_tmp, root) = vault_with_rows(&[], 5);
         let written = close_backup(&root);
@@ -9273,6 +9222,8 @@ mode = "encrypted"
         let renamed = rename_backup(&root, "notes", &before.key, "Old snapshot").unwrap();
         assert!(renamed.different_password);
     }
+
+    mod follow;
 
     mod lost_data {
         use super::*;

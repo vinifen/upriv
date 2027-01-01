@@ -45,6 +45,7 @@ import {
 import {
   useDataFolderPath,
   useFolderListUse,
+  type OtherBackups,
   type UseFolderListUseOptions,
 } from "@upriv/shared/react";
 import { FolderList, StatusLine, type FixedChoiceOption } from "@/components/folder-list";
@@ -223,6 +224,8 @@ interface VaultSettingsVaultSectionProps {
   displayNameLocked?: boolean;
   /** What stops the vault from taking the typed name. */
   displayNameProblem?: ErrorMessage | null;
+  /** The backups that a new name leaves behind unless the person takes them. */
+  otherBackups: OtherBackups;
   /** Work beside the vault's status that locks fields (`vaultEditHold`). */
   editHold?: VaultEditHold;
   fileManager: VaultSettings["file_manager"];
@@ -235,6 +238,7 @@ export function VaultSettingsVaultSection({
   hiddenLocked = false,
   displayNameLocked = false,
   displayNameProblem = null,
+  otherBackups,
   editHold,
   fileManager,
   onFileManagerChange,
@@ -268,6 +272,27 @@ export function VaultSettingsVaultSection({
         />
         {displayNameLocked ? null : <FieldProblem problem={displayNameProblem} />}
       </SettingsField>
+      {otherBackups.folders.length > 0 ? (
+        <div className="space-y-1.5">
+          {otherBackups.folders.map(({ folder, count }) => (
+            <p
+              key={folder}
+              className="text-xs leading-relaxed text-on-surface-variant [overflow-wrap:anywhere]"
+            >
+              {count === 1
+                ? t("modal.vault_settings.field.vault.others_one", { folder })
+                : t("modal.vault_settings.field.vault.others", { folder, count })}
+            </p>
+          ))}
+          <SwitchRow
+            id={`${displayNameId}-others`}
+            checked={otherBackups.taken}
+            onChange={otherBackups.setTaken}
+            label={t("modal.vault_settings.field.vault.take_others")}
+            hint={t("modal.vault_settings.field.vault.take_others_help")}
+          />
+        </div>
+      ) : null}
       {settings.id ? (
         <SettingsField
           label={t("modal.vault_settings.field.vault.id")}

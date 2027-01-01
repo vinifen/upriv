@@ -255,10 +255,8 @@ static CLOSING: LazyLock<Mutex<HashMap<PathBuf, Closing>>> =
 /// `rename_vault` honors this without waiting on Argon2 or using `UNLOCK_GATE`.
 static PREPARING: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-/// Backup zips a copy works on (a backup export, a create from a backup, a
-/// move of a backup, with the file it writes), by vault dir. Each copy adds
-/// its own entries, so two copies of one zip each hold it.
-static BACKUP_READS: LazyLock<Mutex<HashMap<PathBuf, Vec<PathBuf>>>> =
+/// What works on each vault's backups, by vault dir.
+static BACKUPS_IN_USE: LazyLock<Mutex<HashMap<PathBuf, BackupsInUse>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes create (and other dir-scoped writes) per `vaults/<id>/`.
 static VAULT_DIR_GATES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
@@ -483,7 +481,7 @@ pub fn vault_activity_blocks_root_switch() -> bool {
     if any_closing() {
         return true;
     }
-    if any_preparing() || any_backup_read() {
+    if any_preparing() || any_backups_in_use() {
         return true;
     }
     is_unlock_in_flight()
@@ -735,42 +733,66 @@ impl Drop for DataFolderJobGuard {
     }
 }
 
-fn lock_backup_reads() -> MutexGuard<'static, HashMap<PathBuf, Vec<PathBuf>>> {
-    lock_table(&BACKUP_READS)
+/// What works on the backups of one vault. An entry with nothing in it goes.
+#[derive(Default)]
+struct BackupsInUse {
+    /// The zips copies work on: a backup export, a create from a backup, a
+    /// move of a backup, with the file it writes. Each copy adds its own
+    /// entries, so two copies of one zip each hold it.
+    read: Vec<PathBuf>,
+    /// They go to the folder of the vault's new name ([`BackupsFollowGuard`]).
+    following: bool,
 }
 
-/// True while a copy reads this vault's backups.
-pub(crate) fn is_vault_backup_read_at(vault_dir: &Path) -> bool {
-    lock_backup_reads()
-        .get(vault_dir)
-        .is_some_and(|zips| !zips.is_empty())
+impl BackupsInUse {
+    fn is_empty(&self) -> bool {
+        self.read.is_empty() && !self.following
+    }
+}
+
+fn lock_backups_in_use() -> MutexGuard<'static, HashMap<PathBuf, BackupsInUse>> {
+    lock_table(&BACKUPS_IN_USE)
+}
+
+/// True while a copy reads this vault's backups, or they follow its rename.
+pub(crate) fn are_vault_backups_in_use_at(vault_dir: &Path) -> bool {
+    lock_backups_in_use().contains_key(vault_dir)
 }
 
 /// The backup zips copies read now, anywhere in this process.
 pub(crate) fn backups_read() -> Vec<PathBuf> {
-    lock_backup_reads().values().flatten().cloned().collect()
+    let in_use = lock_backups_in_use();
+    in_use.values().flat_map(|held| held.read.clone()).collect()
 }
 
-/// True while any backup copy reads a backup anywhere in this process.
-fn any_backup_read() -> bool {
-    lock_backup_reads().values().any(|zips| !zips.is_empty())
+/// [`are_vault_backups_in_use_at`] for any vault of this process.
+fn any_backups_in_use() -> bool {
+    !lock_backups_in_use().is_empty()
 }
 
-/// True while a backup copy reads any vault under `vaults_dir`.
-pub(crate) fn any_backup_read_under(vaults_dir: &Path) -> bool {
-    lock_backup_reads()
-        .iter()
-        .any(|(dir, zips)| !zips.is_empty() && dir.starts_with(vaults_dir))
+/// [`are_vault_backups_in_use_at`] for any vault under `vaults_dir`.
+pub(crate) fn any_backups_in_use_under(vaults_dir: &Path) -> bool {
+    lock_backups_in_use()
+        .keys()
+        .any(|dir| dir.starts_with(vaults_dir))
+}
+
+/// True while a copy reads the backup `zip` of the vault at `vault_dir`.
+pub(crate) fn is_backup_read(vault_dir: &Path, zip: &PathBuf) -> bool {
+    lock_backups_in_use()
+        .get(vault_dir)
+        .is_some_and(|held| held.read.contains(zip))
 }
 
 /// Refuse with [`UprivError::BackupInUse`] while a copy reads any of `zips`,
-/// so a delete or a pin never pulls a backup from under it.
-pub(crate) fn ensure_backups_not_read(vault_dir: &Path, zips: &[PathBuf]) -> Result<()> {
-    let reads = lock_backup_reads();
-    let reading = reads
+/// or the vault's backups follow its rename, so a delete or a pin never pulls
+/// a backup from under either.
+pub(crate) fn ensure_backups_free(vault_dir: &Path, zips: &[PathBuf]) -> Result<()> {
+    let in_use = lock_backups_in_use();
+    let held = in_use
         .get(vault_dir)
-        .is_some_and(|held| zips.iter().any(|zip| held.contains(zip)));
-    if reading {
+        .is_some_and(|held| held.following || zips.iter().any(|zip| held.read.contains(zip)));
+    if held {
         return Err(UprivError::BackupInUse);
     }
     Ok(())
@@ -788,20 +810,23 @@ pub(crate) struct BackupReadGuard {
 
 impl BackupReadGuard {
     /// Each zip must still be a file: retention may have removed one since
-    /// the copy found it.
+    /// the copy found it. None is held while they follow a rename.
     pub(crate) fn enter(vault_dir: &Path, zips: Vec<PathBuf>) -> Result<Self> {
         use crate::host_fs::HostFsQuery;
 
-        let mut reads = lock_backup_reads();
+        let mut in_use = lock_backups_in_use();
+        if in_use.get(vault_dir).is_some_and(|held| held.following) {
+            return Err(UprivError::BackupInUse);
+        }
         if let Some(gone) = zips.iter().find(|zip| !zip.host_is_file()) {
             return Err(UprivError::VaultPathNotFound(crate::host_fs::path_text(
                 gone,
             )));
         }
-        reads
-            .entry(vault_dir.to_path_buf())
-            .or_default()
-            .extend(zips.iter().cloned());
+        if !zips.is_empty() {
+            let held = in_use.entry(vault_dir.to_path_buf()).or_default();
+            held.read.extend(zips.iter().cloned());
+        }
         Ok(Self {
             vault_dir: vault_dir.to_path_buf(),
             zips,
@@ -819,17 +844,17 @@ impl BackupReadGuard {
 
     /// One entry per zip of this copy; another copy of the same zip keeps its own.
     fn let_go(&self, zips: &[PathBuf]) {
-        let mut reads = lock_backup_reads();
-        let Some(held) = reads.get_mut(&self.vault_dir) else {
+        let mut in_use = lock_backups_in_use();
+        let Some(held) = in_use.get_mut(&self.vault_dir) else {
             return;
         };
         for zip in zips {
-            if let Some(at) = held.iter().position(|read| read == zip) {
-                held.swap_remove(at);
+            if let Some(at) = held.read.iter().position(|read| read == zip) {
+                held.read.swap_remove(at);
             }
         }
         if held.is_empty() {
-            reads.remove(&self.vault_dir);
+            in_use.remove(&self.vault_dir);
         }
     }
 }
@@ -837,6 +862,37 @@ impl BackupReadGuard {
 impl Drop for BackupReadGuard {
     fn drop(&mut self) {
         self.let_go(&self.zips);
+    }
+}
+
+/// Holds a vault's backups while they go to the folder of its new name. Until
+/// it is dropped, delete and rename of the vault refuse, and so does every
+/// other work on its backups.
+pub(crate) struct BackupsFollowGuard {
+    vault_dir: PathBuf,
+}
+
+impl BackupsFollowGuard {
+    /// `None` while another guard of the vault stands.
+    /// [`UprivError::BackupInUse`] while a copy reads one of its backups.
+    pub(crate) fn enter(vault_dir: &Path) -> Result<Option<Self>> {
+        let mut in_use = lock_backups_in_use();
+        match in_use.get(vault_dir) {
+            Some(held) if held.following => return Ok(None),
+            Some(_) => return Err(UprivError::BackupInUse),
+            None => {}
+        }
+        let held = in_use.entry(vault_dir.to_path_buf()).or_default();
+        held.following = true;
+        Ok(Some(Self {
+            vault_dir: vault_dir.to_path_buf(),
+        }))
+    }
+}
+
+impl Drop for BackupsFollowGuard {
+    fn drop(&mut self) {
+        lock_backups_in_use().remove(&self.vault_dir);
     }
 }
 

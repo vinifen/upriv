@@ -152,7 +152,7 @@ pub(super) fn begin_move<'a>(
     {
         return Err(UprivError::VaultPathNotFound(key.to_owned()));
     }
-    ensure_backups_not_read(vault, &[src.to_owned()])?;
+    ensure_backups_free(vault, &[src.to_owned()])?;
     let (input, metadata) =
         crate::paths::open_nofollow_with_metadata(src, PartialIdentity::identity_mode(src))?;
     let status = check_target(
@@ -255,17 +255,10 @@ fn rename_there(
         return Ok(false);
     }
     let mut renames = Renames::default();
-    let mut name = free_name(vault, id, place.backups, key.file)?;
-    while let Err(error) = renames.rename(src, &out.join(&name)) {
-        if error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Ok(false);
-        }
-        let next = free_name(vault, id, place.backups, key.file)?;
-        if next == name {
-            return Ok(false);
-        }
-        name = next;
-    }
+    let moved = rename_to_free(&mut renames, vault, id, src, place.backups, out, key.file);
+    let Ok(name) = moved else {
+        return Ok(false);
+    };
     renames.names_changed_below(place.base, &out.join(&name));
     // The record names the zip where it is, on the disk by that name or not.
     let flushed = renames.flush();
@@ -386,7 +379,7 @@ impl Copy<'_> {
         if let Some(reading) = &mut self.reading {
             reading.release(&self.src);
         }
-        ensure_backups_not_read(vault, std::slice::from_ref(&self.src))?;
+        ensure_backups_free(vault, std::slice::from_ref(&self.src))?;
         self.unchanged(&self.partial)?;
         let mut renames = Renames::default();
         renames.rename(&self.partial, &self.dest).map_err(refused)?;
@@ -466,6 +459,31 @@ fn verify_copy(src: &Path, partial: &Path, len: u64, job: &Job) -> Result<()> {
         left -= n as u64;
     }
     Ok(())
+}
+
+/// Rename `src` into `out`, a zips folder of `backups`, as `file` or, while
+/// something there has that name, as the next free one: the name it took.
+pub(super) fn rename_to_free(
+    renames: &mut Renames,
+    vault: &Path,
+    id: &str,
+    src: &Path,
+    backups: &Path,
+    out: &Path,
+    file: &str,
+) -> Result<String> {
+    let mut name = free_name(vault, id, backups, file)?;
+    while let Err(error) = renames.rename(src, &out.join(&name)) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(refused(error));
+        }
+        let next = free_name(vault, id, backups, file)?;
+        if next == name {
+            return Err(error.into());
+        }
+        name = next;
+    }
+    Ok(name)
 }
 
 fn free_name(vault: &Path, id: &str, backups: &Path, file: &str) -> Result<String> {

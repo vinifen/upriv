@@ -6,6 +6,7 @@ const KINDS = new Set<FileNoticeKind>([
   "record_unreadable",
   "disk_error",
   "changes_lost",
+  "backups_stayed",
 ]);
 const FILES = new Set<NoticeFile>([
   "app_settings",
@@ -15,6 +16,7 @@ const FILES = new Set<NoticeFile>([
   "state",
   "persistence",
   "blob",
+  "backup",
 ]);
 
 function text(value: unknown): string | undefined {
@@ -41,6 +43,7 @@ export function parseFileNotices(raw: unknown): FileNotice[] {
     const vaultId = text(body.vaultId);
     const vaultName = text(body.vaultName);
     const renamedTo = text(body.renamedTo);
+    const folder = text(body.folder);
     return [
       {
         kind: body.kind as FileNoticeKind,
@@ -48,6 +51,8 @@ export function parseFileNotices(raw: unknown): FileNotice[] {
         ...(vaultId ? { vaultId } : {}),
         ...(vaultName ? { vaultName } : {}),
         ...(renamedTo ? { renamedTo } : {}),
+        ...(folder ? { folder } : {}),
+        ...(typeof body.count === "number" ? { count: body.count } : {}),
       },
     ];
   });

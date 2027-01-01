@@ -131,6 +131,7 @@ pub fn is_pack_io_method(method: &str) -> bool {
             | "vault_plain_leftover_remove"
             | "backup_write"
             | "backup_move"
+            | "backup_follow_rename"
             | "backup_export"
     )
 }
