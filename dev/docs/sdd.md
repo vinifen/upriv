@@ -995,7 +995,7 @@ Settings modal edits `vault_settings.toml` but **does not mirror every key** —
 
 Related: PRD **RF-UI-17**, §1.6.
 
-**Modal UX (unlike the backups modal):** explicit **Save** (enabled only when dirty) → confirm save; close with dirty draft → **discard all and close** confirm; backdrop/Esc while confirm open cancels close attempt.
+**Window:** one press on **Save** (enabled only with unsaved edits) saves. General stays open, as App settings does, and its button reads **Saved** until the next edit; Group closes with a toast. Password, Unlock effort, and Storage ask for a second press and close once the change lands. Each part of a General save lands on its own (the new name, the settings with the folder lists, then the choices of this run), so after a failure only what did not save is still unsaved (`useVaultSettingsDraft`). Closing with unsaved edits asks: **Discard all and close**, or Keep editing, which closing again or a press on the window answers too. The rules for every window: [`windows.md`](../../.agent/rules/windows.md).
 
 Related: PRD **RF-UI-04**, **RF-UI-15**.
 
@@ -1312,6 +1312,7 @@ Case B (the data folder in use lost while Upriv runs) leaves the list as it is: 
 
 | Step | What the person sees |
 |------|----------------------|
+| Continue (Setup) | One press: what it makes shows above the button (`dataFolderIntent` notes). A folder marked for deletion asks for a second press first, as Apply in the Data folder window does |
 | The apply runs | The window, busy. A failure stays in it, and no cover shows |
 | Core has another data folder in use | The window closes, and the cover (`OpeningCover`: the icon on the default theme's background) is up in that same render, before any new setting is read. On a phone, where a window shows over it, the settings wait for the window to close (`MODAL_CLOSE_MS`) |
 | The settings load, then the vault list reads the vaults and the groups (`useDataFolderListing`) | The icon alone; only a screen reader hears Opening the data folder… |

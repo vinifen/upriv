@@ -4,7 +4,6 @@ import {
   applyVaultSettingsListPatch,
   applyVaultStorageMode,
   remapVaultIdInGroups,
-  vaultSettingsIdentityListPatch,
   vaultSettingsToListPatch,
 } from "..";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
@@ -102,17 +101,5 @@ describe("vaultSettingsToListPatch", () => {
       "work-docs",
       "other",
     ]);
-  });
-
-  it("builds an identity-only patch from baseline + rename result", () => {
-    const baseline = vaultSettingsFixture({
-      vault: { id: "notes", display_name: "Notes", order: 3, hidden: true },
-    });
-    expect(vaultSettingsIdentityListPatch(baseline, "work-docs", "Work Docs")).toMatchObject({
-      id: "work-docs",
-      displayName: "Work Docs",
-      order: 3,
-      hidden: true,
-    });
   });
 });

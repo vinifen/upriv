@@ -491,7 +491,7 @@ Opened by **`action.backups`** on vault row.
 
 Opened by **`action.settings`** on vault row.
 
-- Edits vault `vault_settings.toml` via a **subset** of sections (RF-UI-04, SDD §3.2.3a). **Explicit Save** when dirty (with confirm); closing with unsaved edits prompts **discard all and close**. A save that lands closes the window, with a toast; one that fails keeps it open with the reason.
+- Edits vault `vault_settings.toml` via a **subset** of sections (RF-UI-04, SDD §3.2.3a). **Explicit Save**, one press, enabled only with unsaved edits; closing with unsaved edits prompts **discard all and close**. General stays open once it saved, and its button reads **Saved** until the next edit; Group closes, with a toast. One that fails stays open with the reason.
 - **`[vault]` in UI:** `display_name` (with concise guidance advising a discreet name), optional **`order`** (same as drag-and-drop reorder), **`hidden`**. **Not shown:** `id` (the folder form of the name; it changes with it).
 - **`[security]` in UI:** the **Overwriting** section (RF-44b): `overwrite` and, below its note, `hide_sizes`. Change password is the Password area (vault closed). Plaintext close overwrites the open folder whatever `overwrite` says; only Close now skips that (RF-42b). Every overwrite is one pass of random bytes; nothing configures it.
 - **`[seven_zip]` in UI:** `compression` (**none / low / medium / high**) + `encrypt_file_names`.
@@ -517,7 +517,7 @@ Opened by **`action.settings`** on vault row.
 | RF-UI-12 | Unlock screen asks for the vault password (never auto-fill password) | P1 |
 | RF-UI-13 | **Reorder vault list:** drag-and-drop rows (press/hold + drag); persist new positions to `[vault] order` in each affected `vault_settings.toml` | P1 |
 | RF-UI-14 | Vault settings modal exposes **`order`** field under `[vault]` (alternative to drag-and-drop) | P1 |
-| RF-UI-15 | Vault settings: **Save** only when dirty (with confirm); close/backdrop/Esc with unsaved edits → confirm **discard all and close**; field visibility per SDD §3.2.3a | P1 |
+| RF-UI-15 | Vault settings: **Save** in one press, only with unsaved edits; close/backdrop/Esc with unsaved edits → confirm **discard all and close**; field visibility per SDD §3.2.3a | P1 |
 | RF-UI-16 | Minimized file-manager dock: expand/collapse toggle persists `[ui] file_manager_dock_expanded` on each open/close of the dock list; **not** an App settings field (SDD §3.1) | P1 |
 | RF-UI-17 | **Storage mode warnings:** `warning.encrypted_ram` / `warning.plain_text` | P0 |
 | RF-UI-18 | **File manager — Save in the menus:** Save on a file with unsaved changes (explorer menu, tab menu, the phone's row menu); Save all ({count}) on a folder, a group, and the tab menu while 2 or more tabs are unsaved; each runs the same save as Ctrl+S | P1 |

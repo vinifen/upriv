@@ -77,7 +77,6 @@ import {
   type PasswordChangeResult,
   type VaultBackupEntry,
   type VaultDeleteRequest,
-  type GroupedVaultSortMode,
   type PendingCreateGroupEffect,
   type VaultExportRun,
   type ImportAnswers,
@@ -92,7 +91,6 @@ import {
   type VaultList,
   type VaultListItem,
   type VaultListSort,
-  type VaultListSortDirection,
   type VaultListViewMode,
   type VaultSettingsAreaId,
 } from "@upriv/shared";
@@ -105,6 +103,7 @@ import {
   useBackupMoveJob,
   useBackupsFollowJob,
   type CoreJob,
+  type GroupSettings,
   useDataFolderDelete,
   useDataFolderExportJob,
   useFileManagerSelector,
@@ -121,6 +120,7 @@ import {
   useVaultRebuildJob,
   type KdfChangeOutcome,
   type KdfChangeTarget,
+  type NewGroup,
   type PasswordChangeOutcome,
   type PasswordChangeTarget,
   type StorageChangeOutcome,
@@ -1888,16 +1888,11 @@ export function useVaultListScreen() {
   ]);
 
   const handleCreateGroup = useCallback(
-    async (displayName: string, groupedVaultIds: string[] = [], hidden = false) => {
+    async (group: NewGroup) => {
       const generation = ++groupsMutateGenRef.current;
       const existingIds = groupsRef.current.map((g) => g.id);
-      const id = displayNameToGroupId(displayName, existingIds);
-      await vaultGroupService.create({
-        id,
-        displayName,
-        vaults: [...groupedVaultIds],
-        hidden,
-      });
+      const id = displayNameToGroupId(group.displayName, existingIds);
+      await vaultGroupService.create({ id, ...group });
       if (groupsMutateGenRef.current !== generation) return;
       const listed = await vaultGroupService.list();
       if (groupsMutateGenRef.current !== generation) return;
@@ -1907,31 +1902,15 @@ export function useVaultListScreen() {
   );
 
   const handleSaveGroup = useCallback(
-    async (patch: {
-      displayName: string;
-      order: number;
-      vaults: string[];
-      vaultSort: GroupedVaultSortMode;
-      vaultSortDirection: VaultListSortDirection;
-      hidden: boolean;
-    }) => {
-      if (!modals.settingsGroup) return;
+    async (groupId: string, settings: GroupSettings) => {
       const generation = ++groupsMutateGenRef.current;
-      await vaultGroupService.update({
-        id: modals.settingsGroup.id,
-        displayName: patch.displayName,
-        order: patch.order,
-        vaults: patch.vaults,
-        vaultSort: patch.vaultSort,
-        vaultSortDirection: patch.vaultSortDirection,
-        hidden: patch.hidden,
-      });
+      await vaultGroupService.update({ id: groupId, ...settings });
       if (groupsMutateGenRef.current !== generation) return;
       const listed = await vaultGroupService.list();
       if (groupsMutateGenRef.current !== generation) return;
       applyGroupListResult(listed);
     },
-    [applyGroupListResult, modals.settingsGroup, vaultGroupService],
+    [applyGroupListResult, vaultGroupService],
   );
 
   const handleDeleteGroup = useCallback(async () => {
@@ -2372,32 +2351,41 @@ export function useVaultListScreen() {
     settings: {
       vault: modals.settingsVault,
       area: modals.settingsArea,
-      open: modals.settingsVaultId !== null && modals.settingsArea !== null,
       onClose: closeSettings,
-      onVaultSettingsSaved: handleVaultSettingsSaved,
+      onSaved: handleVaultSettingsSaved,
       onRenamed: followBackups,
       onPersistBusyChange: (vaultIds: readonly string[] | null) => {
         settingsPersistVaultIdsRef.current = new Set(vaultIds ?? []);
       },
       onNotice: showToast,
-      passwordJob,
-      passwordOutcome,
-      onChangePassword: passwordChange.changePassword,
-      onFinishPasswordChange: passwordChange.finish,
-      onStopPasswordChange: passwordChange.stop,
-      kdfJob,
-      kdfOutcome,
-      onChangeKdf: kdfChange.changeKdf,
-      onStopKdfChange: kdfChange.stop,
-      storageJob,
-      storageOutcome,
-      onChangeStorage: storageChange.changeStorage,
-      onStopStorageChange: storageChange.stop,
+      passwordChange: {
+        job: passwordJob,
+        outcome: passwordOutcome,
+        change: passwordChange.changePassword,
+        finish: passwordChange.finish,
+        stop: passwordChange.stop,
+      },
+      kdfChange: {
+        job: kdfJob,
+        outcome: kdfOutcome,
+        change: kdfChange.changeKdf,
+        stop: kdfChange.stop,
+      },
+      storageChange: {
+        job: storageJob,
+        outcome: storageOutcome,
+        change: storageChange.changeStorage,
+        stop: storageChange.stop,
+      },
       groups,
       takenNames,
       onCommitGroupAssignment: async (vaultId: string, assignment: CreateVaultGroupAssignment) => {
         if (assignment.kind === "create") {
-          await handleCreateGroup(assignment.displayName, [vaultId]);
+          await handleCreateGroup({
+            displayName: assignment.displayName,
+            vaults: [vaultId],
+            hidden: false,
+          });
           return;
         }
         await handleVaultGroupAssignmentChange(
@@ -2412,7 +2400,7 @@ export function useVaultListScreen() {
       onClose: () => modals.setSettingsGroupId(null),
       onSave: handleSaveGroup,
       onNotice: showToast,
-      onBusyTimeout: dropLateGroupList,
+      onTimeout: dropLateGroupList,
       vaults: visibleVaults,
       includeHidden: showHiddenVaults,
       groups,
@@ -2423,7 +2411,7 @@ export function useVaultListScreen() {
       onClose: () => modals.setDeleteGroupId(null),
       onDelete: handleDeleteGroup,
       onNotice: showToast,
-      onBusyTimeout: dropLateGroupList,
+      onTimeout: dropLateGroupList,
     },
     appSettings: {
       open: modals.appSettingsOpen,
@@ -2438,9 +2426,9 @@ export function useVaultListScreen() {
       vaults: visibleVaults,
       groups,
       includeHidden: showHiddenVaults,
-      onCreateGroup: handleCreateGroup,
+      onCreate: handleCreateGroup,
       onNotice: showToast,
-      onBusyTimeout: dropLateGroupList,
+      onTimeout: dropLateGroupList,
       onClose: () => {
         void modals.setGroupsOpen(false);
       },

@@ -1254,7 +1254,7 @@ describe("DeviceHeading", () => {
     const { rerender } = render(editor(2));
     fireEvent.click(screen.getByRole("button", { name: "folder_list.rename" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Late" } });
-    fireEvent.click(screen.getByRole("button", { name: "modal.vault_settings.save" }));
+    fireEvent.click(screen.getByRole("button", { name: "action.save" }));
     expect(renameDevice).toHaveBeenCalledTimes(1);
     rerender(editor(3));
     expect(screen.queryByRole("textbox")).toBeNull();

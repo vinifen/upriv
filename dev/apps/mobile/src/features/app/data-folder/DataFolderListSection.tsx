@@ -10,7 +10,7 @@ import {
   jobStepCopy,
   type Choice,
   type DataFolderChoice,
-  type DataFolderConfirmAction,
+  type DataFolderPrimaryAction,
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
@@ -53,7 +53,7 @@ interface DataFolderListSectionProps {
   onEdit?: () => void;
   applyBusy?: boolean;
   fromGate?: boolean;
-  primaryAction: DataFolderConfirmAction;
+  primaryAction: DataFolderPrimaryAction;
   canDelete: boolean;
   /**
    * Export data folder, with where its zip goes: each choice holding a data

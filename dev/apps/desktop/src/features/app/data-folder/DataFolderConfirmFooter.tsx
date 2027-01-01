@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { I18nKey, DataFolderConfirmAction, DataFolderConfirmNote } from "@upriv/shared";
+import type { DataFolderPrimaryAction, I18nKey } from "@upriv/shared";
 import { Button } from "@/components/ui";
 import { useOperationLimit } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
@@ -9,20 +9,20 @@ interface DataFolderConfirmFooterProps {
   /** A folder check is pending, the folder cannot be used, or the draft is unchanged. */
   blocked: boolean;
   confirmOpen: boolean;
-  /** Side-effect reminders shown only while confirming, with the folder each names. */
-  notes?: readonly DataFolderConfirmNote[];
-  /** Extra already-translated warning lines shown alongside `notes` while confirming. */
-  extraNotes?: readonly string[];
+  /** What the primary action does, said above it before the press. */
+  notes?: readonly string[];
+  /** What confirming does, said while the second press is asked for. */
+  confirmNotes?: readonly string[];
   /**
    * The Gate's Setup uses Continue; the Data folder window uses Apply.
    * @default "continue"
    */
-  primaryAction?: DataFolderConfirmAction;
+  primaryAction?: DataFolderPrimaryAction;
   /** Shown above the primary when not confirming (e.g. folder inspect in progress). */
   idleStatusKey?: I18nKey;
-  /** First click — open the confirm step. */
+  /** The press on the primary: it runs, or asks for a second press (`confirmOpen`). */
   onRequestPrimary: () => void;
-  /** Second click — run the side effects. */
+  /** The second press. */
   onConfirmPrimary: () => void;
   onCancelConfirm: () => void;
   /** `OPERATION_LIMIT_MS` passed while `busy` — parent must clear busy and surface retry/error. */
@@ -30,7 +30,8 @@ interface DataFolderConfirmFooterProps {
 }
 
 /**
- * Two-step primary footer: first click opens confirm + notes; second click commits.
+ * The primary action of a data folder window, with what it does above it and,
+ * while `confirmOpen`, the second press that runs it.
  * Primary stays first in the DOM so Cancel mounts below / left of the click target
  * (`flex-col` + `sm:flex-row-reverse`) and does not flash under the pointer.
  */
@@ -39,7 +40,7 @@ export function DataFolderConfirmFooter({
   blocked,
   confirmOpen,
   notes = [],
-  extraNotes = [],
+  confirmNotes = [],
   primaryAction = "continue",
   idleStatusKey,
   onRequestPrimary,
@@ -76,12 +77,7 @@ export function DataFolderConfirmFooter({
                   : "modal.data_folder_gate.continue_confirm",
               )}
             </p>
-            {notes.map((note) => (
-              <p key={note.key} className="text-on-error-container">
-                {t(note.key, note.params)}
-              </p>
-            ))}
-            {extraNotes.map((note) => (
+            {confirmNotes.map((note) => (
               <p key={note} className="text-on-error-container">
                 {note}
               </p>
@@ -95,6 +91,14 @@ export function DataFolderConfirmFooter({
           <p className="text-on-surface-variant" role="status">
             {t("modal.data_folder_setup.busy")}
           </p>
+        ) : notes.length > 0 ? (
+          <div className="space-y-1.5 text-on-surface-variant">
+            {notes.map((note) => (
+              <p key={note} className="break-words">
+                {note}
+              </p>
+            ))}
+          </div>
         ) : null}
       </div>
       <div className="flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start [&_button]:w-full sm:[&_button]:w-auto">

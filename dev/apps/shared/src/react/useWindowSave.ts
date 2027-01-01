@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { shouldBumpDataFolderEpoch } from "../domain";
 import type { I18nKey } from "../i18n/catalog";
+import type { I18nParams } from "../i18n/types";
 import { useOperationLimit } from "./useOperationLimit";
 
 export interface WindowSaveOptions {
@@ -9,7 +10,7 @@ export interface WindowSaveOptions {
   onClose: () => void;
   /** List toast. */
   onNotice: (message: string) => void;
-  t: (key: I18nKey) => string;
+  t: (key: I18nKey, params?: I18nParams) => string;
   errorKey: (error: unknown) => I18nKey;
   /** The data folder is gone: the Gate takes over. */
   onDataFolderLost: (error: unknown) => void;
@@ -90,5 +91,11 @@ export function useWindowSave(options: WindowSaveOptions) {
 
   const clearFailure = useCallback(() => setFailure(null), []);
 
-  return { busy, failure, clearFailure, run };
+  return {
+    busy,
+    /** The save has run long enough to show. */ slow: limit.visible,
+    failure,
+    clearFailure,
+    run,
+  };
 }

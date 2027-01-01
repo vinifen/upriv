@@ -64,7 +64,10 @@ const press = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 const lockSwitch = () =>
   screen.getByRole("switch", { name: "modal.app_settings.field.lifecycle_confirm_lock" });
 
-/** Open the window, turn a switch, and confirm Save; the save answers when the test says. */
+/** The choices of this run a save sent, apart from the reads. */
+const sentChoices = () => session.mock.calls.filter(([, , change]) => change !== undefined);
+
+/** Open the window, turn a switch, and press Save; the save answers when the test says. */
 async function save() {
   let resolve!: () => void;
   let reject!: (error: unknown) => void;
@@ -80,8 +83,7 @@ async function save() {
   press("modal.app_settings.section.general");
   const before = lockSwitch().getAttribute("aria-checked");
   fireEvent.click(lockSwitch());
-  press("modal.vault_settings.save");
-  press("modal.vault_settings.save_confirm_action");
+  press("action.save");
   await waitFor(() => expect(replaceSettings).toHaveBeenCalledOnce());
   return {
     ...props,
@@ -119,7 +121,7 @@ describe("AppSettingsModal", () => {
       press("modal.app_settings.section.unlocked_folders");
       const radio = screen.getByRole<HTMLInputElement>("radio", { name: /when_encrypted.on/ });
       const saveButton = screen.getByRole<HTMLButtonElement>("button", {
-        name: "modal.vault_settings.save",
+        name: "action.save",
       });
       const install = "modal.app_settings.action.install_fuse";
       const button = screen.getByRole("button", { name: install });
@@ -226,14 +228,20 @@ describe("AppSettingsModal", () => {
       expect(current.closest("button")?.getAttribute("aria-pressed")).toBe("true");
       expect(screen.getAllByText("folder_list.badge.unsaved")).toHaveLength(2);
       expect(session).not.toHaveBeenCalled();
-      press("modal.vault_settings.save");
-      press("modal.vault_settings.save_confirm_action");
-      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      press("action.save");
+      await screen.findByRole("button", { name: "action.saved" });
+      expect(onClose).not.toHaveBeenCalled();
       expect(replaceSettings).toHaveBeenCalledOnce();
-      expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
-        choice: "default",
-        path: null,
-      });
+      expect(sentChoices()).toEqual([
+        [
+          "backup_folder",
+          null,
+          {
+            choice: "default",
+            path: null,
+          },
+        ],
+      ]);
     } finally {
       delete settings.backup_folders.devices[id];
     }
@@ -261,19 +269,25 @@ describe("AppSettingsModal", () => {
       fireEvent.change(screen.getByLabelText("folder_list.field.name"), {
         target: { value: "Red drive" },
       });
-      press("modal.vault_settings.save");
-      press("modal.vault_settings.save_confirm_action");
-      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-      expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
-        choice: "default",
-        path: null,
-      });
+      press("action.save");
+      await screen.findByRole("button", { name: "action.saved" });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(sentChoices()).toEqual([
+        [
+          "backup_folder",
+          null,
+          {
+            choice: "default",
+            path: null,
+          },
+        ],
+      ]);
     } finally {
       delete settings.backup_folders.devices[id];
     }
   });
 
-  it("uses the backup path only after confirming Save and leaves settings on disk alone", async () => {
+  it("uses the backup path only after Save and leaves settings on disk alone", async () => {
     const id = "a".repeat(32);
     settings.backup_folders.devices[id] = {
       system: "linux",
@@ -302,26 +316,43 @@ describe("AppSettingsModal", () => {
       fireEvent.click(row);
       expect(session).not.toHaveBeenCalled();
       expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
-      press("modal.vault_settings.save");
-      expect(session).not.toHaveBeenCalled();
-      press("modal.vault_settings.save_confirm_action");
-      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-      expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
-        choice: 1,
-        path: "/media/usb",
-      });
+      press("action.save");
+      await screen.findByRole("button", { name: "action.saved" });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(sentChoices()).toEqual([
+        [
+          "backup_folder",
+          null,
+          {
+            choice: 1,
+            path: "/media/usb",
+          },
+        ],
+      ]);
       expect(replaceSettings).not.toHaveBeenCalled();
     } finally {
       delete settings.backup_folders.devices[id];
     }
   });
 
-  it("closes with a toast in the saved language", async () => {
-    const saved = catalogTranslator(await loadLocale("en"))("modal.app_settings.saved_closed");
+  it("stays open once one press saved, and its button says so until an edit", async () => {
     const { onClose, onNotice, resolve } = await save();
-    expect(onClose).not.toHaveBeenCalled();
+    const fields = lockSwitch().closest("[aria-busy]")!;
+    expect(fields.hasAttribute("inert")).toBe(true);
     await resolve();
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(fields.hasAttribute("inert")).toBe(false);
+    expect(screen.getByRole("button", { name: "action.saved" }).matches(":disabled")).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.click(lockSwitch());
+    expect(screen.getByRole("button", { name: "action.save" })).toBeDefined();
+  });
+
+  it("says in the saved language that it saved when it closed meanwhile", async () => {
+    const saved = catalogTranslator(await loadLocale("en"))("toast.app_settings_saved");
+    const { onNotice, hide, resolve } = await save();
+    hide();
+    await resolve();
     expect(onNotice).toHaveBeenCalledExactlyOnceWith(saved);
   });
 

@@ -12,6 +12,8 @@ import {
   type DataFolderSetupScreen as SetupScreenKind,
   type DataFolderSwitch,
   type LocaleId,
+  dataFolderNoteTexts,
+  stagedDeletesNote,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -184,11 +186,6 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
   const hasStagedDeletes = stagedDeletes.length > 0;
   const continueBlocked = dataFolderDeleting || (!hasStagedDeletes && list.blocksPrimary);
 
-  const requestContinue = () => {
-    if (busy || continueBlocked || confirmOpen) return;
-    setConfirmOpen(true);
-  };
-
   const commitContinue = () => {
     if (busy || submitLock.current || continueBlocked) return;
     stopSearch();
@@ -252,17 +249,9 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
           busy={busy}
           blocked={continueBlocked}
           confirmOpen={confirmOpen}
-          notes={hasStagedDeletes ? [] : list.gate.confirmNotes}
-          extraNotes={
-            hasStagedDeletes
-              ? [
-                  stagedDeletes.length === 1
-                    ? t("modal.data_folder.apply_confirm_delete_one")
-                    : t("modal.data_folder.apply_confirm_delete", { count: stagedDeletes.length }),
-                ]
-              : []
-          }
-          onRequestPrimary={requestContinue}
+          notes={hasStagedDeletes ? [] : dataFolderNoteTexts(list.gate, t)}
+          confirmNotes={[stagedDeletesNote(stagedDeletes.length, t)]}
+          onRequestPrimary={hasStagedDeletes ? () => setConfirmOpen(true) : commitContinue}
           onConfirmPrimary={commitContinue}
           onCancelConfirm={() => setConfirmOpen(false)}
           onBusyTimeout={() => {

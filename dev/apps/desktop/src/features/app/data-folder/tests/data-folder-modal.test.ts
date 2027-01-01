@@ -786,9 +786,7 @@ describe("DataFolderModal apply", () => {
     fireEvent.click(row);
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "action.close" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "modal.vault_settings.discard_confirm_action" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "modal.unsaved.discard" }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(apply).not.toHaveBeenCalled();
     expect(adoptDataFolder).not.toHaveBeenCalled();

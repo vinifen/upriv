@@ -19,6 +19,7 @@ import {
 } from "@upriv/shared";
 import { acquireScrollLock, releaseScrollLock } from "./scrollLock";
 import { cycleTabInside } from "./tabCycle";
+import { useWindowEscape } from "./windowStack";
 
 const modalChromeButtonClass =
   "inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 leading-none text-on-surface hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -144,8 +145,6 @@ export function Modal({
   const titleId = useId();
   const contextId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const scrimStart = useRef<{ x: number; y: number } | null>(null);
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -192,14 +191,7 @@ export function Modal({
     };
   }, [open, mounted, visible]);
 
-  useEffect(() => {
-    if (!open || !dismissible) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, dismissible]);
+  useWindowEscape(open, dismissible ? onClose : null);
 
   useEffect(() => {
     if (!mounted) return;

@@ -18,6 +18,9 @@ export { GeneratePasswordButton, type GeneratePasswordButtonProps } from "./Gene
 export { PasswordInput, type PasswordInputProps } from "./PasswordInput";
 export { FooterFailure } from "./FooterFailure";
 export { FooterNotice } from "./FooterNotice";
+export { SaveFooter } from "./SaveFooter";
+export { WindowFooter } from "./WindowFooter";
+export { SavingFields } from "./SavingFields";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";
 export { PathLine } from "./PathLine";
 export { Switch, SwitchRow, type SwitchProps, type SwitchRowProps } from "./Switch";

@@ -130,7 +130,8 @@ import {
   useDeleteQueue,
   useVaultExportJob,
   useVaultRebuildJob,
-  useWindowSave,
+  type GroupSettings,
+  type NewGroup,
   type KdfChangeOutcome,
   type KdfChangeTarget,
   type PasswordChangeOutcome,
@@ -1543,23 +1544,23 @@ export function useVaultListScreen() {
     groupChangeGenRef.current += 1;
   };
 
-  const groupWindow = {
-    onNotice: show,
-    onTimeout: dropLateGroupList,
-    onDataFolderLost: (error: unknown) => void reportDataFolderIntegrityFailure(error),
-    t,
-    errorKey: (error: unknown) => mobileErrorI18nKey(error),
-  };
-  const groupSave = useWindowSave({
-    ...groupWindow,
-    windowKey: settingsGroup?.id ?? null,
-    onClose: () => setSettingsGroup(null),
-  });
-  const groupDelete = useWindowSave({
-    ...groupWindow,
-    windowKey: deleteGroup?.id ?? null,
-    onClose: () => setDeleteGroup(null),
-  });
+  const handleSaveGroup = (groupId: string, groupSettings: GroupSettings) =>
+    runGroupChange(
+      async (generation) => {
+        await vaultGroupService.update({ id: groupId, ...groupSettings });
+        await applyListedIfCurrent(generation);
+      },
+      { notify: false },
+    );
+
+  const handleDeleteGroup = (groupId: string) =>
+    runGroupChange(
+      async (generation) => {
+        await vaultGroupService.delete(groupId);
+        await applyListedIfCurrent(generation);
+      },
+      { notify: false },
+    );
 
   const persistRootOrders = (nextGroups: VaultGroup[], previous: VaultGroup[]) => {
     const orders = nextGroups
@@ -1711,28 +1712,18 @@ export function useVaultListScreen() {
     });
   };
 
-  const handleCreateGroup = async (
-    displayName: string,
-    groupedVaultIds: string[] = [],
-    hidden = false,
-  ) => {
-    await runGroupChange(
+  const handleCreateGroup = (group: NewGroup) =>
+    runGroupChange(
       async (generation) => {
         const id = displayNameToGroupId(
-          displayName,
+          group.displayName,
           groupsRef.current.map((g) => g.id),
         );
-        await vaultGroupService.create({
-          id,
-          displayName,
-          vaults: [...groupedVaultIds],
-          hidden,
-        });
+        await vaultGroupService.create({ id, ...group });
         await applyListedIfCurrent(generation);
       },
       { notify: false },
     );
-  };
 
   const handleCommitGroupAssignment = async (
     vaultId: string,
@@ -2161,7 +2152,6 @@ export function useVaultListScreen() {
     sortMode,
     sortDirection,
     viewMode,
-    showHidden,
     searchActive,
     vaultListShowDrag,
     showHeaderMore,
@@ -2172,7 +2162,6 @@ export function useVaultListScreen() {
     lettersLost,
     existingOrders,
     vaultInfoVault,
-    settingsVault,
     backupsVault,
     backupWriteJob,
     backupCloseBackup,
@@ -2187,7 +2176,6 @@ export function useVaultListScreen() {
     backupMoveJob: backupMove.job,
     handleBackupMove,
     handleBackupMoveStop: backupMove.stop,
-    followBackups: backupsFollow.follow,
     stopBackupsFollow: backupsFollow.stop,
     dataFolderExportControls,
     displayRowsRef,
@@ -2202,18 +2190,71 @@ export function useVaultListScreen() {
     stopRowWork,
     rebuildFromUnlock,
     passwordJob,
-    passwordOutcome,
-    changePassword: passwordChange.changePassword,
-    finishPasswordChange: passwordChange.finish,
-    stopPasswordChange: passwordChange.stop,
     kdfJob,
-    kdfOutcome,
-    changeKdf: kdfChange.changeKdf,
-    stopKdfChange: kdfChange.stop,
     storageJob,
-    storageOutcome,
-    changeStorage: storageChange.changeStorage,
-    stopStorageChange: storageChange.stop,
+    vaultSettings: {
+      vault: settingsVault,
+      area: modals.settingsArea,
+      groups,
+      takenNames,
+      onSaved: handleVaultSettingsSaved,
+      onRenamed: backupsFollow.follow,
+      onPersistBusyChange: handlePersistBusyChange,
+      onCommitGroupAssignment: handleCommitGroupAssignment,
+      passwordChange: {
+        job: passwordJob,
+        outcome: passwordOutcome,
+        change: passwordChange.changePassword,
+        finish: passwordChange.finish,
+        stop: passwordChange.stop,
+      },
+      kdfChange: {
+        job: kdfJob,
+        outcome: kdfOutcome,
+        change: kdfChange.changeKdf,
+        stop: kdfChange.stop,
+      },
+      storageChange: {
+        job: storageJob,
+        outcome: storageOutcome,
+        change: storageChange.changeStorage,
+        stop: storageChange.stop,
+      },
+      onNotice: show,
+      onClose: () => {
+        setSettingsVault(null);
+        setSettingsArea(null);
+      },
+    },
+    groupsModal: {
+      open: modals.groupsOpen,
+      onClose: () => modals.setGroupsOpen(false),
+      onCreate: handleCreateGroup,
+      onNotice: show,
+      onTimeout: dropLateGroupList,
+      onDirtyChange: modals.setGroupsDirty,
+      vaults: visibleVaults,
+      groups,
+      includeHidden: showHidden,
+    },
+    groupSettings: {
+      groupId: settingsGroup?.id ?? null,
+      group: settingsGroup,
+      onClose: () => setSettingsGroup(null),
+      onSave: handleSaveGroup,
+      onNotice: show,
+      onTimeout: dropLateGroupList,
+      vaults: visibleVaults,
+      groups,
+      includeHidden: showHidden,
+    },
+    groupDelete: {
+      group: deleteGroup,
+      onClose: () => setDeleteGroup(null),
+      onDelete: handleDeleteGroup,
+      onNotice: show,
+      onTimeout: dropLateGroupList,
+    },
     canDeleteDataFolder,
     resetWorkspaceVault: vaults.find((vault) => vault.id === resetWorkspaceVaultId) ?? null,
     deleteVault,
@@ -2250,20 +2291,13 @@ export function useVaultListScreen() {
     blockColumns,
     listData,
     blockCellWidth,
-    dropLateGroupList,
-    groupSave,
-    groupDelete,
     applyListedIfCurrent,
     runGroupChange,
     persistRootOrders,
     persistDataFolderOrders,
     assignVaultToGroupByDrag,
     ungroupVaultFromGroup,
-    handleCreateGroup,
-    handleCommitGroupAssignment,
     vaultsRef,
-    handleVaultSettingsSaved,
-    handlePersistBusyChange,
     handleCreateVault,
     vaultGroupService,
   };

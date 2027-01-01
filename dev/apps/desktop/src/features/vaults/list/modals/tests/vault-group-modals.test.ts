@@ -46,30 +46,29 @@ afterEach(() => {
 });
 
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const nameInput = () => screen.getAllByRole("textbox")[0] as HTMLInputElement;
 const settle = () => act(async () => undefined);
 
 describe("VaultGroupsModal", () => {
-  function show(onCreateGroup: () => Promise<void>) {
+  function show(onCreate: () => Promise<void>) {
     const props = {
       open: true,
       vaults: [],
       groups: [],
-      onCreateGroup: vi.fn(onCreateGroup),
+      includeHidden: false,
+      onCreate: vi.fn(onCreate),
       onClose: vi.fn(),
       onNotice: vi.fn(),
     };
     render(createElement(VaultGroupsModal, props));
     fireEvent.change(nameInput(), { target: { value: "Work" } });
-    press("modal.vault_settings.save");
-    press("modal.vault_settings.save_confirm_action");
+    press("action.save");
     return props;
   }
-  const nameInput = () => screen.getAllByRole("textbox")[0] as HTMLInputElement;
-
   it("closes with a toast once the group is made", async () => {
-    const { onCreateGroup, onClose, onNotice } = show(async () => undefined);
+    const { onCreate, onClose, onNotice } = show(async () => undefined);
     await settle();
-    expect(onCreateGroup).toHaveBeenCalledWith("Work", [], false);
+    expect(onCreate).toHaveBeenCalledWith({ displayName: "Work", vaults: [], hidden: false });
     expect(onClose).toHaveBeenCalledOnce();
     expect(onNotice).toHaveBeenCalledWith("toast.group_created:Work");
   });
@@ -89,7 +88,7 @@ describe("VaultGroupsModal", () => {
     const { onClose } = show(() => new Promise(() => undefined));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
-    expect(screen.queryByText("modal.vault_settings.discard_confirm")).toBeNull();
+    expect(screen.queryByText("modal.unsaved.question")).toBeNull();
   });
 });
 
@@ -100,32 +99,45 @@ describe("VaultGroupSettingsModal", () => {
       group: WORK,
       vaults: [],
       groups: [WORK],
+      includeHidden: false,
       onSave: vi.fn(onSave),
       onClose: vi.fn(),
       onNotice: vi.fn(),
     };
     render(createElement(VaultGroupSettingsModal, props));
-    press("vault.group.settings.save");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "action.save" }).disabled).toBe(
+      true,
+    );
+    fireEvent.change(nameInput(), { target: { value: "Work 2" } });
     return props;
   }
 
-  it("closes with a toast once saved", async () => {
-    const { onClose, onNotice } = show(async () => undefined);
+  it("closes with a toast once one press saved it", async () => {
+    const { onSave, onClose, onNotice } = show(async () => undefined);
+    press("action.save");
     await settle();
+    const { id: _id, collapsed: _collapsed, ...settings } = WORK;
+    expect(onSave).toHaveBeenCalledWith("work", { ...settings, displayName: "Work 2" });
     expect(onClose).toHaveBeenCalledOnce();
-    expect(onNotice).toHaveBeenCalledWith("toast.group_saved:Work");
+    expect(onNotice).toHaveBeenCalledWith("toast.group_saved:Work 2");
   });
 
-  it("stays with the reason when it fails", async () => {
+  it("stays with the reason and what was typed when it fails", async () => {
     const { onClose } = show(() => Promise.reject(new Error("no")));
+    press("action.save");
     await settle();
-    expect(screen.getByRole("alert").textContent).toBe("error.unexpected");
+    expect(screen.getByRole("alert").textContent).toBe("error.settings_save_failed");
+    expect(nameInput().value).toBe("Work 2");
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("can be closed while it saves", () => {
+  it("asks before it drops unsaved edits, and not while they are being saved", () => {
     const { onClose } = show(() => new Promise(() => undefined));
-    press("action.cancel");
+    press("action.close");
+    expect(onClose).not.toHaveBeenCalled();
+    press("modal.unsaved.keep_editing");
+    press("action.save");
+    press("action.close");
     expect(onClose).toHaveBeenCalledOnce();
   });
 });

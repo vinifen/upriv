@@ -775,7 +775,7 @@ describe("useVaultListScreen: a change of a closed vault not locked normally", (
     mocks.vaultService.listVaults.mockResolvedValue(listOf([NOTES]));
     act(() => {
       const kdf = { memoryMib: 128, passes: 4 };
-      expect(hook.result.current.settings.onChangeKdf("notes", "secret", kdf)).toBe(true);
+      expect(hook.result.current.settings.kdfChange.change("notes", "secret", kdf)).toBe(true);
     });
     await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
   });
@@ -786,7 +786,9 @@ describe("useVaultListScreen: a change of a closed vault not locked normally", (
     mocks.securityService.changeStorage.mockResolvedValueOnce({ storage });
     mocks.vaultService.listVaults.mockResolvedValue(listOf([NOTES]));
     act(() => {
-      expect(hook.result.current.settings.onChangeStorage("notes", "secret", storage)).toBe(true);
+      expect(hook.result.current.settings.storageChange.change("notes", "secret", storage)).toBe(
+        true,
+      );
     });
     await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
   });

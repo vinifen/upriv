@@ -213,16 +213,16 @@ export function CreateVaultModal({
       ) : null}
       {discardConfirmOpen ? (
         <>
-          <Text style={typography.bodyMuted}>{t("modal.vault_settings.discard_confirm")}</Text>
+          <Text style={typography.bodyMuted}>{t("modal.unsaved.question")}</Text>
           <ModalFooterActions layout="confirm">
             <Button
               variant="danger"
-              label={t("modal.vault_settings.discard_confirm_action")}
+              label={t("modal.unsaved.discard")}
               onPress={handleDiscardAndClose}
             />
             <Button
               variant="ghost"
-              label={t("modal.vault_settings.discard_keep_editing")}
+              label={t("modal.unsaved.keep_editing")}
               onPress={dismissFooterConfirm}
             />
           </ModalFooterActions>

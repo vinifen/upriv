@@ -13,7 +13,7 @@ interface VaultGroupDeleteModalProps {
   onDelete: () => Promise<void>;
   /** List toast. */
   onNotice: (message: string) => void;
-  onBusyTimeout?: () => void;
+  onTimeout?: () => void;
 }
 
 /**
@@ -26,7 +26,7 @@ export function VaultGroupDeleteModal({
   onClose,
   onDelete,
   onNotice,
-  onBusyTimeout,
+  onTimeout,
 }: VaultGroupDeleteModalProps) {
   const { t } = useTranslation();
   const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
@@ -34,7 +34,7 @@ export function VaultGroupDeleteModal({
     windowKey: groupId,
     onClose,
     onNotice,
-    onTimeout: onBusyTimeout,
+    onTimeout,
     onDataFolderLost: (error) => void reportDataFolderIntegrityFailure(error),
     t,
     errorKey: desktopErrorI18nKey,

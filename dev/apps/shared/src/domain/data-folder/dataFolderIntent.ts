@@ -2,17 +2,23 @@
  * The primary action of Setup (Continue) and of the Data folder window
  * (Apply): what the first data folder of the list still needs before it may
  * run, read from that folder's status (`folder_status` of the data folder
- * list). Apply confirms warnings and deletions before one `data_folder_apply`.
+ * list), and what it does, as notes: Continue shows them above its button,
+ * Apply while it asks for its second press.
  */
 
 import type { I18nKey } from "../../i18n/catalog";
-import { dataFolderVolumeWarning, isAway, type DataFolderStatus } from "../folder-lists";
+import {
+  dataFolderVolumeWarning,
+  isAway,
+  type DataFolderStatus,
+  type ListTranslate,
+} from "../folder-lists";
 
 /** Continue (Setup) vs Apply (Data folder window). */
-export type DataFolderConfirmAction = "continue" | "apply";
+export type DataFolderPrimaryAction = "continue" | "apply";
 
-/** A note under the confirm step, with the folder it names. */
-export interface DataFolderConfirmNote {
+/** What the primary action does to the folder it names. */
+export interface DataFolderNote {
   key: I18nKey;
   params?: Record<string, string>;
 }
@@ -24,8 +30,8 @@ export interface DataFolderChoiceGate {
   attention: boolean;
   /** Why its folder cannot be used, when it cannot. It brings Check again. */
   problem?: I18nKey;
-  /** Notes listed under the confirm step while this choice applies. */
-  confirmNotes?: readonly DataFolderConfirmNote[];
+  /** What the primary action does here, beyond opening a data folder that is there. */
+  notes?: readonly DataFolderNote[];
 }
 
 export const DATA_FOLDER_CHOICE_GATE_IDLE: DataFolderChoiceGate = {
@@ -44,18 +50,32 @@ const CREATE_NOTES = {
     phoneDefault: "modal.data_folder.apply_confirm_note.phone_default",
   },
   continue: {
-    inFolder: "modal.data_folder_gate.continue_confirm_note.create",
-    newFolder: "modal.data_folder_gate.continue_confirm_note.create_folder",
-    phoneDefault: "modal.data_folder_gate.continue_confirm_note.phone_default",
+    inFolder: "modal.data_folder_gate.continue_note.create",
+    newFolder: "modal.data_folder_gate.continue_note.create_folder",
+    // Setup's text and the choice's card say it.
+    phoneDefault: null,
   },
-} as const satisfies Record<DataFolderConfirmAction, Record<string, I18nKey>>;
+} as const satisfies Record<DataFolderPrimaryAction, Record<string, I18nKey | null>>;
 
-function noted(key: I18nKey, folder: string | null): DataFolderChoiceGate {
+function noted(key: I18nKey | null, folder: string | null): DataFolderChoiceGate {
+  if (!key) return DATA_FOLDER_CHOICE_GATE_IDLE;
   return {
     blocksPrimary: false,
     attention: false,
-    confirmNotes: [{ key, params: { folder: folder ?? "" } }],
+    notes: [{ key, params: { folder: folder ?? "" } }],
   };
+}
+
+/** The notes of `gate`, as the footer shows them. */
+export function dataFolderNoteTexts({ notes = [] }: DataFolderChoiceGate, t: ListTranslate) {
+  return notes.map((note) => t(note.key, note.params));
+}
+
+/** What the primary action's second press deletes, while `count` data folders are marked. */
+export function stagedDeletesNote(count: number, t: ListTranslate): string {
+  return count === 1
+    ? t("modal.data_folder.apply_confirm_delete_one")
+    : t("modal.data_folder.apply_confirm_delete", { count });
 }
 
 /**
@@ -76,7 +96,7 @@ export function dataFolderGate(args: {
   folder: string | null;
   mayWait?: boolean;
   phoneDefault?: boolean;
-  primaryAction?: DataFolderConfirmAction;
+  primaryAction?: DataFolderPrimaryAction;
 }): DataFolderChoiceGate {
   const { switching, status, folder, primaryAction = "continue" } = args;
   if (!switching) return DATA_FOLDER_CHOICE_GATE_IDLE;

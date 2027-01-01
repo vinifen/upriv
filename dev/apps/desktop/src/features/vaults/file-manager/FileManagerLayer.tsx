@@ -7,7 +7,7 @@ import {
   fileManagerDismissIntent,
   type VaultListItem,
 } from "@upriv/shared";
-import { useFileManagerSelector, useFileManagerShell } from "@upriv/shared/react";
+import { useFileManagerShell } from "@upriv/shared/react";
 import { FileManagerDock } from "./shell/FileManagerDock";
 import { FileManagerModal } from "./shell/FileManagerModal";
 import { FileManagerWorkspace } from "./workspace/FileManagerWorkspace";
@@ -25,9 +25,6 @@ export const FileManagerLayer = memo(function FileManagerLayer({
   const { getEntry, getState, minimize, maximize, dismiss, dispatchWorkspace } = useFileManager();
   const { entries, maximizedVaultId, focusedVaultId } = useFileManagerShell();
   const maximizedEntry = entries.find((entry) => entry.vaultId === maximizedVaultId) ?? null;
-  const suspendMinimize = useFileManagerSelector((state) =>
-    Boolean(maximizedVaultId && state.entries.get(maximizedVaultId)?.workspace.unsavedPrompt),
-  );
 
   const requestDismiss = useCallback(
     (vaultId: string) => {
@@ -62,10 +59,8 @@ export const FileManagerLayer = memo(function FileManagerLayer({
           title={maximizedEntry ? t("modal.file_manager.title") : ""}
           contextTitle={maximizedEntry?.displayName}
           titleIcon="file-manager"
-          suspendMinimize={suspendMinimize}
           onMinimize={() => {
-            if (!maximizedEntry || suspendMinimize) return;
-            minimize(maximizedEntry.vaultId);
+            if (maximizedEntry) minimize(maximizedEntry.vaultId);
           }}
           onDismiss={() => {
             if (maximizedEntry) requestDismiss(maximizedEntry.vaultId);

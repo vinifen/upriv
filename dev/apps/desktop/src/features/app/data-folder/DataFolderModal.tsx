@@ -7,6 +7,8 @@ import {
   type DataFolderApplyRequest,
   type DataFolderNews,
   unchangedNameNotices,
+  dataFolderNoteTexts,
+  stagedDeletesNote,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -228,7 +230,7 @@ export function DataFolderModal({
   const requestApply = () => {
     if (busy || applyBlocked || confirmOpen) return;
     setDiscardConfirmOpen(false);
-    if (hasStagedDeletes || list.gate.confirmNotes?.length) setConfirmOpen(true);
+    if (hasStagedDeletes || list.gate.notes?.length) setConfirmOpen(true);
     else commitApply();
   };
 
@@ -326,25 +328,22 @@ export function DataFolderModal({
     (vaultActivityBlocksChange || exportControls?.canStart === false);
   const listLocked = vaultActivityBlocksChange || busy || exporting;
 
-  const deleteConfirmNotes = hasStagedDeletes
-    ? [
-        stagedDeletes.length === 1
-          ? t("modal.data_folder.apply_confirm_delete_one")
-          : t("modal.data_folder.apply_confirm_delete", { count: stagedDeletes.length }),
-      ]
-    : [];
+  const confirmNotes = [
+    ...(hasListChanges ? dataFolderNoteTexts(list.gate, t) : []),
+    ...(hasStagedDeletes ? [stagedDeletesNote(stagedDeletes.length, t)] : []),
+  ];
 
   const footer = discardConfirmOpen ? (
     <div className="flex flex-col gap-3">
       <div className="text-sm" aria-live="polite">
-        <p className="text-on-surface-variant">{t("modal.vault_settings.discard_confirm")}</p>
+        <p className="text-on-surface-variant">{t("modal.unsaved.question")}</p>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start [&_button]:w-full sm:[&_button]:w-auto">
         <Button variant="danger" size="md" onClick={handleDiscardAndClose}>
-          {t("modal.vault_settings.discard_confirm_action")}
+          {t("modal.unsaved.discard")}
         </Button>
         <Button variant="ghost" size="md" onClick={dismissFooterConfirm}>
-          {t("modal.vault_settings.discard_keep_editing")}
+          {t("modal.unsaved.keep_editing")}
         </Button>
       </div>
     </div>
@@ -354,8 +353,7 @@ export function DataFolderModal({
       blocked={applyBlocked}
       confirmOpen={confirmOpen}
       primaryAction="apply"
-      notes={hasListChanges ? list.gate.confirmNotes : []}
-      extraNotes={deleteConfirmNotes}
+      confirmNotes={confirmNotes}
       onRequestPrimary={requestApply}
       onConfirmPrimary={commitApply}
       onCancelConfirm={() => setConfirmOpen(false)}

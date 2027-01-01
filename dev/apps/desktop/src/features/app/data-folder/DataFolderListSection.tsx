@@ -10,7 +10,7 @@ import {
   type AppDistribution,
   type Choice,
   type DataFolderChoice,
-  type DataFolderConfirmAction,
+  type DataFolderPrimaryAction,
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
@@ -53,7 +53,7 @@ interface DataFolderListSectionProps {
   /** True when rendered inside the Gate (no active data folder). */
   fromGate?: boolean;
   /** Footer button action name ("apply" in Data folder, "continue" in Setup). */
-  primaryAction: DataFolderConfirmAction;
+  primaryAction: DataFolderPrimaryAction;
   /** False while vault/row/export/queue work blocks deleting the active data folder. */
   canDeleteInUse?: boolean;
   /**

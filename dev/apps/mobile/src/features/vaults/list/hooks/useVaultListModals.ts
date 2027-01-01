@@ -2,11 +2,9 @@ import { useRef, useState } from "react";
 import type {
   CreateVaultDraft,
   CreateVaultStepId,
-  GroupedVaultSortMode,
   VaultGroup,
   VaultLifecycleRequest,
   VaultListItem,
-  VaultListSortDirection,
   VaultSettingsAreaId,
 } from "@upriv/shared";
 
@@ -35,14 +33,6 @@ export function useVaultListModals() {
   const [settingsGroup, setSettingsGroup] = useState<VaultGroup | null>(null);
   const settingsGroupOpenRef = useRef(false);
   settingsGroupOpenRef.current = settingsGroup !== null;
-  const [groupDraftName, setGroupDraftName] = useState("");
-  const [groupDraftOrder, setGroupDraftOrder] = useState(0);
-  const [groupDraftGroupedVaults, setGroupDraftGroupedVaults] = useState<string[]>([]);
-  const [groupDraftGroupedVaultSort, setGroupDraftGroupedVaultSort] =
-    useState<GroupedVaultSortMode>("order");
-  const [groupDraftGroupedVaultSortDirection, setGroupDraftGroupedVaultSortDirection] =
-    useState<VaultListSortDirection>("asc");
-  const [groupDraftHidden, setGroupDraftHidden] = useState(false);
   /** The group the Delete group window is open for. */
   const [deleteGroup, setDeleteGroup] = useState<VaultGroup | null>(null);
 
@@ -90,18 +80,6 @@ export function useVaultListModals() {
     settingsGroup,
     setSettingsGroup,
     settingsGroupOpenRef,
-    groupDraftName,
-    setGroupDraftName,
-    groupDraftOrder,
-    setGroupDraftOrder,
-    groupDraftGroupedVaults,
-    setGroupDraftGroupedVaults,
-    groupDraftGroupedVaultSort,
-    setGroupDraftGroupedVaultSort,
-    groupDraftGroupedVaultSortDirection,
-    setGroupDraftGroupedVaultSortDirection,
-    groupDraftHidden,
-    setGroupDraftHidden,
     deleteGroup,
     setDeleteGroup,
   };

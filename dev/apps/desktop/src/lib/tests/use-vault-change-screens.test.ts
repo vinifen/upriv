@@ -14,7 +14,6 @@ const PLAIN: VaultStorage = { mode: "plain_text", plain_files: "chosen" };
 /** Options for a closed vault `notes` whose window shows `area`. */
 function options(over: Partial<UseVaultChangeScreensOptions> = {}): UseVaultChangeScreensOptions {
   return {
-    open: true,
     vaultId: "notes",
     area: "storage",
     vaultListStatus: "closed",
@@ -51,12 +50,10 @@ function storageOutcome(over: Partial<StorageChangeOutcome>): StorageChangeOutco
 const WRONG_PASSWORD = new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong");
 
 describe("useVaultChangeScreens", () => {
-  it("names no screen for General, and the one the window shows otherwise", () => {
-    const { result, rerender } = render(options({ area: "general" }));
-    expect(result.current.active).toBeNull();
-    rerender(options({ area: "kdf" }));
+  it("names the screen the window shows, and none once it closes", () => {
+    const { result, rerender } = render(options({ area: "kdf" }));
     expect(result.current.active?.area).toBe("kdf");
-    rerender(options({ area: "kdf", open: false }));
+    rerender(options({ area: null }));
     expect(result.current.active).toBeNull();
   });
 
@@ -163,11 +160,11 @@ describe("useVaultChangeScreens", () => {
     rerender(running);
     expect(result.current.storage.job).toEqual(job);
     expect(result.current.storage.labelKey).toBe("vault.change_storage.submitting");
-    rerender({ ...running, open: false });
+    rerender({ ...running, area: null });
     rerender(running);
     expect(result.current.storage.fields?.password).toBe("pw");
 
-    rerender({ ...opts, open: false });
+    rerender({ ...opts, area: null });
     rerender(opts);
     expect(result.current.storage.fields?.password).toBe("");
   });

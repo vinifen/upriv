@@ -170,7 +170,7 @@ export function CreateVaultModal({
       <div className="sm:min-w-0 sm:flex-1">
         <div className="text-sm" aria-live="polite">
           {discardConfirmOpen ? (
-            <p className="text-on-surface-variant">{t("modal.vault_settings.discard_confirm")}</p>
+            <p className="text-on-surface-variant">{t("modal.unsaved.question")}</p>
           ) : createError ? (
             <p className="text-on-error-container">{createError}</p>
           ) : footerWeaknessOpen && passwordWeakness ? (
@@ -189,10 +189,10 @@ export function CreateVaultModal({
         {discardConfirmOpen ? (
           <>
             <Button variant="ghost" size="md" onClick={dismissFooterConfirm}>
-              {t("modal.vault_settings.discard_keep_editing")}
+              {t("modal.unsaved.keep_editing")}
             </Button>
             <Button variant="danger" size="md" onClick={handleDiscardAndClose}>
-              {t("modal.vault_settings.discard_confirm_action")}
+              {t("modal.unsaved.discard")}
             </Button>
           </>
         ) : (

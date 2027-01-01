@@ -24,6 +24,12 @@ const CLOSED_VAULT_CHANGES = [
 
 export type VaultSettingsAreaId = (typeof VAULT_SETTINGS_AREAS)[number];
 
+export type VaultChangeArea = (typeof CLOSED_VAULT_CHANGES)[number];
+
+export function isVaultChangeArea(area: VaultSettingsAreaId | null): area is VaultChangeArea {
+  return (CLOSED_VAULT_CHANGES as readonly (VaultSettingsAreaId | null)[]).includes(area);
+}
+
 /**
  * What a vault row's Settings menu can open: the settings screens, Reset
  * workspace while the vault is open, and Delete vault while a delete can start.
@@ -84,10 +90,8 @@ export function vaultSettingsMenuEntries(
       : pipeline.storageChangeVaultIds?.includes(vault.id)
         ? "storage"
         : null;
-  const closedChange = (area: VaultSettingsAreaId) =>
-    (CLOSED_VAULT_CHANGES as readonly VaultSettingsAreaId[]).includes(area);
   const ids: VaultSettingsMenuEntryId[] = VAULT_SETTINGS_AREAS.filter(
-    (area) => changesAllowed || !closedChange(area) || area === inFlight,
+    (area) => changesAllowed || !isVaultChangeArea(area) || area === inFlight,
   );
   if (status === "open") ids.push("reset_workspace");
   else if (vaultEditAllowed("action.delete", vault, pipeline)) ids.push("delete");

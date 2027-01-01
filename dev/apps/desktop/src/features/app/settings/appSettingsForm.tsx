@@ -2,7 +2,6 @@ import { useId } from "react";
 import { Select, SwitchRow } from "@/components/ui";
 import { FolderList } from "@/components/folder-list";
 import {
-  DisplayNameFieldError,
   IntegerInput,
   PolicyRadioOption,
   settingsControlClass,
@@ -31,7 +30,6 @@ import {
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
   TIME_FORMATS,
-  VAULT_DISPLAY_NAME_MAX_LENGTH,
   fixedBackupFolders,
   appUnlockedFixedFolders,
   besideFolder,
@@ -39,18 +37,14 @@ import {
   dataFolderBackupsFolder,
   encryptedFolderUnchosen,
   generatedPasswordEntropyBits,
-  liveDisplayNameError,
   isPhoneSystem,
   logFileCountForKeepLast,
   themeSwatches,
   type AppSettings,
   type HereDevice,
   type UiTheme,
-  type VaultGroup,
-  type VaultListItem,
 } from "@upriv/shared";
 import type { ThemeChoice } from "@upriv/shared/react";
-import { GroupedVaultPicker } from "@/features/vaults/list/modals/GroupedVaultPicker";
 
 interface SectionPatchProps<S extends keyof AppSettings> {
   settings: AppSettings[S];
@@ -426,7 +420,7 @@ export function AppSettingsVaultListSection({ settings, onChange }: SectionPatch
   );
 }
 
-/** Dragging vaults into groups in the list — not the create-group form (`AppSettingsGroupsSection`). */
+/** The groups in the vault list: their gear, and dragging vaults into them. */
 export function AppSettingsGroupDragSection({ settings, onChange }: SectionPatchProps<"ui">) {
   const { t } = useTranslation();
   const allowDragIntoGroupId = useId();
@@ -454,80 +448,6 @@ export function AppSettingsGroupDragSection({ settings, onChange }: SectionPatch
         }
         label={t("modal.app_settings.field.vault_list_allow_drag_into_group")}
         hint={t("modal.app_settings.field.vault_list_allow_drag_into_group_help")}
-      />
-    </SettingsFormGrid>
-  );
-}
-
-interface AppSettingsGroupsSectionProps {
-  vaults: VaultListItem[];
-  groups: VaultGroup[];
-  includeHidden?: boolean;
-  newGroupName: string;
-  groupedVaultIds: string[];
-  hidden?: boolean;
-  onHiddenChange?: (hidden: boolean) => void;
-  onNewGroupNameChange: (name: string) => void;
-  onToggleGroupedVault: (vaultId: string) => void;
-}
-
-export function AppSettingsGroupsSection({
-  vaults,
-  groups,
-  includeHidden = false,
-  newGroupName,
-  groupedVaultIds,
-  hidden = false,
-  onHiddenChange,
-  onNewGroupNameChange,
-  onToggleGroupedVault,
-}: AppSettingsGroupsSectionProps) {
-  const { t } = useTranslation();
-  const nameId = useId();
-
-  return (
-    <SettingsFormGrid>
-      <p className="text-xs leading-relaxed text-on-surface-variant">
-        {t("modal.app_settings.section.groups_intro")}
-      </p>
-
-      <SettingsField label={t("modal.app_settings.field.new_group_name")} htmlFor={nameId}>
-        <input
-          id={nameId}
-          type="text"
-          value={newGroupName}
-          maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={liveDisplayNameError(newGroupName, { allowEmpty: true }) ? true : undefined}
-          onChange={(event) => onNewGroupNameChange(event.target.value)}
-          className={settingsControlClass}
-          placeholder={t("vault.group.create.name_label")}
-        />
-        <DisplayNameFieldError name={newGroupName} allowEmpty />
-      </SettingsField>
-
-      <div className="space-y-2">
-        <p className="font-mono text-xs uppercase tracking-wide text-on-surface-variant">
-          {t("vault.group.create.vaults")}
-        </p>
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t("vault.group.create.vaults_help")}
-        </p>
-        <GroupedVaultPicker
-          vaults={vaults}
-          groups={groups}
-          includeHidden={includeHidden}
-          selectedIds={groupedVaultIds}
-          onToggle={onToggleGroupedVault}
-        />
-      </div>
-
-      <SwitchRow
-        checked={hidden}
-        onChange={(next) => onHiddenChange?.(next)}
-        label={t("vault.group.settings.hidden")}
-        hint={t("vault.group.settings.hidden_help")}
       />
     </SettingsFormGrid>
   );
