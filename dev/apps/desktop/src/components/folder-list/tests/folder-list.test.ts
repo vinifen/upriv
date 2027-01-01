@@ -7,13 +7,14 @@ import {
   APP_UNLOCKED_LIST,
   type AppBackupChoice,
   type AppUnlockedChoice,
+  type Choice,
   type DeviceGroups,
   type FolderNameStatus,
   type FolderState,
   type HereDevice,
   type NameOf,
 } from "@upriv/shared";
-import { DeviceNamesProvider } from "@upriv/shared/react";
+import { DeviceNamesProvider, type FolderListSession } from "@upriv/shared/react";
 import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { FolderList, type FolderListProps } from "../FolderList";
 import { DeviceHeading } from "../DeviceName";
@@ -71,6 +72,23 @@ const WITH_OTHERS: DeviceGroups<AppBackupChoice> = {
 const CHECK_AGAIN = "folder_list.action.check_again";
 const NO_CHECK = { hint: null, check: null };
 const MISSING = (): FolderState => "missing";
+
+/** The choice of this run as a window gives it, with what the cards ask of it. */
+function sessionOf(
+  over: Partial<Pick<FolderListSession<AppBackupChoice>, "chosen" | "pending" | "triedFirst">> = {},
+) {
+  return {
+    chosen: null,
+    pending: null,
+    triedFirst: null,
+    failed: false,
+    choose: vi.fn<(choice: Choice<AppBackupChoice>) => void>(),
+    release: vi.fn(),
+    led: vi.fn(),
+    moved: vi.fn(),
+    ...over,
+  };
+}
 
 /** The list as a window holds it: every change is the next draft. */
 function Harness({
@@ -208,10 +226,10 @@ describe("FolderList", () => {
   });
 
   it("opens the same path menu on right-click without selecting the row", () => {
-    const onSession = vi.fn();
-    render(createElement(Harness, { initial: HERE_ONLY, onSession }));
+    const session = sessionOf();
+    render(createElement(Harness, { initial: HERE_ONLY, session }));
     expect(fireEvent.contextMenu(screen.getByText("/media/second"))).toBe(false);
-    expect(onSession).not.toHaveBeenCalled();
+    expect(session.choose).not.toHaveBeenCalled();
     const trigger = screen.getByRole("button", { name: "action.row_options Second" });
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
@@ -221,47 +239,84 @@ describe("FolderList", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("selects a saved path or fixed choice for the session without reordering it", () => {
-    const onSession = vi.fn();
-    render(createElement(Harness, { initial: HERE_ONLY, onSession }));
+  it("chooses any card for this run without reordering the list", () => {
+    const session = sessionOf();
+    render(createElement(Harness, { initial: HERE_ONLY, session }));
     fireEvent.click(screen.getByText("/media/second"));
     fireEvent.click(screen.getByText("Data folder"));
-    fireEvent.click(screen.getByText("First"));
-    openMenu("Second");
-    expect(onSession.mock.calls).toEqual([[2], ["default"], [1]]);
+    choose("First", "folder_list.action.select");
+    expect(session.choose.mock.calls).toEqual([[2], ["default"], [1]]);
     expect(order()).toEqual(["First", "Second", "Data folder"]);
   });
 
-  it("keeps a selected row on click and deselects to the first choice from its menu", () => {
-    const onSession = vi.fn();
+  it("keeps its cards open to a choice after folders are added, removed, and edited", () => {
+    const session = sessionOf();
+    render(createElement(Harness, { initial: HERE_ONLY, session }));
+    chooseMore("First", "folder_list.action.remove");
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+    fireEvent.change(within(cards()[0]).getByLabelText("folder_list.field.path"), {
+      target: { value: "/media/new" },
+    });
+    fireEvent.click(screen.getByText("/media/new"));
+    fireEvent.click(screen.getByText("/media/second"));
+    expect(session.choose.mock.calls).toEqual([[3], [2]]);
+  });
+
+  it("marks the card chosen for this run, which its menu gives up", () => {
+    const session = sessionOf({ chosen: "default", pending: "default" });
+    render(createElement(Harness, { initial: HERE_ONLY, used: 1, session }));
+    const chosen = within(card("Data folder"));
+    expect(chosen.getByText("folder_list.session_only")).toBeDefined();
+    expect(chosen.getByText("folder_list.badge.unsaved")).toBeDefined();
+    fireEvent.click(screen.getByText("Data folder"));
+    expect(session.choose).not.toHaveBeenCalled();
+    choose("Data folder", "folder_list.action.deselect");
+    expect(session.release).toHaveBeenCalledOnce();
+    // The first card takes the list back to its order.
+    fireEvent.click(screen.getByText("First"));
+    expect(session.choose).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("offers nothing on the card in use, nor on a first one the order already tries", () => {
+    const session = sessionOf({ triedFirst: 1 });
+    render(createElement(Harness, { initial: HERE_ONLY, used: 2, session }));
+    for (const name of ["First", "Second"]) {
+      fireEvent.click(screen.getByText(name));
+      const menu = openMenu(name);
+      pressMoreOptions(menu);
+      expect(entries(menu)).not.toContain("folder_list.action.select");
+      expect(entries(menu)).not.toContain("folder_list.action.deselect");
+    }
+    expect(session.choose).not.toHaveBeenCalled();
+  });
+
+  it("says why a card cannot be chosen", () => {
+    const session = sessionOf();
     render(
       createElement(Harness, {
         initial: HERE_ONLY,
-        used: 2,
-        pendingSession: "default",
-        onSession,
+        session,
+        chooseBlocked: (choice) => (choice === "default" ? "It does not answer" : null),
       }),
     );
     fireEvent.click(screen.getByText("Data folder"));
-    expect(onSession).not.toHaveBeenCalled();
-    choose("Data folder", "folder_list.action.deselect");
-    expect(onSession).toHaveBeenCalledExactlyOnceWith(1);
-  });
+    const menu = openMenu("Data folder");
+    pressMoreOptions(menu);
+    const entry = item(menu, "folder_list.action.select");
+    expect(entry.disabled).toBe(true);
+    expect(entry.textContent).toContain("It does not answer");
 
-  it("never offers Deselect on the first choice", () => {
-    const onSession = vi.fn();
-    render(createElement(Harness, { initial: HERE_ONLY, used: 1, onSession }));
+    choose("Second", "folder_list.action.edit");
+    fireEvent.change(within(card("Second")).getByLabelText("folder_list.field.path"), {
+      target: { value: "relative" },
+    });
+    expect(within(card("Second")).getByRole("alert").textContent).toBeTruthy();
+    fireEvent.click(screen.getByText("relative"));
+
+    chooseMore("First", "folder_list.action.remove");
+    expect(screen.getByText("folder_list.row.removed")).toBeDefined();
     fireEvent.click(screen.getByText("First"));
-    expect(onSession).not.toHaveBeenCalled();
-    expect(entries(openMenu("First"))).not.toContain("folder_list.action.deselect");
-  });
-
-  it("offers Select on the first choice when another choice is pending", () => {
-    const onSession = vi.fn();
-    render(createElement(Harness, { initial: HERE_ONLY, used: 1, pendingSession: 2, onSession }));
-    choose("First", "folder_list.action.select");
-    expect(onSession).toHaveBeenCalledExactlyOnceWith(1);
-    expect(order()).toEqual(["First", "Second", "Data folder"]);
+    expect(session.choose).not.toHaveBeenCalled();
   });
 
   it("puts a folder first with Use always, which the first one has no need of", () => {
@@ -277,11 +332,16 @@ describe("FolderList", () => {
 
   it("holds Use always on a choice that cannot go first", () => {
     render(
-      createElement(Harness, { initial: HERE_ONLY, choiceDisabled: (choice) => choice === 2 }),
+      createElement(Harness, {
+        initial: HERE_ONLY,
+        choiceBlocked: (choice) => (choice === 2 ? "Marked for deletion" : null),
+      }),
     );
     const menu = openMenu("Second");
     pressMoreOptions(menu);
-    expect(item(menu, "folder_list.action.use_always").disabled).toBe(true);
+    const entry = item(menu, "folder_list.action.use_always");
+    expect(entry.disabled).toBe(true);
+    expect(entry.textContent).toContain("Marked for deletion");
     expect(alwaysButton("Data folder").disabled).toBe(false);
   });
 

@@ -19,12 +19,18 @@ import {
   useOperationLimit,
   useDataFolderIntegrityClose,
 } from "@upriv/shared/react";
-import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
+import {
+  useDeviceService,
+  useFolderListService,
+  useTooNew,
+  useDataFolderService,
+} from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import {
   APP_BACKUP_LIST,
   APP_SETTINGS_SECTIONS,
   APP_UNLOCKED_LIST,
+  appFolderLists,
   appListChanges,
   fixedBackupFolders,
   appSettingsEqual,
@@ -127,15 +133,26 @@ export function AppSettingsModal({
   const pendingSaveRef = useRef(pendingSave);
   pendingSaveRef.current = pendingSave;
 
-  const sessionDraft = useFolderSessionDraft(open ? "app" : null, () => {
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
+  const formSettings = draft ?? settings;
+  const listBase = baseline ?? settings;
+  const hereId = here?.id ?? null;
+  const sessionDraft = useFolderSessionDraft({
+    service: useFolderListService(),
+    open,
+    vault: null,
+    hereId,
+    saved: appFolderLists(listBase),
+    draft: appFolderLists(formSettings),
+    onEdit: () => {
+      setSaveConfirmOpen(false);
+      setDiscardConfirmOpen(false);
+    },
   });
   const settingsDirty = useMemo(
     () =>
-      Boolean(draft && !appSettingsEqual(draft, baseline ?? settings)) ||
+      Boolean(draft && !appSettingsEqual(draft, listBase)) ||
       draftShowHiddenVaultsSession !== showHiddenVaultsSession,
-    [baseline, draft, draftShowHiddenVaultsSession, settings, showHiddenVaultsSession],
+    [draft, draftShowHiddenVaultsSession, listBase, showHiddenVaultsSession],
   );
   const isDirty = settingsDirty || sessionDraft.dirty;
 
@@ -307,9 +324,6 @@ export function AppSettingsModal({
     handleClose();
   };
 
-  const formSettings = draft ?? settings;
-  const listBase = baseline ?? settings;
-  const hereId = here?.id ?? null;
   // Save waits only when this draft leaves encrypted vaults with no folder here, so
   // a switch another device turned on never holds an unrelated save.
   const unlockedUnchosen =
@@ -506,7 +520,9 @@ export function AppSettingsModal({
       </div>
     </Modal>
   );
-  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
+  return (
+    <FolderSessionDraft.Provider value={sessionDraft.drafts}>{modal}</FolderSessionDraft.Provider>
+  );
 }
 
 interface SectionContext {

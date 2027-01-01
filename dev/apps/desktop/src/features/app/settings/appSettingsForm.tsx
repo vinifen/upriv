@@ -696,11 +696,7 @@ export function AppSettingsBackupsSection({
         rowState={list.rowState}
         nameOf={list.nameOf}
         onCheckAgain={list.checkAgain}
-        sessionOnly={list.sessionOnly}
-        pendingSession={list.pendingSession}
-        sessionFailed={list.sessionFailed}
-        onReorder={list.preserveSession}
-        onSession={list.selectSession}
+        session={list.session}
         used={list.used}
         leads={list.leads}
         pickFolder={pickFolder}
@@ -812,11 +808,7 @@ export function AppSettingsUnlockedFoldersSection({
           rowState={list.rowState}
           nameOf={list.nameOf}
           onCheckAgain={list.checkAgain}
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          session={list.session}
           used={list.used}
           leads={list.leads}
           usedBadge="next_unlock"

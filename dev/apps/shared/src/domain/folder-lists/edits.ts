@@ -1,6 +1,6 @@
 import type { DeviceSystem } from "../device";
 import { offeredName, typedName, type NameOf } from "./names";
-import { settledOrder, settleGroup } from "./order";
+import { sameOrder, settledOrder, settleGroup } from "./order";
 import type { FolderNameStatus } from "./status";
 import {
   ROW_NAME_MAX_CHARS,
@@ -98,14 +98,6 @@ export function holdsSomething<F extends string>(
   policy: FolderListPolicy<F>,
 ): boolean {
   return group.rows.length > 0 || !sameOrder(group.order, settledOrder([], [], policy));
-}
-
-/** The same choices in the same places. */
-export function sameOrder<F extends string>(
-  a: readonly Choice<F>[],
-  b: readonly Choice<F>[],
-): boolean {
-  return a.length === b.length && a.every((choice, index) => choice === b[index]);
 }
 
 function withGroup<F extends string>(

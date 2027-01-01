@@ -10,11 +10,7 @@ export type { DataFolderExportService } from "./data-folder-export/DataFolderExp
 export type { DeviceService } from "./device/DeviceService";
 export { createFileNoticeFeed, type FileNoticeFeed } from "./file-notices/FileNoticeFeed";
 export { createTooNewStore, type TooNewStore } from "./too-new/TooNewStore";
-export type {
-  FolderListService,
-  FolderStatusList,
-  SessionPick,
-} from "./folder-lists/FolderListService";
+export type { FolderListService, FolderStatusList } from "./folder-lists/FolderListService";
 export type { JobService, JobStopBy } from "./jobs/JobService";
 export type {
   FileDeleteEnd,

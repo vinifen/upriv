@@ -63,8 +63,6 @@ interface DataFolderListSectionProps {
   onExportPanelChange?: (open: boolean) => void;
   exportControls?: DataFolderExportControls;
   exportDestination?: DataFolderExportDestination;
-  /** Stage the choice until Apply or Continue. */
-  onSelectSession?: (choice: Choice<DataFolderChoice>) => void;
   /** Staged data folder deletes awaiting Apply / Continue in the window footer. */
   stagedDeletes: readonly StagedDataFolderDelete[];
   onStageDelete: (staged: StagedDataFolderDelete) => void;
@@ -111,7 +109,6 @@ export function DataFolderListSection({
   onExportPanelChange,
   exportControls,
   exportDestination,
-  onSelectSession,
   stagedDeletes,
   onStageDelete,
   onUnstageDelete,
@@ -282,12 +279,14 @@ export function DataFolderListSection({
       ? t("folder_list.row.staged_delete")
       : null;
 
-  const choiceDisabled = (choice: Choice<DataFolderChoice>): boolean => {
-    if (isDeletingChoice(choice) || queuedFor(choice) !== null) return true;
+  const choiceBlocked = (choice: Choice<DataFolderChoice>): string | null => {
+    if (isDeletingChoice(choice) || queuedFor(choice) !== null) {
+      return t("modal.data_folder.waits_delete");
+    }
     const staged = stagedFor(choice);
-    if (staged && !staged.target.inUse) return true;
-    if (anyInUseStaged && inUse !== choice) return true;
-    return false;
+    if (staged && !staged.target.inUse) return t("folder_list.row.staged_delete");
+    if (anyInUseStaged && inUse !== choice) return t("modal.data_folder.in_use_staged");
+    return null;
   };
 
   const choiceBadge = (choice: Choice<DataFolderChoice>) =>
@@ -313,6 +312,17 @@ export function DataFolderListSection({
     setOpenPanel(panelOpen("export", choice) ? null : { kind: "export", choice });
   };
 
+  const session = {
+    ...list.session,
+    choose: (choice: Choice<DataFolderChoice>) => {
+      onEdit?.();
+      list.session.choose(choice);
+    },
+    release: () => {
+      onEdit?.();
+      list.session.release();
+    },
+  };
   const deleteQueueBusy = deleteRunning !== null || deleteWaiting.length > 0;
   const exportAction = (choice: Choice<DataFolderChoice>): DropdownMenuItem[] =>
     exportControls
@@ -332,19 +342,15 @@ export function DataFolderListSection({
         ]
       : [];
 
-  const canSelectSession = (choice: Choice<DataFolderChoice>) => {
-    const status = statusOf(choice);
-    return (
-      !listTooNew &&
-      view.explicit === null &&
-      savedChoice(choice) &&
-      !applyBusy &&
-      !deleteQueueBusy &&
-      !isDeletingChoice(choice) &&
-      !stagedFor(choice) &&
-      status?.state === "ok" &&
-      status.content === "valid"
-    );
+  /** Why Upriv cannot open a choice this time; `null` when it can, or can make a data folder there. */
+  const chooseBlocked = (choice: Choice<DataFolderChoice>): string | null => {
+    if (view.explicit !== null) {
+      return t("modal.data_folder_setup.env_override", { path: view.explicit });
+    }
+    if (deleteQueueBusy) return t("modal.data_folder.waits_delete");
+    if (stagedFor(choice)) return t("folder_list.row.staged_delete");
+    const { tone, text } = dataFolderStatusLine(statusOf(choice), t);
+    return tone === "ok" ? null : text;
   };
 
   const choiceActions = (choice: Choice<DataFolderChoice>): DropdownMenuItem[] => {
@@ -595,23 +601,14 @@ export function DataFolderListSection({
         firstAttention={gate.attention || opensStaged}
         firstCheckAgain={firstCheckAgain}
         firstFooter={firstFooter}
-        canSelectSession={canSelectSession}
-        onSession={
-          onSelectSession
-            ? (choice) => {
-                onEdit?.();
-                onSelectSession(choice);
-              }
-            : undefined
-        }
-        sessionOnly={list.sessionOnly}
-        pendingSession={list.pending}
+        session={session}
+        chooseBlocked={chooseBlocked}
         used={inUse}
         leads={list.leads}
         rowInUse={rowInUse}
         rowEditBlocked={rowEditBlocked}
         confirmRemove={confirmRemove}
-        choiceDisabled={choiceDisabled}
+        choiceBlocked={choiceBlocked}
         choiceBadge={choiceBadge}
         choiceFooter={choiceFooter}
         choiceActions={choiceActions}
@@ -620,8 +617,8 @@ export function DataFolderListSection({
         onRowPanelOpen={() => setOpenPanel(null)}
         pickStart={pickStart}
         pickFolder={pickFolder}
-        onChange={(groups, edit) => {
-          list.setDraft(groups, edit);
+        onChange={(groups) => {
+          list.setDraft(groups);
           onEdit?.();
         }}
       />

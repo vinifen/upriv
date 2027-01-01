@@ -654,10 +654,8 @@ export function createMobileMockServices(): AppServices {
     folderLists: {
       async session(list, vault, set) {
         const key = JSON.stringify([list, vault]);
-        if (set) {
-          if (set.choice === set.order[0]) sessionPicks.delete(key);
-          else sessionPicks.set(key, set);
-        }
+        if (set) sessionPicks.set(key, set);
+        else if (set === null) sessionPicks.delete(key);
         return sessionPicks.get(key) ?? null;
       },
       async status() {

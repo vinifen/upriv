@@ -336,9 +336,6 @@ export function DataFolderSetupScreen({
           list={list}
           here={here}
           showInUse={false}
-          onSelectSession={
-            hasStagedDeletes || confirmOpen || dataFolderDeleting ? undefined : list.selectSession
-          }
           disabled={busy}
           tooNewLine={t("modal.data_folder_setup.list_too_new")}
           onEdit={onEdit}

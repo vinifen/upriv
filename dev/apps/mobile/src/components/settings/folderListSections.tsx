@@ -179,11 +179,7 @@ export function AppUnlockedFoldersSection({
           rowState={list.rowState}
           nameOf={list.nameOf}
           onCheckAgain={list.checkAgain}
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          session={list.session}
           used={list.used}
           leads={list.leads}
           usedBadge="next_unlock"
@@ -239,11 +235,7 @@ export function AppBackupsSection({
         rowState={list.rowState}
         nameOf={list.nameOf}
         onCheckAgain={list.checkAgain}
-        sessionOnly={list.sessionOnly}
-        pendingSession={list.pendingSession}
-        sessionFailed={list.sessionFailed}
-        onReorder={list.preserveSession}
-        onSession={list.selectSession}
+        session={list.session}
         used={list.used}
         leads={list.leads}
         pickFolder={pickFolder}
@@ -364,11 +356,7 @@ export function VaultUnlockedFolderSection({
           nameOf={list.nameOf}
           onCheckAgain={list.checkAgain}
           // A phone mounts no encrypted vault's folder, so only a plain-text vault uses one.
-          sessionOnly={list.sessionOnly}
-          pendingSession={list.pendingSession}
-          sessionFailed={list.sessionFailed}
-          onReorder={list.preserveSession}
-          onSession={list.selectSession}
+          session={list.session}
           used={plaintext ? list.used : null}
           leads={plaintext ? list.leads : null}
           usedBadge="next_unlock"
@@ -452,11 +440,7 @@ export function VaultBackupFolderField({
         rowState={list.rowState}
         nameOf={list.nameOf}
         onCheckAgain={list.checkAgain}
-        sessionOnly={list.sessionOnly}
-        pendingSession={list.pendingSession}
-        sessionFailed={list.sessionFailed}
-        onReorder={list.preserveSession}
-        onSession={list.selectSession}
+        session={list.session}
         used={list.used}
         leads={list.leads}
         markUnsaved={vaultId !== null}

@@ -289,9 +289,9 @@ export function DataFolderModal({
               first: choiceNameLabel(firstAway.choice, t),
               reason: t(`folder_list.status.${firstAway.reason}`),
             })
-          : switched && list.pending !== null
+          : switched && list.session.pending !== null
             ? t("folder_list.switch.data_folder_opened", {
-                folder: choiceLabel(list.pending, list.shownHere, t),
+                folder: choiceLabel(list.session.pending, list.shownHere, t),
               })
             : t("toast.data_folder_applied");
         const names = unchangedNameNotices(unchangedNames, t);
@@ -411,7 +411,6 @@ export function DataFolderModal({
           onExportPanelChange={setExportOpen}
           exportControls={exportControls}
           exportDestination={exportDestination}
-          onSelectSession={list.selectSession}
           stagedDeletes={stagedDeletes}
           onStageDelete={stageDelete}
           onUnstageDelete={unstageDelete}

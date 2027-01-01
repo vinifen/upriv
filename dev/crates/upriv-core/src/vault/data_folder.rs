@@ -1702,6 +1702,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_row_added_by_an_apply_opens_for_this_run_below_the_first() {
+        let home = Home::new();
+        let default = apply_data_folder(&request(ListChanges::default())).unwrap();
+        let usb = tempfile::tempdir().unwrap();
+        initialize_data_folder(usb.path()).unwrap();
+        let mut added = request(changes(vec![row(1, usb.path())], DEFAULT));
+        added.open = Some(Choice::Row(1));
+        let applied = apply_data_folder(&added).unwrap();
+        assert!(applied.switched);
+        assert_eq!(applied.root.root(), usb.path().canonicalize().unwrap());
+        assert_eq!(root_now(), applied.root.root());
+        assert!(data_folder_view().unwrap().session_only);
+        let list = load_data_folder_list(home.path()).unwrap();
+        let first = list.devices.order_here(this_device())[0];
+        assert_eq!(first, DEFAULT);
+        // The next launch starts from the top of the list again.
+        let first = ChoiceName::Fixed { choice: "default" };
+        assert_eq!(launch().0, Some(first));
+        assert_eq!(root_now(), default.root.root());
+    }
+
     fn named(rows: Vec<Row>, first: Choice<DataFolderChoice>, renamed: u32) -> DataFolderApply {
         let mut changes = changes(rows, first);
         let group = changes.groups.values_mut().next().unwrap();

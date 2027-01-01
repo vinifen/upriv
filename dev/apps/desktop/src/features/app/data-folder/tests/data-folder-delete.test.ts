@@ -571,9 +571,9 @@ describe("DataFolderModal staged delete + Apply queue", () => {
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(3),
     );
 
-    // Mark NAS for list removal -> stays visible with Will be removed badge.
+    // Mark NAS for list removal -> stays visible and says it will be removed.
     chooseMore("NAS", "folder_list.action.remove");
-    expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
+    expect(screen.getByText("folder_list.row.removed")).toBeDefined();
 
     // Mark USB for disk deletion.
     chooseMore("USB", "modal.data_folder_delete.action");

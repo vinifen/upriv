@@ -78,10 +78,41 @@ export interface ListLocks {
   unlockedHere: boolean;
 }
 
+interface AppLists {
+  unlocked_folders: AppUnlockedFolders;
+  backup_folders: AppBackupFolders;
+}
+
+interface VaultLists {
+  unlocked_folder: VaultUnlockedFolder;
+  backup: { devices: DeviceGroups<VaultBackupChoice> };
+}
+
+/** The device groups of the two lists a settings window holds. */
+export interface SettingsLists {
+  unlocked_folder: DeviceGroups<string>;
+  backup_folder: DeviceGroups<string>;
+}
+
+export function appFolderLists(settings: AppLists): SettingsLists {
+  return {
+    unlocked_folder: settings.unlocked_folders.devices,
+    backup_folder: settings.backup_folders.devices,
+  };
+}
+
+/** `null` while the vault's settings load. */
+export function vaultFolderLists(settings: VaultLists | null): SettingsLists {
+  return {
+    unlocked_folder: settings?.unlocked_folder.devices ?? {},
+    backup_folder: settings?.backup.devices ?? {},
+  };
+}
+
 /** The app's lists as a save sends them: what changed from `saved` to `draft`. */
 export function appListChanges(
-  saved: { unlocked_folders: AppUnlockedFolders; backup_folders: AppBackupFolders },
-  draft: { unlocked_folders: AppUnlockedFolders; backup_folders: AppBackupFolders },
+  saved: AppLists,
+  draft: AppLists,
   hereId: DeviceId | null,
   locks: ListLocks,
 ): AppListChanges {
@@ -102,14 +133,8 @@ export function appListChanges(
 
 /** A vault's lists as a save sends them: what changed from `saved` to `draft`. */
 export function vaultListChanges(
-  saved: {
-    unlocked_folder: VaultUnlockedFolder;
-    backup: { devices: DeviceGroups<VaultBackupChoice> };
-  },
-  draft: {
-    unlocked_folder: VaultUnlockedFolder;
-    backup: { devices: DeviceGroups<VaultBackupChoice> };
-  },
+  saved: VaultLists,
+  draft: VaultLists,
   hereId: DeviceId | null,
   locks: ListLocks,
 ): VaultListChanges {

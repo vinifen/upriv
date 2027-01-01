@@ -23,6 +23,7 @@ const service = {
     foundAt: null,
     name: NO_FOLDER_NAME,
   }),
+  session: async () => null,
 } as unknown as FolderListService;
 
 /** This device's list: a row for each path, in order, then the default folder. */

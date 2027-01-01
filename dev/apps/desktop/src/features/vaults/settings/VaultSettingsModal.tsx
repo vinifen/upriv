@@ -33,6 +33,7 @@ import {
   useBackupService,
   useDataFolderService,
   useDeviceService,
+  useFolderListService,
   useVaultService,
 } from "@/platform/services";
 import {
@@ -85,6 +86,7 @@ import {
   listsSavedNotice,
   storageModeIsPlaintext,
   requireVaultEditLockedI18nKey,
+  vaultFolderLists,
   vaultListChanges,
   vaultPublicText,
   NO_VAULT_GROUPS,
@@ -286,9 +288,17 @@ export function VaultSettingsModal({
   const pendingGroupName = normalizeStoredName(newGroupName);
   const groupDirty = pendingGroupName.length > 0 || selectedGroupId !== baselineGroupId;
 
-  const sessionDraft = useFolderSessionDraft(activeArea === "general" ? vaultId : null, () => {
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
+  const sessionDraft = useFolderSessionDraft({
+    service: useFolderListService(),
+    open: activeArea === "general" && vaultId !== null,
+    vault: vaultId,
+    hereId: here?.id ?? null,
+    saved: vaultFolderLists(baseline),
+    draft: vaultFolderLists(draft ?? baseline),
+    onEdit: () => {
+      setSaveConfirmOpen(false);
+      setDiscardConfirmOpen(false);
+    },
   });
   const settingsDirty = useMemo(
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
@@ -1147,7 +1157,9 @@ export function VaultSettingsModal({
       </div>
     </Modal>
   );
-  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
+  return (
+    <FolderSessionDraft.Provider value={sessionDraft.drafts}>{modal}</FolderSessionDraft.Provider>
+  );
 }
 
 function renderGeneralSection(

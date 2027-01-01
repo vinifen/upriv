@@ -44,7 +44,7 @@ export {
   sameFolderPath,
 } from "./paths";
 export { parseDeviceGroups } from "./normalize";
-export { firstHere, orderHere, settleGroup, settledOrder, usedChoice } from "./order";
+export { firstHere, orderHere, sameOrder, settleGroup, settledOrder, usedChoice } from "./order";
 export type { UsedChoice } from "./order";
 export {
   addOptional,
@@ -77,6 +77,15 @@ export {
   rowUnsaved,
   sentGroups,
 } from "./changes";
+export {
+  heldChoice,
+  listHere,
+  pathHere,
+  sessionChange,
+  sessionChoice,
+  sessionOrder,
+} from "./session";
+export type { ListHere, SessionEdit, SessionPick } from "./session";
 export { namedGroups, namedRow } from "./names";
 export type { NameOf } from "./names";
 export { encryptedFolderOn, encryptedFolderUnchosen } from "./unlocked";
@@ -119,6 +128,7 @@ export {
   NO_APP_LIST_CHANGES,
   NO_LISTS_SAVED,
   NO_VAULT_LIST_CHANGES,
+  appFolderLists,
   appListChanges,
   isEmptyAppListChanges,
   isEmptyVaultListChanges,
@@ -126,12 +136,14 @@ export {
   parseListsSaved,
   parseUnchangedNames,
   unchangedNameNotices,
+  vaultFolderLists,
   vaultListChanges,
 } from "./saves";
 export type {
   AppListChanges,
   ListLocks,
   ListsSaved,
+  SettingsLists,
   UnchangedName,
   VaultListChanges,
 } from "./saves";

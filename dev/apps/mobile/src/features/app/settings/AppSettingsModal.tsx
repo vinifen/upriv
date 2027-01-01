@@ -21,6 +21,7 @@ import {
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
+  appFolderLists,
   appListChanges,
   appSettingsEqual,
   catalogTranslator,
@@ -61,7 +62,12 @@ import {
   useOperationLimit,
   useDataFolderIntegrityClose,
 } from "@upriv/shared/react";
-import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
+import {
+  useDeviceService,
+  useFolderListService,
+  useTooNew,
+  useDataFolderService,
+} from "@/platform/services";
 
 interface AppSettingsModalProps {
   open: boolean;
@@ -133,15 +139,26 @@ export function AppSettingsModal({
   const pendingSaveRef = useRef(pendingSave);
   pendingSaveRef.current = pendingSave;
 
-  const sessionDraft = useFolderSessionDraft(open ? "app" : null, () => {
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
+  const formSettings = draft ?? settings;
+  const listBase = baseline ?? settings;
+  const hereId = here?.id ?? null;
+  const sessionDraft = useFolderSessionDraft({
+    service: useFolderListService(),
+    open,
+    vault: null,
+    hereId,
+    saved: appFolderLists(listBase),
+    draft: appFolderLists(formSettings),
+    onEdit: () => {
+      setSaveConfirmOpen(false);
+      setDiscardConfirmOpen(false);
+    },
   });
   const settingsDirty = useMemo(
     () =>
-      Boolean(draft && !appSettingsEqual(draft, baseline ?? settings)) ||
+      Boolean(draft && !appSettingsEqual(draft, listBase)) ||
       draftShowHiddenVaultsSession !== showHiddenVaultsSession,
-    [baseline, draft, draftShowHiddenVaultsSession, settings, showHiddenVaultsSession],
+    [draft, draftShowHiddenVaultsSession, listBase, showHiddenVaultsSession],
   );
   const isDirty = settingsDirty || sessionDraft.dirty;
 
@@ -302,9 +319,6 @@ export function AppSettingsModal({
     handleClose();
   };
 
-  const formSettings = draft ?? settings;
-  const listBase = baseline ?? settings;
-  const hereId = here?.id ?? null;
   const listsBlocked =
     listDraftBlocks(
       listBase.unlocked_folders.devices,
@@ -535,7 +549,9 @@ export function AppSettingsModal({
       </View>
     </Modal>
   );
-  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
+  return (
+    <FolderSessionDraft.Provider value={sessionDraft.drafts}>{modal}</FolderSessionDraft.Provider>
+  );
 }
 
 function LanguageFields({

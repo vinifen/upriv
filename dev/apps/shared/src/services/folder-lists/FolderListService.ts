@@ -1,10 +1,4 @@
-import type { FolderStatus, UnlockedFolderInfo } from "../../domain/folder-lists";
-
-export interface SessionPick {
-  choice: number | string;
-  order: readonly (number | string)[];
-  path: string | null;
-}
+import type { FolderStatus, SessionPick, UnlockedFolderInfo } from "../../domain/folder-lists";
 
 /** Which list a row of the unlocked folder or backup lists belongs to. */
 export type FolderStatusList = "unlocked_folder" | "backup_folder";
@@ -14,10 +8,11 @@ export type FolderStatusList = "unlocked_folder" | "backup_folder";
  * each row's status within its own limit, and a vault's unlocked folder here.
  */
 export interface FolderListService {
-  session?(
+  /** The choice of a list for this run, once `set` changed it; `null` gives the list back to its order. */
+  session(
     list: FolderStatusList,
     vault: string | null,
-    set?: SessionPick,
+    set?: SessionPick | null,
   ): Promise<SessionPick | null>;
   /** `vaultId` names the vault of a vault's list; `null` is the app's. */
   status(list: FolderStatusList, path: string, vaultId: string | null): Promise<FolderStatus>;

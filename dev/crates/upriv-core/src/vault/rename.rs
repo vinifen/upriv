@@ -556,17 +556,15 @@ mode = "encrypted"
     /// takes the id of a renamed or deleted one starts with none.
     #[test]
     fn the_folder_picked_for_this_run_follows_the_vault() {
-        use crate::folder_list::session::{list_pick, Member, Pick};
+        use crate::folder_list::session::{list_pick, set_list_pick, Member, Pick};
         use crate::folder_list::ListKind::BackupFolder;
         let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
-        let order = ["inherit", "default"].map(|choice| Member::Fixed(choice.into()));
         let pick = Pick {
-            choice: order[1].clone(),
-            order: order.to_vec(),
+            choice: Member::Fixed("default".into()),
             path: None,
         };
-        let picked = |id: &str| list_pick(root.root(), BackupFolder, Some(id), None);
-        list_pick(root.root(), BackupFolder, Some("notes"), Some(pick.clone()));
+        let picked = |id: &str| list_pick(root.root(), BackupFolder, Some(id));
+        set_list_pick(root.root(), BackupFolder, Some("notes"), Some(pick.clone()));
         rename_vault(&root, "notes", "Diary").unwrap();
         assert_eq!((picked("notes"), picked("diary")), (None, Some(pick)));
         let choice = crate::settings::vault_settings::VaultDeletingSection {

@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn session_priority_preserves_the_remaining_order_and_is_scoped_to_the_list() {
-        use crate::folder_list::session::{list_pick, prioritize, Member, Pick};
+        use crate::folder_list::session::{prioritize, set_list_pick, Member, Pick};
         let here = crate::device::this_device();
         let root = tempfile::tempdir().unwrap();
         let mut app = app_with(
@@ -311,21 +311,11 @@ mod tests {
             ],
         );
         let original = app.devices.order_here(here);
-        let mut pick = Pick {
+        let set = |pick| set_list_pick(root.path(), ListKind::BackupFolder, None, pick);
+        set(Some(Pick {
             choice: Member::Row(2),
-            order: vec![
-                Member::Row(1),
-                Member::Fixed("default".into()),
-                Member::Row(2),
-            ],
             path: Some("/two".into()),
-        };
-        list_pick(
-            root.path(),
-            ListKind::BackupFolder,
-            None,
-            Some(pick.clone()),
-        );
+        }));
         prioritize(root.path(), Some("vault"), &mut app.devices);
         assert_eq!(app.devices.order_here(here), original);
         let mut runtime = app.clone();
@@ -334,8 +324,7 @@ mod tests {
             runtime.devices.order_here(here),
             [original[2], original[0], original[1]]
         );
-        pick.choice = Member::Row(1);
-        list_pick(root.path(), ListKind::BackupFolder, None, Some(pick));
+        set(None);
         prioritize(root.path(), None, &mut app.devices);
         assert_eq!(app.devices.order_here(here), original);
     }

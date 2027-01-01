@@ -16,8 +16,8 @@ import {
   useDeviceRegistry,
   useFolderListEditor,
   type FolderListCard,
+  type FolderListSession,
   type FolderPosition,
-  type NeutralEdit,
 } from "@upriv/shared/react";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
@@ -109,18 +109,16 @@ export interface FolderListProps<F extends string> {
    * yet (a vault being created).
    */
   markUnsaved?: boolean;
-  /** Use always waits on a choice (marked for deletion, or deleting). */
-  choiceDisabled?: (choice: Choice<F>) => boolean;
+  /** Why Use always waits on a choice (a data folder being deleted); `null` when it does not. */
+  choiceBlocked?: (choice: Choice<F>) => string | null;
   /** Extra badge rendered beside a choice's title. */
   choiceBadge?: (choice: Choice<F>) => ReactNode;
   /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
   choiceFooter?: (choice: Choice<F>) => ReactNode;
-  sessionOnly?: boolean;
-  pendingSession?: Choice<F> | null;
-  sessionFailed?: boolean;
-  canSelectSession?: (choice: Choice<F>) => boolean;
-  onReorder?: (next: DeviceGroups<F>, restored: boolean) => void;
-  onSession?: (choice: Choice<F>) => void;
+  /** The choice of this run of Upriv, which a press on a card makes. Absent where none can be made. */
+  session?: FolderListSession<F>;
+  /** Why a choice cannot be the one of this run, besides a path the rules refuse; `null` when it can. */
+  chooseBlocked?: (choice: Choice<F>) => string | null;
   /** Extra ⋯ menu items for this device's choices, after the list's own. */
   choiceActions?: (choice: Choice<F>) => DropdownMenuItem[];
   /** Choice currently showing the caller's inline panel under its card (`null` when none). */
@@ -133,8 +131,7 @@ export interface FolderListProps<F extends string> {
   pickFolder: (initial?: string) => Promise<string | null>;
   /** A picked folder that is a fixed choice's own folder puts that choice first. */
   pickedChoice?: (picked: string) => F | null;
-  /** `edit` names an edit that leaves the folder of this session as it is. */
-  onChange: (groups: DeviceGroups<F>, edit?: NeutralEdit) => void;
+  onChange: (groups: DeviceGroups<F>) => void;
 }
 
 /** Opens the storage picker on `initial`, then hands the folder picked to `apply`. */
@@ -187,11 +184,11 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
     nameOf: props.nameOf,
     rowInUse: props.rowInUse,
     rowEditBlocked: props.rowEditBlocked,
-    choiceDisabled: props.choiceDisabled,
+    choiceBlocked: props.choiceBlocked,
     confirmRemove: props.confirmRemove,
     otherPanelOpen: openChoicePanel !== null,
     onPanelOpen: onRowPanelOpen,
-    onReorder: props.onReorder,
+    session: props.session,
     onChange,
   });
   const unlisted = fixed.find((option) => option.choice === editor.unlisted) ?? null;
@@ -279,7 +276,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 
   return (
     <View style={styles.list}>
-      {props.sessionFailed ? (
+      {props.session?.failed ? (
         <Text
           accessibilityRole="alert"
           style={[typography.caption, { color: colors.onErrorContainer }]}
@@ -329,6 +326,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
                 row={card.row}
                 count={editor.count}
                 locked={locked}
+                choosing={props.session !== undefined}
                 onUndo={editor.restore}
               />
             ) : (
@@ -388,12 +386,15 @@ function RemovedRow({
   row,
   count,
   locked,
+  choosing,
   onUndo,
 }: {
   row: FolderRow;
   /** How many choices have a place: with one, no card has a grip. */
   count: number;
   locked: boolean;
+  /** The list's other cards can be the choice of this run, so this one says why it cannot. */
+  choosing: boolean;
   onUndo: (row: FolderRow) => void;
 }) {
   const { t } = useTranslation();
@@ -407,7 +408,8 @@ function RemovedRow({
           <RowText
             title={rowLabel(row, t)}
             strikethrough
-            badges={<ListBadge kind="removing" />}
+            badges={choosing ? null : <ListBadge kind="removing" />}
+            description={choosing ? t("folder_list.row.removed") : undefined}
             folder={shownPath(row.path) || t("folder_list.row.no_path")}
           />
         </View>
@@ -455,11 +457,15 @@ function ChoiceCard<F extends string>({
   const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
   const shown = row ? shownPath(row.path) : null;
   const used = list.used === choice && !card.newFolder;
-  const selected = (list.pendingSession ?? list.leads ?? list.used) === choice;
-  const sessionHint =
-    selected && !card.first && (list.pendingSession === choice || list.sessionOnly)
-      ? t("folder_list.session_only")
-      : undefined;
+  const { session } = list;
+  const selected = (session?.pending ?? list.leads ?? list.used) === choice;
+  const chosen = session?.chosen === choice;
+  const sessionHint = chosen ? t("folder_list.session_only") : undefined;
+  const offered = session !== undefined && !selected && !chosen && session.triedFirst !== choice;
+  const refusal = problem
+    ? rowProblemText(problem, list.policy.kind, t)
+    : (card.waits ?? list.chooseBlocked?.(choice) ?? null);
+  const choose = offered && !locked && refusal === null ? () => session.choose(choice) : undefined;
   const footer = list.choiceFooter?.(choice) ?? null;
   const menu: DropdownMenuItem[] = [];
   if (!card.first)
@@ -468,35 +474,33 @@ function ChoiceCard<F extends string>({
       icon: "star",
       label: t("folder_list.action.use_always"),
       disabled: !card.canLead,
+      description: card.waits ?? undefined,
       onSelect: () => {
         drag.follow(1);
         editor.lead(choice);
       },
     });
-  const { onSession } = list;
-  const target = selected ? editor.cards.find((item) => item.first) : card;
-  const action =
-    onSession &&
-    target &&
-    target.canLead &&
-    !target.problem &&
-    target.canSelect &&
-    (list.canSelectSession?.(target.choice) ?? true)
-      ? () => onSession(target.choice)
-      : undefined;
-  const select = selected ? undefined : action;
-  const selectLabel = t("folder_list.action.select");
-  if (onSession && (!selected || !card.first)) {
+  const chooseLabel = t("folder_list.action.select");
+  if (chosen) {
     menu.push({
-      id: selected ? "deselect" : "select",
-      label: selected ? t("folder_list.action.deselect") : selectLabel,
-      icon: selected ? "close" : "check",
-      disabled: !action,
-      onSelect: () => action?.(),
+      id: "deselect",
+      label: t("folder_list.action.deselect"),
+      icon: "close",
+      disabled: locked,
+      onSelect: session.release,
+    });
+  } else if (offered) {
+    menu.push({
+      id: "select",
+      label: chooseLabel,
+      icon: "check",
+      disabled: !choose,
+      description: refusal ?? undefined,
+      onSelect: () => choose?.(),
     });
   }
   menu.push(...items, ...(list.choiceActions?.(choice) ?? []));
-  const label = select ? `${selectLabel}: ${title}` : undefined;
+  const label = choose ? `${chooseLabel}: ${title}` : undefined;
   const attention = problem !== null || (card.first && list.firstAttention === true);
   return (
     <View
@@ -511,9 +515,9 @@ function ChoiceCard<F extends string>({
         <FolderGrip drag={drag} position={position} disabled={locked || card.blocked !== null} />
         <Pressable
           style={[styles.choice, styles.fill]}
-          disabled={!select}
-          onPress={select}
-          accessibilityState={{ selected, disabled: !select }}
+          disabled={!choose}
+          onPress={choose}
+          accessibilityState={{ selected, disabled: !choose }}
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityHint={sessionHint}
@@ -524,7 +528,7 @@ function ChoiceCard<F extends string>({
             badges={
               <>
                 {used ? <ListBadge kind={usedBadge} /> : null}
-                {list.pendingSession === choice || (list.markUnsaved !== false && card.unsaved) ? (
+                {session?.pending === choice || (list.markUnsaved !== false && card.unsaved) ? (
                   <ListBadge kind="unsaved" />
                 ) : null}
                 {list.choiceBadge?.(choice)}
@@ -538,7 +542,7 @@ function ChoiceCard<F extends string>({
                 accessibilityRole="alert"
                 style={[typography.caption, { color: colors.onErrorContainer }]}
               >
-                {rowProblemText(problem, list.policy.kind, t)}
+                {refusal}
               </Text>
             ) : row ? (
               shown ? (

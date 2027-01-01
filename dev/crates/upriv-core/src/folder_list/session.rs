@@ -1,5 +1,7 @@
-//! A pick for this run only promotes a member of the current saved order.
-//! Keep the saved order intact for fallback and for every settings writer.
+//! The choice the person made for this run goes before the saved order, and
+//! lasts until Upriv closes, the person makes another or clears it, or its
+//! row leaves the list. Every save of the list leaves it in place. The saved
+//! order stays intact for fallback and for every settings writer.
 use super::{Choice, DeviceGroup, DeviceGroups, FixedChoice, ListKind};
 use crate::device::this_device;
 use crate::paths::stored::as_saved_here;
@@ -18,10 +20,10 @@ pub enum Member {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
 pub struct Pick {
     pub choice: Member,
-    pub order: Vec<Member>,
+    /// The path of the row it names, as the list saves it.
     pub path: Option<String>,
 }
 
@@ -32,35 +34,37 @@ fn picks() -> MutexGuard<'static, HashMap<Key, Pick>> {
     PICKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The pick of one list for this run. A row picked before its save is known by
-/// the path the save gives it.
-pub fn list_pick(
-    root: &Path,
-    kind: ListKind,
-    vault: Option<&str>,
-    set: Option<Pick>,
-) -> Option<Pick> {
-    let key = (root.to_owned(), kind, vault.map(str::to_owned));
-    let mut picks = picks();
-    if let Some(mut pick) = set {
-        pick.path = pick.path.map(|path| as_saved_here(&path).unwrap_or(path));
-        if pick.order.first() == Some(&pick.choice) {
-            picks.remove(&key);
-        } else if pick.order.contains(&pick.choice) {
-            picks.insert(key.clone(), pick);
+fn key(root: &Path, kind: ListKind, vault: Option<&str>) -> Key {
+    (root.to_owned(), kind, vault.map(str::to_owned))
+}
+
+/// The pick of one list for this run. Only a row of the list with the same
+/// number and path follows it ([`prioritize`]).
+pub fn list_pick(root: &Path, kind: ListKind, vault: Option<&str>) -> Option<Pick> {
+    picks().get(&key(root, kind, vault)).cloned()
+}
+
+/// Make `pick` the choice of one list for this run; with `None` the order
+/// decides again. A row picked with the save that writes it is known by the
+/// path that save gives it.
+pub fn set_list_pick(root: &Path, kind: ListKind, vault: Option<&str>, pick: Option<Pick>) {
+    let key = key(root, kind, vault);
+    match pick {
+        Some(Pick { choice, path }) => {
+            let path = path.map(|path| as_saved_here(&path).unwrap_or(path));
+            picks().insert(key, Pick { choice, path })
         }
-    }
-    picks.get(&key).cloned()
+        None => picks().remove(&key),
+    };
 }
 
 /// The picks of a vault's lists follow its id.
 pub(crate) fn vault_renamed(root: &Path, from: &str, to: &str) {
     let mut picks = picks();
     for kind in [ListKind::UnlockedFolder, ListKind::BackupFolder] {
-        let key = |id: &str| (root.to_owned(), kind, Some(id.to_owned()));
-        match picks.remove(&key(from)) {
-            Some(pick) => picks.insert(key(to), pick),
-            None => picks.remove(&key(to)),
+        match picks.remove(&key(root, kind, Some(from))) {
+            Some(pick) => picks.insert(key(root, kind, Some(to)), pick),
+            None => picks.remove(&key(root, kind, Some(to))),
         };
     }
 }
@@ -78,7 +82,7 @@ pub(crate) fn prioritize<F: FixedChoice>(
     vault: Option<&str>,
     groups: &mut DeviceGroups<F>,
 ) {
-    let Some(pick) = list_pick(root, F::LIST, vault, None) else {
+    let Some(pick) = list_pick(root, F::LIST, vault) else {
         return;
     };
     let device = this_device();
@@ -89,9 +93,6 @@ pub(crate) fn prioritize<F: FixedChoice>(
         Choice::Row(n) => Member::Row(*n),
         Choice::Fixed(f) => Member::Fixed(f.as_str().into()),
     };
-    if !group.order.iter().map(member).eq(pick.order) {
-        return;
-    }
     if let Member::Row(n) = pick.choice {
         if !group
             .rows
@@ -116,24 +117,71 @@ mod tests {
     const INHERIT: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Inherit);
     const DEFAULT_CHOICE: Choice<VaultBackupChoice> = Choice::Fixed(VaultBackupChoice::Default);
 
-    fn pick(choice: Member, order: &[Member], path: Option<&str>) -> Option<Pick> {
-        Some(Pick {
-            choice,
-            order: order.to_vec(),
-            path: path.map(str::to_owned),
-        })
+    fn pick(root: &Path, choice: Member, path: Option<&str>) {
+        let path = path.map(str::to_owned);
+        let picked = Some(Pick { choice, path });
+        set_list_pick(root, ListKind::BackupFolder, Some("notes"), picked);
+    }
+
+    fn row(number: u32, path: &str) -> Row {
+        Row {
+            number,
+            name: String::new(),
+            path: path.into(),
+            id: None,
+        }
+    }
+
+    /// The order the vault `notes` follows with `rows` and `order` saved here.
+    fn followed(
+        root: &Path,
+        rows: Vec<Row>,
+        order: Vec<Choice<VaultBackupChoice>>,
+    ) -> Vec<Choice<VaultBackupChoice>> {
+        let mut group = DeviceGroup::<VaultBackupChoice>::for_device(this_device());
+        group.rows = rows;
+        group.order = order;
+        let mut groups = DeviceGroups::default();
+        groups.set_here(group);
+        prioritize(root, Some("notes"), &mut groups);
+        groups.order_here(this_device())
+    }
+
+    #[test]
+    fn a_pick_survives_every_save_while_its_row_is_in_the_list() {
+        let root = Path::new("/a-pick-through-saves");
+        let (one, two) = (|| row(1, "/one"), || row(2, "/two"));
+        let (first, second, third) = (Choice::Row(1), Choice::Row(2), Choice::Row(3));
+        pick(root, Member::Row(2), Some("/two"));
+        assert_eq!(
+            followed(root, vec![one(), two()], vec![first, INHERIT, second]),
+            [second, first, INHERIT]
+        );
+        // Another order, then a new folder above it.
+        assert_eq!(
+            followed(root, vec![one(), two()], vec![INHERIT, second, first]),
+            [second, INHERIT, first]
+        );
+        let three = vec![one(), two(), row(3, "/three")];
+        assert_eq!(
+            followed(root, three, vec![third, first, second, INHERIT]),
+            [second, third, first, INHERIT]
+        );
+        // Another folder under its number, and its row gone.
+        let (moved, order) = (vec![one(), row(2, "/else")], vec![first, second, INHERIT]);
+        assert_eq!(followed(root, moved, order.clone()), order);
+        assert_eq!(
+            followed(root, vec![one()], vec![first, INHERIT]),
+            [first, INHERIT]
+        );
+        set_list_pick(root, ListKind::BackupFolder, Some("notes"), None);
+        assert_eq!(followed(root, vec![one(), two()], order.clone()), order);
     }
 
     #[test]
     fn a_pick_is_followed_where_the_device_has_no_group() {
         let root = Path::new("/a-pick-with-no-group");
-        let fixed = |choice: VaultBackupChoice| Member::Fixed(choice.as_str().into());
-        let order = [
-            fixed(VaultBackupChoice::Inherit),
-            fixed(VaultBackupChoice::Default),
-        ];
-        let set = pick(order[1].clone(), &order, None);
-        list_pick(root, ListKind::BackupFolder, Some("notes"), set);
+        pick(root, Member::Fixed("default".into()), None);
         let mut groups = DeviceGroups::<VaultBackupChoice>::default();
         prioritize(root, Some("notes"), &mut groups);
         assert_eq!(groups.order_here(this_device()), [DEFAULT_CHOICE, INHERIT]);
@@ -148,26 +196,12 @@ mod tests {
     fn a_pick_names_its_row_by_the_path_the_save_gives_it() {
         let root = Path::new("/a-pick-of-a-typed-path");
         let home = crate::paths::stored::account_home().unwrap();
-        let mut group = DeviceGroup::<VaultBackupChoice>::for_device(this_device());
-        group.rows = vec![Row {
-            number: 1,
-            name: String::new(),
-            path: home.join("Backups").to_str().unwrap().to_owned(),
-            id: None,
-        }];
-        group.order = vec![INHERIT, Choice::Row(1), DEFAULT_CHOICE];
-        let order = [
-            Member::Fixed("inherit".into()),
-            Member::Row(1),
-            Member::Fixed("default".into()),
-        ];
+        let backups = home.join("Backups");
+        let saved = || vec![row(1, backups.to_str().unwrap())];
         for typed in ["~/Backups", " ~/Backups/ "] {
-            let mut groups = DeviceGroups::default();
-            groups.set_here(group.clone());
-            let set = pick(Member::Row(1), &order, Some(typed));
-            list_pick(root, ListKind::BackupFolder, Some("notes"), set);
-            prioritize(root, Some("notes"), &mut groups);
-            assert_eq!(groups.order_here(this_device())[0], Choice::Row(1));
+            pick(root, Member::Row(1), Some(typed));
+            let order = vec![INHERIT, Choice::Row(1), DEFAULT_CHOICE];
+            assert_eq!(followed(root, saved(), order)[0], Choice::Row(1));
         }
     }
 }

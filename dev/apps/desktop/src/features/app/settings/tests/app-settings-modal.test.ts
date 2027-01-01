@@ -227,7 +227,6 @@ describe("AppSettingsModal", () => {
       expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
         choice: "default",
         path: null,
-        order: [1, "default"],
       });
     } finally {
       delete settings.backup_folders.devices[id];
@@ -262,7 +261,6 @@ describe("AppSettingsModal", () => {
       expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
         choice: "default",
         path: null,
-        order: [1, "default"],
       });
     } finally {
       delete settings.backup_folders.devices[id];
@@ -305,7 +303,6 @@ describe("AppSettingsModal", () => {
       expect(session).toHaveBeenCalledExactlyOnceWith("backup_folder", null, {
         choice: 1,
         path: "/media/usb",
-        order: ["default", 1],
       });
       expect(replaceSettings).not.toHaveBeenCalled();
     } finally {

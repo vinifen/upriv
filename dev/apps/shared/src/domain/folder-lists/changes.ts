@@ -1,4 +1,5 @@
-import { holdsSomething, sameOrder } from "./edits";
+import { holdsSomething } from "./edits";
+import { sameOrder } from "./order";
 import { folderPathIssue, sameFolderPath } from "./paths";
 import type {
   DeviceGroup,

@@ -24,6 +24,7 @@ import {
   listDraftBlocks,
   listsSavedNotice,
   requireVaultEditLockedI18nKey,
+  vaultFolderLists,
   vaultListChanges,
   vaultEditHold,
   validateDisplayName,
@@ -45,7 +46,12 @@ import {
   type KdfCost,
 } from "@upriv/shared";
 import { hereDevice, useDeviceInfo, useDeviceRegistry, useOtherBackups } from "@upriv/shared/react";
-import { useBackupService, useDeviceService, useVaultService } from "@/platform/services";
+import {
+  useBackupService,
+  useDeviceService,
+  useFolderListService,
+  useVaultService,
+} from "@/platform/services";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import {
@@ -286,9 +292,17 @@ export function VaultSettingsModal({
   const pendingGroupName = normalizeStoredName(newGroupName);
   const groupDirty = pendingGroupName.length > 0 || selectedGroupId !== baselineGroupId;
 
-  const sessionDraft = useFolderSessionDraft(activeArea === "general" ? vaultId : null, () => {
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
+  const sessionDraft = useFolderSessionDraft({
+    service: useFolderListService(),
+    open: activeArea === "general" && vaultId !== null,
+    vault: vaultId,
+    hereId: here?.id ?? null,
+    saved: vaultFolderLists(baseline),
+    draft: vaultFolderLists(draft ?? baseline),
+    onEdit: () => {
+      setSaveConfirmOpen(false);
+      setDiscardConfirmOpen(false);
+    },
   });
   const settingsDirty = useMemo(
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
@@ -1103,7 +1117,9 @@ export function VaultSettingsModal({
       </View>
     </Modal>
   );
-  return <FolderSessionDraft.Provider value={sessionDraft}>{modal}</FolderSessionDraft.Provider>;
+  return (
+    <FolderSessionDraft.Provider value={sessionDraft.drafts}>{modal}</FolderSessionDraft.Provider>
+  );
 }
 
 const styles = StyleSheet.create({

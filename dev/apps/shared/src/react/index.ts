@@ -46,9 +46,9 @@ export { useFolderStatuses } from "./useFolderStatuses";
 export {
   useFolderListEditor,
   type FolderListCard,
-  type NeutralEdit,
   type UseFolderListEditorOptions,
 } from "./useFolderListEditor";
+export type { FolderListSession } from "./folderListSession";
 export {
   useFolderListUse,
   type FolderListUse,

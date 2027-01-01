@@ -339,9 +339,6 @@ export function DataFolderSetupModal({
           list={list}
           here={here}
           showInUse={false}
-          onSelectSession={
-            hasStagedDeletes || confirmOpen || dataFolderDeleting ? undefined : list.selectSession
-          }
           disabled={busy}
           applyBusy={busy}
           fromGate
