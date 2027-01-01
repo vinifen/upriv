@@ -312,14 +312,12 @@ function OtherDevice<F extends string>({
             </p>
           ) : null}
           <ol className="space-y-1.5">
-            {visible.map(({ choice, row, removed }) => {
-              const place = removed ? null : group.order.indexOf(choice) + 1;
+            {visible.map(({ choice, row, removed, place }) => {
               const position = drag.position(place, count, (by) =>
                 onChange(moveChoice(groups, device, choice, by, policy)),
               );
               const badge =
                 markUnsaved &&
-                place !== null &&
                 (saved[id]?.order[place - 1] !== choice || (row && rowUnsaved(saved[id], row))) ? (
                   <ListBadge kind="unsaved" />
                 ) : null;
@@ -353,9 +351,9 @@ function OtherDevice<F extends string>({
                     className="flex items-center gap-2 rounded-lg border border-dashed border-outline-variant px-2.5 py-2"
                   >
                     <GripRoom count={count} />
-                    <PlaceMark place={place} />
+                    <PlaceMark place={null} />
                     <RowText
-                      title={rowLabel(row, t)}
+                      title={rowLabel(row.name, place, t)}
                       strikethrough
                       badges={<ListBadge kind="removing" />}
                       folder={folderShownName(row.path) || t("folder_list.row.no_path")}
@@ -387,7 +385,7 @@ function OtherDevice<F extends string>({
                     <FolderGrip drag={drag} position={position} />
                     <PlaceMark place={place} />
                     <RowText
-                      title={rowLabel(row, t)}
+                      title={rowLabel(row.name, place, t)}
                       badges={badge}
                       folder={folderShownName(row.path) || t("folder_list.row.no_path")}
                       fullFolder={row.path.trim()}
@@ -405,7 +403,7 @@ function OtherDevice<F extends string>({
                         </span>
                       ) : null}
                     </RowText>
-                    <RowMenu name={rowLabel(row, t)} items={rowItems(row)} />
+                    <RowMenu name={rowLabel(row.name, place, t)} items={rowItems(row)} />
                   </div>
                   <Collapse open={editing === row.number}>
                     <RowEditor

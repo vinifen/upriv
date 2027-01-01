@@ -20,7 +20,7 @@ use crate::folder_list::folder_file::{
     claim, folder_id, remove_if_only_file, FolderFile, Kept, NewerFile, OtherFolder,
 };
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
-use crate::folder_list::{DeviceGroups, ListKind, Row};
+use crate::folder_list::{DeviceGroups, ListKind, PlacedRow, Row};
 use crate::folder_probe::{
     can_hold_name, probe_writable, room_for, within_limit, within_limit_unless, CheckKind,
     FolderState, FOLDER_STATUS_CHECK_LIMIT,
@@ -124,7 +124,7 @@ impl BackupTarget {
 
     /// An app row for every vault: its whole `upriv-backups`.
     pub(super) fn of_every_vault(row: Row) -> Self {
-        let place = BackupPlace::AppRow(row);
+        let place = BackupPlace::AppRow(PlacedRow::unplaced(row));
         let upriv_folder = place.upriv_folder().unwrap_or_default();
         Self {
             base: place.row_folder().unwrap_or_default(),
@@ -557,12 +557,12 @@ mod tests {
 
     fn row_target(row: &Path, vault_dir: &Path) -> BackupTarget {
         BackupTarget::of(
-            BackupPlace::AppRow(Row {
+            BackupPlace::AppRow(PlacedRow::unplaced(Row {
                 number: 1,
                 name: String::new(),
                 path: row.display().to_string(),
                 id: None,
-            }),
+            })),
             vault_dir,
             "notes",
         )

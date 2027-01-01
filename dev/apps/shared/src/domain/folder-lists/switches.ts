@@ -56,9 +56,13 @@ export function isAway(state: FolderState): boolean {
   return state === "missing" || state === "upriv_folder_gone" || state === "not_responding";
 }
 
-/** A choice as core names it. */
+/**
+ * A choice as core names it. A row comes with its place in the order its list
+ * saves, from 1, and its saved path, which name it while it has no name.
+ */
 export type ChoiceName =
-  { kind: "row"; number: number; name: string } | { kind: "fixed"; choice: string };
+  | { kind: "row"; number: number; place: number; name: string; path: string }
+  | { kind: "fixed"; choice: string };
 
 /** The first choice of a list, and why its folder is not the one used. */
 export interface SkippedChoice {
@@ -83,11 +87,19 @@ export interface FolderSwitch {
 export function parseChoiceName(raw: unknown): ChoiceName | null {
   if (typeof raw !== "object" || raw === null) return null;
   const body = raw as Record<string, unknown>;
-  if (body.kind === "row" && typeof body.number === "number") {
+  if (
+    body.kind === "row" &&
+    typeof body.number === "number" &&
+    typeof body.place === "number" &&
+    typeof body.name === "string" &&
+    typeof body.path === "string"
+  ) {
     return {
       kind: "row",
       number: body.number,
-      name: typeof body.name === "string" ? body.name : "",
+      place: body.place,
+      name: body.name,
+      path: body.path,
     };
   }
   if (body.kind === "fixed" && typeof body.choice === "string") {

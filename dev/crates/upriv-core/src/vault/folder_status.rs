@@ -17,7 +17,7 @@ use crate::folder_list::unlocked::{
     self, AppUnlockedFolders, UnlockedPlace, UnlockedRow, VaultUnlockedFolder,
 };
 use crate::folder_list::{
-    path_issue, DeviceGroups, FixedChoice, GroupChange, ListChanges, ListKind, Row,
+    path_issue, DeviceGroups, FixedChoice, GroupChange, ListChanges, ListKind, PlacedRow, Row,
     BACKUPS_FOLDER_NAME, UNLOCKED_FOLDER_NAME,
 };
 use crate::folder_probe::{
@@ -144,7 +144,10 @@ fn unlocked_row(
         .iter()
         .find(|place| place.row().is_some_and(|row| row.path == path))
         .cloned()
-        .unwrap_or_else(|| UnlockedPlace::AppRow(UnlockedRow::new(new_row(path), None)));
+        .unwrap_or_else(|| {
+            let row = PlacedRow::unplaced(new_row(path));
+            UnlockedPlace::AppRow(UnlockedRow::new(row, None))
+        });
     reach_place(root, &chain, &place, vault_id, FOLDER_STATUS_CHECK_LIMIT)
 }
 
@@ -177,7 +180,9 @@ fn backup_row(
     let chain: Vec<BackupTarget> = rows
         .into_iter()
         .map(|row| match vault_id.zip(vault_dir.as_deref()) {
-            Some((id, dir)) => BackupTarget::of(BackupPlace::VaultRow(row), dir, id),
+            Some((id, dir)) => {
+                BackupTarget::of(BackupPlace::VaultRow(PlacedRow::unplaced(row)), dir, id)
+            }
             None => BackupTarget::of_every_vault(row),
         })
         .collect();

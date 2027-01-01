@@ -102,8 +102,8 @@ pub(crate) fn prioritize<F: FixedChoice>(
             return;
         }
     }
-    if let Some(at) = group.order.iter().position(|c| member(c) == pick.choice) {
-        group.order[..=at].rotate_right(1);
+    group.first = (group.order.iter().copied()).find(|choice| member(choice) == pick.choice);
+    if group.first.is_some() {
         groups.0.insert(id.clone(), group);
     }
 }

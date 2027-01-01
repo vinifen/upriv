@@ -1,5 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
+import { folderShownName } from "./paths";
 import type { ChoiceName } from "./switches";
 import {
   APP_BACKUP_LIST,
@@ -7,7 +8,6 @@ import {
   type Choice,
   type DeviceGroup,
   type FolderListPolicy,
-  type FolderRow,
 } from "./types";
 
 /** Any `t` of the UI. */
@@ -19,9 +19,23 @@ const FIXED_CHOICE_KEYS: Record<string, I18nKey> = {
   inherit: "folder_list.choice.inherit",
 };
 
-/** A row's label: its name, or "Folder N". */
-export function rowLabel(row: Pick<FolderRow, "number" | "name">, t: ListTranslate): string {
-  return row.name.trim() || t("folder_list.row.unnamed", { number: row.number });
+/** A row's label in its own list: its name, or "Folder N" by its place there. */
+export function rowLabel(name: string, place: number, t: ListTranslate): string {
+  return name.trim() || t("folder_list.row.unnamed", { place });
+}
+
+/**
+ * A row's label where its list does not show: its name, or its place and its
+ * path, since a place alone does not say which folder it is.
+ */
+function rowLabelElsewhere(
+  { name, place, path }: { name: string; place: number; path: string },
+  t: ListTranslate,
+): string {
+  const shown = folderShownName(path);
+  return !shown || name.trim()
+    ? rowLabel(name, place, t)
+    : t("folder_list.row.unnamed_at", { place, path: shown });
 }
 
 /** A fixed choice's label. */
@@ -30,12 +44,12 @@ export function fixedChoiceLabel(choice: string, t: ListTranslate): string {
   return key ? t(key) : choice;
 }
 
-/** A choice as core names it. */
+/** A choice as core names it, where its list does not show. */
 export function choiceNameLabel(choice: ChoiceName, t: ListTranslate): string {
-  return choice.kind === "row" ? rowLabel(choice, t) : fixedChoiceLabel(choice.choice, t);
+  return choice.kind === "row" ? rowLabelElsewhere(choice, t) : fixedChoiceLabel(choice.choice, t);
 }
 
-/** A choice of `group`: a row's label, or a fixed choice's. */
+/** A choice of `group`, where its list does not show. */
 export function choiceLabel<F extends string>(
   choice: Choice<F>,
   group: DeviceGroup<F> | undefined,
@@ -43,7 +57,8 @@ export function choiceLabel<F extends string>(
 ): string {
   if (typeof choice !== "number") return fixedChoiceLabel(choice, t);
   const row = group?.rows.find((candidate) => candidate.number === choice);
-  return rowLabel(row ?? { number: choice, name: "" }, t);
+  if (!group || !row) return String(choice);
+  return rowLabelElsewhere({ ...row, place: group.order.indexOf(choice) + 1 }, t);
 }
 
 /** The app's lists: removing a device there also removes it from every vault's list of that kind. */

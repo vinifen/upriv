@@ -3074,6 +3074,7 @@ mod tests {
                     id: None,
                 }],
                 order: vec![Choice::Row(1)],
+                first: None,
                 next_number: 2,
                 system: crate::device::DeviceSystem::Android,
             },

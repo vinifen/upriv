@@ -15,8 +15,8 @@ vi.mock("@/i18n", () => ({
 
 afterEach(cleanup);
 
-const BLACK = { kind: "row", number: 1, name: "Black" } as const;
-const BLUE = { kind: "row", number: 2, name: "Blue" } as const;
+const BLACK = { kind: "row", number: 1, place: 1, name: "Black", path: "/mnt/Black" } as const;
+const BLUE = { kind: "row", number: 2, place: 2, name: "Blue", path: "/mnt/Blue" } as const;
 
 function show(notice: DataFolderNotice | null, opening = false) {
   const view = { notice, opening, open: vi.fn(), dismiss: vi.fn() };

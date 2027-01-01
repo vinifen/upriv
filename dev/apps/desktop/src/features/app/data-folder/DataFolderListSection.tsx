@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DATA_FOLDER_LIST,
   DELETE_MODE_I18N,
+  choiceLabel,
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   holdsTooNew,
   jobStepCopy,
-  rowLabel,
   type AppDistribution,
   type Choice,
   type DataFolderChoice,
@@ -540,12 +540,7 @@ export function DataFolderListSection({
   const runningTargetLabel =
     deleteRunning === null
       ? undefined
-      : deleteRunning.target.row === null
-        ? t("folder_list.choice.default")
-        : (() => {
-            const row = list.shownHere?.rows.find((r) => r.number === deleteRunning.target.row);
-            return row ? rowLabel(row, t) : undefined;
-          })();
+      : choiceLabel(deleteRunning.target.row ?? "default", list.shownHere, t);
   // What the first folder still needs, inside its card under the status that
   // names the problem: Check again for a folder whose check failed or that
   // holds a `.upriv` Upriv does not recognize. A path the rules refuse says why

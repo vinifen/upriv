@@ -207,7 +207,7 @@ describe("the status of a backup or unlocked folder row", () => {
 });
 
 describe("the toast of a folder switch", () => {
-  const usb = { kind: "row", number: 1, name: "USB" } as const;
+  const usb = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" } as const;
   const byDefault = { kind: "fixed", choice: "default" } as const;
   const away: FolderSwitch = {
     list: "backup_folder",
@@ -245,6 +245,12 @@ describe("the toast of a folder switch", () => {
         reason: "folder_list.status.missing",
       })}`,
     );
+  });
+
+  it("names a folder with no name by its place in the list and its path", () => {
+    const to = { kind: "row", number: 5, place: 2, name: "", path: "/mnt/b" } as const;
+    const label = `folder_list.row.unnamed_at ${JSON.stringify({ place: 2, path: "/mnt/b" })}`;
+    expect(switchMessage({ ...away, to }, t, "Notes")).toContain(JSON.stringify(label));
   });
 
   it("says the first folder is in use again, and where it was found", () => {

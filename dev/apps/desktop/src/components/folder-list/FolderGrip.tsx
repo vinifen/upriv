@@ -47,8 +47,7 @@ export function useRowDrag() {
 }
 
 /** What the card at `place` wears while a drag is over it, and for a moment after it moved. */
-export function rowDragStyle(drag: RowDrag, place: number | null): CSSProperties | undefined {
-  if (place === null) return undefined;
+export function rowDragStyle(drag: RowDrag, place: number): CSSProperties | undefined {
   if (drag.target === place) return { outline: "2px solid var(--accent)" };
   if (drag.moved !== place) return undefined;
   return { backgroundColor: "color-mix(in srgb, var(--accent) 18%, var(--surface-container))" };

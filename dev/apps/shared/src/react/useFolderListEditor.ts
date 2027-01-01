@@ -77,8 +77,8 @@ export interface FolderListCard<F extends string> {
   row: FolderRow | null;
   /** A saved row the draft took off: it goes with Save, and Undo brings it back. */
   removed: boolean;
-  /** Its place in the order, from 1; `null` for a removed row. */
-  place: number | null;
+  /** Its place in the order, from 1; a removed row's is the one it is saved with. */
+  place: number;
   first: boolean;
   last: boolean;
   /** Why core would refuse the row; `null` when it would not. */
@@ -158,8 +158,7 @@ export function useFolderListEditor<F extends string>({
   const order = group?.order ?? policy.fixed.filter((choice) => choice !== policy.optional);
   const savedOrder = orderHere(saved, hereId, policy);
   const cards = displayChoices(savedHere, { order, rows: group?.rows ?? [] }).map(
-    ({ choice, row, removed }): FolderListCard<F> => {
-      const place = removed ? null : order.indexOf(choice) + 1;
+    ({ choice, row, removed, place }): FolderListCard<F> => {
       const edited = row !== null && rowUnsaved(savedHere, row);
       const blocked = row ? (rowEditBlocked?.(row) ?? null) : null;
       const waits = blocked ?? choiceBlocked?.(choice) ?? null;
@@ -177,10 +176,10 @@ export function useFolderListEditor<F extends string>({
         row: row && namedRow(row, name),
         removed,
         place,
-        first: place === 1,
-        last: place === order.length,
+        first: !removed && place === 1,
+        last: !removed && place === order.length,
         problem,
-        unsaved: place !== null && (edited || savedOrder[place - 1] !== choice),
+        unsaved: !removed && (edited || savedOrder[place - 1] !== choice),
         newFolder,
         held,
         blocked,

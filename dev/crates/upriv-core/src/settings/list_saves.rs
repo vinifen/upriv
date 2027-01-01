@@ -17,9 +17,7 @@ use crate::device::{this_device, DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::{fixed_backup_folders, AppBackupChoice, VaultBackupChoice};
 use crate::folder_list::folder_file::FolderFile;
-use crate::folder_list::unlocked::{
-    app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedRow, VaultUnlockedChoice,
-};
+use crate::folder_list::unlocked::{app_fixed_folders, AppUnlockedChoice, VaultUnlockedChoice};
 use crate::folder_list::{
     apply_changes, DeviceGroups, FixedChoice, ListChanges, ListKind, ListedRow, Row,
 };
@@ -129,10 +127,7 @@ pub(crate) fn apply_app_lists(
         });
     }
     let unlocked = &saved.unlocked_folders.devices;
-    let leaving: Vec<_> = rows_leaving(unlocked, &changes.unlocked_folders, device)
-        .into_iter()
-        .map(|row| UnlockedPlace::AppRow(UnlockedRow::new(row, None)))
-        .collect();
+    let leaving = rows_leaving(unlocked, &changes.unlocked_folders, device);
     crate::vault::refuse_folders_in_use(root, &leaving)?;
     apply_changes(
         &mut settings.unlocked_folders.devices,
@@ -161,10 +156,7 @@ pub(crate) fn apply_vault_lists(
     after.unlocked_folder.devices = before.unlocked_folder.devices.clone();
     after.backup.devices = before.backup.devices.clone();
     let unlocked = &before.unlocked_folder.devices;
-    let leaving: Vec<_> = rows_leaving(unlocked, &changes.unlocked_folder, device)
-        .into_iter()
-        .map(|row| UnlockedPlace::VaultRow(UnlockedRow::new(row, None)))
-        .collect();
+    let leaving = rows_leaving(unlocked, &changes.unlocked_folder, device);
     crate::vault::refuse_folders_in_use(root, &leaving)?;
     apply_changes(
         &mut after.unlocked_folder.devices,

@@ -278,7 +278,7 @@ fn nested_under(inner: &[OsString], outer: &[OsString]) -> bool {
 mod tests {
     use super::*;
     use crate::folder_list::unlocked::UnlockedRow;
-    use crate::folder_list::Row;
+    use crate::folder_list::{PlacedRow, Row};
     use crate::test_support::{data_folder_with, exact_tempdir, quiet_settings, FAST_KDF};
 
     #[test]
@@ -406,7 +406,7 @@ mod tests {
                 path: crate::host_fs::path_text(path),
                 id: None,
             };
-            UnlockedPlace::AppRow(UnlockedRow::new(row, None))
+            UnlockedPlace::AppRow(UnlockedRow::new(PlacedRow::unplaced(row), None))
         };
         let chain = [place(&gone), place(&drive)];
         assert!(matches!(

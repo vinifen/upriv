@@ -46,7 +46,7 @@ const t = (key: string, params?: I18nParams) =>
 const SWITCHED: FolderSwitch = {
   list: "backup_folder",
   vault: "notes",
-  to: { kind: "row", number: 1, name: "USB" },
+  to: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
   skipped: null,
 };
 

@@ -138,8 +138,7 @@ export function useFolderDrag<T>(
   };
 
   return {
-    row: (place: number | null) => (node: T | null) => {
-      if (!place) return;
+    row: (place: number) => (node: T | null) => {
       if (node) nodes.current.set(place, node);
       else nodes.current.delete(place);
     },
@@ -149,15 +148,11 @@ export function useFolderDrag<T>(
      * What a card's grip and Position field work on; `move` is the typed one.
      * `moveBy` moves the choice that many places.
      */
-    position: (
-      place: number | null,
-      count: number,
-      moveBy: (by: number) => void,
-    ): FolderPosition => ({
-      place: place ?? 0,
+    position: (place: number, count: number, moveBy: (by: number) => void): FolderPosition => ({
+      place,
       count,
       move: (to) => {
-        if (!place || to === place) return;
+        if (to === place) return;
         setMoved({ place: to, typed: true });
         moveBy(to - place);
       },

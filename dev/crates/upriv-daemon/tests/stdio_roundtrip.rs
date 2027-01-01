@@ -1316,7 +1316,11 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
     }
     let away = base.join("first-away");
     let path = |folder: &std::path::Path| folder.to_str().unwrap().to_owned();
-    let row = |number: u32, name: &str| json!({ "kind": "row", "number": number, "name": name });
+    let row = |number: u32, name: &str, folder| {
+        json!({
+            "kind": "row", "number": number, "place": number, "name": name, "path": path(folder),
+        })
+    };
     let resolve = || json!({ "initialSettings": { "locale": "en" } });
 
     launch(&home, |call| {
@@ -1341,10 +1345,13 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
         let failed = call("data_folder_resolve", resolve());
         assert_eq!(failed["status"], "choice_failed", "{failed}");
         let search = call("data_folder_search", json!({ "job": "stdio-search" }));
-        assert_eq!(search["found"], row(2, "Second"));
-        assert_eq!(search["switch"]["to"], row(2, "Second"));
-        assert_eq!(search["switch"]["last"], row(1, "First"));
-        assert_eq!(search["switch"]["skipped"]["choice"], row(1, "First"));
+        assert_eq!(search["found"], row(2, "Second", &second));
+        assert_eq!(search["switch"]["to"], row(2, "Second", &second));
+        assert_eq!(search["switch"]["last"], row(1, "First", &first));
+        assert_eq!(
+            search["switch"]["skipped"]["choice"],
+            row(1, "First", &first)
+        );
         let found = call("data_folder_resolve", resolve());
         assert_eq!(found["rootPath"], path(&second));
         assert_eq!(found["switch"], Value::Null, "the search told it");
@@ -1354,16 +1361,23 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
 
         std::fs::rename(&away, &first).unwrap();
         let back = call("data_folder_returned", json!({}));
-        assert_eq!(back, json!({ "choice": row(1, "First"), "waiting": false }));
+        assert_eq!(
+            back,
+            json!({ "choice": row(1, "First", &first), "waiting": false })
+        );
         let list = call("data_folder_list", json!({}));
-        assert_eq!(list["inUse"], row(2, "Second"), "Upriv stays where it is");
+        assert_eq!(
+            list["inUse"],
+            row(2, "Second", &second),
+            "Upriv stays where it is"
+        );
     });
 
     launch(&home, |call| {
         let found = call("data_folder_resolve", resolve());
         assert_eq!(found["rootPath"], path(&first));
-        assert_eq!(found["switch"]["to"], row(1, "First"));
-        assert_eq!(found["switch"]["last"], row(2, "Second"));
+        assert_eq!(found["switch"]["to"], row(1, "First", &first));
+        assert_eq!(found["switch"]["last"], row(2, "Second", &second));
         assert_eq!(found["awaiting"], false);
 
         let probe = call("data_folder_delete_probe", json!({ "row": 1 }));

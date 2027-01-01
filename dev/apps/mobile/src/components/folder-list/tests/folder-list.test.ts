@@ -58,7 +58,12 @@ vi.mock("@/platform/native/safDataFolder", () => ({
   safHasGrant: (uri: string) => safHasGrant(uri),
 }));
 vi.mock("@/theme", () => ({ useTheme: () => ({ colors: {}, typography: {} }) }));
-vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      [key, ...Object.values(params ?? {})].join(" "),
+  }),
+}));
 
 const PHONE = "c".repeat(32);
 const CARD = "content://com.android.externalstorage.documents/tree/1234-5678%3AUpriv";
@@ -122,6 +127,27 @@ it("says what to do about a saved folder that does not answer, and checks it alo
 
   await show("no_permission");
   expect(labels()).not.toContain(CHECK_AGAIN);
+});
+
+it("names a folder with no name by its place, and one the person named as they did", async () => {
+  const row = (number: number, name: string) => ({ number, name, path: `${CARD}%2F${number}` });
+  const group = { ...SAVED[PHONE], next_number: 9, rows: [row(7, ""), row(8, "Folder 4")] };
+  const inOrder = (order: (number | "default")[]) => ({ [PHONE]: { ...group, order } });
+  const titles = () => all("row-text").map((node) => node.props.title as string);
+  const t = (place: number) => `folder_list.row.unnamed ${place}`;
+
+  const saved = inOrder([8, 7, "default"]);
+  await show("ok", { saved, groups: saved });
+  expect(titles()).toEqual(["Folder 4", t(2), "Default folder"]);
+  await show("ok", { saved, groups: inOrder([7, 8, "default"]) });
+  expect(titles()).toEqual([t(1), "Folder 4", "Default folder"]);
+
+  // Taken off the list, it keeps the name of its saved place.
+  const without = {
+    [PHONE]: { ...group, order: [8, "default" as const], rows: [row(8, "Folder 4")] },
+  };
+  await show("ok", { saved, groups: without });
+  expect(titles()).toEqual(["Folder 4", t(2), "Default folder"]);
 });
 
 it("offers Confirm alone while this phone has no access, then checks the folder", async () => {

@@ -5875,10 +5875,13 @@ mode = "encrypted"
         settings.backup.devices.order_here(this_device())
     }
 
-    fn row_named(number: u32) -> crate::folder_list::ChoiceName {
+    /// The row `number`, with no name, at the place of its number.
+    fn row_named(number: u32, path: &Path) -> crate::folder_list::ChoiceName {
         crate::folder_list::ChoiceName::Row {
             number,
+            place: number,
             name: String::new(),
+            path: path_text(path),
         }
     }
 
@@ -6051,9 +6054,11 @@ mode = "encrypted"
         crate::settings::save_vault_settings(&vault_dir, &settings).unwrap();
         app_backup_row(&root, shared.path());
 
-        let row = |number, name: &str| crate::folder_list::ChoiceName::Row {
+        let row = |number, name: &str, folder: &Path| crate::folder_list::ChoiceName::Row {
             number,
+            place: number,
             name: name.into(),
+            path: path_text(folder),
         };
         let folder = |dir: &Path| Some(path_text(dir));
         assert_eq!(
@@ -6061,17 +6066,17 @@ mode = "encrypted"
             [
                 BackupDestination {
                     path: own.path().join("upriv-backups/notes"),
-                    choice: row(1, ""),
+                    choice: row(1, "", own.path()),
                     folder: folder(own.path()),
                 },
                 BackupDestination {
                     path: named.path().join("upriv-backups/notes"),
-                    choice: row(2, "USB disk"),
+                    choice: row(2, "USB disk", named.path()),
                     folder: folder(named.path()),
                 },
                 BackupDestination {
                     path: shared.path().join("upriv-backups").join("notes"),
-                    choice: row(1, ""),
+                    choice: row(1, "", shared.path()),
                     folder: folder(shared.path()),
                 },
                 BackupDestination {
@@ -6112,11 +6117,11 @@ mode = "encrypted"
         let in_second = second.join("upriv-backups/notes");
         assert_eq!(backups_of(&written.path).unwrap(), in_second);
         let told = written.switched.expect("told");
-        assert_eq!(told.to, row_named(2));
+        assert_eq!(told.to, row_named(2, &second));
         assert_eq!(
             told.skipped,
             Some(Skipped {
-                choice: row_named(1),
+                choice: row_named(1, &first),
                 reason: FolderState::Missing
             })
         );
@@ -6130,10 +6135,34 @@ mode = "encrypted"
         let in_first = first.join("upriv-backups/notes");
         assert_eq!(backups_of(&written.path).unwrap(), in_first);
         let told = written.switched.expect("told");
-        assert_eq!((told.to, told.skipped), (row_named(1), None));
+        assert_eq!((told.to, told.skipped), (row_named(1, &first), None));
         assert_eq!(close_backup(&root).switched, None);
         assert_eq!(order(&root), listed);
         assert_eq!(rotating_zips(&in_second).len(), 1, "what it holds stays");
+    }
+
+    /// The choice of this run goes first, and its name stays the one its
+    /// place in the saved order gives it.
+    #[test]
+    fn a_choice_of_this_run_that_is_away_is_named_by_its_saved_place() {
+        use crate::folder_list::session::{set_list_pick, Member, Pick};
+        let first = exact_tempdir();
+        let second = first.path().join("unplugged");
+        let (_keep, root) = vault_with_rows(&[first.path(), &second], 1);
+        let pick = Pick {
+            choice: Member::Row(2),
+            path: Some(path_text(&second)),
+        };
+        set_list_pick(
+            root.root(),
+            ListKind::BackupFolder,
+            Some("notes"),
+            Some(pick),
+        );
+        let told = close_backup(&root).switched.expect("told");
+        assert_eq!(told.to, row_named(1, first.path()));
+        let skipped = told.skipped.expect("the choice of this run");
+        assert_eq!(skipped.choice, row_named(2, &second));
     }
 
     #[test]
@@ -6382,7 +6411,7 @@ mode = "encrypted"
             closed.backup_folder.as_deref(),
             first.join("upriv-backups/notes").to_str()
         );
-        assert_eq!(closed.backup_switched.unwrap().to, row_named(1));
+        assert_eq!(closed.backup_switched.unwrap().to, row_named(1, &first));
         assert_no_backup(&lock_unchanged(&root));
     }
 
@@ -6767,7 +6796,10 @@ mode = "encrypted"
         assert_no_backup(&lock_unchanged(&root));
         assert!(rotating_zips(&dir).is_empty());
         let closed = lock_with(&root, b"two");
-        assert_eq!(closed.backup_switched.expect("told").to, row_named(1));
+        assert_eq!(
+            closed.backup_switched.expect("told").to,
+            row_named(1, &drive)
+        );
         assert_eq!(rotating_zips(&dir).len(), 1);
     }
 

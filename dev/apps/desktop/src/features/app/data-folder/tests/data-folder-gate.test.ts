@@ -82,7 +82,7 @@ const firstRun: DataFolderResolveResult = {
 
 const usbFailed = {
   status: "choice_failed",
-  choice: { kind: "row", number: 2, name: "USB" },
+  choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
   reason: "missing",
   ended: [],
   fileNotices: [],
@@ -99,7 +99,7 @@ const found = {
   tooNew: [],
 } satisfies DataFolderResolveResult;
 
-const USB = { kind: "row", number: 2, name: "USB" } as const;
+const USB = { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" } as const;
 
 /** The first folder is back, so Upriv opened it; the USB drive was used last time. */
 const openedDefault: DataFolderSwitch = {

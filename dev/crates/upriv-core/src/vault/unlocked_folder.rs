@@ -26,7 +26,7 @@ use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::unlocked::{
     self, encrypted_folder_on, ensure_upriv_folder, EncryptedSwitch, UnlockedPlace,
 };
-use crate::folder_list::{first_that_works, ListKind, Skipped, Switch, Try, Walk};
+use crate::folder_list::{first_that_works, ListKind, Row, Skipped, Switch, Try, Walk};
 use crate::folder_probe::{
     can_hold_name, probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
     FOLDER_SWITCH_CHECK_LIMIT,
@@ -769,13 +769,13 @@ pub(crate) fn open_vault_names_under(root: &DataFolder, upriv_folder: &Path) -> 
 }
 
 /// Refuse to let rows go while an open vault uses their `upriv-unlocked`.
-pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]) -> Result<()> {
+pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[Row]) -> Result<()> {
     if leaving.is_empty() {
         return Ok(());
     }
     let in_use = folders_in_use(root);
-    for place in leaving {
-        let upriv_folder = place.upriv_folder(root.root());
+    for row in leaving {
+        let upriv_folder = unlocked::upriv_folder_of_row(row);
         if in_use
             .iter()
             .any(|folder| folder.starts_with(&upriv_folder))
@@ -874,7 +874,7 @@ mod tests {
     use crate::folder_list::moved::tests::pretend_drive;
     use crate::folder_list::unlocked::UnlockedRow;
     use crate::folder_list::Choice;
-    use crate::folder_list::{Row, FOLDER_FILE_NAME};
+    use crate::folder_list::{PlacedRow, FOLDER_FILE_NAME};
     use crate::test_support::{data_folder_with, exact_tempdir, made_upriv_unlocked};
 
     const LIMIT: Duration = FOLDER_STATUS_CHECK_LIMIT;
@@ -886,7 +886,7 @@ mod tests {
             path: path_text(path),
             id: id.map(str::to_string),
         };
-        UnlockedPlace::AppRow(UnlockedRow::new(row, None))
+        UnlockedPlace::AppRow(UnlockedRow::new(PlacedRow::unplaced(row), None))
     }
 
     #[test]

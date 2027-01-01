@@ -308,7 +308,10 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
     let device = this_device();
     let opened = opened_choice(&app_home);
     let found_at = opened.as_ref().and_then(|opened| opened.found_at.clone());
-    let place = opened.map_or_else(|| first_place(&list, device), |opened| opened.place);
+    let place = opened.map_or_else(
+        || first_place(&list, device),
+        |opened| opened.place.in_list(&list, device),
+    );
     match place {
         DataFolderPlace::Default => {
             let (anchor, landed) = match options.binary_dir.as_deref() {
@@ -348,7 +351,8 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 }),
             }
         }
-        DataFolderPlace::Row(row) => {
+        DataFolderPlace::Row(placed) => {
+            let row = &placed.row;
             let system = list
                 .devices
                 .here(device)
@@ -357,16 +361,16 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 || crate::paths::stored::marker(system, &row.path).is_some()
             {
                 return Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Refused,
                 });
             }
-            let folder = found_at.unwrap_or_else(|| data_folder_of_row(&row));
+            let folder = found_at.unwrap_or_else(|| data_folder_of_row(row));
             if crate::host_fs::is_unmounted_saf_root(&folder) {
                 // The platform could not mount the row's tree: its drive is
                 // away or its grant is gone.
                 return Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Missing,
                 });
             }
@@ -374,18 +378,18 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 Ok(Some(root)) => Ok(ResolveDataFolder::Found {
                     root,
                     source: DataFolderSource::Row,
-                    place: Some(DataFolderPlace::Row(row)),
+                    place: Some(DataFolderPlace::Row(placed)),
                 }),
                 Ok(None) => Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Missing,
                 }),
                 Err(UprivError::DataFolderDeleting(_)) => Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::Deleting,
                 }),
                 Err(UprivError::Io(error)) => Ok(ResolveDataFolder::ChoiceFailed {
-                    place: DataFolderPlace::Row(row),
+                    place: DataFolderPlace::Row(placed),
                     reason: FolderState::of_io(&error),
                 }),
                 Err(error) => Err(error),
@@ -452,7 +456,7 @@ pub(crate) fn choice_folder() -> Result<PathBuf> {
         None => first_place(&data_folder_list_in_use(&home)?, this_device()),
     };
     match place {
-        DataFolderPlace::Row(row) => Ok(PathBuf::from(row.path)),
+        DataFolderPlace::Row(placed) => Ok(PathBuf::from(placed.row.path)),
         DataFolderPlace::Default => default_data_folder(),
     }
 }
@@ -677,7 +681,7 @@ mod tests {
         list_with(bin.path(), &[&gone]);
         match resolve_data_folder(bin_options(bin.path())).unwrap() {
             ResolveDataFolder::ChoiceFailed { place, reason } => {
-                assert!(matches!(place, DataFolderPlace::Row(row) if row.number == 1));
+                assert!(matches!(place, DataFolderPlace::Row(placed) if placed.row.number == 1));
                 assert_eq!(reason, FolderState::Missing);
             }
             other => panic!("expected the row to fail, got {other:?}"),

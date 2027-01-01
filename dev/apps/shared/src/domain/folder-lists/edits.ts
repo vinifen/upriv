@@ -326,6 +326,8 @@ export interface DisplayChoice<F extends string> {
   row: FolderRow | null;
   /** A saved row the draft removed: it goes with Save, and Undo brings it back. */
   removed: boolean;
+  /** Its place in the order, from 1; a removed row's is the one it is saved with. */
+  place: number;
 }
 
 /**
@@ -349,20 +351,23 @@ export function displayChoices<F extends string>(
   saved: DeviceGroup<F> | undefined,
   draft: Pick<DeviceGroup<F>, "order" | "rows">,
 ): DisplayChoice<F>[] {
-  const shown: DisplayChoice<F>[] = draft.order.map((choice) => ({
+  const shown: DisplayChoice<F>[] = draft.order.map((choice, index) => ({
     choice,
     row: draft.rows.find((row) => row.number === choice) ?? null,
     removed: false,
+    place: index + 1,
   }));
+  const savedOrder = saved?.order ?? [];
   // Last to first, so removed rows next to each other keep their order.
   for (const row of [...(saved?.rows ?? [])].reverse()) {
     if (draft.rows.some((other) => other.number === row.number)) continue;
     const at = savedPlace<F>(
       row.number,
-      saved?.order ?? [],
+      savedOrder,
       shown.map(({ choice }) => choice),
     );
-    shown.splice(at, 0, { choice: row.number, row, removed: true });
+    const place = savedOrder.indexOf(row.number) + 1;
+    shown.splice(at, 0, { choice: row.number, row, removed: true, place });
   }
   return shown;
 }

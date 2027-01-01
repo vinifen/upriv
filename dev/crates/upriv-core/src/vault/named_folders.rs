@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use crate::device::this_device;
 use crate::error::Result;
-use crate::folder_list::backup::BackupPlace;
+use crate::folder_list::backup;
 use crate::folder_list::folder_file::folder_id;
-use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
+use crate::folder_list::unlocked;
 use crate::paths::DataFolder;
 use crate::settings::app_settings::read_app_settings_at;
 use crate::settings::{known_vault_ids, load_vault_settings, VaultSettings};
@@ -37,11 +37,9 @@ impl NamedFolders {
             for settings in vaults_but(root, None)? {
                 rows.extend_from_slice(settings.unlocked_folder.devices.rows_here(device));
             }
-            let named = rows.into_iter().map(|row| {
-                let id = row.id.clone();
-                let place = UnlockedPlace::AppRow(UnlockedRow::new(row, None));
-                (place.upriv_folder(root.root()), id)
-            });
+            let named = rows
+                .into_iter()
+                .map(|row| (unlocked::upriv_folder_of_row(&row), row.id));
             Ok(named.collect())
         };
         Self {
@@ -59,10 +57,9 @@ impl NamedFolders {
             for settings in vaults_but(root, Some(leaving))? {
                 rows.extend_from_slice(settings.backup.devices.rows_here(device));
             }
-            let named = rows.into_iter().filter_map(|row| {
-                let id = row.id.clone();
-                Some((BackupPlace::AppRow(row).upriv_folder()?, id))
-            });
+            let named = rows
+                .into_iter()
+                .map(|row| (backup::upriv_folder_of_row(&row), row.id));
             Ok(named.collect())
         };
         Self {

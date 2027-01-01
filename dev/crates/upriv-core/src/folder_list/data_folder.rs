@@ -17,7 +17,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use super::chain::{ChoiceName, Switch};
-use super::model::{prepare_groups, Choice, DeviceGroups, FixedChoice, Row};
+use super::model::{prepare_groups, Choice, DeviceGroups, FixedChoice, PlacedRow, Row};
 use super::path_rules::ListKind;
 use crate::device::{DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
@@ -160,14 +160,14 @@ pub struct DataFolderSwitch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DataFolderPlace {
     Default,
-    Row(Row),
+    Row(PlacedRow),
 }
 
 impl DataFolderPlace {
     pub fn choice(&self) -> Choice<DataFolderChoice> {
         match self {
             Self::Default => Choice::Fixed(DataFolderChoice::Default),
-            Self::Row(row) => Choice::Row(row.number),
+            Self::Row(PlacedRow { row, .. }) => Choice::Row(row.number),
         }
     }
 
@@ -184,8 +184,13 @@ impl DataFolderPlace {
     pub fn row(&self) -> Option<&Row> {
         match self {
             Self::Default => None,
-            Self::Row(row) => Some(row),
+            Self::Row(PlacedRow { row, .. }) => Some(row),
         }
+    }
+
+    /// This choice as `list` holds it now, or as it is once `list` lost it.
+    pub(crate) fn in_list(self, list: &DataFolderList, device: &ThisDevice) -> Self {
+        place_of(list, device, self.choice()).unwrap_or(self)
     }
 
     /// Whether `other` is the same choice at the same path, whatever its name.
@@ -205,8 +210,7 @@ pub fn place_of(
         Choice::Fixed(DataFolderChoice::Default) => Some(DataFolderPlace::Default),
         Choice::Row(number) => list
             .devices
-            .row_here(device, number)
-            .cloned()
+            .placed_here(device, number)
             .map(DataFolderPlace::Row),
     }
 }
@@ -314,6 +318,12 @@ mod tests {
         }
     }
 
+    /// The row `number`, at `place` of the list.
+    fn placed(place: u32, number: u32, path: &str) -> DataFolderPlace {
+        let row = row(number, path);
+        DataFolderPlace::Row(PlacedRow { row, place })
+    }
+
     #[test]
     fn a_device_with_no_group_uses_default() {
         let here = device(b"desk");
@@ -341,10 +351,7 @@ mod tests {
         let raw = std::fs::read_to_string(list_path(home.path())).unwrap();
         assert!(raw.starts_with("# Upriv data folder list."));
         assert_eq!(load_data_folder_list(home.path()).unwrap(), list);
-        assert_eq!(
-            first_place(&list, &here),
-            DataFolderPlace::Row(row(1, "/media/usb"))
-        );
+        assert_eq!(first_place(&list, &here), placed(1, 1, "/media/usb"));
 
         save_data_folder_list(home.path(), &DataFolderList::default()).unwrap();
         assert!(!list_path(home.path()).exists());
@@ -384,9 +391,9 @@ mod tests {
         assert_eq!(
             chain(&list, &here),
             vec![
-                DataFolderPlace::Row(row(2, "/media/b")),
+                placed(1, 2, "/media/b"),
                 DataFolderPlace::Default,
-                DataFolderPlace::Row(row(1, "/media/a")),
+                placed(3, 1, "/media/a"),
             ]
         );
     }
@@ -409,7 +416,7 @@ mod tests {
                 ..DeviceGroup::for_device(&here)
             },
         );
-        let usb = DataFolderPlace::Row(row(1, "/media/a"));
+        let usb = placed(1, 1, "/media/a");
         for found_at in [None, Some(Path::new("/media/b"))] {
             let used = LastUsed::of(&usb, found_at);
             assert_eq!(used.found_at.is_some(), found_at.is_some());
@@ -434,13 +441,16 @@ mod tests {
             DataFolderPlace::Default.choice_name(),
             ChoiceName::Fixed { choice: "default" }
         );
-        let mut usb = row(2, "/media/usb");
-        usb.name = "USB".into();
+        let mut row = row(2, "/media/usb");
+        row.name = "USB".into();
+        let usb = DataFolderPlace::Row(PlacedRow { row, place: 1 });
         assert_eq!(
-            DataFolderPlace::Row(usb).choice_name(),
+            usb.choice_name(),
             ChoiceName::Row {
                 number: 2,
-                name: "USB".into()
+                place: 1,
+                name: "USB".into(),
+                path: "/media/usb".into(),
             }
         );
     }

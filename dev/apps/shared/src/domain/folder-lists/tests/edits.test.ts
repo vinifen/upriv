@@ -331,6 +331,10 @@ describe("change sets", () => {
       "default",
     ]);
 
+    // Each row of the draft has its place there, and a removed one its saved place.
+    const shownPlaces = displayChoices(saved[here.id], withoutMiddle[here.id]);
+    expect(shownPlaces.map(({ place }) => place)).toEqual([1, 2, 2, 3]);
+
     const restored = restoreRow(withoutMiddle, saved, here.id, 2, APP_BACKUP_LIST);
     expect(restored[here.id].order).toEqual([3, 2, 1, "default"]);
     expect(isEmptyListChanges(listChanges(saved, restored, APP_BACKUP_LIST))).toBe(true);

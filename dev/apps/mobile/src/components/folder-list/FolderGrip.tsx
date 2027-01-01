@@ -31,10 +31,9 @@ export function useRowDrag() {
 /** What the card at `place` wears while a drag is over it, and for a moment after it moved. */
 export function rowDragStyle(
   drag: RowDrag,
-  place: number | null,
+  place: number,
   colors: ThemeColors,
 ): StyleProp<ViewStyle> {
-  if (place === null) return null;
   if (drag.target === place) return { borderColor: colors.accent, borderWidth: 2 };
   if (drag.moved !== place) return null;
   return { backgroundColor: mixHex(colors.surfaceContainer, colors.accent, 0.18) };

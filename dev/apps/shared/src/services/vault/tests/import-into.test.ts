@@ -133,7 +133,10 @@ describe("importedIntoText", () => {
           list: "backup_folder",
           vault: "notes",
           to: { kind: "fixed", choice: "default" },
-          skipped: { choice: { kind: "row", number: 1, name: "USB" }, reason: "missing" },
+          skipped: {
+            choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+            reason: "missing",
+          },
         },
       },
     });

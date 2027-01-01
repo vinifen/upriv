@@ -307,7 +307,7 @@ describe("the phone's data folder", () => {
     state.away.add(ROW);
     rpc.rpcDataFolderResolve.mockResolvedValue({
       status: "choice_failed",
-      choice: { kind: "row", number: 1, name: "SD card" },
+      choice: { kind: "row", number: 1, place: 1, name: "SD card", path: "/mnt/SD-card" },
       reason: "missing",
       ended: [],
       fileNotices: [],
@@ -441,7 +441,7 @@ describe("the phone's data folder", () => {
     state.list = { ...state.list, groups: phoneGroups(DEFAULT_FIRST), inUse: "default" };
     state.away.add(ROW);
     const firstAway = {
-      choice: { kind: "row", number: 1, name: "SD card" },
+      choice: { kind: "row", number: 1, place: 1, name: "SD card", path: "/mnt/SD-card" },
       reason: "missing",
     };
     rpc.rpcDataFolderApply.mockImplementationOnce(async () => {
@@ -529,7 +529,13 @@ describe("the phone's data folder", () => {
   });
 
   it("serves the row again once a search finds it answers", async () => {
-    const row = { kind: "row" as const, number: 1, name: "SD card" };
+    const row = {
+      kind: "row" as const,
+      number: 1,
+      place: 1,
+      name: "SD card",
+      path: "/mnt/SD-card",
+    };
     const { dataFolder } = await services();
     await dataFolder.resolve(RESOLVE);
     expect(state.root).toBe(ROW);

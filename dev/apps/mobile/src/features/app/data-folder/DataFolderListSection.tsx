@@ -3,11 +3,11 @@ import { StyleSheet, Text, View } from "react-native";
 import {
   DATA_FOLDER_LIST,
   DELETE_MODE_I18N,
+  choiceLabel,
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   holdsTooNew,
   jobStepCopy,
-  rowLabel,
   type Choice,
   type DataFolderChoice,
   type DataFolderConfirmAction,
@@ -476,8 +476,10 @@ export function DataFolderListSection({
     );
   };
 
-  const runningRow = list.shownHere?.rows.find((row) => row.number === deleteRunning?.target.row);
-  const runningTargetLabel = runningRow ? rowLabel(runningRow, t) : t("folder_list.choice.default");
+  const runningTargetLabel =
+    deleteRunning === null
+      ? undefined
+      : choiceLabel(deleteRunning.target.row ?? "default", list.shownHere, t);
   // A phone checks Default only while it is the data folder, or nothing is; a
   // check that failed says so.
   const defaultStatus =

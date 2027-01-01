@@ -13,7 +13,7 @@ function toast(answer: Record<string, unknown>, inCloseAll = false) {
 const SWITCHED = {
   list: "backup_folder",
   vault: "notes",
-  to: { kind: "row", number: 1, name: "USB" },
+  to: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
 };
 
 describe("closeToast", () => {

@@ -20,7 +20,7 @@ pub use chain::{first_that_works, ChoiceName, Skipped, StandIn, Switch, Try, Wal
 pub use folder_file::FOLDER_FILE_NAME;
 pub use model::{
     apply_changes, Choice, DeviceGroup, DeviceGroups, FixedChoice, GroupChange, ListChanges,
-    ListedRow, Row, ROW_NAME_MAX_CHARS,
+    ListedRow, PlacedRow, Row, ROW_NAME_MAX_CHARS,
 };
 pub use path_rules::{
     address_folder_name, is_within, path_issue, same_path, ListKind, PathIssue,

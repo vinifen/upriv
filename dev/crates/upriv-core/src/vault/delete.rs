@@ -49,8 +49,8 @@ use std::path::{Path, PathBuf};
 
 use crate::device::this_device;
 use crate::error::{Result, UprivError};
-use crate::folder_list::backup::BackupPlace;
-use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
+use crate::folder_list::backup;
+use crate::folder_list::unlocked;
 use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
@@ -236,7 +236,7 @@ fn delete_as(
             .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
         refuse_newer_data_folder_backups(&vault_dir)?;
         let mut outside = outside_zips(root, &vault_dir, choice.outside_backups)?;
-        let row_folders = RowFolders::of(root, &settings);
+        let row_folders = RowFolders::of(&settings);
         mark_deleting(&vault_dir, settings, choice)?;
         super::plain::clear_for_delete(root, vault_id)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
@@ -277,22 +277,14 @@ struct RowFolders {
 }
 
 impl RowFolders {
-    fn of(root: &DataFolder, settings: &VaultSettings) -> Self {
+    fn of(settings: &VaultSettings) -> Self {
         let device = this_device();
         let unlocked = settings.unlocked_folder.devices.rows_here(device).iter();
         let backups = settings.backup.devices.rows_here(device).iter();
         Self {
-            unlocked: unlocked
-                .map(|row| {
-                    let row = UnlockedRow::new(row.clone(), None);
-                    UnlockedPlace::VaultRow(row).upriv_folder(root.root())
-                })
-                .collect(),
+            unlocked: unlocked.map(unlocked::upriv_folder_of_row).collect(),
             backups: backups
-                .filter_map(|row| {
-                    let upriv_folder = BackupPlace::VaultRow(row.clone()).upriv_folder()?;
-                    Some(upriv_folder.join(&settings.vault.id))
-                })
+                .map(|row| backup::upriv_folder_of_row(row).join(&settings.vault.id))
                 .collect(),
         }
     }
@@ -1026,6 +1018,7 @@ mod tests {
                     membership: None,
                     system: crate::device::DeviceSystem::Linux,
                     order: vec![crate::folder_list::Choice::Row(1)],
+                    first: None,
                     next_number: 2,
                     rows: vec![crate::folder_list::Row {
                         number: 1,

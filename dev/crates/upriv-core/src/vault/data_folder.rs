@@ -38,7 +38,7 @@ use crate::folder_list::folder_file::{claim, Kept, OtherFolder};
 use crate::folder_list::moved::{find_moved, SlowDrives, Sought};
 use crate::folder_list::{
     address_folder_name, apply_changes, first_that_works, path_issue, row_folder, Choice,
-    ChoiceName, ListChanges, ListKind, Row, Skipped, Switch, Try, Walk,
+    ChoiceName, ListChanges, ListKind, PlacedRow, Row, Skipped, Switch, Try, Walk,
 };
 use crate::folder_probe::{
     probe_writable, within_limit, CheckKind, FolderState, FOLDER_STATUS_CHECK_LIMIT,
@@ -85,10 +85,7 @@ pub fn data_folder_view() -> Result<DataFolderView> {
         o.preferred.as_ref().is_some_and(|p| p.is(&o.place))
             && !first_place(&list, this_device()).is(&o.place)
     });
-    let in_use = opened.map(|opened| {
-        let choice = opened.place.choice();
-        list.devices.choice_name(this_device(), choice)
-    });
+    let in_use = opened.map(|opened| opened.place.in_list(&list, this_device()).choice_name());
     let default_folder = match DeviceSystem::current() {
         DeviceSystem::Android => None,
         _ => Some(default_data_folder()?),
@@ -500,8 +497,7 @@ pub(crate) fn data_folder_target(
                     .ok_or_else(|| UprivError::FolderListInvalid {
                         detail: format!("unknown data folder row {number}"),
                     })?;
-                let is_opened =
-                    matches!(&opened, DataFolderPlace::Row(row) if row.number == number);
+                let is_opened = opened.choice() == Choice::Row(number);
                 let folder = match (is_opened, &active_root) {
                     (true, Some(active)) => active.clone(),
                     _ => {
@@ -842,7 +838,7 @@ fn open_place(
             folder: default.to_path_buf(),
             made: None,
         },
-        DataFolderPlace::Row(row) => {
+        DataFolderPlace::Row(PlacedRow { row, .. }) => {
             if !row.usable(device, ListKind::DataFolder) {
                 return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
             }
@@ -893,7 +889,7 @@ fn open_place(
             return Err(error);
         }
     };
-    let saved_place = place_of(&list, device, place.choice()).unwrap_or_else(|| place.clone());
+    let saved_place = place.clone().in_list(&list, device);
     set_opened_choice(OpenedChoice {
         preferred: request.open.map(|_| saved_place.clone()),
         home: home.to_path_buf(),
@@ -972,7 +968,7 @@ fn folder_of(opened: &OpenedChoice, default: &Path) -> PathBuf {
     match (&opened.place, &opened.found_at) {
         (DataFolderPlace::Default, _) => default.to_path_buf(),
         (DataFolderPlace::Row(_), Some(found)) => found.clone(),
-        (DataFolderPlace::Row(row), None) => data_folder_of_row(row),
+        (DataFolderPlace::Row(placed), None) => data_folder_of_row(&placed.row),
     }
 }
 
@@ -985,7 +981,7 @@ fn other_markers(list: &DataFolderList, choice: Choice<DataFolderChoice>) -> Vec
         .filter_map(|other| {
             let (folder, id) = match other {
                 DataFolderPlace::Default => (default_data_folder().ok()?, None),
-                DataFolderPlace::Row(row) => (row_folder(&row.path), row.id),
+                DataFolderPlace::Row(placed) => (row_folder(&placed.row.path), placed.row.id),
             };
             Some((folder.join(".upriv"), id))
         })
@@ -1305,7 +1301,7 @@ fn look_for(place: &DataFolderPlace, default: &Path, limit: Duration, slow: Slow
             None => Err(check.state),
         }
     };
-    let DataFolderPlace::Row(row) = place else {
+    let Some(row) = place.row() else {
         return holds_one(default).map(|()| None);
     };
     if !row.usable(this_device(), ListKind::DataFolder) {
@@ -1618,10 +1614,13 @@ mod tests {
         }
     }
 
-    fn row_named(number: u32) -> ChoiceName {
+    /// The row `number`, with no name, at `place` of the saved order.
+    fn row_named(place: u32, number: u32, path: &Path) -> ChoiceName {
         ChoiceName::Row {
             number,
+            place,
             name: String::new(),
+            path: path_text(path),
         }
     }
 
@@ -2272,13 +2271,13 @@ mod tests {
         let rows = vec![row(1, &gone), row(2, empty.path()), row(3, usb.path())];
         save_list(home.path(), rows.clone(), Choice::Row(1));
         let found = search_now();
-        assert_eq!(found.found, Some(row_named(3)));
+        assert_eq!(found.found, Some(row_named(3, 3, usb.path())));
         let switch = found.switch.expect("told");
-        assert_eq!(switch.switch.to, row_named(3));
+        assert_eq!(switch.switch.to, row_named(3, 3, usb.path()));
         assert_eq!(
             switch.switch.skipped,
             Some(Skipped {
-                choice: row_named(1),
+                choice: row_named(1, 1, &gone),
                 reason: FolderState::Missing
             })
         );
@@ -2317,7 +2316,7 @@ mod tests {
         initialize_data_folder(usb.path()).unwrap();
         save_list(home.path(), vec![row(1, usb.path())], DEFAULT);
         let switch = search_now().switch.expect("told");
-        assert_eq!(switch.switch.to, row_named(1));
+        assert_eq!(switch.switch.to, row_named(2, 1, usb.path()));
         assert_eq!(switch.switch.skipped.unwrap().choice, default);
         assert!(!home.path().join(".upriv").exists());
         assert!(!home.path().join("Upriv").exists());
@@ -2337,18 +2336,22 @@ mod tests {
         }
         let rows = vec![row(1, &first), row(2, &second)];
         save_list(home.path(), rows.clone(), Choice::Row(1));
-        assert_eq!(launch(), (Some(row_named(1)), None));
-        assert_eq!(launch(), (Some(row_named(1)), None));
+        assert_eq!(launch(), (Some(row_named(1, 1, &first)), None));
+        assert_eq!(launch(), (Some(row_named(1, 1, &first)), None));
         assert!(!waits_for_data_folder());
 
         let away = drives.path().join("away");
         std::fs::rename(&first, &away).unwrap();
         let (opened, told) = launch();
-        assert_eq!(opened, Some(row_named(2)));
+        assert_eq!(opened, Some(row_named(2, 2, &second)));
         let told = told.expect("another data folder");
-        assert_eq!(told.last, Some(row_named(1)));
+        assert_eq!(told.last, Some(row_named(1, 1, &first)));
         assert_eq!(told.switch.skipped.unwrap().reason, FolderState::Missing);
-        assert_eq!(launch(), (Some(row_named(2)), None), "told once");
+        assert_eq!(
+            launch(),
+            (Some(row_named(2, 2, &second)), None),
+            "told once"
+        );
 
         // It comes back while Upriv runs: nothing changes on its own, and the
         // person is told once.
@@ -2361,17 +2364,20 @@ mod tests {
         assert_eq!(
             returned_data_folder().unwrap(),
             DataFolderReturned {
-                choice: Some(row_named(1)),
+                choice: Some(row_named(1, 1, &first)),
                 waiting: false
             }
         );
         assert_eq!(returned_data_folder().unwrap().choice, None);
-        assert_eq!(data_folder_view().unwrap().in_use, Some(row_named(2)));
+        assert_eq!(
+            data_folder_view().unwrap().in_use,
+            Some(row_named(2, 2, &second))
+        );
 
         let (opened, told) = launch();
-        assert_eq!(opened, Some(row_named(1)));
+        assert_eq!(opened, Some(row_named(1, 1, &first)));
         let told = told.expect("back on the first");
-        assert_eq!(told.last, Some(row_named(2)));
+        assert_eq!(told.last, Some(row_named(2, 2, &second)));
         assert_eq!(told.switch.skipped, None);
         assert_eq!(saved_rows(home.path()), rows);
     }
@@ -2399,12 +2405,15 @@ mod tests {
         .unwrap();
         let away = drives.path().join("away");
         std::fs::rename(&second, &away).unwrap();
-        assert_eq!(search_now().found, Some(row_named(1)));
+        assert_eq!(search_now().found, Some(row_named(1, 1, &first)));
         assert!(!data_folder_view().unwrap().session_only);
         std::fs::rename(&away, &second).unwrap();
-        assert_eq!(returned_data_folder().unwrap().choice, Some(row_named(2)));
-        assert_eq!(search_now().found, Some(row_named(2)));
-        assert_eq!(launch().0, Some(row_named(1)));
+        assert_eq!(
+            returned_data_folder().unwrap().choice,
+            Some(row_named(2, 2, &second))
+        );
+        assert_eq!(search_now().found, Some(row_named(2, 2, &second)));
+        assert_eq!(launch().0, Some(row_named(1, 1, &first)));
     }
 
     #[test]
@@ -2433,15 +2442,20 @@ mod tests {
         edited[0].name = "HD".into();
         let applied = apply_data_folder(&named(edited, Choice::Row(1), 1)).unwrap();
         assert!(!applied.switched);
-        assert_eq!(data_folder_view().unwrap().in_use, Some(row_named(2)));
+        assert_eq!(
+            data_folder_view().unwrap().in_use,
+            Some(row_named(2, 2, second.path()))
+        );
 
         let (opened, told) = launch();
         let first = ChoiceName::Row {
             number: 1,
+            place: 1,
             name: "HD".into(),
+            path: path_text(first.path()),
         };
         assert_eq!(opened, Some(first));
-        assert_eq!(told.unwrap().last, Some(row_named(2)));
+        assert_eq!(told.unwrap().last, Some(row_named(2, 2, second.path())));
     }
 
     /// The data folder in use is lost: an edit of the list says so and writes
@@ -2497,7 +2511,7 @@ mod tests {
         assert_eq!(
             applied.first_away,
             Some(Skipped {
-                choice: row_named(2),
+                choice: row_named(1, 2, &gone),
                 reason: FolderState::Missing
             })
         );
@@ -2517,7 +2531,7 @@ mod tests {
 
         std::fs::create_dir(&gone).unwrap();
         initialize_data_folder(&gone).unwrap();
-        assert_eq!(launch().0, Some(row_named(2)));
+        assert_eq!(launch().0, Some(row_named(1, 2, &gone)));
     }
 
     /// A row that opened a data folder keeps its ID: once the drive has
@@ -2533,7 +2547,7 @@ mod tests {
         std::fs::create_dir_all(&saved).unwrap();
         initialize_data_folder(&saved).unwrap();
         save_list(home.path(), vec![row(1, &saved)], Choice::Row(1));
-        assert_eq!(launch(), (Some(row_named(1)), None));
+        assert_eq!(launch(), (Some(row_named(1, 1, &saved)), None));
 
         std::fs::rename(&old, &new).unwrap();
         pretend_drive(&new);
@@ -2542,15 +2556,19 @@ mod tests {
             switch: Switch {
                 list: ListKind::DataFolder,
                 vault: None,
-                to: row_named(1),
+                to: row_named(1, 1, &saved),
                 skipped: None,
                 found_at: Some(place),
             },
             last: None,
         };
-        assert_eq!(launch(), (Some(row_named(1)), Some(found_there)));
+        assert_eq!(launch(), (Some(row_named(1, 1, &saved)), Some(found_there)));
         assert_eq!(root_now(), new.join("Data").canonicalize().unwrap());
-        assert_eq!(launch(), (Some(row_named(1)), None), "the same place");
+        assert_eq!(
+            launch(),
+            (Some(row_named(1, 1, &saved)), None),
+            "the same place"
+        );
         assert_eq!(root_now(), new.join("Data").canonicalize().unwrap());
         let status = data_folder_status(Some(&saved.display().to_string())).unwrap();
         assert_eq!(status.state, FolderState::Ok);
@@ -2572,7 +2590,7 @@ mod tests {
 
         // Another data folder at the saved path is the one the person chose.
         initialize_data_folder(&saved).unwrap();
-        assert_eq!(launch(), (Some(row_named(1)), None));
+        assert_eq!(launch(), (Some(row_named(1, 1, &saved)), None));
         assert_eq!(root_now(), saved.canonicalize().unwrap());
 
         // The place is told again once the row was open at its own path.
@@ -2697,7 +2715,10 @@ mod tests {
 
         // The search names it too, for the toast of the switch.
         assert_eq!(found.ended, vec!["Notes".to_string()]);
-        assert_eq!(found.switch.expect("told").switch.to, row_named(2));
+        assert_eq!(
+            found.switch.expect("told").switch.to,
+            row_named(2, 2, usb.path())
+        );
     }
 
     /// A phone's picked tree over `dir`, also mounted as the data folder the

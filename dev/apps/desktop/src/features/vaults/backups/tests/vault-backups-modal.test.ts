@@ -69,7 +69,7 @@ const ON_DRIVE = backupEntry("20260103000000", {
 const DESTINATIONS: BackupDestination[] = [
   {
     path: "/mnt/drive/upriv-backups/notes",
-    choice: { kind: "row", number: 1, name: "Travel drive" },
+    choice: { kind: "row", number: 1, place: 1, name: "Travel drive", path: "/mnt/Travel-drive" },
     folder: "/mnt/drive",
   },
   {

@@ -137,7 +137,7 @@ describe("parseBackupListing", () => {
 describe("parseBackupDestinations", () => {
   const ROW = {
     path: "/mnt/usb/upriv-backups/notes",
-    choice: { kind: "row", number: 2, name: "USB" },
+    choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
     folder: "/mnt/usb",
   };
 
@@ -185,7 +185,10 @@ describe("parseBackupWritten", () => {
         list: "backup_folder",
         vault: "notes",
         to: { kind: "fixed", choice: "default" },
-        skipped: { choice: { kind: "row", number: 1, name: "USB" }, reason: "missing" },
+        skipped: {
+          choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+          reason: "missing",
+        },
       },
     });
     expect(saved.backup.key).toBe(WIRE_ENTRY.key);

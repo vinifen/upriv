@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::chain::ChoiceName;
 use super::folder_file::{self, Kept};
-use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
+use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, PlacedRow, Row};
 use super::path_rules::{ListKind, UNLOCKED_FOLDER_NAME};
 use crate::device::ThisDevice;
 use crate::error::{Result, UprivError};
@@ -128,7 +128,7 @@ pub fn encrypted_folder_on(app: &AppUnlockedFolders, vault: &VaultUnlockedFolder
 /// A row in use as an unlocked folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnlockedRow {
-    pub row: Row,
+    pub row: PlacedRow,
     /// The lifetime of the row's device group, which a sealed approval is
     /// bound to.
     pub membership: Option<uuid::Uuid>,
@@ -138,19 +138,19 @@ pub struct UnlockedRow {
 }
 
 impl UnlockedRow {
-    pub fn new(row: Row, membership: Option<uuid::Uuid>) -> Self {
+    pub fn new(row: PlacedRow, membership: Option<uuid::Uuid>) -> Self {
         Self {
             row,
             membership,
             found: None,
         }
     }
+}
 
-    /// `upriv-unlocked` in the row's folder, or the row itself when it
-    /// already is one.
-    fn saved_upriv_folder(&self) -> PathBuf {
-        super::upriv_folder_in(&self.row.path, UNLOCKED_FOLDER_NAME)
-    }
+/// `upriv-unlocked` in the row's folder, or the row itself when it already is
+/// one.
+pub(crate) fn upriv_folder_of_row(row: &Row) -> PathBuf {
+    super::upriv_folder_in(&row.path, UNLOCKED_FOLDER_NAME)
 }
 
 /// Where a vault's unlocked folder is on this device.
@@ -186,10 +186,10 @@ impl UnlockedPlace {
     pub fn upriv_folder(&self, data_folder: &Path) -> PathBuf {
         self.unlocked_row().map_or_else(
             || data_folder.join(UNLOCKED_FOLDER_NAME),
-            |row| {
-                row.found
+            |UnlockedRow { row, found, .. }| {
+                found
                     .clone()
-                    .unwrap_or_else(|| row.saved_upriv_folder())
+                    .unwrap_or_else(|| upriv_folder_of_row(&row.row))
             },
         )
     }
@@ -238,11 +238,11 @@ impl UnlockedPlace {
 
     /// The choice as the UI names it.
     pub fn choice_name(&self) -> ChoiceName {
-        self.row().map_or(
+        self.listed().map_or(
             ChoiceName::Fixed {
                 choice: AppUnlockedChoice::BesideDataFolder.as_str(),
             },
-            ChoiceName::of_row,
+            ListedRow::choice_name,
         )
     }
 }
@@ -285,18 +285,25 @@ fn row_here<F: FixedChoice>(
     device: &ThisDevice,
     number: u32,
 ) -> Option<UnlockedRow> {
-    let group = groups.here(device)?;
     Some(UnlockedRow::new(
-        group.row(number)?.clone(),
-        group.membership,
+        groups.placed_here(device, number)?,
+        groups.here(device)?.membership,
     ))
 }
 
 /// The first choice of a vault's own list on this device, for its Info
 /// window: `inherit` follows the app's.
 pub fn vault_choice_name(vault: &VaultUnlockedFolder, device: &ThisDevice) -> ChoiceName {
-    let first = vault.devices.order_here(device)[0];
-    vault.devices.choice_name(device, first)
+    let row = match vault.devices.order_here(device)[0] {
+        Choice::Row(number) => vault.devices.placed_here(device, number),
+        Choice::Fixed(VaultUnlockedChoice::Inherit) => None,
+    };
+    row.as_ref().map_or(
+        ChoiceName::Fixed {
+            choice: VaultUnlockedChoice::Inherit.as_str(),
+        },
+        ChoiceName::of_row,
+    )
 }
 
 /// The folders a fixed choice of the app list names here: a row may not
@@ -353,8 +360,10 @@ mod tests {
         }
     }
 
-    fn app_row(number: u32, path: &str) -> UnlockedPlace {
-        UnlockedPlace::AppRow(UnlockedRow::new(row(number, path), None))
+    /// The row `number`, at `place` of its list.
+    fn placed(place: u32, number: u32, path: &str) -> UnlockedRow {
+        let row = row(number, path);
+        UnlockedRow::new(PlacedRow { row, place }, None)
     }
 
     fn group<F: FixedChoice>(
@@ -423,20 +432,20 @@ mod tests {
         assert_eq!(
             chain(&app, &VaultUnlockedFolder::default(), &here),
             [
-                app_row(2, "/mnt/b"),
+                UnlockedPlace::AppRow(placed(1, 2, "/mnt/b")),
                 UnlockedPlace::Beside,
-                app_row(1, "/mnt/a"),
+                UnlockedPlace::AppRow(placed(3, 1, "/mnt/a")),
             ]
         );
-        let own = UnlockedPlace::VaultRow(UnlockedRow::new(row(1, "/mnt/v"), None));
-        for (order, first) in [
-            (vec![Choice::Row(1), INHERIT], own.clone()),
-            (vec![INHERIT, Choice::Row(1)], app_row(2, "/mnt/b")),
+        for (order, first, place) in [
+            (vec![Choice::Row(1), INHERIT], "/mnt/v", 1),
+            (vec![INHERIT, Choice::Row(1)], "/mnt/b", 2),
         ] {
+            let own = UnlockedPlace::VaultRow(placed(place, 1, "/mnt/v"));
             let vault = vault_with(&here, vec![row(1, "/mnt/v")], order);
             let chain = chain(&app, &vault, &here);
             assert_eq!(chain.len(), 4);
-            assert_eq!(chain[0], first);
+            assert_eq!(chain[0].row().unwrap().path, first);
             assert!(chain.contains(&own));
         }
     }
@@ -446,7 +455,7 @@ mod tests {
         let here = device(b"desk");
         let app = app_with(&here, vec![row(1, "/mnt/a")], vec![Choice::Row(1)]);
         let chain = chain(&app, &VaultUnlockedFolder::default(), &here);
-        assert_eq!(chain, [app_row(1, "/mnt/a")]);
+        assert_eq!(chain, [UnlockedPlace::AppRow(placed(1, 1, "/mnt/a"))]);
     }
 
     #[test]
@@ -470,14 +479,15 @@ mod tests {
             UnlockedPlace::Beside.vault_folder(data, "My Notes"),
             PathBuf::from("/data/upriv-unlocked/My Notes")
         );
-        let place = app_row(1, "/mnt/ssd");
+        let app_row = |path| UnlockedPlace::AppRow(placed(1, 1, path));
+        let place = app_row("/mnt/ssd");
         assert_eq!(
             place.vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
         assert_eq!(place.base(data), PathBuf::from("/mnt/ssd"));
         assert_eq!(
-            app_row(1, "/mnt/ssd/upriv-unlocked").vault_folder(data, "Notes"),
+            app_row("/mnt/ssd/upriv-unlocked").vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
         let moved = place.found_at("/mnt/other/upriv-unlocked".into());

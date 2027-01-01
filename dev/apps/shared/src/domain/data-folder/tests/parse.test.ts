@@ -27,7 +27,7 @@ describe("parseDataFolderResolve", () => {
   });
 
   it("carries the switch to another data folder, with the one used last time", () => {
-    const usb = { kind: "row", number: 1, name: "USB" };
+    const usb = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" };
     const answer = parseDataFolderResolve({
       status: "found",
       rootPath: "/app/Upriv",
@@ -88,13 +88,13 @@ describe("parseDataFolderResolve", () => {
     expect(
       parseDataFolderResolve({
         status: "choice_failed",
-        choice: { kind: "row", number: 2, name: "USB" },
+        choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
         reason: "missing",
         ended: ["Notes", 7],
       }),
     ).toEqual({
       status: "choice_failed",
-      choice: { kind: "row", number: 2, name: "USB" },
+      choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
       reason: "missing",
       ended: ["Notes"],
       fileNotices: [],
@@ -137,7 +137,7 @@ describe("data folder list results", () => {
           },
         },
       },
-      inUse: { kind: "row", number: 1, name: "" },
+      inUse: { kind: "row", number: 1, place: 1, name: "", path: "/mnt/1" },
       defaultFolder: "/app",
       explicit: null,
     });
@@ -167,7 +167,7 @@ describe("data folder list results", () => {
       ended: ["Notes"],
       unchangedNames: [{ path: "/media/usb", reason: "no_permission" }],
     });
-    const usb = { kind: "row", number: 1, name: "USB" };
+    const usb = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" };
     expect(
       parseDataFolderApplied({
         rootPath: "/app/Upriv",
@@ -185,7 +185,7 @@ describe("data folder list results", () => {
   });
 
   it("reads the data folder that is back, and whether another is still awaited", () => {
-    const usb = { kind: "row", number: 1, name: "USB" };
+    const usb = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" };
     expect(parseDataFolderReturned({ choice: usb, waiting: true })).toEqual({
       choice: usb,
       waiting: true,

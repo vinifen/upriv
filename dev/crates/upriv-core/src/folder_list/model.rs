@@ -167,30 +167,54 @@ impl Row {
     }
 }
 
+/// A row as its list holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedRow {
+    pub row: Row,
+    /// Its place in the order the list saves, from 1.
+    pub place: u32,
+}
+
+impl PlacedRow {
+    /// `row` for its folder alone, apart from any order.
+    pub fn unplaced(row: Row) -> Self {
+        Self { row, place: 0 }
+    }
+}
+
 /// A row of this device's, in the app's list of a feature or in a vault's own.
 /// Each list numbers its own rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListedRow<'a> {
-    App(&'a Row),
-    Vault(&'a Row),
+    App(&'a PlacedRow),
+    Vault(&'a PlacedRow),
 }
 
 const APP_ROW_KEY: &str = "app-";
 const VAULT_ROW_KEY: &str = "vault-";
 
 impl<'a> ListedRow<'a> {
-    pub fn row(self) -> &'a Row {
+    fn placed(self) -> &'a PlacedRow {
         match self {
             Self::App(row) | Self::Vault(row) => row,
         }
+    }
+
+    pub fn row(self) -> &'a Row {
+        &self.placed().row
+    }
+
+    /// The row as the UI names it.
+    pub fn choice_name(self) -> ChoiceName {
+        ChoiceName::of_row(self.placed())
     }
 
     /// Names the row across the two lists: in a record ([`super::StandIn`]),
     /// and in the key of a zip in a folder no record names.
     pub fn key(self) -> String {
         match self {
-            Self::App(row) => format!("{APP_ROW_KEY}{}", row.number),
-            Self::Vault(row) => format!("{VAULT_ROW_KEY}{}", row.number),
+            Self::App(PlacedRow { row, .. }) => format!("{APP_ROW_KEY}{}", row.number),
+            Self::Vault(PlacedRow { row, .. }) => format!("{VAULT_ROW_KEY}{}", row.number),
         }
     }
 
@@ -219,6 +243,10 @@ pub struct DeviceGroup<F: FixedChoice> {
     /// choice that always has a place ([`DeviceGroup::settle`]).
     #[serde(default)]
     pub order: Vec<Choice<F>>,
+    /// The choice this run uses before the order, in a copy of the list in
+    /// RAM ([`super::session::prioritize`]). The order keeps every place.
+    #[serde(skip)]
+    pub(crate) first: Option<Choice<F>>,
     #[serde(default)]
     pub next_number: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -232,6 +260,7 @@ impl<F: FixedChoice> DeviceGroup<F> {
             membership: (F::LIST != ListKind::DataFolder).then(uuid::Uuid::new_v4),
             system: device.system,
             order: settled_order(&[], &[]),
+            first: None,
             next_number: 1,
             rows: Vec::new(),
         }
@@ -275,6 +304,15 @@ impl<F: FixedChoice> DeviceGroup<F> {
 
     pub fn row(&self, number: u32) -> Option<&Row> {
         self.rows.iter().find(|row| row.number == number)
+    }
+
+    /// The choices this run uses, first to last.
+    fn order_now(&self) -> Vec<Choice<F>> {
+        let mut order = self.order.clone();
+        if let Some(at) = order.iter().position(|choice| Some(*choice) == self.first) {
+            order[..=at].rotate_right(1);
+        }
+        order
     }
 
     /// A group holds something while it has rows or another order than the
@@ -322,27 +360,21 @@ impl<F: FixedChoice> DeviceGroups<F> {
         self.here(device)?.row(number)
     }
 
-    /// `choice` as the UI and the log name it on this device.
-    pub fn choice_name(&self, device: &ThisDevice, choice: Choice<F>) -> ChoiceName {
-        match choice {
-            Choice::Row(number) => ChoiceName::Row {
-                number,
-                name: self
-                    .row_here(device, number)
-                    .map(|row| row.name.clone())
-                    .unwrap_or_default(),
-            },
-            Choice::Fixed(choice) => ChoiceName::Fixed {
-                choice: choice.as_str(),
-            },
-        }
+    /// This device's row `number`, with its place.
+    pub fn placed_here(&self, device: &ThisDevice, number: u32) -> Option<PlacedRow> {
+        let group = self.here(device)?;
+        let above = |choice: &&Choice<F>| **choice != Choice::Row(number);
+        Some(PlacedRow {
+            row: group.row(number)?.clone(),
+            place: group.order.iter().take_while(above).count() as u32 + 1,
+        })
     }
 
     /// The choices this device may use, first to last: its group's order, or
     /// the list's default.
     pub fn order_here(&self, device: &ThisDevice) -> Vec<Choice<F>> {
         self.here(device)
-            .map_or_else(|| settled_order(&[], &[]), |group| group.order.clone())
+            .map_or_else(|| settled_order(&[], &[]), DeviceGroup::order_now)
     }
 
     /// Put `choice` at the top of this device's order, as Use always does,

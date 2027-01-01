@@ -123,7 +123,7 @@ function card(label: string): HTMLElement {
 
 /** The labels of this device's choices that have a place, in their order. */
 function order(): string[] {
-  const titles = ["First", "Second", "Data folder", "folder_list.row.unnamed 3"];
+  const titles = ["First", "Second", "Data folder", "folder_list.row.unnamed 1"];
   const placed = cards().filter((item) => within(item).queryByText(/^folder_list\.position/));
   placed.forEach((item, index) =>
     expect(within(item).getByText(`folder_list.position ${index + 1}`)).toBeDefined(),
@@ -208,7 +208,7 @@ describe("FolderList", () => {
   it("keeps the badge on the saved folder in use, never on a path just typed", () => {
     render(createElement(Harness, { initial: HERE_ONLY, used: 1, leads: 3 }));
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
-    const added = card("folder_list.row.unnamed 3");
+    const added = card("folder_list.row.unnamed 1");
     fireEvent.change(within(added).getByLabelText("folder_list.field.path"), {
       target: { value: "/media/new" },
     });
@@ -588,8 +588,8 @@ describe("FolderList", () => {
 
     // A row that was never saved goes at once.
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
-    chooseMore("folder_list.row.unnamed 3", "folder_list.action.remove");
-    expect(screen.queryByText("folder_list.row.unnamed 3")).toBeNull();
+    chooseMore("folder_list.row.unnamed 1", "folder_list.action.remove");
+    expect(screen.queryByText("folder_list.row.unnamed 1")).toBeNull();
   });
 
   it("keeps Copy path, Remove from the list, and what the row cannot do under More options", () => {
@@ -754,7 +754,7 @@ describe("FolderList", () => {
     expect(badge("Second")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
-    expect(badge("folder_list.row.unnamed 3")).toBe(true);
+    expect(badge("folder_list.row.unnamed 1")).toBe(true);
   });
 
   it("marks nothing as not saved where nothing is saved yet", () => {
@@ -763,12 +763,37 @@ describe("FolderList", () => {
     expect(screen.queryByText("folder_list.badge.unsaved")).toBeNull();
   });
 
+  it("names a folder with no name by its place, and one the person named as they did", () => {
+    const rows = ["", "", "Folder 4", ""].map((name, index) => ({
+      number: index + 5,
+      name,
+      path: `/media/${index + 5}`,
+    }));
+    const group = { system: "linux" as const, order: [5, 6, 7, 8, "default" as const], rows };
+    render(createElement(Harness, { initial: { [HERE.id]: { ...group, next_number: 9 } } }));
+    const named = () =>
+      ["/media/5", "/media/6", "/media/7", "/media/8"].map(
+        (path) =>
+          within(card(path)).getByText(/^(folder_list\.row\.unnamed \d|Folder 4)$/).textContent,
+      );
+    const unnamed = (place: number) => `folder_list.row.unnamed ${place}`;
+    expect(named()).toEqual([unnamed(1), unnamed(2), "Folder 4", unnamed(4)]);
+
+    // Two folders that change places change names.
+    choose(unnamed(2), "folder_list.action.use_always");
+    expect(named()).toEqual([unnamed(2), unnamed(1), "Folder 4", unnamed(4)]);
+
+    // One taken off the list keeps the name of its saved place.
+    chooseMore(unnamed(1), "folder_list.action.remove");
+    expect(named()).toEqual([unnamed(1), unnamed(2), "Folder 4", unnamed(3)]);
+  });
+
   it("adds a folder first and open to take its path, which the row then asks for", () => {
     render(createElement(Harness, { initial: HERE_ONLY }));
     const add = screen.getByRole("button", { name: "folder_list.action.add" });
     fireEvent.click(add);
-    expect(order()).toEqual(["folder_list.row.unnamed 3", "First", "Second", "Data folder"]);
-    const added = card("folder_list.row.unnamed 3");
+    expect(order()).toEqual(["folder_list.row.unnamed 1", "First", "Second", "Data folder"]);
+    const added = card("folder_list.row.unnamed 1");
     expect(within(added).getByText("folder_list.problem.empty")).toBeDefined();
     expect(within(added).getByLabelText("folder_list.field.path")).toBe(document.activeElement);
     // The button sits above the list, so the new row opens right under it.
@@ -826,7 +851,7 @@ describe("FolderList", () => {
   it("says nothing of a folder added, changed, or taken off in the draft", () => {
     render(createElement(Harness, { initial: HERE_ONLY, rowState: MISSING }));
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
-    const added = card("folder_list.row.unnamed 3");
+    const added = card("folder_list.row.unnamed 1");
     fireEvent.change(within(added).getByLabelText("folder_list.field.path"), {
       target: { value: "/media/new" },
     });

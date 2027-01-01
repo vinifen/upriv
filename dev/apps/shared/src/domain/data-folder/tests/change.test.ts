@@ -11,8 +11,8 @@ import type { DataFolderSwitch } from "../types";
 const t = (key: string, params?: Record<string, string | number>) =>
   params ? `${key} ${JSON.stringify(params)}` : key;
 
-const USB = { kind: "row", number: 1, name: "USB" } as const;
-const BLACK = { kind: "row", number: 2, name: "Black" } as const;
+const USB = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" } as const;
+const BLACK = { kind: "row", number: 2, place: 2, name: "Black", path: "/mnt/Black" } as const;
 
 const OPENED: DataFolderSwitch = {
   list: "data_folder",

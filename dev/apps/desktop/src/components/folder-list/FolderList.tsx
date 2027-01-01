@@ -313,6 +313,7 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
               <RemovedRow
                 key={card.choice}
                 row={card.row}
+                place={card.place}
                 count={editor.count}
                 locked={locked}
                 choosing={props.session !== undefined}
@@ -375,12 +376,15 @@ export function FolderList<F extends string>(props: FolderListProps<F>) {
 /** A saved row the draft took off the list: Save drops it, Undo keeps it. */
 function RemovedRow({
   row,
+  place,
   count,
   locked,
   choosing,
   onUndo,
 }: {
   row: FolderRow;
+  /** The place it is saved with. */
+  place: number;
   /** How many choices have a place: with one, no card has a grip. */
   count: number;
   locked: boolean;
@@ -396,7 +400,7 @@ function RemovedRow({
         <div className="flex min-w-0 flex-1 items-center gap-2 opacity-60">
           <PlaceMark place={null} />
           <RowText
-            title={rowLabel(row, t)}
+            title={rowLabel(row.name, place, t)}
             strikethrough
             badges={choosing ? null : <ListBadge kind="removing" />}
             description={choosing ? t("folder_list.row.removed") : undefined}
@@ -436,7 +440,7 @@ function ChoiceCard<F extends string>({
   const position = drag.position(card.place, editor.count, (by) => editor.move(choice, by));
   const inset = rowInsetClass(editor.count);
   const { firstFooter, renderChoicePanel, usedBadge = "in_use", missing = null } = list;
-  const title = row ? rowLabel(row, t) : (option?.title ?? String(choice));
+  const title = row ? rowLabel(row.name, card.place, t) : (option?.title ?? String(choice));
   const shown = row ? folderShownName(row.path) : null;
   const used = list.used === choice && !card.newFolder;
   const { session } = list;

@@ -335,14 +335,12 @@ function OtherDevice<F extends string>({
         <View style={[styles.deviceBody, divider]}>
           {visible.length > 0 ? (
             <View style={styles.rows}>
-              {visible.map(({ choice, row, removed }) => {
-                const place = removed ? null : group.order.indexOf(choice) + 1;
+              {visible.map(({ choice, row, removed, place }) => {
                 const position = drag.position(place, count, (by) =>
                   onChange(moveChoice(groups, device, choice, by, policy)),
                 );
                 const badge =
                   markUnsaved &&
-                  place !== null &&
                   (saved[id]?.order[place - 1] !== choice ||
                     (row && rowUnsaved(saved[id], row))) ? (
                     <ListBadge kind="unsaved" />
@@ -386,9 +384,9 @@ function OtherDevice<F extends string>({
                       ]}
                     >
                       <GripRoom count={count} />
-                      <PlaceMark place={place} />
+                      <PlaceMark place={null} />
                       <RowText
-                        title={rowLabel(row, t)}
+                        title={rowLabel(row.name, place, t)}
                         strikethrough
                         badges={<ListBadge kind="removing" />}
                         folder={shownPath(row.path) || t("folder_list.row.no_path")}
@@ -402,7 +400,7 @@ function OtherDevice<F extends string>({
                     </View>
                   );
                 const problem = problems.get(row.number) ?? null;
-                const rowName = rowLabel(row, t);
+                const rowName = rowLabel(row.name, place, t);
                 const shown = shownPath(row.path);
                 return (
                   <View

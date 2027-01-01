@@ -59,7 +59,7 @@ use crate::folder_list::data_folder::{
     load_data_folder_list, lock_data_folder_list, save_data_folder_list, DataFolderChoice,
 };
 use crate::folder_list::folder_file::{remove_if_only_file, NewerFile};
-use crate::folder_list::unlocked::{UnlockedPlace, UnlockedRow};
+use crate::folder_list::unlocked::upriv_folder_of_row;
 use crate::folder_list::{Choice, UNLOCKED_FOLDER_NAME};
 use crate::folder_probe::{within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
@@ -511,8 +511,7 @@ fn delete_as(
         });
     }
 
-    let unlocked_upriv_folders =
-        row_unlocked_upriv_folders(&root, app_settings.as_ref(), &plain_vaults);
+    let unlocked_upriv_folders = row_unlocked_upriv_folders(app_settings.as_ref(), &plain_vaults);
     let plain_plan = inspect_plain_for_data_folder_delete(
         &root,
         &plain_vaults,
@@ -894,7 +893,6 @@ fn vault_identity_of(
 /// The `upriv-unlocked` folders of this device's rows, the app's and each
 /// vault's.
 fn row_unlocked_upriv_folders(
-    root: &DataFolder,
     app_settings: Option<&AppSettings>,
     vaults: &[PlainVaultInfo],
 ) -> Vec<PathBuf> {
@@ -908,8 +906,7 @@ fn row_unlocked_upriv_folders(
     app.into_iter()
         .chain(own)
         .flatten()
-        .map(|row| UnlockedPlace::AppRow(UnlockedRow::new(row.clone(), None)))
-        .map(|place| place.upriv_folder(root.root()))
+        .map(upriv_folder_of_row)
         .collect()
 }
 
@@ -1435,10 +1432,10 @@ mod tests {
         save_row(home.path(), target_dir.path());
         match resolve_data_folder(ResolveDataFolderOptions::default()).unwrap() {
             ResolveDataFolder::ChoiceFailed {
-                place: DataFolderPlace::Row(row),
+                place: DataFolderPlace::Row(placed),
                 reason,
             } => {
-                assert_eq!(row.number, 1);
+                assert_eq!(placed.row.number, 1);
                 assert_eq!(reason, FolderState::Deleting);
             }
             other => panic!("expected ChoiceFailed(Deleting), got {other:?}"),

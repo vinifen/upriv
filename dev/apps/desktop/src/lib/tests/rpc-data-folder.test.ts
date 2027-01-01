@@ -42,7 +42,7 @@ describe("the data folder calls", () => {
   });
 
   it("reads a data folder that came back", async () => {
-    const choice = { kind: "row", number: 1, name: "USB" };
+    const choice = { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" };
     invoke.desktopInvokeRaw.mockResolvedValue({ choice, waiting: true });
     await expect(rpcDataFolderReturned()).resolves.toEqual({ choice, waiting: true });
     expect(invoke.desktopInvokeRaw).toHaveBeenCalledWith("data_folder_returned");

@@ -110,7 +110,7 @@ const LISTING: VaultBackupListing = {
 const DESTINATIONS: BackupDestination[] = [
   {
     path: DRIVE,
-    choice: { kind: "row", number: 1, name: "Memory card" },
+    choice: { kind: "row", number: 1, place: 1, name: "Memory card", path: "/mnt/Memory-card" },
     folder: "content://com.android.externalstorage.documents/tree/1234-5678%3A",
   },
   { path: DATA, choice: { kind: "fixed", choice: "default" }, folder: null },

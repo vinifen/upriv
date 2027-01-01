@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use super::chain::ChoiceName;
-use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, Row};
+use super::model::{Choice, DeviceGroups, FixedChoice, ListedRow, PlacedRow, Row};
 use super::path_rules::{same_path, ListKind, BACKUPS_FOLDER_NAME};
 use crate::device::{DeviceSystem, ThisDevice};
 use crate::host_fs::{is_tree_root, path_text};
@@ -66,16 +66,15 @@ pub struct AppBackupFolders {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupPlace {
     Default,
-    AppRow(Row),
-    VaultRow(Row),
+    AppRow(PlacedRow),
+    VaultRow(PlacedRow),
 }
 
 impl BackupPlace {
-    /// The `upriv-backups` of a row. A row that already is one is used as it
-    /// is. `None` for the default folder, whose place the data folder gives.
+    /// The `upriv-backups` of a row. `None` for the default folder, whose
+    /// place the data folder gives.
     pub fn upriv_folder(&self) -> Option<PathBuf> {
-        let row = self.row()?;
-        Some(super::upriv_folder_in(&row.path, BACKUPS_FOLDER_NAME))
+        self.row().map(upriv_folder_of_row)
     }
 
     /// Whether both keep the zips in one folder. `beside` is the
@@ -122,13 +121,19 @@ impl BackupPlace {
     /// The choice as the UI names it. Each list numbers its own rows, so an
     /// app row and a vault row can have the same name.
     pub fn choice_name(&self) -> ChoiceName {
-        self.row().map_or(
+        self.listed().map_or(
             ChoiceName::Fixed {
                 choice: AppBackupChoice::Default.as_str(),
             },
-            ChoiceName::of_row,
+            ListedRow::choice_name,
         )
     }
+}
+
+/// The `upriv-backups` in the row's folder, or the row itself when it already
+/// is one.
+pub(crate) fn upriv_folder_of_row(row: &Row) -> PathBuf {
+    super::upriv_folder_in(&row.path, BACKUPS_FOLDER_NAME)
 }
 
 /// The folders Default folder names here, in both lists: a row may not repeat
@@ -190,16 +195,16 @@ pub fn chain(
     for choice in vault.order_here(device) {
         match choice {
             Choice::Row(number) => {
-                if let Some(row) = vault.row_here(device, number) {
-                    push(BackupPlace::VaultRow(row.clone()));
+                if let Some(row) = vault.placed_here(device, number) {
+                    push(BackupPlace::VaultRow(row));
                 }
             }
             Choice::Fixed(VaultBackupChoice::Inherit) => {
                 for choice in app.devices.order_here(device) {
                     match choice {
                         Choice::Row(number) => {
-                            if let Some(row) = app.devices.row_here(device, number) {
-                                push(BackupPlace::AppRow(row.clone()));
+                            if let Some(row) = app.devices.placed_here(device, number) {
+                                push(BackupPlace::AppRow(row));
                             }
                         }
                         Choice::Fixed(AppBackupChoice::Default) => {
@@ -227,6 +232,12 @@ mod tests {
             path: path.into(),
             id: None,
         }
+    }
+
+    /// The row `number`, at `place` of its list.
+    fn placed(place: u32, number: u32, path: &str) -> PlacedRow {
+        let row = row(number, path);
+        PlacedRow { row, place }
     }
 
     #[cfg(unix)]
@@ -324,6 +335,16 @@ mod tests {
             runtime.devices.order_here(here),
             [original[2], original[0], original[1]]
         );
+        // Each row keeps the place the saved order gives it.
+        let own = DeviceGroups::default();
+        assert_eq!(
+            chain(Path::new(BESIDE), &runtime, &own, here),
+            [
+                BackupPlace::AppRow(placed(3, 2, "/two")),
+                BackupPlace::AppRow(placed(1, 1, "/one")),
+                BackupPlace::Default,
+            ]
+        );
         set(None);
         prioritize(root.path(), None, &mut app.devices);
         assert_eq!(app.devices.order_here(here), original);
@@ -347,8 +368,8 @@ mod tests {
         assert_eq!(BackupPlace::Default.upriv_folder(), None);
         for path in ["/mnt/b", "/mnt/b/upriv-backups"] {
             for place in [
-                BackupPlace::AppRow(row(1, path)),
-                BackupPlace::VaultRow(row(1, path)),
+                BackupPlace::AppRow(placed(1, 1, path)),
+                BackupPlace::VaultRow(placed(1, 1, path)),
             ] {
                 let upriv_folder = place.upriv_folder().unwrap();
                 assert_eq!(upriv_folder, Path::new("/mnt/b/upriv-backups"));
@@ -379,13 +400,13 @@ mod tests {
             vec![Choice::Row(2), DEFAULT_CHOICE, Choice::Row(1)],
         );
         let own = || vec![row(1, "/mnt/v")];
-        let vault_row = || BackupPlace::VaultRow(row(1, "/mnt/v"));
-        let app_row = |number, path| BackupPlace::AppRow(row(number, path));
+        let vault_row = |place| BackupPlace::VaultRow(placed(place, 1, "/mnt/v"));
+        let app_row = |place, number, path| BackupPlace::AppRow(placed(place, number, path));
         let through_app = || {
             vec![
-                app_row(2, "/mnt/b"),
+                app_row(1, 2, "/mnt/b"),
                 BackupPlace::Default,
-                app_row(1, "/mnt/a"),
+                app_row(3, 1, "/mnt/a"),
             ]
         };
 
@@ -394,7 +415,7 @@ mod tests {
             own(),
             vec![Choice::Row(1), INHERIT, OWN_DEFAULT_PATH],
         );
-        let mut expected = vec![vault_row()];
+        let mut expected = vec![vault_row(1)];
         expected.extend(through_app());
         assert_eq!(chain(Path::new(BESIDE), &app, &first, &here), expected);
 
@@ -404,7 +425,7 @@ mod tests {
             vec![INHERIT, Choice::Row(1), OWN_DEFAULT_PATH],
         );
         let mut expected = through_app();
-        expected.push(vault_row());
+        expected.push(vault_row(2));
         assert_eq!(chain(Path::new(BESIDE), &app, &last, &here), expected);
 
         let default_first = vault_with(
@@ -416,9 +437,9 @@ mod tests {
             chain(Path::new(BESIDE), &app, &default_first, &here),
             [
                 BackupPlace::Default,
-                vault_row(),
-                app_row(2, "/mnt/b"),
-                app_row(1, "/mnt/a"),
+                vault_row(2),
+                app_row(1, 2, "/mnt/b"),
+                app_row(3, 1, "/mnt/a"),
             ]
         );
     }
@@ -436,7 +457,7 @@ mod tests {
             ("Copies", false),
         ] {
             let root = crate::host_fs::tree_root(&tree(id));
-            let upriv_folder = BackupPlace::VaultRow(row(1, &tree(id)))
+            let upriv_folder = BackupPlace::VaultRow(placed(1, 1, &tree(id)))
                 .upriv_folder()
                 .unwrap();
             let expected = if holder {
@@ -474,8 +495,8 @@ mod tests {
         assert_eq!(
             chain(Path::new(BESIDE), &app, &vault, &here),
             [
-                BackupPlace::AppRow(row(3, "/data")),
-                BackupPlace::AppRow(row(2, "/mnt/b/upriv-backups")),
+                BackupPlace::AppRow(placed(1, 3, "/data")),
+                BackupPlace::AppRow(placed(2, 2, "/mnt/b/upriv-backups")),
             ]
         );
         let first = vault_with(
@@ -486,7 +507,7 @@ mod tests {
         assert_eq!(
             chain(Path::new(BESIDE), &app, &first, &here),
             [
-                BackupPlace::VaultRow(row(1, "/mnt/b/")),
+                BackupPlace::VaultRow(placed(1, 1, "/mnt/b/")),
                 BackupPlace::Default,
             ]
         );
@@ -509,8 +530,8 @@ mod tests {
     fn a_choice_is_named_apart_in_each_list() {
         assert_eq!(BackupPlace::Default.key(), "default");
         for (place, key) in [
-            (BackupPlace::AppRow(row(2, "/a")), "app-2"),
-            (BackupPlace::VaultRow(row(2, "/a")), "vault-2"),
+            (BackupPlace::AppRow(placed(1, 2, "/a")), "app-2"),
+            (BackupPlace::VaultRow(placed(1, 2, "/a")), "vault-2"),
         ] {
             assert_eq!(place.key(), key);
             assert!(ListedRow::is_key(key));
