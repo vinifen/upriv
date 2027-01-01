@@ -49,12 +49,13 @@ import type {
   VaultRenameResult,
   VaultSettings,
   VaultBackupExported,
-  VaultBackupListing,
   VaultBackupWritten,
   VaultDeleteOutcome,
   BackupDeleteInput,
   BackupDeleteOutcome,
-  BackupDestination,
+  BackupFolderInUse,
+  BackupFolderListing,
+  BackupFolders,
   MovedPath,
   PlainRecordForget,
   PreviewKind,
@@ -65,9 +66,10 @@ import {
   SHELL_ONLY_RPC_COMMANDS,
   importClassificationFromProbe,
   parseAttachAnswer,
-  parseBackupDestinations,
   parseBackupEntry,
-  parseBackupListing,
+  parseBackupFolderInUse,
+  parseBackupFolderListing,
+  parseBackupFolders,
   parseDataFolderApplied,
   parseDataFolderDeleteOutcome,
   parseDataFolderDeleteProbe,
@@ -1472,8 +1474,23 @@ export async function rpcMediaStreamClose(token: string): Promise<void> {
   await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.MEDIA_STREAM_CLOSE, { token });
 }
 
-export async function rpcBackupList(id: string): Promise<VaultBackupListing> {
-  return parseBackupListing(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_LIST, { id }));
+export async function rpcBackupFolders(id: string): Promise<BackupFolders> {
+  return parseBackupFolders(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDERS, { id }));
+}
+
+export async function rpcBackupFolderInUse(id: string): Promise<BackupFolderInUse> {
+  return parseBackupFolderInUse(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_IN_USE, { id }),
+  );
+}
+
+export async function rpcBackupFolderList(
+  id: string,
+  folder: string,
+): Promise<BackupFolderListing> {
+  return parseBackupFolderListing(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_LIST, { id, folder }),
+  );
 }
 
 /**
@@ -1498,19 +1515,13 @@ export async function rpcBackupDelete(
 export const rpcBackupPreview = (target: { id: string } | { row: number | null }) =>
   desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PREVIEW, target);
 
-export async function rpcBackupDestinations(id: string): Promise<BackupDestination[]> {
-  return parseBackupDestinations(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DESTINATIONS, { id }),
-  );
-}
-
 export async function rpcBackupMove(
   id: string,
   keys: readonly string[],
-  destDir: string,
+  folder: string,
   job: string,
 ): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, destDir, job });
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, folder, job });
 }
 
 export async function rpcBackupFollowRename(
@@ -1525,8 +1536,8 @@ export async function rpcBackupFollowRename(
   );
 }
 
-export async function rpcBackupSave(id: string, key: string): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, key });
+export async function rpcBackupPin(id: string, key: string): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PIN, { id, key });
 }
 
 export async function rpcBackupRename(

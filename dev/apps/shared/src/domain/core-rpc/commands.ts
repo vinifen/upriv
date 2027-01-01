@@ -220,8 +220,12 @@ export const CORE_RPC_COMMANDS = {
   VAULT_UNLOCKED_FOLDER_INFO: "vault_unlocked_folder_info",
   /** Forget a plain-text folder on record; its files stay where they are. */
   PLAIN_RECORD_FORGET: "plain_record_forget",
-  /** Every backup, one section per folder, each folder checked with its own limit. */
-  BACKUP_LIST: "backup_list",
+  /** The folders that may hold a vault's backups, with no drive asked. */
+  BACKUP_FOLDERS: "backup_folders",
+  /** The folder a vault's next backup goes to: the first of its lists that works. */
+  BACKUP_FOLDER_IN_USE: "backup_folder_in_use",
+  /** The backups one folder holds, checked with its own limit. */
+  BACKUP_FOLDER_LIST: "backup_folder_list",
   /** Name a backup, which pins it, or take its name away. */
   BACKUP_RENAME: "backup_rename",
   /** Stop listing a folder of backups that cannot be reached; its files stay. */
@@ -232,11 +236,10 @@ export const CORE_RPC_COMMANDS = {
    */
   BACKUP_DELETE: "backup_delete",
   BACKUP_PREVIEW: "backup_preview",
-  BACKUP_DESTINATIONS: "backup_destinations",
   BACKUP_MOVE: "backup_move",
   /** A renamed vault's backups outside the data folder go to the folder of its new name. */
   BACKUP_FOLLOW_RENAME: "backup_follow_rename",
-  BACKUP_SAVE: "backup_save",
+  BACKUP_PIN: "backup_pin",
   /** Zip the closed vault straight into `saves/` where its backups go. */
   BACKUP_WRITE: "backup_write",
   /** Copy one backup zip, or bundle several, into the chosen folder. The vault may be open. */

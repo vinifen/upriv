@@ -36,6 +36,7 @@ export const ICON_NAMES = [
   "music",
   "outline",
   "pencil",
+  "pin",
   "plaintext",
   "layout-grid",
   "layers",

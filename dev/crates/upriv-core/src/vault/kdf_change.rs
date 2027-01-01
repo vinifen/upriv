@@ -325,12 +325,12 @@ mod tests {
     #[test]
     fn a_backup_from_before_a_raise_is_marked_as_opening_with_less_effort() {
         let (_tmp, root) = notes();
-        let before = crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        let before = crate::vault::back_up_now(&root, "notes", &test_job_id()).unwrap();
         assert!(!before.entry.weaker_unlock);
         let bytes = crate::host_fs::read(&before.entry.path).unwrap();
         let raised = change_vault_kdf(&root, "notes", PW, OTHER_KDF, &test_job_id()).unwrap();
         assert_eq!(raised.weaker_unlock_backups, 1);
-        let after = crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        let after = crate::vault::back_up_now(&root, "notes", &test_job_id()).unwrap();
 
         let listed = crate::vault::list_backups(&root, "notes").unwrap();
         let marked = |key: &str| {

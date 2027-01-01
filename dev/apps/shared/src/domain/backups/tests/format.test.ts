@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BACKUP_NAME_MAX_CHARS,
   backupExportFilename,
-  backupExportRowKey,
+  backupPanelRow,
   backupNameMaxChars,
   fitBackupName,
   singleBackupExportStem,
@@ -55,10 +55,10 @@ describe("backupExportFilename", () => {
   });
 });
 
-describe("backupExportRowKey", () => {
+describe("backupPanelRow", () => {
   it("is the backup's own row for one, and no row for several", () => {
-    expect(backupExportRowKey(["data/saves/a.zip"])).toBe("data/saves/a.zip");
-    expect(backupExportRowKey(["data/rotating/a.zip", "data/rotating/b.zip"])).toBeNull();
+    expect(backupPanelRow(["data/saves/a.zip"])).toBe("data/saves/a.zip");
+    expect(backupPanelRow(["data/rotating/a.zip", "data/rotating/b.zip"])).toBeNull();
   });
 });
 

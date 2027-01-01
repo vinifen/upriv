@@ -296,7 +296,7 @@ fn sweep_unfinished_vaults(root: &DataFolder, outcome: &mut SweepOutcome) -> Res
                 continue;
             }
             if vault_has_persistence(&vault_dir)
-                && !super::carried_backups::external_saves_confirmed(root, &vault_id, &vault_dir)
+                && !super::carried_backups::external_backups_confirmed(root, &vault_id, &vault_dir)
             {
                 outcome.unconfirmed_backups.push(vault_id.clone());
             }

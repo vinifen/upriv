@@ -1,6 +1,6 @@
 //! A store export carries backup zips unchanged in a single upriv-backups/
 //! directory beside the vault. Imports validate their vault identity and
-//! publish them as saves, outside automatic rotation.
+//! pin them, outside automatic rotation.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -185,16 +185,17 @@ pub(super) fn publish_staged(staging: &Path, target: &Path, token: &str) -> Resu
     place_staged_backups(staging, target)
 }
 
-/// An interrupted store import records external saves before publishing them.
+/// An interrupted store import records the backups it puts outside the data
+/// folder before publishing them.
 /// Check their final names and vault identity without writing to the drive.
-pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path) -> bool {
+pub(super) fn external_backups_confirmed(root: &DataFolder, id: &str, vault: &Path) -> bool {
     let Ok(Some(record)) = super::persistence::load_vault_persistence_readonly(vault) else {
         return false;
     };
     let Some(first) = record.backups_written.first() else {
         return record.backup_folders.is_empty();
     };
-    // All saves of one import share a destination. Never probe another
+    // All backups of one import share a destination. Never probe another
     // location just because a persistence record names it.
     let recorded = record
         .folder(&first.folder)
@@ -359,7 +360,7 @@ fn copy_backup<S: VaultSource>(
     copied.map(|()| holds)
 }
 
-/// Move the saves `staging` holds into the vault's backup folder `target`:
+/// Move the backups `staging` holds into the vault's backup folder `target`:
 /// the whole folder at once when `target` is not there yet, else each zip
 /// into its `saves/` under its name or, when that is taken, the next free
 /// number (`<stem>_2.zip`). Nothing is replaced. `staging` goes once they are
@@ -465,8 +466,8 @@ mod tests {
     use crate::settings::VaultSettings;
     use crate::test_support::{data_folder_with, dir_bytes, test_job_id, ZipBytes, FAST_KDF};
     use crate::vault::{
-        close_vault, create_vault, export_store_zip, import_store, list_backups, open_vault,
-        probe_import_zip, save_backup_now, ImportedStore, StoreExportInclude,
+        back_up_now, close_vault, create_vault, export_store_zip, import_store, list_backups,
+        open_vault, probe_import_zip, ImportedStore, StoreExportInclude,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -485,13 +486,13 @@ mod tests {
         import_store(root, settings, source, None, keep_backups, &test_job_id()).unwrap()
     }
 
-    /// A vault `notes` with a backup its close wrote and a save, exported
+    /// A vault `notes` with a backup its close wrote and a pinned one, exported
     /// with its backups into `out`.
     fn exported_with_backups(root: &DataFolder, out: &Path) -> PathBuf {
         create_vault(root, sample_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(root, "notes", PW).unwrap();
         close_vault(root, "notes").unwrap();
-        save_backup_now(root, "notes", &test_job_id()).unwrap();
+        back_up_now(root, "notes", &test_job_id()).unwrap();
         let include = StoreExportInclude {
             backups: crate::BackupScope::InUse,
         };
@@ -552,7 +553,7 @@ mod tests {
         let mut names: Vec<String> = list_backups(root, id)
             .unwrap()
             .into_iter()
-            .filter(|backup| backup.saved)
+            .filter(|backup| backup.pinned)
             .map(|backup| backup.file_name)
             .collect();
         names.sort();
@@ -588,7 +589,7 @@ mod tests {
         }
         // A zip that is no backup, and a backup of another vault.
         create_vault(&root, sample_settings("other", "Other"), PW, FAST_KDF).unwrap();
-        save_backup_now(&root, "other", &test_job_id()).unwrap();
+        back_up_now(&root, "other", &test_job_id()).unwrap();
         let of_another = list_backups(&root, "other").unwrap().remove(0).path;
         let of_another = crate::host_fs::read(of_another).unwrap();
         let more = zip.with(
@@ -652,7 +653,7 @@ mod tests {
         assert!(!creating_marker_path(&root.backups_dir("copy").unwrap()).exists());
         let brought = list_backups(&root, "copy").unwrap();
         assert_eq!(brought.len(), 2);
-        assert_eq!(brought.iter().filter(|backup| backup.saved).count(), 2);
+        assert_eq!(brought.iter().filter(|backup| backup.pinned).count(), 2);
         assert!(brought.iter().all(|backup| backup.key.starts_with("data/")));
         assert!(!staging_dir(&root, "copy").unwrap().host_exists());
         // Never recorded as written by the new vault, so never rotated.

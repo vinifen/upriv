@@ -21,14 +21,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const saved: VaultBackupWritten = {
-  backup: backupEntry("20260101000000", { saved: true }),
+const written: VaultBackupWritten = {
+  backup: backupEntry("20260101000000", { pinned: true }),
   switched: null,
   outsideBackups: false,
 };
 
-function serviceSaving(saveNow: BackupService["saveNow"]): BackupService {
-  return backupServiceStub({ saveNow });
+function serviceWriting(backUpNow: BackupService["backUpNow"]): BackupService {
+  return backupServiceStub({ backUpNow });
 }
 
 function jobs(): JobService & { stop: ReturnType<typeof vi.fn> } {
@@ -41,12 +41,12 @@ function jobs(): JobService & { stop: ReturnType<typeof vi.fn> } {
 }
 
 function events(): VaultBackupJobEvents & {
-  onSaved: ReturnType<typeof vi.fn>;
+  onBackedUp: ReturnType<typeof vi.fn>;
   onFailed: ReturnType<typeof vi.fn>;
   onCancelled: ReturnType<typeof vi.fn>;
   onStopRefused: ReturnType<typeof vi.fn>;
 } {
-  return { onSaved: vi.fn(), onFailed: vi.fn(), onCancelled: vi.fn(), onStopRefused: vi.fn() };
+  return { onBackedUp: vi.fn(), onFailed: vi.fn(), onCancelled: vi.fn(), onStopRefused: vi.fn() };
 }
 
 describe("useVaultBackupJob", () => {
@@ -56,34 +56,34 @@ describe("useVaultBackupJob", () => {
 
   it("holds the job until the backup lands, then reports it", async () => {
     const run = deferred<VaultBackupWritten>();
-    const saveNow = vi.fn<BackupService["saveNow"]>(() => run.promise);
+    const backUpNow = vi.fn<BackupService["backUpNow"]>(() => run.promise);
     const on = events();
-    const service = serviceSaving(saveNow);
+    const service = serviceWriting(backUpNow);
     const { result } = renderHook(() => useVaultBackupJob(service, jobs(), on));
 
     act(() => {
       expect(result.current.start("vault-a")).toBe(true);
     });
     expect(result.current.job?.vaultId).toBe("vault-a");
-    expect(saveNow).toHaveBeenCalledWith("vault-a", result.current.job?.id);
+    expect(backUpNow).toHaveBeenCalledWith("vault-a", result.current.job?.id);
 
     await act(async () => {
-      run.resolve(saved);
+      run.resolve(written);
     });
     await waitFor(() => expect(result.current.job).toBeNull());
-    expect(on.onSaved).toHaveBeenCalledWith("vault-a", saved);
+    expect(on.onBackedUp).toHaveBeenCalledWith("vault-a", written);
     expect(on.onFailed).not.toHaveBeenCalled();
   });
 
   it("runs manual backups in FIFO order and cancels only the selected waiting request", async () => {
     const first = deferred<VaultBackupWritten>();
     const second = deferred<VaultBackupWritten>();
-    const saveNow = vi
-      .fn<BackupService["saveNow"]>()
+    const backUpNow = vi
+      .fn<BackupService["backUpNow"]>()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise)
-      .mockResolvedValue(saved);
-    const service = serviceSaving(saveNow);
+      .mockResolvedValue(written);
+    const service = serviceWriting(backUpNow);
     const core = jobs();
     const { result } = renderHook(() => useVaultBackupJob(service, core, events()));
     act(() => {
@@ -97,11 +97,11 @@ describe("useVaultBackupJob", () => {
     act(() => result.current.cancel(queued.id));
     expect(result.current.forVault("c")).toBeNull();
     expect(core.stop).not.toHaveBeenCalled();
-    expect(saveNow).toHaveBeenCalledTimes(1);
-    await act(async () => first.resolve(saved));
+    expect(backUpNow).toHaveBeenCalledTimes(1);
+    await act(async () => first.resolve(written));
     expect(result.current.job?.vaultId).toBe("b");
-    await act(async () => second.resolve(saved));
-    expect(saveNow.mock.calls.map(([vault]) => vault)).toEqual(["a", "b", "d"]);
+    await act(async () => second.resolve(written));
+    expect(backUpNow.mock.calls.map(([vault]) => vault)).toEqual(["a", "b", "d"]);
     expect(result.current.waiting).toEqual([]);
     expect(result.current.job).toBeNull();
   });
@@ -111,7 +111,7 @@ describe("useVaultBackupJob", () => {
     async (reason) => {
       const run = deferred<VaultBackupWritten>();
       const next = deferred<VaultBackupWritten>();
-      const service = serviceSaving(
+      const service = serviceWriting(
         vi.fn().mockReturnValueOnce(run.promise).mockReturnValueOnce(next.promise),
       );
       const core = jobs();
@@ -131,14 +131,14 @@ describe("useVaultBackupJob", () => {
       act(() => staleStop());
       expect(result.current.job?.vaultId).toBe("b");
       expect(core.stop).not.toHaveBeenCalled();
-      await act(async () => next.resolve(saved));
+      await act(async () => next.resolve(written));
     },
   );
 
   it.each(["quit", "switch"])("drops waiting requests on %s", async (reason) => {
     const first = deferred<VaultBackupWritten>();
-    const saveNow = vi.fn(() => first.promise);
-    const service = serviceSaving(saveNow);
+    const backUpNow = vi.fn(() => first.promise);
+    const service = serviceWriting(backUpNow);
     const { result, rerender } = renderHook(
       (options) => useVaultBackupJob(service, jobs(), events(), options),
       { initialProps: { paused: false, dataFolderEpoch: 1 } },
@@ -148,14 +148,14 @@ describe("useVaultBackupJob", () => {
       result.current.start("b");
     });
     rerender({ paused: reason === "quit", dataFolderEpoch: reason === "switch" ? 2 : 1 });
-    await act(async () => first.resolve(saved));
+    await act(async () => first.resolve(written));
     expect(result.current.waiting).toEqual([]);
-    expect(saveNow).toHaveBeenCalledTimes(1);
+    expect(backUpNow).toHaveBeenCalledTimes(1);
   });
 
   it("reports a failure and frees the job", async () => {
     const run = deferred<VaultBackupWritten>();
-    const service = serviceSaving(() => run.promise);
+    const service = serviceWriting(() => run.promise);
     const on = events();
     const { result } = renderHook(() => useVaultBackupJob(service, jobs(), on));
 
@@ -168,7 +168,7 @@ describe("useVaultBackupJob", () => {
     });
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onFailed).toHaveBeenCalledWith("vault-a", error);
-    expect(on.onSaved).not.toHaveBeenCalled();
+    expect(on.onBackedUp).not.toHaveBeenCalled();
   });
 
   it("has no time limit: a backup an hour long still lands", async () => {
@@ -178,7 +178,7 @@ describe("useVaultBackupJob", () => {
     const on = events();
     const { result } = renderHook(() =>
       useVaultBackupJob(
-        serviceSaving(() => run.promise),
+        serviceWriting(() => run.promise),
         runner,
         on,
       ),
@@ -194,23 +194,23 @@ describe("useVaultBackupJob", () => {
     expect(runner.stop).not.toHaveBeenCalled();
 
     await act(async () => {
-      run.resolve(saved);
+      run.resolve(written);
     });
-    expect(on.onSaved).toHaveBeenCalledWith("vault-a", saved);
+    expect(on.onBackedUp).toHaveBeenCalledWith("vault-a", written);
   });
 
   it("stops in core when asked, and reports the stop, not a failure", async () => {
     const run = deferred<VaultBackupWritten>();
-    const saveNow = vi.fn<BackupService["saveNow"]>(() => run.promise);
+    const backUpNow = vi.fn<BackupService["backUpNow"]>(() => run.promise);
     const runner = jobs();
     const on = events();
-    const { result } = renderHook(() => useVaultBackupJob(serviceSaving(saveNow), runner, on));
+    const { result } = renderHook(() => useVaultBackupJob(serviceWriting(backUpNow), runner, on));
 
     act(() => {
       result.current.start("vault-a");
     });
     act(() => result.current.stop());
-    expect(runner.stop).toHaveBeenCalledWith(saveNow.mock.calls[0][1], "user");
+    expect(runner.stop).toHaveBeenCalledWith(backUpNow.mock.calls[0][1], "user");
     expect(result.current.job?.stoppingSince).not.toBeNull();
 
     await act(async () => {
@@ -230,7 +230,7 @@ describe("useVaultBackupJob", () => {
       hurry: async () => false,
     };
     const on = events();
-    const service = serviceSaving(() => new Promise<VaultBackupWritten>(() => undefined));
+    const service = serviceWriting(() => new Promise<VaultBackupWritten>(() => undefined));
     const { result } = renderHook(() => useVaultBackupJob(service, runner, on));
 
     act(() => {

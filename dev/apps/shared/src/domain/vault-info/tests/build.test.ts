@@ -3,7 +3,13 @@ import type { InfoTranslate } from "../../info";
 import { formatIsoDate, type DateFormat } from "../../format/datetime";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
 import { vaultSettingsFixture } from "../../vault-settings/tests/fixtures";
-import type { VaultBackupEntry, VaultBackupSection } from "../../backups";
+import type { BackupFolderRead, VaultBackupDeleting, VaultBackupEntry } from "../../backups";
+import {
+  backupFixture,
+  backupFolderFixture,
+  deletingFixture,
+  folderReadFixture,
+} from "../../backups/tests/fixtures";
 import { buildVaultInfoSections } from "../build";
 import type { VaultInfoSnapshot } from "../types";
 
@@ -12,39 +18,18 @@ const t: InfoTranslate = (key, params) => (params ? `${key}:${JSON.stringify(par
 const EN: DateFormat = { locale: "en", timeFormat: "24h", dateOrder: "day" };
 
 function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBackupEntry {
-  return {
-    key: `data/rotating/${fileName}`,
-    stamp: fileName.slice(0, 14),
-    fileName,
-    name: "",
-    vaultId: "notes",
-    createdAt,
-    sizeBytes,
-    saved: false,
-    path: `/data/upriv-backups/notes/rotating/${fileName}`,
-    weakerUnlock: false,
-    strongerUnlock: false,
-    differentPassword: false,
-    onRecord: true,
-    nameRoom: null,
-  };
+  const stamp = fileName.slice(0, 14);
+  return backupFixture(`data/rotating/${fileName}`, { stamp, createdAt, sizeBytes });
 }
 
+const DATA = backupFolderFixture("data", { path: "/data/upriv-backups/notes" });
+
+/** The default folder, holding `entries`. */
 function dataFolder(
   entries: VaultBackupEntry[],
-  deleting: VaultBackupSection["deleting"] = [],
-): VaultBackupSection {
-  return {
-    folder: "data",
-    kind: "default",
-    path: "/data/upriv-backups/notes",
-    device: null,
-    status: "ok",
-    entries,
-    tooNewCount: 0,
-    unreadableCount: 0,
-    deleting,
-  };
+  deleting: VaultBackupDeleting[] = [],
+): BackupFolderRead {
+  return folderReadFixture(DATA, { entries, deleting });
 }
 
 function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot {
@@ -58,7 +43,8 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
     kdf: { memoryMib: 1536, passes: 4 },
     groupName: "Work",
     groupHidden: false,
-    backupSections: [
+    backupFolderInUse: DATA,
+    backupFolders: [
       dataFolder([
         entry("20260528120000-notes.zip", "2026-05-28T12:00:00.000Z", 10),
         entry("20260529120000-notes.zip", "2026-05-29T09:00:00.000Z", 20),
@@ -132,7 +118,7 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "backup_latest")).toBe("20260529120000-notes.zip");
     const tied = buildVaultInfoSections(
       snapshot({
-        backupSections: [
+        backupFolders: [
           dataFolder([
             entry("20260528120000-other.zip", "2026-05-28T12:00:00.000Z", 10),
             entry("20260528120000-notes.zip", "2026-05-28T12:00:00.000Z", 10),
@@ -146,22 +132,13 @@ describe("buildVaultInfoSections", () => {
     // A zip whose delete did not finish is no backup: Info counts none of it.
     const settingAside = buildVaultInfoSections(
       snapshot({
-        backupSections: [
+        backupFolders: [
           dataFolder(
             [
               entry("20260528120000-notes.zip", "2026-05-28T12:00:00.000Z", 10),
               entry("20260529120000-notes.zip", "2026-05-29T09:00:00.000Z", 20),
             ],
-            [
-              {
-                key: "data/rotating/20260530120000-notes.zip",
-                fileName: "20260530120000-notes.zip",
-                name: "",
-                saved: false,
-                sizeBytes: 500,
-                mode: "keys",
-              },
-            ],
+            [deletingFixture("data/rotating/20260530120000-notes.zip", { sizeBytes: 500 })],
           ),
         ],
       }),
@@ -311,7 +288,7 @@ describe("buildVaultInfoSections", () => {
         settings: null,
         kdf: null,
         groupName: null,
-        backupSections: [],
+        backupFolders: [],
         vault: vaultListItemFixture({ session: null }),
       }),
       t,
@@ -347,7 +324,8 @@ describe("buildVaultInfoSections", () => {
         ...base,
         settings: "reading",
         paths: null,
-        backupSections: null,
+        backupFolderInUse: "reading",
+        backupFolders: null,
         unlockedFolder: null,
         keyStatus: "reading",
         sizes: { ...base.sizes, storeBytes: "measuring", filesBytes: "measuring" },
@@ -484,20 +462,15 @@ describe("buildVaultInfoSections", () => {
     expect(field(buildVaultInfoSections(snapshot(), t), "backup_folder_in_use")).toBe(
       "folder_list.choice.default",
     );
-    const usb: VaultBackupSection = {
-      folder: "f1",
-      kind: "in_use",
+    const usb = backupFolderFixture("f1", {
       path: "/mnt/usb/upriv-backups/notes",
       device: { id: "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d", system: "linux" },
-      status: "ok",
-      entries: [entry("20260530120000-notes.zip", "2026-05-30T12:00:00.000Z", 5)],
-      deleting: [],
-      tooNewCount: 0,
-      unreadableCount: 0,
-    };
+    });
+    const held = [entry("20260530120000-notes.zip", "2026-05-30T12:00:00.000Z", 5)];
     const sections = buildVaultInfoSections(
       snapshot({
-        backupSections: [dataFolder([]), usb],
+        backupFolderInUse: usb,
+        backupFolders: [dataFolder([]), folderReadFixture(usb, { entries: held })],
         deviceRegistry: {
           "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d": { system: "linux", number: 2, name: "Office" },
         },
@@ -515,12 +488,25 @@ describe("buildVaultInfoSections", () => {
     expect(row?.openPath).toBe("/mnt/usb/upriv-backups/notes");
   });
 
+  it("names the folder in use before the others answer, and a dash when it cannot be told", () => {
+    const usb = backupFolderFixture("f1", { path: "/mnt/usb/upriv-backups/notes", device: null });
+    const inUse = (backupFolderInUse: VaultInfoSnapshot["backupFolderInUse"]) =>
+      field(
+        buildVaultInfoSections(snapshot({ backupFolderInUse, backupFolders: null }), t),
+        "backup_folder_in_use",
+      );
+    expect(inUse(usb)).toBe("/mnt/usb/upriv-backups/notes");
+    expect(inUse(null)).toBe("—");
+  });
+
   it("names the paths core answers as the app names them, and opens them as they are", () => {
+    const card = backupFolderFixture("f1", {
+      path: "/upriv-saf-root/Card/upriv-backups/notes",
+      device: null,
+    });
     const sections = buildVaultInfoSections(
       snapshot({
-        backupSections: [
-          { ...dataFolder([]), path: "/upriv-saf-root/upriv-backups/notes", kind: "in_use" },
-        ],
+        backupFolderInUse: card,
         unlockedFolder: {
           choice: { kind: "fixed", choice: "beside_data_folder" },
           path: "/upriv-saf-root/upriv-unlocked/Notes",
@@ -531,7 +517,9 @@ describe("buildVaultInfoSections", () => {
       {},
       (path) => path.replace("/upriv-saf-root", "Documents/Upriv"),
     );
-    expect(field(sections, "backup_folder_in_use")).toMatch(/^Documents\/Upriv\/upriv-backups/);
+    expect(field(sections, "backup_folder_in_use")).toBe(
+      "Documents/Upriv/Card/upriv-backups/notes",
+    );
     expect(field(sections, "unlocked_folder_path")).toBe("Documents/Upriv/upriv-unlocked/Notes");
     const row = sections
       .flatMap((section) => section.fields)

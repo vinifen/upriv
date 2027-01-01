@@ -202,7 +202,7 @@ impl WrittenZip {
 }
 
 /// A zip of this vault whose delete started and did not finish. It sits in
-/// `saves/` of its folder when `saved`, else in its `rotating/`, as
+/// `saves/` of its folder when `pinned`, else in its `rotating/`, as
 /// `<name>.deleting` or still under `<name>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -217,8 +217,8 @@ pub struct DeletingZip {
     pub folder: String,
     /// In the folder's `saves/`: a zip of the same name can sit in its
     /// `rotating/`, and that one is another backup.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub saved: bool,
+    #[serde(default, rename = "saved", skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     /// How it goes, in the values of `[security] overwrite`. Absent or unknown
     /// reads as `keys`.
     #[serde(default, deserialize_with = "crate::store::known_or_default")]
@@ -1287,7 +1287,7 @@ mod tests {
             written_at: None,
             name: "20260101000000-notes.zip".into(),
             folder: reference.clone(),
-            saved: false,
+            pinned: false,
             overwrite: DeleteMode::All,
         }];
         saved.drop_empty_folders();
@@ -1323,7 +1323,7 @@ mod tests {
             written_at: None,
             name: "20260101000000-notes.zip".into(),
             folder: DEFAULT_FOLDER_REF.into(),
-            saved: true,
+            pinned: true,
             overwrite: DeleteMode::None,
         }];
         save_vault_persistence(dir.path(), &saved).unwrap();
@@ -1366,7 +1366,7 @@ mod tests {
             written_at: None,
             name: name.into(),
             folder: folder.into(),
-            saved: false,
+            pinned: false,
             overwrite: DeleteMode::Keys,
         };
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);

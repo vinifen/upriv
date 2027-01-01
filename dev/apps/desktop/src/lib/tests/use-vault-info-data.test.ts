@@ -2,11 +2,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
-  type BackupService,
   type DateFormat,
   type FolderListService,
   type UnlockedFolderInfo,
-  type VaultBackupListing,
+  type BackupFolderListing,
   type VaultDiskUsage,
   type VaultKeyStatus,
   type VaultListItem,
@@ -17,7 +16,7 @@ import {
   type VaultSettings,
 } from "@upriv/shared";
 import { useVaultInfoData } from "@upriv/shared/react";
-import { backupEntry, dataFolderListing } from "./backupStubs";
+import { backupEntry, backupFolderCalls, defaultFolder } from "./backupStubs";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -56,7 +55,7 @@ const FOUND: DataFolderResolveResult = {
 function renderInfo(shown: VaultListItem = vault) {
   const settings = deferred<VaultSettings | null>();
   const root = deferred<DataFolderResolveResult>();
-  const backups = deferred<VaultBackupListing>();
+  const backups = deferred<BackupFolderListing>();
   const diskUsage = deferred<VaultDiskUsage | null>();
   const unlocked = deferred<UnlockedFolderInfo>();
   const keys = deferred<VaultKeyStatus | null>();
@@ -66,7 +65,10 @@ function renderInfo(shown: VaultListItem = vault) {
     getSettings: () => settings.promise,
     diskUsage: () => diskUsage.promise,
   } as unknown as VaultService;
-  const backupService = { listBackups: () => backups.promise } as unknown as BackupService;
+  const backupService = {
+    ...backupFolderCalls([defaultFolder([])]),
+    listFolder: () => backups.promise,
+  };
   const dataFolderService = {
     resolve: () => root.promise,
     quarantinedFiles: (vaultId?: string) => {
@@ -103,7 +105,8 @@ describe("useVaultInfoData", () => {
     expect(result.current.snapshot?.vault).toBe(vault);
     expect(result.current.snapshot?.settings).toBe("reading");
     expect(result.current.snapshot?.paths).toBeNull();
-    expect(result.current.snapshot?.backupSections).toBeNull();
+    expect(result.current.snapshot?.backupFolderInUse).toBe("reading");
+    expect(result.current.snapshot?.backupFolders).toBeNull();
     expect(result.current.snapshot?.unlockedFolder).toBeNull();
     expect(result.current.snapshot?.sizes.storeBytes).toBe("measuring");
     expect(result.current.snapshot?.sizes.unclaimedBytes).toBe("measuring");
@@ -141,9 +144,14 @@ describe("useVaultInfoData", () => {
     const { result, backups, diskUsage, unlocked } = renderInfo();
     await waitFor(() => expect(result.current.snapshot).not.toBeNull());
 
-    const listing = dataFolderListing([backup]);
+    const { folder: dataFolder, listing } = defaultFolder([backup]);
+    // Known before any folder says what it holds.
+    await waitFor(() => expect(result.current.snapshot?.backupFolderInUse).toEqual(dataFolder));
+    expect(result.current.snapshot?.backupFolders).toBeNull();
     await act(async () => backups.resolve(listing));
-    expect(result.current.snapshot?.backupSections).toEqual(listing.sections);
+    expect(result.current.snapshot?.backupFolders).toEqual([
+      { folder: dataFolder, listing, error: null, reading: false },
+    ]);
     expect(result.current.snapshot?.sizes.storeBytes).toBe("measuring");
 
     const folder: UnlockedFolderInfo = {
@@ -167,6 +175,13 @@ describe("useVaultInfoData", () => {
     expect(result.current.snapshot?.sizes.unclaimedBytes).toBe(64);
     expect(result.current.snapshot?.sizes.filesBytes).toBe(1500);
     expect(result.current.snapshot?.sizes.erasing).toEqual({ items: 2, bytes: 300 });
+  });
+
+  it("says a folder of backups failed, and keeps the others", async () => {
+    const { result, backups } = renderInfo();
+    await act(async () => backups.reject(new Error("io_error")));
+    expect(result.current.loadError).toBe(true);
+    expect(result.current.snapshot?.backupFolders).toMatchObject([{ listing: null }]);
   });
 
   it("lists the vault's files renamed aside on its own, a failure as a dash", async () => {

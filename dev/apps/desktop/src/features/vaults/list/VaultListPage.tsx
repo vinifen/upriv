@@ -134,11 +134,11 @@ export function VaultListPage() {
       <VaultBackupsModal
         vault={backups.vault}
         open={backups.open}
-        canSaveNow={backups.canSaveNow}
-        saveJob={backups.saveJob}
+        canBackUpNow={backups.canBackUpNow}
+        backupJob={backups.backupJob}
         closeBackup={backups.closeBackup}
-        onSaveNow={backups.onSaveNow}
-        onStopSave={backups.onStopSave}
+        onBackUpNow={backups.onBackUpNow}
+        onStopBackup={backups.onStopBackup}
         onStopCloseBackup={backups.onStopCloseBackup}
         changeBackup={backups.changeBackup}
         onStopChangeBackup={backups.onStopChangeBackup}

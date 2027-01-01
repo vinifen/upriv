@@ -645,7 +645,7 @@ mod tests {
 
     /// What Back up now writes, by its path.
     fn saved_backup(root: &DataFolder) -> PathBuf {
-        super::super::backup::save_backup_now(root, "notes", &test_job_id())
+        super::super::backup::back_up_now(root, "notes", &test_job_id())
             .unwrap()
             .entry
             .path
@@ -1170,7 +1170,7 @@ mod tests {
                 written_at: None,
                 name: "holiday.zip".into(),
                 folder: DEFAULT_FOLDER_REF.into(),
-                saved: true,
+                pinned: true,
                 overwrite: DeleteMode::Keys,
             });
         })
@@ -1360,10 +1360,10 @@ mod tests {
             let mut settings = load_vault_settings(&vault_dir).unwrap();
             crate::test_support::backup_rows(&mut settings, &[&drive]);
             save_vault_settings(&vault_dir, &settings).unwrap();
-            crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
-            let listing = crate::vault::backup_listing(&root, "notes").unwrap();
-            let on_drive = listing.sections.iter();
-            let on_drive = on_drive.filter(|section| section.path.starts_with(&drive));
+            crate::vault::back_up_now(&root, "notes", &test_job_id()).unwrap();
+            let listed = crate::vault::backup::listed_folders(&root, "notes");
+            let on_drive = listed.iter();
+            let on_drive = on_drive.filter(|folder| folder.path.starts_with(&drive));
             assert_eq!(on_drive.count(), 1, "one folder, whichever list names it");
 
             let choice = VaultDeletingSection {

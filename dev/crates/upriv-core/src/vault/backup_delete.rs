@@ -85,7 +85,7 @@ impl Target {
         if !crate::host_fs::symlink_metadata(&self.base)?.is_dir() {
             return Err(invalid().into());
         }
-        match crate::host_fs::symlink_metadata(zips_dir(&self.base, self.record.saved)) {
+        match crate::host_fs::symlink_metadata(zips_dir(&self.base, self.record.pinned)) {
             Ok(meta) if meta.host_is_dir() && !meta.file_type().is_symlink() => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             _ => Err(invalid().into()),
@@ -101,7 +101,7 @@ fn record_of<'a>(
     saved?.backups_deleting.iter().find(|deleting| {
         deleting.folder == parsed.folder
             && deleting.name == parsed.file
-            && deleting.saved == parsed.saved
+            && deleting.pinned == parsed.pinned
     })
 }
 
@@ -214,11 +214,11 @@ fn resolve(
         if targets.iter().any(|target| {
             target.base == base
                 && target.record.name == parsed.file
-                && target.record.saved == parsed.saved
+                && target.record.pinned == parsed.pinned
         }) {
             continue;
         }
-        let dir = zips_dir(&base, parsed.saved);
+        let dir = zips_dir(&base, parsed.pinned);
         let (mode, new, written_at) = match record_of(saved.as_ref(), &parsed) {
             Some(record) => (record.overwrite, false, record.written_at.clone()),
             None if parsed.folder == DEFAULT_FOLDER_REF
@@ -238,7 +238,7 @@ fn resolve(
                 written_at,
                 name: parsed.file.to_string(),
                 folder: parsed.folder.to_string(),
-                saved: parsed.saved,
+                pinned: parsed.pinned,
                 overwrite: mode,
             },
             new,
@@ -351,7 +351,7 @@ pub(super) fn drop_records(vault_dir: &Path, vault_id: &str, targets: &[Target])
             !gone.iter().any(|record| {
                 deleting.name == record.name
                     && deleting.folder == record.folder
-                    && deleting.saved == record.saved
+                    && deleting.pinned == record.pinned
             })
         });
         persistence.drop_empty_folders();
@@ -373,8 +373,8 @@ mod tests {
         backup_rows, data_folder_with, exact_tempdir, quiet_settings, test_job_id,
     };
     use crate::vault::backup::{
-        backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
-        WrittenBackup,
+        close_backup_zip, entry_key, list_backups, listed_folders, listed_in_use,
+        BackupDeletingEntry, WrittenBackup,
     };
     use crate::vault::{close_vault, create_vault, forget_backup_folder, open_vault};
     #[cfg(unix)]
@@ -383,7 +383,7 @@ mod tests {
         super::super::zip_io::store_zip_ranges,
         crate::session::hurry_job,
         crate::vault::backup::{
-            locate_backup_zip, move_backups, rename_backup, save_backup, with_other_drives,
+            locate_backup_zip, move_into, pin_backup, rename_backup, with_other_drives,
         },
     };
 
@@ -398,7 +398,7 @@ mod tests {
                 written_at: None,
                 name: "notes.zip".into(),
                 folder: "f1".into(),
-                saved: false,
+                pinned: false,
                 overwrite: DeleteMode::Keys,
             },
             new: false,
@@ -439,7 +439,7 @@ mod tests {
                 written_at: None,
                 name: "20260101000000-notes.zip".into(),
                 folder: DEFAULT_FOLDER_REF.into(),
-                saved: false,
+                pinned: false,
                 overwrite: mode,
             },
             new: false,
@@ -523,11 +523,9 @@ mod tests {
     }
 
     fn deleting_rows(root: &DataFolder) -> Vec<BackupDeletingEntry> {
-        backup_listing(root, "notes")
-            .unwrap()
-            .sections
+        listed_folders(root, "notes")
             .into_iter()
-            .flat_map(|section| section.deleting)
+            .flat_map(|folder| folder.deleting)
             .collect()
     }
 
@@ -788,7 +786,7 @@ mod tests {
         for refused in [
             locate_backup_zip(&root, "notes", &key(&written)).map(|_| ()),
             rename_backup(&root, "notes", &key(&written), "named").map(|_| ()),
-            save_backup(&root, "notes", &key(&written)),
+            pin_backup(&root, "notes", &key(&written)),
         ] {
             assert!(matches!(refused, Err(UprivError::VaultPathNotFound(_))));
         }
@@ -812,7 +810,7 @@ mod tests {
                 written_at: super::super::persistence::backup_written_at(&written.path).unwrap(),
                 name: name.clone(),
                 folder: written.folder.clone(),
-                saved: false,
+                pinned: false,
                 overwrite: mode,
             });
         })
@@ -837,10 +835,8 @@ mod tests {
             let kept = crate::test_support::keep_file(&written.path);
             let target = root.backups_dir("notes").unwrap();
             let listed = list_backups(&root, "notes").unwrap().remove(0);
-            with_other_drives(|| {
-                move_backups(&root, "notes", &[listed.key], &target, &test_job_id())
-            })
-            .unwrap();
+            with_other_drives(|| move_into(&root, "notes", &[listed.key], &target, &test_job_id()))
+                .unwrap();
 
             assert!(!written.path.host_exists());
             assert!(records(&root).is_empty());
@@ -864,8 +860,7 @@ mod tests {
         let listed = list_backups(&root, "notes").unwrap().remove(0);
         after_first_pass(|| true);
         let keys = [listed.key];
-        let moved =
-            with_other_drives(|| move_backups(&root, "notes", &keys, &target, &test_job_id()));
+        let moved = with_other_drives(|| move_into(&root, "notes", &keys, &target, &test_job_id()));
         assert!(moved.is_err());
 
         assert!(!written.path.host_exists());
@@ -886,6 +881,7 @@ mod tests {
         std::fs::remove_file(&written.path).unwrap();
         std::fs::rename(&other.path, &written.path).unwrap();
         assert!(delete(&root, &[key(&written)]).is_err());
+        assert!(deleting_rows(&root).is_empty());
         assert_eq!(listed_names(&root), vec![file_name(&written)]);
         assert!(records(&root).is_empty());
         assert!(written.path.is_file());
@@ -987,13 +983,8 @@ mod tests {
         crate::host_fs::create_dir_all(&rotating).unwrap();
         let there = rotating.join(file_name(&written));
         crate::host_fs::copy(&written.path, &there).unwrap();
-        let in_use = backup_listing(&root, "notes")
-            .unwrap()
-            .sections
-            .into_iter()
-            .find(|section| section.path == dir)
-            .unwrap();
-        assert_eq!(in_use.folder, "vault-1");
+        let in_use = listed_in_use(&root, "notes");
+        assert_eq!((&in_use.path, in_use.folder.as_str()), (&dir, "vault-1"));
         let use_key = in_use.entries[0].key.clone();
 
         cut_short(

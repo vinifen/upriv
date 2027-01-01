@@ -17,10 +17,10 @@ use crate::paths::{vault_id_is_valid, README_NAME, ROTATING_README};
 const ROTATING_DIR: &str = "rotating";
 const SAVES_DIR: &str = "saves";
 
-/// The name of the folder that holds the saves, or of the one whose zips
+/// The name of the folder that holds the pinned backups, or of the one whose zips
 /// rotate. Backup keys name it too.
-pub(crate) fn zips_dir_name(saved: bool) -> &'static str {
-    if saved {
+pub(crate) fn zips_dir_name(pinned: bool) -> &'static str {
+    if pinned {
         SAVES_DIR
     } else {
         ROTATING_DIR
@@ -28,13 +28,13 @@ pub(crate) fn zips_dir_name(saved: bool) -> &'static str {
 }
 
 /// `saves/` of the backup folder `backups`, or its `rotating/`.
-pub(crate) fn zips_dir(backups: &Path, saved: bool) -> PathBuf {
-    backups.join(zips_dir_name(saved))
+pub(crate) fn zips_dir(backups: &Path, pinned: bool) -> PathBuf {
+    backups.join(zips_dir_name(pinned))
 }
 
 /// Both folders of `backups`, each with whether it is `saves/`.
 pub(crate) fn zips_dirs(backups: &Path) -> [(PathBuf, bool); 2] {
-    [false, true].map(|saved| (zips_dir(backups, saved), saved))
+    [false, true].map(|pinned| (zips_dir(backups, pinned), pinned))
 }
 
 /// The backup folder that holds `zip`, a file of its `rotating/` or `saves/`.
@@ -44,11 +44,11 @@ pub(crate) fn backups_of(zip: &Path) -> Option<&Path> {
 
 /// Make `saves/` or `rotating/` in `backups`, and what is missing above it,
 /// entered only by their owner. A `rotating/` this makes gets its README.
-pub(crate) fn make_zips_dir(backups: &Path, saved: bool) -> std::io::Result<PathBuf> {
-    let dir = zips_dir(backups, saved);
+pub(crate) fn make_zips_dir(backups: &Path, pinned: bool) -> std::io::Result<PathBuf> {
+    let dir = zips_dir(backups, pinned);
     let missing = entry_kind(&dir).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
     crate::host_fs::create_dir_all_private(&dir)?;
-    if missing && !saved {
+    if missing && !pinned {
         ROTATING_README.write_in(&dir);
     }
     Ok(dir)
@@ -99,14 +99,14 @@ pub(crate) fn remove_empty_backup_folder(backups: &Path) {
 pub(crate) fn holds_nothing_of_the_persons(backups: &Path) -> bool {
     is_folder(backups)
         && every_entry(backups, |dir, name| {
-            let saved = match name {
+            let pinned = match name {
                 ROTATING_DIR => false,
                 SAVES_DIR => true,
                 _ => return false,
             };
             is_folder(dir)
                 && every_entry(dir, |_, name| {
-                    !saved && name == README_NAME && ROTATING_README.is_in(dir)
+                    !pinned && name == README_NAME && ROTATING_README.is_in(dir)
                 })
         })
 }
@@ -193,15 +193,15 @@ mod tests {
     fn a_folder_holding_anything_of_the_persons_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let backups = tmp.path().join("notes");
-        for saved in [false, true] {
+        for pinned in [false, true] {
             for (dir, _) in zips_dirs(&backups) {
                 make_zips_dir(&backups, dir.ends_with(SAVES_DIR)).unwrap();
             }
-            let mine = zips_dir(&backups, saved).join("mine.txt");
+            let mine = zips_dir(&backups, pinned).join("mine.txt");
             std::fs::write(&mine, b"mine").unwrap();
             remove_empty_zips_dirs(&backups);
             assert_eq!(std::fs::read(&mine).unwrap(), b"mine");
-            assert!(!zips_dir(&backups, !saved).exists());
+            assert!(!zips_dir(&backups, !pinned).exists());
             std::fs::remove_file(&mine).unwrap();
             remove_empty_zips_dirs(&backups);
             assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
@@ -212,8 +212,8 @@ mod tests {
     fn upriv_backups_keeps_only_the_vault_folders_that_hold_something() {
         let tmp = tempfile::tempdir().unwrap();
         for id in ["empty", "kept", "Not a vault"] {
-            for saved in [false, true] {
-                make_zips_dir(&tmp.path().join(id), saved).unwrap();
+            for pinned in [false, true] {
+                make_zips_dir(&tmp.path().join(id), pinned).unwrap();
             }
         }
         std::fs::write(tmp.path().join("kept/saves/a.zip"), b"zip").unwrap();

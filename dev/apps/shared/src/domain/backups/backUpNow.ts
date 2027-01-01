@@ -9,7 +9,7 @@ import type { VaultBackupWritten } from "./types";
  * a delete, and any open, close, create, export, backup, or password or
  * Unlock effort change of this vault keep it disabled.
  */
-export function vaultCanSaveBackupNow(
+export function vaultCanBackUpNow(
   vault: Pick<VaultRow, "id" | "session">,
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
@@ -20,12 +20,12 @@ export function vaultCanSaveBackupNow(
  * The toast of a Back up now that ended: the vault named `name` is backed up,
  * and where the zip went when that is not the last backup's folder.
  */
-export function backupSavedToast(
-  saved: Pick<VaultBackupWritten, "switched">,
+export function backedUpToast(
+  written: Pick<VaultBackupWritten, "switched">,
   name: string,
   t: ListTranslate,
 ): { message: string; durationMs?: number } {
-  const done = t("toast.backup_now_saved", { name });
-  if (!saved.switched) return { message: done };
-  return { message: `${done} ${switchMessage(saved.switched, t, name)}`, durationMs: 8000 };
+  const done = t("toast.backup_now_done", { name });
+  if (!written.switched) return { message: done };
+  return { message: `${done} ${switchMessage(written.switched, t, name)}`, durationMs: 8000 };
 }

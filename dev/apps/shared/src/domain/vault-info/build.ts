@@ -1,4 +1,4 @@
-import type { VaultBackupEntry, VaultBackupSection } from "../backups";
+import { DEFAULT_BACKUP_FOLDER, type BackupFolder, type VaultBackupEntry } from "../backups";
 import { DELETE_MODE_I18N } from "../delete-mode";
 import { deviceName, type DeviceRegistry } from "../device";
 import { choiceNameLabel, fixedChoiceLabel } from "../folder-lists";
@@ -86,16 +86,16 @@ function sizeField(id: string, label: string, value: number | null | "measuring"
     : { id, label, value: formatBytes(value ?? undefined) };
 }
 
-/** A folder holding zips, with the device that wrote there. */
-function sectionValue(
-  section: VaultBackupSection,
+/** A folder of backups, with the device that writes there. */
+function backupFolderValue(
+  folder: BackupFolder,
   shownPath: (path: string) => string,
   deviceRegistry: DeviceRegistry,
   t: InfoTranslate,
 ): string {
-  const path = shownPath(section.path);
-  return section.device
-    ? `${path} · ${deviceName(section.device.id, section.device.system, deviceRegistry, t)}`
+  const path = shownPath(folder.path);
+  return folder.device
+    ? `${path} · ${deviceName(folder.device.id, folder.device.system, deviceRegistry, t)}`
     : path;
 }
 
@@ -112,7 +112,8 @@ export function buildVaultInfoSections(
     kdf,
     groupName,
     groupHidden,
-    backupSections,
+    backupFolderInUse,
+    backupFolders,
     sizes,
     unlockedFolder,
     keyStatus,
@@ -461,37 +462,41 @@ export function buildVaultInfoSections(
         ? settingsRows.map((row) => ({ id: row.id, label: row.label, value: row.value(read) }))
         : [{ id: "settings_unavailable", label: t("modal.info.field.settings"), value: "—" }];
 
-  const backups = backupSections?.flatMap((section) => section.entries) ?? null;
-  const inUse = backupSections?.find((section) => section.kind === "in_use");
-  /** A backups row: loading while the list is read. */
+  const backups = backupFolders?.flatMap(({ listing }) => listing?.entries ?? []) ?? null;
+  /** A backups row: loading while the folders are read. */
   const listed = (id: string, label: string, value: (read: VaultBackupEntry[]) => string) =>
     backups ? { id, label, value: value(backups) } : loadingField(id, label);
+  const inUseField = (label: string): InfoField => {
+    const id = "backup_folder_in_use";
+    if (backupFolderInUse === "reading") return loadingField(id, label);
+    if (!backupFolderInUse) return { id, label, value: "—" };
+    if (backupFolderInUse.folder === DEFAULT_BACKUP_FOLDER) {
+      return { id, label, value: fixedChoiceLabel("default", t) };
+    }
+    const read = backupFolders?.find(({ folder }) => folder.folder === backupFolderInUse.folder);
+    const folder = read?.folder ?? backupFolderInUse;
+    const value = backupFolderValue(folder, shownPath, deviceRegistry, t);
+    return { id, label, value, openPath: folder.path };
+  };
   const backupFields: InfoField[] = [
-    backupSections
-      ? {
-          id: "backup_folder_in_use",
-          label: t("modal.info.field.backup_folder_in_use"),
-          value: inUse
-            ? sectionValue(inUse, shownPath, deviceRegistry, t)
-            : fixedChoiceLabel("default", t),
-          ...(inUse ? { openPath: inUse.path } : {}),
-        }
-      : loadingField("backup_folder_in_use", t("modal.info.field.backup_folder_in_use")),
-    ...(backupSections ?? [])
-      .filter((section) => section.entries.length > 0)
-      .map((section) =>
+    inUseField(t("modal.info.field.backup_folder_in_use")),
+    ...(backupFolders ?? []).flatMap(({ folder, listing }) => {
+      const count = listing?.entries.length ?? 0;
+      if (count === 0) return [];
+      return [
         withOpenPath(
           {
-            id: `backup_folder_${section.folder}`,
+            id: `backup_folder_${folder.folder}`,
             label:
-              section.entries.length === 1
+              count === 1
                 ? t("modal.info.field.backup_folder_holding_one")
-                : t("modal.info.field.backup_folder_holding", { count: section.entries.length }),
-            value: sectionValue(section, shownPath, deviceRegistry, t),
+                : t("modal.info.field.backup_folder_holding", { count }),
+            value: backupFolderValue(folder, shownPath, deviceRegistry, t),
           },
-          section.path,
+          folder.path,
         ),
-      ),
+      ];
+    }),
     listed("backup_count", t("modal.info.field.backup_count"), (read) => String(read.length)),
     listed("backup_latest", t("modal.info.field.backup_latest"), latestBackupName),
     listed("backup_total_size", t("modal.info.field.backup_total_size"), (read) =>

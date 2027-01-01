@@ -38,7 +38,7 @@ use crate::store::{
 
 use super::backup::{
     backup_on_close, discard_unfinished_backups, follow_before_backup, list_backups,
-    note_last_backup, save_backup, CopiedStore, SealedVault, ZipsOfTree,
+    note_last_backup, pin_backup, CopiedStore, SealedVault, ZipsOfTree,
 };
 use super::closed_store::{steady, unlock_counted, ClosedStore};
 use super::erase::{erase_dead_spans, erase_waiting, DeleteMode};
@@ -621,8 +621,8 @@ pub enum CloseBackupReason {
 fn pin_newest_backup(root: &DataFolder, vault_id: &str) -> bool {
     match list_backups(root, vault_id) {
         Ok(entries) => match entries.first() {
-            Some(entry) if entry.saved => true,
-            Some(entry) => save_backup(root, vault_id, &entry.key).is_ok(),
+            Some(entry) if entry.pinned => true,
+            Some(entry) => pin_backup(root, vault_id, &entry.key).is_ok(),
             None => false,
         },
         Err(_) => false,
@@ -677,7 +677,7 @@ enum CloseBackupNeed {
 /// of the newest zip in the folder in use, another device's too. An older zip
 /// of the same files is not enough: the newest one would hold other files.
 /// Unchanged files get a zip only with `keep_current`, while no backup in the
-/// folder in use, a close's or a save, holds the vault as it is. A session
+/// folder in use, pinned or not, holds the vault as it is. A session
 /// that always backs up gets one.
 fn close_backup_need(
     root: &DataFolder,
@@ -1695,7 +1695,7 @@ mode = "encrypted"
         .unwrap();
         let out = tempfile::tempdir().unwrap();
         let job = crate::test_support::test_job_id;
-        let saved = crate::vault::save_backup_now(&root, "notes", &job())
+        let saved = crate::vault::back_up_now(&root, "notes", &job())
             .unwrap()
             .entry
             .stamp;
@@ -1711,7 +1711,7 @@ mode = "encrypted"
             false,
             &job()
         )));
-        assert!(locked(crate::vault::save_backup(&root, "notes", &saved)));
+        assert!(locked(crate::vault::pin_backup(&root, "notes", &saved)));
         assert!(locked(crate::vault::export_backups(
             &root,
             "notes",
@@ -1738,11 +1738,7 @@ mode = "encrypted"
             out.path(),
             &job()
         )));
-        assert!(locked(crate::vault::save_backup_now(
-            &root,
-            "notes",
-            &job()
-        )));
+        assert!(locked(crate::vault::back_up_now(&root, "notes", &job())));
         assert!(locked(crate::vault::delete_vault(
             &root,
             "notes",
@@ -4487,7 +4483,7 @@ mod erase_tests {
         close_vault(&root, "notes").unwrap();
     }
 
-    /// The save Back up first writes carries the list of the tree it saved.
+    /// The zip Back up first writes carries the list of the tree it holds.
     #[test]
     fn back_up_first_carries_the_positions_list() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);

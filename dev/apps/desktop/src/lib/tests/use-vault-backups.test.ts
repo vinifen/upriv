@@ -1,173 +1,249 @@
 /** @vitest-environment jsdom */
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import type { BackupDestination, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
-import { useVaultBackups } from "@upriv/shared/react";
+import { describe, expect, it, vi } from "vitest";
+import type { BackupFolderListing, BackupService, VaultBackupEntry } from "@upriv/shared";
+import { useVaultBackups, type VaultBackups } from "@upriv/shared/react";
 import {
   backupEntry as entry,
+  backupFolderCalls,
   backupServiceStub as serviceWith,
-  dataFolderListing as listing,
+  defaultFolder,
+  heldFolder,
+  type HeldFolder,
 } from "./backupStubs";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((next, fail) => {
     resolve = next;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
-/** The stamps the hook lists, every section together. */
-function stamps(sections: readonly { entries: VaultBackupEntry[] }[]): string[] {
-  return sections.flatMap((section) => section.entries.map((row) => row.stamp));
+const DESK = { id: "d".repeat(32), system: "linux" } as const;
+
+function usb(entries: VaultBackupEntry[], patch: Partial<HeldFolder["folder"]> = {}): HeldFolder {
+  return heldFolder(
+    { folder: "f1", path: "/mnt/usb/upriv-backups/notes", name: "", device: DESK, ...patch },
+    entries,
+  );
+}
+
+const ON_USB = entry("s2", { key: "f1/rotating/s2-notes.zip" });
+
+/** Each folder asked, by key, with the stamps it answered; `null` while it did not. */
+function held({ folders }: VaultBackups): Record<string, string[] | null> {
+  return Object.fromEntries(
+    folders.map(({ folder, listing }) => [
+      folder.folder,
+      listing && listing.entries.map(({ stamp }) => stamp),
+    ]),
+  );
+}
+
+function render(service: BackupService, initial: { vaultId?: string | null; open?: boolean } = {}) {
+  return renderHook(
+    ({ vaultId, open, token }: { vaultId: string | null; open: boolean; token: number }) =>
+      useVaultBackups(service, vaultId, open, token),
+    { initialProps: { vaultId: "vault-a" as string | null, open: true, token: 0, ...initial } },
+  );
 }
 
 describe("useVaultBackups", () => {
-  it("ignores a stale listBackups response after the vault id changes", async () => {
-    const first = deferred<VaultBackupListing>();
-    const second = deferred<VaultBackupListing>();
-    const backupService = serviceWith({
-      listBackups: (vaultId) => (vaultId === "vault-a" ? first.promise : second.promise),
+  it("shows what each folder holds as it answers: one that hangs holds no other back", async () => {
+    const slow = deferred<BackupFolderListing>();
+    const calls = backupFolderCalls([usb([ON_USB]), defaultFolder([entry("s1")])]);
+    const service = serviceWith({
+      ...calls,
+      listFolder: (id, folder) => (folder === "f1" ? slow.promise : calls.listFolder(id, folder)),
     });
+    const { result } = render(service);
+    await waitFor(() => expect(held(result.current)).toEqual({ f1: null, data: ["s1"] }));
+    expect(result.current.folders.map(({ reading }) => reading)).toEqual([true, false]);
 
-    const { result, rerender } = renderHook(
-      ({ vaultId }: { vaultId: string }) => useVaultBackups(backupService, vaultId, true),
-      { initialProps: { vaultId: "vault-a" } },
+    await act(async () => slow.resolve(usb([ON_USB]).listing));
+    expect(held(result.current)).toEqual({ f1: ["s2"], data: ["s1"] });
+  });
+
+  it("shows the folders before core can say which one is in use", async () => {
+    const answer = deferred<{ folder: string; status: "ok" }>();
+    const service = serviceWith({
+      ...backupFolderCalls([usb([ON_USB]), defaultFolder([entry("s1")])]),
+      folderInUse: () => answer.promise,
+    });
+    const { result } = render(service);
+    await waitFor(() => expect(held(result.current)).toEqual({ f1: ["s2"], data: ["s1"] }));
+    expect(result.current.inUse).toBeNull();
+
+    await act(async () => answer.resolve({ folder: "data", status: "ok" }));
+    expect(result.current.inUse).toEqual({ folder: "data", status: "ok" });
+  });
+
+  it("asks a folder nothing names a backup in only when the next one goes there", async () => {
+    const other = (folder: string) => usb([], { folder, recorded: false });
+    const calls = backupFolderCalls(
+      [defaultFolder([entry("s1")]), other("app-1"), other("app-2")],
+      { folder: "app-2" },
     );
-
-    rerender({ vaultId: "vault-b" });
-    await act(async () => {
-      first.resolve(listing([entry("from-a")]));
-      second.resolve(listing([entry("from-b")]));
-    });
-
-    await waitFor(() => {
-      expect(stamps(result.current.sections)).toEqual(["from-b"]);
-    });
+    const listFolder = vi.fn(calls.listFolder);
+    const { result } = render(serviceWith({ ...calls, listFolder }));
+    await waitFor(() => expect(held(result.current)).toEqual({ data: ["s1"], "app-2": [] }));
+    expect(listFolder.mock.calls.map(([, folder]) => folder)).toEqual(["data", "app-2"]);
+    // Move still offers every folder of the lists.
+    expect(result.current.everyFolder?.folders).toHaveLength(3);
   });
 
-  it("clears isBusy when the modal closes during a pin", async () => {
-    const hang = deferred<void>();
-    const backupService = serviceWith({
-      listBackups: async () => listing([entry("s1")]),
-      save: () => hang.promise,
+  it("keeps why one folder failed, and asks that one alone again", async () => {
+    const calls = backupFolderCalls([usb([ON_USB]), defaultFolder([entry("s1")])]);
+    const failure = new Error("io_error");
+    let fails = true;
+    const listFolder = vi.fn<BackupService["listFolder"]>(async (id, folder) => {
+      if (folder === "f1" && fails) throw failure;
+      return calls.listFolder(id, folder);
     });
+    const { result } = render(serviceWith({ ...calls, listFolder }));
+    await waitFor(() => expect(result.current.folders[0]?.error).toBe(failure));
+    expect(held(result.current)).toEqual({ f1: null, data: ["s1"] });
+    expect(result.current.error).toBeNull();
 
-    const { result, rerender } = renderHook(
-      ({ vaultId, open }: { vaultId: string | null; open: boolean }) =>
-        useVaultBackups(backupService, vaultId, open),
-      { initialProps: { vaultId: "vault-a" as string | null, open: true } },
+    fails = false;
+    listFolder.mockClear();
+    await act(async () => result.current.retryFolder("f1"));
+    expect(held(result.current)).toEqual({ f1: ["s2"], data: ["s1"] });
+    expect(result.current.folders[0].error).toBeNull();
+    expect(listFolder.mock.calls.map(([, folder]) => folder)).toEqual(["f1"]);
+  });
+
+  it("takes the place and the name a folder answers with over what the lists say", async () => {
+    const moved = usb([ON_USB], { name: "Old" });
+    moved.listing = { ...moved.listing, path: "/mnt/new/upriv-backups/notes", name: "Travel" };
+    const { result } = render(serviceWith(backupFolderCalls([moved, defaultFolder([])])));
+    await waitFor(() =>
+      expect(result.current.everyFolder?.folders[0]).toMatchObject({
+        path: "/mnt/new/upriv-backups/notes",
+        name: "Travel",
+      }),
     );
-
-    await waitFor(() => {
-      expect(stamps(result.current.sections)).toEqual(["s1"]);
-    });
-
-    let pinDone: Promise<void> | undefined;
-    act(() => {
-      pinDone = result.current.save([entry("s1").key]);
-    });
-    expect(result.current.isBusy).toBe(true);
-
-    rerender({ vaultId: null, open: false });
-    expect(result.current.isBusy).toBe(false);
-
-    await act(async () => {
-      hang.resolve();
-      await pinDone;
-    });
-    expect(result.current.isBusy).toBe(false);
   });
 
-  it("forgets a folder and reads the list again", async () => {
-    let forgotten: string | null = null;
-    let calls = 0;
-    const backupService = serviceWith({
-      listBackups: async () => {
-        calls += 1;
-        return listing(calls === 1 ? [entry("s1")] : []);
-      },
-      forgetFolder: async (_vaultId, folder) => {
-        forgotten = folder;
-      },
+  it("drops what the vault before answers late", async () => {
+    const first = deferred<BackupFolderListing>();
+    const service = serviceWith({
+      listFolder: (vaultId) =>
+        vaultId === "vault-a"
+          ? first.promise
+          : Promise.resolve(defaultFolder([entry("from-b")]).listing),
     });
-    const { result } = renderHook(() => useVaultBackups(backupService, "vault-a", true));
-    await waitFor(() => expect(stamps(result.current.sections)).toEqual(["s1"]));
-
-    await act(async () => {
-      await result.current.forgetFolder("f2");
-    });
-    expect(forgotten).toBe("f2");
-    expect(stamps(result.current.sections)).toEqual([]);
+    const { result, rerender } = render(service);
+    await waitFor(() => expect(result.current.folders).toHaveLength(1));
+    rerender({ vaultId: "vault-b", open: true, token: 0 });
+    await waitFor(() => expect(held(result.current)).toEqual({ data: ["from-b"] }));
+    await act(async () => first.resolve(defaultFolder([entry("from-a")]).listing));
+    expect(held(result.current)).toEqual({ data: ["from-b"] });
   });
 
-  it("names only a backup the list shows", async () => {
-    const renamed: string[] = [];
-    const backupService = serviceWith({
-      listBackups: async () => listing([entry("s1")]),
-      renameBackup: async (_vaultId, key, name) => {
-        renamed.push(`${key}=${name}`);
-        return entry("s1");
-      },
-    });
-    const { result } = renderHook(() => useVaultBackups(backupService, "vault-a", true));
-    await waitFor(() => expect(stamps(result.current.sections)).toEqual(["s1"]));
-
-    await act(async () => {
-      await result.current.renameBackup("data/rotating/unknown.zip", "Trip");
-      await result.current.renameBackup(entry("s1").key, "Trip");
-    });
-    expect(renamed).toEqual([`${entry("s1").key}=Trip`]);
-  });
-
-  it("brings the folders Move offers with the list, and lists the backups when they fail", async () => {
-    const offered: BackupDestination[] = [
-      {
-        path: "/data/upriv-backups/notes",
-        choice: { kind: "fixed", choice: "default" },
-        folder: null,
-      },
-    ];
-    let read: () => Promise<BackupDestination[]> = async () => offered;
-    const backupService = serviceWith({
-      listBackups: async () => listing([entry("s1")]),
-      destinations: () => read(),
-    });
-    const { result, rerender } = renderHook(
-      ({ token }: { token: number }) => useVaultBackups(backupService, "vault-a", true, token),
-      { initialProps: { token: 0 } },
+  it("keeps what is listed on screen while it reads it again", async () => {
+    let next: Promise<BackupFolderListing> = Promise.resolve(
+      defaultFolder([entry("first")]).listing,
     );
-    await waitFor(() => expect(stamps(result.current.sections)).toEqual(["s1"]));
-    expect(result.current.destinations).toEqual(offered);
+    const { result, rerender } = render(serviceWith({ listFolder: () => next }));
+    await waitFor(() => expect(held(result.current)).toEqual({ data: ["first"] }));
 
-    read = async () => Promise.reject(new Error("unreadable"));
-    rerender({ token: 1 });
-    await waitFor(() => expect(result.current.destinations).toEqual([]));
-    expect(stamps(result.current.sections)).toEqual(["s1"]);
+    const again = deferred<BackupFolderListing>();
+    next = again.promise;
+    rerender({ vaultId: "vault-a", open: true, token: 1 });
+    await waitFor(() => expect(result.current.folders[0].reading).toBe(true));
+    expect(held(result.current)).toEqual({ data: ["first"] });
+    await act(async () => again.resolve(defaultFolder([entry("second")]).listing));
+    expect(held(result.current)).toEqual({ data: ["second"] });
+  });
+
+  it("says why the folders could not be named, until they are", async () => {
+    const calls = backupFolderCalls([defaultFolder([entry("s1")])]);
+    const failure = new Error("vault_not_found");
+    const folders = vi.fn(calls.folders).mockRejectedValueOnce(failure);
+    const { result } = render(serviceWith({ ...calls, folders }));
+    await waitFor(() => expect(result.current.error).toBe(failure));
+    expect(result.current.everyFolder).toBeNull();
+
+    act(() => result.current.reload());
+    await waitFor(() => expect(held(result.current)).toEqual({ data: ["s1"] }));
     expect(result.current.error).toBeNull();
   });
+});
 
-  it("reloads an open list when refreshToken changes", async () => {
-    let calls = 0;
-    const backupService = serviceWith({
-      listBackups: async () => {
-        calls += 1;
-        return listing([entry(calls === 1 ? "first" : "second")]);
-      },
+describe("useVaultBackups changes", () => {
+  it("pins one by one, then reads only the folders they are in again", async () => {
+    const calls = backupFolderCalls([usb([ON_USB]), defaultFolder([entry("s1"), entry("s3")])]);
+    const listFolder = vi.fn(calls.listFolder);
+    const pin = vi.fn(async () => undefined);
+    const { result } = render(serviceWith({ ...calls, listFolder, pin }));
+    await waitFor(() => expect(held(result.current)).toEqual({ f1: ["s2"], data: ["s1", "s3"] }));
+
+    listFolder.mockClear();
+    const keys = [entry("s1").key, entry("s3").key];
+    await act(() => result.current.pin(keys));
+    expect(pin.mock.calls).toEqual(keys.map((key) => ["vault-a", key]));
+    expect(listFolder.mock.calls).toEqual([["vault-a", "data"]]);
+    expect(result.current.isBusy).toBe(false);
+  });
+
+  it("reads a folder again after a change that failed part way, and hands the failure over", async () => {
+    const calls = backupFolderCalls([defaultFolder([entry("s1")])]);
+    const listFolder = vi.fn(calls.listFolder);
+    const failure = new Error("io_error");
+    const renameBackup = async () => Promise.reject(failure);
+    const { result } = render(serviceWith({ ...calls, listFolder, renameBackup }));
+    await waitFor(() => expect(held(result.current)).toEqual({ data: ["s1"] }));
+
+    listFolder.mockClear();
+    let caught: unknown;
+    await act(async () => {
+      await result.current.renameBackup(entry("s1").key, "Trip").catch((err: unknown) => {
+        caught = err;
+      });
     });
+    expect(caught).toBe(failure);
+    expect(listFolder).toHaveBeenCalledOnce();
+    expect(result.current.isBusy).toBe(false);
+  });
 
-    const { result, rerender } = renderHook(
-      ({ token }: { token: number }) => useVaultBackups(backupService, "vault-a", true, token),
-      { initialProps: { token: 0 } },
-    );
-
-    await waitFor(() => {
-      expect(stamps(result.current.sections)).toEqual(["first"]);
+  it("forgets a folder and names them all again", async () => {
+    let folders = [usb([ON_USB]), defaultFolder([entry("s1")])];
+    const forgetFolder = vi.fn(async () => {
+      folders = [defaultFolder([entry("s1")])];
     });
-
-    rerender({ token: 1 });
-    await waitFor(() => {
-      expect(stamps(result.current.sections)).toEqual(["second"]);
+    const service = serviceWith({
+      folders: () => backupFolderCalls(folders).folders("vault-a"),
+      listFolder: (id, folder) => backupFolderCalls(folders).listFolder(id, folder),
+      forgetFolder,
     });
+    const { result } = render(service);
+    await waitFor(() => expect(held(result.current)).toEqual({ f1: ["s2"], data: ["s1"] }));
+
+    await act(() => result.current.forgetFolder("f1"));
+    expect(forgetFolder).toHaveBeenCalledWith("vault-a", "f1");
+    expect(held(result.current)).toEqual({ data: ["s1"] });
+  });
+
+  it("is no longer busy when the window closes during a change, and drops its failure", async () => {
+    const hang = deferred<void>();
+    const { result, rerender } = render(serviceWith({ pin: () => hang.promise }));
+    await waitFor(() => expect(result.current.folders).toHaveLength(1));
+
+    let pinned: Promise<void> | undefined;
+    act(() => {
+      pinned = result.current.pin(["data/rotating/a.zip"]);
+    });
+    expect(result.current.isBusy).toBe(true);
+    rerender({ vaultId: null, open: false, token: 0 });
+    expect(result.current.isBusy).toBe(false);
+    expect(result.current.folders).toEqual([]);
+
+    hang.reject(new Error("io_error"));
+    await act(async () => expect(pinned).resolves.toBeUndefined());
+    expect(result.current.isBusy).toBe(false);
   });
 });

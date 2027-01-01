@@ -86,11 +86,11 @@ use crate::store::{
 
 pub use archive_import::ArchiveAnswers;
 pub use backup::{
-    backup_destinations, backup_listing, backup_preview, export_backups, follow_vault_rename,
-    forget_backup_folder, list_backups, move_backups, rename_backup, save_backup, save_backup_now,
-    BackupDeletingEntry, BackupDestination, BackupEntry, BackupListing, BackupNameRoom,
-    BackupPreview, BackupSection, BackupSkip, FollowedRename, SavedBackup, SectionDevice,
-    SectionKind, BACKUP_NAME_MAX_CHARS,
+    back_up_now, backup_folder_in_use, backup_folder_list, backup_folders, backup_preview,
+    export_backups, follow_vault_rename, forget_backup_folder, list_backups, move_backups,
+    pin_backup, rename_backup, BackedUp, BackupDeletingEntry, BackupEntry, BackupFolder,
+    BackupFolderDevice, BackupFolderInUse, BackupFolderListing, BackupFolders, BackupNameRoom,
+    BackupPreview, BackupSkip, FollowedRename, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub use carried_settings::CarriedVaultSettings;
@@ -1532,7 +1532,7 @@ mode = "encrypted"
             close_vault(&root, id).unwrap();
             assert!(!shown[0].exists(), "{name}");
 
-            let zip = save_backup_now(&root, id, &test_job_id()).unwrap().entry;
+            let zip = back_up_now(&root, id, &test_job_id()).unwrap().entry;
             assert_eq!(zip.vault_id, id);
             let made = import_store(
                 &root,

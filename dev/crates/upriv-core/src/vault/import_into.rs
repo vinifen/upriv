@@ -1041,7 +1041,7 @@ mod tests {
         assert!(!imported.closed.backup_failed);
         let backups = list_backups(&root, "notes").unwrap();
         assert_eq!(backups.len(), 1);
-        assert!(!backups[0].saved, "as a close writes it");
+        assert!(!backups[0].pinned, "as a close writes it");
         let file = crate::host_fs::File::open(&backups[0].path).unwrap();
         let archive = zip::ZipArchive::new(file).unwrap();
         let blobs = archive

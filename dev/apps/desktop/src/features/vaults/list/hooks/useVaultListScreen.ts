@@ -38,7 +38,7 @@ import {
   importedIntoText,
   importSpaceShortText,
   fileNameOfPath,
-  vaultCanSaveBackupNow,
+  vaultCanBackUpNow,
   vaultEditAllowed,
   vaultDeleteHold,
   isVaultDeleteUnfinished,
@@ -62,7 +62,7 @@ import {
   shouldBumpDataFolderEpoch,
   backupExportedToast,
   backupsFollowLaterText,
-  backupSavedToast,
+  backedUpToast,
   shouldRecordVaultHidden,
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
@@ -594,9 +594,9 @@ export function useVaultListScreen() {
     backupService,
     jobs,
     {
-      onSaved: (vaultId, saved) => {
-        updateVaultOutsideBackups(vaultId, saved.outsideBackups);
-        const toast = backupSavedToast(saved, vaultName(vaultId), t);
+      onBackedUp: (vaultId, written) => {
+        updateVaultOutsideBackups(vaultId, written.outsideBackups);
+        const toast = backedUpToast(written, vaultName(vaultId), t);
         showToast(toast.message, toast.durationMs);
         setBackupListRefresh((token) => token + 1);
       },
@@ -2270,12 +2270,11 @@ export function useVaultListScreen() {
     backups: {
       vault: modals.backupVault,
       open: modals.backupVaultId !== null,
-      canSaveNow:
-        modals.backupVault !== null &&
-        vaultCanSaveBackupNow(modals.backupVault, pipelineListStatus),
-      saveJob: backupWriteJob,
+      canBackUpNow:
+        modals.backupVault !== null && vaultCanBackUpNow(modals.backupVault, pipelineListStatus),
+      backupJob: backupWriteJob,
       closeBackup: closeBackupShown ?? importCloseBackupShown,
-      onStopSave: backupWriteJob?.queued
+      onStopBackup: backupWriteJob?.queued
         ? () => backupJob.cancel(backupWriteJob.id)
         : backupJob.stop,
       onStopCloseBackup: () => {
@@ -2287,10 +2286,10 @@ export function useVaultListScreen() {
           ? changeBackup
           : null,
       onStopChangeBackup: passwordChange.skipBackup,
-      onSaveNow: () => {
+      onBackUpNow: () => {
         const vault = modals.backupVault;
         if (!vault) return;
-        if (!vaultCanSaveBackupNow(vault, pipelineListStatus)) return;
+        if (!vaultCanBackUpNow(vault, pipelineListStatus)) return;
         backupJob.start(vault.id);
       },
       listRefreshToken: backupListRefresh,
@@ -2305,9 +2304,9 @@ export function useVaultListScreen() {
       onExportBusy: () => showToast(t("toast.backup_export_busy")),
       onStopExport: backupExport.stop,
       moveJob: backupMove.job,
-      onMove: (keys: readonly string[], destDir: string) => {
+      onMove: (keys: readonly string[], folder: string) => {
         const vault = modals.backupVault;
-        if (vault && !backupMove.start(vault.id, keys, destDir)) {
+        if (vault && !backupMove.start(vault.id, keys, folder)) {
           showToast(t("toast.backup_move_busy"));
         }
       },

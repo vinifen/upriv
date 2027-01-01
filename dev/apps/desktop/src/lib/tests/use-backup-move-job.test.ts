@@ -6,7 +6,7 @@ import { useBackupMoveJob } from "@upriv/shared/react";
 import { backupServiceStub } from "./backupStubs";
 
 const KEYS = ["data/rotating/20260101000000-notes.zip", "data/rotating/20260102000000-notes.zip"];
-const DEST = "/media/usb/upriv-backups/notes";
+const FOLDER = "f1";
 
 /** The hook over a move this test settles. */
 function setup() {
@@ -38,13 +38,13 @@ describe("useBackupMoveJob", () => {
   it("runs one move at a time, of any vault, and says how many it moved", async () => {
     const { result, move, on, end } = setup();
     act(() => {
-      expect(result.current.start("notes", KEYS, DEST)).toBe(true);
+      expect(result.current.start("notes", KEYS, FOLDER)).toBe(true);
     });
     act(() => {
-      expect(result.current.start("other", KEYS, DEST)).toBe(false);
+      expect(result.current.start("other", KEYS, FOLDER)).toBe(false);
     });
     expect(result.current.job).toMatchObject({ vaultId: "notes", keys: KEYS });
-    expect(move.mock.calls).toEqual([["notes", KEYS, DEST, result.current.job?.id]]);
+    expect(move.mock.calls).toEqual([["notes", KEYS, FOLDER, result.current.job?.id]]);
 
     await end((run) => run.resolve());
     expect(on.onMoved).toHaveBeenCalledWith(2);
@@ -54,7 +54,7 @@ describe("useBackupMoveJob", () => {
   it("reports a stop as a stop, and the lists are read again", async () => {
     const { result, jobs, on, end } = setup();
     act(() => {
-      result.current.start("notes", KEYS, DEST);
+      result.current.start("notes", KEYS, FOLDER);
     });
     act(() => result.current.stop());
     expect(jobs.stop).toHaveBeenCalledWith(result.current.job?.id, "user");
@@ -68,7 +68,7 @@ describe("useBackupMoveJob", () => {
   it("reports a failure, and the lists are read again: some may have moved", async () => {
     const { result, on, end } = setup();
     act(() => {
-      result.current.start("notes", KEYS, DEST);
+      result.current.start("notes", KEYS, FOLDER);
     });
     const error = new Error("io_error");
     await end((run) => run.reject(error));

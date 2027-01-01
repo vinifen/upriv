@@ -250,17 +250,23 @@ pub(super) fn reach(
     }
 }
 
-/// Each folder this vault's backups may go to, where it is now, and whether
-/// it can take a zip.
-pub(super) fn reachable_targets(
-    root: &DataFolder,
-    vault_id: &str,
-    vault_dir: &Path,
-) -> Vec<(BackupTarget, FolderState)> {
-    let chain = targets(root, vault_id, vault_dir);
-    (0..chain.len())
-        .map(|at| reach(&chain, at, None, FOLDER_STATUS_CHECK_LIMIT, &|| false))
-        .collect()
+/// The name the lists keep of each folder Upriv made, by its ID, whichever
+/// device's list it is in.
+pub(super) fn kept_names(root: &DataFolder, vault_dir: &Path) -> HashMap<String, String> {
+    let app = load_app_settings_at(root.root()).map(|loaded| loaded.settings.backup_folders);
+    let vault = load_vault_settings(vault_dir).map(|settings| settings.backup.devices);
+    let app = app.unwrap_or_default().devices.0.into_values();
+    let vault = vault.unwrap_or_default().0.into_values();
+    let rows = vault
+        .flat_map(|group| group.rows)
+        .chain(app.flat_map(|group| group.rows));
+    let mut names = HashMap::new();
+    for row in rows.filter(|row| !row.name.is_empty()) {
+        if let Some(id) = row.id {
+            names.entry(id).or_insert(row.name);
+        }
+    }
+    names
 }
 
 /// The folder the next backup of a vault goes to ([`folder_in_use`]).
@@ -394,21 +400,23 @@ pub(super) fn ready_upriv_folder(
 }
 
 /// Point each folder this device recorded in `saved`, the record of the vault
-/// at `vault_dir`, at where it is now: its drive has another letter or mount
-/// point, or it already has the name of a rename it was waiting for. Returns
-/// the new path of each one that moved, by reference. A folder that is at its
+/// at `vault_dir`, or the one of them `only` names, at where it is now: its
+/// drive has another letter or mount point, or it already has the name of a
+/// rename it was waiting for. Returns the new path of each one that moved, by
+/// reference. A folder that is at its
 /// recorded path stays there, unless another folder with an ID of its own
 /// took that path and the recorded one is found elsewhere.
 pub(super) fn follow_moved_folders(
     saved: &mut VaultPersistence,
     vault_dir: &Path,
+    only: Option<&str>,
 ) -> HashMap<String, String> {
     let mut moved = HashMap::new();
     let Some(vault_id) = vault_dir.file_name().and_then(|id| id.to_str()) else {
         return moved;
     };
     for folder in &mut saved.backup_folders {
-        if !folder.is_this_devices() {
+        if !folder.is_this_devices() || only.is_some_and(|only| folder.reference != only) {
             continue;
         }
         let Some(dir) = folder.candidate() else {
@@ -498,13 +506,16 @@ pub(super) fn away_or_another(upriv_folder: &Path, id: &str) -> bool {
 }
 
 /// The record of the vault at `vault_dir`, with each folder this device wrote
-/// to at its path of now ([`follow_moved_folders`]), kept in the record on the
-/// disk too.
-pub(super) fn load_persistence_following(vault_dir: &Path) -> Result<Option<VaultPersistence>> {
+/// to, or the one `only` names, at its path of now ([`follow_moved_folders`]),
+/// kept in the record on the disk too.
+pub(super) fn load_persistence_following(
+    vault_dir: &Path,
+    only: Option<&str>,
+) -> Result<Option<VaultPersistence>> {
     let Some(mut saved) = load_vault_persistence(vault_dir)? else {
         return Ok(None);
     };
-    let moved = follow_moved_folders(&mut saved, vault_dir);
+    let moved = follow_moved_folders(&mut saved, vault_dir, only);
     if !moved.is_empty() {
         let _ = update_vault_persistence(vault_dir, &saved.vault_id, |saved| {
             for folder in &mut saved.backup_folders {

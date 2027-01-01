@@ -1,13 +1,20 @@
-import type { BackupService, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
+import type {
+  BackupFolder,
+  BackupFolderListing,
+  BackupFolderReader,
+  BackupService,
+  FolderState,
+  VaultBackupEntry,
+} from "@upriv/shared";
 
-/** A backup of the vault `notes` in the data folder's section. */
+/** A backup of the vault `notes` in the default folder. */
 export function backupEntry(
   stamp: string,
   patch: Partial<VaultBackupEntry> = {},
 ): VaultBackupEntry {
   const fileName = patch.fileName ?? `${stamp}-notes.zip`;
-  const saved = patch.saved ?? false;
-  const place = `${saved ? "saves" : "rotating"}/${fileName}`;
+  const pinned = patch.pinned ?? false;
+  const place = `${pinned ? "saves" : "rotating"}/${fileName}`;
   return {
     key: `data/${place}`,
     stamp,
@@ -16,7 +23,7 @@ export function backupEntry(
     vaultId: "notes",
     createdAt: "2026-01-01T00:00:00.000Z",
     sizeBytes: 1,
-    saved,
+    pinned,
     path: `/data/upriv-backups/notes/${place}`,
     weakerUnlock: false,
     strongerUnlock: false,
@@ -27,38 +34,75 @@ export function backupEntry(
   };
 }
 
-/** Every backup in the data folder's section. */
-export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListing {
+/** A folder of the vault's backups, and what it answers when asked. */
+export interface HeldFolder {
+  folder: BackupFolder;
+  listing: BackupFolderListing;
+}
+
+/** A folder holding `entries`, on record unless `patch` says otherwise. */
+export function heldFolder(
+  folder: Omit<BackupFolder, "recorded"> & { recorded?: boolean },
+  entries: VaultBackupEntry[],
+  patch: Partial<BackupFolderListing> = {},
+): HeldFolder {
   return {
-    sections: [
-      {
-        folder: "data",
-        kind: "default",
-        path: "/data/upriv-backups/notes",
-        device: null,
-        status: "ok",
-        entries,
-        deleting: [],
-        tooNewCount: 0,
-        unreadableCount: 0,
-      },
-    ],
+    folder: { recorded: true, ...folder },
+    listing: {
+      folder: folder.folder,
+      path: folder.path,
+      name: folder.name,
+      status: "ok",
+      entries,
+      deleting: [],
+      tooNewCount: 0,
+      unreadableCount: 0,
+      ...patch,
+    },
+  };
+}
+
+/** The default folder, holding `entries`. */
+export function defaultFolder(
+  entries: VaultBackupEntry[],
+  patch: Partial<BackupFolderListing> = {},
+): HeldFolder {
+  return heldFolder(
+    { folder: "data", path: "/data/upriv-backups/notes", name: "", device: null },
+    entries,
+    patch,
+  );
+}
+
+/** What core answers of `held`, in that order; the next backup goes to `inUse`. */
+export function backupFolderCalls(
+  held: readonly HeldFolder[],
+  inUse: { folder: string; status?: FolderState } = { folder: "data" },
+  order: readonly string[] = ["data"],
+): BackupFolderReader {
+  return {
+    folders: async () => ({ folders: held.map(({ folder }) => folder), order: [...order] }),
+    folderInUse: async () => ({ status: "ok", ...inUse }),
+    listFolder: async (_vaultId, key) => {
+      const found = held.find(({ folder }) => folder.folder === key);
+      if (!found) throw new Error(`no folder ${key}`);
+      return found.listing;
+    },
   };
 }
 
 /** A backup service that lists nothing and does nothing, with `overrides`. */
 export function backupServiceStub(overrides: Partial<BackupService> = {}): BackupService {
   return {
-    listBackups: async () => dataFolderListing([]),
+    ...backupFolderCalls([defaultFolder([])]),
     deleteBackups: async () => ({ removed: 0, keptFolders: [] }),
-    destinations: async () => [],
     move: async () => undefined,
     followRename: async () => [],
-    save: async () => undefined,
+    pin: async () => undefined,
     renameBackup: async (_vaultId, key) => backupEntry(key),
     forgetFolder: async () => undefined,
-    saveNow: async () => ({
-      backup: backupEntry("20260101000000", { saved: true }),
+    backUpNow: async () => ({
+      backup: backupEntry("20260101000000", { pinned: true }),
       switched: null,
       outsideBackups: false,
     }),

@@ -39,6 +39,10 @@ Upriv is a name: no locale translates it, and every text writes it Upriv (capita
 
 **Delete** erases data (`Excluir` or `Apagar`; `Eliminar` or `Borrar`). **Remove** takes something off a list or out of a place, and its files stay (`Remover` or `Tirar`; `Quitar`). No text uses one for the other.
 
+### Pin
+
+**Pin** keeps a backup that rotation would delete (`Fixar`; `Fijar`), and a backup so kept is **pinned** (`Fixado`; `Fijada`). The folder on the disk is `saves` in every language. No text says **Save** for it.
+
 ### Settings
 
 **Settings** are `Configurações` and `Configuración`, never `Preferências` or `Ajustes` (a phone's own settings keep the name the phone gives them). Names in every layer: [`naming.md`](../../.agent/rules/naming.md).

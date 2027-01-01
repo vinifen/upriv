@@ -1,4 +1,4 @@
-import type { VaultBackupSection } from "../backups";
+import type { BackupFolder, BackupFolderRead } from "../backups";
 import type { DeviceRegistry } from "../device";
 import type { UnlockedFolderInfo } from "../folder-lists";
 import type { DateFormat } from "../format/datetime";
@@ -43,8 +43,10 @@ export interface VaultInfoSnapshot {
   groupName: string | null;
   /** True when the vault’s current group is hidden (locks the vault hidden switch). */
   groupHidden: boolean;
-  /** The folders that hold its zips, the folder in use among them; `null` while the list is read. */
-  backupSections: VaultBackupSection[] | null;
+  /** Where its next backup goes; `"reading"` while it is asked, `null` when it cannot be told. */
+  backupFolderInUse: BackupFolder | null | "reading";
+  /** The folders asked for its backups (`readBackupFolders`); `null` while they are read. */
+  backupFolders: readonly BackupFolderRead[] | null;
   sizes: VaultInfoSizes;
   /** The vault's unlocked folder on this device; `null` while it is read. */
   unlockedFolder: UnlockedFolderInfo | null;

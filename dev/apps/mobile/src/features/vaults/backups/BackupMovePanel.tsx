@@ -7,8 +7,8 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 
 interface BackupMoveFolderStepProps extends BackupMoveStepProps {
-  /** Move `keys` into the folder chosen here. */
-  onConfirm: (keys: readonly string[], destDir: string) => void;
+  /** Move `keys` into the folder chosen here, by key. */
+  onConfirm: (keys: readonly string[], folder: string) => void;
   onCancel: () => void;
 }
 
@@ -16,13 +16,13 @@ interface BackupMoveFolderStepProps extends BackupMoveStepProps {
 export function BackupMoveFolderStep({ onConfirm, onCancel, ...step }: BackupMoveFolderStepProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const { options, path, choose, items } = useBackupMoveStep(step, t);
+  const { options, folder, path, choose, items } = useBackupMoveStep(step);
   const title = t("modal.backup.move_to", { count: String(items.length) });
   return (
     <View style={styles.panel}>
       <Text style={[typography.body, styles.title]}>{title}</Text>
       <View style={styles.target}>
-        <Select accessibilityLabel={title} options={options} value={path} onChange={choose} />
+        <Select accessibilityLabel={title} options={options} value={folder} onChange={choose} />
         <Text
           style={[typography.mono, styles.path, { color: colors.onSurfaceVariant }]}
           numberOfLines={1}
@@ -37,8 +37,7 @@ export function BackupMoveFolderStep({ onConfirm, onCancel, ...step }: BackupMov
           label={t("modal.backup.move")}
           variant="primary"
           size="sm"
-          disabled={path === ""}
-          onPress={() => onConfirm(items, path)}
+          onPress={() => onConfirm(items, folder)}
         />
       </ModalFooterActions>
     </View>

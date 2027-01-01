@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { backupSavedToast, vaultCanSaveBackupNow } from "..";
+import { backedUpToast, vaultCanBackUpNow } from "..";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
 import type { I18nParams } from "../../../i18n/types";
 import type { FolderSwitch } from "../../folder-lists";
 
-describe("vaultCanSaveBackupNow", () => {
+describe("vaultCanBackUpNow", () => {
   it("allows a closed, idle vault", () => {
-    expect(vaultCanSaveBackupNow(vaultListItemFixture({ session: null }))).toBe(true);
+    expect(vaultCanBackUpNow(vaultListItemFixture({ session: null }))).toBe(true);
   });
 
   it("refuses an open, closing, or recovering vault", () => {
     for (const session of ["open", "closing", "recovery"] as const) {
-      expect(vaultCanSaveBackupNow(vaultListItemFixture({ session }))).toBe(false);
+      expect(vaultCanBackUpNow(vaultListItemFixture({ session }))).toBe(false);
     }
   });
 
@@ -29,14 +29,14 @@ describe("vaultCanSaveBackupNow", () => {
       { kdfChangeVaultIds: [vault.id] },
     ];
     for (const pipeline of busy) {
-      expect(vaultCanSaveBackupNow(vault, pipeline)).toBe(false);
+      expect(vaultCanBackUpNow(vault, pipeline)).toBe(false);
     }
-    expect(vaultCanSaveBackupNow(vault, { openingVaultIds: ["another"] })).toBe(true);
+    expect(vaultCanBackUpNow(vault, { openingVaultIds: ["another"] })).toBe(true);
   });
 
   it("refuses while the data folder is exported", () => {
     const vault = vaultListItemFixture({ session: null });
-    expect(vaultCanSaveBackupNow(vault, { dataFolderExporting: true })).toBe(false);
+    expect(vaultCanBackUpNow(vault, { dataFolderExporting: true })).toBe(false);
   });
 });
 
@@ -50,13 +50,13 @@ const SWITCHED: FolderSwitch = {
   skipped: null,
 };
 
-describe("backupSavedToast", () => {
+describe("backedUpToast", () => {
   it("names the vault, and the folder only when it is not the last backup's", () => {
-    expect(backupSavedToast({ switched: null }, "Notes", t)).toEqual({
-      message: "toast.backup_now_saved Notes",
+    expect(backedUpToast({ switched: null }, "Notes", t)).toEqual({
+      message: "toast.backup_now_done Notes",
     });
-    const moved = backupSavedToast({ switched: SWITCHED }, "Notes", t);
-    expect(moved.message).toMatch(/^toast\.backup_now_saved Notes .*USB/);
+    const moved = backedUpToast({ switched: SWITCHED }, "Notes", t);
+    expect(moved.message).toMatch(/^toast\.backup_now_done Notes .*USB/);
     expect(moved.durationMs).toBe(8000);
   });
 });

@@ -44,7 +44,7 @@ import {
   VAULT_DELETE_HOLD_I18N_KEY,
   resolveVaultListStatus,
   vaultCanExport,
-  vaultCanSaveBackupNow,
+  vaultCanBackUpNow,
   RpcError,
   shouldBumpDataFolderEpoch,
   shouldRecordVaultHidden,
@@ -90,7 +90,7 @@ import {
   vaultRebuiltToast,
   backupExportedToast,
   backupsFollowLaterText,
-  backupSavedToast,
+  backedUpToast,
   vaultRowJobWork,
   windowFailure,
   windowShowsFailure,
@@ -928,10 +928,10 @@ export function useVaultListScreen() {
     backupService,
     jobs,
     {
-      onSaved: (vaultId, saved) => {
-        setVaultOutsideBackups(vaultId, saved.outsideBackups);
+      onBackedUp: (vaultId, written) => {
+        setVaultOutsideBackups(vaultId, written.outsideBackups);
         const name = vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId;
-        const toast = backupSavedToast(saved, name, t);
+        const toast = backedUpToast(written, name, t);
         show(toast.message, toast.durationMs);
         setBackupListRefresh((token) => token + 1);
       },
@@ -1347,8 +1347,8 @@ export function useVaultListScreen() {
   );
   const { start: startBackupMove } = backupMove;
   const handleBackupMove = useCallback(
-    (keys: readonly string[], destDir: string) => {
-      if (backupsVaultId !== null && !startBackupMove(backupsVaultId, keys, destDir)) {
+    (keys: readonly string[], folder: string) => {
+      if (backupsVaultId !== null && !startBackupMove(backupsVaultId, keys, folder)) {
         show(t("toast.backup_move_busy"));
       }
     },
@@ -1415,7 +1415,7 @@ export function useVaultListScreen() {
   const handleBackupWriteNow = useCallback(() => {
     const vault = backupsVault;
     if (!vault) return;
-    if (!vaultCanSaveBackupNow(vault, pipelineStatus)) return;
+    if (!vaultCanBackUpNow(vault, pipelineStatus)) return;
     backupJob.start(vault.id);
   }, [backupJob, backupsVault, pipelineStatus]);
 

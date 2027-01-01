@@ -7,14 +7,14 @@ import {
   RpcError,
   VAULT_ERROR_CODES,
   createDefaultAppSettings,
-  type BackupService,
+  type BackupFolderReader,
   type TakenVaultName,
   type VaultListItem,
   type VaultRenameResult,
   type VaultService,
   type VaultSettings,
 } from "@upriv/shared";
-import { backupEntry } from "@/lib/tests/backupStubs";
+import { backupEntry, backupFolderCalls, defaultFolder, heldFolder } from "@/lib/tests/backupStubs";
 import { VaultSettingsModal } from "../VaultSettingsModal";
 
 const fuseInstall = vi.fn<() => Promise<boolean>>();
@@ -39,21 +39,14 @@ const RENAMED: VaultRenameResult = {
 };
 const rename = vi.fn<VaultService["rename"]>();
 const registerSettings = vi.fn<VaultService["registerSettings"]>();
-const listBackups = vi.fn<BackupService["listBackups"]>(async () => ({
-  sections: [
-    {
-      folder: "f1",
-      kind: "in_use",
-      path: USB,
-      device: { id: DEVICE, system: "linux" },
-      status: "ok",
-      entries: [backupEntry("20260101000000"), backupEntry("20260102000000", { onRecord: false })],
-      deleting: [],
-      tooNewCount: 0,
-      unreadableCount: 0,
-    },
-  ],
-}));
+const backupCalls = backupFolderCalls([
+  heldFolder({ folder: "f1", path: USB, name: "", device: { id: DEVICE, system: "linux" } }, [
+    backupEntry("20260101000000"),
+    backupEntry("20260102000000", { onRecord: false }),
+  ]),
+  defaultFolder([]),
+]);
+const readFolders = vi.fn(backupCalls.folders);
 const context = {
   settings: createDefaultAppSettings(),
   showHiddenVaultsSession: false,
@@ -79,7 +72,11 @@ vi.mock("@/platform/services", () => {
     rename: (id: string, name: string) => rename(id, name),
   };
   const device = { info: async () => ({ id: DEVICE, system: "linux" }) };
-  const backups = { listBackups: (id: string) => listBackups(id) };
+  const backups: BackupFolderReader = {
+    folders: (id) => readFolders(id),
+    folderInUse: (id) => backupCalls.folderInUse(id),
+    listFolder: (id, folder) => backupCalls.listFolder(id, folder),
+  };
   const none = { resolve: async () => ({ status: "found", rootPath: "/data/Upriv" }) };
   const folders = {
     session: async () => null,
@@ -295,15 +292,15 @@ describe("VaultSettingsModal", () => {
   });
 
   it("looks for other backups only once the name is another folder's", async () => {
-    listBackups.mockClear();
+    readFolders.mockClear();
     render(createElement(VaultSettingsModal, windowProps()));
     fireEvent.click(
       await screen.findByRole("button", { name: "modal.vault_settings.section.vault" }),
     );
     fireEvent.change(nameInput(), { target: { value: "NOTES" } });
-    expect(listBackups).not.toHaveBeenCalled();
+    expect(readFolders).not.toHaveBeenCalled();
     fireEvent.change(screen.getByDisplayValue("NOTES"), { target: { value: "Work" } });
-    await waitFor(() => expect(listBackups).toHaveBeenCalledExactlyOnceWith("notes"));
+    await waitFor(() => expect(readFolders).toHaveBeenCalledExactlyOnceWith("notes"));
   });
 
   it("stays with the reason and what was typed when it fails, until an edit", async () => {

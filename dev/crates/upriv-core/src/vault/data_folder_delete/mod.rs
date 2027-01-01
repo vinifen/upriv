@@ -1214,7 +1214,7 @@ mod tests {
             let target = initialize_data_folder(&folder).unwrap();
             DATA_FOLDER_README.write_in(&folder);
             make_vault(&target, "notes", "Notes", false);
-            crate::vault::save_backup_now(&target, "notes", &test_job_id()).unwrap();
+            crate::vault::back_up_now(&target, "notes", &test_job_id()).unwrap();
             for made in [target.upriv_dir(), target.backups_folder()] {
                 let file = made.join(crate::folder_list::FOLDER_FILE_NAME);
                 std::fs::write(file, b"format_version = 1").unwrap();
@@ -1251,14 +1251,14 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let target = initialize_data_folder(outside.path()).unwrap();
         make_vault(&target, "notes", "Notes", false);
-        let ours = crate::vault::save_backup_now(&target, "notes", &test_job_id())
+        let ours = crate::vault::back_up_now(&target, "notes", &test_job_id())
             .unwrap()
             .entry
             .path;
         let other_dir = tempfile::tempdir().unwrap();
         let other = initialize_data_folder(other_dir.path()).unwrap();
         make_vault(&other, "notes", "Notes", false);
-        let theirs = crate::vault::save_backup_now(&other, "notes", &test_job_id())
+        let theirs = crate::vault::back_up_now(&other, "notes", &test_job_id())
             .unwrap()
             .entry
             .path;
@@ -1791,7 +1791,7 @@ mod tests {
         let mut settings = crate::test_support::quiet_settings(id, id);
         crate::test_support::backup_rows(&mut settings, rows);
         create_vault(root, settings, b"pass-word-ok", FAST_KDF).unwrap();
-        let saved = crate::vault::save_backup_now(root, id, &test_job_id()).unwrap();
+        let saved = crate::vault::back_up_now(root, id, &test_job_id()).unwrap();
         saved.entry.path
     }
 

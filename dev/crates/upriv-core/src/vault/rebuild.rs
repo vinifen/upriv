@@ -19,7 +19,7 @@
 //!   from the key copies first; otherwise the password is an earlier one of
 //!   this vault ([`UprivError::PasswordOutdated`]).
 //! - The copy from before: after any header step and before the tree step, a
-//!   save of `store/` as it is ([`copy_before_rebuild`]), kept until the
+//!   pinned backup of `store/` as it is ([`copy_before_rebuild`]), kept until the
 //!   person deletes it. When it does not fit, or fails, the rebuild goes on
 //!   without it, and the result says why.
 //! - The tree: each blob is named by the newer of its own record and the
@@ -541,11 +541,11 @@ mode = "encrypted"
         rebuild_vault(root, "notes", password, &test_job_id())
     }
 
-    fn saves(root: &DataFolder) -> usize {
+    fn pinned(root: &DataFolder) -> usize {
         list_backups(root, "notes")
             .unwrap()
             .iter()
-            .filter(|backup| backup.saved)
+            .filter(|backup| backup.pinned)
             .count()
     }
 
@@ -567,7 +567,7 @@ mode = "encrypted"
         fs_write_file(&root, "notes", "/docs/deep/big.bin", &big).unwrap();
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
         close_vault(&root, "notes").unwrap();
-        let saves_before = saves(&root);
+        let pinned_before = pinned(&root);
         lose_index(&root);
 
         assert!(matches!(
@@ -581,9 +581,9 @@ mode = "encrypted"
         assert!(rebuilt.files >= 3);
         assert!(rebuilt.copy.is_some());
         assert_eq!(
-            saves(&root),
-            saves_before + 1,
-            "the copy from before is a save"
+            pinned(&root),
+            pinned_before + 1,
+            "the copy from before is pinned"
         );
 
         open_vault(&root, "notes", PW).unwrap();
@@ -759,12 +759,12 @@ mode = "encrypted"
     #[test]
     fn a_header_and_index_that_open_leave_nothing_to_rebuild() {
         let (_tmp, root) = notes();
-        let before = saves(&root);
+        let before = pinned(&root);
         assert!(matches!(
             rebuild_now(&root, PW),
             Err(UprivError::VaultRebuildNotNeeded)
         ));
-        assert_eq!(saves(&root), before);
+        assert_eq!(pinned(&root), before);
     }
 
     #[test]
@@ -772,7 +772,7 @@ mode = "encrypted"
         let (_tmp, root) = notes();
         lose_index(&root);
         let primary = store(&root).join(INDEX_DIR_NAME).join(INDEX_FILE_NAME);
-        let before = saves(&root);
+        let before = pinned(&root);
         assert!(matches!(
             rebuild_now(&root, b"wrong-password"),
             Err(UprivError::WrongPassword)
@@ -783,7 +783,7 @@ mode = "encrypted"
             rebuild_vault(&root, "notes", PW, &id),
             Err(UprivError::JobStopped)
         ));
-        assert_eq!(saves(&root), before);
+        assert_eq!(pinned(&root), before);
         assert_eq!(crate::host_fs::read(&primary).unwrap(), b"torn primary");
     }
 
@@ -1022,12 +1022,12 @@ mode = "encrypted"
             return;
         }
         drop(file);
-        let before = saves(&root);
+        let before = pinned(&root);
         let rebuilt = rebuild_now(&root, PW).unwrap();
         assert_eq!(rebuilt.copy, None);
         assert_eq!(rebuilt.copy_skipped, Some(BackupSkip::NoRoom));
         assert!(rebuilt.tree_rebuilt);
-        assert_eq!(saves(&root), before);
+        assert_eq!(pinned(&root), before);
         crate::host_fs::remove_file(&filler).unwrap();
         reads(&root, PW, "/a.txt", b"kept");
     }
@@ -1067,7 +1067,7 @@ mode = "encrypted"
         let copies: Vec<_> = list_backups(&root, "notes")
             .unwrap()
             .into_iter()
-            .filter(|backup| backup.saved)
+            .filter(|backup| backup.pinned)
             .collect();
         assert_eq!(copies.len(), 1);
         assert!(copies[0].key.starts_with("data/"));

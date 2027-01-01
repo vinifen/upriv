@@ -6,11 +6,12 @@ import {
   dataFolderOpenPath,
   dataFolderShownPath,
   BACKUPS_FOLDER_NAME,
+  type BackupFolder,
+  type BackupFolderRead,
   type DateFormat,
   type DeviceRegistry,
   type TooNewFile,
   type UnlockedFolderInfo,
-  type VaultBackupSection,
   type VaultGroup,
   type VaultInfoPaths,
   type VaultInfoSnapshot,
@@ -19,12 +20,13 @@ import {
   type VaultInfoSizes,
   type VaultSettings,
 } from "../domain";
-import type {
-  BackupService,
-  FolderListService,
-  DataFolderService,
-  VaultSecurityService,
-  VaultService,
+import {
+  readBackupFolders,
+  type BackupFolderReader,
+  type FolderListService,
+  type DataFolderService,
+  type VaultSecurityService,
+  type VaultService,
 } from "../services";
 
 export interface UseVaultInfoDataOptions {
@@ -33,7 +35,7 @@ export interface UseVaultInfoDataOptions {
   groups: readonly VaultGroup[];
   dateFormat: DateFormat;
   vaultService: VaultService;
-  backupService: BackupService;
+  backupService: BackupFolderReader;
   dataFolderService: DataFolderService;
   folderListService: FolderListService;
   securityService: VaultSecurityService;
@@ -53,8 +55,9 @@ interface ReadParts {
   vaultId: string;
   settings: VaultSettings | null | "reading";
   paths: VaultInfoPaths | null;
-  /** `null` while the list is read. */
-  backupSections: VaultBackupSection[] | null;
+  backupFolderInUse: BackupFolder | null | "reading";
+  /** `null` while they are read. */
+  backupFolders: readonly BackupFolderRead[] | null;
   unlockedFolder: UnlockedFolderInfo | null;
   keyStatus: VaultKeyStatus | null | "reading";
   storeBytes: VaultInfoSizes["storeBytes"];
@@ -69,7 +72,8 @@ function nothingRead(vaultId: string): ReadParts {
     vaultId,
     settings: "reading",
     paths: null,
-    backupSections: null,
+    backupFolderInUse: "reading",
+    backupFolders: null,
     unlockedFolder: null,
     keyStatus: "reading",
     storeBytes: "measuring",
@@ -134,9 +138,13 @@ export function useVaultInfoData({
     const fail = (error: unknown) => {
       if (!cancelled) setLoadFailure(error);
     };
-    void backupService
-      .listBackups(current.id)
-      .then((listing) => land({ backupSections: listing.sections }), fail);
+    void readBackupFolders(backupService, current.id, (backupFolderInUse) =>
+      land({ backupFolderInUse }),
+    ).then((backupFolders) => {
+      land({ backupFolders });
+      const failed = backupFolders.find(({ error }) => error !== null);
+      if (failed) fail(failed.error);
+    }, fail);
     void folderListService
       .unlockedFolderInfo(current.id)
       .then((unlockedFolder) => land({ unlockedFolder }), fail);
@@ -230,7 +238,8 @@ export function useVaultInfoData({
       kdf: vault.kdf ?? null,
       groupName,
       groupHidden,
-      backupSections: landed.backupSections,
+      backupFolderInUse: landed.backupFolderInUse,
+      backupFolders: landed.backupFolders,
       sizes: {
         storeBytes: landed.storeBytes,
         unclaimedBytes: landed.unclaimedBytes,

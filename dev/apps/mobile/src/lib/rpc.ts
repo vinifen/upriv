@@ -18,7 +18,6 @@ import {
   sentVaultSettings,
   parseAppLogFile,
   parseAttachAnswer,
-  parseBackupDestinations,
   parseBackupEntry,
   parseDataFolderApplied,
   parseDataFolderDeleteOutcome,
@@ -49,7 +48,9 @@ import {
   parseDataFolderResolve,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
-  parseBackupListing,
+  parseBackupFolderInUse,
+  parseBackupFolderListing,
+  parseBackupFolders,
   parseBackupExported,
   parseBackupWritten,
   parseBackupsFollowed,
@@ -90,7 +91,9 @@ import {
   type KdfCost,
   type BackupDeleteInput,
   type BackupDeleteOutcome,
-  type BackupDestination,
+  type BackupFolderInUse,
+  type BackupFolderListing,
+  type BackupFolders,
   type VaultDeleteInput,
   type VaultKeyStatus,
   type JobProgress,
@@ -129,7 +132,6 @@ import {
   type UnlockedFolderInfo,
   type VaultBackupEntry,
   type VaultBackupExported,
-  type VaultBackupListing,
   type VaultBackupWritten,
   type VaultCloseReason,
   type VaultDeleteOutcome,
@@ -1450,8 +1452,23 @@ export async function rpcVaultPlainUnsend(id: string, paths: string[]): Promise<
   };
 }
 
-export async function rpcBackupList(id: string): Promise<VaultBackupListing> {
-  return parseBackupListing(await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_LIST, { id }));
+export async function rpcBackupFolders(id: string): Promise<BackupFolders> {
+  return parseBackupFolders(await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDERS, { id }));
+}
+
+export async function rpcBackupFolderInUse(id: string): Promise<BackupFolderInUse> {
+  return parseBackupFolderInUse(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_IN_USE, { id }),
+  );
+}
+
+export async function rpcBackupFolderList(
+  id: string,
+  folder: string,
+): Promise<BackupFolderListing> {
+  return parseBackupFolderListing(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_LIST, { id, folder }),
+  );
 }
 
 /**
@@ -1476,19 +1493,13 @@ export async function rpcBackupDelete(
 export const rpcBackupPreview = (target: { id: string } | { row: number | null }) =>
   nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PREVIEW, target);
 
-export async function rpcBackupDestinations(id: string): Promise<BackupDestination[]> {
-  return parseBackupDestinations(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DESTINATIONS, { id }),
-  );
-}
-
 export async function rpcBackupMove(
   id: string,
   keys: readonly string[],
-  destDir: string,
+  folder: string,
   job: string,
 ): Promise<void> {
-  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, destDir, job });
+  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, folder, job });
 }
 
 export async function rpcBackupFollowRename(
@@ -1503,8 +1514,8 @@ export async function rpcBackupFollowRename(
   );
 }
 
-export async function rpcBackupSave(id: string, key: string): Promise<void> {
-  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, key });
+export async function rpcBackupPin(id: string, key: string): Promise<void> {
+  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PIN, { id, key });
 }
 
 export async function rpcBackupRename(

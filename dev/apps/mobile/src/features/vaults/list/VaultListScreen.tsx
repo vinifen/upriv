@@ -37,7 +37,7 @@ import {
   reorderRootRows,
   resolveListDrop,
   resolveVaultDisplayStatus,
-  vaultCanSaveBackupNow,
+  vaultCanBackUpNow,
   vaultBlocksGroupInnerColumns,
   SORT_DIRECTION_ICON,
   SORT_MODE_ICON,
@@ -1417,11 +1417,11 @@ export function VaultListScreen() {
       <VaultBackupsModal
         vault={backupsVault}
         open={backupsVault !== null}
-        canSaveNow={backupsVault !== null && vaultCanSaveBackupNow(backupsVault, pipelineStatus)}
-        saveJob={backupWriteJob}
+        canBackUpNow={backupsVault !== null && vaultCanBackUpNow(backupsVault, pipelineStatus)}
+        backupJob={backupWriteJob}
         closeBackup={backupCloseBackup}
-        onSaveNow={handleBackupWriteNow}
-        onStopSave={backupWriteStop}
+        onBackUpNow={handleBackupWriteNow}
+        onStopBackup={backupWriteStop}
         onStopCloseBackup={handleCloseBackupStop}
         changeBackup={backupChangeBackup}
         onStopChangeBackup={handleChangeBackupStop}

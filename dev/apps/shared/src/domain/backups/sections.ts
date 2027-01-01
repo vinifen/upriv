@@ -1,17 +1,17 @@
+import { DEFAULT_BACKUP_FOLDER } from "./types";
 import type {
-  BackupSectionKind,
-  VaultBackupDeleting,
+  BackupFolderInUse,
+  BackupFolderRead,
   BackupsInFolder,
+  VaultBackupDeleting,
   VaultBackupEntry,
-  VaultBackupListing,
 } from "./types";
 import type { DeviceRef } from "../device";
 import type { FolderState } from "../folder-lists";
 
-/** The Saves or the rotating backups of one folder. */
+/** The pinned or the rotating backups of one folder. */
 export interface BackupTierGroup {
-  /** Saves (pins) or rotating. */
-  saved: boolean;
+  pinned: boolean;
   entries: VaultBackupEntry[];
   /** The key of each entry, in the same order. */
   keys: string[];
@@ -19,18 +19,27 @@ export interface BackupTierGroup {
 
 /** One collapsible section of the Backups window: every backup in one folder. */
 export interface BackupListSection {
-  /** The folder's reference, stable across reloads. */
+  /** The folder's key. */
   id: string;
-  kind: BackupSectionKind;
+  /** The next backup goes there, and it can take one. */
   inUse: boolean;
+  /** Upriv writes no backup there and deletes none on its own. Never said of the default folder. */
+  notInUse: boolean;
   /** The folder, as this device reaches it. */
-  folder: string;
-  /** The device that wrote there; `null` for the data folder. */
+  path: string;
+  /** The device that wrote there; `null` for the default folder. */
   device: DeviceRef | null;
-  status: FolderState;
-  /** Saves, then rotating; a tier with nothing in it is left out. */
+  /** `null` until the folder answers, or when the call about it failed. */
+  status: FolderState | null;
+  /** The folder itself answers, so what it holds can be shown there. */
+  answers: boolean;
+  /** It is on record and does not answer: Forget takes it off the list. */
+  forgettable: boolean;
+  error: unknown;
+  reading: boolean;
+  /** Pinned, then rotating; a tier with nothing in it is left out. */
   groups: BackupTierGroup[];
-  /** Every key of the section, Saves first. */
+  /** Every key of the section, pinned first. */
   keys: string[];
   /** The zips whose delete started there and did not finish. */
   deleting: VaultBackupDeleting[];
@@ -43,45 +52,70 @@ export interface BackupListSection {
 /** How much of a section is selected, for its select-all box. */
 export type BackupSectionSelection = "none" | "some" | "all";
 
+function tiers(entries: readonly VaultBackupEntry[]): BackupTierGroup[] {
+  return [true, false].flatMap((pinned) => {
+    const held = entries.filter((entry) => entry.pinned === pinned);
+    return held.length > 0 ? [{ pinned, entries: held, keys: held.map((entry) => entry.key) }] : [];
+  });
+}
+
 /**
- * The sections the window shows, in core's order: the data folder, the
- * folder in use, then the others. A folder shows while it holds a backup, a
- * zip whose delete did not finish, one a newer Upriv wrote, or one whose read
- * failed, or while it cannot be reached, so it can be retried or forgotten.
+ * A folder shows while it holds a backup, a zip whose delete did not finish,
+ * one a newer Upriv wrote, or one whose read failed; while the call about it
+ * fails; while it cannot be reached, so it can be retried or forgotten; and,
+ * when the vault's record says it holds something, before it answers.
+ * `isNext`: the next backup goes there.
  */
-export function backupListSections(listing: VaultBackupListing): BackupListSection[] {
-  const defaultInUse = !listing.sections.some((section) => section.kind === "in_use");
-  return listing.sections
-    .filter(
-      (section) =>
-        section.entries.length > 0 ||
-        section.deleting.length > 0 ||
-        section.tooNewCount > 0 ||
-        section.unreadableCount > 0 ||
-        section.status !== "ok",
-    )
-    .map((section) => {
-      const groups: BackupTierGroup[] = [];
-      for (const saved of [true, false]) {
-        const entries = section.entries.filter((entry) => entry.saved === saved);
-        if (entries.length > 0) {
-          groups.push({ saved, entries, keys: entries.map((entry) => entry.key) });
-        }
-      }
-      return {
-        id: section.folder,
-        kind: section.kind,
-        inUse: section.kind === "in_use" || (defaultInUse && section.kind === "default"),
-        folder: section.path,
-        device: section.device,
-        status: section.status,
+function isShown({ folder, listing, error }: BackupFolderRead, isNext: boolean): boolean {
+  if (error !== null) return true;
+  if (listing === null) return folder.recorded;
+  return (
+    listing.entries.length > 0 ||
+    listing.deleting.length > 0 ||
+    listing.tooNewCount > 0 ||
+    listing.unreadableCount > 0 ||
+    (listing.status !== "ok" && (folder.recorded || isNext))
+  );
+}
+
+/**
+ * The sections the window shows, in the order of `reads`. The folder in use
+ * is known only once the folders before it in the lists answered: until then,
+ * it is taken to be the one used last, the first of them.
+ */
+export function backupListSections(
+  reads: readonly BackupFolderRead[],
+  inUse: BackupFolderInUse | null,
+): BackupListSection[] {
+  const first = reads[0]?.folder.folder;
+  return reads.flatMap((read) => {
+    const { folder, listing, error, reading } = read;
+    const id = folder.folder;
+    const isNext = inUse?.folder === id;
+    if (!isShown(read, isNext)) return [];
+    const answers = listing?.status === "ok";
+    const groups = tiers(listing?.entries ?? []);
+    return [
+      {
+        id,
+        inUse: isNext && inUse.status === "ok",
+        notInUse: id !== DEFAULT_BACKUP_FOLDER && id !== (inUse?.folder ?? first),
+        path: folder.path,
+        device: folder.device,
+        // The folder answers and yet cannot take the next backup, as on a full drive.
+        status: answers && isNext ? inUse.status : (listing?.status ?? null),
+        answers,
+        forgettable: folder.recorded && listing !== null && !answers,
+        error,
+        reading,
         groups,
         keys: groups.flatMap((group) => group.keys),
-        deleting: section.deleting,
-        tooNewCount: section.tooNewCount,
-        unreadableCount: section.unreadableCount,
-      };
-    });
+        deleting: listing?.deleting ?? [],
+        tooNewCount: listing?.tooNewCount ?? 0,
+        unreadableCount: listing?.unreadableCount ?? 0,
+      },
+    ];
+  });
 }
 
 /**
@@ -89,13 +123,13 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
  * vault's backups, and how many of it each holds that are not on record here.
  */
 export function backupsNotOnRecord(
-  listing: VaultBackupListing,
+  reads: readonly BackupFolderRead[],
   deviceId: string,
 ): BackupsInFolder[] {
-  return listing.sections.flatMap(({ kind, device, path, entries }) => {
-    if (kind === "default" || device?.id !== deviceId) return [];
-    const count = entries.filter((entry) => !entry.onRecord).length;
-    return count > 0 ? [{ folder: path, count }] : [];
+  return reads.flatMap(({ folder, listing }) => {
+    if (!listing || folder.device?.id !== deviceId) return [];
+    const count = listing.entries.filter((entry) => !entry.onRecord).length;
+    return count > 0 ? [{ folder: folder.path, count }] : [];
   });
 }
 

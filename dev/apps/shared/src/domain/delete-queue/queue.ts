@@ -130,6 +130,13 @@ export function deleteQueuePipeline(
 /** Where a backup of the vault stands in the queue. */
 export type QueuedBackupState = "running" | "waiting";
 
+/** What a backup's row says while a delete covers it, or when its delete did not finish. */
+export const BACKUP_DELETE_STATE_I18N = {
+  running: "vault.status.deleting",
+  waiting: "vault.status.queued",
+  unfinished: "vault.status.delete_unfinished",
+} as const satisfies Record<QueuedBackupState | "unfinished", string>;
+
 /**
  * The backups of `vaultId` that a delete in the queue covers, by key: the
  * Backups window shows them as deleting or queued, and they cannot be
