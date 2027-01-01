@@ -10,8 +10,8 @@
 //!   ([`crate::paths::land`]) lands from the folder beside the app for a
 //!   portable copy, or the per-user app folder for an installed one: its
 //!   `.upriv` first, then its Upriv folder. No `.upriv` there is the first
-//!   run, or, while this device has rows to try, `ChoiceFailed`. Default is
-//!   worked out at each launch and never saved.
+//!   run, or, while this device has rows to try, `ChoiceFailed`, as one that
+//!   does not read is. Default is worked out at each launch and never saved.
 //! - A row: the folder it saved, as it is: the rule ran when it was saved.
 //!   One that does not answer is `ChoiceFailed`.
 //!
@@ -46,7 +46,10 @@ use crate::paths::fs_env::{
     is_inside_macos_app_bundle, same_dir,
 };
 use crate::paths::opened::opened_choice;
-use crate::paths::{content_of, is_data_folder_marker, DataFolder, DataFolderContent, LandMode};
+use crate::paths::{
+    content_of, inspect_data_folder_at, is_data_folder_marker, DataFolder, DataFolderContent,
+    LandMode,
+};
 
 /// Max parent levels walked upward by [`discover_data_folder_upward`].
 /// Caps the walk so a misplaced install under `$HOME` does not scan the whole tree
@@ -278,17 +281,27 @@ pub fn explicit_data_folder() -> Option<PathBuf> {
 }
 
 /// Resolve the data folder: explicit, then the choice this run opened, or the
-/// first of this device's list. A data folder found whose `app_settings.toml` is missing,
-/// or does not parse, gets its defaults written, seeded from
-/// `options.initial_settings`; nothing else is written.
+/// first of this device's list. One whose vaults or settings cannot be read
+/// does not open: its choice failed, and an explicit path is an error. A data
+/// folder found whose `app_settings.toml` is missing, or does not parse, gets
+/// its defaults written, seeded from `options.initial_settings`; nothing else
+/// is written.
 pub fn resolve_data_folder(options: ResolveDataFolderOptions) -> Result<ResolveDataFolder> {
     let resolved = resolve_place(&options)?;
-    if let ResolveDataFolder::Found { root, .. } = &resolved {
-        crate::settings::write_missing_app_settings(
-            root.root(),
-            options.initial_settings.as_ref(),
-        )?;
+    let ResolveDataFolder::Found { root, place, .. } = &resolved else {
+        return Ok(resolved);
+    };
+    if inspect_data_folder_at(root.root()) == DataFolderContent::Unreadable {
+        let reason = FolderState::Unreadable;
+        return match place {
+            Some(place) => Ok(ResolveDataFolder::ChoiceFailed {
+                place: place.clone(),
+                reason,
+            }),
+            None => Err(UprivError::DataFolderUnavailable(reason)),
+        };
     }
+    crate::settings::write_missing_app_settings(root.root(), options.initial_settings.as_ref())?;
     Ok(resolved)
 }
 
@@ -337,6 +350,10 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 Err(UprivError::DataFolderDeleting(_)) => Ok(ResolveDataFolder::ChoiceFailed {
                     place: DataFolderPlace::Default,
                     reason: FolderState::Deleting,
+                }),
+                Err(UprivError::Io(error)) => Ok(ResolveDataFolder::ChoiceFailed {
+                    place: DataFolderPlace::Default,
+                    reason: FolderState::of_read(&error),
                 }),
                 Err(error) => Err(error),
                 // A row may hold the data folder Default lost: search before Setup.
@@ -390,7 +407,7 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 }),
                 Err(UprivError::Io(error)) => Ok(ResolveDataFolder::ChoiceFailed {
                     place: DataFolderPlace::Row(placed),
-                    reason: FolderState::of_io(&error),
+                    reason: FolderState::of_read(&error),
                 }),
                 Err(error) => Err(error),
             }

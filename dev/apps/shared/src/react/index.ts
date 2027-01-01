@@ -71,9 +71,18 @@ export {
   DATA_FOLDER_RETURNED_POLL_MS,
   DataFolderNoticeProvider,
   useDataFolderNotice,
-  useDataFolderNotices,
   type DataFolderNoticeView,
 } from "./DataFolderNotice";
+export {
+  DataFolderListingProvider,
+  useDataFolderListing,
+  type DataFolderListing,
+} from "./DataFolderListing";
+export {
+  useDataFolderGate,
+  type DataFolderGateView,
+  type DataFolderSetup,
+} from "./useDataFolderGate";
 export {
   opensStagedDelete,
   useDataFolderList,

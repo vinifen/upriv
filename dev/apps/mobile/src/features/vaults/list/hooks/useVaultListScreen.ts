@@ -46,10 +46,7 @@ import {
   vaultCanExport,
   vaultCanSaveBackupNow,
   RpcError,
-  isRpcError,
   shouldBumpDataFolderEpoch,
-  isDataFolderGoneError,
-  DATA_FOLDER_ERROR_CODES,
   shouldRecordVaultHidden,
   VAULT_ERROR_CODES,
   VAULT_ROW_DENSITY,
@@ -141,6 +138,7 @@ import {
   type StorageChangeOutcome,
   type StorageChangeTarget,
   useOverwrite,
+  useDataFolderListing,
 } from "@upriv/shared/react";
 import { overwriteService } from "@/lib/rpc";
 import { CONTROL_HEIGHT_MD, MAX_WIDTH_VAULT_LIST, spacing } from "@/theme/tokens";
@@ -186,7 +184,6 @@ export function useVaultListScreen() {
     showHiddenVaultsSession,
     reportDataFolderIntegrityFailure,
     settingsOnDisk,
-    settingsReady,
     dataFolderEpoch,
   } = useAppSettingsContext();
   useEffect(() => flushListSearch, [flushListSearch]);
@@ -451,82 +448,90 @@ export function useVaultListScreen() {
   /** Reloads in flight: `refreshing` stays on until the last one settles. */
   const reloadsInFlightRef = useRef(0);
 
+  /**
+   * Read the rows and the groups, and show them while their data folder is
+   * the one in use and they are still `wanted`.
+   */
+  const load = useCallback(
+    async (wanted: () => boolean = () => true): Promise<VaultListItem[]> => {
+      reloadsInFlightRef.current += 1;
+      setRefreshing(true);
+      const fetchStartedAt = Date.now();
+      const epochAtStart = dataFolderEpochRef.current;
+      try {
+        // The groups load on their own: a failure there never stops the vault list.
+        const groupsRead = vaultGroupService.list().then(
+          (listed) => ({ listed }),
+          (error: unknown) => ({ error }),
+        );
+        const { vaults: list, ...beyondRows } = await vaultService.listVaults();
+        const groupsAnswer = await groupsRead;
+        if (dataFolderEpochRef.current !== epochAtStart || !wanted()) return [];
+        for (const row of list) {
+          pendingCreatesRef.current.delete(row.id);
+        }
+        setBeyondRows(beyondRows);
+        setVaults((current) =>
+          mergeVaultListSnapshot(
+            current,
+            mergePendingCreatingVaults(list, [...pendingCreatesRef.current.values()]),
+            sessionWritesRef.current,
+            fetchStartedAt,
+          ),
+        );
+        if ("error" in groupsAnswer) {
+          // Every vault shows without its group, and the list says why: a newer
+          // Upriv's file has its own line; another error toasts.
+          setGroups(mergePendingCreatingGroups([], pendingCreateGroupsRef.current.values()));
+          const why = vaultGroupsUnavailable(groupsAnswer.error);
+          setGroupsUnavailable(why);
+          if (why === "failed") {
+            show(t(mobileErrorI18nKey(groupsAnswer.error, "toast.refresh_failed")));
+          }
+        } else if (settingsGroupOpenRef.current) {
+          show(t("toast.groups_refresh_blocked_settings"));
+        } else {
+          setGroups(
+            mergePendingCreatingGroups(
+              groupsAnswer.listed,
+              pendingCreateGroupsRef.current.values(),
+            ),
+          );
+          setGroupsUnavailable(null);
+        }
+        return list;
+      } finally {
+        reloadsInFlightRef.current -= 1;
+        if (reloadsInFlightRef.current === 0) setRefreshing(false);
+      }
+    },
+    [
+      setGroups,
+      setRefreshing,
+      setVaults,
+      settingsGroupOpenRef,
+      show,
+      t,
+      vaultGroupService,
+      vaultService,
+    ],
+  );
+
   const reload = useCallback(async (): Promise<VaultListItem[]> => {
-    reloadsInFlightRef.current += 1;
-    setRefreshing(true);
-    const fetchStartedAt = Date.now();
     const epochAtStart = dataFolderEpochRef.current;
     try {
-      // The groups load on their own: a failure there never stops the vault list.
-      const groupsRead = vaultGroupService.list().then(
-        (listed) => ({ listed }),
-        (error: unknown) => ({ error }),
-      );
-      const { vaults: list, ...beyondRows } = await vaultService.listVaults();
-      const groupsAnswer = await groupsRead;
-      if (dataFolderEpochRef.current !== epochAtStart) return [];
-      for (const row of list) {
-        pendingCreatesRef.current.delete(row.id);
-      }
-      setBeyondRows(beyondRows);
-      setVaults((current) =>
-        mergeVaultListSnapshot(
-          current,
-          mergePendingCreatingVaults(list, [...pendingCreatesRef.current.values()]),
-          sessionWritesRef.current,
-          fetchStartedAt,
-        ),
-      );
-      if ("error" in groupsAnswer) {
-        // Every vault shows without its group, and the list says why: a newer
-        // Upriv's file has its own line; another error toasts.
-        setGroups(mergePendingCreatingGroups([], pendingCreateGroupsRef.current.values()));
-        const why = vaultGroupsUnavailable(groupsAnswer.error);
-        setGroupsUnavailable(why);
-        if (why === "failed") {
-          show(t(mobileErrorI18nKey(groupsAnswer.error, "toast.refresh_failed")));
-        }
-      } else if (settingsGroupOpenRef.current) {
-        show(t("toast.groups_refresh_blocked_settings"));
-      } else {
-        setGroups(
-          mergePendingCreatingGroups(groupsAnswer.listed, pendingCreateGroupsRef.current.values()),
-        );
-        setGroupsUnavailable(null);
-      }
-      return list;
+      return await load();
     } catch (error) {
       if (dataFolderEpochRef.current !== epochAtStart) {
         // The data folder changed under this reload; the new one loads on its own.
-      } else if (
-        !settingsOnDisk &&
-        (isDataFolderGoneError(error) ||
-          (isRpcError(error) && error.code === DATA_FOLDER_ERROR_CODES.UNREACHABLE))
-      ) {
-        // Children stay mounted under Gate. First-run and an already-unplugged
-        // folder are not a new integrity failure (that would loop the epoch).
       } else if (shouldBumpDataFolderEpoch(error)) {
         void reportDataFolderIntegrityFailure(error);
       } else {
         show(t(mobileErrorI18nKey(error, "toast.refresh_failed")));
       }
       return [];
-    } finally {
-      reloadsInFlightRef.current -= 1;
-      if (reloadsInFlightRef.current === 0) setRefreshing(false);
     }
-  }, [
-    reportDataFolderIntegrityFailure,
-    setGroups,
-    setRefreshing,
-    setVaults,
-    settingsGroupOpenRef,
-    settingsOnDisk,
-    show,
-    t,
-    vaultGroupService,
-    vaultService,
-  ]);
+  }, [load, reportDataFolderIntegrityFailure, show, t]);
 
   /** Read the rows again from core: a change, a delete, or a close moved a row's keys, state, or session. */
   const reloadVaults = useCallback(() => void reload(), [reload]);
@@ -600,11 +605,6 @@ export function useVaultListScreen() {
   );
 
   useEffect(() => {
-    if (!settingsReady) return;
-    void reload();
-  }, [reload, settingsReady]);
-
-  useEffect(() => {
     if (prevDataFolderEpochRef.current === dataFolderEpoch) return;
     prevDataFolderEpochRef.current = dataFolderEpoch;
     sessionWritesRef.current.clear();
@@ -613,9 +613,20 @@ export function useVaultListScreen() {
     setVaults([]);
     setGroups([]);
     setGroupsUnavailable(null);
-    if (!settingsReady) return;
-    void reload();
-  }, [reload, setGroups, setVaults, settingsReady, dataFolderEpoch]);
+    setBeyondRows(NOTHING_BEYOND_ROWS);
+  }, [dataFolderEpoch, setGroups, setVaults]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const listing = useDataFolderListing();
+  useEffect(() => {
+    if (!listing) return;
+    let current = true;
+    loadRef.current(() => current).then(listing.done, listing.failed);
+    return () => {
+      current = false;
+    };
+  }, [listing]);
 
   useEffect(() => {
     syncWithVaultList(vaults);

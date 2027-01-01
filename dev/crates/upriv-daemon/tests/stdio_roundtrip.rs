@@ -1254,6 +1254,10 @@ fn stdio_delete_active_default_leaves_no_logs_and_allows_setup_again() {
     let initial = json!({"initialSettings":{"locale":"en"}});
     let found = call(1, "data_folder_resolve", initial.clone());
     assert_eq!(found["source"], "default");
+    assert_eq!(
+        found["choice"],
+        json!({ "kind": "fixed", "choice": "default" })
+    );
     assert_eq!(found["rootPath"], root.root().to_str().unwrap());
     let probe = call(2, "data_folder_delete_probe", json!({}));
     assert_eq!(probe["inUse"], true);
@@ -1354,6 +1358,7 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
         );
         let found = call("data_folder_resolve", resolve());
         assert_eq!(found["rootPath"], path(&second));
+        assert_eq!(found["choice"], row(2, "Second", &second));
         assert_eq!(found["switch"], Value::Null, "the search told it");
         assert_eq!(found["awaiting"], true);
         let still_away = call("data_folder_returned", json!({}));
@@ -1376,6 +1381,7 @@ fn stdio_the_first_data_folder_opens_again_once_it_is_back() {
     launch(&home, |call| {
         let found = call("data_folder_resolve", resolve());
         assert_eq!(found["rootPath"], path(&first));
+        assert_eq!(found["choice"], row(1, "First", &first));
         assert_eq!(found["switch"]["to"], row(1, "First", &first));
         assert_eq!(found["switch"]["last"], row(2, "Second", &second));
         assert_eq!(found["awaiting"], false);

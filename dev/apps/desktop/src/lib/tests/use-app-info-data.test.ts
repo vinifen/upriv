@@ -36,6 +36,7 @@ function foundRoot(rootPath = "/data"): DataFolderResolveResult {
     status: "found",
     rootPath,
     source: "default",
+    choice: { kind: "fixed", choice: "default" },
     switch: null,
     awaiting: false,
     fileNotices: [],

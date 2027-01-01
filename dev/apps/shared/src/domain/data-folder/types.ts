@@ -44,6 +44,8 @@ export type DataFolderResolveResult =
       status: "found";
       rootPath: string;
       source: DataFolderResolveSource;
+      /** The choice of the list it is. `null` when the environment sets the data folder. */
+      choice: ChoiceName | null;
       switch: DataFolderSwitch | null;
       /** One above it in the list did not answer: `data_folder_returned` says when it does. */
       awaiting: boolean;

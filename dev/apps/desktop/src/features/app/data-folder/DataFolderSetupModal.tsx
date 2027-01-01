@@ -10,17 +10,17 @@ import {
   newJobId,
   sessionsEndedMessage,
   type AppDistribution,
-  type ChoiceName,
+  type DataFolderNews,
+  type DataFolderSetupScreen,
   type DataFolderSwitch,
-  type FolderState,
   type LocaleId,
-  type UnchangedName,
 } from "@upriv/shared";
 import {
   hereDevice,
   useDataFolderDelete,
   useDataFolderList,
   useDeviceInfo,
+  type DataFolderSetup,
   type StagedDataFolderDelete,
 } from "@upriv/shared/react";
 import { useDeviceService, useJobService, useDataFolderService } from "@/platform/services";
@@ -30,16 +30,7 @@ import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
 
 const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
-
-/** Why the Gate blocks with the data folder list. */
-export type SetupScreen =
-  /** The list holds only Default, which has no data folder: Continue makes one there. */
-  | { kind: "first_run"; distribution: AppDistribution }
-  /**
-   * The choice to open did not answer, at launch or once the data folder in
-   * use was lost: a search looks for one that does.
-   */
-  | { kind: "choice_failed"; choice: ChoiceName; reason: FolderState };
+const NONE_ENDED: readonly string[] = [];
 
 const FIRST_RUN_BODY: Record<AppDistribution, I18nKey> = {
   portable: "modal.data_folder_setup.body_portable",
@@ -54,20 +45,13 @@ type Search =
   | { state: "stopped" };
 
 interface DataFolderSetupModalProps {
-  open: boolean;
-  screen: SetupScreen | null;
-  /** The vaults that ended with a lost data folder, as the resolve named them. */
-  ended: readonly string[];
+  /** The list shows, and why; `null` while a data folder is in use or opens. */
+  setup: DataFolderSetup | null;
   /**
-   * A data folder is in use: the apply, or the search's switch to one that
-   * answers, with the vaults that closed with a lost data folder, and the
-   * folders that did not take a new name.
+   * A data folder is in use: the apply's, or the one the search switched to
+   * (`change`).
    */
-  onConfigured: (
-    change: DataFolderSwitch | null,
-    ended: readonly string[],
-    unchangedNames?: readonly UnchangedName[],
-  ) => void;
+  onOpened: (change: DataFolderSwitch | null, news: DataFolderNews) => void;
 }
 
 /**
@@ -75,17 +59,14 @@ interface DataFolderSetupModalProps {
  * (or making) its first folder in one `data_folder_apply`. After the folder
  * to open did not answer, it shows the search for one that does.
  */
-export function DataFolderSetupModal({
-  open,
-  screen,
-  ended: resolveEnded,
-  onConfigured,
-}: DataFolderSetupModalProps) {
+export function DataFolderSetupModal({ setup, onOpened }: DataFolderSetupModalProps) {
   const { t } = useTranslation();
   const dataFolder = useDataFolderService();
   const jobs = useJobService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
-  const { settings, patchSettings, adoptDataFolder } = useAppSettingsContext();
+  const { settings, patchSettings } = useAppSettingsContext();
+  const open = setup !== null;
+  const screen = setup?.screen ?? null;
   const {
     busy: dataFolderDeleting,
     enqueue: enqueueDataFolderDelete,
@@ -101,19 +82,19 @@ export function DataFolderSetupModal({
   const [search, setSearch] = useState<Search | null>(null);
   /** The search's names of the vaults that ended, once it found none: they include the resolve's. */
   const [searchEnded, setSearchEnded] = useState<readonly string[] | null>(null);
-  const ended = searchEnded ?? resolveEnded;
+  const ended = searchEnded ?? setup?.ended ?? NONE_ENDED;
   const searchRef = useRef(search);
   searchRef.current = search;
   const submitLock = useRef(false);
   /** Bumped when a screen goes or a wait passes its limit: a late answer changes nothing. */
   const busyGen = useRef(0);
-  const onConfiguredRef = useRef(onConfigured);
-  onConfiguredRef.current = onConfigured;
+  const onOpenedRef = useRef(onOpened);
+  onOpenedRef.current = onOpened;
 
   const list = useDataFolderList({
     service: dataFolder,
     here,
-    active: open && screen !== null,
+    active: open,
     opening: true,
     primaryAction: "continue",
   });
@@ -150,15 +131,14 @@ export function DataFolderSetupModal({
     const job = newJobId();
     setSearch({ state: "running", job, startedAt: Date.now() });
     dataFolder.search(job).then(
-      async (result) => {
+      (result) => {
         if (gen !== busyGen.current || searchRef.current?.state !== "running") return;
         if (!result.found) {
           setSearch({ state: "found_none" });
           setSearchEnded(result.ended);
           return;
         }
-        await adoptDataFolder();
-        onConfiguredRef.current(result.switch, result.ended);
+        onOpenedRef.current(result.switch, { ended: result.ended });
       },
       (caught: unknown) => {
         if (gen !== busyGen.current) return;
@@ -170,7 +150,7 @@ export function DataFolderSetupModal({
       const current = searchRef.current;
       if (current?.state === "running") void jobs.stop(current.job, "user").catch(() => undefined);
     };
-  }, [adoptDataFolder, failedReason, jobs, kind, open, dataFolder]);
+  }, [failedReason, jobs, kind, open, dataFolder]);
 
   const handleLocaleChange = useCallback(
     (locale: LocaleId) => {
@@ -236,8 +216,10 @@ export function DataFolderSetupModal({
         initialSettings: { locale: settings.ui.locale },
       });
       if (gen !== busyGen.current) return;
-      await adoptDataFolder();
-      onConfiguredRef.current(null, applied.ended, applied.unchangedNames);
+      onOpenedRef.current(null, {
+        ended: applied.ended,
+        unchangedNames: applied.unchangedNames,
+      });
     })()
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
@@ -257,7 +239,7 @@ export function DataFolderSetupModal({
 
   return (
     <Modal
-      open={open && screen !== null}
+      open={open}
       title={t("modal.data_folder_setup.title")}
       titleIcon="folder"
       onClose={() => undefined}
@@ -368,7 +350,7 @@ export function DataFolderSetupModal({
   );
 }
 
-function SetupBody({ screen }: { screen: SetupScreen }) {
+function SetupBody({ screen }: { screen: DataFolderSetupScreen }) {
   const { t } = useTranslation();
   switch (screen.kind) {
     case "first_run":
@@ -388,6 +370,14 @@ function SetupBody({ screen }: { screen: SetupScreen }) {
           {t("modal.data_folder_setup.body_choice_failed", {
             choice: choiceNameLabel(screen.choice, t),
             reason: t(`folder_list.status.${screen.reason}`),
+          })}
+        </p>
+      );
+    case "open_failed":
+      return (
+        <p>
+          {t("modal.data_folder_setup.body_open_failed", {
+            choice: choiceNameLabel(screen.choice, t),
           })}
         </p>
       );

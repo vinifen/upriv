@@ -63,6 +63,8 @@ pub enum FolderState {
     /// The data folder holds a `.upriv/deleting.json` mark from an
     /// unfinished delete.
     Deleting,
+    /// The folder answers, and what Upriv needs to read in it does not read.
+    Unreadable,
     Other,
 }
 
@@ -80,6 +82,7 @@ impl FolderState {
             Self::NamesUnsupported => "names_unsupported",
             Self::Refused => "refused",
             Self::Deleting => "deleting",
+            Self::Unreadable => "unreadable",
             Self::Other => "other",
         }
     }
@@ -114,6 +117,15 @@ impl FolderState {
                     _ => Self::Other,
                 }
             }
+        }
+    }
+
+    /// Why a folder Upriv only had to read did not read: a permission it
+    /// lacks is about reading there, never about writing.
+    pub(crate) fn of_read(error: &std::io::Error) -> Self {
+        match Self::of_io(error) {
+            Self::Missing => Self::Missing,
+            _ => Self::Unreadable,
         }
     }
 

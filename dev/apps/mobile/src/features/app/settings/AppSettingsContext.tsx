@@ -11,6 +11,7 @@ import {
 } from "react";
 import {
   DEFAULT_PASSWORD_SETTINGS,
+  LAUNCH_OPENING,
   NO_LISTS_SAVED,
   createDefaultAppSettings,
   holdsTooNew,
@@ -23,6 +24,8 @@ import {
   type AppListChanges,
   type AppSettings,
   type AppSettingsPatch,
+  type DataFolderNews,
+  type DataFolderOpening,
   type ListsSaved,
   type DeviceRegistry,
   type PasswordSettings,
@@ -43,28 +46,33 @@ interface PersistOptions {
 
 interface AppSettingsContextValue {
   settings: AppSettings;
-  settingsReady: boolean;
-  /**
-   * True when `load()` threw (RPC/I/O). The defaults in memory then do not mean
-   * "no data folder yet" (`onDisk: false`): the Gate offers Retry.
-   */
-  settingsLoadFailed: boolean;
   /**
    * True when a data folder is in use (its app_settings.toml, or the defaults
    * standing in for one a newer Upriv wrote), not the defaults of a run with none.
    */
   settingsOnDisk: boolean;
+  /**
+   * The opening of the data folder in use. `DataFolderGate` runs each new one:
+   * the launch, a switch, and a data folder found gone or deleted.
+   */
+  opening: DataFolderOpening;
+  /** `opening.epoch`: what an older data folder answers counts for nothing. */
   dataFolderEpoch: number;
   /** Save `next`; resolves with what a list change left beyond `app_settings.toml`. */
   replaceSettings: (next: AppSettings, options?: PersistOptions) => Promise<ListsSaved>;
   patchSettings: (patch: AppSettingsPatch, options?: PersistOptions) => Promise<boolean>;
   reloadSettings: () => Promise<void>;
   /**
-   * After an apply switched or made the data folder: read that folder's
-   * `app_settings.toml`, never writing the previous session's settings into it, and
-   * have the Gate resolve again.
+   * The settings in memory are of no data folder in use: nothing saves until
+   * a reload reads one's, and a read under way changes nothing.
    */
-  adoptDataFolder: () => Promise<void>;
+  detachSettings: () => void;
+  /**
+   * After an apply switched or made the data folder: start its opening. Its
+   * settings load there, under the cover, and nothing of the one before is
+   * saved into it. `news` is said once the cover is gone.
+   */
+  adoptDataFolder: (news: DataFolderNews) => void;
   reportDataFolderIntegrityFailure: (error: unknown) => Promise<void>;
   /**
    * Suspend mid-session integrity-failure handling while an in-use data folder
@@ -72,7 +80,7 @@ interface AppSettingsContextValue {
    */
   holdIntegrityReports: () => () => void;
   /**
-   * Re-resolve the Gate after a data folder delete ends (with no "lost" toast).
+   * Start a new opening after the data folder in use was deleted (with no "lost" toast).
    * When `reset` is true (the folder in use), also resets the settings to the defaults.
    */
   leaveDeletedDataFolder: (options: { reset: boolean }) => void;
@@ -100,10 +108,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const [activation, setActivation] = useState<string | null>(null);
   const generation = useRef(0);
   const [deviceRegistry, setDeviceRegistry] = useState<DeviceRegistry>({});
-  const [settingsReady, setSettingsReady] = useState(false);
-  const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
   const [settingsOnDisk, setSettingsOnDisk] = useState(false);
-  const [dataFolderEpoch, setDataFolderEpoch] = useState(0);
+  const [opening, setOpening] = useState<DataFolderOpening>(LAUNCH_OPENING);
+  const epochRef = useRef(opening.epoch);
   const [showHiddenVaultsSession, setShowHiddenVaultsSession] = useState(false);
   const [persistErrorSignal, setPersistErrorSignal] = useState(0);
   const [persistError, setPersistError] = useState<unknown>(null);
@@ -119,59 +126,18 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
     settingsOnDiskRef.current = settingsOnDisk;
   }, [settingsOnDisk]);
 
-  useEffect(() => {
-    const ticket = ++generation.current;
-    let cancelled = false;
-    void appSettingsService
-      .load()
-      .then((loaded) => {
-        if (ticket !== generation.current) return;
-        if (cancelled) return;
-        const normalized = normalizeAppSettings(loaded.settings);
-        settingsRef.current = normalized;
-        setSettings(normalized);
-        setDeviceRegistry(loaded.activation ? loaded.deviceRegistry : {});
-        setActivation(loaded.activation ?? null);
-        setSettingsOnDisk(loaded.onDisk);
-        setSettingsLoadFailed(false);
-        setSettingsReady(true);
-      })
-      .catch(() => {
-        if (cancelled || ticket !== generation.current) return;
-        // Hard RPC/I/O: keep the defaults in memory, and do not go on as if there were no
-        // data folder yet.
-        setSettingsOnDisk(false);
-        setSettingsLoadFailed(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [appSettingsService]);
-
   const reloadSettings = useCallback(async () => {
-    setSettingsLoadFailed(false);
     const ticket = ++generation.current;
-    try {
-      const loaded = await appSettingsService.load();
-      if (ticket !== generation.current) return;
-      const normalized = normalizeAppSettings(loaded.settings);
-      setSettingsOnDisk(loaded.onDisk);
-      setDeviceRegistry(loaded.activation ? loaded.deviceRegistry : {});
-      setActivation(loaded.activation ?? null);
-      if (!loaded.onDisk) {
-        // No data folder yet: keep RAM so the Gate locale picker still works.
-        // A missing `.upriv` (case B) resets via `forgetDataFolderSession` instead.
-        setSettingsReady(true);
-        return;
-      }
-      settingsRef.current = normalized;
-      setSettings(normalized);
-      setSettingsReady(true);
-    } catch (error) {
-      if (ticket !== generation.current) return;
-      setSettingsLoadFailed(true);
-      throw error;
-    }
+    const loaded = await appSettingsService.load();
+    if (ticket !== generation.current) return;
+    setSettingsOnDisk(loaded.onDisk);
+    setDeviceRegistry(loaded.activation ? loaded.deviceRegistry : {});
+    setActivation(loaded.activation ?? null);
+    // With no data folder, the settings in memory stay: the language chosen at Setup.
+    if (!loaded.onDisk) return;
+    const normalized = normalizeAppSettings(loaded.settings);
+    settingsRef.current = normalized;
+    setSettings(normalized);
   }, [appSettingsService]);
 
   const notifyPersistFailed = useCallback((error: unknown) => {
@@ -179,37 +145,45 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
     setPersistErrorSignal((n) => n + 1);
   }, []);
 
+  const detachSettings = useCallback(() => {
+    generation.current += 1;
+    settingsOnDiskRef.current = false;
+    setSettingsOnDisk(false);
+  }, []);
+
+  const startOpening = useCallback(
+    (lost: boolean, news: DataFolderNews) => {
+      detachSettings();
+      epochRef.current += 1;
+      setOpening({ epoch: epochRef.current, lost, news });
+    },
+    [detachSettings],
+  );
+
   const forgetDataFolderSession = useCallback(() => {
     const defaults = createDefaultAppSettings();
     settingsRef.current = defaults;
     setSettings(defaults);
-    generation.current++;
     setActivation(null);
     setDeviceRegistry({});
-    setSettingsOnDisk(false);
-    setSettingsLoadFailed(false);
-    setSettingsReady(true);
   }, []);
 
   const applyDataFolderIntegrityFailure = useCallback(
     async (error: unknown) => {
       if (integrityHoldCountRef.current > 0) return;
-      if (isDataFolderGoneError(error)) {
-        forgetDataFolderSession();
-      }
+      if (isDataFolderGoneError(error)) forgetDataFolderSession();
       if (shouldBumpDataFolderEpoch(error)) {
-        setDataFolderEpoch((n) => n + 1);
-      }
-      if (!isDataFolderGoneError(error)) {
+        startOpening(true, {});
+      } else {
         try {
           await reloadSettings();
         } catch {
-          /* keep memory */
+          // Keep previous memory if reload also fails; still toast the original error.
         }
       }
       notifyPersistFailed(isDataFolderGoneError(error) ? dataFolderGoneRpcError() : error);
     },
-    [forgetDataFolderSession, notifyPersistFailed, reloadSettings],
+    [forgetDataFolderSession, notifyPersistFailed, reloadSettings, startOpening],
   );
 
   const reportDataFolderIntegrityFailure = useCallback(
@@ -232,16 +206,17 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const leaveDeletedDataFolder = useCallback(
     ({ reset }: { reset: boolean }) => {
-      if (reset) {
-        forgetDataFolderSession();
-      }
-      setDataFolderEpoch((n) => n + 1);
+      if (reset) forgetDataFolderSession();
+      startOpening(true, {});
     },
-    [forgetDataFolderSession],
+    [forgetDataFolderSession, startOpening],
   );
 
-  const enqueuePersist = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
-    const queued = persistChainRef.current.then(task, task);
+  /** After the saves before it; one asked for a data folder no longer in use is `dropped`. */
+  const enqueuePersist = useCallback(<T,>(task: () => Promise<T>, dropped: T): Promise<T> => {
+    const epoch = epochRef.current;
+    const run = async () => (epoch === epochRef.current ? task() : dropped);
+    const queued = persistChainRef.current.then(run, run);
     persistChainRef.current = queued.then(
       () => undefined,
       () => undefined,
@@ -305,7 +280,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
         // before this one: `next` never carries an older one over it.
         const { last_opened_vault } = settingsRef.current.ui;
         return persistUnlocked({ ...next, ui: { ...next.ui, last_opened_vault } }, options);
-      }),
+      }, NO_LISTS_SAVED),
     [enqueuePersist, persistUnlocked],
   );
 
@@ -328,24 +303,14 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           // persistUnlocked already reloaded and signaled the toast.
           return false;
         }
-      });
+      }, false);
     },
     [enqueuePersist, persistUnlocked],
   );
 
   const adoptDataFolder = useCallback(
-    () =>
-      enqueuePersist(async () => {
-        try {
-          await reloadSettings();
-        } catch (error) {
-          // The apply took place: the toast says the settings did not load.
-          notifyPersistFailed(error);
-        } finally {
-          setDataFolderEpoch((n) => n + 1);
-        }
-      }),
-    [enqueuePersist, notifyPersistFailed, reloadSettings],
+    (news: DataFolderNews) => startOpening(false, news),
+    [startOpening],
   );
 
   const getSettingsSnapshot = useCallback(() => settingsRef.current, []);
@@ -374,14 +339,15 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           // persistUnlocked already reloaded and signaled toast
           return false;
         }
-      }),
+      }, false),
     [enqueuePersist, persistUnlocked],
   );
 
   const { listSearch, setListSearch, flushListSearch } = useVaultSearch({
-    epoch: dataFolderEpoch,
-    saved: settings.ui.vault_list_search,
-    keep: settings.ui.vault_list_keep_search,
+    epoch: opening.epoch,
+    // Until the new settings are in, the ones in memory are of the data folder before.
+    saved: settingsOnDisk ? settings.ui.vault_list_search : "",
+    keep: settingsOnDisk && settings.ui.vault_list_keep_search,
     save: saveListSearch,
     generation,
   });
@@ -389,13 +355,13 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       settings,
-      settingsReady,
-      settingsLoadFailed,
       settingsOnDisk,
-      dataFolderEpoch,
+      opening,
+      dataFolderEpoch: opening.epoch,
       replaceSettings,
       patchSettings,
       reloadSettings,
+      detachSettings,
       adoptDataFolder,
       reportDataFolderIntegrityFailure,
       holdIntegrityReports,
@@ -411,13 +377,12 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
     }),
     [
       settings,
-      settingsReady,
-      settingsLoadFailed,
       settingsOnDisk,
-      dataFolderEpoch,
+      opening,
       replaceSettings,
       patchSettings,
       reloadSettings,
+      detachSettings,
       adoptDataFolder,
       reportDataFolderIntegrityFailure,
       holdIntegrityReports,

@@ -5,10 +5,10 @@ export const MODAL_CLOSE_MS = 160;
 /** Panel scale at the start of open / end of close — keep subtle for large dialogs. */
 export const MODAL_SCALE_FROM = 0.98;
 
-/** Launch cover fade once settings and the first data folder resolve settle. */
-export const BOOT_COVER_FADE_MS = 180;
-/** Shortest launch-cover time from process/page start, so a fast boot does not blink. */
-export const BOOT_COVER_MIN_MS = 600;
+/** Fade of the cover with the icon, once the data folder it hides is ready. */
+export const OPENING_COVER_FADE_MS = 180;
+/** Shortest time the cover stays up, from process/page start at launch, so a fast opening does not blink. */
+export const OPENING_COVER_MIN_MS = 600;
 
 /** Vault group body expand/collapse (chevron + height). */
 export const GROUP_EXPAND_MS = 200;

@@ -34,17 +34,6 @@ export function VaultListPage() {
   const screen = useVaultListScreen();
   const { t } = useTranslation();
 
-  if (!screen.isReady) {
-    return (
-      <div
-        className="flex min-h-screen items-center justify-center bg-background font-mono text-sm text-on-surface-variant"
-        aria-busy="true"
-      >
-        {t("vault.list.loading")}
-      </div>
-    );
-  }
-
   const {
     header,
     list,

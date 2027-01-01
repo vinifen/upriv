@@ -21,7 +21,7 @@ import { DataFolderModal } from "../DataFolderModal";
 const HERE = "a".repeat(32);
 const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<string | null>>();
 const apply = vi.fn<(request: DataFolderApplyRequest) => Promise<DataFolderApplied>>();
-const adoptDataFolder = vi.fn(async () => undefined);
+const adoptDataFolder = vi.fn();
 
 /** This device keeps Default and one row, `Other`; `first` leads and is the one in use. */
 function view(first: 1 | "default"): DataFolderListView {
@@ -545,30 +545,31 @@ describe("DataFolderModal apply", () => {
     return { rendered, props, finish: () => finish() };
   }
 
-  it("closes at once when Apply ends, with the list toast, before the new settings load", async () => {
+  it("closes at once when Apply ends, and only then starts the new data folder's opening", async () => {
     const order: string[] = [];
     const onClose = vi.fn(() => void order.push("close"));
-    const onNotice = vi.fn((message: string) => void order.push(message));
-    adoptDataFolder.mockImplementationOnce(async () => void order.push("adopt"));
+    const onNotice = vi.fn();
+    adoptDataFolder.mockImplementationOnce(() => void order.push("adopt"));
     const { finish } = await applyDefault(onClose, onNotice);
     expect(onClose).not.toHaveBeenCalled();
 
     await act(async () => finish());
-    expect(order).toEqual(["close", "toast.data_folder_applied", "adopt"]);
+    expect(order).toEqual(["close", "adopt"]);
+    // The Gate says it, once the new data folder is in.
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "applied", unchangedNames: [] });
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
-  it("closes while Apply runs, and the list toast reports how it ended", async () => {
+  it("closes while Apply runs, and the opening still starts when it ends", async () => {
     const onClose = vi.fn();
-    const onNotice = vi.fn();
-    const { rendered, props, finish } = await applyDefault(onClose, onNotice);
+    const { rendered, props, finish } = await applyDefault(onClose, vi.fn());
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     rendered.rerender(createElement(DataFolderModal, { ...props, open: false }));
 
     await act(async () => finish());
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("toast.data_folder_applied"));
-    expect(adoptDataFolder).toHaveBeenCalled();
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "applied", unchangedNames: [] });
   });
 
   it("checks a saved folder that does not answer from its own card, once it is back", async () => {
@@ -605,15 +606,10 @@ describe("DataFolderModal apply", () => {
   });
 
   it("says which folder did not take its new name, beside what the Apply did", async () => {
-    const onNotice = vi.fn();
-    const { finish } = await applyDefault(vi.fn(), onNotice, null, [
-      { path: "/data/other", reason: "no_permission" },
-    ]);
+    const unchanged = { path: "/data/other", reason: "no_permission" } as const;
+    const { finish } = await applyDefault(vi.fn(), vi.fn(), null, [unchanged]);
     await act(async () => finish());
-    expect(onNotice).toHaveBeenCalledWith(
-      "toast.data_folder_applied folder_list.toast.name_unchanged",
-      8000,
-    );
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "applied", unchangedNames: [unchanged] });
   });
 
   it("moves a folder to first place without opening it", async () => {
@@ -829,8 +825,8 @@ describe("DataFolderModal apply", () => {
       initialSettings: { locale: createDefaultAppSettings().ui.locale },
     });
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onNotice).toHaveBeenCalledWith("folder_list.switch.data_folder_opened");
-    expect(adoptDataFolder).toHaveBeenCalledTimes(1);
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(adoptDataFolder).toHaveBeenCalledWith({ done: "opened", unchangedNames: [] });
   });
 
   it("keeps Select in the main menu after reordering saved choices", async () => {

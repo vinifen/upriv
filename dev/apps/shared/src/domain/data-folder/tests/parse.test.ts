@@ -12,12 +12,17 @@ import {
 } from "../parse";
 
 describe("parseDataFolderResolve", () => {
-  it("reads a data folder found by each source", () => {
+  it("reads a data folder found by each source, with its choice of the list", () => {
+    const choices = {
+      explicit: null,
+      default: { kind: "fixed", choice: "default" },
+      row: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+    } as const;
     for (const source of ["explicit", "default", "row"] as const) {
-      expect(parseDataFolderResolve({ status: "found", rootPath: "/data", source })).toEqual({
-        status: "found",
-        rootPath: "/data",
-        source,
+      const choice = choices[source];
+      const answer = { status: "found", rootPath: "/data", source, choice };
+      expect(parseDataFolderResolve(answer)).toEqual({
+        ...answer,
         switch: null,
         awaiting: false,
         fileNotices: [],

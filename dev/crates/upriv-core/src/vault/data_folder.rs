@@ -585,10 +585,7 @@ pub(crate) fn data_folder_target(
 /// is left there.
 fn folder_of_saved(row: &Row) -> Result<PathBuf> {
     let landing = land_row(&row.path);
-    let holds_one = landing
-        .as_ref()
-        .is_ok_and(|landing| inspect_data_folder_at(&landing.folder) != DataFolderContent::Empty);
-    if !holds_one {
+    if !holds_one(&landing) {
         if let Some(found) = found_elsewhere(row, SlowDrives::Later) {
             return Ok(found);
         }
@@ -596,6 +593,13 @@ fn folder_of_saved(row: &Row) -> Result<PathBuf> {
     landing
         .map(|landing| landing.folder)
         .map_err(|error| UprivError::DataFolderUnavailable(land_error_state(&error)))
+}
+
+/// Whether an `.upriv` is where a row landed, also one that does not read.
+fn holds_one(landing: &std::result::Result<Landing, LandError>) -> bool {
+    landing
+        .as_ref()
+        .is_ok_and(|landing| !matches!(content_of(&landing.folder), Ok(DataFolderContent::Empty)))
 }
 
 /// What a `data_folder_apply` asks for.
@@ -845,9 +849,7 @@ fn open_place(
             let landing = landed
                 .remove(&row.number)
                 .unwrap_or_else(|| land_row(&row.path));
-            let holds_one = landing.as_ref().is_ok_and(|landing| {
-                inspect_data_folder_at(&landing.folder) != DataFolderContent::Empty
-            });
+            let holds_one = holds_one(&landing);
             if row.id.is_some() && !holds_one {
                 found_at = found_elsewhere(row, SlowDrives::Wait);
             }
@@ -926,18 +928,22 @@ fn open_landed(
     folder: &Path,
     save: &dyn Fn(&DataFolderList) -> Result<()>,
 ) -> Result<(crate::paths::OpenedDataFolder, DataFolderContent)> {
-    // Checked again before anything is written: an entry named `.upriv` that
-    // is not a folder is not Upriv's, and a marked folder is mid-delete.
-    match inspect_data_folder_at(folder) {
+    // Checked before anything is written, and before Upriv leaves the one in
+    // use: an entry named `.upriv` that is not a folder is not Upriv's, a
+    // marked folder is mid-delete, and one that does not read shows no vaults.
+    let prior = inspect_data_folder_at(folder);
+    match prior {
         DataFolderContent::Unrecognized => {
             return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
         }
         DataFolderContent::Deleting => {
             return Err(UprivError::DataFolderDeleting(folder.join(".upriv")));
         }
-        _ => {}
+        DataFolderContent::Unreadable => {
+            return Err(UprivError::DataFolderUnavailable(FolderState::Unreadable));
+        }
+        DataFolderContent::Valid | DataFolderContent::Empty => {}
     }
-    let prior = inspect_data_folder_at(folder);
     let opened = open_or_initialize_data_folder(folder, Some(&request.initial_settings)).and_then(
         |opened| {
             note_used(list, place, used, folder);
@@ -1297,6 +1303,7 @@ fn look_for(place: &DataFolderPlace, default: &Path, limit: Duration, slow: Slow
         let check = check_within(folder, false, limit);
         match check.content {
             Some(DataFolderContent::Valid) => Ok(()),
+            Some(DataFolderContent::Unreadable) => Err(FolderState::Unreadable),
             Some(_) => Err(FolderState::Missing),
             None => Err(check.state),
         }
@@ -2288,6 +2295,147 @@ mod tests {
 
         // The resolve after it opens what it found.
         assert_eq!(root_now(), usb.path().canonicalize().unwrap());
+    }
+
+    /// What Upriv has to read in a data folder before it leaves another.
+    #[cfg(unix)]
+    const NEEDED: [&str; 3] = [".upriv", ".upriv/app_settings.toml", ".upriv/vaults"];
+
+    /// A data folder whose `relative` nobody may read, until it is dropped.
+    #[cfg(unix)]
+    struct Locked {
+        at: PathBuf,
+        mode: u32,
+    }
+
+    #[cfg(unix)]
+    impl Locked {
+        fn new(folder: &Path, relative: &str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let at = folder.join(relative);
+            let mode = std::fs::metadata(&at).unwrap().permissions().mode();
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o000)).unwrap();
+            Self { at, mode }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(self.mode);
+            std::fs::set_permissions(&self.at, mode).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_data_folder_that_cannot_be_read_says_so_and_the_one_in_use_stays() {
+        for relative in NEEDED {
+            let home = Home::new();
+            initialize_data_folder(home.path()).unwrap();
+            restart();
+            apply_data_folder(&request(ListChanges::default())).unwrap();
+            let in_use = root_now();
+            let list = load_data_folder_list(home.path()).unwrap();
+
+            let usb = tempfile::tempdir().unwrap();
+            initialize_data_folder(usb.path()).unwrap();
+            let _locked = Locked::new(usb.path(), relative);
+            let status = data_folder_status(Some(&usb.path().display().to_string())).unwrap();
+            assert_eq!(status.state, FolderState::Ok, "{relative}");
+            assert_eq!(
+                status.content,
+                Some(DataFolderContent::Unreadable),
+                "{relative}"
+            );
+
+            let rows = vec![row(1, usb.path())];
+            let refused = apply_data_folder(&request(changes(rows, Choice::Row(1))));
+            assert!(
+                matches!(
+                    refused,
+                    Err(UprivError::DataFolderUnavailable(FolderState::Unreadable))
+                ),
+                "{relative}: {refused:?}"
+            );
+            assert_eq!(root_now(), in_use, "{relative}");
+            assert_eq!(load_data_folder_list(home.path()).unwrap(), list);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_skips_a_data_folder_that_cannot_be_read() {
+        for relative in NEEDED {
+            let home = Home::new();
+            initialize_data_folder(home.path()).unwrap();
+            let usb = tempfile::tempdir().unwrap();
+            initialize_data_folder(usb.path()).unwrap();
+            let _locked = Locked::new(usb.path(), relative);
+            save_list(home.path(), vec![row(1, usb.path())], Choice::Row(1));
+            restart();
+            match crate::paths::resolve_data_folder(Default::default()).unwrap() {
+                crate::paths::ResolveDataFolder::ChoiceFailed { place, reason } => {
+                    assert_eq!(place.choice(), Choice::Row(1), "{relative}");
+                    assert_eq!(reason, FolderState::Unreadable, "{relative}");
+                }
+                other => panic!("{relative}: expected the row to fail, got {other:?}"),
+            }
+            let found = search_now();
+            assert_eq!(
+                found.found,
+                Some(ChoiceName::Fixed { choice: "default" }),
+                "{relative}"
+            );
+            let skipped = found.switch.and_then(|told| told.switch.skipped);
+            assert_eq!(
+                skipped.map(|skipped| skipped.reason),
+                Some(FolderState::Unreadable),
+                "{relative}"
+            );
+        }
+    }
+
+    /// Default fails as a row does, so the person gets the list and the
+    /// search. A request of this run does not ask whether the data folder in
+    /// use reads: only an opening does.
+    #[cfg(unix)]
+    #[test]
+    fn default_that_cannot_be_read_fails_at_launch_and_no_request_asks() {
+        for relative in NEEDED {
+            let home = Home::new();
+            initialize_data_folder(home.path()).unwrap();
+            restart();
+            let _locked = Locked::new(home.path(), relative);
+            let resolved = crate::paths::resolve_data_folder(Default::default()).unwrap();
+            assert!(
+                matches!(
+                    resolved,
+                    crate::paths::ResolveDataFolder::ChoiceFailed {
+                        place: DataFolderPlace::Default,
+                        reason: FolderState::Unreadable,
+                    }
+                ),
+                "{relative}: {resolved:?}"
+            );
+            let asked = crate::paths::chosen_data_folder().unwrap();
+            assert_eq!(asked.is_some(), relative != ".upriv", "{relative}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_data_folder_the_environment_sets_that_cannot_be_read_is_an_error() {
+        let _home = Home::new();
+        let set = tempfile::tempdir().unwrap();
+        initialize_data_folder(set.path()).unwrap();
+        let _locked = Locked::new(set.path(), ".upriv/vaults");
+        std::env::set_var("UPRIV_DATA_FOLDER", set.path());
+        assert!(matches!(
+            crate::paths::resolve_data_folder(Default::default()),
+            Err(UprivError::DataFolderUnavailable(FolderState::Unreadable))
+        ));
     }
 
     #[test]

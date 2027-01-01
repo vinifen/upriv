@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   JOB_ERROR_CODES,
-  choiceLabel,
   choiceNameLabel,
   isRpcError,
   type DataFolderApplied,
   type DataFolderApplyRequest,
+  type DataFolderNews,
   unchangedNameNotices,
 } from "@upriv/shared";
 import {
@@ -64,9 +64,6 @@ interface DataFolderModalProps {
  * folder stages it for this run and exports it in a
  * panel in that choice's card; the footer holds Apply alone. The export's
  * folder and its grant stay while the vault list is up.
- *
- * Apply closes the window, and only then loads the new data folder's settings,
- * so its theme and language never flash in it.
  */
 export function DataFolderModal({
   open,
@@ -299,28 +296,32 @@ export function DataFolderModal({
               first: choiceNameLabel(firstAway.choice, t),
               reason: t(`folder_list.status.${firstAway.reason}`),
             })
-          : switched && list.session.pending !== null
-            ? t("folder_list.switch.data_folder_opened", {
-                folder: choiceLabel(list.session.pending, list.shownHere, t),
-              })
-            : t("toast.data_folder_applied");
+          : t("toast.data_folder_applied");
         const names = unchangedNameNotices(unchangedNames, t);
         const tell = () =>
           names.length > 0 ? onNotice?.([done, ...names].join(" "), 8000) : onNotice?.(done);
+        /** What the Gate says of a switch, once the new data folder is in. */
+        const news: DataFolderNews = {
+          done: list.session.pending !== null ? "opened" : "applied",
+          unchangedNames,
+        };
         if (toDelete.length > 0) {
-          if (switched) void adoptDataFolder();
+          // This window stays for the deletes, so it says itself what its apply did.
+          const stays = openRef.current;
+          if (switched) adoptDataFolder(stays ? {} : news);
           setConfirmOpen(false);
           setStagedDeletes(EMPTY_STAGED);
           list.reload();
           const started = enqueueDataFolderDelete(toDelete);
           const takesOver = started && toDelete.some((item) => item.target.inUse);
           if (takesOver) onClose();
-          if (firstAway || names.length > 0 || (!takesOver && !openRef.current)) tell();
+          if (switched && !stays) return;
+          if (firstAway || names.length > 0 || (!takesOver && !stays)) tell();
           return;
         }
         if (openRef.current) onClose();
-        tell();
-        if (switched) void adoptDataFolder();
+        if (switched) adoptDataFolder(news);
+        else tell();
       },
     );
   };

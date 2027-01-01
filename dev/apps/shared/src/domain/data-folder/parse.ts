@@ -81,6 +81,7 @@ export function parseDataFolderResolve(raw: unknown): DataFolderResolveResult {
       status: "found",
       rootPath: record.rootPath,
       source,
+      choice: parseChoiceName(record.choice),
       switch: parseDataFolderSwitch(record.switch),
       awaiting: record.awaiting === true,
       ...answer,

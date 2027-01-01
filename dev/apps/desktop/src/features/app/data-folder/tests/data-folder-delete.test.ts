@@ -61,7 +61,7 @@ vi.mock("@/lib/appVersion", () => ({
 const appSettingsStub = {
   settings: createDefaultAppSettings(),
   patchSettings: vi.fn(async () => true),
-  adoptDataFolder: vi.fn(async () => undefined),
+  adoptDataFolder: vi.fn(),
 };
 
 vi.mock("../../settings/AppSettingsContext", () => ({
@@ -768,14 +768,15 @@ describe("DataFolderSetupModal inline staged delete", () => {
 
     makeProviderHarness(
       createElement(DataFolderSetupModal, {
-        open: true,
-        screen: {
-          kind: "choice_failed",
-          choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
-          reason: "deleting",
+        setup: {
+          screen: {
+            kind: "choice_failed",
+            choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+            reason: "deleting",
+          },
+          ended: [],
         },
-        ended: [],
-        onConfigured: vi.fn(),
+        onOpened: vi.fn(),
       }),
     );
 
@@ -830,17 +831,18 @@ describe("DataFolderSetupModal inline staged delete", () => {
       ended: [],
       unchangedNames: [],
     });
-    const onConfigured = vi.fn();
+    const onOpened = vi.fn();
     makeProviderHarness(
       createElement(DataFolderSetupModal, {
-        open: true,
-        screen: {
-          kind: "choice_failed",
-          choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
-          reason: "missing",
+        setup: {
+          screen: {
+            kind: "choice_failed",
+            choice: { kind: "row", number: 1, place: 1, name: "USB", path: "/mnt/USB" },
+            reason: "missing",
+          },
+          ended: [],
         },
-        ended: [],
-        onConfigured,
+        onOpened,
       }),
     );
     await waitFor(() =>
@@ -850,7 +852,9 @@ describe("DataFolderSetupModal inline staged delete", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "modal.data_folder_gate.continue_confirm_action" }),
     );
-    await waitFor(() => expect(onConfigured).toHaveBeenCalledWith(null, [], []));
+    await waitFor(() =>
+      expect(onOpened).toHaveBeenCalledWith(null, { ended: [], unchangedNames: [] }),
+    );
     expect(mocks.apply).toHaveBeenCalledWith(
       expect.objectContaining({ changes: { groups: {} }, open: 1 }),
     );
@@ -875,10 +879,8 @@ describe("DataFolderSetupModal inline staged delete", () => {
 
     makeProviderHarness(
       createElement(DataFolderSetupModal, {
-        open: true,
-        screen: { kind: "first_run", distribution: "portable" },
-        ended: [],
-        onConfigured: vi.fn(),
+        setup: { screen: { kind: "first_run", distribution: "portable" }, ended: [] },
+        onOpened: vi.fn(),
       }),
     );
 

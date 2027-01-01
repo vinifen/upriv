@@ -331,6 +331,7 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "status": "found",
                 "rootPath": root_path,
                 "source": source,
+                "choice": place.as_ref().map(|place| place.choice_name()),
                 "switch": switch,
                 "awaiting": upriv_core::waits_for_data_folder(),
                 "fileNotices": file_notices(),

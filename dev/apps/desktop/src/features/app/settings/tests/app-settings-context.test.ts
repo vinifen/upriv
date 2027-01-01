@@ -32,7 +32,9 @@ describe("AppSettingsProvider", () => {
       wrapper: ({ children }: { children: ReactNode }) =>
         createElement(AppSettingsProvider, null, children),
     });
-    await waitFor(() => expect(result.current.settingsOnDisk).toBe(true));
+    await waitFor(() => expect(result.current).not.toBeNull());
+    await act(() => result.current.reloadSettings());
+    expect(result.current.settingsOnDisk).toBe(true);
 
     const draft: AppSettings = {
       ...result.current.settings,

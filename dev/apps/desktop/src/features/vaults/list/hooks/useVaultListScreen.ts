@@ -60,7 +60,6 @@ import {
   filterVisibleVaults,
   filterVaultListRowsBySearch,
   shouldBumpDataFolderEpoch,
-  isDataFolderGoneError,
   backupExportedToast,
   backupsFollowLaterText,
   backupSavedToast,
@@ -127,10 +126,10 @@ import {
   type StorageChangeOutcome,
   type StorageChangeTarget,
   useOverwrite,
+  useDataFolderListing,
 } from "@upriv/shared/react";
 import { overwriteService } from "@/lib/rpc";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
-import { useDaemonReady } from "@/lib/useDaemonReady";
 import { publishRunningWork, type RunningWorkItem } from "@/lib/runningWork";
 import { useQuitCloseProgress } from "./useQuitCloseProgress";
 import { useVaultListState } from "./useVaultListState";
@@ -200,7 +199,6 @@ export function useVaultListScreen() {
     },
     [baseShowError, reportDataFolderIntegrityFailure],
   );
-  const daemonReady = useDaemonReady();
   const blockOpenVaultIdsRef = useRef(new Set<string>());
   const groupedOrderGenRef = useRef<Map<string, number>>(new Map());
   const rowControlsRef = useRef(new Map<string, ReturnType<typeof vaultRowControls>>());
@@ -366,9 +364,8 @@ export function useVaultListScreen() {
   });
 
   const {
-    isReady,
     initializeVaults,
-    resetSessionWrites,
+    clearList,
     initializeGroups,
     vaults,
     groups,
@@ -457,22 +454,22 @@ export function useVaultListScreen() {
    */
   const applyGroupsFailure = useCallback(
     (error: unknown) => {
-      if (!settingsOnDisk && isDataFolderGoneError(error)) return;
-      if (shouldBumpDataFolderEpoch(error)) {
-        void reportDataFolderIntegrityFailure(error);
-        return;
-      }
       applyGroupListResult([]);
       const why = vaultGroupsUnavailable(error);
       setGroupsUnavailable(why);
-      if (why === "failed") showError(error, "toast.refresh_failed");
+      // The vault list read beside it reports a data folder that is gone.
+      if (why === "failed") baseShowError(error, "toast.refresh_failed");
     },
-    [applyGroupListResult, reportDataFolderIntegrityFailure, settingsOnDisk, showError],
+    [applyGroupListResult, baseShowError],
   );
 
+  const dataFolderEpochRef = useRef(dataFolderEpoch);
+  dataFolderEpochRef.current = dataFolderEpoch;
+
   const reloadGroups = useCallback(async () => {
+    const epoch = dataFolderEpochRef.current;
     const result = await vaultGroupService.list();
-    applyGroupListResult(result);
+    if (epoch === dataFolderEpochRef.current) applyGroupListResult(result);
   }, [applyGroupListResult, vaultGroupService]);
 
   const pendingCreatesRef = useRef<Map<string, VaultListItem>>(new Map());
@@ -519,67 +516,45 @@ export function useVaultListScreen() {
       applyGroupListResult(result);
     },
     onGroupsError: applyGroupsFailure,
-    onError: (error) => {
-      if (!settingsOnDisk && isDataFolderGoneError(error)) return;
-      if (shouldBumpDataFolderEpoch(error)) {
-        void reportDataFolderIntegrityFailure(error);
-        return;
-      }
-      showError(error, "toast.refresh_failed");
-    },
+    onError: (error) => showError(error, "toast.refresh_failed"),
   });
 
-  const prevDataFolderEpochRef = useRef(dataFolderEpoch);
+  const shownEpochRef = useRef(dataFolderEpoch);
   useEffect(() => {
-    if (prevDataFolderEpochRef.current !== dataFolderEpoch) {
-      prevDataFolderEpochRef.current = dataFolderEpoch;
-      resetSessionWrites();
-    }
-  }, [resetSessionWrites, dataFolderEpoch]);
+    if (shownEpochRef.current === dataFolderEpoch) return;
+    shownEpochRef.current = dataFolderEpoch;
+    pendingCreatesRef.current.clear();
+    pendingCreateGroupsRef.current.clear();
+    clearList();
+    setGroupsUnavailable(null);
+    setBeyondRows(NOTHING_BEYOND_ROWS);
+  }, [clearList, dataFolderEpoch]);
 
+  /** What an opening reads, and where it goes, as the last render has them. */
+  const loadRef = useRef({ applyGroupListResult, applyGroupsFailure, applyVaultList });
+  loadRef.current = { applyGroupListResult, applyGroupsFailure, applyVaultList };
+  const listing = useDataFolderListing();
   useEffect(() => {
-    let cancelled = false;
+    if (!listing) return;
+    let current = true;
     const fetchStartedAt = Date.now();
     // The groups load on their own: a failure there never stops the vault list.
-    void vaultGroupService.list().then(
-      (groupResult) => {
-        if (!cancelled) applyGroupListResult(groupResult);
+    const groupsIn = vaultGroupService.list().then(
+      (listed) => {
+        if (current) loadRef.current.applyGroupListResult(listed);
       },
       (error: unknown) => {
-        if (!cancelled) applyGroupsFailure(error);
+        if (current) loadRef.current.applyGroupsFailure(error);
       },
     );
-    void vaultService
-      .listVaults()
-      .then((list) => {
-        if (cancelled) return;
-        applyVaultList(list, fetchStartedAt);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        // Children stay mounted under Gate. First-run has no `.upriv` yet — do not
-        // treat that as mid-session integrity (epoch bump / Setup "lost").
-        if (!settingsOnDisk && isDataFolderGoneError(error)) return;
-        if (shouldBumpDataFolderEpoch(error)) {
-          void reportDataFolderIntegrityFailure(error);
-          return;
-        }
-        showError(error, "toast.refresh_failed");
-      });
+    const vaultsIn = vaultService.listVaults().then((list) => {
+      if (current) loadRef.current.applyVaultList(list, fetchStartedAt);
+    });
+    Promise.all([vaultsIn, groupsIn]).then(listing.done, listing.failed);
     return () => {
-      cancelled = true;
+      current = false;
     };
-  }, [
-    applyGroupListResult,
-    applyGroupsFailure,
-    applyVaultList,
-    reportDataFolderIntegrityFailure,
-    settingsOnDisk,
-    showError,
-    vaultGroupService,
-    dataFolderEpoch,
-    vaultService,
-  ]);
+  }, [listing, vaultGroupService, vaultService]);
 
   useEffect(() => {
     syncWithVaultList(vaults);
@@ -637,9 +612,14 @@ export function useVaultListScreen() {
   /** Read the rows again from core: a change or a delete moved a row's keys, state, or session. */
   const reloadVaults = useCallback(() => {
     const fetchStartedAt = Date.now();
+    const epoch = dataFolderEpochRef.current;
     void vaultService.listVaults().then(
-      (list) => applyVaultList(list, fetchStartedAt),
-      (error: unknown) => showError(error, "toast.refresh_failed"),
+      (list) => {
+        if (epoch === dataFolderEpochRef.current) applyVaultList(list, fetchStartedAt);
+      },
+      (error: unknown) => {
+        if (epoch === dataFolderEpochRef.current) showError(error, "toast.refresh_failed");
+      },
     );
   }, [applyVaultList, showError, vaultService]);
 
@@ -2079,7 +2059,6 @@ export function useVaultListScreen() {
 
   return {
     overwrite,
-    isReady: isReady && daemonReady,
     openFromVault,
     header: {
       onOverwrite: overwrite.show,

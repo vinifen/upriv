@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
-  choiceLabel,
   choiceNameLabel,
   type DataFolderApplied,
   type DataFolderApplyRequest,
+  type DataFolderNews,
   unchangedNameNotices,
 } from "@upriv/shared";
 import {
@@ -235,7 +235,7 @@ export function DataFolderModal({
   /** One `data_folder_apply`: what it did goes to `done`, and a failure stays in the window. */
   const apply = (
     request: Omit<DataFolderApplyRequest, "initialSettings">,
-    done: (applied: DataFolderApplied) => Promise<void>,
+    done: (applied: DataFolderApplied) => void,
   ) => {
     const gen = ++busyGen.current;
     submitLock.current = true;
@@ -246,7 +246,7 @@ export function DataFolderModal({
         ...request,
         initialSettings: { locale: settings.ui.locale },
       });
-      if (gen === busyGen.current) await done(applied);
+      if (gen === busyGen.current) done(applied);
     })()
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
@@ -283,36 +283,38 @@ export function DataFolderModal({
 
     apply(
       { changes: list.changes, ...(list.openChoice !== null ? { open: list.openChoice } : {}) },
-      async ({ switched, firstAway, unchangedNames }) => {
+      ({ switched, firstAway, unchangedNames }) => {
         const done = firstAway
           ? t("modal.data_folder.first_away", {
               first: choiceNameLabel(firstAway.choice, t),
               reason: t(`folder_list.status.${firstAway.reason}`),
             })
-          : switched && list.session.pending !== null
-            ? t("folder_list.switch.data_folder_opened", {
-                folder: choiceLabel(list.session.pending, list.shownHere, t),
-              })
-            : t("toast.data_folder_applied");
+          : t("toast.data_folder_applied");
         const names = unchangedNameNotices(unchangedNames, t);
         const tell = () =>
           names.length > 0 ? onNotice?.([done, ...names].join(" "), 8000) : onNotice?.(done);
+        /** What the Gate says of a switch, once the new data folder is in. */
+        const news: DataFolderNews = {
+          done: list.session.pending !== null ? "opened" : "applied",
+          unchangedNames,
+        };
         if (toDelete.length > 0) {
-          if (switched) await adoptDataFolder();
+          // This window stays for the deletes, so it says itself what its apply did.
+          const stays = openRef.current;
+          if (switched) adoptDataFolder(stays ? {} : news);
           setConfirmOpen(false);
           setStagedDeletes(EMPTY_STAGED);
           list.reload();
           const started = enqueueDataFolderDelete(toDelete);
           const takesOver = started && toDelete.some((item) => item.target.inUse);
           if (takesOver) onClose();
-          if (firstAway || names.length > 0 || (!takesOver && !openRef.current)) tell();
+          if (switched && !stays) return;
+          if (firstAway || names.length > 0 || (!takesOver && !stays)) tell();
           return;
         }
-        // Close before the new data folder's settings load, so its theme and
-        // language never flash in this window.
         if (openRef.current) onClose();
-        tell();
-        if (switched) await adoptDataFolder();
+        if (switched) adoptDataFolder(news);
+        else tell();
       },
     );
   };

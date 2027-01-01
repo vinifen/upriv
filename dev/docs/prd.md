@@ -171,7 +171,7 @@ encrypted / plain_text:
 ### UC-2 — Installed app, or a data folder elsewhere
 
 1. App installed (`.deb`, Windows setup) — the data folder is the user-data folder — or portable anywhere.
-2. **gear menu → Data folder** → add a folder to this device's list and Apply: one that already holds a `.upriv/` (or a folder named Upriv holding one) opens as-is; any other gets a folder named Upriv with a new `.upriv/` in it. The list keeps every folder added, in the person's order: at each start Upriv opens the first one that answers and says so when it is not the one used last time. When the one in use is pulled while Upriv runs, the next one that answers opens. A folder above the one in use that comes back is offered with a button and opens by itself only at the next start.
+2. **gear menu → Data folder** → add a folder to this device's list and Apply: one that already holds a `.upriv/` (or a folder named Upriv holding one) opens as-is; any other gets a folder named Upriv with a new `.upriv/` in it. The list keeps every folder added, in the person's order: at each start Upriv opens the first one that answers and says so when it is not the one used last time. When the one in use is pulled while Upriv runs, the next one that answers opens. A folder above the one in use that comes back is offered with a button and opens by itself only at the next start. While a data folder opens, at the start and at every switch, the Upriv icon covers the screen until its vaults are there. One that cannot be read is refused before Upriv leaves the one in use, and one that fails later brings the one before it back, with a message.
 3. Same open/close flow.
 
 ### UC-3 — After a crash

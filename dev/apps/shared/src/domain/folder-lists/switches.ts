@@ -15,6 +15,8 @@ export type FolderState =
    */
   | "upriv_folder_gone"
   | "not_responding"
+  /** The data folder there answers, and something of it cannot be read. */
+  | "unreadable"
   | "no_permission"
   | "no_room"
   | "file_too_large"
@@ -29,6 +31,7 @@ const FOLDER_STATES = new Set<FolderState>([
   "missing",
   "upriv_folder_gone",
   "not_responding",
+  "unreadable",
   "no_permission",
   "no_room",
   "file_too_large",

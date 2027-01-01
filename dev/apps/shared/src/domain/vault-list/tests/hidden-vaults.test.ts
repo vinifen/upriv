@@ -125,6 +125,7 @@ describe("hidden vaults", () => {
           status: "found",
           rootPath: "/data",
           source: "default",
+          choice: { kind: "fixed", choice: "default" },
           switch: null,
           awaiting: false,
           fileNotices: [],
