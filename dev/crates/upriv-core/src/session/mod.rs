@@ -491,7 +491,27 @@ pub fn vault_activity_blocks_root_switch() -> bool {
 
 /// True while `with_unlock_lock` holds the process Argon2 gate (open/create seed).
 pub fn is_unlock_in_flight() -> bool {
+    #[cfg(test)]
+    if OVERLOOKS_UNLOCKS.get() {
+        return false;
+    }
     matches!(UNLOCK_GATE.try_lock(), Err(TryLockError::WouldBlock))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This thread does not see the unlocks of the tests that run beside it.
+    static OVERLOOKS_UNLOCKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` as if no unlock ran: the tests share the process, so one that
+/// unlocks a vault of its own would refuse what `f` changes in another.
+#[cfg(test)]
+pub(crate) fn overlooking_unlocks<T>(f: impl FnOnce() -> T) -> T {
+    OVERLOOKS_UNLOCKS.set(true);
+    let done = f();
+    OVERLOOKS_UNLOCKS.set(false);
+    done
 }
 
 fn any_closing() -> bool {

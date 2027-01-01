@@ -124,8 +124,7 @@ pub fn running_as_root() -> bool {
 }
 
 /// Save `lists` of the closed vault `vault_id`, its other settings as they
-/// are. An unlock in a test running beside this one refuses a change of an
-/// unlocked folder, so the save waits for it.
+/// are. An unlock in a test that runs beside this one does not refuse it.
 pub fn save_vault_lists(
     root: &DataFolder,
     vault_id: &str,
@@ -134,16 +133,9 @@ pub fn save_vault_lists(
     let vault_dir = root.vault_dir(vault_id)?;
     assert!(!crate::session::is_vault_open_at(&vault_dir));
     let settings = crate::settings::load_vault_settings(&vault_dir)?;
-    let mut tries = 0;
-    loop {
-        match crate::settings::save_vault_settings_checked(root, vault_id, &settings, lists) {
-            Err(crate::error::UprivError::VaultSettingsBusy { .. }) if tries < 2000 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            saved => return saved,
-        }
-    }
+    crate::session::overlooking_unlocks(|| {
+        crate::settings::save_vault_settings_checked(root, vault_id, &settings, lists)
+    })
 }
 
 /// The `upriv-unlocked` at `upriv_folder` as an unlock makes it. Returns its
